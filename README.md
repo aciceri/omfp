@@ -21,6 +21,9 @@ background. In your browser, on your phone or as a desktop app.
 - **Run agents in parallel.** Every conversation (a thread) is a separate
   oh-my-pi and keeps working when you close the window. Pick it up from your
   laptop or your phone.
+- **Agents on a schedule.** Workspaces declare jobs: shell commands or agent
+  prompts run by hand, on a cron schedule or as services, like a nightly
+  cleanup or a morning digest.
 - **Workspaces are directories.** Keep repositories, worktrees, skills and
   omfp's view and widget declarations together. Threads share the directory;
   its contents remain ordinary files.
@@ -40,20 +43,28 @@ Early and changing fast.
 ## Interfaces shaped by the work
 
 Agents build and reshape these views live. They are examples, not prescribed
-workflows.
+workflows: real omfp views from my own workspaces, where I asked an agent to
+replace the private content (names, chats, repositories, conversations) with
+invented data.
 
-<img alt="Release coordination workspace" src="ui/packages/site/public/carousel/01-release-room.webp">
+<img alt="A conversation adding an RSS feed to a blog, beside its open issues and the uncommitted diff" src="ui/packages/site/public/carousel/01-blog.webp">
 
-*Release coordination — agents, CI checks and rollout health in one room.*
+*Ask, and the panel appears: the agent fixes an issue and puts the open issues
+and the diff next to the conversation.*
 
-<img alt="Performance investigation workspace" src="ui/packages/site/public/carousel/02-performance-lab.webp">
+<img alt="A browser widget showing Show HN with a summary tab the agent made" src="ui/packages/site/public/carousel/02-browser.webp">
 
-*Performance investigation — flamegraphs, benchmarks and the next
-experiment kept together.*
+*A browser the agent can drive: it opens Show HN and adds a five-point summary
+as a tab under the page.*
 
-<img alt="Astronomy workspace" src="ui/packages/site/public/carousel/06-astronomy.webp">
+<img alt="A pull request review widget with grouped diffs, beside the agent's review" src="ui/packages/site/public/carousel/03-pr-review.webp">
 
-*Astronomy — targets, observing windows and exposure plans beside the conversation.*
+*Review a pull request: the diff grouped by topic, CI and threads in one tab,
+the agent's remarks beside it.*
+
+<img alt="omfp on a phone: a conversation with a card showing a rollout's progress and a reboot button" src="docs/brand/screenshot-phone.webp" width="320">
+
+*From your phone: the same threads, and cards with live controls.*
 
 [See more ways a workspace can take shape →](https://omfp.dev/#showcase)
 

@@ -158,6 +158,16 @@ A fresh oh-my-pi is logged in nowhere, so no thread can start yet: the window we
 provider** (or type `:login`); pick your plan and finish in the browser, and oh-my-pi keeps the login for every thread.
 To use API keys instead, see [Logging in](../crates/omfp-daemon/src/widgets/shell.md#logging-in).
 
+omfp has no provider code of its own: oh-my-pi runs every login, keeps the credentials and talks to the models. A
+ChatGPT or Claude plan or an API key works if oh-my-pi supports it; whether your provider's terms allow that use is
+between you and your provider.
+
+**omfp is built for yolo mode.** A new thread's agent runs commands and edits files without asking, with your user's
+permissions, and nothing sandboxes it (see [Isolated omp profile](#isolated-omp-profile)). That is what lets agents
+work in parallel and reshape the workspace while you are away, and also why omfp can be unsafe if you don't know what
+you are doing (with great power comes great responsibility). Run it on machines, accounts and repositories you are
+willing to hand to an agent.
+
 ## Settings
 
 omfp reads `$XDG_CONFIG_HOME/omfp/config.toml`, else `~/.config/omfp/config.toml` (also on macOS and in the Flatpak;

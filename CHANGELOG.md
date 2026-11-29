@@ -7,6 +7,8 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+## 0.4.8 — 2026-11-29
+
 ### Added
 
 - macOS install without the Open Anyway step:

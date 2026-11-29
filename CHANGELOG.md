@@ -7,6 +7,11 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+
+- The macOS `install.sh` no longer stops with `version: unbound variable` in a terminal whose locale is not UTF-8
+  (the 0.4.8 release's copy was replaced with the fixed one).
+
 ## 0.4.8 — 2026-11-29
 
 ### Added

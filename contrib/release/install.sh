@@ -24,12 +24,13 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
 fi
 [ -d "$dest" ] && [ -w "$dest" ] || die "cannot write to $dest: run it again with OMFP_APPLICATIONS=~/Applications"
 if pgrep -f "^$dest/omfp.app/Contents/MacOS/" > /dev/null 2>&1; then
-    die "omfp is running: quit it (π in the menu bar → Quit daemon, and close its windows), then run this again"
+    die "omfp is running: quit it (its menu bar icon, Quit daemon, and close its windows), then run this again"
 fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-echo "Downloading omfp $version…"
+# ASCII only: in a single-byte locale a shell takes the bytes of `…` after `$version` as part of the variable's name.
+echo "Downloading omfp ${version}..."
 curl -fSL --progress-bar -o "$tmp/$zip" "$base/$zip"
 curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
 expected=$(awk -v file="$zip" '$2 == file || $2 == "*" file { print $1 }' "$tmp/SHA256SUMS")

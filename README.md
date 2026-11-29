@@ -67,6 +67,10 @@ as a tab under the page.*
 *Review a pull request: the diff grouped by topic, CI and threads in one tab,
 the agent's remarks beside it.*
 
+<img alt="omfp on a phone: a conversation with a card showing a rollout's progress and a reboot button" src="docs/brand/screenshot-phone.webp" width="320">
+
+*From your phone: the same threads, and cards with live controls.*
+
 [See more ways a workspace can take shape →](https://omfp.dev/#showcase)
 
 ---

@@ -96,6 +96,12 @@ const SHOWCASE_SLIDES = [
     description: "Your pull requests, review requests and mentions on nixpkgs, and a nixpkgs-review report.",
     alt: "A GitHub inbox of nixpkgs pull requests and mentions, beside the agent's nixpkgs-review report.",
   },
+  {
+    src: "./carousel/08-phone.webp",
+    title: "From your phone",
+    description: "The same daemon from a phone: ask how the rollout is going and get a card with its progress.",
+    alt: "omfp on a phone: a conversation with a card showing a rollout's progress per host and a reboot button.",
+  },
 ] as const;
 
 const SHOWCASE_INTERVAL_MS = 8_000;

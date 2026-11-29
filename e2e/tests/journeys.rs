@@ -1525,7 +1525,7 @@ async fn a_background_job_runs_on_its_card_the_badge_and_the_background_tab() ->
     journey
         .until("the badge", async |page| {
             let badge = page.text("[data-testid=background-badge]").await?;
-            Ok((badge == "1 in background").then_some(()))
+            Ok((badge == "1").then_some(()))
         })
         .await?;
 

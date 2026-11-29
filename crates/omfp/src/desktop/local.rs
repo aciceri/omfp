@@ -121,11 +121,20 @@ impl LocalDaemon {
             );
             return Ok(info.addr);
         }
-        let mut bind = None;
+        // The configured port taken by another program: straight to a random port, so the daemon's log holds no
+        // `cannot listen` error of a start that could only fail.
+        let mut bind = fallback_bind(self.bind, self.explicit_bind, port_in_use(self.bind));
+        if let Some(fallback) = bind {
+            note!(
+                "omfp desktop: {} is taken, starting the daemon on {fallback}",
+                self.bind
+            );
+        }
         loop {
             match self.start(bind)? {
                 Started::Ready(addr) => return Ok(addr),
                 Started::Exited(status) => {
+                    // Taken meanwhile, between the check and the daemon's bind.
                     if bind.is_none()
                         && let Some(fallback) =
                             fallback_bind(self.bind, self.explicit_bind, port_in_use(self.bind))

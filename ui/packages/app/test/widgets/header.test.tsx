@@ -73,10 +73,15 @@ async function choose(user: UserEvent, testid: string, option: string): Promise<
   await user.click(await screen.findByRole("option", { name: option }));
 }
 
+/** Opens the header's `⋯` popover (UI-482) and returns it. */
+async function openMore(user: UserEvent): Promise<HTMLElement> {
+  await user.click(screen.getByTestId("header-more"));
+  return screen.findByTestId("header-more-dialog");
+}
+
 /** Presses `testid` in the header's `⋯` popover (UI-482). */
 async function fromMore(user: UserEvent, testid: string): Promise<void> {
-  await user.click(screen.getByTestId("header-more"));
-  await user.click(within(await screen.findByTestId("header-more-dialog")).getByTestId(testid));
+  await user.click(within(await openMore(user)).getByTestId(testid));
 }
 
 describe("omfp:header", () => {
@@ -88,8 +93,11 @@ describe("omfp:header", () => {
     const ended = events.findIndex(isFrame("tool_execution_end")) + 1;
     test.client.thread("t1", events.slice(0, ended));
     test.flush();
-    const badge = screen.getByTestId("background-badge");
-    expect(badge.textContent).toBe("1 in background");
+    const badge = within(screen.getByTestId("thread-header")).getByTestId("background-badge");
+    expect([badge.textContent, badge.getAttribute("aria-label")]).toEqual([
+      "1",
+      "1 background command or subagent runs: show them",
+    ]);
     await test.user.click(badge);
     expect(test.host.window.get(REVEAL_WIDGET)?.reference).toBe("omfp:background");
     test.client.threadEvents("t1", ...events.slice(ended));
@@ -98,37 +106,30 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-690, UI-691, UI-692
-  test("the cost: the session's own, then its subagents' while they run and once done; the same in the compact ⋯", async () => {
-    const restore = installResizeObserver();
-    try {
-      const test = setup();
-      // omp's `get_session_stats` also counts its calls outside the transcript (titles, judgments).
-      test.client.answers.set("thread.session", () => ({ usage: { cost: 2 } }));
-      const events = priced(fixtureEvents("task_tool_call"), { assistant: 0.125, task: 1.25, progress: 0.5 });
-      const started = events.findIndex(isFrame("subagent_lifecycle"));
-      const ended = events.findIndex((event, index) => index > started && isFrame("subagent_lifecycle")(event));
-      test.client.thread("t1", events.slice(0, started));
-      test.flush();
-      const cost = () => screen.getByTestId("session-cost");
-      const label = () => [cost().textContent, cost().getAttribute("aria-label"), cost().getAttribute("title")];
-      expect(label()).toEqual(["$0.1250", "Cost: session $0.1250", "Cost: session $0.1250"]);
-      test.client.threadEvents("t1", ...events.slice(started, ended));
-      test.flush();
-      const running = "Cost: session $0.1250, subagents $0.5000";
-      expect(label()).toEqual(["$0.1250 (+$0.5000)", running, running]);
-      // Read once the thread settles.
-      expect(test.client.callsTo("thread.session").length).toBe(0);
-      test.client.threadEvents("t1", ...events.slice(ended));
-      test.flush();
-      const done = "Cost: session $0.7500, subagents $1.25";
-      await waitFor(() => expect(label()).toEqual(["$0.7500 (+$1.25)", done, done]));
-      resize(screen.getByTestId("thread-header"), 600);
-      await test.user.click(screen.getByTestId("header-more"));
-      const more = await screen.findByTestId("header-more-dialog");
-      await waitFor(() => expect(within(more).getByTestId("session-cost").textContent).toBe("$0.7500 (+$1.25)"));
-    } finally {
-      restore();
-    }
+  test("the cost: the session's own, then its subagents' while they run and once done, in the ⋯", async () => {
+    const test = setup();
+    // omp's `get_session_stats` also counts its calls outside the transcript (titles, judgments).
+    test.client.answers.set("thread.session", () => ({ usage: { cost: 2 } }));
+    const events = priced(fixtureEvents("task_tool_call"), { assistant: 0.125, task: 1.25, progress: 0.5 });
+    const started = events.findIndex(isFrame("subagent_lifecycle"));
+    const ended = events.findIndex((event, index) => index > started && isFrame("subagent_lifecycle")(event));
+    test.client.thread("t1", events.slice(0, started));
+    test.flush();
+    expect(screen.queryAllByTestId("session-cost").length).toBe(0);
+    const more = await openMore(test.user);
+    const cost = () => within(more).getByTestId("session-cost");
+    const label = () => [cost().textContent, cost().getAttribute("aria-label"), cost().getAttribute("title")];
+    expect(label()).toEqual(["$0.1250", "Cost: session $0.1250", "Cost: session $0.1250"]);
+    test.client.threadEvents("t1", ...events.slice(started, ended));
+    test.flush();
+    const running = "Cost: session $0.1250, subagents $0.5000";
+    expect(label()).toEqual(["$0.1250 (+$0.5000)", running, running]);
+    // Read once the thread settles.
+    expect(test.client.callsTo("thread.session").length).toBe(0);
+    test.client.threadEvents("t1", ...events.slice(ended));
+    test.flush();
+    const done = "Cost: session $0.7500, subagents $1.25";
+    await waitFor(() => expect(label()).toEqual(["$0.7500 (+$1.25)", done, done]));
   });
 
   // spec: UI-030
@@ -139,11 +140,12 @@ describe("omfp:header", () => {
 
   // spec: UI-030, UI-020
   test("it shows the title, process state and the session's model, thinking and context; no tags, no workspace", async () => {
-    setup();
+    const { user } = setup();
     expect(screen.getByTestId("thread-title").textContent).toBe("checkout");
     expect(screen.queryByTestId("edit-tags")).toBeNull();
     expect(screen.queryAllByTestId("workspace-chip").length).toBe(0);
     expect(screen.getByTestId("thread-state").dataset.status).toBe("idle");
+    await openMore(user);
     await waitFor(() => expect(screen.getByTestId("context-usage").textContent).toBe("84k/200k"));
     expect(screen.getByTestId("context-usage").getAttribute("aria-label")).toBe("Context window usage: 42% of 200k");
     expect(within(screen.getByTestId("model-select")).getByRole("button").textContent).toContain("Opus (anthropic)");
@@ -208,11 +210,13 @@ describe("omfp:header", () => {
   // spec: UI-030
   test("choosing a model or thinking level sets it and refreshes the session", async () => {
     const { client, user } = setup();
-    await waitFor(() => expect(screen.getByTestId("context-usage")).toBeDefined());
+    const model = within(screen.getByTestId("model-select")).getByRole("button");
+    await waitFor(() => expect(model.textContent).toContain("Opus (anthropic)"));
     await choose(user, "model-select", "Haiku (anthropic)");
     expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
       { threadId: "t1", provider: "anthropic", modelId: "haiku" },
     ]);
+    await openMore(user);
     await choose(user, "thinking-select", "off");
     expect(client.callsTo("thread.set_thinking").map((call) => call.params)).toEqual([
       { threadId: "t1", level: "off" },
@@ -223,6 +227,7 @@ describe("omfp:header", () => {
   // spec: UI-030
   test("the context usage is read again when a turn settles and when a compaction ends, not only on selection", async () => {
     const test = setup();
+    await openMore(test.user);
     const usage = () => screen.getByTestId("context-usage").textContent;
     await waitFor(() => expect(usage()).toBe("84k/200k"));
     const contextAt = (percent: number) =>
@@ -296,8 +301,8 @@ describe("omfp:header", () => {
   // spec: UI-030, UI-482, UI-524
   test("stop for a running process, restart with the failure for a failed one", async () => {
     const { client, user } = setup();
-    expect(screen.getByTestId("process-action").textContent).toBe("Stop process");
-    await user.click(screen.getByTestId("process-action"));
+    await fromMore(user, "process-action");
+    expect(screen.queryAllByTestId("header-more-dialog").length).toBe(0);
     expect(client.callsTo("thread.stop")).toHaveLength(1);
     cleanup();
     const failed = setup(thread("t1", "x", "w1", { process: { state: "failed", message: "omp exited" } }));
@@ -305,10 +310,9 @@ describe("omfp:header", () => {
     const state = screen.getByTestId("thread-state");
     expect([state.getAttribute("title"), state.getAttribute("aria-description")]).toEqual(["omp exited", "omp exited"]);
     expect(screen.queryAllByTestId("thread-failure").length).toBe(0);
-    await failed.user.click(screen.getByTestId("header-more"));
-    expect((await screen.findByTestId("thread-failure")).textContent).toBe("omp exited");
-    await failed.user.keyboard("{Escape}");
-    await failed.user.click(screen.getByTestId("process-action"));
+    const more = await openMore(failed.user);
+    expect(within(more).getByTestId("thread-failure").textContent).toBe("omp exited");
+    await failed.user.click(within(more).getByTestId("process-action"));
     expect(failed.client.callsTo("thread.restart")).toHaveLength(1);
   });
 
@@ -336,32 +340,23 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-482, UI-030
-  test("the title row: the title, the state, its one action, the model and ⋯; rename, archive and delete only in the ⋯", async () => {
+  test("the title row: the title, the state, the model and ⋯; everything else only in the ⋯", async () => {
     const { user } = setup();
-    const top = screen.getByTestId("thread-header").querySelector(".omfp-chat-header__top");
-    const ids = [...(top?.querySelectorAll("[data-testid]") ?? [])].map((e) => e.getAttribute("data-testid"));
+    const header = screen.getByTestId("thread-header");
+    const ids = [...header.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
     // `hidden-select-container` is React Aria's hidden native select inside the model's.
-    expect(ids).toEqual([
-      "thread-title",
-      "thread-state",
-      "process-action",
-      "model-select",
-      "hidden-select-container",
-      "header-more",
-    ]);
-    expect(top?.querySelector(".omfp-thread-header__process [data-testid='model-select']")).toBeNull();
-    await user.click(screen.getByTestId("header-more"));
-    const more = await screen.findByTestId("header-more-dialog");
+    expect(ids).toEqual(["thread-title", "thread-state", "model-select", "hidden-select-container", "header-more"]);
+    const more = await openMore(user);
     expect(
-      ["rename-thread", "archive-thread", "delete-thread", "process-action", "thinking-select"].map(
+      ["rename-thread", "archive-thread", "delete-thread", "process-action", "thinking-select", "model-select"].map(
         (testid) => within(more).queryAllByTestId(testid).length,
       ),
-    ).toEqual([1, 1, 1, 0, 0]);
+    ).toEqual([1, 1, 1, 1, 1, 0]);
   });
 
   // spec: UI-483
-  test("what is not a control has no box; the controls are bordered buttons, the one call to action primary", () => {
-    setup(
+  test("what is not a control has no box; the controls are bordered buttons, the one call to action primary", async () => {
+    const { user } = setup(
       thread("t1", "x", "w1", {
         process: {
           state: "failed",
@@ -371,47 +366,32 @@ describe("omfp:header", () => {
       }),
     );
     expect(screen.getByTestId("thread-state").dataset.bare).toBe("true");
-    const variant = (testid: string) => screen.getByTestId(testid).dataset.variant;
-    expect(["process-action", "header-more", "header-login"].map(variant)).toEqual([
-      "secondary",
-      "secondary",
-      "primary",
-    ]);
+    expect(screen.getByTestId("header-more").dataset.variant).toBe("secondary");
+    const more = await openMore(user);
+    const variant = (testid: string) => within(more).getByTestId(testid).dataset.variant;
+    expect(["process-action", "header-login"].map(variant)).toEqual(["secondary", "primary"]);
   });
 
   // spec: UI-202
-  test("narrower than 48rem the header is one row: title, state, model and a ⋯ popover with the rest", async () => {
+  test("the header is one row at any width: title, state, model and a ⋯ popover with the rest", async () => {
     const restore = installResizeObserver();
     try {
       const { client, user } = setup();
       const header = screen.getByTestId("thread-header");
-      expect(within(header).queryAllByTestId("header-more").length).toBe(1);
-      resize(header, 600);
-      expect(header.dataset.compact).toBe("true");
       const inHeader = (testid: string) => within(header).queryAllByTestId(testid).length;
-      expect(
-        ["thread-title", "thread-state", "model-select", "header-more", "process-action", "archive-thread"].map(
-          inHeader,
-        ),
-      ).toEqual([1, 1, 1, 1, 0, 0]);
-      expect(["thinking-select", "rename-thread"].map(inHeader)).toEqual([0, 0]);
-      await user.click(screen.getByTestId("header-more"));
-      const more = await screen.findByTestId("header-more-dialog");
-      expect(
-        ["rename-thread", "process-action", "archive-thread", "delete-thread", "thinking-select"].map(
-          (testid) => within(more).queryAllByTestId(testid).length,
-        ),
-      ).toEqual([1, 1, 1, 1, 1]);
-      await user.click(within(more).getByTestId("rename-thread"));
+      const row = ["thread-title", "thread-state", "model-select", "header-more", "process-action", "archive-thread"];
+      for (const width of [600, 1000]) {
+        resize(header, width);
+        expect(header.dataset.compact).toBeUndefined();
+        expect(row.map(inHeader)).toEqual([1, 1, 1, 1, 0, 0]);
+        expect(["thinking-select", "rename-thread"].map(inHeader)).toEqual([0, 0]);
+      }
+      resize(header, 600);
+      await fromMore(user, "rename-thread");
       expect(screen.queryAllByTestId("header-more-dialog").length).toBe(0);
       expect(within(header).queryAllByTestId("title-input").length).toBe(1);
       await user.keyboard("{Escape}");
-      resize(header, 1000);
-      expect(header.dataset.compact).toBeUndefined();
-      expect(inHeader("process-action")).toBe(1);
-      resize(header, 600);
-      await user.click(screen.getByTestId("header-more"));
-      await user.click(within(await screen.findByTestId("header-more-dialog")).getByTestId("archive-thread"));
+      await fromMore(user, "archive-thread");
       expect(client.callsTo("threads.archive").map((call) => call.params)).toEqual([{ threadId: "t1" }]);
     } finally {
       restore();
@@ -443,13 +423,15 @@ describe("omfp:header", () => {
         process: { state: "failed", message: "omp failed to start: server closed", stderr_tail: noDefault },
       }),
     );
-    expect(screen.getByTestId("process-action").dataset.action).toBe("restart");
-    const login = screen.getByTestId("header-login");
+    const more = await openMore(user);
+    expect(within(more).getByTestId("process-action").dataset.action).toBe("restart");
+    const login = within(more).getByTestId("header-login");
     expect(login.textContent).toBe("Log in");
     await user.click(login);
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
     cleanup();
-    setup(thread("t1", "x", "w1", { process: { state: "failed", message: "omp exited" } }));
+    const other = setup(thread("t1", "x", "w1", { process: { state: "failed", message: "omp exited" } }));
+    await openMore(other.user);
     expect(screen.queryAllByTestId("header-login").length).toBe(0);
   });
 
@@ -473,11 +455,13 @@ describe("omfp:header", () => {
     flush();
     const user = userEvent.setup();
 
-    const note = await screen.findByTestId("model-unavailable");
+    const select = screen.getByTestId("model-select");
+    await waitFor(() => expect(select.dataset.unavailable).toBe("true"));
+    const more = await openMore(user);
+    const note = within(more).getByTestId("model-unavailable");
     expect(note.textContent).toBe(
       "The saved model anthropic/claude-opus-5-5 is unavailable. Choose another model or log in to resume this conversation.",
     );
-    const select = screen.getByTestId("model-select");
     expect(select.dataset.unavailable).toBe("true");
     expect(within(select).getByRole("button").textContent).toContain("anthropic/claude-opus-5-5 (unavailable)");
     // Read without starting omp; nothing is switched by itself.
@@ -485,8 +469,8 @@ describe("omfp:header", () => {
     expect(client.callsTo("thread.set_model").length).toBe(0);
 
     // Log in beside Restart opens the provider picker.
-    expect(screen.getByTestId("process-action").dataset.action).toBe("restart");
-    await user.click(screen.getByTestId("header-login"));
+    expect(within(more).getByTestId("process-action").dataset.action).toBe("restart");
+    await user.click(within(more).getByTestId("header-login"));
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
 
     // The saved model cannot be picked again; a usable one is stored and resumes the conversation.
@@ -560,7 +544,9 @@ describe("`:model`, omp's `/model` in omfp", () => {
   // spec: UI-980
   test("thread.pickModel opens the header's model list; without a model it logs in", async () => {
     const { client, host, user } = setup();
-    await waitFor(() => expect(screen.getByTestId("context-usage")).toBeDefined());
+    await waitFor(() =>
+      expect(within(screen.getByTestId("model-select")).getByRole("button").textContent).toContain("Opus (anthropic)"),
+    );
     expect(host.commands.resolve("model")?.id).toBe("thread.pickModel");
     act(() => {
       host.commands.run("thread.pickModel");
@@ -770,19 +756,20 @@ describe("a fork's header", () => {
     const test = setup(fork);
     test.client.index({ workspaces: [workspace("w1", [repo("w1", "fe", "main")])], threads: [source, fork] });
     test.flush();
-    const lineage = await screen.findByTestId("fork-lineage");
+    const lineage = within(await openMore(test.user)).getByTestId("fork-lineage");
     expect(lineage.textContent).toBe("Forked from checkout at \u201cFix the cart\u201d");
     expect(lineage.getAttribute("aria-label")).toBe("Go to checkout, the thread this one was forked from");
     await test.user.click(lineage);
     expect(test.host.window.get(SELECTED_THREAD)).toBe("t0");
 
     cleanup();
-    setup(fork);
-    const gone = await screen.findByTestId("fork-lineage");
+    const again = setup(fork);
+    const gone = within(await openMore(again.user)).getByTestId("fork-lineage");
     expect(gone.tagName).toBe("SPAN");
     expect(gone.textContent).toBe("Forked from old title at \u201cFix the cart\u201d");
     cleanup();
-    setup();
+    const plain = setup();
+    await openMore(plain.user);
     expect(screen.queryAllByTestId("fork-lineage").length).toBe(0);
   });
 });
@@ -794,25 +781,27 @@ describe("a job's thread in the header", () => {
       provenance: { createdBy: { kind: "job", job: "mail" }, client: "omfp-daemon" },
     });
     const test = setup(made);
-    const mark = await screen.findByTestId("thread-job");
+    const mark = within(await openMore(test.user)).getByTestId("thread-job");
     expect(mark.textContent).toBe("job mail");
     expect(mark.getAttribute("aria-label")).toBe("Made by job mail: show the jobs");
     await test.user.click(mark);
     expect(test.host.window.get(REVEAL_WIDGET)).toMatchObject({ reference: "omfp:jobs", workspaceId: "w1" });
     cleanup();
-    setup();
+    const plain = setup();
+    await openMore(plain.user);
     expect(screen.queryAllByTestId("thread-job").length).toBe(0);
   });
 });
 
 describe("one meaning of job in the header", () => {
   // spec: UI-747
-  test("the background badge's tooltip names background commands, not jobs", () => {
+  test("the background badge's tooltip names background commands, not jobs", async () => {
     const test = setup();
     const events = fixtureEvents("async_bash_tool_call");
     test.client.thread("t1", events.slice(0, events.findIndex(isFrame("tool_execution_end")) + 1));
     test.flush();
-    const tip = screen.getByTestId("background-badge").querySelector("[title]")?.getAttribute("title");
+    const badge = within(screen.getByTestId("thread-header")).getByTestId("background-badge");
+    const tip = badge.querySelector("[title]")?.getAttribute("title");
     expect(tip).toBe("1 background command or subagent runs: show them");
   });
 });

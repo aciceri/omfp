@@ -139,22 +139,26 @@ async fn a_thread_whose_saved_model_is_unavailable_opens_readable_and_resumes_wi
     );
     // Sending fails omp's start; the conversation stays.
     journey.send("Shall we?").await?;
-    journey.element(NOTE).await?;
     journey.status(&thread, "failed").await?;
     journey.reply("We decided to ship on Friday.").await?;
+    // Why, and Log in, are the `⋯` popover's (UI-482).
+    journey.click("[data-testid=header-more]").await?;
     assert_eq!(
         journey.text(NOTE).await?,
         format!(
             "The saved model {SAVED} is unavailable. Choose another model or log in to resume this conversation."
         )
     );
+    assert_eq!(journey.count("[data-testid=header-login]").await?, 1);
+    journey.screenshot("unavailable-model").await?;
+    journey.keys(thirtyfour::Key::Escape).await?;
+    journey.gone("[data-testid=header-more-dialog]").await?;
     assert_eq!(
         journey
             .attr("[data-testid=model-select]", "data-unavailable")
             .await?,
         Some("true".to_owned())
     );
-    assert_eq!(journey.count("[data-testid=header-login]").await?, 1);
     assert!(
         launcher
             .launches()
@@ -162,14 +166,20 @@ async fn a_thread_whose_saved_model_is_unavailable_opens_readable_and_resumes_wi
             .all(|launch| launch.spec.model.as_deref() != Some("fake/scripted")),
         "nothing switches the model by itself"
     );
-    journey.screenshot("unavailable-model").await?;
 
     // The user's pick: stored, then omp starts with it on the same conversation.
     journey.click("[data-testid=model-select] button").await?;
     journey
         .click("[data-testid=select-option][data-key=\"fake/scripted\"]")
         .await?;
-    journey.gone(NOTE).await?;
+    journey
+        .until("the saved model no longer unavailable", async |page| {
+            let unavailable = page
+                .attr("[data-testid=model-select]", "data-unavailable")
+                .await?;
+            Ok((unavailable.as_deref() != Some("true")).then_some(()))
+        })
+        .await?;
     journey
         .until("omp started with the picked model", async |_| {
             Ok(launcher

@@ -68,7 +68,7 @@ async fn finished_background_jobs_collapse_and_clear_finished_hides_them_across_
     journey
         .until("the badge", async |page| {
             let badge = page.text("[data-testid=background-badge]").await?;
-            Ok((badge == "1 in background").then_some(()))
+            Ok((badge == "1").then_some(()))
         })
         .await?;
     journey.click("[data-testid=background-badge]").await?;

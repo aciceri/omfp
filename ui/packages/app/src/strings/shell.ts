@@ -90,9 +90,8 @@ export const shell = {
     submit: "Connect",
   },
   header: {
-    /** The badge of running background work (UI-274), and its tooltip (UI-747). */
-    inBackground: (count: number) => `${count} in background`,
-    inBackgroundTitle: (count: number) =>
+    /** The icon button counting running background work beside the model (UI-274), and its tooltip (UI-747). */
+    inBackground: (count: number) =>
       `${count} background ${count === 1 ? "command or subagent runs" : "commands and subagents run"}: show them`,
     /** A thread a declared job made (UI-746): its provenance, and the button revealing the jobs. */
     madeByJob: (job: string) => `job ${job}`,
@@ -222,6 +221,8 @@ export const shell = {
     noneHint: "Background commands of the agent and its subagents appear here.",
     showJob: (id: string) => `Show the card of background command ${id}`,
     subagent: (name: string) => `Subagent ${name}`,
+    /** What a row is (UI-271): a `bash` call running as a background job, or a subagent. */
+    kind: { job: "command", subagent: "subagent" },
     state: { running: "running", completed: "done", failed: "failed", cancelled: "cancelled" },
     stopRequested: "stop requested",
     stop: "Stop",

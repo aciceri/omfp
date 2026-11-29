@@ -630,23 +630,23 @@
     overflow-x: auto;
   }
 
-  /* The compact chat header (UI-202): one row — title, state, model, `⋯` — and the popover of the rest. */
-  .omfp-thread-header[data-compact] {
+  /* The chat header (UI-202): one row — title, state, model, `⋯` — and the popover of the rest. */
+  .omfp-thread-header {
     gap: 0;
     padding-block: var(--omfp-s2);
   }
 
-  .omfp-thread-header[data-compact] .omfp-chat-header__top {
+  .omfp-thread-header .omfp-chat-header__top {
     flex-wrap: nowrap;
   }
 
-  /* The title keeps at least 40 % of the row (UI-419): the model's name gives way first. */
-  .omfp-thread-header[data-compact] .omfp-chat-header__title {
+  /* The title takes the row's room and gives way (ellipsis) to the state, the model and `⋯` (UI-482). */
+  .omfp-thread-header .omfp-chat-header__title {
     flex: 1 1 auto;
     min-inline-size: min(10rem, 40%);
   }
 
-  .omfp-thread-header[data-compact] :is(.omfp-state-badge, .omfp-icon-button) {
+  .omfp-thread-header .omfp-chat-header__top > :not(.omfp-chat-header__title, .omfp-thread-header__editor) {
     flex: none;
   }
 
@@ -688,31 +688,6 @@
     min-inline-size: 0;
     font-size: var(--omfp-fs-2xs);
     color: var(--omfp-on-surface-variant);
-  }
-
-  /* The full header (UI-202) keeps two rows: its chips give way (ellipsis) to the session controls instead of the bar
-   * wrapping onto a third row. */
-  .omfp-thread-header:not([data-compact]) .omfp-chat-header__bar {
-    flex-wrap: nowrap;
-  }
-
-  .omfp-thread-header:not([data-compact]) .omfp-chat-header__bar > .omfp-thread-header__chips {
-    flex: 0 1 auto;
-    flex-wrap: nowrap;
-    min-inline-size: 0;
-    overflow: hidden;
-  }
-
-  .omfp-thread-header:not([data-compact]) .omfp-thread-header__session {
-    flex: none;
-  }
-
-  /* Its top row stays one line too: the title gives way (ellipsis) to the state, its action and `⋯` (UI-482). */
-  .omfp-thread-header:not([data-compact])
-    .omfp-chat-header__top
-    > :not(.omfp-chat-header__title, .omfp-thread-header__editor) {
-    flex: none;
-    flex-wrap: nowrap;
   }
 
   .omfp-view__col > .omfp-view__cell:has(> .omfp-view__item > .omfp-widget[data-widget="omfp:header"]) {
@@ -1267,6 +1242,13 @@
   .omfp-subagents__name {
     font-weight: var(--omfp-fw-strong);
     color: var(--omfp-primary);
+  }
+
+  /* What a background row is (UI-274): `command` or `subagent`, after its id. */
+  .omfp-subagents__name {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--omfp-s1);
   }
 
   .omfp-jobs__trigger,

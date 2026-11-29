@@ -53,6 +53,7 @@ describe("omfp:background", () => {
     setup(running);
     expect(rows()).toEqual([["job", "bg_1", "running"]]);
     expect(screen.getByTestId("background-label").textContent).toBe("sleep 1; echo bg-output-42");
+    expect(screen.getByTestId("background-kind").textContent).toBe("command");
     expect(screen.getByTestId("background-state").textContent).toBe("running");
     // The call's own result is omp's notice to the model: no output yet.
     expect(screen.queryByTestId("background-last-line")).toBeNull();
@@ -106,6 +107,7 @@ describe("omfp:background", () => {
     const test = setup(started);
     await waitFor(() => expect(rows()).toEqual([["subagent", "Counter", "running"]]));
     expect(screen.getByTestId("background-label").textContent).toBe("Count the functions in src/lib.rs");
+    expect(screen.getByTestId("background-kind").textContent).toBe("subagent");
     await test.user.click(screen.getByTestId("background-cancel"));
     expect(test.client.callsTo("thread.subagent_cancel").map((call) => call.params)).toEqual([
       { threadId: THREAD, subagentId: "Counter" },

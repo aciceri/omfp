@@ -7,6 +7,13 @@ import { type ThreadCost, threadCost, untrackedCost } from "../vm/header.ts";
 import { useCall, useThread } from "./hooks.ts";
 
 /**
+ * The last read of what omp spent outside the transcript, per thread. It outlives the components showing it: the
+ * header's cost sits in its `⋯` popover (UI-482), mounted only while open, and must still count that read while omp is
+ * stopped or busy (UI-691).
+ */
+const untrackedByThread = new Map<string, number>();
+
+/**
  * The cost of thread `threadId` (`undefined` until its state arrives), following its events: the transcript's
  * assistant messages and `task` results, the subagents' progress, and what omp spent outside the transcript (titles,
  * judgments: `thread.session`'s usage, read while omp runs, on mount and whenever the thread settles, UI-691).
@@ -14,7 +21,7 @@ import { useCall, useThread } from "./hooks.ts";
 export function useThreadCost(threadId: string): ThreadCost | undefined {
   const state = useThread(threadId)?.state;
   const call = useCall();
-  const [untracked, setUntracked] = useState({ threadId, cost: 0 });
+  const [, setReads] = useState(0);
   const latest = useRef(state);
   latest.current = state;
   const running = state?.process.state === "running";
@@ -28,7 +35,8 @@ export function useThreadCost(threadId: string): ThreadCost | undefined {
       (session) => {
         const current = latest.current;
         if (live && current !== undefined && session.usage != null) {
-          setUntracked({ threadId, cost: untrackedCost(session.usage.cost, current) });
+          untrackedByThread.set(threadId, untrackedCost(session.usage.cost, current));
+          setReads((reads) => reads + 1);
         }
       },
       // Without it the cost lacks only what omp spent outside the transcript.
@@ -38,5 +46,5 @@ export function useThreadCost(threadId: string): ThreadCost | undefined {
       live = false;
     };
   }, [call, threadId, running, settled]);
-  return state === undefined ? undefined : threadCost(state, untracked.threadId === threadId ? untracked.cost : 0);
+  return state === undefined ? undefined : threadCost(state, untrackedByThread.get(threadId) ?? 0);
 }

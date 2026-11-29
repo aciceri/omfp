@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ENV-063: the macOS arm64 download, `omfp-<version>-macos-arm64.dmg` and `.zip` in the directory `$1`: `omfp.app`
-# without a Nix store path:
+# ENV-063: the macOS arm64 download, `omfp-<version>-macos-arm64.dmg` and `.zip` in the directory `$1`, with the
+# release's `install.sh` (ENV-066) for that version; `omfp.app` without a Nix store path:
 #
 #   Contents/Info.plist          crates/omfp/Info.plist with the version (bundle id, NSMicrophoneUsageDescription)
 #   Contents/MacOS/omfp          the desktop build; run without arguments it opens `omfp desktop`
@@ -48,6 +48,9 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m 0755 "$bin" "$contents/MacOS/omfp"
 fetch_omp omp-darwin-arm64 "$contents/MacOS/omp"
 cp -R "$web" "$contents/Resources/web"
+# The bundle comes from the Nix store, read-only: writable files let the user's `xattr -dr com.apple.quarantine` (the
+# unnotarized app's documented first start) clear every file without a `Permission denied` for each of them.
+chmod -R u+w "$contents/Resources/web"
 sed "s/@VERSION@/$version/g" "$root/crates/omfp/Info.plist" > "$contents/Info.plist"
 /usr/bin/plutil -lint "$contents/Info.plist" > /dev/null
 
@@ -107,6 +110,8 @@ fi
 /usr/bin/codesign --verify --deep --strict "$app"
 "$contents/MacOS/omfp" --version > /dev/null
 "$contents/MacOS/omp" --version > /dev/null
+unwritable=$(find "$app" ! -perm -u+w -print -quit)
+[[ -z $unwritable ]] || die "$unwritable is read-only: \`xattr -dr com.apple.quarantine\` would fail on it"
 
 notarizing=""
 if [[ -n $identity && -n ${APPLE_ID:-} && -n ${APPLE_APP_PASSWORD:-} && -n ${APPLE_TEAM_ID:-} ]]; then
@@ -141,5 +146,8 @@ if [[ -n $notarizing ]]; then
     notarize "$out/$name.dmg"
     /usr/bin/xcrun stapler staple "$out/$name.dmg"
 fi
+sed "s/@VERSION@/$version/g" "$root/contrib/release/install.sh" > "$out/install.sh"
+chmod +x "$out/install.sh"
 echo "$out/$name.dmg"
 echo "$out/$name.zip"
+echo "$out/install.sh"

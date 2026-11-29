@@ -8,7 +8,7 @@
  * cannot kill, are stopped by a steer asking the agent to (it kills them via `proc://`).
  */
 
-import { Button, Disclosure, EmptyState, Icon, StateMark } from "omfp/kit";
+import { Badge, Button, Disclosure, EmptyState, Icon, StateMark } from "omfp/kit";
 import {
   type BackgroundRow,
   formatDuration,
@@ -167,7 +167,13 @@ function Row({ threadId, row, open, onPress, stop, cancel }: RowProps): ReactNod
           onClick={onPress}
         >
           <StateMark state={mark(row.state)} />
-          <span className="omfp-subagents__name">{row.id}</span>
+          <span className="omfp-subagents__name">
+            {row.id}
+            {/* A background command or a subagent, told apart at a glance (UI-271). */}
+            <Badge tone={row.kind === "job" ? "default" : "primary"} data-testid="background-kind">
+              {text.kind[row.kind]}
+            </Badge>
+          </span>
           <span className="omfp-subagents__status" data-testid="background-state">
             {row.stopRequested ? text.stopRequested : text.state[row.state]}
           </span>

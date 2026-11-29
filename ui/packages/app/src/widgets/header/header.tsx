@@ -1,13 +1,12 @@
 /**
- * `omfp:header`, the selected thread's header (UI-030): title with rename in place, the model as a brain button at the
- * title row's end (its list ends with a login, UI-030), thinking selector, context usage, session cost, the process
- * state with stop/restart, the restart the daemon holds back named by its reasons (UI-349), and
- * archive/unarchive/immediate delete (UI-026). For the draft thread (UI-023): its placeholder title and the model. The
- * title row gives the title the room (UI-482): the state, one state-dependent action, the model and a `⋯` popover
- * holding rename, archive and delete. Narrower than {@link COMPACT_BELOW_REM} it is one row (UI-202): title, state and
- * model, the rest in the `⋯` popover. When omp has no model it can use — its start failed saying so, or it lists no
- * model — it offers Log in (UI-388). A forked thread says where it comes from (UI-664). When a failed start's
- * saved model is not among the usable ones, it says so and offers them and Log in; only a pick changes it (UI-751).
+ * `omfp:header`, the selected thread's header (UI-030, UI-202): one row with the title (rename in place), the process
+ * state, `N in background` while background work runs (UI-274), the restart the daemon holds back named by its reasons
+ * (UI-349), the model as a brain button (its list ends with a login) and a `⋯` popover holding the rest: rename,
+ * stop/restart, archive/unarchive/immediate delete (UI-026), the thinking level, context usage and session cost. For
+ * the draft thread (UI-023): its
+ * placeholder title and the model. When omp has no model it can use — its start failed saying so, or it lists no
+ * model — it offers Log in (UI-388). A forked thread says where it comes from (UI-664). When a failed start's saved
+ * model is not among the usable ones, it says so and offers them and Log in; only a pick changes it (UI-751).
  */
 
 import type { ThreadSummary } from "@omfp/protocol";
@@ -25,7 +24,6 @@ import {
   Select,
   StateBadge,
   TextField,
-  useWidthClass,
 } from "omfp/kit";
 import {
   AUTH_REVISION,
@@ -74,9 +72,6 @@ import {
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 const text = strings.shell.header;
-
-/** Below this width (in `rem`) the header is one row (UI-202). */
-const COMPACT_BELOW_REM = 48;
 
 export function HeaderWidget(_props: WidgetProps): ReactNode {
   const [selected] = useWindowState(SELECTED_THREAD);
@@ -131,70 +126,35 @@ function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
  * {@link SessionCost} follows the thread's events (UI-191). */
 function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
   const [view, refreshSession] = useHeaderView(summary);
-  const header = useRef<HTMLElement>(null);
-  // Its own width decides, wherever the view puts it (UI-202).
-  const compact = useWidthClass(header, (width, rem) => width > 0 && width < COMPACT_BELOW_REM * rem);
   const [modelOpen, setModelOpen] = useState(false);
   usePickModel(view, () => setModelOpen(true));
-  const model = (
-    <ModelSelect
-      threadId={summary.id}
-      view={view}
-      onChanged={refreshSession}
-      isOpen={modelOpen}
-      onOpenChange={setModelOpen}
-    />
-  );
   return (
     <ChatHeader
-      ref={header}
       className="omfp-thread-header"
       data-testid="thread-header"
       data-thread-id={summary.id}
       data-omfp-scope="header"
-      data-compact={compact || undefined}
-      bar={
-        compact ? undefined : (
-          <>
-            <Chips summary={summary} />
-            <UnavailableModel view={view} />
-            <div className="omfp-thread-header__session">
-              <ThinkingSelect threadId={summary.id} view={view} onChanged={refreshSession} />
-              <Usage threadId={summary.id} view={view} />
-            </div>
-          </>
-        )
-      }
     >
-      {compact ? (
-        <>
-          <Title threadId={summary.id} view={view} />
-          <HeaderState status={view.status} failure={view.failure} />
-          <BackgroundBadge threadId={summary.id} />
-          <PendingRestart threadId={summary.id} view={view} />
-          {model}
-          <More threadId={summary.id} summary={summary} view={view} onChanged={refreshSession} compact />
-        </>
-      ) : (
-        <>
-          <Title threadId={summary.id} view={view} />
-          <div className="omfp-thread-header__process">
-            <HeaderState status={view.status} failure={view.failure} />
-            <BackgroundBadge threadId={summary.id} />
-            <ProcessAction threadId={summary.id} view={view} />
-            <PendingRestart threadId={summary.id} view={view} />
-          </div>
-          {model}
-          <More threadId={summary.id} summary={summary} view={view} onChanged={refreshSession} compact={false} />
-        </>
-      )}
+      <Title threadId={summary.id} view={view} />
+      <HeaderState status={view.status} failure={view.failure} />
+      <PendingRestart threadId={summary.id} view={view} />
+      {/* Only while background work runs: the one way to it now that the default view has no Background tab. */}
+      <BackgroundBadge threadId={summary.id} />
+      <ModelSelect
+        threadId={summary.id}
+        view={view}
+        onChanged={refreshSession}
+        isOpen={modelOpen}
+        onOpenChange={setModelOpen}
+      />
+      <More threadId={summary.id} summary={summary} view={view} onChanged={refreshSession} />
     </ChatHeader>
   );
 }
 
 /**
- * The thread's `⋯` in a phone's mode line (UI-419), where the chat header gives way: the compact header's popover
- * (UI-202) with the model selector in it. `thread.pickModel` opens the popover with the model list. It stays mounted
+ * The thread's `⋯` in a phone's mode line (UI-419), where the chat header gives way: the header's popover (UI-202)
+ * with the model selector in it. `thread.pickModel` opens the popover with the model list. It stays mounted
  * while the `:` line hides the button (`shown` false), so `:model` stays registered there and opens the popover once
  * the line closes.
  */
@@ -215,7 +175,6 @@ export function ThreadMoreButton({ summary, shown }: { summary: ThreadSummary; s
       summary={summary}
       view={view}
       onChanged={refreshSession}
-      compact
       trigger={<ModeButton label={text.more} icon="ellipsis" data-testid="header-more" />}
       model={
         <ModelSelect
@@ -284,24 +243,22 @@ function usePickModel(view: HeaderView, open: () => void): void {
 }
 
 /**
- * The header's `⋯` (UI-482): a popover with why the process failed, rename, archive and delete, copying and exporting
- * the conversation (UI-793), compacting the context with an optional focus (UI-912); the compact header's (UI-202) adds
- * stop or restart, the thinking level, the fork and job lineage, context usage and cost, and in a phone's mode line the model
- * (UI-419). An action closes it.
+ * The header's `⋯` (UI-482): a popover with why the process failed, the saved model it could not use, rename, stop or
+ * restart, archive and delete, copying and exporting the conversation (UI-793), compacting the
+ * context with an optional focus (UI-912), the thinking level, the fork and job lineage, context usage and cost, and
+ * in a phone's mode line the model (UI-419). An action closes it.
  */
 function More({
   threadId,
   summary,
   view,
   onChanged,
-  compact,
   trigger,
   model,
   isOpen,
   onOpenChange,
 }: SessionProps & {
   summary: ThreadSummary;
-  compact: boolean;
   /** The button opening it; the header's bordered `⋯` by default. */
   trigger?: ReactNode;
   /** The model selector, where nothing beside the popover shows it. */
@@ -327,7 +284,7 @@ function More({
                 {view.failure}
               </p>
             )}
-            {compact && <UnavailableModel view={view} />}
+            <UnavailableModel view={view} />
             <div className="omfp-thread-header__actions">
               <Button
                 size="sm"
@@ -340,21 +297,17 @@ function More({
               >
                 {text.rename}
               </Button>
-              {compact && <ProcessAction threadId={threadId} view={view} onDone={close} />}
+              <ProcessAction threadId={threadId} view={view} onDone={close} />
             </div>
             <Lifecycle threadId={threadId} archived={view.archived} onDone={close} />
             <ConversationActions threadId={threadId} onDone={close} />
             {!view.archived && <Compaction threadId={threadId} onDone={close} />}
-            {compact && (
-              <>
-                {model}
-                <ThinkingSelect threadId={threadId} view={view} onChanged={onChanged} />
-                <Chips summary={summary} onDone={close} />
-                <div className="omfp-thread-header__actions">
-                  <Usage threadId={threadId} view={view} />
-                </div>
-              </>
-            )}
+            {model}
+            <ThinkingSelect threadId={threadId} view={view} onChanged={onChanged} />
+            <Chips summary={summary} onDone={close} />
+            <div className="omfp-thread-header__actions">
+              <Usage threadId={threadId} view={view} />
+            </div>
           </>
         )}
       </PopoverDialog>
@@ -1049,9 +1002,9 @@ function HeaderState({ status, failure }: { status: ThreadStatus; failure: strin
 }
 
 /**
- * `N in background` while background commands or subagents of the thread run (UI-274, UI-747), saying so in its
- * tooltip; a press shows `omfp:background` — its tab, or a floating panel when the view lacks it. Its own component:
- * only it follows the thread's events.
+ * The count of background commands and subagents of the thread while some run (UI-274, UI-747), an icon button beside
+ * the model that says what it counts in its tooltip and accessible name; a press shows `omfp:background` — its tab, or
+ * a tab of `main` (or a floating panel) when the view lacks it. Its own component: only it follows the thread's events.
  */
 function BackgroundBadge({ threadId }: { threadId: string }): ReactNode {
   const running = useRunningInBackground(threadId);
@@ -1059,14 +1012,17 @@ function BackgroundBadge({ threadId }: { threadId: string }): ReactNode {
   if (running === 0) {
     return null;
   }
+  const label = text.inBackground(running);
   return (
     <Button
       size="sm"
+      icon={<Icon name="loader-circle" />}
+      aria-label={label}
       data-testid="background-badge"
       data-count={running}
       onPress={() => reveal({ reference: "omfp:background", nonce: Date.now() })}
     >
-      <span title={text.inBackgroundTitle(running)}>{text.inBackground(running)}</span>
+      <span title={label}>{running}</span>
     </Button>
   );
 }

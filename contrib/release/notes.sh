@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ENV-060: print the tagged version's dated section from CHANGELOG.md.
+# ENV-060: print the tagged version's dated section from CHANGELOG.md, after the macOS install line (ENV-066).
 # Run from the checked-out release commit; no git history is needed.
 set -euo pipefail
 
@@ -35,4 +35,8 @@ if ! $has_content; then
     echo "CHANGELOG.md needs a non-empty dated section for $tag: ## $version — YYYY-MM-DD" >&2
     exit 1
 fi
+# ENV-066: the unnotarized app opens at once when curl downloads it; a browser's download needs Open Anyway first.
+printf '**macOS: install with `curl -fsSL https://github.com/aciceri/omfp/releases/download/%s/install.sh | sh`.** ' "$tag"
+printf 'Prefer it to the `.dmg`: the app is not notarized, so macOS opens a `.dmg` downloaded with a browser only after '
+printf 'System Settings → Privacy & Security → Open Anyway.\n'
 printf '%s' "$notes"

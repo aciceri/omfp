@@ -72,10 +72,14 @@ async fn fork_from_a_user_message_makes_a_new_thread_and_leaves_the_source_alone
             Ok((shown == format!("{title} (fork)")).then_some(()))
         })
         .await?;
+    // Where it comes from is the `⋯` popover's (UI-482).
+    journey.click("[data-testid=header-more]").await?;
     assert_eq!(
         journey.text("[data-testid=fork-lineage]").await?,
         format!("Forked from {title} at \u{201c}second question\u{201d}")
     );
+    journey.keys(thirtyfour::Key::Escape).await?;
+    journey.gone("[data-testid=header-more-dialog]").await?;
     transcript(
         &journey,
         &["first question", "FIRST-ANSWER", "second question"],
@@ -101,6 +105,7 @@ async fn fork_from_a_user_message_makes_a_new_thread_and_leaves_the_source_alone
     journey.screenshot("fork-forked").await?;
 
     // The lineage leads back to the source, which kept its conversation.
+    journey.click("[data-testid=header-more]").await?;
     journey.click("[data-testid=fork-lineage]").await?;
     journey.opened(&source).await?;
     transcript(

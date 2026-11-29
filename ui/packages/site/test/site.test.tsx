@@ -22,22 +22,17 @@ describe("project website", () => {
     expect(document.documentElement.dataset.colorScheme).toBe("dark");
   });
 
-  test("the Release-room carousel leads the page before the autoplaying film", () => {
-    const { container } = render(<Site videoUrl="https://example.test/film.mp4" />);
+  test("the carousel of real captures leads the page and steps through its views", () => {
+    const { container } = render(<Site />);
 
     const sections = [...container.querySelectorAll("main > section")];
-    expect(sections.slice(0, 2).map((section) => section.id)).toEqual(["showcase", "film"]);
+    expect(sections[0]?.id).toBe("showcase");
 
     const stage = screen.getByTestId("showcase-stage");
     expect(stage.dataset.slide).toBe("0");
     fireEvent.click(screen.getByRole("button", { name: "Next workspace" }));
     expect(stage.dataset.slide).toBe("1");
-
-    const video = container.querySelector("video");
-    expect(video?.autoplay).toBe(true);
-    expect(video?.muted).toBe(true);
-    expect(video?.loop).toBe(true);
-    expect(video?.controls).toBe(true);
+    expect(screen.getByRole("heading", { name: "A browser the agent can drive" }).tagName).toBe("H2");
   });
 
   test("the generated page loads Cloudflare Web Analytics without blocking rendering", () => {

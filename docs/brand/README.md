@@ -27,8 +27,8 @@ the SVGs here, the kit's `logo-paths.ts` and the desktop icon's `icon.html`; `ju
 nix develop -c just brand
 ```
 
-The screenshots come from the headless E2E journey `cargo test -p e2e --test screenshots a_busy_thread` (after
-`just build-web`, with `OMFP_SCREENSHOT_DIR` set): `omfp-a-thread-light.png` and `omfp-b-thread-dark.png`.
+The screenshots are the project site's first carousel view (see `ui/packages/site/README.md`): omfp 0.4.7 on a daemon
+with invented workspaces and data, in the dark and light schemes.
 
 ## Licence
 

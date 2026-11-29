@@ -7,10 +7,6 @@ const OVERVIEW = `${REPOSITORY}/blob/master/docs/overview.md`;
 
 type Scheme = "dark" | "light";
 
-interface SiteProps {
-  videoUrl?: string;
-}
-
 interface ActionLinkProps {
   children: ReactNode;
   href: string;
@@ -44,13 +40,13 @@ function Screenshot({ scheme }: { scheme: Scheme }) {
     >
       <div className="site-window__bar" aria-hidden="true">
         <LogoMark className="site-window__mark" />
-        <span>release room</span>
-        <span className="site-window__status">● 4 agents active</span>
+        <span>blog</span>
+        <span className="site-window__status">● 5 workspaces</span>
       </div>
       <picture>
         <img
           src={scheme === "dark" ? "./screenshot-dark.png" : "./screenshot-light.png"}
-          alt="omfp showing a running agent thread and its workspace"
+          alt="omfp with a conversation fixing a blog issue, and the open issues and uncommitted diff beside it"
         />
       </picture>
     </div>
@@ -59,40 +55,46 @@ function Screenshot({ scheme }: { scheme: Scheme }) {
 
 const SHOWCASE_SLIDES = [
   {
-    src: "./carousel/01-release-room.webp",
-    title: "One release, many agents",
-    description: "Coordinate agent tasks, CI checks, rollout health and the conversation in one release room.",
-    alt: "Release coordination workspace with conversation, agent tasks, CI checks and rollout health.",
+    src: "./carousel/01-blog.webp",
+    title: "Ask, and the panel appears",
+    description: "The agent fixes an issue and puts the open issues and the uncommitted diff next to the conversation.",
+    alt: "A conversation adding an RSS feed to a blog, beside its open GitHub issues and the uncommitted changes.",
   },
   {
-    src: "./carousel/05-film-restoration.webp",
-    title: "Make room for the image",
-    description: "Let the material lead: restoration preview, scene queue, analysis and a compact agent conversation.",
-    alt: "Film restoration workspace with archival before-and-after imagery, a scene queue and agent conversation.",
+    src: "./carousel/02-browser.webp",
+    title: "A browser the agent can drive",
+    description: "Open Show HN, ask for a five-point summary, and the rewrite opens as a tab under the page.",
+    alt: "A browser widget showing Show HN with a summary tab, and the agent's list of launches in the chat.",
   },
   {
-    src: "./carousel/02-performance-lab.webp",
-    title: "A workspace for the investigation",
-    description: "Keep flamegraphs, benchmark comparisons, findings and the next experiment in the same view.",
-    alt: "Performance investigation workspace with a flamegraph, benchmark comparisons and agent conversation.",
+    src: "./carousel/03-pr-review.webp",
+    title: "Review a pull request",
+    description: "The diff grouped by topic, CI and the review threads in one tab, the agent's remarks beside it.",
+    alt: "A pull request review widget with grouped changed files and diffs, beside the agent's review summary.",
   },
   {
-    src: "./carousel/04-robotics.webp",
-    title: "Follow the data into the physical world",
-    description: "Compare trajectories, inspect telemetry and keep the agent beside the evidence.",
-    alt: "Robot navigation workspace comparing warehouse trajectories, agent conversation and telemetry.",
+    src: "./carousel/04-homelab.webp",
+    title: "Run the homelab",
+    description: "Metrics, alerts and a live NixOS deploy, with the agent rolling the kernel bump across the fleet.",
+    alt: "An observatory of a NixOS fleet and a running deploy, beside the agent's rollout report.",
   },
   {
-    src: "./carousel/03-product-room.webp",
-    title: "The launch, not another backlog",
-    description: "Shape the room around dependencies, customer feedback, decisions and the work moving through them.",
-    alt: "Product launch workspace combining a kanban, dependencies, customer feedback and agent conversation.",
+    src: "./carousel/05-messages.webp",
+    title: "Every chat in one place",
+    description: "Bridged chats from every network; the agent reads a group and drafts the reply you asked for.",
+    alt: "A messaging widget with a group chat and the chat list, beside the agent's drafted reply.",
   },
   {
-    src: "./carousel/06-astronomy.webp",
-    title: "A different kind of night shift",
-    description: "Plan observing windows, exposure sequences and targets without leaving the conversation.",
-    alt: "Observatory workspace with a star map, observing windows, exposure sequences and agent conversation.",
+    src: "./carousel/06-agents.webp",
+    title: "Subagents, plans and questions",
+    description: "Two subagents fix two bugs in parallel; the plan stays visible and the agent asks before shipping.",
+    alt: "A conversation with a pending question form, beside the plan and the finished subagents.",
+  },
+  {
+    src: "./carousel/07-github-inbox.webp",
+    title: "An inbox for maintainers",
+    description: "Your pull requests, review requests and mentions on nixpkgs, and a nixpkgs-review report.",
+    alt: "A GitHub inbox of nixpkgs pull requests and mentions, beside the agent's nixpkgs-review report.",
   },
 ] as const;
 
@@ -157,6 +159,10 @@ function Showcase() {
             <br />
             Why should the interface be the same?
           </h1>
+          <p className="site-hero__note">
+            Real omfp views from my own workspaces. I asked an agent to replace the private content (names, chats,
+            repositories, conversations) with invented data.
+          </p>
         </div>
       </header>
 
@@ -229,54 +235,6 @@ function Showcase() {
   );
 }
 
-function Film({ videoUrl }: { videoUrl: string }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (video === null) return;
-    video.muted = true;
-    const start = () => {
-      const started = video.play();
-      if (started !== undefined) void started.catch(() => undefined);
-    };
-    if (typeof IntersectionObserver === "undefined") {
-      start();
-      return;
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting === true) {
-          start();
-        } else {
-          video.pause();
-        }
-      },
-      { threshold: 0.35 },
-    );
-    observer.observe(video);
-    return () => observer.disconnect();
-  }, []);
-
-  return (
-    <section className="site-section site-film" id="film" aria-labelledby="film-title">
-      <div className="site-film__frame">
-        <video ref={videoRef} autoPlay muted controls loop playsInline preload="auto" poster="./screenshot-dark.png">
-          <source src={videoUrl} type="video/mp4" />
-        </video>
-      </div>
-      <div className="site-section__copy">
-        <p className="site-kicker">one-minute product demo</p>
-        <h2 id="film-title">Your workflow is not standard. Your interface should not be either.</h2>
-        <p>
-          Watch agents connect the tools a release needs, split the work, review a patch, and reshape the workspace
-          around the job.
-        </p>
-      </div>
-    </section>
-  );
-}
-
 const FEATURES = [
   {
     icon: "folder-git-2" as const,
@@ -300,7 +258,7 @@ const FEATURES = [
   },
 ];
 
-export function Site({ videoUrl }: SiteProps) {
+export function Site() {
   const [scheme, setScheme] = useState<Scheme>("dark");
   useEffect(() => {
     document.documentElement.dataset.colorScheme = scheme;
@@ -318,7 +276,6 @@ export function Site({ videoUrl }: SiteProps) {
           <Wordmark />
         </a>
         <nav aria-label="Main navigation">
-          {videoUrl !== undefined && <a href="#film">film</a>}
           <a href="#why">why omfp</a>
           <a href={OVERVIEW}>how it works</a>
           <a href={REPOSITORY}>source</a>
@@ -328,7 +285,6 @@ export function Site({ videoUrl }: SiteProps) {
 
       <main id="top">
         <Showcase />
-        {videoUrl !== undefined && <Film videoUrl={videoUrl} />}
 
         <section className="site-hero" aria-labelledby="hero-title">
           <div className="site-hero__copy">

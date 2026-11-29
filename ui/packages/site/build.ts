@@ -5,7 +5,6 @@ import { indexHtml } from "./index-html.ts";
 const root = import.meta.dir;
 const repository = join(root, "../../..");
 const outdir = process.env.OMFP_SITE_OUT || join(root, "dist");
-const videoUrl = process.env.OMFP_SITE_VIDEO_URL ?? "";
 
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
@@ -17,7 +16,6 @@ const result = await Bun.build({
   sourcemap: "linked",
   external: ["/fonts/*"],
   target: "browser",
-  define: { __OMFP_SITE_VIDEO_URL__: JSON.stringify(videoUrl) },
   naming: "[name]-[hash].[ext]",
 });
 if (!result.success) {

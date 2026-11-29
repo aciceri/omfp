@@ -9,10 +9,11 @@
 
 <sub>The f stands for fabulous, right?</sub>
 
-A browser and desktop app for the
-[oh-my-pi](https://github.com/can1357/oh-my-pi) coding agent. Agents work in
-parallel and reshape the interface around the work as it changes. Each
-conversation has its own oh-my-pi running in the background.
+Different work needs different interfaces, not always the same chat with an
+agent. In omfp, agents shape the interface around the work as it changes, and
+several of them work in parallel, each conversation with its own
+[oh-my-pi](https://github.com/can1357/oh-my-pi) coding agent running in the
+background. In your browser, on your phone or as a desktop app.
 
 - **Agents reshape the UI live.** Everything around the chat is made of React
   widgets. Ask for a test dashboard or a deploy button and it shows up live;

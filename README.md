@@ -20,6 +20,9 @@ conversation has its own oh-my-pi running in the background.
 - **Run agents in parallel.** Every conversation (a thread) is a separate
   oh-my-pi and keeps working when you close the window. Pick it up from your
   laptop or your phone.
+- **Agents on a schedule.** Workspaces declare jobs: shell commands or agent
+  prompts run by hand, on a cron schedule or as services, like a nightly
+  cleanup or a morning digest.
 - **Workspaces are directories.** Keep repositories, worktrees, skills and
   omfp's view and widget declarations together. Threads share the directory;
   its contents remain ordinary files.

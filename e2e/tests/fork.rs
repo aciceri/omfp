@@ -105,6 +105,7 @@ async fn fork_from_a_user_message_makes_a_new_thread_and_leaves_the_source_alone
     journey.screenshot("fork-forked").await?;
 
     // The lineage leads back to the source, which kept its conversation.
+    journey.click("[data-testid=header-more]").await?;
     journey.click("[data-testid=fork-lineage]").await?;
     journey.opened(&source).await?;
     transcript(

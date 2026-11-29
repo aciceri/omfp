@@ -19,6 +19,12 @@ The version's section is also the source of the GitHub release notes.
 - A workspace whose `views.json` changed from a row to a column no longer stretches the header over most of the
   window, hiding the conversation under it.
 - The model's brain button is centred in its square.
+- When the desktop app cannot start its daemon (say, data of an older omfp it cannot read), its window says why and
+  shows the end of `daemon.log` instead of staying blank.
+- With another program on port 7420, the desktop app starts its daemon on a free port at once, without a `cannot
+  listen` error in the daemon's log.
+- On macOS, `xattr -dr com.apple.quarantine /Applications/omfp.app` clears the whole app without a `Permission denied`
+  for each of its web files.
 
 ## 0.4.7 — 2026-11-28
 

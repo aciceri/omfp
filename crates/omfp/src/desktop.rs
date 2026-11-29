@@ -204,7 +204,14 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
             in_process = Some(handle);
             started
         } else {
-            let addr = plan.find_or_start()?;
+            let addr = match plan.find_or_start() {
+                Ok(addr) => addr,
+                // UI-1004: a launch from the Dock or a launcher has no terminal: the window says what went wrong.
+                Err(error) if smoke.is_none() => {
+                    return show_start_failure(&error, &plan.data_dir, args);
+                }
+                Err(error) => return Err(error),
+            };
             let token = match &args.token {
                 Some(token) => token.clone(),
                 None => read_token(&plan.data_dir)?,
@@ -230,6 +237,69 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
         runtime.block_on(handle.shutdown())?;
     }
     Ok(code)
+}
+
+/// The lines of the daemon's log the start-failure page shows (UI-1004).
+const FAILURE_LOG_LINES: usize = 20;
+
+/// Opens the window on a page saying why the local daemon did not start (UI-1004): the error, the log's path and its
+/// last lines; the process then ends with status 1 once the window closes.
+fn show_start_failure(error: &anyhow::Error, data_dir: &Path, args: &Args) -> anyhow::Result<i32> {
+    note!("omfp desktop: {error:#}");
+    let log = DataDir::new(data_dir).daemon_log();
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let tail = lines[lines.len().saturating_sub(FAILURE_LOG_LINES)..].join("\n");
+    let page = start_failure_page(&format!("{error:#}"), &log, &tail);
+    let url = Url::parse(&format!(
+        "data:text/html;charset=utf-8,{}",
+        percent_encoded(&page)
+    ))?;
+    open_window(
+        url,
+        &data_dir.join("webview"),
+        None,
+        new_window_command(args, data_dir),
+    )?;
+    Ok(1)
+}
+
+/// The start-failure page (UI-1004): what failed, where the daemon's log is, its last lines, and what usually fixes it,
+/// in the system's colour scheme.
+#[must_use]
+pub fn start_failure_page(error: &str, log: &Path, tail: &str) -> String {
+    let escape = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>omfp could not start</title>\
+         <style>:root{{color-scheme:light dark;font-family:system-ui,sans-serif}}body{{max-width:46rem;margin:3rem auto;\
+         padding:0 1.5rem;line-height:1.5}}pre{{white-space:pre-wrap;word-break:break-word;padding:1rem;\
+         border:1px solid #8884;border-radius:6px;font-size:.85rem}}code{{word-break:break-all}}</style></head><body>\
+         <h1>omfp could not start its daemon</h1><p>{error}</p>\
+         <p>Its log is <code>{log}</code>; its last lines:</p><pre>{tail}</pre>\
+         <p>Fix what it says, then open omfp again. Data of an older omfp it cannot read can be moved aside: \
+         omfp then starts afresh.</p></body></html>",
+        error = escape(error),
+        log = escape(&log.display().to_string()),
+        tail = escape(tail),
+    )
+}
+
+/// `text` with every byte but ASCII letters and digits as `%XX`, for a `data:` URL.
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len() * 3);
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 /// The base URL of `--connect`: `http(s)://host[:port][/path]`; a URL without a scheme is `http://`.
@@ -852,6 +922,31 @@ mod tests {
     use omfp_protocol::method::ThemeGet;
 
     use super::*;
+
+    // spec: UI-1004
+    #[test]
+    fn a_daemon_that_cannot_start_shows_its_error_and_log_tail_in_a_data_url_page() {
+        let page = start_failure_page(
+            "omfp daemon exited (exit status: 1), see /d/daemon.log",
+            Path::new("/d/daemon.log"),
+            "cannot open the database: <schema 10>",
+        );
+        for shown in [
+            "omfp could not start its daemon",
+            "omfp daemon exited (exit status: 1), see /d/daemon.log",
+            "<code>/d/daemon.log</code>",
+            "cannot open the database: &lt;schema 10&gt;",
+        ] {
+            assert!(page.contains(shown), "{shown:?} missing: {page}");
+        }
+        let url = Url::parse(&format!(
+            "data:text/html;charset=utf-8,{}",
+            percent_encoded(&page)
+        ))
+        .unwrap();
+        assert_eq!(navigation(&url, "http://127.0.0.1:7420"), Navigation::Allow);
+        assert!(!url.as_str().contains('<'), "{url}");
+    }
 
     #[derive(Debug, clap::Parser)]
     struct Line {

@@ -657,7 +657,9 @@ function Cells({
             <div
               className="omfp-view__cell"
               hidden={(tabbed && index !== selected) || gone(index)}
-              style={shown === undefined || tabbed ? undefined : { flexGrow: shown[index] }}
+              // A content-tall cell (the header) never takes a weight: the window's sizes of this path may come from
+              // another container that stood there before (`views.json` changed), which would stretch it.
+              style={shown === undefined || tabbed || fixed(index) ? undefined : { flexGrow: shown[index] }}
             >
               <Node tree={child} path={id} scope={scope} />
             </div>

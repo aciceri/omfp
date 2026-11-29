@@ -56,7 +56,7 @@ async fn a_subagent_opens_under_its_background_row_with_its_transcript_and_steer
     journey
         .until("the badge", async |page| {
             let badge = page.text("[data-testid=background-badge]").await?;
-            Ok((badge == "1 in background").then_some(()))
+            Ok((badge == "1").then_some(()))
         })
         .await?;
     journey.click("[data-testid=background-badge]").await?;

@@ -570,7 +570,7 @@ describe("one meaning of job", () => {
       shell.background.noneHint,
       shell.background.showJob("bg_1"),
       chat.tool.backgroundCommand("bg_1"),
-      shell.header.inBackgroundTitle(2),
+      shell.header.inBackground(2),
       shell.commands.stopDescription,
     ];
     expect(named.filter((text) => !/background command/i.test(text) || /\bjobs?\b/.test(text))).toEqual([]);

@@ -197,7 +197,13 @@ export function Select({
     >
       <Label className={cx("omfp-field__label", hideLabel && "omfp-visually-hidden")}>{label}</Label>
       <AriaButton className="omfp-select__button">
-        {iconOnly ? <span title={selected === undefined ? label : `${label}: ${selected}`}>{icon}</span> : icon}
+        {iconOnly ? (
+          <span className="omfp-select__icon" title={selected === undefined ? label : `${label}: ${selected}`}>
+            {icon}
+          </span>
+        ) : (
+          icon
+        )}
         {prefix !== undefined && <span className="omfp-select__prefix">{prefix}</span>}
         <SelectValue<SelectItem> className={cx("omfp-select__value", iconOnly && "omfp-visually-hidden")}>
           {({ isPlaceholder, selectedText, defaultChildren }) => (isPlaceholder ? defaultChildren : selectedText)}

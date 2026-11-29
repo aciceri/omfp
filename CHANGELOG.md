@@ -7,6 +7,19 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+
+- The thread header is one row at every width: title, state, the background count, the model's brain button and `⋯`;
+  stop or restart, the thinking level, context use and cost moved into `⋯`.
+- Background work shows as a small button with its count beside the model; in the list it opens, each row says
+  whether it is a `command` or a `subagent`.
+
+### Fixed
+
+- A workspace whose `views.json` changed from a row to a column no longer stretches the header over most of the
+  window, hiding the conversation under it.
+- The model's brain button is centred in its square.
+
 ## 0.4.7 — 2026-11-28
 
 ### Added

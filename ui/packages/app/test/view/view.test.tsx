@@ -12,7 +12,7 @@ import { ViewRenderer } from "../../src/view/render.tsx";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { PANE_SIZES } from "../../src/view/sizes.ts";
 import { DEFAULT_MANIFEST, DEFAULT_VIEW, type ResolvedView, resolveViews } from "../../src/view/views.ts";
-import { renderWithHost } from "../support/host.tsx";
+import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
 
@@ -272,5 +272,24 @@ describe("splitters", () => {
     fireEvent.keyDown(col ?? document.body, { key: "ArrowDown" });
     fireEvent.keyDown(col ?? document.body, { key: "Enter" });
     expect(host.window.get(PANE_SIZES)).toEqual({ "-/v/0": [3, 1], "-/v/0.0": [1.1, 0.9] });
+  });
+
+  // spec: UI-206
+  test("a header cell never takes a stored weight, even one a former row left at its path", () => {
+    const window = testHost();
+    // Sizes the window kept while `0` was a row of two cells (chat and side), before views.json made it a column.
+    window.host.window.set(PANE_SIZES, { "-/v/0": [3.15, 0.85] });
+    const header: WidgetComponent = () => <span data-testid="head">head</span>;
+    renderWithHost(
+      <ViewRenderer
+        view={only({ views: { v: { layout: ["col", {}, "omfp:header", "omfp:named"] } } })}
+        registry={new Map([...registry, ["omfp:header", header]])}
+      />,
+      window,
+    );
+    const cells = screen
+      .getByTestId("view")
+      .querySelectorAll<HTMLElement>(":scope > [data-layout=col] > .omfp-view__cell");
+    expect([...cells].map((cell) => cell.style.flexGrow)).toEqual(["", "0.85"]);
   });
 });

@@ -51,7 +51,7 @@ async fn shots(journey: &Journey, width: u32) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Wide: the left column, its splitter and the view's splitters; no strip; the full header on two rows.
+/// Wide: the left column, its splitter and the view's splitters; no strip; the header on one row.
 async fn wide(journey: &Journey) -> anyhow::Result<()> {
     layout(journey, "wide").await?;
     // The desktop journeys have a mouse (TST-116): hover rules apply, the touch rules do not.
@@ -66,20 +66,9 @@ async fn wide(journey: &Journey) -> anyhow::Result<()> {
     anyhow::ensure!(journey.count("[data-testid=left-splitter]").await? == 1);
     anyhow::ensure!(journey.count("[data-testid=left-strip]").await? == 0);
     anyhow::ensure!(journey.count("[data-testid=splitter]").await? > 0);
-    // The full header keeps its chips and the session controls on one bar (two rows, not three).
-    let bar = height(
-        journey,
-        "[data-testid=thread-header] .omfp-chat-header__bar",
-    )
-    .await?;
-    anyhow::ensure!(bar < 40.0, "the header's bar wraps: {bar} px tall");
-    // Its top row stays one line with a title too long for it: the title gives way, the controls do not wrap.
-    let top = height(
-        journey,
-        "[data-testid=thread-header] .omfp-chat-header__top",
-    )
-    .await?;
-    anyhow::ensure!(top < 40.0, "the header's top row wraps: {top} px tall");
+    // The header is one row with a title too long for it: the title gives way, the controls do not wrap (UI-202).
+    let header = height(journey, "[data-testid=thread-header]").await?;
+    anyhow::ensure!(header < 64.0, "the header wraps: {header} px tall");
     journey.fits("[data-testid=thread-header]").await?;
     // The composer's text and caret start at its bar's first chip (UI-337).
     anyhow::ensure!(journey.composer_aligned("[data-testid=composer]").await? == 1);

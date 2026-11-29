@@ -7,6 +7,12 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- macOS install without the Open Anyway step:
+  `curl -fsSL https://github.com/aciceri/omfp/releases/latest/download/install.sh | sh` downloads the app, checks it
+  against `SHA256SUMS` and puts it in `/Applications`; release notes recommend it first.
+
 ### Changed
 
 - The thread header is one row at every width: title, state, the background count, the model's brain button and `⋯`;

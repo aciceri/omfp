@@ -99,8 +99,11 @@ microphone again after each update. The daemon keeps its data in `~/.local/share
 **Without Nix**: download from the [releases](https://github.com/aciceri/omfp/releases); each one comes with its own
 oh-my-pi, and you need git.
 
-- **macOS (Apple silicon, macOS 14.5+)**: open `omfp-<version>-macos-arm64.dmg` and drag omfp to Applications. Unless a
-  release says it is notarized, macOS refuses to open it the first time: open it once, then allow it in System
+- **macOS (Apple silicon, macOS 14.5+)**: run
+  `curl -fsSL https://github.com/aciceri/omfp/releases/latest/download/install.sh | sh`. It downloads the app,
+  checks it against `SHA256SUMS` and puts it in `/Applications` (`OMFP_APPLICATIONS=~/Applications` for another
+  folder); run it again to update. Or open `omfp-<version>-macos-arm64.dmg` and drag omfp to Applications: unless a
+  release says it is notarized, macOS then refuses to open it the first time: open it once, then allow it in System
   Settings → Privacy & Security → Open Anyway (or run `xattr -dr com.apple.quarantine /Applications/omfp.app`).
 - **Linux desktop (x86_64, Flatpak)**: `flatpak install --user omfp-<version>-linux-x86_64.flatpak`, then start omfp
   from your app menu or with `flatpak run io.github.aciceri.omfp desktop`. The window lives in the sandbox, but

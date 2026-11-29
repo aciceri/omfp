@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ENV-063: the macOS arm64 download, `omfp-<version>-macos-arm64.dmg` and `.zip` in the directory `$1`: `omfp.app`
-# without a Nix store path:
+# ENV-063: the macOS arm64 download, `omfp-<version>-macos-arm64.dmg` and `.zip` in the directory `$1`, with the
+# release's `install.sh` (ENV-066) for that version; `omfp.app` without a Nix store path:
 #
 #   Contents/Info.plist          crates/omfp/Info.plist with the version (bundle id, NSMicrophoneUsageDescription)
 #   Contents/MacOS/omfp          the desktop build; run without arguments it opens `omfp desktop`
@@ -146,5 +146,8 @@ if [[ -n $notarizing ]]; then
     notarize "$out/$name.dmg"
     /usr/bin/xcrun stapler staple "$out/$name.dmg"
 fi
+sed "s/@VERSION@/$version/g" "$root/contrib/release/install.sh" > "$out/install.sh"
+chmod +x "$out/install.sh"
 echo "$out/$name.dmg"
 echo "$out/$name.zip"
+echo "$out/install.sh"

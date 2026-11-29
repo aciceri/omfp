@@ -275,7 +275,7 @@ describe("splitters", () => {
   });
 
   // spec: UI-206
-  test("a header cell never takes a stored weight, even one a former row left at its path", () => {
+  test("a header cell never takes a stored weight and the other cells share the whole room, whatever a former row left", () => {
     const window = testHost();
     // Sizes the window kept while `0` was a row of two cells (chat and side), before views.json made it a column.
     window.host.window.set(PANE_SIZES, { "-/v/0": [3.15, 0.85] });
@@ -290,6 +290,7 @@ describe("splitters", () => {
     const cells = screen
       .getByTestId("view")
       .querySelectorAll<HTMLElement>(":scope > [data-layout=col] > .omfp-view__cell");
-    expect([...cells].map((cell) => cell.style.flexGrow)).toEqual(["", "0.85"]);
+    // The chat's cell takes all the room: a weight under 1 would leave part of it empty.
+    expect([...cells].map((cell) => cell.style.flexGrow)).toEqual(["", "1"]);
   });
 });

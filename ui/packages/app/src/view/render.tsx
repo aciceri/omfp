@@ -567,11 +567,18 @@ function Cells({
     const child = tree.children[index];
     return tree.kind === "col" && child?.kind === "widget" && FIXED_WIDGETS.includes(child.name);
   };
+  // A content-tall cell (the header) never takes a weight, and beside one the others share the whole free room: the
+  // window's sizes of this path may come from another container that stood there before (`views.json` changed), whose
+  // weights would stretch the header or, summing under 1, leave part of the room empty.
+  const indices = tree.children.map((_, index) => index);
+  const flexible = indices.filter((index) => !fixed(index));
+  const total = flexible.reduce((sum, index) => sum + (shown?.[index] ?? 1), 0);
+  const scale = flexible.length === indices.length || total === 0 ? 1 : flexible.length / total;
+  const grow = (index: number) => (shown === undefined || fixed(index) ? undefined : (shown[index] ?? 1) * scale);
   // Every `row` is tabs on a phone, and a `col` without the conversation (a header over the chat stays stacked).
   const boxes = tree.kind === "col" && !holdsChat(tree);
   const tabbed = phone && (tree.kind === "row" || boxes);
   const chat = tabbed && path === "0" ? chatCell(tree) : undefined;
-  const indices = tree.children.map((_, index) => index);
   const choices = chat === undefined ? indices : area === "chat" ? [chat] : indices.filter((index) => index !== chat);
   const [picked, setPicked] = useState<number>();
   const selected = picked !== undefined && choices.includes(picked) ? picked : (choices[0] ?? 0);
@@ -632,6 +639,7 @@ function Cells({
         const id = `${path}.${index}`;
         const before = shown?.[index - 1] ?? 1;
         const after = shown?.[index] ?? 1;
+        const weight = tabbed ? undefined : grow(index);
         return (
           <Fragment key={keys[index]}>
             {resizable && index > 0 && !fixed(index - 1) && !fixed(index) && !gone(index - 1) && !gone(index) && (
@@ -657,9 +665,7 @@ function Cells({
             <div
               className="omfp-view__cell"
               hidden={(tabbed && index !== selected) || gone(index)}
-              // A content-tall cell (the header) never takes a weight: the window's sizes of this path may come from
-              // another container that stood there before (`views.json` changed), which would stretch it.
-              style={shown === undefined || tabbed || fixed(index) ? undefined : { flexGrow: shown[index] }}
+              style={weight === undefined ? undefined : { flexGrow: weight }}
             >
               <Node tree={child} path={id} scope={scope} />
             </div>

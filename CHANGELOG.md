@@ -7,6 +7,14 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+## 0.4.9 — 2026-11-29
+
+### Changed
+
+- The README and the project site show real captures of omfp, a phone one included, in place of the illustrative
+  compositions, and the site no longer has the promotional film; the overview says omfp is built for yolo mode and
+  that providers' terms are between you and your provider.
+
 ### Fixed
 
 - The macOS `install.sh` no longer stops with `version: unbound variable` in a terminal whose locale is not UTF-8

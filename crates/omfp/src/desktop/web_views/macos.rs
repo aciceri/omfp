@@ -18,7 +18,7 @@ use tauri::{LogicalPosition, LogicalSize, Manager as _, Url, Webview, WebviewUrl
 use super::{
     Command, Engine, MAX_PAGE_MESSAGE, Message, PagePost, Placement, SCHEME, Setup, Transport,
     Views, channel_script, focused_call, loaded_call, location_script, message_call,
-    navigated_call, page_post, posted, shows, view_loads,
+    navigated_call, opened_call, page_post, posted, shows, view_loads,
 };
 
 /// The views of the window once it exists, shared with its navigation handler, which runs before the window is built.
@@ -120,8 +120,8 @@ impl Children {
 impl Engine for Children {
     type View = Webview;
 
-    /// A link to a new window opens in the view itself (UI-684); the page gets its widget's scripts and channel
-    /// (UI-687).
+    /// A link to a new window opens in the view itself (UI-684), or goes to the widget when it opens new windows itself
+    /// (UI-696); the page gets its widget's scripts and channel (UI-687).
     fn open(&mut self, id: &str, url: &str, setup: &Setup, key: &str) -> Option<Webview> {
         let url = Url::parse(url).ok()?;
         let Some(parent) = self.window.app_handle().get_window(self.window.label()) else {
@@ -136,6 +136,7 @@ impl Engine for Children {
         let (messages, origin) = ((self.window.clone(), id.to_owned()), self.origin.clone());
         let (focus, focus_label) = (Arc::clone(&self.focus), label.clone());
         let new_window_origin = self.origin.clone();
+        let (opener, opened, windows) = (self.window.clone(), id.to_owned(), setup.windows);
         let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
             .data_store_identifier(self.store)
             // UI-684: no permission. Wry grants a request nobody answers, and the app may hold the microphone for live
@@ -175,8 +176,12 @@ impl Engine for Children {
                     Self::tell(&window, loaded_call(&placeholder));
                 }
             })
+            // WKWebView asks only for the new windows it lets through: a script's `window.open` without a user's
+            // gesture never gets here, so every request here counts as the user's (UI-696).
             .on_new_window(move |url, _| {
-                if shows(&url, &new_window_origin)
+                if windows && shows(&url, &new_window_origin) {
+                    Self::tell(&opener, opened_call(&opened, url.as_str(), true));
+                } else if shows(&url, &new_window_origin)
                     && let Some(view) = app.get_webview(&own)
                     && let Err(error) = view.navigate(url)
                 {

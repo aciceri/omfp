@@ -37,7 +37,8 @@ use webkit2gtk::{
 use super::{
     CAPTURE_TIMEOUT, Command, Engine, MAX_PAGE_MESSAGE, Message, PAGE_HANDLER, Placement, Setup,
     Transport, Views, channel_script, focused_call, freeze_call, handler, loaded_call,
-    message_call, navigated_call, parse_message, shows, thaw_call, unavailable_call, view_loads,
+    message_call, navigated_call, opened_call, parse_message, shows, thaw_call, unavailable_call,
+    view_loads,
 };
 
 /// The views of the window: GTK widgets over its page.
@@ -288,8 +289,9 @@ fn report(window: &WebviewWindow, id: &str, view: &WebView) {
 impl Engine for Gtk {
     type View = WebView;
 
-    /// A link to a new window opens in the view itself (UI-684); the view gets no permission (`WebKitGTK` denies the
-    /// requests nobody handles), and only its widget's scripts (UI-687).
+    /// A link to a new window opens in the view itself (UI-684), or goes to the widget when it opens new windows itself
+    /// (UI-696); the view gets no permission (`WebKitGTK` denies the requests nobody handles), and only its widget's
+    /// scripts (UI-687).
     fn open(&mut self, id: &str, url: &str, setup: &Setup, key: &str) -> Option<WebView> {
         // UI-689: no page outside the sandbox; the placeholder says why.
         let context = match web_context(&self.data) {
@@ -358,12 +360,20 @@ impl Engine for Gtk {
             true
         });
         let origin = self.origin.clone();
+        let (window, placeholder, windows) = (self.window.clone(), id.to_owned(), setup.windows);
+        // A link to a new window: a `target="_blank"` link, a middle or Ctrl click, the context menu's "Open Link in New
+        // Window", `window.open`. No new view is ever made, so the new page has no `window.opener`.
         view.connect_create(move |view, action| {
             let target = action.clone().request().and_then(|request| request.uri());
             if let Some(target) =
                 target.filter(|target| Url::parse(target).is_ok_and(|url| shows(&url, &origin)))
             {
-                view.load_uri(&target);
+                if windows {
+                    let gesture = action.is_user_gesture();
+                    tell(&window, opened_call(&placeholder, &target, gesture));
+                } else {
+                    view.load_uri(&target);
+                }
             }
             None
         });

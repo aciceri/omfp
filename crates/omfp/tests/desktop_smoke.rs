@@ -637,6 +637,106 @@ fn a_native_views_page_runs_its_scripts_and_posts_to_its_widget() {
     );
 }
 
+// spec: TST-033, UI-696
+#[cfg(target_os = "linux")]
+#[test]
+fn a_native_views_link_to_a_new_window_goes_to_its_widget_and_loads_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspaces = dir.path().join("workspaces");
+    let (base, requests) = serve_native_page();
+    // The widget has `onOpenWindow` (`windows` in its setup) and records each request. Its messages run in the page as
+    // a user's gesture would, so on its word the page asks for new windows twice: a `target="_blank"` link it clicks,
+    // then `window.open`. The view must load neither.
+    let script = r#"window.omfp.listen((asked) => {
+  if (asked === "link") {
+    const link = document.createElement("a");
+    link.href = "/blank";
+    link.target = "_blank";
+    document.body.append(link);
+    link.click();
+  } else if (asked === "open") {
+    window.open("/popup");
+  }
+});
+addEventListener("load", () => window.omfp.post("ready"));"#;
+    let config = dir.path().join(".config/omfp");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("init.ts"),
+        format!(
+            r#"export default function init() {{
+  const placeholder = document.createElement("div");
+  placeholder.style.cssText = "position:fixed;left:0;top:0;width:320px;height:240px;z-index:2147483647";
+  placeholder.dataset.omfpWebView = "windows";
+  placeholder.dataset.url = "{base}/page";
+  placeholder.dataset.setup = JSON.stringify({{ scripts: [{script}], channel: true, windows: true }});
+  const views = window.__omfpWebViews;
+  placeholder.addEventListener("omfp-web-view-message", (event) => {{
+    if (event.detail.data === "ready") views.post("windows", JSON.stringify("link"));
+  }});
+  const opened = [];
+  placeholder.addEventListener("omfp-web-view-open", (event) => {{
+    opened.push(event.detail);
+    document.body.dataset.smoke = JSON.stringify(opened);
+    if (opened.length === 1) views.post("windows", JSON.stringify("open"));
+    if (opened.length === 2) document.body.dataset.opened = "";
+  }});
+  document.body.append(placeholder);
+  return () => placeholder.remove();
+}}
+"#,
+            script = serde_json::Value::from(script)
+        ),
+    )
+    .unwrap();
+    let _daemon = BackgroundDaemon(&data);
+    let web = web_bundle();
+    let output = desktop_with(
+        dir.path(),
+        &[
+            ("OMFP_SMOKE", "local"),
+            ("OMFP_SMOKE_WAIT", "body[data-opened]"),
+            ("ANTHROPIC_API_KEY", "sk-ant-omfp-test"),
+        ],
+        &[
+            "--data-dir",
+            data.to_str().unwrap(),
+            "--",
+            "--static-dir",
+            web.to_str().unwrap(),
+            "--workspaces-root",
+            workspaces.to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let state: serde_json::Value = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("OMFP_SMOKE_READY "))
+        .map(|json| serde_json::from_str(json).unwrap())
+        .expect("the ready line");
+    let opened: serde_json::Value = serde_json::from_str(state["smoke"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        opened,
+        serde_json::json!([
+            { "url": format!("{base}/blank"), "userGesture": true },
+            { "url": format!("{base}/popup"), "userGesture": true },
+        ])
+    );
+    // The view loaded its page and nothing else; a connection WebKit opens ahead for a link and closes unused sends
+    // no request line.
+    let pages: Vec<String> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| !line.is_empty() && !line.contains("/favicon.ico"))
+        .cloned()
+        .collect();
+    assert_eq!(pages, ["GET /page HTTP/1.1"], "{opened}");
+}
+
 // spec: TST-033, UI-687, UI-688
 #[cfg(target_os = "linux")]
 #[test]

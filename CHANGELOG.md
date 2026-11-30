@@ -7,6 +7,13 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- Widgets can open a web page's links to new windows themselves: the kit's `WebView` takes
+  `onOpenWindow({ url, userGesture })`, called for `target="_blank"` links, middle and Ctrl clicks, the context menu's
+  "Open Link in New Window" and `window.open` instead of loading them in the same view (desktop app only). A browser
+  widget can open them in a new tab; `userGesture` is `false` for a script's `window.open` without a click.
+
 ### Fixed
 
 - Web pages in widgets (`WebView`, `omfp:web`) no longer lose their sign-ins when several `omfp desktop` windows are

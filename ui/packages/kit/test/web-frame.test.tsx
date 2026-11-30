@@ -1,6 +1,6 @@
 /**
- * L1: the kit's web view and web frame (UI-670..UI-675, UI-682, UI-685, UI-687, UI-688): the URLs they show, the
- * sandbox, the bare view and its handle, the frame's toolbar and its refusal hint.
+ * L1: the kit's web view and web frame (UI-670..UI-675, UI-682, UI-685, UI-687, UI-688, UI-696): the URLs they show,
+ * the sandbox, the bare view and its handle, the frame's toolbar and its refusal hint.
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
@@ -13,6 +13,7 @@ import {
   WebView,
   type WebViewHandle,
   type WebViewLocation,
+  type WebViewWindowRequest,
   webFrameUrl,
 } from "../src/index.ts";
 
@@ -328,12 +329,34 @@ describe("WebView in a window that draws web pages (UI-682)", () => {
     const messages: unknown[] = [];
     const { rerender } = render(<WebView url="https://example.com/" />);
     const setup = () => JSON.parse(screen.getByTestId("web-view-native").getAttribute("data-setup") ?? "null");
-    expect(setup()).toEqual({ scripts: [], channel: false });
+    expect(setup()).toEqual({ scripts: [], channel: false, windows: false });
     rerender(<WebView url="https://example.com/" scripts={["hide()"]} onMessage={(data) => messages.push(data)} />);
-    expect(setup()).toEqual({ scripts: ["hide()"], channel: true });
+    expect(setup()).toEqual({ scripts: ["hide()"], channel: true, windows: false });
     const placeholder = screen.getByTestId("web-view-native");
     placeholder.dispatchEvent(new CustomEvent("omfp-web-view-message", { detail: { data: { n: 1 } } }));
     expect(messages).toEqual([{ n: 1 }]);
+  });
+
+  // spec: UI-696
+  test("tells the window whether the widget opens new windows, and hands it each page's request", () => {
+    const requests: WebViewWindowRequest[] = [];
+    const { rerender } = render(<WebView url="https://example.com/" />);
+    const setup = () => JSON.parse(screen.getByTestId("web-view-native").getAttribute("data-setup") ?? "null");
+    expect(setup().windows).toBe(false);
+    rerender(<WebView url="https://example.com/" onOpenWindow={(request) => requests.push(request)} />);
+    expect(setup().windows).toBe(true);
+    const placeholder = screen.getByTestId("web-view-native");
+    const open = (detail: unknown) => placeholder.dispatchEvent(new CustomEvent("omfp-web-view-open", { detail }));
+    open({ url: "https://example.com/a", userGesture: true });
+    open({ url: "https://example.com/popup", userGesture: false });
+    // Not a request: no URL, or no word on the gesture.
+    open({ url: 3, userGesture: true });
+    open({ url: "https://example.com/b" });
+    open(null);
+    expect(requests).toEqual([
+      { url: "https://example.com/a", userGesture: true },
+      { url: "https://example.com/popup", userGesture: false },
+    ]);
   });
 
   // spec: UI-687, UI-688

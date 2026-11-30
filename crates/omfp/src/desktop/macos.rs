@@ -7,15 +7,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-#[cfg(target_os = "macos")]
-use std::ffi::OsString;
-#[cfg(target_os = "macos")]
-use std::sync::{Mutex, PoisonError};
-
 use tauri::Url;
 
 #[cfg(target_os = "macos")]
-use super::zoomed;
+use super::Windows;
 use super::{Zoom, random_bytes};
 
 /// The URL scheme of the page's notifications: the window cancels the navigation and posts the notification.
@@ -338,41 +333,22 @@ pub fn menu_action(id: &str) -> Option<MenuAction> {
 }
 
 /// `builder` with the window's app menu (UI-281, UI-282): Tauri's default macOS menu (the app menu, File, Edit,
-/// View, Window, Help) plus New Window (Cmd-N, `omfp` with `new_window`) atop File and Actual Size, Zoom In, Zoom Out
-/// (Cmd-0, Cmd-=, Cmd--) atop View, which set the page zoom of the window ([`zoomed`]).
+/// View, Window, Help) plus New Window (Cmd-N: one more window on the daemon of the window with the focus) atop File
+/// and Actual Size, Zoom In, Zoom Out (Cmd-0, Cmd-=, Cmd--) atop View, which set the page zoom of the window with the
+/// focus ([`super::zoomed`]). The app's state holds the windows (UI-225).
 #[cfg(target_os = "macos")]
-pub fn with_app_menu(
-    builder: tauri::Builder<tauri::Wry>,
-    new_window: Vec<OsString>,
-) -> tauri::Builder<tauri::Wry> {
-    let zoom = Mutex::new(1.0);
-    builder
-        .menu(app_menu)
-        .on_menu_event(move |app, event| match menu_action(event.id().as_ref()) {
-            Some(MenuAction::NewWindow) => match std::env::current_exe() {
-                Ok(exe) => crate::tray::spawn_detached(
-                    std::process::Command::new(exe).args(&new_window),
-                    "omfp desktop",
-                    "omfp desktop",
-                ),
-                Err(error) => {
-                    note!("omfp desktop: no new window, cannot find this executable: {error}");
-                }
-            },
-            Some(MenuAction::Zoom(step)) => {
-                use tauri::Manager as _;
-                let Some(window) = app.get_webview_window("main") else {
-                    return;
-                };
-                let mut level = zoom.lock().unwrap_or_else(PoisonError::into_inner);
-                let next = zoomed(*level, step);
-                match window.set_zoom(next) {
-                    Ok(()) => *level = next,
-                    Err(error) => note!("omfp desktop: cannot zoom: {error}"),
-                }
-            }
+pub fn with_app_menu(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    use tauri::Manager as _;
+    builder.menu(app_menu).on_menu_event(|app, event| {
+        let Some(windows) = app.try_state::<Windows>() else {
+            return;
+        };
+        match menu_action(event.id().as_ref()) {
+            Some(MenuAction::NewWindow) => windows.open_beside_focused(),
+            Some(MenuAction::Zoom(step)) => windows.zoom_focused(step),
             None => {}
-        })
+        }
+    })
 }
 
 /// Tauri's default macOS menu (the app menu, File, Edit, View, Window, Help) with the entries of [`MENU_ENTRIES`] atop

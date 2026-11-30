@@ -2919,6 +2919,7 @@ dependencies = [
  "png",
  "rusqlite",
  "rustix",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

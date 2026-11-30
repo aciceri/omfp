@@ -1,15 +1,18 @@
-//! `omfp desktop` (M7, spike S-04): one Tauri window per process (D-16) on the local daemon of the data directory,
-//! found with [`omfp_daemon::discover`] or started in the background (ARC-003), or with `--connect` on another
-//! daemon. The window loads the daemon's own UI over http: no bundled assets, no Tauri IPC, no capabilities. Its
-//! widgets' web pages are native views over that page (UI-682, `web_views`).
+//! `omfp desktop` (M7, spike S-04): a Tauri window on the local daemon of the data directory, found with
+//! [`omfp_daemon::discover`] or started in the background (ARC-003), or with `--connect` on another daemon. The window
+//! loads the daemon's own UI over http: no bundled assets, no Tauri IPC, no capabilities. Its widgets' web pages are
+//! native views over that page (UI-682, `web_views`). Every window of a data directory runs in one process, the first
+//! `omfp desktop`'s, so they share one web storage; a later `omfp desktop` waits there for its window to close
+//! (UI-225, `instance`).
 
-use std::ffi::OsString;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::io::IsTerminal as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
@@ -22,12 +25,17 @@ use tauri::webview::{
     DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PageLoadPayload,
     PermissionKind, PermissionResponse,
 };
-use tauri::{Manager as _, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Manager as _, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 use crate::remote::{
     Connection, Target, data_dir_or_default, reachable, read_token, websocket_url,
 };
 
+use instance::{Claim, Client, DaemonPage, Primary, Reply, Request, SmokeWait, WindowSpec};
+
+mod instance;
 mod local;
 #[cfg(any(target_os = "macos", test))]
 mod macos;
@@ -130,8 +138,8 @@ impl Env {
     }
 }
 
-/// `OMFP_SMOKE` (TST-033): the window closes itself once the shell is connected and rendered (exit 0), or the
-/// process exits 1 after [`SMOKE_DEADLINE`].
+/// `OMFP_SMOKE` (TST-033): the window closes itself once the shell is connected and rendered (exit 0), or with exit
+/// status 1 after [`SMOKE_DEADLINE`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Smoke {
     /// `OMFP_SMOKE=1`: on an in-process daemon (DMN-004) that stops with the window, so nothing outlives the test.
@@ -168,7 +176,7 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
         .enable_all()
         .build()?;
     let mut in_process = None;
-    let (window_url, browser, data_dir) = if let Some(connect) = &args.connect {
+    let (window, browser, data_dir) = if let Some(connect) = &args.connect {
         if !args.daemon_args.is_empty() {
             bail!("daemon arguments after `--` need the local daemon; drop them or --connect");
         }
@@ -188,7 +196,7 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
             ThemePush::NoThemeFile => {}
         }
         (
-            window_url(&base, args.token.as_deref(), false, &args.launch),
+            window_spec(&base, args.token.as_deref(), false, &args.launch),
             BrowserUrl {
                 base,
                 token: args.token.clone(),
@@ -208,7 +216,7 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
                 Ok(addr) => addr,
                 // UI-1004: a launch from the Dock or a launcher has no terminal: the window says what went wrong.
                 Err(error) if smoke.is_none() => {
-                    return show_start_failure(&error, &plan.data_dir, args);
+                    return show_start_failure(&error, &plan.data_dir);
                 }
                 Err(error) => return Err(error),
             };
@@ -220,7 +228,7 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
         };
         let base = local_base(addr)?;
         (
-            window_url(&base, Some(&token), true, &args.launch),
+            window_spec(&base, Some(&token), true, &args.launch),
             BrowserUrl {
                 base,
                 token: Some(token),
@@ -231,8 +239,7 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
     };
     // UI-004: a browser can attach to the same daemon.
     println!("{}", browser.line(std::io::stdout().is_terminal()));
-    let new_window = new_window_command(args, &data_dir);
-    let code = open_window(window_url, &data_dir.join("webview"), smoke, new_window)?;
+    let code = show(window, &data_dir.join("webview"), smoke)?;
     if let Some(handle) = in_process {
         runtime.block_on(handle.shutdown())?;
     }
@@ -243,8 +250,8 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
 const FAILURE_LOG_LINES: usize = 20;
 
 /// Opens the window on a page saying why the local daemon did not start (UI-1004): the error, the log's path and its
-/// last lines; the process then ends with status 1 once the window closes.
-fn show_start_failure(error: &anyhow::Error, data_dir: &Path, args: &Args) -> anyhow::Result<i32> {
+/// last lines; the command then ends with status 1 once the window closes.
+fn show_start_failure(error: &anyhow::Error, data_dir: &Path) -> anyhow::Result<i32> {
     note!("omfp desktop: {error:#}");
     let log = DataDir::new(data_dir).daemon_log();
     let text = std::fs::read_to_string(&log).unwrap_or_default();
@@ -255,11 +262,13 @@ fn show_start_failure(error: &anyhow::Error, data_dir: &Path, args: &Args) -> an
         "data:text/html;charset=utf-8,{}",
         percent_encoded(&page)
     ))?;
-    open_window(
-        url,
+    show(
+        WindowSpec {
+            url: url.into(),
+            daemon: None,
+        },
         &data_dir.join("webview"),
         None,
-        new_window_command(args, data_dir),
     )?;
     Ok(1)
 }
@@ -346,6 +355,28 @@ pub fn window_url(base: &Url, token: Option<&str>, local: bool, launch: &Launch)
             .as_deref(),
     );
     url
+}
+
+/// The window `omfp desktop` opens on the daemon at `base` ([`window_url`]), its own new windows on the same daemon.
+fn window_spec(base: &Url, token: Option<&str>, local: bool, launch: &Launch) -> WindowSpec {
+    WindowSpec {
+        url: window_url(base, token, local, launch).into(),
+        daemon: Some(DaemonPage {
+            base: base.as_str().to_owned(),
+            token: token.map(str::to_owned),
+            local,
+        }),
+    }
+}
+
+/// The URL of one more window on `daemon` (UI-047, UI-282): its token and local flag, on what `launch` names only.
+fn beside(daemon: &DaemonPage, launch: &Launch) -> anyhow::Result<Url> {
+    Ok(window_url(
+        &Url::parse(&daemon.base)?,
+        daemon.token.as_deref(),
+        daemon.local,
+        launch,
+    ))
 }
 
 /// A fragment parameter's value percent-encoded as `encodeURIComponent` would, but for `!'()*` too: a prompt keeps
@@ -539,14 +570,38 @@ const PROBE: &str = r#"((wait) => {
   };
 })"#;
 
-/// Opens the window and runs the event loop until it closes. `new_window` is the command line of one more window
-/// (macOS's File menu, UI-282; a thread link opened in a new window, UI-047).
-fn open_window(
-    url: Url,
-    webview_data: &Path,
-    smoke: Option<Smoke>,
-    new_window: Vec<OsString>,
-) -> anyhow::Result<i32> {
+/// How long `omfp desktop` waits for the process showing its data directory's windows to open its window (UI-225).
+const CLAIM_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Shows `window` (UI-225): in this process when no other one shows the windows of the web storage `webview_data` (it
+/// then runs the event loop until its last window closes), else in that process, waiting until the window closes.
+/// Returns the window's exit status: 1 when its smoke check (`smoke`) failed.
+fn show(window: WindowSpec, webview_data: &Path, smoke: Option<Smoke>) -> anyhow::Result<i32> {
+    let request = Request {
+        protocol: instance::PROTOCOL,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        window,
+        smoke: smoke.map(|_| SmokeWait {
+            scheme: std::env::var("OMFP_SMOKE_SCHEME").ok(),
+            wait: std::env::var("OMFP_SMOKE_WAIT").ok(),
+        }),
+    };
+    match instance::claim(webview_data, &request, CLAIM_TIMEOUT)? {
+        Claim::Forwarded(forwarded) => {
+            note!(
+                "omfp desktop: the window opened in the omfp desktop process of {} (pid {})",
+                webview_data.display(),
+                forwarded.pid()
+            );
+            forwarded.wait(|state| println!("OMFP_SMOKE_READY {state}"))
+        }
+        Claim::Primary(primary) => host(primary, request, webview_data),
+    }
+}
+
+/// Runs the windows of the web storage `webview_data` (UI-225): opens `first`'s, then the windows other `omfp desktop`s
+/// ask `primary` for, until the last one closes. Returns the exit status of `first`'s window.
+fn host(primary: Primary, first: Request, webview_data: &Path) -> anyhow::Result<i32> {
     // UI-222: the Dock's and the app switcher's icon, registered before AppKit starts (a folder otherwise).
     #[cfg(target_os = "macos")]
     if !macos::register_app_icon() {
@@ -555,129 +610,431 @@ fn open_window(
     let builder = tauri::Builder::default();
     // UI-281, UI-282: the app menu with New Window and the zoom items on their macOS keys.
     #[cfg(target_os = "macos")]
-    let builder = macos::with_app_menu(builder, new_window.clone());
+    let builder = macos::with_app_menu(builder);
     let app = builder.build(tauri::generate_context!())?;
-    // The window stays on the daemon's UI (DMN-182): its origin is the only one granted anything.
-    let origin = url.origin().ascii_serialization();
-    // The top-level page, as its loads report it (the permission handler must not call into the webview).
-    let page = Arc::new(Mutex::new(url.clone()));
-    // The secret of the scripts the window gives its page (DMN-182): macOS's notifications, Linux's zoom, the web views.
-    let nonce = page_nonce();
-    // UI-686: macOS's web views, reached from the navigation handler, which exists before the window.
-    #[cfg(target_os = "macos")]
-    let views = web_views::SharedViews::default();
-    let builder = WebviewWindowBuilder::new(&app, "main", WebviewUrl::External(url.clone()))
-        .title("omfp")
-        .inner_size(1280.0, 800.0)
-        // TRM-109: WebKitGTK refuses `navigator.clipboard.readText`, the terminal's Ctrl+Shift+V, unless the page may
-        // read the clipboard. The window only shows the daemon's UI (DMN-182), whose widgets can already run commands.
-        // WKWebView has no such setting: on macOS, Cmd+V pastes through the Edit menu.
-        .enable_clipboard_access()
-        .on_page_load(on_page_load(Arc::clone(&page), origin.clone(), url))
-        // WebKitGTK denies requests nobody handles: allow the UI's thread notifications. WKWebView answers an unhandled
-        // media request with its own prompt on every page load: grant the microphone (live voice, UI-251); macOS still
-        // asks the user once per app through TCC (the embedded Info.plist's NSMicrophoneUsageDescription). Only the
-        // daemon's page gets them (DMN-182).
-        .on_permission_request({
-            let (page, origin) = (Arc::clone(&page), origin.clone());
-            move |_, kind| {
-                let page = page.lock().unwrap_or_else(PoisonError::into_inner);
-                permission(kind, &page, &origin)
-            }
-        })
-        .on_navigation(navigation_handler(
-            origin.clone(),
-            #[cfg(target_os = "macos")]
-            nonce.clone(),
-            #[cfg(target_os = "macos")]
-            Arc::clone(&views),
-        ))
-        .on_new_window(new_window_handler(origin.clone(), new_window))
-        .on_download(download_handler(origin.clone()));
-    // Per data directory: two daemons on the same port never share the window's storage (UI-005). WebKitGTK takes a
-    // directory; WKWebView ignores it and takes a data store identifier instead (UI-250, macOS 14+).
-    #[cfg(target_os = "linux")]
-    let builder = builder.data_directory(webview_data.to_path_buf());
-    // UI-283: the page zoom, which WebKitGTK has on no key and no wheel and the Linux window on no menu. UI-682: web
-    // views over the page. UI-380: pages opened without a click (a login's page).
-    #[cfg(target_os = "linux")]
-    let builder = builder
-        .initialization_script(zoom::zoom_script(&origin, &nonce))
-        .initialization_script(open::open_script(&origin, &nonce))
-        .initialization_script(web_views::script(
-            &origin,
-            &nonce,
-            web_views::Transport::Handler,
-        ));
-    // WKWebView has no web notifications: the daemon's page gets a `Notification` whose notifications the window posts
-    // to the system's notification center (UI-252).
-    #[cfg(target_os = "macos")]
-    let store = macos::data_store_identifier(webview_data)?;
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .data_store_identifier(store)
-        .initialization_script(macos::notification_script(&origin, &nonce))
-        .initialization_script(web_views::script(
-            &origin,
-            &nonce,
-            web_views::Transport::Frames,
-        ));
-    // UI-512: the system accent the `accent` theme derives from, which the page cannot read itself.
-    #[cfg(target_os = "macos")]
-    let builder = match macos::system_accent() {
-        Some(accent) => builder.initialization_script(macos::accent_script(&origin, &accent)),
-        None => builder,
-    };
-    let window = builder.build()?;
-    #[cfg(target_os = "linux")]
-    let _color_scheme = portal::follow_color_scheme(&window);
-    #[cfg(target_os = "linux")]
-    if let Err(error) = zoom::follow_zoom(&window, &nonce) {
-        eprintln!("omfp desktop: no page zoom: {error}");
-    }
-    #[cfg(target_os = "linux")]
-    open::follow_open(&window, &nonce, origin.clone());
-    #[cfg(target_os = "linux")]
-    web_views::follow(
-        &window,
-        origin.clone(),
-        &nonce,
-        &webview_data.join("web-pages"),
-    );
-    // UI-686: the native pages' own data store, committed at exit like the window's (UI-250).
-    #[cfg(target_os = "macos")]
-    let pages = macos::data_store_identifier(&webview_data.join("web-pages"))?;
-    #[cfg(target_os = "macos")]
-    web_views::start(&views, &window, origin.clone(), pages);
-    if smoke.is_some() {
-        smoke_check(
-            window,
-            std::env::var("OMFP_SMOKE_SCHEME").ok(),
-            std::env::var("OMFP_SMOKE_WAIT").ok(),
-        );
-    }
-    Ok(app.run_return(move |_, event| {
-        // UI-250: WKWebView's storage outlives the window only once WebKit has committed it.
+    let windows = Windows::new(
+        app.handle().clone(),
+        #[cfg(target_os = "linux")]
+        webview_data.to_path_buf(),
+        // UI-250, UI-686: the windows' data store, and their native pages' own.
         #[cfg(target_os = "macos")]
+        [
+            macos::data_store_identifier(webview_data)?,
+            macos::data_store_identifier(&webview_data.join("web-pages"))?,
+        ],
+    );
+    app.manage(windows.clone());
+    let code = Arc::new(AtomicI32::new(0));
+    windows.open(first.window, first.smoke, Owner::Process(Arc::clone(&code)))?;
+    let listening = primary.serve({
+        let windows = windows.clone();
+        move |request, client| windows.open_for(request, client)
+    });
+    let exit = app.run_return(move |_, event| {
         if matches!(event, tauri::RunEvent::Exit) {
-            macos::commit_local_storage(&store);
-            macos::commit_local_storage(&pages);
+            windows.exit();
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = event;
-    }))
+    });
+    drop(listening);
+    Ok(exit.max(code.load(Ordering::SeqCst)))
+}
+
+/// Who waits for a window (UI-225).
+#[derive(Debug)]
+enum Owner {
+    /// The window of this process's own `omfp desktop`: its exit status is the process's.
+    Process(Arc<AtomicI32>),
+    /// The window of another `omfp desktop`, which hears that it opened, is ready and closed; the window closes when
+    /// that `omfp desktop` stops.
+    Client(Client),
+    /// A window the windows opened themselves (UI-047, UI-282): nobody waits for it.
+    Nobody,
+}
+
+impl Owner {
+    fn opened(&self) {
+        if let Self::Client(client) = self {
+            client.send(&Reply::Opened {
+                pid: std::process::id(),
+            });
+        }
+    }
+
+    fn refuse(&self, error: &anyhow::Error) {
+        if let Self::Client(client) = self {
+            client.send(&Reply::Refused {
+                reason: format!("no window: {error:#}"),
+            });
+        }
+    }
+
+    fn ready(&self, state: &str) {
+        match self {
+            Self::Process(_) => println!("OMFP_SMOKE_READY {state}"),
+            Self::Client(client) => {
+                client.send(&Reply::Ready {
+                    state: state.to_owned(),
+                });
+            }
+            Self::Nobody => {}
+        }
+    }
+
+    fn closed(self, code: i32) {
+        match self {
+            Self::Process(status) => status.store(code, Ordering::SeqCst),
+            Self::Client(client) => {
+                client.send(&Reply::Closed { code });
+            }
+            Self::Nobody => {}
+        }
+    }
+}
+
+/// An open window.
+struct Shown {
+    owner: Owner,
+    /// The daemon its new windows open on (UI-047, UI-282).
+    daemon: Option<DaemonPage>,
+    /// Its exit status: 1 once its smoke check failed.
+    code: i32,
+    /// UI-195: the settings portal's colour scheme, followed while the window is open.
+    #[cfg(target_os = "linux")]
+    _color_scheme: Option<portal::ColorScheme>,
+    /// UI-281: its page zoom.
+    #[cfg(target_os = "macos")]
+    zoom: f64,
+}
+
+/// The windows of this process (UI-225), shared by their handlers and the app's state.
+#[derive(Clone)]
+struct Windows(Arc<WindowsState>);
+
+struct WindowsState {
+    app: AppHandle,
+    /// The web storage of every window (`<data-dir>/webview/`), their native pages' in `web-pages/` (UI-682).
+    #[cfg(target_os = "linux")]
+    webview_data: PathBuf,
+    /// UI-250, UI-686: the windows' data store and their native pages' own.
+    #[cfg(target_os = "macos")]
+    stores: [[u8; 16]; 2],
+    /// The number of the last window made: a window's label must be unique.
+    made: AtomicU64,
+    shown: Mutex<HashMap<String, Shown>>,
+}
+
+impl Windows {
+    fn new(
+        app: AppHandle,
+        #[cfg(target_os = "linux")] webview_data: PathBuf,
+        #[cfg(target_os = "macos")] stores: [[u8; 16]; 2],
+    ) -> Self {
+        Self(Arc::new(WindowsState {
+            app,
+            #[cfg(target_os = "linux")]
+            webview_data,
+            #[cfg(target_os = "macos")]
+            stores,
+            made: AtomicU64::new(0),
+            shown: Mutex::default(),
+        }))
+    }
+
+    fn shown(&self) -> MutexGuard<'_, HashMap<String, Shown>> {
+        self.0.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Opens the window another `omfp desktop` asked for (UI-225), on the main thread. Once the event loop ended the
+    /// client is dropped unanswered, and claims again.
+    fn open_for(&self, request: Request, client: Client) {
+        if request.version != env!("CARGO_PKG_VERSION") {
+            note!(
+                "omfp desktop: a window of omfp {} opens in this omfp {} process",
+                request.version,
+                env!("CARGO_PKG_VERSION")
+            );
+        }
+        let windows = self.clone();
+        let _ = self.0.app.run_on_main_thread(move || {
+            if let Err(error) = windows.open(request.window, request.smoke, Owner::Client(client)) {
+                note!("omfp desktop: no window: {error:#}");
+            }
+        });
+    }
+
+    /// Opens a window on `spec` for `owner`, which hears that it opened, its smoke check (`smoke`, TST-033) and its
+    /// close. On the main thread.
+    fn open(&self, spec: WindowSpec, smoke: Option<SmokeWait>, owner: Owner) -> anyhow::Result<()> {
+        let label = format!("window-{}", self.0.made.fetch_add(1, Ordering::Relaxed) + 1);
+        let built = Url::parse(&spec.url)
+            .map_err(anyhow::Error::from)
+            .and_then(|url| self.build(&label, url));
+        let window = match built {
+            Ok(window) => window,
+            Err(error) => {
+                owner.refuse(&error);
+                return Err(error);
+            }
+        };
+        owner.opened();
+        if let Owner::Client(client) = &owner {
+            let (windows, label) = (self.clone(), label.clone());
+            client.on_gone(move || windows.close(&label));
+        }
+        window.on_window_event({
+            let (windows, label) = (self.clone(), label.clone());
+            move |event| {
+                if matches!(event, WindowEvent::Destroyed) {
+                    windows.closed(&label);
+                }
+            }
+        });
+        let shown = Shown {
+            owner,
+            daemon: spec.daemon,
+            code: 0,
+            #[cfg(target_os = "linux")]
+            _color_scheme: portal::follow_color_scheme(&window),
+            #[cfg(target_os = "macos")]
+            zoom: 1.0,
+        };
+        self.shown().insert(label, shown);
+        if let Some(smoke) = smoke {
+            smoke_check(window, smoke, self.clone());
+        }
+        Ok(())
+    }
+
+    /// Builds the window `label` on `url`.
+    fn build(&self, label: &str, url: Url) -> anyhow::Result<WebviewWindow> {
+        // The window stays on the daemon's UI (DMN-182): its origin is the only one granted anything.
+        let origin = url.origin().ascii_serialization();
+        // The top-level page, as its loads report it (the permission handler must not call into the webview).
+        let page = Arc::new(Mutex::new(url.clone()));
+        // The secret of the scripts the window gives its page (DMN-182): macOS's notifications, Linux's zoom, the web
+        // views.
+        let nonce = page_nonce();
+        // UI-686: macOS's web views, reached from the navigation handler, which exists before the window.
+        #[cfg(target_os = "macos")]
+        let views = web_views::SharedViews::default();
+        let builder =
+            WebviewWindowBuilder::new(&self.0.app, label, WebviewUrl::External(url.clone()))
+                .title("omfp")
+                .inner_size(1280.0, 800.0)
+                // TRM-109: WebKitGTK refuses `navigator.clipboard.readText`, the terminal's Ctrl+Shift+V, unless the page
+                // may read the clipboard. The window only shows the daemon's UI (DMN-182), whose widgets can already run
+                // commands. WKWebView has no such setting: on macOS, Cmd+V pastes through the Edit menu.
+                .enable_clipboard_access()
+                .on_page_load(on_page_load(Arc::clone(&page), origin.clone(), url))
+                // WebKitGTK denies requests nobody handles: allow the UI's thread notifications. WKWebView answers an
+                // unhandled media request with its own prompt on every page load: grant the microphone (live voice,
+                // UI-251); macOS still asks the user once per app through TCC (the embedded Info.plist's
+                // NSMicrophoneUsageDescription). Only the daemon's page gets them (DMN-182).
+                .on_permission_request({
+                    let (page, origin) = (Arc::clone(&page), origin.clone());
+                    move |_, kind| {
+                        let page = page.lock().unwrap_or_else(PoisonError::into_inner);
+                        permission(kind, &page, &origin)
+                    }
+                })
+                .on_navigation(navigation_handler(
+                    origin.clone(),
+                    #[cfg(target_os = "macos")]
+                    nonce.clone(),
+                    #[cfg(target_os = "macos")]
+                    Arc::clone(&views),
+                ))
+                .on_new_window(new_window_handler(
+                    origin.clone(),
+                    self.clone(),
+                    label.to_owned(),
+                ))
+                .on_download(download_handler(origin.clone()));
+        // Per data directory: two daemons on the same port never share the window's storage (UI-005). WebKitGTK takes
+        // a directory, the same web context for every window of the process (UI-225); WKWebView ignores it and takes
+        // a data store identifier instead (UI-250, macOS 14+).
+        #[cfg(target_os = "linux")]
+        let builder = builder.data_directory(self.0.webview_data.clone());
+        // UI-283: the page zoom, which WebKitGTK has on no key and no wheel and the Linux window on no menu. UI-682:
+        // web views over the page. UI-380: pages opened without a click (a login's page).
+        #[cfg(target_os = "linux")]
+        let builder = builder
+            .initialization_script(zoom::zoom_script(&origin, &nonce))
+            .initialization_script(open::open_script(&origin, &nonce))
+            .initialization_script(web_views::script(
+                &origin,
+                &nonce,
+                web_views::Transport::Handler,
+            ));
+        // WKWebView has no web notifications: the daemon's page gets a `Notification` whose notifications the window
+        // posts to the system's notification center (UI-252).
+        #[cfg(target_os = "macos")]
+        let builder = builder
+            .data_store_identifier(self.0.stores[0])
+            .initialization_script(macos::notification_script(&origin, &nonce))
+            .initialization_script(web_views::script(
+                &origin,
+                &nonce,
+                web_views::Transport::Frames,
+            ));
+        // UI-512: the system accent the `accent` theme derives from, which the page cannot read itself.
+        #[cfg(target_os = "macos")]
+        let builder = match macos::system_accent() {
+            Some(accent) => builder.initialization_script(macos::accent_script(&origin, &accent)),
+            None => builder,
+        };
+        let window = builder.build()?;
+        #[cfg(target_os = "linux")]
+        if let Err(error) = zoom::follow_zoom(&window, &nonce) {
+            eprintln!("omfp desktop: no page zoom: {error}");
+        }
+        #[cfg(target_os = "linux")]
+        open::follow_open(&window, &nonce, origin.clone());
+        #[cfg(target_os = "linux")]
+        web_views::follow(
+            &window,
+            origin,
+            &nonce,
+            &self.0.webview_data.join("web-pages"),
+        );
+        // UI-686: the native pages' own data store, committed at exit like the window's (UI-250).
+        #[cfg(target_os = "macos")]
+        web_views::start(&views, &window, origin, self.0.stores[1]);
+        Ok(window)
+    }
+
+    /// The window `label` closed: its owner hears it, with its exit status.
+    fn closed(&self, label: &str) {
+        let shown = self.shown().remove(label);
+        if let Some(shown) = shown {
+            shown.owner.closed(shown.code);
+        }
+    }
+
+    /// Closes the window `label`, if still open, like the user would: the `omfp desktop` waiting for it stopped.
+    fn close(&self, label: &str) {
+        if let Some(window) = self.0.app.get_webview_window(label)
+            && let Err(error) = window.close()
+        {
+            note!("omfp desktop: cannot close a window whose omfp desktop stopped: {error}");
+        }
+    }
+
+    /// The smoke check found the window `label` ready, in `state`.
+    fn ready(&self, label: &str, state: &str) {
+        if let Some(shown) = self.shown().get(label) {
+            shown.owner.ready(state);
+        }
+    }
+
+    /// The smoke check of the window `label` failed: it exits with status 1.
+    fn fail(&self, label: &str) {
+        if let Some(shown) = self.shown().get_mut(label) {
+            shown.code = 1;
+        }
+    }
+
+    /// The app exits: on macOS once `WebKit` committed the web storage (UI-250, UI-686); the owners of the windows
+    /// still open hear them closed.
+    fn exit(&self) {
+        #[cfg(target_os = "macos")]
+        for store in &self.0.stores {
+            macos::commit_local_storage(store);
+        }
+        let shown: Vec<Shown> = self.shown().drain().map(|(_, shown)| shown).collect();
+        for shown in shown {
+            shown.owner.closed(shown.code);
+        }
+    }
+
+    /// Opens one more window on the daemon of the window `label`, on what `launch` names (UI-047, UI-282); nobody
+    /// waits for it. Later on the main thread, never inside the handler asking for it.
+    fn open_beside(&self, label: &str, launch: &Launch) {
+        let daemon = self
+            .shown()
+            .get(label)
+            .and_then(|shown| shown.daemon.clone());
+        let Some(daemon) = daemon else {
+            note!("omfp desktop: no new window beside a window on no daemon");
+            return;
+        };
+        let url = match beside(&daemon, launch) {
+            Ok(url) => url,
+            Err(error) => {
+                note!("omfp desktop: no new window: {error:#}");
+                return;
+            }
+        };
+        let spec = WindowSpec {
+            url: url.into(),
+            daemon: Some(daemon),
+        };
+        let windows = self.clone();
+        if let Err(error) = self.0.app.run_on_main_thread(move || {
+            if let Err(error) = windows.open(spec, None, Owner::Nobody) {
+                note!("omfp desktop: no new window: {error:#}");
+            }
+        }) {
+            note!("omfp desktop: no new window: {error}");
+        }
+    }
+
+    /// The label of the window with the keyboard focus, else of any window.
+    #[cfg(target_os = "macos")]
+    fn focused(&self) -> Option<String> {
+        let labels: Vec<String> = self.shown().keys().cloned().collect();
+        labels
+            .iter()
+            .find(|label| {
+                self.0
+                    .app
+                    .get_webview_window(label)
+                    .is_some_and(|window| window.is_focused().unwrap_or(false))
+            })
+            .or(labels.first())
+            .cloned()
+    }
+
+    /// UI-282: the File menu's New Window, on the daemon of the window with the focus.
+    #[cfg(target_os = "macos")]
+    fn open_beside_focused(&self) {
+        if let Some(label) = self.focused() {
+            self.open_beside(&label, &Launch::default());
+        }
+    }
+
+    /// UI-281: the View menu's zoom items, on the window with the focus.
+    #[cfg(target_os = "macos")]
+    fn zoom_focused(&self, step: Zoom) {
+        let Some(label) = self.focused() else {
+            return;
+        };
+        let Some(window) = self.0.app.get_webview_window(&label) else {
+            return;
+        };
+        let mut shown = self.shown();
+        let Some(shown) = shown.get_mut(&label) else {
+            return;
+        };
+        let next = zoomed(shown.zoom, step);
+        match window.set_zoom(next) {
+            Ok(()) => shown.zoom = next,
+            Err(error) => note!("omfp desktop: cannot zoom: {error}"),
+        }
+    }
 }
 
 /// The window's new-window handler: `target="_blank"` links and `window.open` never make a second webview; a thread
-/// link of the daemon's page starts one more window on that thread (UI-047), other pages go to the browser. The same
-/// on Linux and macOS: Tauri's handlers, no platform code.
+/// link of the daemon's page opens one more window of `windows` beside the window `label`, on that thread (UI-047),
+/// other pages go to the browser. The same on Linux and macOS: Tauri's handlers, no platform code.
 fn new_window_handler(
     origin: String,
-    new_window: Vec<OsString>,
+    windows: Windows,
+    label: String,
 ) -> impl Fn(Url, NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + 'static {
     move |url, _| {
         if let Some(thread) = linked_thread(&url, &origin) {
-            open_thread_window(&new_window, &thread);
+            windows.open_beside(&label, &Launch::thread(&thread));
         } else if opens_externally(&url, &origin) {
             crate::tray::open_in_browser(url.as_str());
         }
@@ -779,24 +1136,6 @@ fn linked_thread(url: &Url, origin: &str) -> Option<String> {
         .filter(|thread| !thread.is_empty())
 }
 
-/// Starts one more window (`new_window`, UI-282) that selects `thread` (`--thread`, UI-218).
-fn open_thread_window(new_window: &[OsString], thread: &str) {
-    match std::env::current_exe() {
-        Ok(exe) => crate::tray::spawn_detached(
-            std::process::Command::new(exe)
-                .args(new_window)
-                .args(["--thread", thread]),
-            "omfp desktop",
-            "omfp desktop",
-        ),
-        Err(error) => {
-            note!(
-                "omfp desktop: no window on thread {thread}, cannot find this executable: {error}"
-            );
-        }
-    }
-}
-
 /// A zoom command of the window: the macOS View menu's Zoom In, Zoom Out and Actual Size (UI-281), the Linux page's
 /// zoom keys and wheel (UI-283).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -848,28 +1187,12 @@ fn random_bytes() -> [u8; 16] {
     id
 }
 
-/// The command line of one more window like the one of `args` (UI-282): on the same daemon (`--connect`) or the
-/// local one of `data_dir` (found running, so without the daemon arguments), with the same token when one was given;
-/// not on what `--thread`, `--workspace`, `--view` and `--prompt` open. The local case is the menu bar's New window
-/// (UI-218).
-#[must_use]
-pub fn new_window_command(args: &Args, data_dir: &Path) -> Vec<OsString> {
-    let mut line = vec![OsString::from("desktop")];
-    if let Some(connect) = &args.connect {
-        line.extend(["--connect".into(), connect.into()]);
-    }
-    line.extend(["--data-dir".into(), data_dir.as_os_str().to_owned()]);
-    if let Some(token) = &args.token {
-        line.extend(["--token".into(), token.into()]);
-    }
-    line
-}
-
 /// Polls [`PROBE`] every 100 ms; once the shell is ready (and the page's color scheme is `scheme`, when given:
-/// `OMFP_SMOKE_SCHEME`; and an element matches the CSS selector `wait`, when given: `OMFP_SMOKE_WAIT`) prints
-/// `OMFP_SMOKE_READY <state>` and closes the window like the user would (exit 0), else exits 1 after
-/// [`SMOKE_DEADLINE`] with the last state.
-fn smoke_check(window: WebviewWindow, scheme: Option<String>, wait: Option<String>) {
+/// `OMFP_SMOKE_SCHEME`; and an element matches the CSS selector `wait`, when given: `OMFP_SMOKE_WAIT`) has the window's
+/// owner print `OMFP_SMOKE_READY <state>` and closes the window like the user would (exit 0), else closes it with exit
+/// status 1 after [`SMOKE_DEADLINE`], saying the last state.
+fn smoke_check(window: WebviewWindow, smoke: SmokeWait, windows: Windows) {
+    let SmokeWait { scheme, wait } = smoke;
     let probe = format!("{PROBE}({})", serde_json::Value::from(wait));
     std::thread::spawn(move || {
         let deadline = Instant::now() + SMOKE_DEADLINE;
@@ -894,7 +1217,7 @@ fn smoke_check(window: WebviewWindow, scheme: Option<String>, wait: Option<Strin
                 });
                 last = json;
                 if ready {
-                    println!("OMFP_SMOKE_READY {last}");
+                    windows.ready(window.label(), &last);
                     if window.close().is_ok() {
                         return;
                     }
@@ -904,7 +1227,10 @@ fn smoke_check(window: WebviewWindow, scheme: Option<String>, wait: Option<Strin
             std::thread::sleep(Duration::from_millis(100));
         }
         note!("omfp desktop: the shell was not ready: {last}");
-        window.app_handle().exit(1);
+        windows.fail(window.label());
+        if window.close().is_err() {
+            window.app_handle().exit(1);
+        }
     });
 }
 
@@ -1460,39 +1786,44 @@ mod tests {
         assert_eq!(ins, [1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.0]);
     }
 
-    // spec: UI-282
+    // spec: UI-282, UI-047
     #[test]
     fn a_new_window_opens_on_the_same_daemon() {
-        let dir = Path::new("/data");
+        let base = Url::parse("http://127.0.0.1:7420/").unwrap();
+        let launch = Launch {
+            thread: None,
+            workspace: Some("w".to_owned()),
+            view: Some("v".to_owned()),
+            prompt: Some("p".to_owned()),
+        };
+        let first = window_spec(&base, Some("s"), true, &launch);
         assert_eq!(
-            strings(&new_window_command(
-                &parse(&["--workspace", "w", "--view", "v", "--prompt", "p"]),
-                dir
-            )),
-            ["desktop", "--data-dir", "/data"]
+            first.url,
+            "http://127.0.0.1:7420/#token=s&local=1&workspace=w&view=v&prompt=p"
         );
-        // The daemon arguments of a daemon already running are not needed again.
+        let daemon = first.daemon.unwrap();
+        // The same daemon and token, not what the first window opened on.
         assert_eq!(
-            strings(&new_window_command(
-                &parse(&["--token", "s", "--", "--bind", "127.0.0.1:0"]),
-                dir
-            )),
-            ["desktop", "--data-dir", "/data", "--token", "s"]
+            beside(&daemon, &Launch::default()).unwrap().as_str(),
+            "http://127.0.0.1:7420/#token=s&local=1"
+        );
+        // UI-047: a thread link's window, on its thread.
+        assert_eq!(
+            beside(&daemon, &Launch::thread("t1")).unwrap().as_str(),
+            "http://127.0.0.1:7420/#token=s&local=1&thread=t1"
+        );
+        // `--connect` without a token: neither a token nor the local flag.
+        let connected = window_spec(
+            &Url::parse("https://host:7420/").unwrap(),
+            None,
+            false,
+            &Launch::default(),
         );
         assert_eq!(
-            strings(&new_window_command(
-                &parse(&["--connect", "https://host:7420", "--token", "s"]),
-                dir
-            )),
-            [
-                "desktop",
-                "--connect",
-                "https://host:7420",
-                "--data-dir",
-                "/data",
-                "--token",
-                "s"
-            ]
+            beside(&connected.daemon.unwrap(), &Launch::default())
+                .unwrap()
+                .as_str(),
+            "https://host:7420/"
         );
     }
 }

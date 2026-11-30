@@ -31,7 +31,7 @@ pub struct Children {
     store: [u8; 16],
     /// The daemon's origin: a view never loads its pages (UI-684).
     origin: String,
-    /// The number of the last view made: a child webview's label must be unique.
+    /// The number of the last view made: a child webview's label must be unique in the app, every window's included.
     made: u64,
     /// The label of the view with the keyboard focus (UI-688): as its page last said, or as last given by `focus`.
     /// One view at most: the window has one first responder.
@@ -129,7 +129,7 @@ impl Engine for Children {
             return None;
         };
         self.made += 1;
-        let label = format!("web-view-{}", self.made);
+        let label = format!("{}-web-view-{}", self.window.label(), self.made);
         let (window, placeholder) = (self.window.clone(), id.to_owned());
         let app = self.window.app_handle().clone();
         let own = label.clone();

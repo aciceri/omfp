@@ -7,6 +7,14 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+
+- Web pages in widgets (`WebView`, `omfp:web`) no longer lose their sign-ins when several `omfp desktop` windows are
+  open: each window ran in its own process with its own copy of the cookies, and the copies overwrote each other (a
+  Google sign-in open in two windows was signed out). Every window of a data directory now runs in the first
+  `omfp desktop`'s process with one cookie jar; a later `omfp desktop` opens its window there and still ends when that
+  window closes (Ctrl-C closes it), and new windows from a thread link or macOS's New Window open there too.
+
 ## 0.4.9 — 2026-11-29
 
 ### Changed

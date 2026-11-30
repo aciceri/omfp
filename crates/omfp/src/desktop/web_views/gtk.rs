@@ -19,7 +19,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -35,9 +35,9 @@ use webkit2gtk::{
 };
 
 use super::{
-    Command, Engine, MAX_PAGE_MESSAGE, Message, PAGE_HANDLER, Placement, Setup, Transport, Views,
-    channel_script, focused_call, handler, loaded_call, message_call, navigated_call,
-    parse_message, shows, thaw_call, unavailable_call, view_loads,
+    CAPTURE_TIMEOUT, Command, Engine, MAX_PAGE_MESSAGE, Message, PAGE_HANDLER, Placement, Setup,
+    Transport, Views, channel_script, focused_call, freeze_call, handler, loaded_call,
+    message_call, navigated_call, parse_message, shows, thaw_call, unavailable_call, view_loads,
 };
 
 /// The views of the window: GTK widgets over its page.
@@ -119,6 +119,9 @@ pub fn follow(window: &WebviewWindow, origin: String, nonce: &str, data: &Path) 
                 Some(Message::Command { id, command }) => views.borrow().command(&id, command),
                 Some(Message::Focus { id, focus }) => views.borrow().focus(&id, focus),
                 Some(Message::Post { id, json }) => views.borrow().post(&id, &json),
+                Some(Message::Captured { id, generation }) => {
+                    views.borrow().captured(&id, generation);
+                }
                 None => {}
             }
         });
@@ -399,8 +402,8 @@ impl Engine for Gtk {
         view.hide();
     }
 
-    /// Without a capture the view hides all the same: omfp's UI must stay on top.
-    fn freeze(&self, view: &WebView, id: &str, frozen: &Arc<AtomicBool>) {
+    /// Without a capture the view hides at once all the same: omfp's UI must stay on top.
+    fn freeze(&self, view: &WebView, id: &str, frozen: &Arc<AtomicU64>, generation: u64) {
         let (shown, frozen, window, id) = (
             view.clone(),
             Arc::clone(frozen),
@@ -412,20 +415,19 @@ impl Engine for Gtk {
             SnapshotOptions::NONE,
             None::<&gtk::gio::Cancellable>,
             move |surface| {
-                if !frozen.load(Ordering::SeqCst) {
+                if frozen.load(Ordering::SeqCst) != generation {
                     return;
                 }
-                if let Some(src) = surface.ok().and_then(|surface| capture_url(&surface)) {
-                    tell(
-                        &window,
-                        format!(
-                            "window.__omfpWebViews?.freeze({}, {})",
-                            serde_json::Value::from(id),
-                            serde_json::Value::from(src)
-                        ),
-                    );
-                }
-                shown.hide();
+                let Some(src) = surface.ok().and_then(|surface| capture_url(&surface)) else {
+                    shown.hide();
+                    return;
+                };
+                tell(&window, freeze_call(&id, generation, &src));
+                glib::timeout_add_local_once(CAPTURE_TIMEOUT, move || {
+                    if frozen.load(Ordering::SeqCst) == generation {
+                        shown.hide();
+                    }
+                });
             },
         );
     }
@@ -465,13 +467,19 @@ impl Engine for Gtk {
     }
 }
 
-/// A capture as a `data:` URL of a PNG image.
+/// The JPEG quality of a capture: encoding it takes about a tenth of a PNG's time at the same size (2 ms instead of 25
+/// for a 1228 × 767 page, 7 instead of 89 at twice the scale), and it only shows while something covers the view.
+const CAPTURE_QUALITY: &str = "90";
+
+/// A capture as a `data:` URL of a JPEG image.
 fn capture_url(surface: &gtk::cairo::Surface) -> Option<String> {
     let image = gtk::cairo::ImageSurface::try_from(surface.clone()).ok()?;
     let pixbuf = gtk::gdk::pixbuf_get_from_surface(&image, 0, 0, image.width(), image.height())?;
-    let png = pixbuf.save_to_bufferv("png", &[]).ok()?;
+    let jpeg = pixbuf
+        .save_to_bufferv("jpeg", &[("quality", CAPTURE_QUALITY)])
+        .ok()?;
     Some(format!(
-        "data:image/png;base64,{}",
-        glib::base64_encode(&png)
+        "data:image/jpeg;base64,{}",
+        glib::base64_encode(&jpeg)
     ))
 }

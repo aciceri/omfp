@@ -16,8 +16,11 @@
 //!
 //! A native view is always on top of the page, so omfp's own UI (the `:` line, dialogs, another panel) would show under
 //! it. While anything covers a placeholder the view hides, behind a capture of it in the placeholder where the engine
-//! can take one (Linux); uncovered, the view shows again (S-16's freeze). A view that has the keyboard focus gives it
-//! back to the window's page when it hides, freezes or closes, so what covers it gets the keys (UI-688).
+//! can take one (Linux); uncovered, the view shows again (S-16's freeze). The view hides only once the page says the
+//! capture is on screen (`{"captured": id, "generation": n}`, two animation frames after it decoded), or after
+//! [`CAPTURE_TIMEOUT`] at the latest: hidden earlier, the place would show empty for a few frames. A view that has the
+//! keyboard focus gives it back to the window's page when it hides, freezes or closes, so what covers it gets the keys
+//! (UI-688).
 //!
 //! A widget's messages reach its page (UI-687) through a script of the view run in its top frame: the window calls
 //! `window.omfp.deliver(key, json)` there, with a key only the view's channel script knows, so the page's own code
@@ -26,7 +29,8 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry as Slotted;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use tauri::Url;
 
@@ -101,11 +105,13 @@ pub enum Message {
     Focus { id: String, focus: bool },
     /// A widget's message for the page of placeholder `id`, as JSON (UI-687).
     Post { id: String, json: String },
+    /// The capture of freeze `generation` of placeholder `id` is on screen: its view can hide.
+    Captured { id: String, generation: u64 },
 }
 
 /// A message of [`script`]: `{"slots": […], "setups": {id: {"scripts": […], "channel": …}}, "vw": …}`,
-/// `{"command": "back", "id": …}` (also `"focus"` and `"blur"`) or `{"post": "<json>", "id": …}`; `None` for anything
-/// else. A slot or setup entry of the wrong shape is left out.
+/// `{"command": "back", "id": …}` (also `"focus"` and `"blur"`), `{"post": "<json>", "id": …}` or
+/// `{"captured": id, "generation": n}`; `None` for anything else. A slot or setup entry of the wrong shape is left out.
 #[must_use]
 pub fn parse_message(json: &str) -> Option<Message> {
     let message: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -125,6 +131,12 @@ pub fn parse_message(json: &str) -> Option<Message> {
         let json = post.as_str()?.to_owned();
         let id = message.get("id")?.as_str()?.to_owned();
         return Some(Message::Post { id, json });
+    }
+    if let Some(captured) = message.get("captured") {
+        return Some(Message::Captured {
+            id: captured.as_str()?.to_owned(),
+            generation: message.get("generation")?.as_u64()?,
+        });
     }
     let slots = message
         .get("slots")?
@@ -565,8 +577,10 @@ const BRIDGE: &str = r#"  if (window.top !== window || location.origin !== ORIGI
       }
       placeholder(id)?.dispatchEvent(new CustomEvent("omfp-web-view-message", { detail: { data } }));
     },
-    // Shows the capture `src` (a data: URL) where the view was: the shown part of the placeholder `id`.
-    freeze(id, src) {
+    // Shows the capture `src` (a data: URL) where the view was: the shown part of the placeholder `id`. Once it is on
+    // screen (decoded, then two animation frames: the frame holding it reached the window), says so for `generation`,
+    // and the window hides the view; a capture that does not decode says so too.
+    freeze(id, generation, src) {
       const element = placeholder(id);
       if (element === null) return;
       let capture = element.querySelector(":scope > img[data-omfp-web-view-capture]");
@@ -582,6 +596,11 @@ const BRIDGE: &str = r#"  if (window.top !== window || location.origin !== ORIGI
       // never stretched.
       capture.style.cssText = `position:absolute;left:${rect.left - box.left}px;top:${rect.top - box.top}px;width:${rect.width}px;height:${rect.height}px;object-fit:cover;object-position:left top;pointer-events:none`;
       capture.src = src;
+      const captured = () =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => send(JSON.stringify({ captured: id, generation }))),
+        );
+      capture.decode().then(captured, captured);
     },
     thaw(id) {
       placeholder(id)?.querySelector(":scope > img[data-omfp-web-view-capture]")?.remove();
@@ -651,6 +670,20 @@ pub fn unavailable_call(id: &str, reason: &str) -> String {
     )
 }
 
+/// The JavaScript that shows the capture `src` of freeze `generation` in placeholder `id`.
+#[must_use]
+pub fn freeze_call(id: &str, generation: u64, src: &str) -> String {
+    format!(
+        "window.__omfpWebViews?.freeze({}, {generation}, {})",
+        serde_json::Value::from(id),
+        serde_json::Value::from(src)
+    )
+}
+
+/// How long a frozen view waits at most for its page to show the capture before it hides anyway: omfp's UI must come
+/// on top even when the page is busy.
+pub const CAPTURE_TIMEOUT: Duration = Duration::from_millis(250);
+
 /// The native views of one platform.
 pub trait Engine {
     type View;
@@ -664,9 +697,11 @@ pub trait Engine {
     fn place(&self, view: &Self::View, at: Placement);
     fn show(&self, view: &Self::View);
     fn hide(&self, view: &Self::View);
-    /// Hides `view` behind a capture of it in placeholder `id` where the engine can take one, unless `frozen` was
-    /// cleared meanwhile.
-    fn freeze(&self, view: &Self::View, id: &str, frozen: &Arc<AtomicBool>);
+    /// Starts hiding `view` behind a capture of it in placeholder `id` where the engine can take one ([`freeze_call`]),
+    /// unless `frozen` no longer holds `generation` by then: the view hides once the page says the capture shows
+    /// ([`Views::captured`]), at the latest [`CAPTURE_TIMEOUT`] after the capture went to the page, at once without
+    /// a capture.
+    fn freeze(&self, view: &Self::View, id: &str, frozen: &Arc<AtomicU64>, generation: u64);
     /// Drops the capture of placeholder `id`.
     fn thaw(&self, id: &str);
     fn act(&self, view: &Self::View, command: Command);
@@ -693,8 +728,9 @@ struct Native<V> {
     key: String,
     /// Whether the view shows (placed, neither hidden nor frozen): only then does it take the keyboard focus.
     shown: bool,
-    /// Whether the view is hidden behind its capture (or about to be, its capture still coming).
-    frozen: Arc<AtomicBool>,
+    /// The generation of the freeze hiding the view behind its capture (or about to, its capture still coming); 0 while
+    /// it is not frozen. The engine's callbacks read it: a freeze that ended or gave way to another changes nothing.
+    frozen: Arc<AtomicU64>,
 }
 
 /// The window's native views, one per placeholder the page reports.
@@ -705,6 +741,8 @@ pub struct Views<E: Engine> {
     natives: HashMap<String, Native<E::View>>,
     /// Each placeholder's setup, as the page last sent it (UI-687).
     setups: HashMap<String, Setup>,
+    /// The generation of the last freeze, of any view.
+    freezes: u64,
 }
 
 impl<E: Engine> std::fmt::Debug for Views<E> {
@@ -724,6 +762,7 @@ impl<E: Engine> Views<E> {
             origin,
             natives: HashMap::new(),
             setups: HashMap::new(),
+            freezes: 0,
         }
     }
 
@@ -758,7 +797,7 @@ impl<E: Engine> Views<E> {
         for id in gone {
             if let Some(native) = self.natives.remove(&id) {
                 self.release(&native.view);
-                if native.frozen.swap(false, Ordering::SeqCst) {
+                if native.frozen.swap(0, Ordering::SeqCst) != 0 {
                     self.engine.thaw(&id);
                 }
                 self.engine.close(native.view);
@@ -798,7 +837,7 @@ impl<E: Engine> Views<E> {
                     self.engine.blur(&native.view);
                 }
                 self.engine.hide(&native.view);
-                if native.frozen.swap(false, Ordering::SeqCst) {
+                if native.frozen.swap(0, Ordering::SeqCst) != 0 {
                     self.engine.thaw(&slot.id);
                 }
                 continue;
@@ -806,19 +845,33 @@ impl<E: Engine> Views<E> {
             self.engine.place(&native.view, place);
             if slot.covered {
                 native.shown = false;
-                if !native.frozen.swap(true, Ordering::SeqCst) {
+                if native.frozen.load(Ordering::SeqCst) == 0 {
+                    self.freezes += 1;
+                    native.frozen.store(self.freezes, Ordering::SeqCst);
                     if self.engine.focused(&native.view) {
                         self.engine.blur(&native.view);
                     }
-                    self.engine.freeze(&native.view, &slot.id, &native.frozen);
+                    self.engine
+                        .freeze(&native.view, &slot.id, &native.frozen, self.freezes);
                 }
             } else {
                 native.shown = true;
                 self.engine.show(&native.view);
-                if native.frozen.swap(false, Ordering::SeqCst) {
+                if native.frozen.swap(0, Ordering::SeqCst) != 0 {
                     self.engine.thaw(&slot.id);
                 }
             }
+        }
+    }
+
+    /// The page shows the capture of freeze `generation` of placeholder `id`: its view hides, if that freeze still
+    /// holds it.
+    pub fn captured(&self, id: &str, generation: u64) {
+        if let Some(native) = self.natives.get(id)
+            && generation != 0
+            && native.frozen.load(Ordering::SeqCst) == generation
+        {
+            self.engine.hide(&native.view);
         }
     }
 
@@ -929,8 +982,8 @@ mod tests {
         fn hide(&self, view: &usize) {
             self.log(format!("hide {view}"));
         }
-        fn freeze(&self, view: &usize, id: &str, _: &Arc<AtomicBool>) {
-            self.log(format!("freeze {view} {id}"));
+        fn freeze(&self, view: &usize, id: &str, _: &Arc<AtomicU64>, generation: u64) {
+            self.log(format!("freeze {view} {id} #{generation}"));
         }
         fn thaw(&self, id: &str) {
             self.log(format!("thaw {id}"));
@@ -1030,7 +1083,7 @@ mod tests {
                 "focus 1",
                 "place 1 0,0 100x100",
                 "blur 1",
-                "freeze 1 a",
+                "freeze 1 a #1",
                 "place 1 0,0 100x100",
                 "show 1",
                 "thaw a"
@@ -1237,7 +1290,7 @@ mod tests {
             views.engine().take(),
             [
                 "place 1 10,20 300x200",
-                "freeze 1 a",
+                "freeze 1 a #1",
                 "place 1 10,20 300x200"
             ]
         );
@@ -1252,6 +1305,47 @@ mod tests {
         assert_eq!(views.engine().take(), ["hide 1"]);
         views.sync(&[], Vec::new(), 1.0);
         assert_eq!(views.engine().take(), ["close 1"]);
+    }
+
+    // spec: UI-683
+    #[test]
+    fn a_frozen_view_hides_once_the_page_shows_its_capture_and_only_for_that_freeze() {
+        let mut views = views();
+        let mut a = slot(10.0, 20.0, 300.0, 200.0);
+        views.sync(std::slice::from_ref(&a), Vec::new(), 1.0);
+        a.covered = true;
+        views.sync(std::slice::from_ref(&a), Vec::new(), 1.0);
+        views.engine().take();
+        // The page's word, as it posts it.
+        let Some(Message::Captured { id, generation }) =
+            parse_message(r#"{"captured":"a","generation":1}"#)
+        else {
+            panic!("not a capture message");
+        };
+        assert_eq!((id.as_str(), generation), ("a", 1));
+        // Before the page shows the capture the view stays: what covers it waits, the place never shows empty.
+        assert_eq!(views.engine().take(), Vec::<String>::new());
+        views.captured("a", 2);
+        views.captured("b", 1);
+        assert_eq!(views.engine().take(), Vec::<String>::new());
+        views.captured(&id, generation);
+        assert_eq!(views.engine().take(), ["hide 1"]);
+        // A capture of a freeze that ended (uncovered, covered again) hides nothing: the new freeze waits for its own.
+        a.covered = false;
+        views.sync(std::slice::from_ref(&a), Vec::new(), 1.0);
+        a.covered = true;
+        views.sync(std::slice::from_ref(&a), Vec::new(), 1.0);
+        views.engine().take();
+        views.captured("a", 1);
+        assert_eq!(views.engine().take(), Vec::<String>::new());
+        views.captured("a", 2);
+        assert_eq!(views.engine().take(), ["hide 1"]);
+        // Uncovered before its capture shows: a late word changes nothing.
+        a.covered = false;
+        views.sync(std::slice::from_ref(&a), Vec::new(), 1.0);
+        views.engine().take();
+        views.captured("a", 2);
+        assert_eq!(views.engine().take(), Vec::<String>::new());
     }
 
     // spec: UI-687

@@ -99,6 +99,9 @@ pub fn follow(window: &WebviewWindow, origin: String, nonce: &str, data: &Path) 
         overlay.add(&page);
         parent.pack_start(&overlay, true, true, 0);
         overlay.show_all();
+        // UI-697: taking the page out of its box left its window without a focus widget, and the keys went nowhere
+        // until a click; the page had the focus Tauri gives a new window's webview.
+        page.grab_focus();
         let engine = Gtk {
             overlay,
             data,

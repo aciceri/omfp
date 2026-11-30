@@ -147,13 +147,13 @@ impl Drop for RetainedWebStore {
     }
 }
 
-// spec: TST-033, TST-090, DMN-004
+// spec: TST-033, TST-090, DMN-004, UI-697
 #[test]
 fn the_desktop_window_renders_the_shell() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     let workspaces = dir.path().join("workspaces");
-    desktop(
+    let output = desktop(
         dir.path(),
         "1",
         &[
@@ -168,6 +168,21 @@ fn the_desktop_window_renders_the_shell() {
     );
     // The in-process daemon stopped with the window.
     assert_eq!(omfp_daemon::discover(&data).unwrap(), None);
+    // UI-697: the keys go to the window's page from the start, no click needed.
+    #[cfg(target_os = "linux")]
+    assert_page_has_the_keys(&output);
+}
+
+/// UI-697: the window's page is its window's focus widget in the `OMFP_SMOKE_READY` state of `output`.
+#[cfg(target_os = "linux")]
+fn assert_page_has_the_keys(output: &Output) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let state: serde_json::Value = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("OMFP_SMOKE_READY "))
+        .map(|json| serde_json::from_str(json).unwrap())
+        .expect("the ready line");
+    assert_eq!(state["pageFocus"], true, "{state}");
 }
 
 // spec: TST-090, UI-250, UI-251, UI-252, UI-253
@@ -1291,7 +1306,7 @@ const count = () => document.cookie.split(";").filter((cookie) => cookie.trim().
 const check = () => (count() >= 2 ? window.omfp.post({ cookies: count() }) : setTimeout(check, 100));
 check();"#;
 
-// spec: TST-033, UI-225
+// spec: TST-033, UI-225, UI-697
 #[test]
 fn a_second_omfp_desktop_opens_its_window_in_the_first_ones_process() {
     let dir = tempfile::tempdir().unwrap();
@@ -1374,6 +1389,9 @@ fn a_second_omfp_desktop_opens_its_window_in_the_first_ones_process() {
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
+        // UI-697: a window opened in another `omfp desktop`'s process takes the keys too.
+        #[cfg(target_os = "linux")]
+        assert_page_has_the_keys(output);
     }
     let stderr = String::from_utf8_lossy(&second.stderr);
     assert!(

@@ -16,6 +16,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- On Linux, a new `omfp desktop` window takes the keys at once: until a click in it, keys such as a widget's `Ctrl-l`
+  did nothing.
 - Web pages in widgets (`WebView`, `omfp:web`) no longer lose their sign-ins when several `omfp desktop` windows are
   open: each window ran in its own process with its own copy of the cookies, and the copies overwrote each other (a
   Google sign-in open in two windows was signed out). Every window of a data directory now runs in the first

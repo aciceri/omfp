@@ -14,6 +14,8 @@ The version's section is also the source of the GitHub release notes.
   Google sign-in open in two windows was signed out). Every window of a data directory now runs in the first
   `omfp desktop`'s process with one cookie jar; a later `omfp desktop` opens its window there and still ends when that
   window closes (Ctrl-C closes it), and new windows from a thread link or macOS's New Window open there too.
+- On Linux, closing a window while a web page in one of its widgets had the keyboard no longer closes every other
+  `omfp desktop` window: the window process aborted on the page's focus change during the close.
 - On Linux, a web page in a widget no longer flashes empty when omfp's own UI (a menu, a dialog, the `:` line) opens
   over it: the page hides only once its stand-in image is on screen. That image is now a JPEG instead of a PNG, ten
   times faster to make, so at a display scale of 2 the UI also comes on top sooner (about 105 ms instead of 130).

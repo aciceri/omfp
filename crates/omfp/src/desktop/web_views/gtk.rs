@@ -258,11 +258,16 @@ fn new_web_context(data: &Path) -> WebContext {
     context
 }
 
-/// Runs `js` in the window's page.
+/// Runs `js` in the window's page, at the main loop's next idle round, in the order asked. Never at once: a view's
+/// signals also fire while Tauri disposes the window (its focus moves away), and Tauri then holds its window store,
+/// so a call into it panics inside GTK's signal emission, which aborts the process with every window.
 fn tell(window: &WebviewWindow, js: String) {
-    if let Err(error) = window.eval(js) {
-        eprintln!("omfp desktop: cannot tell the page about a web view: {error}");
-    }
+    let window = window.clone();
+    glib::idle_add_local_once(move || {
+        if let Err(error) = window.eval(js) {
+            eprintln!("omfp desktop: cannot tell the page about a web view: {error}");
+        }
+    });
 }
 
 /// Tells the page where the view of placeholder `id` is now.

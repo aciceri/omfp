@@ -723,6 +723,61 @@ fn a_widget_posts_to_its_native_views_page_and_hands_it_the_keyboard_until_cover
     );
 }
 
+// spec: TST-033, UI-688
+#[cfg(target_os = "linux")]
+#[test]
+fn a_window_closes_cleanly_while_its_native_view_has_the_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspaces = dir.path().join("workspaces");
+    let (base, _requests) = serve_native_page();
+    // The view takes the keyboard once loaded; the smoke check then closes the window with the view still focused:
+    // GTK moves the focus away while it disposes the window, and the view reports it.
+    let config = dir.path().join(".config/omfp");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("init.ts"),
+        format!(
+            r#"export default function init() {{
+  const placeholder = document.createElement("div");
+  placeholder.style.cssText = "position:fixed;left:0;top:0;width:320px;height:240px;z-index:2147483647";
+  placeholder.dataset.omfpWebView = "focused";
+  placeholder.dataset.url = "{base}/page";
+  placeholder.addEventListener("omfp-web-view-load", () => window.__omfpWebViews.command("focused", "focus"));
+  placeholder.addEventListener("omfp-web-view-focus", (event) => {{
+    if (event.detail.focused) document.body.dataset.focused = "";
+  }});
+  document.body.append(placeholder);
+  return () => placeholder.remove();
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let _daemon = BackgroundDaemon(&data);
+    let web = web_bundle();
+    // `desktop_with` asserts the exit status: an abort while the window is disposed fails it.
+    desktop_with(
+        dir.path(),
+        &[
+            ("OMFP_SMOKE", "local"),
+            ("OMFP_SMOKE_WAIT", "body[data-focused]"),
+            ("ANTHROPIC_API_KEY", "sk-ant-omfp-test"),
+        ],
+        &[
+            "--data-dir",
+            data.to_str().unwrap(),
+            "--",
+            "--static-dir",
+            web.to_str().unwrap(),
+            "--workspaces-root",
+            workspaces.to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+        ],
+    );
+}
+
 // spec: TST-033, UI-683
 #[cfg(target_os = "linux")]
 #[test]

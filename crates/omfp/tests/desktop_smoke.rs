@@ -726,6 +726,83 @@ fn a_widget_posts_to_its_native_views_page_and_hands_it_the_keyboard_until_cover
 // spec: TST-033, UI-683
 #[cfg(target_os = "linux")]
 #[test]
+fn a_covered_native_view_shows_its_capture_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspaces = dir.path().join("workspaces");
+    let (base, _requests) = serve_native_page();
+    // Once the view's page loaded, something covers it: the window puts a capture of the view in the placeholder,
+    // and the page records what it decoded.
+    let config = dir.path().join(".config/omfp");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("init.ts"),
+        format!(
+            r#"export default function init() {{
+  const placeholder = document.createElement("div");
+  placeholder.style.cssText = "position:fixed;left:0;top:0;width:320px;height:240px;z-index:2147483646";
+  placeholder.dataset.omfpWebView = "covered";
+  placeholder.dataset.url = "{base}/page";
+  const observer = new MutationObserver(() => {{
+    const capture = placeholder.querySelector("img[data-omfp-web-view-capture]");
+    if (capture === null || "capture" in document.body.dataset) return;
+    document.body.dataset.capture = "";
+    capture.decode().then(() => {{
+      const seen = `${{capture.src.slice(0, 15)}} ${{capture.naturalWidth}}x${{capture.naturalHeight}}`;
+      document.body.dataset.capture = seen;
+      document.body.dataset.smoke = seen;
+    }});
+  }});
+  observer.observe(placeholder, {{ childList: true, attributes: true, subtree: true }});
+  placeholder.addEventListener("omfp-web-view-load", () => {{
+    const cover = document.createElement("div");
+    cover.style.cssText = "position:fixed;left:40px;top:40px;width:200px;height:120px;z-index:2147483647;background:#000";
+    document.body.append(cover);
+  }});
+  document.body.append(placeholder);
+  return () => {{
+    observer.disconnect();
+    placeholder.remove();
+  }};
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let _daemon = BackgroundDaemon(&data);
+    let web = web_bundle();
+    let output = desktop_with(
+        dir.path(),
+        &[
+            ("OMFP_SMOKE", "local"),
+            ("OMFP_SMOKE_WAIT", "body[data-capture^=\"data:image/\"]"),
+            ("ANTHROPIC_API_KEY", "sk-ant-omfp-test"),
+        ],
+        &[
+            "--data-dir",
+            data.to_str().unwrap(),
+            "--",
+            "--static-dir",
+            web.to_str().unwrap(),
+            "--workspaces-root",
+            workspaces.to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let state: serde_json::Value = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("OMFP_SMOKE_READY "))
+        .map(|json| serde_json::from_str(json).unwrap())
+        .expect("the ready line");
+    // A JPEG of the view's whole visible part.
+    assert_eq!(state["smoke"], "data:image/jpeg 320x240", "{state}");
+}
+
+// spec: TST-033, UI-683
+#[cfg(target_os = "linux")]
+#[test]
 fn a_native_view_keeps_to_its_placeholder_when_its_page_is_wider() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");

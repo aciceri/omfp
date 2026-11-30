@@ -9,7 +9,7 @@
 //! with Tauri's `set_focus` (the webview becomes the window's first responder), and the widget's messages to the page
 //! run in it with `eval`.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebviewBuilder};
@@ -243,7 +243,7 @@ impl Engine for Children {
     }
 
     /// No capture: the view hides.
-    fn freeze(&self, view: &Webview, _: &str, _: &Arc<AtomicBool>) {
+    fn freeze(&self, view: &Webview, _: &str, _: &Arc<AtomicU64>, _: u64) {
         self.hide(view);
     }
 

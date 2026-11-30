@@ -32,6 +32,7 @@ desktop = [
   "dep:objc2-foundation",
   "dep:png",
   "dep:rusqlite",
+  "dep:serde",
 ]
 
 [dependencies]
@@ -41,6 +42,8 @@ futures.workspace = true
 omfp-core.workspace = true
 omfp-daemon.workspace = true
 omfp-protocol.workspace = true
+# The exchange of `omfp desktop` with the process showing its data directory's windows (UI-225).
+serde = { workspace = true, optional = true }
 serde_json.workspace = true
 tauri = { workspace = true, optional = true }
 tokio.workspace = true

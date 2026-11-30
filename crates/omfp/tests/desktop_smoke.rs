@@ -5,7 +5,8 @@
 #![cfg(feature = "desktop")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
 
@@ -29,15 +30,8 @@ fn desktop_with(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     desktop_with_store(home, env, args, false)
 }
 
-/// Keeps the store between launches when a test checks restoration.
-fn desktop_with_store(
-    home: &Path,
-    env: &[(&str, &str)],
-    args: &[&str],
-    keep_store: bool,
-) -> Output {
-    #[cfg(target_os = "linux")]
-    let _ = keep_store;
+/// `omfp desktop <args>` (under `xvfb-run` on Linux) with `env` and a temporary home.
+fn desktop_command(home: &Path, env: &[(&str, &str)], args: &[&str]) -> Command {
     #[cfg(target_os = "linux")]
     let mut command = {
         // A wedged WebKit main loop cannot process the smoke deadline or close request.
@@ -51,30 +45,45 @@ fn desktop_with_store(
                 "-s",
                 "-screen 0 1280x800x24",
             ])
-            .arg(env!("CARGO_BIN_EXE_omfp"))
-            // Never the user's session bus (the window reads the settings portal, the background daemon shows a tray
-            // icon): a bus that does not exist unless the test passes its own.
-            .env(
-                "DBUS_SESSION_BUS_ADDRESS",
-                format!("unix:path={}", home.join("no-bus").display()),
-            )
-            // Never the user's display.
-            .env_remove("DISPLAY")
-            .env_remove("WAYLAND_DISPLAY")
-            .env("GDK_BACKEND", "x11");
+            .arg(env!("CARGO_BIN_EXE_omfp"));
         command
     };
     #[cfg(target_os = "macos")]
     let mut command = Command::new(env!("CARGO_BIN_EXE_omfp"));
-    let output = command
-        .arg("desktop")
-        .args(args)
+    command.arg("desktop").args(args);
+    isolated(&mut command, home, env);
+    command
+}
+
+/// `command` with `env` and the temporary `home`, never the user's display or session bus.
+fn isolated(command: &mut Command, home: &Path, env: &[(&str, &str)]) {
+    command
+        // Never the user's session bus (the window reads the settings portal, the background daemon shows a tray
+        // icon): a bus that does not exist unless the test passes its own.
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", home.join("no-bus").display()),
+        )
+        // Never the user's display.
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("GDK_BACKEND", "x11")
         .envs(env.iter().copied())
         .env("HOME", home)
         .env_remove("XDG_DATA_HOME")
-        .env_remove("XDG_CONFIG_HOME")
-        .output()
-        .unwrap();
+        .env_remove("XDG_CONFIG_HOME");
+}
+
+/// Keeps the store between launches when a test checks restoration.
+fn desktop_with_store(
+    home: &Path,
+    env: &[(&str, &str)],
+    args: &[&str],
+    keep_store: bool,
+) -> Output {
+    #[cfg(target_os = "linux")]
+    let _ = keep_store;
+    let output = desktop_command(home, env, args).output().unwrap();
     #[cfg(target_os = "macos")]
     if !keep_store
         && let Some(data) = args
@@ -858,6 +867,108 @@ fn a_second_window_reuses_the_background_daemon_that_outlives_the_first() {
         .lock_shared()
         .unwrap();
     assert_eq!(omfp_daemon::discover(&data).unwrap(), None);
+}
+
+/// The script of every native view in [`a_second_omfp_desktop_opens_its_window_in_the_first_ones_process`]: it sets a
+/// cookie of its own, then waits until the page sees two such cookies and posts their count to its widget. Two views
+/// get there only through one cookie jar while both are open; two processes would each keep the jar in memory.
+const SHARED_COOKIES: &str = r#"const mine = "w" + Math.random().toString(36).slice(2);
+document.cookie = `${mine}=1; max-age=3600; path=/`;
+const count = () => document.cookie.split(";").filter((cookie) => cookie.trim().startsWith("w")).length;
+const check = () => (count() >= 2 ? window.omfp.post({ cookies: count() }) : setTimeout(check, 100));
+check();"#;
+
+// spec: TST-033, UI-225
+#[test]
+fn a_second_omfp_desktop_opens_its_window_in_the_first_ones_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspaces = dir.path().join("workspaces");
+    let (base, _requests) = serve_native_page();
+    // Every window shows a native view running SHARED_COOKIES and says what it posts in the page.
+    let config = dir.path().join(".config/omfp");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("init.ts"),
+        format!(
+            r#"export default function init() {{
+  const placeholder = document.createElement("div");
+  placeholder.style.cssText = "position:fixed;left:0;top:0;width:320px;height:240px;z-index:2147483647";
+  placeholder.dataset.omfpWebView = "cookies";
+  placeholder.dataset.url = "{base}/page";
+  placeholder.dataset.setup = JSON.stringify({{ scripts: [{script}], channel: true }});
+  placeholder.addEventListener("omfp-web-view-message", (event) => {{
+    document.body.dataset.cookies = String(event.detail.data.cookies);
+  }});
+  document.body.append(placeholder);
+  return () => placeholder.remove();
+}}
+"#,
+            script = serde_json::Value::from(SHARED_COOKIES)
+        ),
+    )
+    .unwrap();
+    let _daemon = BackgroundDaemon(&data);
+    let env = [
+        ("OMFP_SMOKE", "local"),
+        ("OMFP_SMOKE_WAIT", "body[data-cookies=\"2\"]"),
+        ("ANTHROPIC_API_KEY", "sk-ant-omfp-test"),
+    ];
+    let web = web_bundle();
+    let args = [
+        "--data-dir",
+        data.to_str().unwrap(),
+        "--",
+        "--static-dir",
+        web.to_str().unwrap(),
+        "--workspaces-root",
+        workspaces.to_str().unwrap(),
+        "--bind",
+        "127.0.0.1:0",
+    ];
+    let first = desktop_command(dir.path(), &env, &args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The first `omfp desktop` shows the data directory's windows once it holds their lock (its socket may be in the
+    // runtime directory, for a long temporary path).
+    let lock = data.join("webview/desktop.lock");
+    let held = || {
+        std::fs::File::open(&lock).is_ok_and(|file| {
+            matches!(
+                file.try_lock_shared(),
+                Err(std::fs::TryLockError::WouldBlock)
+            )
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !held() {
+        assert!(Instant::now() < deadline, "no omfp desktop holds {lock:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The second one has no display of its own: its window can only open in the first one's process.
+    let mut second = Command::new(env!("CARGO_BIN_EXE_omfp"));
+    second.arg("desktop").args(args);
+    isolated(&mut second, dir.path(), &env);
+    let second = second.output().unwrap();
+    let first = first.wait_with_output().unwrap();
+    for (name, output) in [("first", &first), ("second", &second)] {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("OMFP_SMOKE_READY"),
+            "the {name} omfp desktop failed ({}):\n{stdout}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        stderr.contains("the window opened in the omfp desktop process of"),
+        "{stderr}"
+    );
+    #[cfg(target_os = "macos")]
+    forget_web_store(&data);
 }
 
 // spec: TST-033, UI-115, UI-541, UI-542

@@ -11,7 +11,9 @@
 //! sets to the width of the page's content, so a page wider than its placeholder would spread over the panels beside it
 //! up to the window's edge (UI-683).
 
-use std::path::Path;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -47,7 +49,8 @@ struct Gtk {
 
 /// Puts the window's page into a `gtk::Overlay` and draws a native view over every placeholder the page's [`script`]
 /// with `nonce` reports. The views keep their web data (cookies: a sign-in) in `data`, apart from the daemon page's
-/// storage. Failures are reported and leave `WebView`s blank.
+/// storage, through one web context for every window of the process (UI-225). Failures are reported and leave
+/// `WebView`s blank.
 pub fn follow(window: &WebviewWindow, origin: String, nonce: &str, data: &Path) {
     let name = handler(nonce);
     let data = data.to_path_buf();
@@ -117,8 +120,25 @@ pub fn follow(window: &WebviewWindow, origin: String, nonce: &str, data: &Path) 
     }
 }
 
+thread_local! {
+    /// The web contexts of the views, by data directory, on GTK's main thread: one per directory in the process, so
+    /// every window's views share one cookie jar (UI-225). A second context on the same directory would be a second
+    /// network session keeping its own jar in memory and writing over the first one's file.
+    static CONTEXTS: RefCell<HashMap<PathBuf, WebContext>> = RefCell::default();
+}
+
 /// The web context of the views: web data and cookies kept in `data`.
 fn web_context(data: &Path) -> WebContext {
+    CONTEXTS.with_borrow_mut(|contexts| {
+        contexts
+            .entry(data.to_path_buf())
+            .or_insert_with(|| new_web_context(data))
+            .clone()
+    })
+}
+
+/// A web context keeping its web data and cookies in `data`.
+fn new_web_context(data: &Path) -> WebContext {
     let directory = data.to_string_lossy();
     let manager = WebsiteDataManager::builder()
         .base_cache_directory(directory.as_ref())

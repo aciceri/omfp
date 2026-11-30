@@ -931,14 +931,20 @@ fn a_second_omfp_desktop_opens_its_window_in_the_first_ones_process() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // The first `omfp desktop` shows the data directory's windows once it listens.
-    let socket = data.join("webview/desktop.sock");
+    // The first `omfp desktop` shows the data directory's windows once it holds their lock (its socket may be in the
+    // runtime directory, for a long temporary path).
+    let lock = data.join("webview/desktop.lock");
+    let held = || {
+        std::fs::File::open(&lock).is_ok_and(|file| {
+            matches!(
+                file.try_lock_shared(),
+                Err(std::fs::TryLockError::WouldBlock)
+            )
+        })
+    };
     let deadline = Instant::now() + Duration::from_secs(60);
-    while !socket.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "no omfp desktop listens on {socket:?}"
-        );
+    while !held() {
+        assert!(Instant::now() < deadline, "no omfp desktop holds {lock:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
     // The second one has no display of its own: its window can only open in the first one's process.

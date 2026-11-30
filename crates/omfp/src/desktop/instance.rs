@@ -8,10 +8,13 @@
 //! `opened`, `ready` (the smoke check, TST-033), `closed` with the window's exit status, or `refused`. A client whose
 //! connection ends before `opened` (the window process was exiting) claims again; the window process closes a window
 //! whose client went away. The data directory is the user's alone (DMN-180), the socket too (`0600`): the request
-//! carries the daemon's token.
+//! carries the daemon's token. A data directory whose socket path would be too long for a Unix socket has it in the
+//! user's runtime directory instead (`$XDG_RUNTIME_DIR`, else the temporary directory, per user on macOS), named after
+//! a hash of the web storage directory's path.
 
 use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{BufRead as _, BufReader, ErrorKind, Write as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -24,6 +27,8 @@ use serde::{Deserialize, Serialize};
 const LOCK: &str = "desktop.lock";
 /// The socket the window process listens on.
 const SOCKET: &str = "desktop.sock";
+/// The longest socket path used as is: `sockaddr_un` holds 108 bytes on Linux, 104 on macOS, the final NUL included.
+const MAX_SOCKET_PATH: usize = 100;
 /// The version of the exchange; a window process refuses a request of another one.
 pub const PROTOCOL: u32 = 1;
 /// How long a client waits between two claims while another process holds the lock without answering yet.
@@ -95,11 +100,25 @@ pub enum Claim {
 /// already showing them open `request`'s window. Gives up after `timeout` when another process holds the lock but
 /// opens nothing.
 pub fn claim(dir: &Path, request: &Request, timeout: Duration) -> anyhow::Result<Claim> {
+    claim_with(dir, &runtime_dir(), request, timeout)
+}
+
+/// [`claim`] with the socket of a long `dir` in `runtime`.
+fn claim_with(
+    dir: &Path,
+    runtime: &Path,
+    request: &Request,
+    timeout: Duration,
+) -> anyhow::Result<Claim> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
         .with_context(|| format!("cannot create {}", dir.display()))?;
+    // One socket per directory however it is named (relative, through a symbolic link).
+    let dir = dir
+        .canonicalize()
+        .with_context(|| format!("cannot resolve {}", dir.display()))?;
     let deadline = Instant::now() + timeout;
     let path = dir.join(LOCK);
     let lock = OpenOptions::new()
@@ -108,7 +127,7 @@ pub fn claim(dir: &Path, request: &Request, timeout: Duration) -> anyhow::Result
         .write(true)
         .open(&path)
         .with_context(|| format!("cannot open {}", path.display()))?;
-    let socket = dir.join(SOCKET);
+    let socket = socket_path(&dir, runtime);
     loop {
         match lock.try_lock() {
             Ok(()) => return Primary::listen(lock, socket).map(Claim::Primary),
@@ -128,6 +147,31 @@ pub fn claim(dir: &Path, request: &Request, timeout: Duration) -> anyhow::Result
         }
         std::thread::sleep(RETRY);
     }
+}
+
+/// Where the window process of the web storage directory `dir` (canonical) listens: `desktop.sock` in it, or, when
+/// that path is too long for a Unix socket, `omfp-desktop-<hash of dir>.sock` in `runtime`.
+fn socket_path(dir: &Path, runtime: &Path) -> PathBuf {
+    let socket = dir.join(SOCKET);
+    if socket.as_os_str().len() <= MAX_SOCKET_PATH {
+        return socket;
+    }
+    // FNV-1a: the same in every process, unlike std's hashers.
+    let hash = dir
+        .as_os_str()
+        .as_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    runtime.join(format!("omfp-desktop-{hash:016x}.sock"))
+}
+
+/// The user's runtime directory: `$XDG_RUNTIME_DIR`, else the temporary directory (`$TMPDIR`, per user on macOS).
+fn runtime_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(std::env::temp_dir, PathBuf::from)
 }
 
 /// The process showing the windows, before it listens.
@@ -359,6 +403,11 @@ mod tests {
         }
     }
 
+    /// [`claim`] with a runtime directory that must not be needed: the tests' directories are short.
+    fn claim(dir: &Path, request: &Request, timeout: Duration) -> anyhow::Result<Claim> {
+        claim_with(dir, Path::new("/nonexistent-runtime"), request, timeout)
+    }
+
     fn primary(dir: &Path) -> Primary {
         match claim(dir, &request("http://first/"), WAIT).unwrap() {
             Claim::Primary(primary) => primary,
@@ -475,5 +524,39 @@ mod tests {
         newer.protocol = PROTOCOL + 1;
         let error = claim(dir.path(), &newer, WAIT).unwrap_err().to_string();
         assert!(error.contains("close its windows first"), "{error}");
+    }
+
+    // spec: UI-225
+    #[test]
+    fn a_data_directory_too_deep_for_a_unix_socket_has_its_socket_in_the_runtime_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tempfile::tempdir().unwrap();
+        let webview = dir.path().join("d".repeat(120)).join("webview");
+        let Claim::Primary(primary) =
+            claim_with(&webview, runtime.path(), &request("http://first/"), WAIT).unwrap()
+        else {
+            panic!("the first claim forwarded");
+        };
+        let (clients, requests) = mpsc::channel();
+        let _listening = primary.serve(move |_, client| {
+            let _ = clients.send(client);
+        });
+        let second = std::thread::spawn({
+            let (webview, runtime) = (webview.clone(), runtime.path().to_path_buf());
+            move || claim_with(&webview, &runtime, &request("http://second/"), WAIT).unwrap()
+        });
+        let client = requests.recv_timeout(WAIT).unwrap();
+        assert!(client.send(&Reply::Opened { pid: 7 }));
+        let Claim::Forwarded(forwarded) = second.join().unwrap() else {
+            panic!("the second claim did not forward");
+        };
+        assert_eq!(forwarded.pid(), 7);
+        let sockets: Vec<String> = std::fs::read_dir(runtime.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(sockets.len(), 1, "{sockets:?}");
+        assert!(sockets[0].starts_with("omfp-desktop-"), "{sockets:?}");
+        assert!(!webview.join(SOCKET).exists());
     }
 }

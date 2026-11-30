@@ -38,7 +38,7 @@ mod gtk;
 mod macos;
 
 #[cfg(target_os = "linux")]
-pub use gtk::follow;
+pub use gtk::{check_sandbox, follow, probe};
 #[cfg(target_os = "macos")]
 pub use macos::{SharedViews, on_navigation, start};
 
@@ -586,6 +586,22 @@ const BRIDGE: &str = r#"  if (window.top !== window || location.origin !== ORIGI
     thaw(id) {
       placeholder(id)?.querySelector(":scope > img[data-omfp-web-view-capture]")?.remove();
     },
+    // The window's report: the view of `id` does not open, for `reason` (UI-689). The placeholder says so, once.
+    unavailable(id, reason) {
+      const element = placeholder(id);
+      if (element === null || element.querySelector(":scope > [data-omfp-web-view-unavailable]") !== null) return;
+      const note = document.createElement("div");
+      note.dataset.omfpWebViewUnavailable = "";
+      note.style.cssText = "position:absolute;inset:0;overflow:auto;padding:1em;white-space:pre-wrap";
+      note.textContent =
+        "omfp did not open this page: its web process cannot be sandboxed on this system.\n\n" +
+        reason +
+        "\n\nWebKit's sandbox needs unprivileged user namespaces (on Ubuntu: sudo sysctl " +
+        "kernel.apparmor_restrict_unprivileged_userns=0). To open pages without it, at your own risk, start " +
+        "omfp desktop with WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1.";
+      element.append(note);
+      element.dispatchEvent(new CustomEvent("omfp-web-view-unavailable", { detail: { reason } }));
+    },
   };
   requestAnimationFrame(report);
 })();"#;
@@ -622,6 +638,16 @@ pub fn thaw_call(id: &str) -> String {
     format!(
         "window.__omfpWebViews?.thaw({})",
         serde_json::Value::from(id)
+    )
+}
+
+/// The JavaScript that tells the page the view of placeholder `id` does not open, for `reason` (UI-689).
+#[must_use]
+pub fn unavailable_call(id: &str, reason: &str) -> String {
+    format!(
+        "window.__omfpWebViews?.unavailable({}, {})",
+        serde_json::Value::from(id),
+        serde_json::Value::from(reason)
     )
 }
 

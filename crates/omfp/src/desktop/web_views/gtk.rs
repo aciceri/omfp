@@ -10,12 +10,18 @@
 //! allocates each view exactly that box: by default it would give a view up to its natural width, which `WebKitGTK`
 //! sets to the width of the page's content, so a page wider than its placeholder would spread over the panels beside it
 //! up to the window's edge (UI-683).
+//!
+//! The views' web processes run in `WebKitGTK`'s sandbox (UI-689): `bubblewrap` with seccomp, no network of their own
+//! and none of the user's files, so a page that breaks into its web process cannot read `~/.ssh` or the daemon's
+//! token. The API of 4.1 leaves it off unless a context asks for it before its first web process. The window's own
+//! page is not sandboxed: Tauri makes its context and loads the page before the window can ask.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -24,20 +30,22 @@ use webkit2gtk::{
     CookieManagerExt as _, CookiePersistentStorage, LoadEvent, NavigationPolicyDecision,
     NavigationPolicyDecisionExt, PolicyDecisionExt as _, PolicyDecisionType, SnapshotOptions,
     SnapshotRegion, URIRequestExt as _, UserContentInjectedFrames, UserContentManager,
-    UserContentManagerExt as _, UserScript, UserScriptInjectionTime, WebContext, WebView,
-    WebViewExt as _, WebsiteDataManager, WebsiteDataManagerExt as _,
+    UserContentManagerExt as _, UserScript, UserScriptInjectionTime, WebContext,
+    WebContextExt as _, WebView, WebViewExt as _, WebsiteDataManager, WebsiteDataManagerExt as _,
 };
 
 use super::{
     Command, Engine, MAX_PAGE_MESSAGE, Message, PAGE_HANDLER, Placement, Setup, Transport, Views,
     channel_script, focused_call, handler, loaded_call, message_call, navigated_call,
-    parse_message, shows, thaw_call, view_loads,
+    parse_message, shows, thaw_call, unavailable_call, view_loads,
 };
 
 /// The views of the window: GTK widgets over its page.
 struct Gtk {
     overlay: gtk::Overlay,
-    context: WebContext,
+    /// Where the views keep their web data; their web context is made with the first view, once the sandbox is known
+    /// to work (UI-689).
+    data: PathBuf,
     /// The window, to tell its page where a view went.
     window: WebviewWindow,
     /// The window's page, which gets the keyboard focus back from a view (UI-688). Weak: the page keeps its message
@@ -92,7 +100,7 @@ pub fn follow(window: &WebviewWindow, origin: String, nonce: &str, data: &Path) 
         overlay.show_all();
         let engine = Gtk {
             overlay,
-            context: web_context(&data),
+            data,
             window: owner,
             page: page.downgrade(),
             origin: origin.clone(),
@@ -127,17 +135,109 @@ thread_local! {
     static CONTEXTS: RefCell<HashMap<PathBuf, WebContext>> = RefCell::default();
 }
 
-/// The web context of the views: web data and cookies kept in `data`.
-fn web_context(data: &Path) -> WebContext {
-    CONTEXTS.with_borrow_mut(|contexts| {
+/// Whether `WebKitGTK` can sandbox a web process here (UI-689), found by [`probe_in_child`] once per process: `Err`
+/// says why not. Started early by [`check_sandbox`], waited for by the first view.
+static SANDBOX: LazyLock<Result<(), String>> = LazyLock::new(|| {
+    let found = probe_in_child();
+    if let Err(reason) = &found {
+        eprintln!("omfp desktop: web pages do not open, their sandbox does not start: {reason}");
+    }
+    found
+});
+
+/// How long the probe may take to show a page in a sandboxed web process.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Starts finding whether web processes can be sandboxed (UI-689), in the background: by the time a widget shows a
+/// web page the answer is usually there.
+pub fn check_sandbox() {
+    std::thread::spawn(|| LazyLock::force(&SANDBOX));
+}
+
+/// `omfp desktop --sandbox-probe` in a process of its own: when bubblewrap or its D-Bus proxy cannot start (no user
+/// namespaces, as under Ubuntu's `AppArmor` rule), `WebKitGTK` aborts the whole process, which must not be the one
+/// showing the windows. `Err` holds the probe's last words.
+fn probe_in_child() -> Result<(), String> {
+    let exe =
+        std::env::current_exe().map_err(|error| format!("cannot find this executable: {error}"))?;
+    let output = std::process::Command::new(exe)
+        .args(["desktop", "--sandbox-probe"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot start the probe: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let said: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("bwrap") || line.contains("ERROR") || line.contains("omfp"))
+        .collect();
+    Err(if said.is_empty() {
+        format!("the probe ended with {}", output.status)
+    } else {
+        said.join("; ")
+    })
+}
+
+/// Runs `omfp desktop --sandbox-probe` (UI-689): shows an empty page in a sandboxed web process of an offscreen view;
+/// returns 0 once it loaded, 1 when its web process ended or nothing loaded within [`PROBE_TIMEOUT`]. `WebKitGTK` aborts
+/// this process itself when the sandbox cannot start.
+pub fn probe() -> anyhow::Result<i32> {
+    gtk::init()?;
+    let context = WebContext::new_ephemeral();
+    context.set_sandbox_enabled(true);
+    let view = WebView::builder().web_context(&context).build();
+    let window = gtk::OffscreenWindow::new();
+    window.add(&view);
+    window.show_all();
+    let main_loop = glib::MainLoop::new(None, false);
+    let loaded = std::rc::Rc::new(std::cell::Cell::new(false));
+    view.connect_load_changed({
+        let (main_loop, loaded) = (main_loop.clone(), std::rc::Rc::clone(&loaded));
+        move |_, event| {
+            if event == LoadEvent::Finished {
+                loaded.set(true);
+                main_loop.quit();
+            }
+        }
+    });
+    view.connect_web_process_terminated({
+        let main_loop = main_loop.clone();
+        move |_, reason| {
+            eprintln!("omfp desktop: the sandboxed web process ended: {reason:?}");
+            main_loop.quit();
+        }
+    });
+    glib::timeout_add_local_once(PROBE_TIMEOUT, {
+        let main_loop = main_loop.clone();
+        move || {
+            eprintln!(
+                "omfp desktop: the sandboxed web process showed nothing in {PROBE_TIMEOUT:?}"
+            );
+            main_loop.quit();
+        }
+    });
+    view.load_html("<!doctype html>", None);
+    main_loop.run();
+    Ok(i32::from(!loaded.get()))
+}
+
+/// The web context of the views: web data and cookies kept in `data`; `Err` says why web processes cannot be sandboxed
+/// here, when they cannot (UI-689).
+fn web_context(data: &Path) -> Result<WebContext, String> {
+    SANDBOX.clone()?;
+    Ok(CONTEXTS.with_borrow_mut(|contexts| {
         contexts
             .entry(data.to_path_buf())
             .or_insert_with(|| new_web_context(data))
             .clone()
-    })
+    }))
 }
 
-/// A web context keeping its web data and cookies in `data`.
+/// A web context keeping its web data and cookies in `data`, its web processes sandboxed (UI-689): turned on before
+/// any view of it exists, so before its first web process.
 fn new_web_context(data: &Path) -> WebContext {
     let directory = data.to_string_lossy();
     let manager = WebsiteDataManager::builder()
@@ -150,7 +250,9 @@ fn new_web_context(data: &Path) -> WebContext {
             CookiePersistentStorage::Text,
         );
     }
-    WebContext::builder().website_data_manager(&manager).build()
+    let context = WebContext::builder().website_data_manager(&manager).build();
+    context.set_sandbox_enabled(true);
+    context
 }
 
 /// Runs `js` in the window's page.
@@ -181,6 +283,14 @@ impl Engine for Gtk {
     /// A link to a new window opens in the view itself (UI-684); the view gets no permission (`WebKitGTK` denies the
     /// requests nobody handles), and only its widget's scripts (UI-687).
     fn open(&mut self, id: &str, url: &str, setup: &Setup, key: &str) -> Option<WebView> {
+        // UI-689: no page outside the sandbox; the placeholder says why.
+        let context = match web_context(&self.data) {
+            Ok(context) => context,
+            Err(reason) => {
+                tell(&self.window, unavailable_call(id, &reason));
+                return None;
+            }
+        };
         let manager = UserContentManager::new();
         let script = |source: &str| {
             UserScript::new(
@@ -213,7 +323,7 @@ impl Engine for Gtk {
             manager.add_script(&script(source));
         }
         let view = WebView::builder()
-            .web_context(&self.context)
+            .web_context(&context)
             .user_content_manager(&manager)
             .build();
         view.set_halign(gtk::Align::Start);

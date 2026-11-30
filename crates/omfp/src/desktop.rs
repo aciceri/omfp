@@ -72,6 +72,10 @@ pub struct Args {
     /// Arguments for `omfp daemon` when the local daemon has to be started, e.g. `-- --static-dir ui/dist`.
     #[arg(last = true, value_name = "DAEMON ARGS")]
     pub daemon_args: Vec<String>,
+    /// Only checks that `WebKitGTK` can sandbox a web process here (UI-689): run by `omfp desktop` itself, since
+    /// `WebKitGTK` aborts the process whose sandbox cannot start.
+    #[arg(long, hide = true)]
+    pub sandbox_probe: bool,
 }
 
 /// What a window opens on (UI-214): an existing thread, or the new thread of a workspace, and the view shown with it.
@@ -170,6 +174,10 @@ pub const SMOKE_DEADLINE: Duration = Duration::from_secs(180);
 
 /// Runs `omfp desktop`; returns the process exit code.
 pub fn run(args: &Args) -> anyhow::Result<i32> {
+    #[cfg(target_os = "linux")]
+    if args.sandbox_probe {
+        return web_views::probe();
+    }
     let smoke = Smoke::parse(std::env::var("OMFP_SMOKE").ok().as_deref())?;
     let env = Env::current();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -607,6 +615,9 @@ fn host(primary: Primary, first: Request, webview_data: &Path) -> anyhow::Result
     if !macos::register_app_icon() {
         note!("omfp desktop: cannot set the app icon");
     }
+    // UI-689: whether the web pages' processes can be sandboxed, found while the first window loads.
+    #[cfg(target_os = "linux")]
+    web_views::check_sandbox();
     let builder = tauri::Builder::default();
     // UI-281, UI-282: the app menu with New Window and the zoom items on their macOS keys.
     #[cfg(target_os = "macos")]
@@ -1217,6 +1228,9 @@ fn smoke_check(window: WebviewWindow, smoke: SmokeWait, windows: Windows) {
                 });
                 last = json;
                 if ready {
+                    // UI-689: the web processes of this process, sandboxed or not, for the tests.
+                    #[cfg(target_os = "linux")]
+                    let last = with_web_processes(&last);
                     windows.ready(window.label(), &last);
                     if window.close().is_ok() {
                         return;
@@ -1232,6 +1246,66 @@ fn smoke_check(window: WebviewWindow, smoke: SmokeWait, windows: Windows) {
             window.app_handle().exit(1);
         }
     });
+}
+
+/// The smoke state `json` with `webProcesses`: every `WebKitWebProcess` this process started, directly or through
+/// `bubblewrap`, and whether it is sandboxed (UI-689): in a mount namespace of its own, under a seccomp filter.
+#[cfg(target_os = "linux")]
+fn with_web_processes(json: &str) -> String {
+    let Ok(serde_json::Value::Object(mut state)) = serde_json::from_str(json) else {
+        return json.to_owned();
+    };
+    let read = |pid: u32, file: &str| std::fs::read_to_string(format!("/proc/{pid}/{file}")).ok();
+    let own_namespace = std::fs::read_link("/proc/self/ns/mnt").ok();
+    let processes: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter_map(|pid| Some((pid, parent(&read(pid, "stat")?)?)))
+        .collect();
+    let mut ours = vec![std::process::id()];
+    let mut web = Vec::new();
+    // Breadth first from this process: the processes are few, the tree shallow.
+    let mut at = 0;
+    while let Some(&from) = ours.get(at) {
+        at += 1;
+        for (pid, _) in processes.iter().filter(|(_, of)| *of == from) {
+            ours.push(*pid);
+            // The name in `stat` is cut to 15 bytes; the command line has the executable's whole path.
+            if read(*pid, "cmdline").is_some_and(|line| line.contains("WebKitWebProcess")) {
+                let sandboxed = std::fs::read_link(format!("/proc/{pid}/ns/mnt")).ok()
+                    != own_namespace
+                    && read(*pid, "status").and_then(|status| seccomp_mode(&status)) == Some(2);
+                web.push(serde_json::json!({ "pid": pid, "sandboxed": sandboxed }));
+            }
+        }
+    }
+    state.insert("webProcesses".to_owned(), web.into());
+    serde_json::Value::Object(state).to_string()
+}
+
+/// The parent of a process from its `/proc/<pid>/stat`: `pid (name) state ppid …`, the name possibly holding spaces
+/// and parentheses.
+#[cfg(any(target_os = "linux", test))]
+fn parent(stat: &str) -> Option<u32> {
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+/// The seccomp mode of `/proc/<pid>/status` (0 none, 2 a filter).
+#[cfg(any(target_os = "linux", test))]
+fn seccomp_mode(status: &str) -> Option<u8> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp:"))?
+        .trim()
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]
@@ -1825,5 +1899,20 @@ mod tests {
                 .as_str(),
             "https://host:7420/"
         );
+    }
+
+    // spec: UI-689
+    #[test]
+    fn a_process_is_read_from_its_stat_and_status() {
+        assert_eq!(
+            parent("4242 (WebKitNetwork) S 4200 4242 4200 0 -1"),
+            Some(4200)
+        );
+        // A name with spaces and parentheses.
+        assert_eq!(parent("7 (a (b) c) R 1 7 7 0"), Some(1));
+        assert_eq!(parent("garbage"), None);
+        let status = "Name:\tbwrap\nNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t1\n";
+        assert_eq!(seccomp_mode(status), Some(2));
+        assert_eq!(seccomp_mode("Name:\tx\n"), None);
     }
 }

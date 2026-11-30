@@ -138,6 +138,9 @@ What you need before touching the code that talks to omp; details sit in the doc
   (RGBA). WebKitGTK has no `RTCPeerConnection` (the desktop's live voice uses omp's `live_start`, S-09) and keys
   `localStorage` by origin, port included. A page wheel handler with side effects of scrolling must skip `ctrlKey`
   (UI-283). Parallel `xvfb-run -a` can pick the same display: `just test-desktop` runs one test at a time.
+- The web views' pages run in WebKitGTK's sandbox (UI-689), which needs unprivileged user namespaces: Ubuntu 24.04+
+  (GitHub's runners included) restricts them through AppArmor, so CI's desktop job turns that off. When bubblewrap
+  cannot start, WebKitGTK aborts the whole process: `omfp desktop --sandbox-probe` tries it in a child first.
 - macOS: the Mac's login shell may not be POSIX, so run remote commands as `sh -s < script`; Nix there may need
   `--option builders ''`; a flake build sees git-tracked files only (`git add -A` in a scratch copy). The desktop tests
   open windows on the logged-in user's screen (from SSH too); microphone requests from an SSH session are denied

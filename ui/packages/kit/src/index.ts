@@ -339,5 +339,6 @@ export {
   type WebViewLocation,
   type WebViewProps,
   type WebViewTexts,
+  type WebViewWindowRequest,
   webFrameUrl,
 } from "./web-view.tsx";

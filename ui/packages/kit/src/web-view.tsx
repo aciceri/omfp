@@ -1,9 +1,9 @@
 /**
- * The kit's `WebView` (UI-670..UI-672, UI-675, UI-682, UI-685, UI-687, UI-688): a web page alone, filling its container
- * — a placeholder the desktop window draws a native web view over where the window defines `__omfpWebViews`, a
- * sandboxed frame elsewhere — with what a widget needs to build a browser around it (where the page went, its loads,
- * reload, back, forward), to talk with the page (scripts run in it, messages either way) and to hand it the keyboard
- * and take it back. Also `webFrameUrl`, the check of the URLs a web view may show.
+ * The kit's `WebView` (UI-670..UI-672, UI-675, UI-682, UI-685, UI-687, UI-688, UI-696): a web page alone, filling its
+ * container — a placeholder the desktop window draws a native web view over where the window defines `__omfpWebViews`,
+ * a sandboxed frame elsewhere — with what a widget needs to build a browser around it (where the page went, its loads,
+ * its links to new windows, reload, back, forward), to talk with the page (scripts run in it, messages either way) and
+ * to hand it the keyboard and take it back. Also `webFrameUrl`, the check of the URLs a web view may show.
  */
 
 import {
@@ -122,6 +122,16 @@ export interface WebViewLocation {
   canGoForward: boolean | null;
 }
 
+/**
+ * A page's link to a new window (UI-696): `url`, and whether a user's gesture asked for it (a `target="_blank"` link
+ * clicked, a middle or Ctrl click, the context menu's "Open Link in New Window") or a script did without one
+ * (`window.open` outside a click).
+ */
+export interface WebViewWindowRequest {
+  url: string;
+  userGesture: boolean;
+}
+
 /** What a widget can ask of its web view's page (UI-685, UI-687, UI-688). */
 export interface WebViewHandle {
   /** Whether the page is a native view of the window (UI-682): `back` and `forward` work only then. */
@@ -160,6 +170,14 @@ export interface WebViewProps extends Omit<HTMLAttributes<HTMLElement>, "title" 
    * from the page: check it before using it.
    */
   onMessage?: ((data: unknown) => void) | undefined;
+  /**
+   * The page asked for a new window (UI-696): while given, a native view's links to new windows (`target="_blank"`,
+   * middle and Ctrl clicks, the context menu's "Open Link in New Window", `window.open`) load nothing and come here,
+   * for the widget to open where it wants (another tab, the same view); without it they open in the view itself. The
+   * new page has no `window.opener` either way. A frame never calls it: its links to new windows open in the browser.
+   * Giving it or taking it away makes a new view.
+   */
+  onOpenWindow?: ((request: WebViewWindowRequest) => void) | undefined;
   /**
    * The page took (`true`) or lost (`false`) the keyboard focus (UI-688): a click in it, the handle's `focus` and
    * `blur`, a click in omfp, something covering it. A frame's is a best guess from the window's own focus.
@@ -214,12 +232,24 @@ function locationOf(event: Event): WebViewLocation | undefined {
   return { url: detail.url, canGoBack: flag("canGoBack"), canGoForward: flag("canGoForward") };
 }
 
+/** The request of a new-window event the window's script dispatched (UI-696); `undefined` for anything else. */
+function windowRequestOf(event: Event): WebViewWindowRequest | undefined {
+  const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+  if (typeof detail !== "object" || detail === null) {
+    return undefined;
+  }
+  const url: unknown = Reflect.get(detail, "url");
+  const userGesture: unknown = Reflect.get(detail, "userGesture");
+  return typeof url === "string" && typeof userGesture === "boolean" ? { url, userGesture } : undefined;
+}
+
 /**
  * A web page filling its container, and nothing else (UI-670, UI-682): a native view of the window where it draws them
  * (the desktop app), so sites that refuse framing show too; elsewhere a sandboxed frame. Widgets build their own
- * browser around it from `onNavigate`, `onLoad` and the handle's `reload`, `back` and `forward` (UI-685), talk with
- * the page through `scripts`, `onMessage` and the handle's `post` (UI-687), and hand it the keyboard with the handle's
- * `focus` and `blur`, following it with `onFocusChange` (UI-688); the kit's `WebFrame` is one.
+ * browser around it from `onNavigate`, `onLoad`, `onOpenWindow` and the handle's `reload`, `back` and `forward`
+ * (UI-685, UI-696), talk with the page through `scripts`, `onMessage` and the handle's `post` (UI-687), and hand it the
+ * keyboard with the handle's `focus` and `blur`, following it with `onFocusChange` (UI-688); the kit's `WebFrame` is
+ * one.
  */
 export function WebView({
   url,
@@ -227,6 +257,7 @@ export function WebView({
   onNavigate,
   onLoad,
   onMessage,
+  onOpenWindow,
   onFocusChange,
   scripts,
   texts,
@@ -240,9 +271,9 @@ export function WebView({
   const checked = webFrameUrl(url, globalThis.location?.origin ?? "");
   const [reloads, setReloads] = useState(0);
   // The latest callbacks, so that a new function each render neither re-adds the listeners nor misses an event.
-  const callbacks = useRef({ onNavigate, onLoad, onMessage, onFocusChange });
+  const callbacks = useRef({ onNavigate, onLoad, onMessage, onOpenWindow, onFocusChange });
   useLayoutEffect(() => {
-    callbacks.current = { onNavigate, onLoad, onMessage, onFocusChange };
+    callbacks.current = { onNavigate, onLoad, onMessage, onOpenWindow, onFocusChange };
   });
   // The frame, and whether it has the keyboard focus as last reported (UI-688).
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -316,6 +347,12 @@ export function WebView({
         callbacks.current.onMessage?.(Reflect.get(event.detail, "data"));
       }
     };
+    const opened = (event: Event) => {
+      const request = windowRequestOf(event);
+      if (request !== undefined) {
+        callbacks.current.onOpenWindow?.(request);
+      }
+    };
     const focused = (event: Event) => {
       const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
       const value: unknown = typeof detail === "object" && detail !== null ? Reflect.get(detail, "focused") : undefined;
@@ -326,11 +363,13 @@ export function WebView({
     element.addEventListener("omfp-web-view-navigate", navigated);
     element.addEventListener("omfp-web-view-load", loaded);
     element.addEventListener("omfp-web-view-message", message);
+    element.addEventListener("omfp-web-view-open", opened);
     element.addEventListener("omfp-web-view-focus", focused);
     return () => {
       element.removeEventListener("omfp-web-view-navigate", navigated);
       element.removeEventListener("omfp-web-view-load", loaded);
       element.removeEventListener("omfp-web-view-message", message);
+      element.removeEventListener("omfp-web-view-open", opened);
       element.removeEventListener("omfp-web-view-focus", focused);
     };
   }, []);
@@ -398,7 +437,11 @@ export function WebView({
         aria-label={name}
         data-omfp-web-view={id}
         data-url={checked.href}
-        data-setup={JSON.stringify({ scripts: scripts ?? [], channel: onMessage !== undefined })}
+        data-setup={JSON.stringify({
+          scripts: scripts ?? [],
+          channel: onMessage !== undefined,
+          windows: onOpenWindow !== undefined,
+        })}
       />
     );
   }

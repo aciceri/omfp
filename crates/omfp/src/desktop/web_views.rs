@@ -81,12 +81,15 @@ pub enum Command {
     Forward,
 }
 
-/// What a widget's `WebView` gives its page beyond the URL (UI-687): scripts run in the page at document start, and
-/// whether the page gets `window.omfp.post` to send the widget messages. A change makes a new view.
+/// What a widget's `WebView` gives its page beyond the URL (UI-687): scripts run in the page at document start, whether
+/// the page gets `window.omfp.post` to send the widget messages, and whether the widget opens the page's new windows
+/// itself (UI-696). A change makes a new view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Setup {
     pub scripts: Vec<String>,
     pub channel: bool,
+    /// The widget has `onOpenWindow`: a link to a new window is handed to it, not opened in the view.
+    pub windows: bool,
 }
 
 /// What the page posts.
@@ -109,7 +112,8 @@ pub enum Message {
     Captured { id: String, generation: u64 },
 }
 
-/// A message of [`script`]: `{"slots": […], "setups": {id: {"scripts": […], "channel": …}}, "vw": …}`,
+/// A message of [`script`]: `{"slots": […], "setups": {id: {"scripts": […], "channel": …, "windows": …}}, "vw": …}`
+/// (`windows` may be left out: `false`),
 /// `{"command": "back", "id": …}` (also `"focus"` and `"blur"`), `{"post": "<json>", "id": …}` or
 /// `{"captured": id, "generation": n}`; `None` for anything else. A slot or setup entry of the wrong shape is left out.
 #[must_use]
@@ -170,7 +174,18 @@ pub fn parse_message(json: &str) -> Option<Message> {
                 .map(|script| script.as_str().map(str::to_owned))
                 .collect::<Option<Vec<_>>>()?;
             let channel = setup.get("channel")?.as_bool()?;
-            Some((id.clone(), Setup { scripts, channel }))
+            let windows = match setup.get("windows") {
+                None => false,
+                Some(windows) => windows.as_bool()?,
+            };
+            Some((
+                id.clone(),
+                Setup {
+                    scripts,
+                    channel,
+                    windows,
+                },
+            ))
         })
         .collect();
     let viewport_width = message
@@ -567,6 +582,11 @@ const BRIDGE: &str = r#"  if (window.top !== window || location.origin !== ORIGI
     loaded(id) {
       placeholder(id)?.dispatchEvent(new CustomEvent("omfp-web-view-load"));
     },
+    // The window's report: the page of `id` asked for a new window on `url`, with a user's gesture or from a script
+    // without one (UI-696).
+    opened(id, url, userGesture) {
+      placeholder(id)?.dispatchEvent(new CustomEvent("omfp-web-view-open", { detail: { url, userGesture } }));
+    },
     // The window's report: the page of `id` posted `json` with `window.omfp.post` (UI-687).
     message(id, json) {
       let data;
@@ -648,6 +668,16 @@ pub fn loaded_call(id: &str) -> String {
     format!(
         "window.__omfpWebViews?.loaded({})",
         serde_json::Value::from(id)
+    )
+}
+
+/// The JavaScript that tells the page the page of placeholder `id` asked for a new window on `url` (UI-696).
+#[must_use]
+pub fn opened_call(id: &str, url: &str, user_gesture: bool) -> String {
+    format!(
+        "window.__omfpWebViews?.opened({}, {}, {user_gesture})",
+        serde_json::Value::from(id),
+        serde_json::Value::from(url)
     )
 }
 
@@ -1110,6 +1140,7 @@ mod tests {
         let channel = Setup {
             scripts: Vec::new(),
             channel: true,
+            windows: false,
         };
         let b = Slot {
             id: "b".to_owned(),
@@ -1180,14 +1211,15 @@ mod tests {
         assert_eq!(placement(&slot(0.0, 0.0, 400.0, 300.0), 0.0), None);
     }
 
-    // spec: UI-683, UI-685, UI-687
+    // spec: UI-683, UI-685, UI-687, UI-696
     #[test]
     fn the_page_posts_its_placeholders_setups_and_commands_as_json() {
         let report = r#"{"slots":[
             {"id":"r1","url":"https://accounts.google.com/","x":320,"y":80.5,"w":900,"h":740,"visible":true,"covered":true},
             {"id":"broken","url":"https://example.com/"},
             "nothing"
-        ],"setups":{"r1":{"scripts":["window.omfp.post(1)"],"channel":true},"bad":{"scripts":[3],"channel":true}},
+        ],"setups":{"r1":{"scripts":["window.omfp.post(1)"],"channel":true},"bad":{"scripts":[3],"channel":true},
+        "w":{"scripts":[],"channel":false,"windows":true},"badw":{"scripts":[],"channel":false,"windows":1}},
         "vw":1280}"#;
         assert_eq!(
             parse_message(report),
@@ -1202,13 +1234,24 @@ mod tests {
                     visible: true,
                     covered: true,
                 }],
-                setups: vec![(
-                    "r1".to_owned(),
-                    Setup {
-                        scripts: vec!["window.omfp.post(1)".to_owned()],
-                        channel: true
-                    }
-                )],
+                setups: vec![
+                    (
+                        "r1".to_owned(),
+                        Setup {
+                            scripts: vec!["window.omfp.post(1)".to_owned()],
+                            channel: true,
+                            windows: false,
+                        }
+                    ),
+                    (
+                        "w".to_owned(),
+                        Setup {
+                            scripts: Vec::new(),
+                            channel: false,
+                            windows: true,
+                        }
+                    )
+                ],
                 viewport_width: 1280.0,
             })
         );
@@ -1359,6 +1402,7 @@ mod tests {
                 Setup {
                     scripts: vec![script.to_owned()],
                     channel: true,
+                    windows: false,
                 },
             )]
         };

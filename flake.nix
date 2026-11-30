@@ -257,6 +257,8 @@
               # Desktop smoke test under a virtual X server; real wheel input there for WebKitGTK (e2e/tests/scroll.rs)
               pkgs.xvfb-run
               pkgs.xdotool
+              # A user namespace without nested ones, where WebKit's sandbox cannot start (UI-689's desktop test)
+              pkgs.bubblewrap
               # Desktop (M7, S-04): Tauri 2 on WebKitGTK 4.1 (GTK3, GLib, cairo come through webkitgtk's .pc files)
               pkgs.pkg-config
               pkgs.webkitgtk_4_1

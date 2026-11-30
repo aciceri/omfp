@@ -303,7 +303,7 @@ fn serve_h264_page() -> String {
     base
 }
 
-// spec: TST-033, UI-682, UI-685
+// spec: TST-033, UI-682, UI-685, UI-689
 #[test]
 fn omfp_web_is_a_native_view_and_the_window_stays_on_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
@@ -388,6 +388,187 @@ fn omfp_web_is_a_native_view_and_the_window_stays_on_the_daemon() {
         .cloned()
         .collect();
     assert_eq!(pages, ["GET /page HTTP/1.1"], "{state}");
+    // UI-689: on Linux the view's page runs in a sandboxed web process, beside the window's own unsandboxed one.
+    #[cfg(target_os = "linux")]
+    assert_sandboxed_view(&state);
+}
+
+/// UI-689: among the window's web processes, the native view's is sandboxed and the window's own page's is not.
+#[cfg(target_os = "linux")]
+fn assert_sandboxed_view(state: &serde_json::Value) {
+    let processes = state["webProcesses"].as_array().expect("the web processes");
+    let sandboxed = |wanted: bool| {
+        processes
+            .iter()
+            .filter(|process| process["sandboxed"] == wanted)
+            .count()
+    };
+    assert!(sandboxed(true) >= 1, "{state}");
+    assert!(sandboxed(false) >= 1, "{state}");
+}
+
+// spec: TST-033, UI-689, ENV-030
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sandboxed_native_view_decodes_h264() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspaces = dir.path().join("workspaces");
+    let base = serve_h264_page();
+    // The page reports its decoding to itself (`parent` is the page): the view's script hands it to the widget.
+    let config = dir.path().join(".config/omfp");
+    std::fs::create_dir_all(&config).unwrap();
+    let script = r#"window.addEventListener("message", (event) => {
+  if (typeof event.data === "string" && event.data.startsWith("h264 ")) window.omfp.post({ h264: event.data.slice(5) });
+});"#;
+    std::fs::write(
+        config.join("init.ts"),
+        format!(
+            r#"export default function init() {{
+  const placeholder = document.createElement("div");
+  placeholder.style.cssText = "position:fixed;left:0;top:0;width:320px;height:240px;z-index:2147483647";
+  placeholder.dataset.omfpWebView = "h264";
+  placeholder.dataset.url = "{base}/page";
+  placeholder.dataset.setup = JSON.stringify({{ scripts: [{script}], channel: true }});
+  placeholder.addEventListener("omfp-web-view-message", (event) => {{
+    document.body.dataset.smoke = event.detail.data.h264;
+  }});
+  document.body.append(placeholder);
+  return () => placeholder.remove();
+}}
+"#,
+            script = serde_json::Value::from(script)
+        ),
+    )
+    .unwrap();
+    let _daemon = BackgroundDaemon(&data);
+    let web = web_bundle();
+    let output = desktop_with(
+        dir.path(),
+        &[
+            ("OMFP_SMOKE", "local"),
+            ("OMFP_SMOKE_WAIT", "body[data-smoke]"),
+            ("ANTHROPIC_API_KEY", "sk-ant-omfp-test"),
+        ],
+        &[
+            "--data-dir",
+            data.to_str().unwrap(),
+            "--",
+            "--static-dir",
+            web.to_str().unwrap(),
+            "--workspaces-root",
+            workspaces.to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let state: serde_json::Value = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("OMFP_SMOKE_READY "))
+        .map(|json| serde_json::from_str(json).unwrap())
+        .unwrap();
+    // GStreamer decodes in the sandbox: its plugins, the GPU and the media pipeline are reachable there.
+    assert_eq!(state["smoke"], "loaded", "{state}");
+    assert_sandboxed_view(&state);
+}
+
+// spec: TST-033, UI-689
+#[cfg(target_os = "linux")]
+#[test]
+fn without_user_namespaces_a_native_view_says_why_and_the_window_lives_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspaces = dir.path().join("workspaces");
+    let (base, requests) = serve_native_page();
+    let config = dir.path().join(".config/omfp");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("init.ts"),
+        format!(
+            r#"export default function init() {{
+  const placeholder = document.createElement("div");
+  placeholder.style.cssText = "position:fixed;left:0;top:0;width:320px;height:240px;z-index:2147483647";
+  placeholder.dataset.omfpWebView = "nosandbox";
+  placeholder.dataset.url = "{base}/page";
+  placeholder.addEventListener("omfp-web-view-unavailable", (event) => {{
+    document.body.dataset.smoke = event.detail.reason;
+  }});
+  document.body.append(placeholder);
+  return () => placeholder.remove();
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let _daemon = BackgroundDaemon(&data);
+    let web = web_bundle();
+    // `omfp desktop` in a user namespace that allows none below it, as Ubuntu's AppArmor rule leaves bubblewrap: the
+    // sandbox cannot start, and `WebKitGTK` would abort the process that tried.
+    let mut command = Command::new("timeout");
+    command
+        .args([
+            "--kill-after=5s",
+            "90s",
+            "xvfb-run",
+            "-a",
+            "-s",
+            "-screen 0 1280x800x24",
+            "bwrap",
+            "--dev-bind",
+            "/",
+            "/",
+            "--unshare-user",
+            "--disable-userns",
+            "--",
+        ])
+        .arg(env!("CARGO_BIN_EXE_omfp"))
+        .args(["desktop", "--data-dir", data.to_str().unwrap(), "--"])
+        .args([
+            "--static-dir",
+            web.to_str().unwrap(),
+            "--workspaces-root",
+            workspaces.to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+        ]);
+    isolated(
+        &mut command,
+        dir.path(),
+        &[
+            ("OMFP_SMOKE", "local"),
+            ("OMFP_SMOKE_WAIT", "[data-omfp-web-view-unavailable]"),
+            ("ANTHROPIC_API_KEY", "sk-ant-omfp-test"),
+        ],
+    );
+    let output = command.output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let Some(json) = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("OMFP_SMOKE_READY "))
+    else {
+        panic!(
+            "omfp desktop failed ({}):\n{stdout}\n{stderr}",
+            output.status
+        );
+    };
+    let state: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert!(output.status.success(), "{}:\n{stderr}", output.status);
+    // The reason reaches the widget; no page loaded, and no web process runs outside the sandbox for it.
+    assert!(
+        state["smoke"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("bwrap")),
+        "{state}"
+    );
+    assert!(
+        stderr.contains("web pages do not open, their sandbox does not start"),
+        "{stderr}"
+    );
+    assert_eq!(*requests.lock().unwrap(), Vec::<String>::new());
+    let processes = state["webProcesses"].as_array().expect("the web processes");
+    assert_eq!(processes.len(), 1, "only the window's own page: {state}");
 }
 
 // spec: TST-033, UI-687

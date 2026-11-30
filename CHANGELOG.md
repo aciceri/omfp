@@ -15,6 +15,13 @@ The version's section is also the source of the GitHub release notes.
   `omfp desktop`'s process with one cookie jar; a later `omfp desktop` opens its window there and still ends when that
   window closes (Ctrl-C closes it), and new windows from a thread link or macOS's New Window open there too.
 
+### Security
+
+- On Linux, web pages in widgets (`WebView`, `omfp:web`) run in WebKit's sandbox: a site that breaks out of the browser
+  engine can no longer read your files (`~/.ssh`, the daemon's token, your repositories). Where the sandbox cannot
+  start, for lack of unprivileged user namespaces (Ubuntu 24.04 and later restrict them with AppArmor), the page does
+  not open and says how to allow it.
+
 ## 0.4.9 — 2026-11-29
 
 ### Changed

@@ -1228,9 +1228,10 @@ fn smoke_check(window: WebviewWindow, smoke: SmokeWait, windows: Windows) {
                 });
                 last = json;
                 if ready {
-                    // UI-689: the web processes of this process, sandboxed or not, for the tests.
+                    // UI-689: the web processes of this process, sandboxed or not; UI-697: whether the keys go to the
+                    // page; for the tests.
                     #[cfg(target_os = "linux")]
-                    let last = with_web_processes(&last);
+                    let last = with_page_focus(&with_web_processes(&last), &window);
                     windows.ready(window.label(), &last);
                     if window.close().is_ok() {
                         return;
@@ -1246,6 +1247,25 @@ fn smoke_check(window: WebviewWindow, smoke: SmokeWait, windows: Windows) {
             window.app_handle().exit(1);
         }
     });
+}
+
+/// The smoke state `json` with `pageFocus` (UI-697): whether the window's page is its window's focus widget, where the
+/// keys go, whatever the window's own focus; `null` when GTK did not answer.
+#[cfg(target_os = "linux")]
+fn with_page_focus(json: &str, window: &WebviewWindow) -> String {
+    use gtk::prelude::WidgetExt as _;
+    let Ok(serde_json::Value::Object(mut state)) = serde_json::from_str(json) else {
+        return json.to_owned();
+    };
+    let (sender, receiver) = mpsc::channel();
+    let asked = window.with_webview(move |webview| {
+        let _ = sender.send(webview.inner().is_focus());
+    });
+    let focus = asked
+        .ok()
+        .and_then(|()| receiver.recv_timeout(Duration::from_secs(2)).ok());
+    state.insert("pageFocus".to_owned(), focus.into());
+    serde_json::Value::Object(state).to_string()
 }
 
 /// The smoke state `json` with `webProcesses`: every `WebKitWebProcess` this process started, directly or through

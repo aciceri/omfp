@@ -15,6 +15,12 @@ several of them work in parallel, each conversation with its own
 [oh-my-pi](https://github.com/can1357/oh-my-pi) coding agent running in the
 background. In your browser, on your phone or as a desktop app.
 
+https://github.com/user-attachments/assets/8fe5c860-9d36-4773-9cf7-6439df66605b
+
+*One minute in omfp: an inbox as a deck of cards, a review room for a pull
+request and a video editor, each asked for in the chat. Real views, staged
+data.*
+
 - **Agents reshape the UI live.** Everything around the chat is made of React
   widgets. Ask for a test dashboard or a deploy button and it shows up live;
   the built-ins work the same way, so agents can change those too.

@@ -6,6 +6,11 @@
 //! scripts, and the channel its page posts its widget messages through (a script message handler of that view only).
 //! The widget's messages to the page run in the view with `evaluate_javascript`, in the page's own script world.
 //!
+//! A right click the view's page left alone opens omfp's menu instead of the `WebKit` one (UI-1007): the view's
+//! `context-menu` signal tells the window's page where it was and on what (the `WebKit` hit test), and the menu's
+//! editing commands come back as `{"edit": …}` messages, run as `WebKitGTK`'s own (`execute_editing_command`).
+//! Shift-right-click keeps the `WebKit` menu.
+//!
 //! A view's place is its margins (the placeholder's corner) and its size request (the placeholder's size). The overlay
 //! allocates each view exactly that box: by default it would give a view up to its natural width, which `WebKitGTK`
 //! sets to the width of the page's content, so a page wider than its placeholder would spread over the panels beside it
@@ -27,18 +32,19 @@ use gtk::glib;
 use gtk::prelude::*;
 use tauri::{Url, WebviewWindow};
 use webkit2gtk::{
-    CookieManagerExt as _, CookiePersistentStorage, LoadEvent, NavigationPolicyDecision,
-    NavigationPolicyDecisionExt, PolicyDecisionExt as _, PolicyDecisionType, SnapshotOptions,
-    SnapshotRegion, URIRequestExt as _, UserContentInjectedFrames, UserContentManager,
-    UserContentManagerExt as _, UserScript, UserScriptInjectionTime, WebContext,
-    WebContextExt as _, WebView, WebViewExt as _, WebsiteDataManager, WebsiteDataManagerExt as _,
+    CookieManagerExt as _, CookiePersistentStorage, HitTestResultExt as _, LoadEvent,
+    NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt as _,
+    PolicyDecisionType, SnapshotOptions, SnapshotRegion, URIRequestExt as _,
+    UserContentInjectedFrames, UserContentManager, UserContentManagerExt as _, UserScript,
+    UserScriptInjectionTime, WebContext, WebContextExt as _, WebView, WebViewExt as _,
+    WebsiteDataManager, WebsiteDataManagerExt as _,
 };
 
 use super::{
-    CAPTURE_TIMEOUT, Command, Engine, MAX_PAGE_MESSAGE, Message, PAGE_HANDLER, Placement, Setup,
-    Transport, Views, channel_script, focused_call, freeze_call, handler, loaded_call,
-    message_call, navigated_call, opened_call, parse_message, shows, thaw_call, unavailable_call,
-    view_loads,
+    CAPTURE_TIMEOUT, Command, Edit, Engine, MAX_PAGE_MESSAGE, MenuAt, Message, PAGE_HANDLER,
+    Placement, Setup, Transport, Views, channel_script, focused_call, freeze_call, handler,
+    loaded_call, menu_call, message_call, navigated_call, opened_call, parse_message, shows,
+    thaw_call, unavailable_call, view_loads,
 };
 
 /// The views of the window: GTK widgets over its page.
@@ -123,6 +129,11 @@ pub fn follow(window: &WebviewWindow, origin: String, nonce: &str, data: &Path) 
                 Some(Message::Command { id, command }) => views.borrow().command(&id, command),
                 Some(Message::Focus { id, focus }) => views.borrow().focus(&id, focus),
                 Some(Message::Post { id, json }) => views.borrow().post(&id, &json),
+                Some(Message::Edit { id, edit }) => {
+                    if let Some(view) = views.borrow().view(&id) {
+                        view.execute_editing_command(editing_command(edit));
+                    }
+                }
                 Some(Message::Captured { id, generation }) => {
                     views.borrow().captured(&id, generation);
                 }
@@ -304,6 +315,35 @@ fn report(window: &WebviewWindow, id: &str, view: &WebView) {
     }
 }
 
+/// UI-1007: a right click in `view`'s page that the page left alone opens omfp's menu over placeholder `id` instead of
+/// the `WebKit` one; Shift-right-click keeps it. `page` is the window's page, whose zoom places the menu.
+fn follow_menu(view: &WebView, window: &WebviewWindow, id: &str, page: &glib::WeakRef<WebView>) {
+    let (window, placeholder, page) = (window.clone(), id.to_owned(), page.clone());
+    view.connect_context_menu(move |view, _, event, hit| {
+        let shift = gtk::gdk::ModifierType::SHIFT_MASK;
+        if event.state().is_some_and(|state| state.contains(shift)) {
+            return false;
+        }
+        // The pointer in the view (none from the keyboard's menu key: its corner), then in the window's page's CSS
+        // pixels, as the page placed the view (UI-683).
+        let (x, y) = event.coords().unwrap_or_default();
+        let zoom = page.upgrade().map_or(1.0, |page| page.zoom_level());
+        let css = |margin: i32, offset: f64| (f64::from(margin) + offset) / zoom;
+        let at = MenuAt {
+            x: css(view.margin_start(), x),
+            y: css(view.margin_top(), y),
+            link: hit.link_uri().map(String::from),
+            image: hit.image_uri().map(String::from),
+            editable: hit.context_is_editable(),
+            selection: hit.context_is_selection(),
+            can_go_back: view.can_go_back(),
+            can_go_forward: view.can_go_forward(),
+        };
+        tell(&window, menu_call(&placeholder, &at));
+        true
+    });
+}
+
 impl Engine for Gtk {
     type View = WebView;
 
@@ -408,6 +448,7 @@ impl Engine for Gtk {
         view.connect_is_focus_notify(move |view| {
             tell(&window, focused_call(&placeholder, view.is_focus()));
         });
+        follow_menu(&view, &self.window, id, &self.page);
         self.overlay.add_overlay(&view);
         view.load_uri(url);
         Some(view)
@@ -515,4 +556,14 @@ fn capture_url(surface: &gtk::cairo::Surface) -> Option<String> {
         "data:image/jpeg;base64,{}",
         glib::base64_encode(&jpeg)
     ))
+}
+
+/// `WebKitGTK`'s name of an editing command (its `WEBKIT_EDITING_COMMAND_*`).
+fn editing_command(edit: Edit) -> &'static str {
+    match edit {
+        Edit::Cut => "Cut",
+        Edit::Copy => "Copy",
+        Edit::Paste => "Paste",
+        Edit::SelectAll => "SelectAll",
+    }
 }

@@ -16,6 +16,10 @@ The version's section is also the source of the GitHub release notes.
 - On Linux, the desktop app answers every right click on its own UI with omfp's menus instead of WebKit's (Back,
   Reload and the like): text fields get *Cut*, *Copy*, *Paste* and *Select all*, selected text *Copy*, and places
   without an omfp menu none. Shift-right-click still opens WebKit's menu; browsers and the macOS app keep theirs.
+- On Linux, a right click in a widget's web page (`WebView`, `omfp:web`) in the desktop app opens omfp's page menu
+  instead of WebKit's: *Cut*, *Copy*, *Paste* and *Select all* where they apply, *Open link in browser* and *Copy
+  link* on a link, *Copy image address* on an image, *Back*, *Forward* and *Reload*. Shift-right-click still opens
+  WebKit's menu.
 
 ### Fixed
 

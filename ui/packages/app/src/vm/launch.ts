@@ -2,7 +2,9 @@
  * What a window opens on, from its address bar (`omfp desktop --thread/--workspace/--view/--prompt`, UI-214, UI-218):
  * `#thread=<id>` an existing thread; `#workspace=<id, name or folder>` the draft thread of a workspace, with
  * `#prompt=<text>` in its composer; `#view=<id>` the view shown with either. Read once, then removed from the address
- * bar (`history.replaceState`) so a reload keeps the window's own selection. Pure functions, unit tested.
+ * bar (`history.replaceState`) so a reload keeps the window's own selection. A view installed as an app has its own
+ * path instead, `/app/<workspace>/<view>` (UI-1008), which stays: every load of the app opens on it. Pure functions,
+ * unit tested.
  */
 
 import type { Workspace } from "@omfp/protocol";
@@ -61,6 +63,37 @@ export function takeLaunch(page: {
     }
   }
   return launch;
+}
+
+/** A view installed as an app (UI-1008): its workspace (id, name or folder, as `#workspace=`) and its view's id. */
+export interface AppRoute {
+  readonly workspace: string;
+  readonly view: string;
+}
+
+const APP_PREFIX = "/app/";
+
+/** The app `pathname` names: `/app/<workspace>/<view>`, a trailing `/` allowed, its segments percent-encoded. */
+export function appRoute(pathname: string): AppRoute | undefined {
+  if (!pathname.startsWith(APP_PREFIX)) {
+    return undefined;
+  }
+  const segments = pathname.slice(APP_PREFIX.length).replace(/\/$/, "").split("/");
+  if (segments.length !== 2) {
+    return undefined;
+  }
+  try {
+    const [workspace = "", view = ""] = segments.map((segment) => decodeURIComponent(segment).trim());
+    return workspace === "" || view === "" ? undefined : { workspace, view };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The path of a view's app (UI-1010), its title as `name`, the installed app's name. */
+export function appPath(route: AppRoute, name: string): string {
+  const path = `${APP_PREFIX}${encodeURIComponent(route.workspace)}/${encodeURIComponent(route.view)}`;
+  return `${path}?${new URLSearchParams({ name }).toString()}`;
 }
 
 /**

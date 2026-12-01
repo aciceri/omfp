@@ -1,7 +1,7 @@
 //! The WebSocket server (03-protocol): `/api/ws` for clients, the MCP server at `/mcp` for agents outside omfp
 //! (DMN-155), the user's theme at `/theme.css` (DMN-075), widget modules under the secret `widgetBase` (DMN-084),
 //! workspace files under the secret `fileBase` (DMN-250), and the web UI's static files at `/` when `--static-dir` is
-//! set.
+//! set, with the pages and manifests of the views installed as apps at `/app/<workspace>/<view>` (UI-1008).
 
 mod activity;
 mod auth;
@@ -20,10 +20,11 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{self, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use omfp_protocol::{BuiltinTheme, UiSettings};
+use serde::Deserialize;
 use subtle::ConstantTimeEq;
 use tokio::sync::{Semaphore, watch};
 
@@ -77,6 +78,12 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         .route("/theme.css", get(theme_css))
         .route("/widgets/{*rest}", get(widget_file))
         .route("/files/{*rest}", get(raw_files::serve))
+        .route("/app/{workspace}/{view}", get(app_page))
+        .route("/app/{workspace}/{view}/", get(app_page))
+        .route(
+            "/app/{workspace}/{view}/manifest.webmanifest",
+            get(app_manifest),
+        )
         .fallback(static_file)
         .with_state(state)
 }
@@ -198,17 +205,104 @@ async fn upgrade(
         .on_upgrade(move |socket| connection::serve(socket, state, permit))
 }
 
+/// The bundle's web app manifest (UI-425), next to its `index.html`.
+const MANIFEST: &str = "manifest.webmanifest";
+/// The bundle's link to its manifest in `index.html`, which a view's app points at its own (UI-1008).
+const MANIFEST_LINK: &str = "<link rel=\"manifest\" href=\"/manifest.webmanifest\">";
+
+/// What the daemon does to `index.html` before serving it.
+enum Page {
+    /// The `/kit` gallery takes its whole appearance from its query (UI-173): served as it is.
+    Gallery,
+    /// A window: the daemon's appearance on `<html>`, and for a view's app the link to its own manifest.
+    Window { manifest: Option<String> },
+}
+
 /// Serves `--static-dir`; unknown paths get `index.html` so the UI can route them. `index.html` carries the daemon's
 /// appearance on `<html>` (`html_with_appearance`) and is never cached, so a reload shows the current one.
 async fn static_file(State(state): State<Arc<AppState>>, request: Request) -> Response {
-    let Some(root) = state.static_dir.clone() else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
     let Some(relative) = safe_relative(request.uri().path()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    // The `/kit` gallery takes its whole appearance from its query (UI-173).
-    let gallery = matches!(request.uri().path(), "/kit" | "/kit/");
+    let page = if matches!(request.uri().path(), "/kit" | "/kit/") {
+        Page::Gallery
+    } else {
+        Page::Window { manifest: None }
+    };
+    serve_static(state, relative, page).await
+}
+
+/// `GET /app/<workspace>/<view>` (UI-1008): `index.html`, whose manifest link names the view's app's own manifest,
+/// with the page's query (the app's `name`).
+async fn app_page(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
+    let base = uri.path().trim_end_matches('/');
+    let query = uri.query().map_or_default(|query| format!("?{query}"));
+    let manifest = Some(format!("{base}/{MANIFEST}{query}"));
+    serve_static(state, PathBuf::new(), Page::Window { manifest }).await
+}
+
+/// The query of a view's app's manifest: the app's name (UI-1008).
+#[derive(Deserialize)]
+struct AppQuery {
+    name: Option<String>,
+}
+
+/// `GET /app/<workspace>/<view>/manifest.webmanifest` (UI-1008): the bundle's manifest made the view's app's: `id` and
+/// `scope` the app's path, `start_url` that path with the query, `name` and `short_name` the query's `name`, else the
+/// view. Made from the URL alone, like the page it is served without the token, so it tells nothing of the workspaces.
+async fn app_manifest(
+    State(state): State<Arc<AppState>>,
+    extract::Path((_, view)): extract::Path<(String, String)>,
+    extract::Query(query): extract::Query<AppQuery>,
+    uri: Uri,
+) -> Response {
+    let Some(root) = state.static_dir.clone() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(base) = uri
+        .path()
+        .strip_suffix(MANIFEST)
+        .map(|base| base.trim_end_matches('/'))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let read = tokio::task::spawn_blocking(move || std::fs::read(root.join(MANIFEST))).await;
+    let Ok(Ok(bytes)) = read else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(serde_json::Value::Object(mut manifest)) = serde_json::from_slice(&bytes) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let name = query
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| view.trim());
+    let start_url = uri
+        .query()
+        .map_or_else(|| base.to_owned(), |query| format!("{base}?{query}"));
+    for (key, value) in [
+        ("id", base),
+        ("start_url", &start_url),
+        ("scope", base),
+        ("name", name),
+        ("short_name", name),
+    ] {
+        manifest.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
+    }
+    (
+        [(header::CONTENT_TYPE, content_type(Path::new(MANIFEST)))],
+        serde_json::Value::Object(manifest).to_string(),
+    )
+        .into_response()
+}
+
+/// `relative` under `--static-dir`, else `index.html` made into `page`.
+async fn serve_static(state: Arc<AppState>, relative: PathBuf, page: Page) -> Response {
+    let Some(root) = state.static_dir.clone() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let read = tokio::task::spawn_blocking(move || {
         let index = root.join("index.html");
         let path = root.join(&relative);
@@ -216,10 +310,15 @@ async fn static_file(State(state): State<Arc<AppState>>, request: Request) -> Re
             return std::fs::read(&path).map(|bytes| (bytes, content_type(&path), false));
         }
         let bytes = std::fs::read(&index)?;
-        let bytes = if gallery {
-            bytes
-        } else {
-            html_with_appearance(bytes, &state.services.settings().ui)
+        let bytes = match page {
+            Page::Gallery => bytes,
+            Page::Window { manifest } => {
+                let bytes = html_with_appearance(bytes, &state.services.settings().ui);
+                match manifest {
+                    Some(href) => html_with_manifest(bytes, &href),
+                    None => bytes,
+                }
+            }
         };
         Ok((bytes, content_type(&index), true))
     })
@@ -238,6 +337,30 @@ async fn static_file(State(state): State<Arc<AppState>>, request: Request) -> Re
             .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// `html` with its link to the bundle's manifest pointing at `href` instead, escaped for the attribute; without that
+/// link, `html` is unchanged.
+fn html_with_manifest(html: Vec<u8>, href: &str) -> Vec<u8> {
+    let link = MANIFEST_LINK.as_bytes();
+    let Some(at) = html.windows(link.len()).position(|window| window == link) else {
+        return html;
+    };
+    let mut escaped = String::with_capacity(href.len());
+    for character in href.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '"' => escaped.push_str("&quot;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            other => escaped.push(other),
+        }
+    }
+    let mut with = Vec::with_capacity(html.len() + escaped.len());
+    with.extend_from_slice(&html[..at]);
+    with.extend_from_slice(format!("<link rel=\"manifest\" href=\"{escaped}\">").as_bytes());
+    with.extend_from_slice(&html[at + link.len()..]);
+    with
 }
 
 /// `html` with the daemon's `[ui]` theme, skin, density, motion and font size on its `<html>` tag, as the window puts

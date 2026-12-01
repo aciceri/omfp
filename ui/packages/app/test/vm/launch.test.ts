@@ -1,7 +1,7 @@
 /** L1: what a window opens on, from its address bar (`omfp desktop --thread/--workspace/--view/--prompt`). */
 
 import { describe, expect, test } from "bun:test";
-import { findWorkspace, takeLaunch } from "../../src/vm/launch.ts";
+import { appPath, appRoute, findWorkspace, takeLaunch } from "../../src/vm/launch.ts";
 import { workspace } from "../support/fixtures.ts";
 
 function pages() {
@@ -57,5 +57,29 @@ describe("launch", () => {
     const twins = [home, { ...workspace("w3"), name: "HOME" }];
     expect(findWorkspace(twins, "HOME")?.id).toBe("w3");
     expect(findWorkspace(twins, "home")).toBeUndefined();
+  });
+});
+
+describe("a view's app", () => {
+  // spec: UI-1008
+  test("`/app/<workspace>/<view>` names a workspace and its view, its segments percent-encoded", () => {
+    expect(appRoute("/app/Home/messaggi")).toEqual({ workspace: "Home", view: "messaggi" });
+    expect(appRoute("/app/Home/messaggi/")).toEqual({ workspace: "Home", view: "messaggi" });
+    expect(appRoute("/app/%2Fsrv%2Fhome/my%20view")).toEqual({ workspace: "/srv/home", view: "my view" });
+    // Anything else is no app: the window opens as usual.
+    for (const path of ["/", "/app", "/app/Home", "/app/Home/", "/app//v", "/app/Home/v/x", "/app/%E0/v", "/kit"]) {
+      expect(appRoute(path)).toBeUndefined();
+    }
+  });
+
+  // spec: UI-1010
+  test("the path of a view's app reads back as its route, the title as the app's name", () => {
+    const path = appPath({ workspace: "w 1/a", view: "chat & co" }, "Chat & co");
+    expect(path).toBe("/app/w%201%2Fa/chat%20%26%20co?name=Chat+%26+co");
+    const url = new URL(path, "https://omfp.example");
+    expect([appRoute(url.pathname), url.searchParams.get("name")]).toEqual([
+      { workspace: "w 1/a", view: "chat & co" },
+      "Chat & co",
+    ]);
   });
 });

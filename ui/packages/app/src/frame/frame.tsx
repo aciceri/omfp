@@ -32,7 +32,7 @@ import {
   useViews,
   useWindowState,
 } from "../sdk/index.ts";
-import { LAUNCHING } from "../sdk/launch.ts";
+import { APP_VIEW, LAUNCHING } from "../sdk/launch.ts";
 import { strings } from "../strings/index.ts";
 import { useAppearance, useUserTheme } from "../theme/theme.ts";
 import { CardWidgetView, WidgetRegistryScope } from "../view/card.tsx";
@@ -85,6 +85,7 @@ import {
 } from "./responsive.tsx";
 import { ConnectionBanner, StatusLiveRegion, Toasts } from "./status.tsx";
 import { ThreadPicker } from "./thread-picker.tsx";
+import { ViewAppCommand } from "./view-app.tsx";
 import { ViewPicker } from "./view-picker.tsx";
 import { useWelcome, Welcome } from "./welcome.tsx";
 import { WhichKey } from "./which-key.tsx";
@@ -191,10 +192,13 @@ export function Frame({
   const revealColumn = useRevealColumn(breakpoint);
   useVisualViewport(breakpoint);
   const [leftOpen] = useWindowState(LEFT_OPEN);
+  // A view's app (UI-1009) shows its view alone: no left column, no view tabs, no thread in the mode line.
+  const [appView] = useWindowState(APP_VIEW);
+  const app = appView !== undefined;
   // A wide frame's column collapsed to nothing, as chosen on the view shown (UI-985, UI-224); narrow and phone frames
   // keep their strip and drawer.
   const leftCollapsed = useLeftCollapsed();
-  const collapsed = breakpoint === "wide" && leftCollapsed;
+  const collapsed = breakpoint === "wide" && leftCollapsed && !app;
   const [area] = useWindowState(MOBILE_AREA);
   const side = view !== undefined && chatCell(view.tree) !== undefined;
   // The view's side panel toggle (UI-1001); a phone shows the panel as its side area.
@@ -235,30 +239,32 @@ export function Frame({
             </div>
           )}
           <main className="omfp-shell" data-testid="shell">
-            {breakpoint === "narrow" && <LeftStrip />}
-            <aside
-              ref={asideRef}
-              id={LEFT_COLUMN_ID}
-              className="omfp-frame__left"
-              data-testid="left-column"
-              {...{ [THREADS_ATTRIBUTE]: "" }}
-              data-open={(breakpoint !== "wide" && leftOpen) || undefined}
-              data-collapsed={collapsed || undefined}
-              hidden={collapsed}
-            >
-              <div className="omfp-frame__threads">
-                <WidgetBoundary reference="omfp:threads">
-                  <ThreadsWidget reveal={revealColumn} />
-                </WidgetBoundary>
-              </div>
-              {breakpoint === "wide" && (
-                <div className="omfp-frame__left-foot">
-                  <HideThreadsButton />
-                  <DaemonVersion />
+            {breakpoint === "narrow" && !app && <LeftStrip />}
+            {!app && (
+              <aside
+                ref={asideRef}
+                id={LEFT_COLUMN_ID}
+                className="omfp-frame__left"
+                data-testid="left-column"
+                {...{ [THREADS_ATTRIBUTE]: "" }}
+                data-open={(breakpoint !== "wide" && leftOpen) || undefined}
+                data-collapsed={collapsed || undefined}
+                hidden={collapsed}
+              >
+                <div className="omfp-frame__threads">
+                  <WidgetBoundary reference="omfp:threads">
+                    <ThreadsWidget reveal={revealColumn} />
+                  </WidgetBoundary>
                 </div>
-              )}
-            </aside>
-            {breakpoint === "wide" && !collapsed && <LeftSplitter aside={asideRef} />}
+                {breakpoint === "wide" && (
+                  <div className="omfp-frame__left-foot">
+                    <HideThreadsButton />
+                    <DaemonVersion />
+                  </div>
+                )}
+              </aside>
+            )}
+            {breakpoint === "wide" && !collapsed && !app && <LeftSplitter aside={asideRef} />}
             <div className="omfp-frame__main">
               {keeping.views.map((entry) => {
                 const shown = !welcome && view !== undefined && entry.id === view.id;
@@ -295,11 +301,12 @@ export function Frame({
                 threadsCollapsed={collapsed}
                 trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
                 phone={breakpoint === "mobile"}
+                app={app}
               />
             </div>
           </main>
-          {breakpoint === "mobile" && <Areas side={side} />}
-          <LeftColumnCommands breakpoint={breakpoint} />
+          {breakpoint === "mobile" && <Areas side={side} threads={!app} />}
+          {!app && <LeftColumnCommands breakpoint={breakpoint} />}
           {view !== undefined && <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />}
           <Toasts />
           <Login />
@@ -316,6 +323,7 @@ export function Frame({
             widgets={widgetReferences(registry, state)}
             addWidget={addWidget}
           />
+          <ViewAppCommand view={view} />
           <PaneCommands />
           <ContextMenuLayer />
           <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
@@ -342,6 +350,7 @@ function FrameModeLine({
   threadsCollapsed,
   trail,
   phone,
+  app,
 }: {
   appRef: RefObject<HTMLDivElement | null>;
   bindings: readonly Binding[];
@@ -350,6 +359,7 @@ function FrameModeLine({
   threadsCollapsed: boolean;
   trail: ReactNode;
   phone: boolean;
+  app: boolean;
 }): ReactNode {
   const mode = useMode();
   const [editorMode] = useWindowState(EDITOR_MODE);
@@ -362,10 +372,11 @@ function FrameModeLine({
       mode={mode}
       vim={mode === "insert" ? editorMode : undefined}
       bindings={bindings}
-      views={views}
+      views={app ? undefined : views}
       lead={threadsCollapsed ? <ShowThreadsButton /> : undefined}
       trail={trail}
       phone={phone}
+      app={app}
     >
       <CommandLine bindings={bindings} />
       <WhichKey state={whichKey} bindings={bindings} />

@@ -961,6 +961,7 @@ export const shell = {
     nextView: "Next view",
     prevView: "Previous view",
     pickView: "Pick a view (Space v; fuzzy search, 1–9 or arrows and Enter)",
+    viewApp: "Open the view as an app of its own, which the browser can install (:app)",
     widget:
       "Add a widget to the view or copy one into the workspace (:widget add <reference>, :widget copy <reference> [<name>])",
     open: "Open a file (:open <path>[:<line>]), or the focused path (:open)",

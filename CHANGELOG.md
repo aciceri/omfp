@@ -7,6 +7,8 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+## 0.4.10 — 2026-12-01
+
 ### Added
 
 - Widgets can open a web page's links to new windows themselves: the kit's `WebView` takes
@@ -51,9 +53,6 @@ The version's section is also the source of the GitHub release notes.
   `bindkey '^[[1;3D' backward-word` in zsh).
 - Threads of a fresh profile start their omps in parallel again: omp 19.4 creates its database safely when several
   start at once.
-
-### Changed
-
 - A workspace is now just a folder: omfp no longer tells repositories, worktrees and links apart. Every visible
   top-level folder (a symlink to a folder included) is a workspace root passed to omp, so its `AGENTS.md` applies;
   the workspace panel lists those folders. The protocol's `Workspace.repos` is now `folders` (`{ name, path, target? }`),

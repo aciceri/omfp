@@ -541,8 +541,9 @@ pub struct FileContent {
     /// binary, truncated or `unchanged` files and outside repositories.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
-    /// For a text or an image: the hex SHA-1 of its bytes at `HEAD` of that repository (DMN-255), whatever its size;
-    /// absent for a file `HEAD` does not have, for binary files, when `unchanged` and outside repositories.
+    /// For a text or an image: the hex SHA-1 of its bytes at `HEAD` of that repository (DMN-255), an image's whatever
+    /// its size; absent for a file `HEAD` does not have, for binary and truncated text files, when `unchanged` and
+    /// outside repositories.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_hash: Option<String>,
     /// The file is outside the workspace folder, read by its absolute path (DMN-310, PRT-195): read-only,

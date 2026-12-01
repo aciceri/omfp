@@ -384,8 +384,9 @@ export type FileContent = {
    */
   head?: string | null;
   /**
-   * For a text or an image: the hex SHA-1 of its bytes at `HEAD` of that repository (DMN-255), whatever its size;
-   * absent for a file `HEAD` does not have, for binary files, when `unchanged` and outside repositories.
+   * For a text or an image: the hex SHA-1 of its bytes at `HEAD` of that repository (DMN-255), an image's whatever
+   * its size; absent for a file `HEAD` does not have, for binary and truncated text files, when `unchanged` and
+   * outside repositories.
    */
   headHash?: string | null;
   kind: FileKind;

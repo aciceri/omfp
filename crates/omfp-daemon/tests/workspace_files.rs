@@ -295,10 +295,17 @@ fn long_text_is_cut_at_a_line_end_and_comes_without_head() {
 
     assert!(big.truncated);
     assert_eq!(big.size, text.len() as u64);
-    let content = big.content.unwrap();
+    let content = big.content.clone().unwrap();
     assert_eq!(content.len(), TEXT_CAP / line.len() * line.len());
     assert!(content.ends_with('\n'));
-    assert_eq!(big.head, None);
+    assert_eq!((big.head, big.head_hash), (None, None));
+    // Polled with the `HEAD` it shows (none), it stays unchanged: its `HEAD` blob is never read.
+    assert!(
+        env.workspaces
+            .read_file_checked(&env.id, "app/big.txt", Some(&big.hash), Some(""))
+            .unwrap()
+            .unchanged
+    );
 }
 
 // spec: DMN-089

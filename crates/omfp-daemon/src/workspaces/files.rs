@@ -391,14 +391,20 @@ impl Workspaces {
             FileKind::Binary
         };
         let same = known_hash == Some(scanned.hash.as_str());
-        // Finding the working tree runs git: a file polled as unchanged without `known_head_hash` skips it.
-        let holder = if same && known_head_hash.is_none() {
+        // A text cut at the cap has no `HEAD` side, and its whole `HEAD` blob is never loaded (bounded memory).
+        let compared = match kind {
+            FileKind::Text => scanned.size <= TEXT_CAP as u64,
+            FileKind::Image => true,
+            FileKind::Binary => false,
+        };
+        // Finding the working tree runs git: a file polled as unchanged skips it unless its `HEAD` is compared.
+        let holder = if same && (known_head_hash.is_none() || !compared) {
             None
         } else {
             self.holder_of(&located)
         };
         let at_head = match &holder {
-            Some(holder) if kind != FileKind::Binary => self.at_head(holder)?,
+            Some(holder) if compared => self.at_head(holder)?,
             _ => None,
         };
         let head_hash = at_head.as_deref().map(hash);

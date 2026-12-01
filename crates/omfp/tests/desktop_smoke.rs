@@ -661,8 +661,8 @@ fn a_native_views_link_to_a_new_window_goes_to_its_widget_and_loads_nothing() {
     let workspaces = dir.path().join("workspaces");
     let (base, requests) = serve_native_page();
     // The widget has `onOpenWindow` (`windows` in its setup) and records each request. Its messages run in the page as
-    // a user's gesture would, so on its word the page asks for new windows twice: a `target="_blank"` link it clicks,
-    // then `window.open`. The view must load neither.
+    // a user's gesture would, so on its word the page clicks a `target="_blank"` link. The view must not load it. (A
+    // script's `window.open` with a gesture gets a view of its own: UI-698's test.)
     let script = r#"window.omfp.listen((asked) => {
   if (asked === "link") {
     const link = document.createElement("a");
@@ -670,8 +670,6 @@ fn a_native_views_link_to_a_new_window_goes_to_its_widget_and_loads_nothing() {
     link.target = "_blank";
     document.body.append(link);
     link.click();
-  } else if (asked === "open") {
-    window.open("/popup");
   }
 });
 addEventListener("load", () => window.omfp.post("ready"));"#;
@@ -694,8 +692,7 @@ addEventListener("load", () => window.omfp.post("ready"));"#;
   placeholder.addEventListener("omfp-web-view-open", (event) => {{
     opened.push(event.detail);
     document.body.dataset.smoke = JSON.stringify(opened);
-    if (opened.length === 1) views.post("windows", JSON.stringify("open"));
-    if (opened.length === 2) document.body.dataset.opened = "";
+    document.body.dataset.opened = "";
   }});
   document.body.append(placeholder);
   return () => placeholder.remove();
@@ -735,10 +732,7 @@ addEventListener("load", () => window.omfp.post("ready"));"#;
     let opened: serde_json::Value = serde_json::from_str(state["smoke"].as_str().unwrap()).unwrap();
     assert_eq!(
         opened,
-        serde_json::json!([
-            { "url": format!("{base}/blank"), "userGesture": true },
-            { "url": format!("{base}/popup"), "userGesture": true },
-        ])
+        serde_json::json!([{ "url": format!("{base}/blank"), "userGesture": true }])
     );
     // The view loaded its page and nothing else; a connection WebKit opens ahead for a link and closes unused sends
     // no request line.
@@ -750,6 +744,179 @@ addEventListener("load", () => window.omfp.post("ready"));"#;
         .cloned()
         .collect();
     assert_eq!(pages, ["GET /page HTTP/1.1"], "{opened}");
+}
+
+// spec: TST-033, UI-698
+#[cfg(target_os = "linux")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the page's script, the widget's and the checks form one scenario"
+)]
+#[test]
+fn a_native_views_popup_keeps_its_opener_in_a_view_its_widget_adopts_until_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspaces = dir.path().join("workspaces");
+    let (base, requests) = serve_native_page();
+    // One script, the widget's: it runs in the opener's page and, as WebKit shares the opener's user content with its
+    // popups, in theirs. On the widget's word (a user's gesture) the opener opens a blank popup, which the widget sends
+    // to `/first`, then one on `/second`. Each popup posts its address to its own widget placeholder and to its
+    // opener; the first closes itself on the widget's word, the second's tab is closed by the widget. The opener says
+    // when it sees each popup closed.
+    let script = r#"if (window.opener) {
+  addEventListener("load", () => {
+    window.omfp.post({ popup: location.pathname });
+    window.opener.postMessage(`from ${location.pathname}`, "*");
+  });
+  window.omfp.listen((asked) => {
+    if (asked === "close") window.close();
+  });
+} else {
+  const popups = [];
+  const told = new Set();
+  window.omfp.listen((asked) => {
+    if (asked === "open") popups.push(window.open("", "first", "width=300,height=300"));
+    else if (asked === "open-url") popups.push(window.open("/second", "second", "width=300,height=300"));
+    else if (Array.isArray(asked)) popups[asked[0]].location.href = asked[1];
+  });
+  addEventListener("message", (event) => window.omfp.post({ opener: event.data }));
+  setInterval(() => popups.forEach((popup, index) => {
+    if (popup?.closed && !told.has(index)) {
+      told.add(index);
+      window.omfp.post({ closed: index });
+    }
+  }), 50);
+  addEventListener("load", () => window.omfp.post("ready"));
+}"#;
+    let config = dir.path().join(".config/omfp");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("init.ts"),
+        format!(
+            r#"export default function init() {{
+  const views = window.__omfpWebViews;
+  const setup = JSON.stringify({{ scripts: [{script}], channel: true, windows: true }});
+  const events = [];
+  const note = (event) => {{
+    events.push(event);
+    document.body.dataset.smoke = JSON.stringify(events);
+  }};
+  const placeholder = (id, url, left, popup) => {{
+    const element = document.createElement("div");
+    element.style.cssText = `position:fixed;left:${{left}}px;top:0;width:320px;height:240px;z-index:2147483647`;
+    element.dataset.omfpWebView = id;
+    element.dataset.url = url;
+    if (popup !== undefined) element.dataset.popup = popup;
+    element.dataset.setup = setup;
+    document.body.append(element);
+    return element;
+  }};
+  const opener = placeholder("opener", "{base}/page", 0);
+  opener.addEventListener("omfp-web-view-message", (event) => {{
+    const data = event.detail.data;
+    note({{ opener: data }});
+    if (data === "ready") views.post("opener", JSON.stringify("open"));
+    if (data?.closed === 0) views.post("opener", JSON.stringify("open-url"));
+    if (data?.closed === 1) document.body.dataset.done = "";
+  }});
+  let opened = 0;
+  opener.addEventListener("omfp-web-view-open", (event) => {{
+    const {{ url, userGesture, popup }} = event.detail;
+    const index = opened;
+    opened += 1;
+    note({{ open: index, url, userGesture, popup: typeof popup }});
+    const id = `popup${{index}}`;
+    const tab = placeholder(id, url, 330, popup);
+    tab.addEventListener("omfp-web-view-message", (message) => {{
+      note({{ [id]: message.detail.data }});
+      if (index === 0) views.post(id, JSON.stringify("close"));
+      else tab.remove();
+    }});
+    tab.addEventListener("omfp-web-view-close", () => {{
+      note({{ closed: id }});
+      tab.remove();
+    }});
+    if (index === 0) views.post("opener", JSON.stringify([0, "{base}/first"]));
+  }});
+  return () => document.querySelectorAll("[data-omfp-web-view]").forEach((element) => element.remove());
+}}
+"#,
+            script = serde_json::Value::from(script)
+        ),
+    )
+    .unwrap();
+    let _daemon = BackgroundDaemon(&data);
+    let web = web_bundle();
+    let output = desktop_with(
+        dir.path(),
+        &[
+            ("OMFP_SMOKE", "local"),
+            ("OMFP_SMOKE_WAIT", "body[data-done]"),
+            ("ANTHROPIC_API_KEY", "sk-ant-omfp-test"),
+        ],
+        &[
+            "--data-dir",
+            data.to_str().unwrap(),
+            "--",
+            "--static-dir",
+            web.to_str().unwrap(),
+            "--workspaces-root",
+            workspaces.to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let state: serde_json::Value = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("OMFP_SMOKE_READY "))
+        .map_or_else(
+            || panic!("no ready line:\n{stdout}\n{stderr}"),
+            |json| serde_json::from_str(json).unwrap(),
+        );
+    let events: Vec<serde_json::Value> =
+        serde_json::from_str(state["smoke"].as_str().unwrap()).unwrap();
+    for event in [
+        // Each popup's view comes with a token: a blank one, then one on its address.
+        serde_json::json!({ "open": 0, "url": "about:blank", "userGesture": true, "popup": "string" }),
+        serde_json::json!({ "open": 1, "url": format!("{base}/second"), "userGesture": true, "popup": "string" }),
+        // A popup's page posts to its own placeholder, and reaches its opener's page.
+        serde_json::json!({ "popup0": { "popup": "/first" } }),
+        serde_json::json!({ "popup1": { "popup": "/second" } }),
+        serde_json::json!({ "opener": { "opener": "from /first" } }),
+        serde_json::json!({ "opener": { "opener": "from /second" } }),
+        // The first closed itself, and the widget heard it; the opener saw both closed, the second once its tab went.
+        serde_json::json!({ "closed": "popup0" }),
+        serde_json::json!({ "opener": { "closed": 0 } }),
+        serde_json::json!({ "opener": { "closed": 1 } }),
+    ] {
+        assert!(events.contains(&event), "{event} missing from {events:#?}");
+    }
+    // Nothing a popup posted reached the opener's placeholder.
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["opener"].get("popup").is_some()),
+        "{events:#?}"
+    );
+    // Each page loaded once: the adopted views loaded nothing of their own.
+    let mut pages: Vec<String> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| !line.is_empty() && !line.contains("/favicon.ico"))
+        .cloned()
+        .collect();
+    pages.sort();
+    assert_eq!(
+        pages,
+        [
+            "GET /first HTTP/1.1",
+            "GET /page HTTP/1.1",
+            "GET /second HTTP/1.1"
+        ]
+    );
 }
 
 // spec: TST-033, UI-687, UI-688

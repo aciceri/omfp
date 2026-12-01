@@ -1,7 +1,7 @@
 /**
- * L1: the kit's web view and web frame (UI-670..UI-675, UI-682, UI-685, UI-687, UI-688, UI-696): the URLs they show,
- * the sandbox, the bare view and its handle, the frame's toolbar and its refusal hint; the right clicks a native view
- * reports for omfp's menu and what the menu does to its page (UI-1007).
+ * L1: the kit's web view and web frame (UI-670..UI-675, UI-682, UI-685, UI-687, UI-688, UI-696, UI-698): the URLs they
+ * show, the sandbox, the bare view and its handle, the frame's toolbar and its refusal hint; the right clicks a native
+ * view reports for omfp's menu and what the menu does to its page (UI-1007).
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
@@ -411,6 +411,39 @@ describe("WebView in a window that draws web pages (UI-682)", () => {
       { url: "https://example.com/a", userGesture: true },
       { url: "https://example.com/popup", userGesture: false },
     ]);
+  });
+
+  // spec: UI-698
+  test("hands the widget a popup's token, shows that popup on about:blank, and says when its page closed", () => {
+    const requests: WebViewWindowRequest[] = [];
+    let closes = 0;
+    const { rerender } = render(
+      <WebView url="https://example.com/" onOpenWindow={(request) => requests.push(request)} />,
+    );
+    const opener = screen.getByTestId("web-view-native");
+    opener.dispatchEvent(
+      new CustomEvent("omfp-web-view-open", { detail: { url: "about:blank", userGesture: true, popup: "t1" } }),
+    );
+    // A token of the wrong type is no token: a request as a link's.
+    opener.dispatchEvent(
+      new CustomEvent("omfp-web-view-open", { detail: { url: "https://example.com/x", userGesture: true, popup: 1 } }),
+    );
+    expect(requests).toEqual([
+      { url: "about:blank", userGesture: true, popup: "t1" },
+      { url: "https://example.com/x", userGesture: true },
+    ]);
+    // The tab of the popup: its placeholder carries the token, about:blank included.
+    rerender(<WebView url="about:blank" popup="t1" onClose={() => (closes += 1)} />);
+    const placeholder = screen.getByTestId("web-view-native");
+    expect([placeholder.getAttribute("data-url"), placeholder.getAttribute("data-popup")]).toEqual([
+      "about:blank",
+      "t1",
+    ]);
+    placeholder.dispatchEvent(new CustomEvent("omfp-web-view-close"));
+    expect(closes).toBe(1);
+    // Without a token about:blank is no page to show.
+    rerender(<WebView url="about:blank" />);
+    expect(screen.getByTestId("web-view-refused").getAttribute("data-reason")).toBe("scheme");
   });
 
   // spec: UI-687, UI-688

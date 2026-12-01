@@ -71,6 +71,7 @@ describe("browserView", () => {
       { op: "browser", detail: "main.id(3).text()" },
       { op: "browser", detail: 'main.frame("a.b(").attr("#x", "href")' },
       { op: "browser", detail: "main.screenshot()" },
+      { op: "browser", detail: 'main.expect("the page lists two items")' },
       { op: "browser", detail: 'side.click("a")' },
     ]);
     expect(moved(opened)).toEqual([
@@ -87,11 +88,12 @@ describe("browserView", () => {
       ]),
     ];
     expect(moved(clicked)[0]).toEqual(["main", "file:///tmp/page.html", "main.id(5).click()"]);
-    // Opening the tab again reports where it is; goto sends it to its address; back, reload and a run may move it.
+    // Opening the tab again reports where it is; goto sends it to its address; back, reload, a run and a judged `act`
+    // may move it.
     const reported = [...clicked, ...evalCall("c", [{ op: "browser", detail: "open main https://example.com/" }])];
     expect(moved(reported)[0]).toEqual(["main", "https://example.com/", undefined]);
     const moving = ["main.back()", "main.reload()", 'main.waitForUrl("**/done")', 'main.run(location.assign("/x"))'];
-    for (const detail of [...moving, 'main.press("Enter")']) {
+    for (const detail of [...moving, 'main.press("Enter")', 'main.act("add the first item to the cart") → e7']) {
       const after = [...reported, ...evalCall("d", [{ op: "browser", detail }])];
       expect(moved(after)[0]).toEqual(["main", "https://example.com/", detail]);
       const sent = [...after, ...evalCall("e", [{ op: "browser", detail: 'main.goto("https://b.test/")' }])];

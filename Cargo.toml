@@ -5,7 +5,7 @@ members = ["crates/*", "xtask", "e2e"]
 [workspace.package]
 version = "0.4.9"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
 
@@ -18,15 +18,16 @@ fake-llm = { path = "crates/fake-llm" }
 omfp-testkit = { path = "crates/omfp-testkit" }
 
 # omp RPC client: the tag MUST match the oh-my-pi flake input and omfp_core::OMP_VERSION (ENV-010).
-omp-rpc = { git = "https://github.com/can1357/oh-my-pi", tag = "v19.2.0" }
+omp-rpc = { git = "https://github.com/can1357/oh-my-pi", tag = "v19.4.0" }
 
 # E2E browser driver
 thirtyfour = "0.38"
 
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
-# File contents (DMN-089): images in base64, hashes in SHA-1; both already in the tree through axum.
-base64 = "0.22"
+# File contents (DMN-089): images in base64, hashes in SHA-1; both already in the tree (base64 through reqwest, sha1
+# through tungstenite).
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "string"] }
 futures = "0.3"
 getrandom = "0.4"
@@ -35,59 +36,57 @@ hex = "0.4"
 httpdate = "1"
 # Cron schedules of declared jobs in the host's local time zone, across daylight-saving changes (DMN-323): its time
 # zones read the system's tz database (MIT OR Unlicense).
-jiff = "0.2"
+jiff = "1"
 insta = { version = "1", features = ["json"] }
 # Widget modules (DMN-084, DMN-085): TypeScript/JSX → ES modules, checked imports; oxc pinned as validated in S-12.
-oxc_allocator = "=0.158.0"
-oxc_codegen = "=0.158.0"
-oxc_diagnostics = "=0.158.0"
-oxc_parser = "=0.158.0"
-oxc_semantic = "=0.158.0"
-oxc_span = "=0.158.0"
-oxc_syntax = "=0.158.0"
-oxc_transformer = "=0.158.0"
+oxc_allocator = "=0.161.0"
+oxc_codegen = "=0.161.0"
+oxc_diagnostics = "=0.161.0"
+oxc_parser = "=0.161.0"
+oxc_semantic = "=0.161.0"
+oxc_span = "=0.161.0"
+oxc_syntax = "=0.161.0"
+oxc_transformer = "=0.161.0"
 proptest = "1"
 regex = "1"
 portable-pty = "0.9"
 # SQLite's own byte-range read lock on standalone omp's credential store (DMN-229): rustix locks whole files only and
-# the daemon forbids unsafe code. The version portable-pty already builds, with its `fs` feature.
-nix = { version = "0.28", default-features = false, features = ["fs"] }
+# the daemon forbids unsafe code. Only its `fs` feature.
+nix = { version = "0.32", default-features = false, features = ["fs"] }
 # Parses PTY output into the bounded plain-text screen agents inspect (TRM-106).
 vt100 = "0.18"
 reqwest = { version = "0.13", default-features = false, features = [
   "json",
   "stream",
 ] }
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 # Signals the process group of a job without `unsafe` (DMN-081); already in the tree through tempfile.
 rustix = { version = "1", features = ["process"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha1 = "0.10"
+sha1 = "0.11"
 subtle = "2"
 tempfile = "3"
 # Desktop window (M7, D-15, S-04): Tauri 2 on WebKitGTK 4.1, behind `omfp`'s `desktop` feature. No bundled assets,
 # no IPC: the window loads the daemon's own UI over http. `custom-protocol` is Tauri's production mode (no dev URL);
-# `unstable` gives the child webviews of macOS's web views (UI-686); `webview-data-url` the `data:` page saying why the
-# daemon did not start (UI-1004).
-tauri = { version = "2.12", default-features = false, features = [
+# `webview-data-url` the `data:` page saying why the daemon did not start (UI-1004).
+tauri = { version = "2.13", default-features = false, features = [
   "wry",
   "custom-protocol",
-  "unstable",
   "webview-data-url",
 ] }
-# Tauri's build step has its own version line (2.7.x).
-tauri-build = { version = "2.7", default-features = false }
+# Tauri's build step has its own version line (2.8.x).
+tauri-build = { version = "2.8", default-features = false }
 # The desktop window's color scheme from the settings portal over D-Bus (UI-195): gtk-rs's gio, the version Tauri's
 # GTK3 stack already builds (no zbus).
-gio = "0.18"
+gio = "0.22"
 # The Linux desktop window's page zoom (UI-283): the zoom level and script message handlers of the WebKitGTK web view
 # behind Tauri's window, the version wry already builds.
-webkit2gtk = "2.0"
+webkit2gtk = "3"
 # The Linux desktop window's web pages (UI-682): the GTK overlay that holds native web views over the window's page,
 # and their captures, the version Tauri's GTK3 stack already builds.
-gtk = "0.18"
+gtk = "0.19"
 # macOS desktop (M11): posts the window's notifications (UI-252) with Foundation's `NSUserNotificationCenter`,
 # registers the app icon (UI-222) with AppKit's `NSImage`, reads the system accent (UI-512) with `NSColor` and finds
 # the window's WebKit storage under `NSHomeDirectory` (UI-250); the versions wry already builds, only the classes we

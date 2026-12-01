@@ -291,7 +291,7 @@ async fn write_tool_calls() {
 // spec: TST-012, UI-051
 #[tokio::test(flavor = "multi_thread")]
 async fn search_tool_calls() {
-    // omp 19.2 advertises `grep` and `glob`; `find` and `ast_grep` are not offered as tools.
+    // omp 19.4 advertises `grep` and `glob`; `find` and `ast_grep` are not offered as tools.
     let harness = Harness::new(vec![
         call(
             "call_grep_1",
@@ -335,7 +335,7 @@ async fn search_tool_calls() {
     finish(&harness, &recorder, "search_tool_calls");
 }
 
-/// A `bash` call running the tool command `tool` with the JSON arguments `args` (`-j`): how omp 19.2 runs its
+/// A `bash` call running the tool command `tool` with the JSON arguments `args` (`-j`): how omp 19.4 runs its
 /// discoverable tools (`lsp`, `ast_grep`, `ast_edit`) while `tools.commands` (on by default) mounts them as commands.
 fn command_call(id: &str, tool: &str, args: &Value, intent: &str) -> Step {
     let json = args.to_string();
@@ -347,7 +347,7 @@ fn command_call(id: &str, tool: &str, args: &Value, intent: &str) -> Step {
     )
 }
 
-/// The dispatch of the single tool command a `bash` result ran (`details.toolCommands`, omp 19.2).
+/// The dispatch of the single tool command a `bash` result ran (`details.toolCommands`, omp 19.4).
 fn dispatch(result: &Value) -> &Value {
     let dispatches = result["details"]["toolCommands"]
         .as_array()
@@ -499,10 +499,11 @@ async fn bash_tool_error() {
 
     let failed = ended(&events, "call_bash_1", true);
     assert_eq!(failed["details"]["exitCode"], 3, "{failed:#}");
-    // omp puts a `Wall time: …` notice before the exit line once the call took 1 s or more, its shell's setup
-    // included, and says so in `details.wallTimeNoticeEmitted`: a loaded machine gets there even with this command.
-    let wall_time = if failed["details"]["wallTimeNoticeEmitted"] == true {
-        "Wall time: <duration>\n\n"
+    // omp ends the output with its bracketed notices, then the exit line: `[took …]` once the call took 1 s or more,
+    // its shell's setup included (it says so in `details.wallTimeNoticeEmitted`: a loaded machine gets there even with
+    // this command), and `[ended by exit/errexit]` since `exit` ended the command (`BashResult.exited`).
+    let took = if failed["details"]["wallTimeNoticeEmitted"] == true {
+        "[took <duration>]\n"
     } else {
         ""
     };
@@ -510,10 +511,10 @@ async fn bash_tool_error() {
     normalize_frame(&mut shown, "");
     assert_eq!(
         text(&shown),
-        format!("oops\n\n\n{wall_time}Command exited with code 3"),
+        format!("oops\n\n\n{took}[ended by exit/errexit]\n\n[exit code 3]"),
         "{failed:#}"
     );
-    // Over RPC omp 19.2 runs a foreground call as a job (`bash.autoBackground`), which reports a failed command, output
+    // Over RPC omp 19.4 runs a foreground call as a job (`bash.autoBackground`), which reports a failed command, output
     // included, before the call ends: an update carrying the output comes however fast the command exits.
     let updates = tool_frames(&events, "tool_execution_update", "call_bash_1");
     assert!(
@@ -653,12 +654,13 @@ async fn web_tool_calls() {
     let page = ended(&events, "call_read_1", false);
     assert_eq!(page["details"]["kind"], "url", "{page:#}");
     assert!(text(&page).contains("served on loopback"), "{page:#}");
-    // A URL that answers 404 is not a tool error either: `details.method` is `failed`, the reason in `notes`.
+    // A URL that answers 404 is not a tool error either: `details.method` is `failed`, the reason first in `notes`
+    // (omp 19.4 puts it first and may repeat it from the reader's own notes).
     let missing = ended(&events, "call_read_2", false);
     assert_eq!(missing["details"]["method"], "failed", "{missing:#}");
     assert_eq!(
-        missing["details"]["notes"],
-        json!(["Failed to fetch URL (HTTP 404)"])
+        missing["details"]["notes"][0], "Failed to fetch URL (HTTP 404)",
+        "{missing:#}"
     );
     ended(&events, "call_read_3", true);
     finish(&harness, &recorder, "web_tool_calls");
@@ -749,7 +751,7 @@ async fn ask_cancelled() {
         let (mut process, startup) = start(&spec);
         let recorder = Recorder::attach(&mut process, &startup);
         process.client().call(&prompt("set it up")).unwrap();
-        // omp 19.2 sends the whole form as one `form` request.
+        // omp 19.4 sends the whole form as one `form` request.
         let form_id = |events: &[ThreadEvent]| {
             events.iter().find_map(|event| match event {
                 ThreadEvent::Omp {

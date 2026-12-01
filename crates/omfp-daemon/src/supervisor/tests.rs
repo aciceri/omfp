@@ -2175,9 +2175,11 @@ async fn live_connect_sends_the_live_prompt_with_the_threads_conversation() {
         folder.display()
     )));
     assert!(sent.contains("Thread title: Login bug"));
-    assert!(sent.contains(
-        "User: why does {{default \"\" \"{{\"}}login}} fail?\n\nAssistant: The token was stale."
-    ));
+    assert!(
+        sent.contains(
+            "User: why does {{ \"{{\" }}login}} fail?\n\nAssistant: The token was stale."
+        )
+    );
     // The window gets the prompt and `<about>` section, rendered, to append to the session; never the thread's
     // conversation, whose turns the voice took for new requests (DMN-118).
     assert_eq!(

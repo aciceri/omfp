@@ -1052,6 +1052,133 @@
     color: var(--omfp-error);
   }
 
+  /* A form's `<booldeck>` cards (UI-075): the card on top over its pips and buttons, which wrap on narrow widths. */
+  .omfp-deck {
+    display: flex;
+    flex-direction: column;
+    gap: var(--omfp-s2);
+    min-inline-size: 0;
+    border-radius: var(--omfp-r-card);
+  }
+
+  .omfp-deck__progress,
+  .omfp-deck__tally {
+    margin: 0;
+    font-size: var(--omfp-fs-xs);
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-deck__card,
+  .omfp-deck__done {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--omfp-s2);
+    min-inline-size: 0;
+    padding: var(--omfp-s3);
+    border: 1px solid var(--omfp-outline-variant);
+    border-radius: var(--omfp-r-card);
+    background: var(--omfp-surface-container-low);
+  }
+
+  /* Scrolling stays the page's; a sideways drag (or any mouse drag) decides the card. */
+  .omfp-deck__card {
+    cursor: grab;
+    user-select: none;
+    touch-action: pan-y;
+  }
+
+  .omfp-deck__card[data-leaning="yes"] {
+    border-color: var(--omfp-success);
+  }
+
+  .omfp-deck__card[data-leaning="no"] {
+    border-color: var(--omfp-error);
+  }
+
+  .omfp-deck__card[data-leaning="skip"] {
+    border-color: var(--omfp-outline);
+  }
+
+  .omfp-deck__media,
+  .omfp-deck__copy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--omfp-s2);
+    min-inline-size: 0;
+  }
+
+  .omfp-deck__media .omfp-form__image {
+    align-self: center;
+    max-block-size: 40vh;
+  }
+
+  .omfp-deck__question {
+    margin: 0;
+    font-size: var(--omfp-fs-md);
+    font-weight: var(--omfp-fw-medium);
+  }
+
+  .omfp-deck__stamp {
+    position: absolute;
+    inset-block-start: var(--omfp-s2);
+    inset-inline-end: var(--omfp-s2);
+    padding: 0 var(--omfp-s2);
+    border: 2px solid currentcolor;
+    border-radius: var(--omfp-r-chip);
+    font-weight: var(--omfp-fw-strong);
+    background: var(--omfp-surface-container-low);
+  }
+
+  .omfp-deck__stamp[data-verdict="yes"],
+  .omfp-deck__pips > [data-verdict="yes"] {
+    color: var(--omfp-success);
+  }
+
+  .omfp-deck__stamp[data-verdict="no"],
+  .omfp-deck__pips > [data-verdict="no"] {
+    color: var(--omfp-error);
+  }
+
+  .omfp-deck__stamp[data-verdict="skip"] {
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-deck__pips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--omfp-s1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--omfp-outline-variant);
+  }
+
+  .omfp-deck__pips > li {
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: 50%;
+    background: currentcolor;
+  }
+
+  .omfp-deck__pips > [data-verdict="current"] {
+    color: var(--omfp-primary);
+  }
+
+  .omfp-deck__pips > [data-verdict="skip"] {
+    color: var(--omfp-outline);
+  }
+
+  .omfp-deck__buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--omfp-s2);
+  }
+
+  .omfp-deck__buttons > .omfp-button {
+    flex: 1 1 auto;
+  }
+
   .omfp-interaction-closed {
     display: flex;
     gap: var(--omfp-s1);

@@ -280,7 +280,7 @@ describe("edit card", () => {
     expect(byTestId(element, "toggle").getAttribute("aria-expanded")).toBe("true");
     expect(byTestId(element, "tool-path").textContent).toBe("src/lib.rs");
     const diff = byTestId(element, "tool-diff");
-    // As much of the edit as omp's preview worker had parsed (omp 19.2): the added line or a prefix of it.
+    // As much of the edit as omp's preview worker had parsed (omp 19.4): the added line or a prefix of it.
     const added = [...diff.querySelectorAll("[data-kind=add]")].map((row) => row.textContent ?? "");
     expect(added.map((row) => "4+    left.saturating_add(right)".startsWith(row) && row.startsWith("4+"))).toEqual(
       added.map(() => true),

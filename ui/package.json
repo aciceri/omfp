@@ -18,9 +18,9 @@
     "@happy-dom/global-registrator": "21.0.4",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.9",
+    "@testing-library/user-event": "14.6.13",
     "@types/bun": "1.4.4",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "typescript": "7.0.2"
   }

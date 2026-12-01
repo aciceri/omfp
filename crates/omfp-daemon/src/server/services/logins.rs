@@ -426,6 +426,10 @@ async fn logout(
         )
         .await?;
         removed += 1;
+        // omp 19.4.0 revokes the login at the provider when it can; a failed revocation still removed it here.
+        if let Some(error) = &result.sign_out_error {
+            warn!(provider = %provider_id, %error, "the provider did not sign the login out");
+        }
         remaining_source = result.remaining_source;
     }
     Ok(LoggedOut {

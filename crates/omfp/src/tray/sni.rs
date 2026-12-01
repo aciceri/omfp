@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use futures::future::{self, Either};
-use gio::glib::{self, ToVariant as _, Variant, VariantTy};
+use gio::glib::{self, Variant, VariantTy, variant::ToVariant as _};
 use gio::prelude::*;
 use omfp_daemon::DaemonHandle;
 use omfp_protocol::ThreadSummary;
@@ -461,7 +461,7 @@ struct Registration {
     state: Arc<Mutex<State>>,
     objects: Vec<gio::RegistrationId>,
     /// `NameOwnerChanged` of the `StatusNotifierWatcher`.
-    watcher: Option<gio::SignalSubscriptionId>,
+    watcher: Option<gio::SignalSubscription>,
     /// Resolves once the bus closed the connection; taken by [`serve`].
     closed: Option<oneshot::Receiver<()>>,
     on_closed: Option<glib::SignalHandlerId>,
@@ -506,52 +506,52 @@ impl Registration {
             on_closed: Some(on_closed),
         };
         let item = interface(ITEM_XML, ITEM_INTERFACE)?;
-        registration.objects.push(connection.register_object(
-            ITEM_PATH,
-            &item,
-            {
-                let daemon = daemon.clone();
-                move |connection, _, _, _, method, _, invocation| {
-                    if method == "Activate" {
-                        act(&daemon, &connection, &Action::NewWindow);
+        registration.objects.push(
+            connection
+                .register_object(ITEM_PATH, &item)
+                .method_call({
+                    let daemon = daemon.clone();
+                    move |connection, _, _, _, method, _, invocation| {
+                        if method == "Activate" {
+                            act(&daemon, &connection, &Action::NewWindow);
+                        }
+                        // `ContextMenu`, `SecondaryActivate` and `Scroll` do nothing: the host shows `Menu`.
+                        invocation.return_value(None);
                     }
-                    // `ContextMenu`, `SecondaryActivate` and `Scroll` do nothing: the host shows `Menu`.
-                    invocation.return_value(None);
-                }
-            },
-            {
-                let state = Arc::clone(&state);
-                move |_, _, _, _, property| lock(&state).property(property, &menu_path)
-            },
-            |_, _, _, _, _, _| false,
-        )?);
+                })
+                .property({
+                    let state = Arc::clone(&state);
+                    move |_, _, _, _, property| lock(&state).property(property, &menu_path)
+                })
+                .build()?,
+        );
 
         let menu = interface(MENU_XML, MENU_INTERFACE)?;
-        registration.objects.push(connection.register_object(
-            MENU_PATH,
-            &menu,
-            {
-                let state = Arc::clone(&state);
-                let daemon = daemon.clone();
-                move |connection, _, _, _, method, parameters, invocation| {
-                    menu_call(
-                        &state,
-                        &daemon,
-                        &connection,
-                        method,
-                        &parameters,
-                        invocation,
-                    );
-                }
-            },
-            |_, _, _, _, property| match property {
-                "Version" => 3u32.to_variant(),
-                "TextDirection" => "ltr".to_variant(),
-                "Status" => "normal".to_variant(),
-                _ => Vec::<String>::new().to_variant(),
-            },
-            |_, _, _, _, _, _| false,
-        )?);
+        registration.objects.push(
+            connection
+                .register_object(MENU_PATH, &menu)
+                .method_call({
+                    let state = Arc::clone(&state);
+                    let daemon = daemon.clone();
+                    move |connection, _, _, _, method, parameters, invocation| {
+                        menu_call(
+                            &state,
+                            &daemon,
+                            &connection,
+                            method,
+                            &parameters,
+                            invocation,
+                        );
+                    }
+                })
+                .property(|_, _, _, _, property| match property {
+                    "Version" => 3u32.to_variant(),
+                    "TextDirection" => "ltr".to_variant(),
+                    "Status" => "normal".to_variant(),
+                    _ => Vec::<String>::new().to_variant(),
+                })
+                .build()?,
+        );
 
         registration.watcher = own_and_watch(&connection);
         Ok(registration)
@@ -561,7 +561,7 @@ impl Registration {
 /// Owns `org.kde.StatusNotifierItem-<pid>-1` on `connection` and registers it with every `StatusNotifierWatcher`
 /// that appears (a panel restart included) and with the one already there; the subscription, `None` (said in the
 /// log) when the name is taken.
-fn own_and_watch(connection: &gio::DBusConnection) -> Option<gio::SignalSubscriptionId> {
+fn own_and_watch(connection: &gio::DBusConnection) -> Option<gio::SignalSubscription> {
     let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
     let owned = connection
         .call_sync(
@@ -582,7 +582,7 @@ fn own_and_watch(connection: &gio::DBusConnection) -> Option<gio::SignalSubscrip
         note!("omfp daemon: no tray icon: cannot own {name} on the session bus");
         return None;
     }
-    let watcher = connection.signal_subscribe(
+    let watcher = connection.subscribe_to_signal(
         Some(BUS),
         Some(BUS),
         Some("NameOwnerChanged"),
@@ -591,12 +591,13 @@ fn own_and_watch(connection: &gio::DBusConnection) -> Option<gio::SignalSubscrip
         gio::DBusSignalFlags::NONE,
         {
             let service = name.clone();
-            move |connection, _, _, _, _, parameters| {
-                if parameters
+            move |signal| {
+                if signal
+                    .parameters
                     .get::<(String, String, String)>()
                     .is_some_and(|(_, _, owner)| !owner.is_empty())
                 {
-                    register_item(connection, &service);
+                    register_item(signal.connection, &service);
                 }
             }
         },
@@ -634,9 +635,8 @@ const NAME_PRIMARY_OWNER: u32 = 1;
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        if let Some(watcher) = self.watcher.take() {
-            self.connection.signal_unsubscribe(watcher);
-        }
+        // Unsubscribes from the watcher's `NameOwnerChanged`.
+        drop(self.watcher.take());
         if let Some(on_closed) = self.on_closed.take() {
             self.connection.disconnect(on_closed);
         }

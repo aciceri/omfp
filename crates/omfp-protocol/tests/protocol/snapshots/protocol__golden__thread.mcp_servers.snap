@@ -48,9 +48,9 @@ expression: golden
           "checkable": false,
           "name": "fs",
           "source": {
-            "path": "/work/checkout/.cursor/mcp.json",
-            "tool": "cursor",
-            "workspacePath": ".cursor/mcp.json"
+            "path": "/work/checkout/.claude/.mcp.json",
+            "tool": "claude",
+            "workspacePath": ".claude/.mcp.json"
           },
           "state": "configured",
           "target": "npx -y fs-server",

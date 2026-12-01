@@ -410,7 +410,9 @@ async fn omfps_extension_marks_a_voice_request_with_the_transcript_it_was_sent_w
 
     let requests = harness.fake.requests();
     assert_eq!(requests.len(), 3);
-    let marked = "<voice-request>\nRelayed by the realtime voice model of a live voice session, not typed by the user";
+    // omp's notice that the request was spoken and its answer is read aloud, then omfp's mark.
+    let spoken = "<system-notice>\nSpoken request, relayed by the omp Live voice model;";
+    let marked = "</system-notice>\n<voice-request>\nThe voice model worded this request from what";
     let old_request = "the user's own words, which win when the request and the conversation disagree.\n\
                        <request>\nold request\n</request>\n</voice-request>";
     let new_request = "<voice-conversation>\nUser: do what you must\nVoice: I'll pass it on.\n\
@@ -421,11 +423,13 @@ async fn omfps_extension_marks_a_voice_request_with_the_transcript_it_was_sent_w
             panic!("request {index} lacks the voice requests: {request}");
         };
         assert!(
-            historical.starts_with(marked) && historical.ends_with(old_request),
+            historical.starts_with(spoken)
+                && historical.contains(marked)
+                && historical.ends_with(old_request),
             "an earlier delegation gets no transcript, request {index}: {historical}"
         );
         assert!(
-            voice.starts_with(marked) && voice.ends_with(new_request),
+            voice.starts_with(spoken) && voice.contains(marked) && voice.ends_with(new_request),
             "request {index}: {voice}"
         );
         assert!(
@@ -433,6 +437,14 @@ async fn omfps_extension_marks_a_voice_request_with_the_transcript_it_was_sent_w
             "request {index}"
         );
     }
+    // The requests came from no live call (omp's `activeVoiceCall` unset): omp tells the model the session ended
+    // before the next typed prompt.
+    let after = user_texts(&requests[2]).concat();
+    let ended = after.find("<system-notice>\nLive voice session ended.");
+    assert!(
+        ended.is_some_and(|at| after[at..].contains("thanks")),
+        "{after}"
+    );
     harness.assert_no_stray_network();
 }
 

@@ -62,9 +62,9 @@ describe("bash card", () => {
 
   // spec: UI-050, UI-052
   test("aborted: omp's error result has no exit code, so the card shows none", () => {
-    const output = { text: "Command aborted", images: [], details: {} };
+    const output = { text: "[aborted]", images: [], details: {} };
     const aborted = toolView("bash", { command: "sleep 3" }, output, false);
-    expect(aborted).toMatchObject({ output: "Command aborted", exitCode: undefined });
+    expect(aborted).toMatchObject({ output: "[aborted]", exitCode: undefined });
   });
 });
 
@@ -139,7 +139,7 @@ describe("edit card", () => {
     const edit = view(running, "edit");
     expect([edit.path, edit.diff, edit.language]).toEqual(["src/lib.rs", undefined, "rust"]);
     expect(edit.input).toContain("PUT 4.=4:");
-    // omp previews as much of the edit as its preview worker had parsed (omp 19.2 stops previewing once the edit
+    // omp previews as much of the edit as its preview worker had parsed (omp 19.4 stops previewing once the edit
     // applies), so the recorded preview's added line is the edit's own line or a prefix of it.
     const [file] = edit.preview;
     expect([edit.preview.length, file?.path, file?.rename, file?.error, file?.language]).toEqual([
@@ -184,7 +184,7 @@ describe("edit card", () => {
 
   // spec: UI-055, UI-051
   test("recorded: omp's preview shows while the call runs; once it ended, its result replaces the preview", () => {
-    // A refused edit: omp 19.2 previews its diff while it streams; the refusal comes with the result, or with omp's
+    // A refused edit: omp 19.4 previews its diff while it streams; the refusal comes with the result, or with omp's
     // final preview when that runs before the edit applies.
     const edit = view(streaming("edit_tool_calls", "call_edit_2"), "edit");
     expect(edit.preview.map((file) => file.path)).toEqual(["src/lib.rs"]);
@@ -345,7 +345,7 @@ describe("tool commands", () => {
       exitCode: 0,
     });
     // The exit line `bash` appends to a failed command is the bash call's, not the tool's.
-    const failed = { ...output, text: "Path not found: missing\n\n\nCommand exited with code 1" };
+    const failed = { ...output, text: "Path not found: missing\n\n\n[exit code 1]" };
     expect(deviceCall("bash", { command: "lsp diagnostics missing" }, failed)?.output?.text).toBe(
       "Path not found: missing",
     );
@@ -767,7 +767,7 @@ describe("lsp card", () => {
   });
 
   // spec: UI-919
-  test("a symbol rename: its old and new names, each file's edits and the total, as omp 19.2.0 words them", () => {
+  test("a symbol rename: its old and new names, each file's edits and the total, as omp 19.4.0 words them", () => {
     // `textDocument/rename` answered with a `changes` map, previewed (`formatWorkspaceEdit`: `N edit`/`N edits`) and
     // applied (`applyWorkspaceEdit`: `Applied N edit(s) to`); `symbol` names the old name, `#N` its occurrence.
     const args = { action: "rename", file: "src/lib.rs", line: 3, symbol: "add#2", new_name: "sum" };
@@ -950,6 +950,27 @@ describe("ask card", () => {
     const failed = card("ask_cancelled", "call_ask_1");
     expect([failed.status, failed.result]).toEqual(["failed", "Ask tool was cancelled by the user"]);
     expect(view(failed, "ask").questions).toEqual([{ question: "Which database?", answer: undefined }]);
+  });
+
+  // spec: UI-051, UI-075
+  test("streaming: a booldeck's cards are questions too, after the fields, each as the deck asks it", () => {
+    const html = [
+      "<form>",
+      '<label>Service name <input name="service"></label>',
+      "<booldeck>",
+      '<card name="cache"><p>Add a  cache?</p><p>Reads are slow.</p></card>',
+      '<card name="logo"><img src="https://example.com/a.png" alt="Keep this logo?"></card>',
+      "</booldeck>",
+      "</form>",
+    ].join("");
+    expect(toolView("ask", { html }, undefined, false)).toEqual({
+      kind: "ask",
+      questions: [
+        { question: "Service name", answer: undefined },
+        { question: "Add a cache?", answer: undefined },
+        { question: "Keep this logo?", answer: undefined },
+      ],
+    });
   });
 });
 

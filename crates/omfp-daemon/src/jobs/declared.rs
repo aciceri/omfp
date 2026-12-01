@@ -157,13 +157,11 @@ fn apply_jobs(state: &mut JobsState, event: &JobsEvent) {
 
 /// `<YYYY-MM-DD HH:MM>` of `at_ms` in `tz` (DMN-328).
 fn local_minute(at_ms: i64, tz: &TimeZone) -> String {
-    Timestamp::from_millisecond(at_ms)
-        .map(|at| {
-            at.to_zoned(tz.clone())
-                .strftime("%Y-%m-%d %H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
+    Timestamp::from_millisecond(at_ms).map_or_default(|at| {
+        at.to_zoned_datetime(tz.clone())
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string()
+    })
 }
 
 /// Why the daemon kills a running run.

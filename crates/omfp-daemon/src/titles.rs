@@ -1,7 +1,7 @@
 //! Thread titles from the conversation (DMN-073): an immediate placeholder, then bounded print-mode
 //! generations as meaningful new conversation accumulates.
 //!
-//! omp 19.2.0 forces `PI_NO_TITLE=1` in its RPC modes (`packages/coding-agent/src/main.ts`), so a thread's own omp
+//! omp 19.4.0 forces `PI_NO_TITLE=1` in its RPC modes (`packages/coding-agent/src/main.ts`), so a thread's own omp
 //! never names its session; the daemon does it through [`crate::agent::AgentLauncher::generate_title`] and then sends
 //! `set_session_name`.
 
@@ -132,7 +132,7 @@ impl TitleRequest {
         args
     }
 
-    /// The process to run; its stdout is the title. Since omp 19.2 `--no-tools` also turns Auto-QA's `report_issue`
+    /// The process to run; its stdout is the title. In omp 19.4.0 `--no-tools` also turns Auto-QA's `report_issue`
     /// off.
     #[must_use]
     pub fn command(&self) -> Command {

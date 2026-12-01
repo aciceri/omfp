@@ -1,9 +1,9 @@
 /**
  * The `omfp:browser` widget (UI-870..UI-873): the browser tabs the selected thread's agent drove, read from its `eval`
- * calls. omp 19.2.0 runs its browser as an eval prelude (`browser.open({ url })`, `tab.click(…)`), so an RPC host
+ * calls. omp 19.4.0 runs its browser as an eval prelude (`browser.open({ url })`, `tab.click(…)`), so an RPC host
  * sees nothing but the eval tool's results: each cell's status events, where a successful browser call is
  * `{ op: "browser", detail }` with omp's one-line description of it (`describeBrowserCall` of its
- * `tools/browser.ts`: `open main https://…`, `main.click("#go")`, `main.goto("https://…")`, `close main`,
+ * `tools/browser/actions.ts`: `open main https://…`, `main.click("#go")`, `main.goto("https://…")`, `close main`,
  * `close all`, `tabs`), and the call's images, the browser's screenshots among them marked `detail: "original"`. omp
  * sends no browser event stream and no CDP endpoint of its Chromium: this is what the calls reported, not the live
  * page. Only `open` (where the tab landed) and `goto("<url>")` carry an address: a status line never holds a call's
@@ -62,8 +62,9 @@ const CAPTURES = /(?:^|\.)(?:screenshot|run)\(/;
 /** The method a chain ends with: its first, or the one called on an `id(n)`, `ref("e5")` or `frame("…")` handle. */
 const LAST_METHOD = /^(?:(?:id|ref|frame)\((?:"(?:[^"\\]|\\.)*"|[^")]*)\)\.)?([A-Za-z_$][\w$]*)\(/;
 /**
- * Helpers that only read the page or the browser (omp's inspection, capture and diagnostics helpers, and the waits
- * for content): a chain ending with any other may have moved the tab.
+ * Helpers that only read the page or the browser (omp's inspection, capture and diagnostics helpers, the waits for
+ * content, and `expect`, which judges a screenshot): a chain ending with any other (`act` among them) may have moved
+ * the tab.
  */
 const READS: Readonly<Record<string, true>> = {
   url: true,
@@ -91,6 +92,7 @@ const READS: Readonly<Record<string, true>> = {
   waitFor: true,
   waitForSelector: true,
   waitForText: true,
+  expect: true,
   dialog: true,
   devices: true,
   clipboardRead: true,

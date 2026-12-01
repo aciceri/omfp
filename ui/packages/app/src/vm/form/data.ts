@@ -1,17 +1,21 @@
 /**
- * Ported from oh-my-pi v19.1.0 `packages/tui/src/html-form/data.ts`.
+ * Ported from oh-my-pi v19.4.0 `packages/coding-agent/src/tools/html-form/data.ts`.
  * MIT License, Copyright (c) 2025 Mario Zechner.
  *
  * Answers of a parsed {@link HtmlForm} (UI-074): the values a submission reports, the rules omp checks before
- * accepting them, and the question each field answers (its accessible name in the card). The messages come from
- * `strings.chat.form`; everything that decides the submitted data matches omp's.
+ * accepting them, the question each field answers (its accessible name in the card) and the question each
+ * `<booldeck>` card asks (UI-075). The messages come from `strings.chat.form`; everything that decides the submitted
+ * data matches omp's.
  */
 
 import type { FormAnswerData } from "@omfp/core";
 import { strings } from "../../strings/index.ts";
-import { type ChoiceField, type FormField, type HtmlForm, spansText, type TextField } from "./parse.ts";
+import { type ChoiceField, type FormField, type HtmlForm, type SwipeCard, spansText, type TextField } from "./parse.ts";
 
-/** Submitted value of one control: text, a number for `number`/`range` inputs, or a group's checked values. */
+/**
+ * Submitted value of one control: text, a number for `number`/`range` inputs, a group's checked values, or a card's
+ * yes (`true`) or no (`false`).
+ */
 export type HtmlFormValue = FormAnswerData[string];
 
 const text = strings.chat.form;
@@ -131,4 +135,23 @@ export function fieldQuestions(form: HtmlForm): Map<FormField, string> {
     }
   }
   return questions;
+}
+
+/** Index of the block a card asks its question with: its first text block, or -1. */
+export function cardTitle(card: SwipeCard): number {
+  return card.blocks.findIndex((block) => block.kind === "text");
+}
+
+/** The question a card asks: its first text block, else its first picture's alt text, else its name. */
+export function cardQuestion(card: SwipeCard): string {
+  const title = card.blocks[cardTitle(card)];
+  if (title?.kind === "text") {
+    return spansText(title.spans).replace(/\s+/g, " ").trim();
+  }
+  for (const block of card.blocks) {
+    if ((block.kind === "image" || block.kind === "svg") && block.alt) {
+      return block.alt.replace(/\s+/g, " ").trim();
+    }
+  }
+  return card.name;
 }

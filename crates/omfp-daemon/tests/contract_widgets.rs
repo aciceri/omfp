@@ -51,15 +51,12 @@ async fn until_frame(
 
 /// The text of a tool result or partial result (`{ content: [{ type: "text", text }] }`).
 fn text(result: &Value) -> String {
-    result["content"]
-        .as_array()
-        .map(|parts| {
-            parts
-                .iter()
-                .filter_map(|part| part["text"].as_str())
-                .collect()
-        })
-        .unwrap_or_default()
+    result["content"].as_array().map_or_default(|parts| {
+        parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect()
+    })
 }
 
 /// The text content of the tool result answering `call_id` in a chat-completions request.
@@ -164,15 +161,12 @@ async fn omp_streams_the_bash_output_while_the_command_runs() {
 
 /// The names of the tools a chat-completions request offers the model.
 fn offered_tools(request: &Value) -> Vec<String> {
-    request["tools"]
-        .as_array()
-        .map(|tools| {
-            tools
-                .iter()
-                .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    request["tools"].as_array().map_or_default(|tools| {
+        tools
+            .iter()
+            .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+            .collect()
+    })
 }
 
 const WIDGET: &str = "import { Card } from \"omfp/kit\";\nexport default function Clock() {\n  return <Card title=\"Clock\">12:00</Card>;\n}\n";

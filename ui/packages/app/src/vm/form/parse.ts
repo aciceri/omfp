@@ -1,19 +1,20 @@
 /**
- * Ported from oh-my-pi v19.1.0 `packages/tui/src/html-form/parse.ts`.
+ * Ported from oh-my-pi v19.4.0 `packages/coding-agent/src/tools/html-form/parse.ts`.
  * MIT License, Copyright (c) 2025 Mario Zechner.
  *
  * Reduces an agent-written HTML `<form>` (a `form` request, UI-074) to what the card draws: titled sections (one per
  * top-level `<fieldset>`, plus untitled runs of loose content between them), context blocks (paragraphs, headings,
- * lists, preformatted text, tables, pictures) and fields. Radios and checkboxes join one {@link ChoiceField} per
- * `type` + `name` wherever they appear, so a group split across table cells or list items is still one question.
- * Layout-only markup (`<br>` between labels, wrapper `<div>`s, `style`, buttons) is dropped: the card owns layout and
- * Submit/Cancel. omp parses the same HTML to check the answer, so fields, names and option values must come out as
- * omp's parser finds them. The browser's `DOMParser` replaces omp's own DOM; nothing it parses is ever inserted into
- * the page.
+ * lists, preformatted text, tables, pictures, Mermaid diagrams) and fields. Radios and checkboxes join one
+ * {@link ChoiceField} per `type` + `name` wherever they appear, so a group split across table cells or list items is
+ * still one question. The `<card>`s of `<booldeck>` decks become {@link SwipeCard}s (UI-075): content only, their
+ * controls dropped. Layout-only markup (`<br>` between labels, wrapper `<div>`s, `style`, buttons) is dropped: the card
+ * owns layout and Submit/Cancel. omp parses the same HTML to check the answer, so fields, cards, names and option
+ * values must come out as omp's parser finds them. The browser's `DOMParser` replaces omp's own DOM; nothing it parses
+ * is ever inserted into the page.
  */
 
-/** Inline emphasis a span keeps from `<code>`, `<strong>`/`<b>` and `<em>`/`<i>`. */
-export type FormSpanStyle = "code" | "strong" | "em";
+/** Inline emphasis a span keeps from `<code>`, `<strong>`/`<b>`, `<em>`/`<i>` and `<mark>`. */
+export type FormSpanStyle = "code" | "strong" | "em" | "mark";
 
 /** A run of inline text; `"\n"` inside `text` is a hard line break (`<br>`). */
 export interface FormSpan {
@@ -70,6 +71,20 @@ export interface TextField {
 /** Any control the user answers. */
 export type FormField = ChoiceField | TextField;
 
+/**
+ * One yes/no question of a `<booldeck>` deck ({@link HtmlForm.cards}): the user answers it yes (`true`), no (`false`)
+ * or skips it (no answer).
+ */
+export interface SwipeCard {
+  /** The `name` its answer is submitted under; empty when the card has none. */
+  name: string;
+  /** Its content in document order: pictures, diagrams, text, lists, code and tables, never fields. */
+  blocks: FormBlock[];
+  /** What yes and no mean: the card's `yes`/`no`, else its deck's, else `Yes`/`No`. */
+  yes: string;
+  no: string;
+}
+
 /** A renderable unit of a section, in document order. */
 export type FormBlock =
   | { kind: "text"; spans: FormSpan[]; heading: boolean }
@@ -80,6 +95,8 @@ export type FormBlock =
   | { kind: "image"; src: string; alt: string }
   /** An inline `<svg>`, serialized whole. */
   | { kind: "svg"; markup: string; alt: string }
+  /** A Mermaid diagram: `<pre class="mermaid">` or `<pre><code class="language-mermaid">`. */
+  | { kind: "mermaid"; source: string }
   /**
    * A field. A radio/checkbox group whose later options come after other blocks of its section (text between
    * options) has `optionsEnd`: the index just past the last of those blocks.
@@ -94,11 +111,15 @@ export interface FormSection {
   fieldset: boolean;
 }
 
-/** A parsed form: what to draw, the fields in document order, and `<input type="hidden">` pairs. */
+/**
+ * A parsed form: what to draw, the fields in document order, `<input type="hidden">` pairs, and the cards of its
+ * `<booldeck>` decks (merged into one deck, in order; the sections hold the text around them).
+ */
 export interface HtmlForm {
   sections: FormSection[];
   fields: FormField[];
   hidden: [name: string, value: string][];
+  cards: SwipeCard[];
 }
 
 type FieldBlock = Extract<FormBlock, { kind: "field" }>;
@@ -153,6 +174,7 @@ const STYLE_OF: Readonly<Record<string, FormSpanStyle>> = {
   em: "em",
   i: "em",
   kbd: "code",
+  mark: "mark",
   samp: "code",
   strong: "strong",
   tt: "code",
@@ -266,6 +288,24 @@ function svgTitle(svg: Element): string {
   return (title?.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
+/** The diagram source of a Mermaid `<pre class="mermaid">` or `<pre><code class="language-mermaid">`. */
+function mermaidSource(pre: Element): string | undefined {
+  const only = pre.children.length === 1 ? pre.children[0] : undefined;
+  const code = only?.localName === "code" ? only : undefined;
+  const classes = `${pre.getAttribute("class") ?? ""} ${code?.getAttribute("class") ?? ""}`;
+  return /(?:^|\s)(?:language-)?mermaid(?:\s|$)/i.test(classes) ? (pre.textContent ?? "").trim() : undefined;
+}
+
+/** A `yes`/`no` label attribute, whitespace collapsed; undefined when absent or blank. */
+function sideLabel(element: Element, name: "yes" | "no"): string | undefined {
+  return element.getAttribute(name)?.replace(/\s+/g, " ").trim() || undefined;
+}
+
+/** A placeholder shows as one hint line: its line breaks collapse to single spaces. */
+function placeholderAttr(control: Element): string {
+  return (control.getAttribute("placeholder") ?? "").replace(/[^\S\n]*\r?\n\s*/g, " ");
+}
+
 function numberAttr(element: Element, name: string): number | undefined {
   const raw = element.getAttribute(name);
   if (raw === null || raw.trim() === "") {
@@ -295,6 +335,9 @@ class FormBuilder {
   readonly #sections: FormSection[] = [];
   readonly #fields: FormField[] = [];
   readonly #hidden: [string, string][] = [];
+  readonly #cards: SwipeCard[] = [];
+  /** Inside a `<card>`: content only, no controls and no sections. */
+  #inCard = false;
   /** Radio/checkbox groups by `type\0name`, with the section and block of their first option. */
   readonly #groups = new Map<string, { field: ChoiceField; section: FormSection; block: FieldBlock }>();
   /** `<label for>` elements by the id of the control they name. */
@@ -333,6 +376,7 @@ class FormBuilder {
       sections: this.#sections.filter((section) => section.blocks.length > 0 || section.title.length > 0),
       fields: this.#fields,
       hidden: this.#hidden,
+      cards: this.#cards,
     };
   }
 
@@ -370,8 +414,23 @@ class FormBuilder {
         this.#label(node, style);
         return;
       case "fieldset":
+        // A card has no sections: its fieldset is a plain block.
+        if (this.#inCard) {
+          break;
+        }
         this.#fieldset(node);
         return;
+      case "booldeck":
+        if (!this.#inCard) {
+          this.#deck(node);
+        }
+        return;
+      case "card":
+        // A card inside a card is a card of its deck on its own, not part of this one.
+        if (this.#inCard) {
+          return;
+        }
+        break;
       case "legend":
         this.#flush(false);
         this.#children(node, style);
@@ -381,10 +440,16 @@ class FormBuilder {
       case "ol":
         this.#list(node, tag === "ol");
         return;
-      case "pre":
+      case "pre": {
         this.#flush(false);
-        this.#section.blocks.push({ kind: "pre", text: (node.textContent ?? "").replace(/^\n/, "").trimEnd() });
+        const source = mermaidSource(node);
+        this.#section.blocks.push(
+          source === undefined
+            ? { kind: "pre", text: (node.textContent ?? "").replace(/^\n/, "").trimEnd() }
+            : { kind: "mermaid", source },
+        );
         return;
+      }
       case "table":
         this.#table(node);
         return;
@@ -408,13 +473,35 @@ class FormBuilder {
       this.#flush(true);
       return;
     }
-    if (BLOCK[tag]) {
+    if (BLOCK[tag] || tag === "fieldset") {
       this.#flush(false);
       this.#children(node, style);
       this.#flush(false);
       return;
     }
     this.#children(node, STYLE_OF[tag] ?? style);
+  }
+
+  /** A `<booldeck>` deck: each `<card>` in it becomes a {@link SwipeCard}; anything else inside is dropped. */
+  #deck(deck: Element): void {
+    this.#flush(false);
+    const yes = sideLabel(deck, "yes") ?? "Yes";
+    const no = sideLabel(deck, "no") ?? "No";
+    const outer = this.#section;
+    this.#inCard = true;
+    for (const card of queryAll(deck, "card")) {
+      this.#section = { title: [], blocks: [], fieldset: false };
+      this.#children(card, undefined);
+      this.#flush(false);
+      this.#cards.push({
+        name: card.getAttribute("name") ?? "",
+        blocks: this.#section.blocks,
+        yes: sideLabel(card, "yes") ?? yes,
+        no: sideLabel(card, "no") ?? no,
+      });
+    }
+    this.#inCard = false;
+    this.#section = outer;
   }
 
   /** Emits buffered inline content as a text block. */
@@ -627,6 +714,9 @@ class FormBuilder {
 
   #control(control: Element, wrapping: FormSpan[] | undefined): void {
     this.#flush(false);
+    if (this.#inCard) {
+      return;
+    }
     const label = wrapping !== undefined && wrapping.length > 0 ? wrapping : this.#detachedLabel(control);
     const name = control.getAttribute("name") ?? "";
     const required = control.hasAttribute("required");
@@ -662,7 +752,7 @@ class FormBuilder {
         // HTML drops one newline right after `<textarea>`: browsers' parsers do it themselves, happy-dom's (and
         // omp's) leave it to the reader. Dropped here only when this parser kept it, so it goes exactly once.
         value: textareaValue(control.textContent ?? ""),
-        placeholder: control.getAttribute("placeholder") ?? "",
+        placeholder: placeholderAttr(control),
         required,
         ...numberAttrs(control, { minLength: "minlength", maxLength: "maxlength" }),
         rows: numberAttr(control, "rows") ?? 4,
@@ -718,7 +808,7 @@ class FormBuilder {
       multiline: false,
       label: label.length > 0 ? label : this.#nameLabel(name),
       value: value ?? "",
-      placeholder: control.getAttribute("placeholder") ?? "",
+      placeholder: placeholderAttr(control),
       required,
       ...numberAttrs(control, { min: "min", max: "max", minLength: "minlength", maxLength: "maxlength" }),
       ...(pattern === null ? {} : { pattern }),

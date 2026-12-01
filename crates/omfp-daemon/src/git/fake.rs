@@ -159,8 +159,7 @@ impl FakeGit {
         self.state()
             .repos
             .get(&canonical(root))
-            .map(|repo| repo.branches.iter().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|repo| repo.branches.iter().cloned().collect())
     }
 
     /// Linked worktrees of the repository at `root`, with their branches.
@@ -169,13 +168,12 @@ impl FakeGit {
         self.state()
             .repos
             .get(&canonical(root))
-            .map(|repo| {
+            .map_or_default(|repo| {
                 repo.worktrees
                     .iter()
                     .map(|(path, branch)| (path.clone(), branch.clone()))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// Calls `hook` with the repository path at the start of every `worktree_add`, outside the fake's own locks.
@@ -383,8 +381,7 @@ impl Git for FakeGit {
             .ok_or_else(|| GitError::NotARepository(dir.to_owned()))?;
         let inside = canonical(dir)
             .strip_prefix(worktree.unwrap_or(root))
-            .map(Path::to_owned)
-            .unwrap_or_default();
+            .map_or_default(Path::to_owned);
         Ok(state.repos[root].committed.get(&inside.join(path)).cloned())
     }
 

@@ -1103,9 +1103,7 @@ fn report_typing(name: &str, recording: &Recording, keys: usize, script_ms: Opti
         "  commits/key {:.2}, long tasks {}{}",
         float(recording.commits) / keys,
         recording.long_tasks.len(),
-        script_ms
-            .map(|ms| format!(", script {:.2} ms/key", ms / keys))
-            .unwrap_or_default()
+        script_ms.map_or_default(|ms| format!(", script {:.2} ms/key", ms / keys))
     );
     if !recording.commit_sizes.is_empty() {
         let rendered: u64 = recording.commit_sizes.iter().sum();

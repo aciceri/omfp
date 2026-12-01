@@ -222,7 +222,7 @@ describe("TerminalEmulator", () => {
   });
 
   // spec: TRM-112
-  test("re-created or unmounted right after it opened, an emulator leaves the page at once and throws nothing later", async () => {
+  test("re-created or unmounted right after it opened, an emulator is disposed at once and throws nothing later", async () => {
     const errors: string[] = [];
     const listener = (event: ErrorEvent) => errors.push(String(event.error ?? event.message));
     window.addEventListener("error", listener);
@@ -237,12 +237,12 @@ describe("TerminalEmulator", () => {
       rerender(<TerminalEmulator sessionKey="one" chunks={chunks} onData={() => undefined} rows={12} />);
       expect(container.querySelectorAll(".xterm").length).toBe(1);
       unmount();
-      // Queued after xterm.js's zero-delay timers of both `open`s, so it runs once they have.
+      // Each emulator this test opened is disposed already (an earlier test's may be too).
+      const disposed = open.mock.contexts.map((terminal) => dispose.mock.contexts.includes(terminal));
+      // Queued after the zero-delay timers both emulators' writes started, so anything they throw is caught.
       const later = Promise.withResolvers<void>();
       setTimeout(later.resolve);
       await later.promise;
-      // Each emulator this test opened is disposed (an earlier test's may be too).
-      const disposed = open.mock.contexts.map((terminal) => dispose.mock.contexts.includes(terminal));
       expect([disposed, errors]).toEqual([[true, true], []]);
     } finally {
       open.mockRestore();

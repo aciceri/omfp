@@ -43,7 +43,7 @@ user-profile isolation, not a filesystem sandbox: agent tools still have the use
 ## MCP servers
 
 MCP servers belong to a workspace: put them in its `.omp/mcp.json` (or the project configs omp imports: `.claude/`,
-`.cursor/mcp.json`, `.vscode/mcp.json`, a root `mcp.json`). omfp lists no user-level MCP config and refuses the `/mcp`
+`.codex/config.toml`, `opencode.json`, a root `mcp.json`). omfp lists no user-level MCP config and refuses the `/mcp`
 commands that would write one (`--scope user`, `/mcp enable|disable` of a server the workspace's `.omp/mcp.json` does
 not define). Log in to a server with `/mcp reauth <name>` in a thread of the workspace; the login is kept in the
 profile's `agent.db`. Widgets call the workspace's `http` and `sse` servers through the daemon (`useMcp`,
@@ -191,12 +191,13 @@ motion = "full"                # full | reduced | none
 notifications = "background"   # background | always | never
 theme = "synth"                # synth | catppuccin | gruvbox | tokyo-night | nord | solarized | rose-pine | graphite
                                # | paper | clay | primer | accent | matugen (the user theme below)
-show_xdev_notices = false      # informational MCP tool command mount/unmount rows in the transcript
+show_xdev_notices = false      # informational MCP tool command mount/unmount rows in the transcript; omp sends them
+                               # only with its own `tools.commandNotices: true`
 skin = "crush"                 # crush | boring: the calm, neutral look (`:set skin=boring`), with any theme
 recent_threads = 20            # hidden threads a window keeps for instant switching (window memory, not omp), 0–100
                                # or "all" (every thread opened in the window; a long thread holds several MB)
-live_voice = "sol"             # arbor | breeze | cove | ember | juniper | maple | sol | spruce | vale: the voice of
-                               # live sessions (`:voice maple`), from the next session on
+live_voice = "sol"             # one of omp's 26 voices (arbor | aube | breeze | … | sol | … | vale | viola, PRT-228):
+                               # the voice of live sessions (`:voice maple`), from the next session on
 
 [ui.fonts]                     # prose, ui, code: CSS font families
 prose = "Literata, serif"

@@ -225,7 +225,7 @@ async fn approval_requested_and_granted() {
 // spec: TST-012, DMN-050, DMN-055
 #[tokio::test(flavor = "multi_thread")]
 async fn ask_answered() {
-    // omp 19.2's `ask` sends its whole HTML form as one `form` request: context, a radio group, a checkbox group
+    // omp 19.4's `ask` sends its whole HTML form as one `form` request: context, a radio group, a checkbox group
     // with a free "Other" answer, a required text field and a number.
     let form = r#"<form>
   <p>The service stores <strong>orders</strong> and needs a database.</p>
@@ -369,7 +369,7 @@ async fn follow_up_queued_then_abort_restores_it() {
 // spec: PRT-100, UI-270
 #[tokio::test(flavor = "multi_thread")]
 async fn abort_with_a_queued_follow_up_moves_the_running_command_to_the_background() {
-    // omp 19.2: `abort_and_restore_queue` with a non-empty queue detaches the running tools, so a `bash` call goes on
+    // omp 19.4: `abort_and_restore_queue` with a non-empty queue detaches the running tools, so a `bash` call goes on
     // as a background job (its card shows the job, Stop ends it) instead of being killed with the turn.
     let harness = Harness::new(vec![
         Step::reply(Reply::tool_calls(vec![ToolCall::new(

@@ -217,8 +217,7 @@ mod tests {
                     .workspaces
                     .iter()
                     .find(|ws| ws.id == self.workspace)
-                    .map(|ws| ws.repos.iter().map(|repo| repo.name.clone()).collect())
-                    .unwrap_or_default()
+                    .map_or_default(|ws| ws.repos.iter().map(|repo| repo.name.clone()).collect())
             })
         }
 

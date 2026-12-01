@@ -26,7 +26,7 @@ pub fn omp_bin() -> String {
     std::env::var("OMFP_OMP_BIN").unwrap_or_else(|_| "omp".to_owned())
 }
 
-/// Version printed by `omp --version` (`omp/19.2.0` → `19.2.0`).
+/// Version printed by `omp --version` (`omp/19.4.0` → `19.4.0`).
 pub fn omp_version() -> anyhow::Result<String> {
     let output = Command::new(omp_bin())
         .arg("--version")
@@ -396,8 +396,8 @@ const PROMPT_SIZED_USAGE: &[&str] = &["input", "totalTokens"];
 
 /// Makes a recorded frame stable across runs: volatile numbers (and the prompt-sized counts of `usage`) become `0`,
 /// random 16-hex-digit request ids become `<id>`, and inside strings the temporary `root` becomes `<root>`, UUIDs
-/// become `<uuid>`, session-file timestamps become `<time>` and the `duration="…"` attribute of a `<task-result>`
-/// becomes `duration="<duration>"`.
+/// become `<uuid>`, session-file timestamps become `<time>`, the `duration="…"` attribute of a `<task-result>`
+/// becomes `duration="<duration>"` and a `bash` result's `[took 1.10s]` becomes `[took <duration>]`.
 pub fn normalize_frame(value: &mut Value, root: &str) {
     match value {
         Value::Object(map) => {
@@ -438,8 +438,8 @@ pub fn normalize_frame(value: &mut Value, root: &str) {
             normalized = TASK_DURATION
                 .replace_all(&normalized, r#"$1"<duration>""#)
                 .into_owned();
-            normalized = WALL_TIME
-                .replace_all(&normalized, "Wall time: <duration>")
+            normalized = TOOK
+                .replace_all(&normalized, "[took <duration>]")
                 .into_owned();
             *text = normalized;
         }
@@ -458,9 +458,9 @@ static SESSION_TIME: LazyLock<Regex> = LazyLock::new(|| {
 /// `<task-result id="…" agent="…" status="…" duration="63ms">`, the summary of a subagent run.
 static TASK_DURATION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(<task-result [^>]*duration=)"[^"]*""#).expect("valid regex"));
-/// `Wall time: 1.10 seconds`, the footer of a `bash` result.
-static WALL_TIME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"Wall time: [0-9.]+ \w+").expect("valid regex"));
+/// `[took 1.10s]`, the wall-time notice of a `bash` result that ran 1 s or more.
+static TOOK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[took [0-9.]+s\]").expect("valid regex"));
 
 fn is_random_id(text: &str) -> bool {
     text.len() == 16 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -520,7 +520,7 @@ mod tests {
             "items": [ { "completedAt": 5, "id": "not-random" } ],
             "progress": { "currentToolStartMs": 1_794_356_027_239_u64, "contextTokens": 7177, "tokens": 7177, "recentTools": [ { "endMs": 1_794_356_027_241_u64 } ] },
             "input": 3,
-            "text": "<task-result id=\"Counter\" agent=\"task\" status=\"completed\" duration=\"63ms\">\n<output>\nduration=\"5s\"\n</output>\n\nWall time: 1.10 seconds",
+            "text": "<task-result id=\"Counter\" agent=\"task\" status=\"completed\" duration=\"63ms\">\n<output>\nduration=\"5s\"\n</output>\n\n[took 1.10s]",
             "timestamp": "kept-because-not-a-number",
         });
 
@@ -542,7 +542,7 @@ mod tests {
                 "items": [ { "completedAt": 0, "id": "not-random" } ],
                 "progress": { "currentToolStartMs": 0, "contextTokens": 0, "tokens": 0, "recentTools": [ { "endMs": 0 } ] },
                 "input": 3,
-                "text": "<task-result id=\"Counter\" agent=\"task\" status=\"completed\" duration=\"<duration>\">\n<output>\nduration=\"5s\"\n</output>\n\nWall time: <duration>",
+                "text": "<task-result id=\"Counter\" agent=\"task\" status=\"completed\" duration=\"<duration>\">\n<output>\nduration=\"5s\"\n</output>\n\n[took <duration>]",
                 "timestamp": "kept-because-not-a-number",
             })
         );

@@ -69,8 +69,8 @@ async fn thread_with_servers(
         r#"{"mcpServers":{"good":{"type":"http","url":"http://127.0.0.1:9/mcp?token=x"},"broken":{"command":"/nonexistent/server","args":["--stdio"]},"off":{"command":"off","enabled":false}}}"#,
     );
     write(
-        &folder.join(".cursor/mcp.json"),
-        r#"{"mcpServers":{"imported":{"command":"cursor-server"}}}"#,
+        &folder.join(".codex/config.toml"),
+        "[mcp_servers.imported]\ncommand = \"codex-server\"\n",
     );
     write(
         &daemon.profile_agent().join("mcp.json"),
@@ -152,7 +152,7 @@ async fn a_workspace_lists_its_configured_servers_without_starting_omp() {
         listing["servers"][1]["target"],
         "/nonexistent/server --stdio"
     );
-    assert_eq!(listing["servers"][3]["source"]["tool"], "cursor");
+    assert_eq!(listing["servers"][3]["source"]["tool"], "codex");
     assert_eq!(listing["servers"][3]["checkable"], false);
     assert_eq!(listing["servers"].as_array().unwrap().len(), 4);
     assert_eq!(daemon.launcher.launches().len(), 0);

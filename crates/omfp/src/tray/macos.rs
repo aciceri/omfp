@@ -73,9 +73,13 @@ impl MenuBar {
         let clicks = Arc::clone(&shown);
         let dispatched = app.run_on_main_thread(move || {
             let result = native_menu(&on_main, &items).and_then(|native| {
-                TrayIconBuilder::with_id(ID)
-                    .icon(icon(state))
-                    .icon_as_template(template(state))
+                let builder = TrayIconBuilder::with_id(ID);
+                let builder = if template(state) {
+                    builder.icon_templated(icon(state))
+                } else {
+                    builder.icon(icon(state))
+                };
+                builder
                     .tooltip(summary)
                     .menu(&native)
                     .show_menu_on_left_click(true)
@@ -147,8 +151,11 @@ async fn follow(
             }
             let _ = item.set_tooltip(Some(summary));
             if let Some(state) = icon_change {
-                let _ = item.set_icon(Some(icon(state)));
-                let _ = item.set_icon_as_template(template(state));
+                let _ = if template(state) {
+                    item.set_icon_templated(Some(icon(state)))
+                } else {
+                    item.set_icon(Some(icon(state)))
+                };
             }
         });
         status = next;

@@ -32,6 +32,23 @@ describe("system records", () => {
   });
 
   // spec: UI-043
+  test("a system notice with attributes (omp 19.4's MCP instructions notice) loses its tags too", () => {
+    const notice = [
+      '<system-notice id="mcp-instructions">',
+      "MCP server instructions changed. Server-controlled and may not be verified.",
+      "",
+      "### docs",
+      "Search the docs first.",
+      "</system-notice>",
+    ].join("\n");
+    const row = (display: boolean) =>
+      systemMessage({ role: "custom", customType: "mcp-instructions-notice", content: notice, display });
+    const summary = "MCP server instructions changed. Server-controlled and may not be verified.";
+    expect(row(false)).toEqual({ summary, text: [summary, "", "### docs", "Search the docs first."].join("\n") });
+    expect(row(true)).toEqual(row(false));
+  });
+
+  // spec: UI-043
   test("a displayed custom record is a system record only when it wraps a system notice", () => {
     const wrapped = systemMessage({
       role: "custom",

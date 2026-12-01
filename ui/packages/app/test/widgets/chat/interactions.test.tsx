@@ -2,8 +2,9 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { AskUiRequest, ThreadEvent } from "@omfp/core";
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { fakeMermaid } from "../../../../kit/test/support/mermaid.ts";
 import { ChatWidget, InteractionsWidget } from "../../../src/widgets/chat/index.ts";
 import { fixtureEvents } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
@@ -280,7 +281,7 @@ describe("interactions", () => {
     expect(within(form).getByTestId("form-error").textContent).toBe("Fix the answers marked above");
     expect(checks.contains(document.activeElement)).toBe(true);
 
-    // The broken rule goes with the answer, as omp 19.2 takes it.
+    // The broken rule goes with the answer, as omp 19.4 takes it.
     await userEvent.clear(within(checks).getByTestId("form-other"));
     await userEvent.type(within(checks).getByTestId("form-other"), "docs");
     expect(within(form).queryByTestId("form-error")).toBeNull();
@@ -333,5 +334,96 @@ describe("interactions", () => {
     const [langs, extras] = screen.getAllByTestId("form-field") as [HTMLElement, HTMLElement];
     expect(within(langs).getByTestId("form-field-label").textContent).toBe("Languages to enable");
     expect(within(extras).queryByTestId("form-field-label")).toBeNull();
+  });
+
+  const DECK = `<form>
+    <p>Which findings should I fix?</p>
+    <booldeck yes="Fix" no="Ignore">
+      <card name="n_plus_one"><img src="https://example.com/q.png" alt="Query plan"><p>N+1 queries in <code>/orders</code></p></card>
+      <card name="stale_badge" no="Drop"><p>Badge count lags</p></card>
+      <card name="flaky"><p>Flaky test</p></card>
+    </booldeck>
+  </form>`;
+
+  // spec: UI-075, UI-070
+  test("a booldeck shows one card at a time, decided by buttons, keys and swipes, and sends true or false", async () => {
+    const { client } = renderThread(<InteractionsWidget />, [
+      ...base(),
+      request({ method: "form", id: "deck-1", html: DECK }),
+    ]);
+    const form = screen.getByTestId("form-form");
+    const deck = within(form).getByTestId("form-deck");
+    const button = (id: string) => within(deck).getByTestId(id);
+    const question = () => within(deck).getByTestId("deck-question").textContent;
+    const progress = () => within(deck).getByTestId("deck-progress").textContent;
+    /** Drags the card on top from (100, 200) by (`dx`, `dy`) and lets go. */
+    const swipe = (pointerId: number, dx: number, dy: number) => {
+      const card = within(deck).getByTestId("deck-card");
+      card.setPointerCapture = () => {};
+      fireEvent.pointerDown(card, { pointerId, button: 0, clientX: 100, clientY: 200 });
+      fireEvent.pointerMove(card, { pointerId, clientX: 100 + dx, clientY: 200 + dy });
+      const leaning = card.dataset.leaning;
+      fireEvent.pointerUp(card, { pointerId, clientX: 100 + dx, clientY: 200 + dy });
+      return leaning;
+    };
+    // The deck takes the focus, so its keys work at once (UI-070).
+    expect(document.activeElement === deck).toBe(true);
+    expect(within(form).getByTestId("form-text").textContent).toBe("Which findings should I fix?");
+    const title = within(deck).getByTestId("deck-question");
+    expect(title.innerHTML).toBe("<span>N+1 queries in </span><code>/orders</code>");
+    expect(within(deck).getByTestId("form-image").getAttribute("src")).toBe("https://example.com/q.png");
+    expect(progress()).toBe("1 of 3");
+    expect(button("deck-yes").textContent).toContain("Fix");
+    expect(button("deck-no").textContent).toContain("Ignore");
+    expect(button("deck-undo").dataset.disabled).toBe("true");
+
+    // Right is yes; the next card names its own side.
+    await userEvent.keyboard("{ArrowRight}");
+    expect([question(), progress()]).toEqual(["Badge count lags", "2 of 3"]);
+    expect(button("deck-no").textContent).toContain("Drop");
+    await userEvent.click(button("deck-no"));
+    expect(question()).toBe("Flaky test");
+    // Backspace brings the last card back; N says no.
+    await userEvent.keyboard("{Backspace}");
+    expect(question()).toBe("Badge count lags");
+    await userEvent.keyboard("n");
+    expect(question()).toBe("Flaky test");
+
+    // A swipe up skips (the card leans while dragged); with every card decided, Submit takes the focus.
+    expect(swipe(1, 0, -110)).toBe("skip");
+    expect(within(deck).getByTestId("deck-tally").textContent).toBe("1 Fix \u00b7 1 No \u00b7 1 skipped");
+    expect(button("deck-yes").dataset.disabled).toBe("true");
+    expect(document.activeElement === within(form).getByTestId("interaction-submit")).toBe(true);
+
+    // Undo takes the skip back; a swipe right says yes.
+    await userEvent.click(button("deck-undo"));
+    expect(swipe(2, 120, 10)).toBe("yes");
+    expect(within(deck).getByTestId("deck-tally").textContent).toBe("2 Fix \u00b7 1 No");
+    await userEvent.click(within(form).getByTestId("interaction-submit"));
+    expect(client.callsTo("interaction.respond").map((call) => call.params)).toEqual([
+      {
+        threadId: THREAD,
+        interactionId: "deck-1",
+        response: { data: { n_plus_one: true, stale_badge: false, flaky: true } },
+      },
+    ]);
+  });
+
+  // spec: UI-076, UI-070
+  test("a form's Mermaid block draws as a diagram and its <mark> text shows highlighted", async () => {
+    renderThread(<InteractionsWidget />, [
+      ...base(),
+      request({
+        method: "form",
+        id: "form-4",
+        html: `<form><p>Flow <mark>now</mark></p><pre class="mermaid">graph TD\n  a --- b</pre><label>Name <input name="name"></label></form>`,
+      }),
+    ]);
+    const form = screen.getByTestId("form-form");
+    expect(within(form).getByTestId("form-text").innerHTML).toBe("<span>Flow </span><mark>now</mark>");
+    await waitFor(() => expect(within(form).getByTestId("mermaid-diagram").dataset.state).toBe("drawn"));
+    expect(fakeMermaid.drawings.map(({ source }) => source)).toContain("graph TD\n  a --- b");
+    // The diagram's Source toggle answers nothing: the first field keeps the focus (UI-070).
+    expect(document.activeElement === within(form).getByTestId("form-input")).toBe(true);
   });
 });

@@ -67,7 +67,7 @@ pub struct McpSource {
     /// The path relative to the workspace folder when the file is in it (a workspace file the UI can open).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_path: Option<String>,
-    /// The tool whose config it is: `omp`, `claude`, `cursor`, `vscode` (omp imports the others' files).
+    /// The tool whose config it is: `omp`, `claude`, `codex`, `opencode` (omp imports the others' files).
     pub tool: String,
 }
 

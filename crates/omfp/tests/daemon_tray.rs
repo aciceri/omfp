@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use gio::glib::{self, ToVariant as _, Variant};
+use gio::glib::{self, Variant, variant::ToVariant as _};
 use rustix::process::{Pid, Signal, kill_process};
 
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -107,20 +107,17 @@ fn watcher(bus: &Bus) -> mpsc::Receiver<(String, String)> {
                     .lookup_interface("org.kde.StatusNotifierWatcher")
                     .unwrap();
                 let _registration = connection
-                    .register_object(
-                        "/StatusNotifierWatcher",
-                        &interface,
-                        move |_, sender, _, _, _, parameters, invocation| {
-                            let (service,) = parameters.get::<(String,)>().unwrap();
-                            invocation.return_value(None);
-                            let _ = registered.send((sender.to_owned(), service));
-                        },
-                        |_, _, _, _, property| match property {
-                            "ProtocolVersion" => 0i32.to_variant(),
-                            _ => true.to_variant(),
-                        },
-                        |_, _, _, _, _, _| false,
-                    )
+                    .register_object("/StatusNotifierWatcher", &interface)
+                    .method_call(move |_, sender, _, _, _, parameters, invocation| {
+                        let (service,) = parameters.get::<(String,)>().unwrap();
+                        invocation.return_value(None);
+                        let _ = registered.send((sender.unwrap().to_owned(), service));
+                    })
+                    .property(|_, _, _, _, property| match property {
+                        "ProtocolVersion" => 0i32.to_variant(),
+                        _ => true.to_variant(),
+                    })
+                    .build()
                     .unwrap();
                 connection
                     .call_sync(

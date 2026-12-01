@@ -189,3 +189,7 @@ for (const { name, folder, part } of BUILTINS) {
     );
   }
 }
+
+// Listing the kit's exports imports it here, and with it xterm.js 6, whose VS Code `setTimeout0` adds a `message`
+// listener on `globalThis` when `postMessage` exists, as it does in Bun: that listener keeps the process alive forever.
+process.exit(0);

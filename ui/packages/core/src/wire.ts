@@ -1,5 +1,5 @@
 /**
- * The subset of omp's RPC wire types (omp-rpc `wire.rs`, omp 19.2.0) the reducer reads or keeps, in their JSON form.
+ * The subset of omp's RPC wire types (omp-rpc `wire.rs`, omp 19.4.0) the reducer reads or keeps, in their JSON form.
  *
  * omp-rpc has two kinds of records. Closed structs (events, UI requests) decode their declared fields and drop every
  * other key: the reducer keeps them through the decoders below, so they serialize like Rust. Open records (messages,
@@ -632,8 +632,11 @@ export interface FormUiRequest {
   timeout?: number;
 }
 
-/** A `form` answer: the submitted values by control `name`, as an HTML form submits them. */
-export type FormAnswerData = Record<string, string | number | string[]>;
+/**
+ * A `form` answer: the submitted values by control `name`, as an HTML form submits them, plus a `<booldeck>` card's
+ * yes (`true`) or no (`false`); a skipped card is left out.
+ */
+export type FormAnswerData = Record<string, string | number | boolean | string[]>;
 
 export interface CancelUiRequest {
   id: string;
@@ -870,7 +873,7 @@ export interface ToolExecutionEndEvent {
 export interface QueueUpdateEvent {
   steering: string[];
   followUp: string[];
-  /** Leading `steering` entries already sent into the streaming response. */
+  /** Leading `steering` entries the agent already took (live, or on its way into the next request). */
   liveSteered: number;
 }
 

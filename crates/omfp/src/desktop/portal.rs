@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gio::glib::{ToVariant as _, Variant, VariantTy};
+use gio::glib::{Variant, VariantTy, variant::ToVariant as _};
 use tauri::Theme as WindowTheme;
 use tauri::WebviewWindow;
 
@@ -58,7 +58,7 @@ pub(super) fn follow_color_scheme(window: &WebviewWindow) -> Option<ColorScheme>
     // Subscribed before reading, so no change between the read and the subscription is lost; a change that arrives
     // before the read's answer wins over it.
     let changed = Rc::new(Cell::new(false));
-    let subscription = connection.signal_subscribe(
+    let subscription = connection.subscribe_to_signal(
         Some(PORTAL),
         Some(PORTAL_SETTINGS),
         Some("SettingChanged"),
@@ -68,8 +68,8 @@ pub(super) fn follow_color_scheme(window: &WebviewWindow) -> Option<ColorScheme>
         {
             let window = window.clone();
             let changed = Rc::clone(&changed);
-            move |_, _, _, _, _, parameters| {
-                if let Some(value) = setting_changed(parameters) {
+            move |signal| {
+                if let Some(value) = setting_changed(signal.parameters) {
                     changed.set(true);
                     let _ = window.set_theme(value.and_then(portal_theme));
                 }
@@ -90,8 +90,7 @@ pub(super) fn follow_color_scheme(window: &WebviewWindow) -> Option<ColorScheme>
         }
     });
     Some(ColorScheme {
-        connection,
-        subscription: Some(subscription),
+        _subscription: subscription,
     })
 }
 
@@ -122,18 +121,9 @@ fn apply_read(window: &WebviewWindow, changed: &Cell<bool>, value: &Variant) {
     }
 }
 
-/// The portal subscription of [`follow_color_scheme`].
+/// The portal subscription of [`follow_color_scheme`]: dropping it unsubscribes.
 pub(super) struct ColorScheme {
-    connection: gio::DBusConnection,
-    subscription: Option<gio::SignalSubscriptionId>,
-}
-
-impl Drop for ColorScheme {
-    fn drop(&mut self) {
-        if let Some(subscription) = self.subscription.take() {
-            self.connection.signal_unsubscribe(subscription);
-        }
-    }
+    _subscription: gio::SignalSubscription,
 }
 
 #[cfg(test)]

@@ -44,15 +44,15 @@ function installThemes(): void {
   document.head.append(style);
 }
 
-/** The colors xterm.js paints with, from its DOM renderer's stylesheet and its viewport. */
+/** The colors xterm.js paints with, from its DOM renderer's stylesheet and its scrollable element's background. */
 function painted(container: HTMLElement): Record<string, string | undefined> {
   const css = [...container.querySelectorAll("style")].map((style) => style.textContent).join("\n");
   const pick = (pattern: RegExp) => pattern.exec(css)?.[1];
   return {
     background: /background-color: (#[0-9a-f]{6})/.exec(
-      container.querySelector(".xterm-viewport")?.getAttribute("style") ?? "",
+      container.querySelector(".xterm-scrollable-element")?.getAttribute("style") ?? "",
     )?.[1],
-    foreground: pick(/\.xterm-rows \{ color: (#[0-9a-f]{6});/),
+    foreground: pick(/\.xterm-rows \{[^}]*? color: (#[0-9a-f]{6});/),
     cursor: pick(/\.xterm-cursor-block \{ background-color: (#[0-9a-f]{6});/),
     cursorAccent: pick(/\.xterm-cursor-block \{ background-color: #[0-9a-f]{6}; color: (#[0-9a-f]{6});/),
     selection: pick(/\.xterm-selection div \{ position: absolute; background-color: (#[0-9a-f]{6});/),

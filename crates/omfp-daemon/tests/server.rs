@@ -3163,14 +3163,18 @@ async fn logout_removes_every_stored_credential_of_the_provider() {
         "get_logout_accounts",
         FakeReply::Ok(json!({ "accounts": [
             { "credentialId": 3, "provider": "anthropic", "label": "a@example.com", "detail": "oauth #3",
-              "type": "oauth", "active": true },
+              "type": "oauth", "active": true, "connection": { "disconnectLabel": "Disconnect",
+              "manage": { "label": "Connected apps", "url": "https://claude.example/settings" } } },
             { "credentialId": 7, "provider": "anthropic", "label": "API key #7", "detail": "stored API key #7",
               "type": "api_key", "active": false }
         ]})),
     );
+    // omp 19.3.0+ revokes each login at the provider; a failed revocation still removes the credential.
     daemon.launcher.reply(
         "logout",
-        FakeReply::Ok(json!({ "remainingSource": "ANTHROPIC_API_KEY" })),
+        FakeReply::Ok(
+            json!({ "remainingSource": "ANTHROPIC_API_KEY", "signOutError": "HTTP 503" }),
+        ),
     );
     let mut client = daemon.client("test").await;
 
@@ -3366,7 +3370,7 @@ async fn a_login_or_a_logout_checks_the_usable_models_again_once_someone_asked()
 fn omp_export() -> String {
     json!({ "version": 1, "credentials": [
         { "provider": "openai", "credential": { "type": "api_key", "key": "sk-inert" } },
-        { "provider": "mcp:fixture", "credential": { "type": "oauth", "access": "a", "refresh": "r", "expires": 1 } },
+        { "provider": "mcp_oauth_fixture", "credential": { "type": "oauth", "access": "a", "refresh": "r", "expires": 1 } },
         { "provider": "anthropic", "credential": { "type": "oauth", "access": "a", "refresh": "r", "expires": 1 } },
         { "provider": "openai", "credential": { "type": "oauth", "access": "b", "refresh": "s", "expires": 2 } },
     ] })
@@ -3656,7 +3660,7 @@ async fn nothing_to_copy_runs_no_import_and_a_failed_import_is_omps_error() {
 
     daemon.install_standalone_omp();
     daemon.launcher.set_export(Ok(
-        r#"{"version":1,"credentials":[{"provider":"mcp:fixture","credential":{"type":"oauth","access":"a"}}]}"#,
+        r#"{"version":1,"credentials":[{"provider":"mcp_oauth_fixture","credential":{"type":"oauth","access":"a"}}]}"#,
     ));
     assert_eq!(
         client.ok("auth.import", json!({})).await,

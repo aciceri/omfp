@@ -53,14 +53,31 @@ export const SKINS: readonly Skin[] = ["crush", "boring"];
 /** omp's realtime voices (UI-999, PRT-228), in omp's order; `sol` is omp's default. */
 export const VOICES: readonly LiveVoice[] = [
   "arbor",
+  "aube",
   "breeze",
+  "bubbie",
   "cove",
   "ember",
+  "haetsal",
+  "hanul",
+  "himari",
   "juniper",
+  "leher",
   "maple",
+  "marin",
+  "miko",
+  "neer",
+  "porto",
+  "rindo",
+  "rio",
+  "rivage",
+  "selva",
   "sol",
+  "sonna",
   "spruce",
+  "tinta",
   "vale",
+  "viola",
 ];
 const FONT_ROLES: readonly FontRole[] = ["prose", "ui", "code"];
 const MODES: readonly Mode[] = ["normal", "threads", "view", "insert", "cmdline"];

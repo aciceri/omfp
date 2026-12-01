@@ -12,7 +12,7 @@ use crate::voice_log::Spoken;
 /// omfp's live prompt (DMN-115), in place of omp's bundled `packages/coding-agent/src/live/prompts/live-instructions.md`,
 /// which makes the voice and the agent one assistant and lets the voice answer "ordinary conversation" itself. It keeps
 /// that prompt's terms for omp's delegation protocol (client delegation, commentary context, `"Agent Final Message":`,
-/// checked on every omp upgrade, ENV-020) and its Handlebars variables (`{{firstName}}`, `{{username}}`).
+/// checked on every omp upgrade, ENV-020) and its template variables (`{{firstName}}`, `{{username}}`).
 const PROMPT: &str = include_str!("live_instructions.txt");
 
 /// About how many characters of conversation the section keeps.
@@ -27,7 +27,7 @@ const SUMMARY_CAP: usize = 4_000;
 /// How many distinct tool uses an assistant turn names.
 const TOOL_NOTES: usize = 8;
 
-/// omp's `customType` of the requests the voice delegated (`LIVE_DELEGATION_MESSAGE_TYPE`, 19.2.0).
+/// omp's `customType` of the requests the voice delegated (`LIVE_DELEGATION_MESSAGE_TYPE`, 19.4.0).
 const LIVE_DELEGATION: &str = "live-delegation";
 
 /// Between two turns.
@@ -40,9 +40,14 @@ const INSTRUCTION: &str = "The conversation of this thread so far, oldest first 
                            session; `[used: …]` names the tools the agent ran. It is background so you follow what \
                            the user refers to; questions and requests about it still go to the agent.\n\n";
 
-/// What `{{` becomes: omp's Handlebars (`packages/utils/src/prompt.ts`) has no escape syntax, but its `default`
-/// helper returns the string literal, so this renders as `{{`.
-const ESCAPED_BRACES: &str = r#"{{default "" "{{"}}"#;
+/// How text renders literally in omp's live prompt: omp renders it with its own template engine (a Jinja2 subset,
+/// `packages/utils/src/template.ts`, 19.4.0), where `{{`, `{%` and `{#` open a tag and only `{% raw %}` escapes, which
+/// a text could end itself. Each opener becomes an output tag printing it as a string literal.
+const ESCAPES: [(&str, &str); 3] = [
+    ("{{", r#"{{ "{{" }}"#),
+    ("{%", r#"{{ "{%" }}"#),
+    ("{#", r#"{{ "{#" }}"#),
+];
 
 /// Where the voice runs (DMN-117): the thread's workspace and its agent's model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,15 +135,16 @@ const SETUP_START: &str = "Silent setup of this voice session: your instructions
 const SETUP_END: &str = "End of the silent setup. Stay silent until the user speaks, then answer in the user's language.\n";
 
 /// What the window appends to its session (DMN-118): `identity` ([`live_identity`]) with omp's two variables filled
-/// in for `user` and every escaped `{{` back to `{{`, in appends of at most 500 UTF-8 bytes, cut at line ends where
+/// in for `user` and every escaped tag opener restored, in appends of at most 500 UTF-8 bytes, cut at line ends where
 /// a line fits and at character boundaries where it does not, between a first and a last append telling the voice to
 /// stay silent (checked on real calls: without them it acknowledges the instructions aloud).
 #[must_use]
 pub fn window_context(identity: &str, user: &LiveUser) -> Vec<String> {
-    let text = identity
-        .replace("{{firstName}}", &user.first_name)
-        .replace("{{username}}", &user.username)
-        .replace(ESCAPED_BRACES, "{{");
+    let text = unescape(
+        &identity
+            .replace("{{firstName}}", &user.first_name)
+            .replace("{{username}}", &user.username),
+    );
     if text.is_empty() {
         return Vec::new();
     }
@@ -163,7 +169,7 @@ pub fn window_context(identity: &str, user: &LiveUser) -> Vec<String> {
 }
 
 /// The `<about>` section (DMN-117): omfp, the voice and the agent, the workspace with its repositories, and the agent's
-/// model (the thread's choice, else the one of its last answer). Every `{{` is escaped for omp's renderer.
+/// model (the thread's choice, else the one of its last answer). Every tag opener is escaped for omp's renderer.
 fn about_section(about: &About, state: &ThreadState) -> String {
     let model = about.model.clone().or_else(|| {
         state
@@ -185,9 +191,7 @@ fn about_section(about: &About, state: &ThreadState) -> String {
     } else {
         about.repositories.join(", ")
     };
-    let model = model
-        .map(|model| format!("Agent model: {model}\n"))
-        .unwrap_or_default();
+    let model = model.map_or_default(|model| format!("Agent model: {model}\n"));
     let section = format!(
         "\n<about>\n\
          You are omfp's voice. omfp is the user's app (desktop, web and phone) for the omp coding agent, and omfp's \
@@ -205,8 +209,8 @@ fn about_section(about: &About, state: &ThreadState) -> String {
 }
 
 /// The thread context section: the title if any, how to use the conversation, the summary of a compaction, and the
-/// most recent turns within `cap` characters, oldest first, `spoken` last. `None` without a conversation. Every `{{`
-/// is escaped for omp's renderer.
+/// most recent turns within `cap` characters, oldest first, `spoken` last. `None` without a conversation. Every tag
+/// opener is escaped for omp's renderer.
 #[must_use]
 pub fn thread_context(
     title: &str,
@@ -381,13 +385,7 @@ fn turns<'a>(messages: impl IntoIterator<Item = &'a AgentMessage>) -> Vec<String
 fn contribution(message: &AgentMessage) -> Option<(Speaker, String, Vec<String>)> {
     match message {
         AgentMessage::Custom(custom) if custom.custom_type.as_deref() == Some(LIVE_DELEGATION) => {
-            let text = joined(
-                custom
-                    .content
-                    .as_ref()
-                    .map(content_parts)
-                    .unwrap_or_default(),
-            );
+            let text = joined(custom.content.as_ref().map_or_default(content_parts));
             (!text.is_empty()).then_some((Speaker::Spoken, text, Vec::new()))
         }
         AgentMessage::Custom(custom)
@@ -397,9 +395,7 @@ fn contribution(message: &AgentMessage) -> Option<(Speaker, String, Vec<String>)
             (!text.is_empty()).then_some((Speaker::Voice, text, Vec::new()))
         }
         AgentMessage::Assistant(assistant) => {
-            let text = message_text(message)
-                .map(|(_, text)| text)
-                .unwrap_or_default();
+            let text = message_text(message).map_or_default(|(_, text)| text);
             let tools = tool_uses(assistant);
             (!text.is_empty() || !tools.is_empty()).then_some((Speaker::Assistant, text, tools))
         }
@@ -473,7 +469,7 @@ fn joined(parts: Vec<&str>) -> String {
 pub(crate) fn message_text(message: &AgentMessage) -> Option<(Role, String)> {
     let parts: Vec<&str> = match message {
         AgentMessage::User(user) if user.synthetic != Some(true) => {
-            user.content.as_ref().map(content_parts).unwrap_or_default()
+            user.content.as_ref().map_or_default(content_parts)
         }
         AgentMessage::Assistant(assistant) => assistant
             .content
@@ -530,9 +526,46 @@ pub(crate) fn clip(label: &str, body: &str, cap: usize) -> String {
     format!("{label}{start}…{end}")
 }
 
-/// Makes every `{{` render literally in omp's Handlebars.
+/// Makes every tag opener of omp's template engine (`{{`, `{%`, `{#`) render literally ([`ESCAPES`]).
 fn escape(text: &str) -> String {
-    text.replace("{{", ESCAPED_BRACES)
+    let mut escaped = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('{') {
+        escaped.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let found = ESCAPES.iter().find(|(opener, _)| tail.starts_with(opener));
+        if let Some((opener, literal)) = found {
+            escaped.push_str(literal);
+            rest = &tail[opener.len()..];
+        } else {
+            escaped.push('{');
+            rest = &tail[1..];
+        }
+    }
+    escaped.push_str(rest);
+    escaped
+}
+
+/// Undoes [`escape`] in one pass, so a restored opener never joins the escape after it.
+fn unescape(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("{{") {
+        plain.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let found = ESCAPES
+            .iter()
+            .find(|(_, literal)| tail.starts_with(literal));
+        if let Some((opener, literal)) = found {
+            plain.push_str(opener);
+            rest = &tail[literal.len()..];
+        } else {
+            plain.push_str("{{");
+            rest = &tail[2..];
+        }
+    }
+    plain.push_str(rest);
+    plain
 }
 
 #[cfg(test)]
@@ -827,17 +860,43 @@ mod tests {
 
     // spec: DMN-105
     #[test]
-    fn handlebars_in_the_title_and_the_turns_is_escaped() {
-        let state = state(&[user("render {{firstName}} and {{{raw}}} or {{#if x}}")]);
+    fn template_tags_in_the_title_and_the_turns_are_escaped() {
+        let text = "render {{firstName}} and {{{raw}}} or {% if x %}{# note #}{{#if y}}";
+        let state = state(&[user(text)]);
 
         let section = thread_context("{{title}}", &state, &[], CONVERSATION_CAP).unwrap();
 
-        assert!(section.contains(r#"Thread title: {{default "" "{{"}}title}}"#));
+        assert!(section.contains(r#"Thread title: {{ "{{" }}title}}"#));
         assert!(section.contains(
-            r#"User: render {{default "" "{{"}}firstName}} and {{default "" "{{"}}{raw}}} or {{default "" "{{"}}#if x}}"#
+            r#"User: render {{ "{{" }}firstName}} and {{ "{{" }}{raw}}} or {{ "{%" }} if x %}{{ "{#" }} note #}{{ "{{" }}#if y}}"#
         ));
-        // Outside the escapes no `{{` is left.
-        assert_eq!(section.replace(ESCAPED_BRACES, "").matches("{{").count(), 0);
+        // Outside the escapes no tag opens.
+        let outside = ESCAPES
+            .iter()
+            .fold(section, |text, (_, literal)| text.replace(literal, ""));
+        for opener in ["{{", "{%", "{#"] {
+            assert!(!outside.contains(opener), "{opener} in {outside}");
+        }
+    }
+
+    // spec: DMN-105, DMN-118
+    #[test]
+    fn unescaping_gives_back_the_text_escaped() {
+        for text in [
+            "",
+            "{",
+            "{{",
+            "{{{",
+            "{{{{",
+            "{{%",
+            "{%%}{#}",
+            "a {{ \"{{\" }} b",
+            "{{ \"{%\" }}",
+            "}}{{-x-}}",
+            "é{é{{é",
+        ] {
+            assert_eq!(unescape(&escape(text)), text, "{text}");
+        }
     }
 
     fn about() -> About {
@@ -923,8 +982,7 @@ mod tests {
             ..about()
         };
         assert!(
-            about_section(&braces, &ThreadState::default())
-                .contains(r#"Workspace: {{default "" "{{"}}x}}"#)
+            about_section(&braces, &ThreadState::default()).contains(r#"Workspace: {{ "{{" }}x}}"#)
         );
     }
 
@@ -946,15 +1004,13 @@ mod tests {
         ] {
             assert!(PROMPT.contains(term), "{term}");
         }
-        // omp renders the prompt: its variables are the only Handlebars in it.
-        assert_eq!(
-            PROMPT
-                .replace("{{firstName}}", "")
-                .replace("{{username}}", "")
-                .matches("{{")
-                .count(),
-            0
-        );
+        // omp renders the prompt: its variables are its only template tags.
+        let rest = PROMPT
+            .replace("{{firstName}}", "")
+            .replace("{{username}}", "");
+        for opener in ["{{", "{%", "{#"] {
+            assert!(!rest.contains(opener), "{opener}");
+        }
     }
 
     // spec: DMN-118
@@ -965,7 +1021,7 @@ mod tests {
         assert_eq!(LiveUser::new("").first_name, "there");
         let state = state(&[user("render {{x}}")]);
         let braces = About {
-            workspace: "{{ws}}".into(),
+            workspace: "{{ws}} {%y%} {#z#}".into(),
             ..about()
         };
         let identity = live_identity(&braces, &state);
@@ -977,9 +1033,12 @@ mod tests {
         assert!(text.starts_with(
             "You: omfp's voice, the realtime voice between mario (OS account: mario.rossi) and their coding agent"
         ));
-        assert!(text.contains("Workspace: {{ws}}"), "{text}");
+        assert!(
+            text.contains("Workspace: {{ws}} {%y%} {#z#} (folder"),
+            "{text}"
+        );
         assert!(!text.contains("render") && !text.contains("<thread-context>"));
-        assert!(!text.contains("{{default"));
+        assert!(!text.contains(r#"{{ ""#));
         assert!(!text.contains("{{firstName}}") && !text.contains("{{username}}"));
     }
 

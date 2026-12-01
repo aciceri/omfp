@@ -145,13 +145,15 @@ fn data(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> 
 
 // spec: DMN-055
 #[test]
-fn form_data_takes_strings_numbers_and_string_arrays() {
+fn form_data_takes_strings_numbers_string_arrays_and_card_booleans() {
     let valid = data(json!({
         "db": "postgres",
         "replicas": 3,
         "ratio": 0.5,
         "features": ["auth", "Elasticsearch"],
         "none": [],
+        "n_plus_one": true,
+        "stale_badge": false,
     }));
     assert_eq!(validate_form_data(&valid), Ok(()));
     assert_eq!(validate_form_data(&data(json!({}))), Ok(()));
@@ -161,7 +163,7 @@ fn form_data_takes_strings_numbers_and_string_arrays() {
 #[test]
 fn form_data_refuses_any_other_value_naming_the_field() {
     for (name, value) in [
-        ("flag", json!(true)),
+        ("flags", json!([true])),
         ("nothing", json!(null)),
         ("nested", json!({ "x": 1 })),
         ("mixed", json!(["a", 1])),

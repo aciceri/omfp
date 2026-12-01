@@ -235,7 +235,8 @@ fn import_errors(
                 check_name(specifier, Some(&name.name), name.span.start);
             }
             ImportImportName::Default(span) => check_name(specifier, None, span.start),
-            ImportImportName::NamespaceObject => {}
+            // A namespace or source-phase import (`import source x from "…"`) names no export.
+            ImportImportName::NamespaceObject | ImportImportName::Source(_) => {}
         }
     }
     for export in record
@@ -276,7 +277,7 @@ fn specifier_error(relative: &Path, specifier: &str, imports: Imports) -> Option
 
 /// Whether the relative `specifier` of the folder's file `relative` points outside the folder.
 fn leaves_folder(relative: &Path, specifier: &str) -> bool {
-    let mut at: PathBuf = relative.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut at: PathBuf = relative.parent().map_or_default(Path::to_path_buf);
     for component in Path::new(specifier).components() {
         match component {
             Component::ParentDir if !at.pop() => return true,

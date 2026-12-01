@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { choiceValue, fieldError, fieldQuestions, textValue } from "../../../src/vm/form/data.ts";
+import {
+  cardQuestion,
+  cardTitle,
+  choiceValue,
+  fieldError,
+  fieldQuestions,
+  textValue,
+} from "../../../src/vm/form/data.ts";
 import { type ChoiceField, type FormField, parseHtmlForm, type TextField } from "../../../src/vm/form/parse.ts";
 import { checkFormReply } from "../../../src/vm/form/reply.ts";
 
@@ -166,7 +173,39 @@ describe("form reply check (omp's parseFormDialogResponse)", () => {
     expect(refused({ c: ["teal", "lime"] })).toEqual(["c", "\u201clime\u201d is not an answer this question takes"]);
     expect(refused({ c: "red" })).toEqual(["c", "Takes a list of answers"]);
     expect(refused({ db: ["pg"] })).toEqual(["db", "Takes one answer"]);
-    // omp 19.2 only flags a rule in its dialogs: an answer below `min` is sent as it is.
+    // omp 19.4 only flags a rule in its dialogs: an answer below `min` is sent as it is.
     expect(checkFormReply(form, { port: 0 })).toEqual({ ok: true, data: { token: "t1", c: [], port: 0 } });
+  });
+});
+
+describe("booldeck cards", () => {
+  const deck = parseHtmlForm(`<form>
+    <input type="hidden" name="token" value="t1">
+    <booldeck yes="Fix" no="Ignore">
+      <card name="n_plus_one"><img src="https://example.com/q.png" alt="Query plan"><p>N+1   queries</p></card>
+      <card name="badge"><svg aria-label=" Badge  chart "></svg></card>
+      <card name="bare"></card>
+    </booldeck>
+  </form>`);
+
+  // spec: UI-075
+  test("a card asks its first text, else its first picture's alt text, else its name", () => {
+    expect(deck.cards.map((card) => cardTitle(card))).toEqual([1, -1, -1]);
+    expect(deck.cards.map((card) => cardQuestion(card))).toEqual(["N+1 queries", "Badge chart", "bare"]);
+  });
+
+  // spec: UI-075
+  test("the reply check takes a card's true or false, leaves a skipped card out and refuses anything else", () => {
+    expect(checkFormReply(deck, { n_plus_one: true, badge: false })).toEqual({
+      ok: true,
+      data: { token: "t1", n_plus_one: true, badge: false },
+    });
+    expect(checkFormReply(deck, { badge: true })).toEqual({ ok: true, data: { token: "t1", badge: true } });
+    expect(checkFormReply(deck, { badge: "yes" })).toEqual({ ok: false, name: "badge", reason: "Takes yes or no" });
+    expect(checkFormReply(deck, { other: true })).toEqual({
+      ok: false,
+      name: "other",
+      reason: "Not a field of this form",
+    });
   });
 });

@@ -51,9 +51,10 @@ impl Supervisor {
         self.thread_servers(thread_id, None).await
     }
 
-    /// Reconnects the thread's MCP servers: omp 19.2.0 reconnects none over RPC (`/mcp reconnect` is TUI-only,
-    /// `/mcp reload` does not reconnect), so the idle process restarts and connects them all again; then `name`, or
-    /// every checkable server, is checked (PRT-112, DMN-192). A working thread is refused: a restart would abort it.
+    /// Reconnects the thread's MCP servers: omp 19.4.0 reconnects none over RPC (`/mcp reconnect` is TUI-only,
+    /// `/mcp reload` does not reconnect, `o2ctl mcp reconnect` runs only in the model's `bash` tool, not in RPC
+    /// `bash`), so the idle process restarts and connects them all again; then `name`, or every checkable server, is
+    /// checked (PRT-112, DMN-192). A working thread is refused: a restart would abort it.
     pub async fn mcp_reconnect(&self, thread_id: &str, name: Option<&str>) -> Result<McpServers> {
         self.restart(thread_id, Restart::Reconnect).await?;
         self.thread_servers(thread_id, name).await

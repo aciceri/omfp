@@ -3,9 +3,9 @@
 //! restarts the thread, which connects them again (DMN-192). The daemon's own MCP client refreshes omp's OAuth login
 //! in omp's credential store, and omp then uses the token the daemon stored (DMN-353).
 //!
-//! Spike (07-roadmap, M13): omp 19.2.0 exposes no MCP state over RPC; `/mcp test <name>` over `prompt` is a local
-//! command answering one `command_output` frame, `/mcp reconnect` is refused outside the TUI and `/mcp reload` does
-//! not reconnect (the stub sees no new `initialize`).
+//! Spike (07-roadmap, M13): omp 19.4.0 exposes no MCP state over RPC; `/mcp test <name>` over `prompt` is a local
+//! command answering one `command_output` frame, `/mcp reconnect` is refused outside the TUI, `/mcp reload` does not
+//! reconnect (the stub sees no new `initialize`) and `o2ctl mcp` is served to the model's `bash` tool only.
 
 mod client;
 mod common;
@@ -197,9 +197,10 @@ async fn omp_checks_the_thread_servers_and_a_reconnect_connects_them_again() {
         .to_string(),
     )
     .unwrap();
-    std::fs::create_dir_all(folder.join(".cursor")).unwrap();
+    // Claude Code's project config, which omp imports (since 19.3.0 it no longer reads Cursor's).
+    std::fs::create_dir_all(folder.join(".claude")).unwrap();
     std::fs::write(
-        folder.join(".cursor/mcp.json"),
+        folder.join(".claude/.mcp.json"),
         json!({ "mcpServers": { "imported": { "type": "http", "url": stub.url("imported") } } })
             .to_string(),
     )
@@ -256,7 +257,7 @@ async fn omp_checks_the_thread_servers_and_a_reconnect_connects_them_again() {
     assert_eq!(server(&reconnected, "stub")["state"], "connected");
     assert_eq!(server(&reconnected, "broken")["state"], "configured");
     // The restarted omp starts from its cached tool catalog and connects a server anew when it is next used (omp
-    // 19.2): here the check of `stub`, which reaches the server again.
+    // 19.4): here the check of `stub`, which reaches the server again.
     stub.wait_for(before + 1);
     harness.assert_no_stray_network();
 }

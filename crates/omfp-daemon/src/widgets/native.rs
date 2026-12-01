@@ -77,8 +77,7 @@ pub fn scan_folder(folder: &Path) -> Vec<NativeControl> {
         .filter(|(relative, _)| is_script(relative))
         .flat_map(|(relative, _)| {
             std::fs::read_to_string(folder.join(&relative))
-                .map(|source| scan(&display(&relative), &source))
-                .unwrap_or_default()
+                .map_or_default(|source| scan(&display(&relative), &source))
         })
         .collect()
 }

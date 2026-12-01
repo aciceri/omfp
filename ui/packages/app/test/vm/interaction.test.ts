@@ -9,11 +9,14 @@ import {
   chooseFormOption,
   chooseFormOther,
   closedRows,
+  decideFormCard,
   emptyAskForm,
   emptyFormDraft,
   type FormDraft,
   formatCountdown,
+  formCardSwipe,
   formData,
+  formDeckLabel,
   formImageSource,
   formOf,
   isDialog,
@@ -25,6 +28,7 @@ import {
   timeoutMs,
   title,
   toggleOption,
+  undoFormCard,
 } from "../../src/vm/interaction.ts";
 
 const FORM_HTML = `<form>
@@ -237,7 +241,7 @@ describe("html form", () => {
 
   // spec: UI-074
   test("a broken rule flags its answered field and is sent anyway; omp's own refusals hold the answer back", () => {
-    // An unanswered required field is not flagged: omp 19.2 sends unanswered questions too.
+    // An unanswered required field is not flagged: omp 19.4 sends unanswered questions too.
     let draft = setFormText(emptyFormDraft(form), PORT, " ");
     draft = setFormText(draft, CODE, "abc");
     expect(checkForm(form, draft)).toEqual({
@@ -276,5 +280,52 @@ describe("html form", () => {
     );
     const own = `<svg xmlns="http://www.w3.org/2000/svg"></svg>`;
     expect(decodeURIComponent(svgImageSource(own))).toBe(`data:image/svg+xml;charset=utf-8,${own}`);
+  });
+});
+
+const DECK_HTML = `<form>
+  <input type="hidden" name="token" value="t1">
+  <p>Which findings should I fix?</p>
+  <booldeck yes="Fix" no="Ignore">
+    <card name="a"><p>A</p></card>
+    <card name="b"><p>B</p></card>
+    <card name="c" yes="Keep"><p>C</p></card>
+  </booldeck>
+</form>`;
+
+describe("booldeck form", () => {
+  const form = formOf(formRequest(DECK_HTML));
+
+  // spec: UI-075
+  test("each decided card answers true or false, a skipped or undecided one nothing; undo takes the last back", () => {
+    let draft: FormDraft = emptyFormDraft(form);
+    expect(checkForm(form, draft)).toEqual({ ok: true, data: { token: "t1" }, flags: [] });
+    draft = decideFormCard(form, draft, "yes");
+    draft = decideFormCard(form, draft, "skip");
+    expect(formData(form, draft)).toEqual({ token: "t1", a: true });
+    draft = undoFormCard(draft);
+    draft = decideFormCard(form, draft, "no");
+    draft = decideFormCard(form, draft, "no");
+    expect(draft.verdicts).toEqual(["yes", "no", "no"]);
+    // Every card is decided: one more verdict changes nothing.
+    expect(decideFormCard(form, draft, "yes")).toBe(draft);
+    expect(checkForm(form, draft)).toEqual({
+      ok: true,
+      data: { token: "t1", a: true, b: false, c: false },
+      flags: [],
+    });
+    expect(undoFormCard(emptyFormDraft(form)).verdicts).toEqual([]);
+  });
+
+  // spec: UI-075
+  test("the deck's labels are the ones every card shares, else Yes and No", () => {
+    expect([formDeckLabel(form, "yes"), formDeckLabel(form, "no")]).toEqual(["Yes", "Ignore"]);
+  });
+
+  // spec: UI-075
+  test("a drag decides along the axis it moved most: right yes, left no, up skip, from 80 pixels on", () => {
+    const swipes = [formCardSwipe(80, 10), formCardSwipe(-120, 40), formCardSwipe(10, -90), formCardSwipe(0, 200)];
+    expect(swipes).toEqual(["yes", "no", "skip", undefined]);
+    expect([formCardSwipe(79, 0), formCardSwipe(0, -79)]).toEqual([undefined, undefined]);
   });
 });

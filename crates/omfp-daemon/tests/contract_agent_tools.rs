@@ -62,15 +62,12 @@ fn script() -> Vec<Step> {
 
 /// The names of the tools a chat-completions request offers the model.
 fn offered_tools(request: &Value) -> Vec<String> {
-    request["tools"]
-        .as_array()
-        .map(|tools| {
-            tools
-                .iter()
-                .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    request["tools"].as_array().map_or_default(|tools| {
+        tools
+            .iter()
+            .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+            .collect()
+    })
 }
 
 /// The text content of the tool result answering `call_id` in a chat-completions request.

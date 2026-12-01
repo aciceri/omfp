@@ -86,7 +86,7 @@ omp is pinned in four places that must agree (checked by `cargo xtask check-vers
 tag, the `omp-rpc` git tag in `Cargo.toml`, `omfp_core::OMP_VERSION` and the release assets' tag in
 `contrib/release/omp.sha256`. To upgrade, follow the playbook in `docs/specs/01-dev-environment.md` (ENV-020).
 
-## omp facts (omp 19.2.0)
+## omp facts (omp 19.4.0)
 
 What you need before touching the code that talks to omp; details sit in the doc comment of the module handling each.
 
@@ -106,23 +106,30 @@ What you need before touching the code that talks to omp; details sit in the doc
   as a background job instead of being killed with the turn.
 - The `ask` tool sends its whole HTML `<form>` as one `form` UI request; the host answers `{ data }` or cancels, and omp
   fails the whole call on a reply of the wrong shape with no second round, so the window runs omp's check first. A
-  broken rule (`required`, `pattern`, a range) is no refusal: omp's dialogs only flag it (UI-074).
+  broken rule (`required`, `pattern`, a range) is no refusal: omp's dialogs only flag it (UI-074). A `<booldeck>` of
+  `<card name>` cards is answered `true`/`false` per decided card, skipped cards left out (UI-075).
+- omp renders prompt templates, live `instructions` included, with its own strict Jinja-like engine: `{{ }}`, `{% %}`
+  and `{# #}` are tags, so literal text must escape them (the daemon prints `{{ "{{" }}`, DMN-115).
+- bash results end with bracketed notices (`[took 1.23s]`, `[ended by exit/errexit]`, `[exit code N]`, `[aborted]`,
+  `[timed out after 30s]`); `bash` no longer takes `cwd`. Tool-command mount notices need `tools.commandNotices`.
 - `--approval-mode` takes `always-ask`, `always-ask-cached`, `write` or `yolo` only. On a bad flag value, no usable
   model (`No default model selected`) or an unrestorable saved model (`SessionModelRestoreError`), omp exits at startup
   with the reason on stderr, which omp-rpc reports as `server closed`: the daemon validates first and returns omp's
   stderr tail (DMN-210, DMN-212, DMN-337).
 - Discoverable tools (`lsp`, `ast_grep`, `ast_edit`, `debug`, MCP tools) are commands of the `bash` tool
   (`tools.commands`, on by default): the model runs `<tool> -j '<JSON>'` and the bash result's `details.toolCommands`
-  lists each dispatch. omp exposes no MCP server state over RPC. Language servers come from the daemon's `PATH`.
+  lists each dispatch. omp exposes no MCP server state over RPC and reconnects none (`o2ctl mcp` is the model's only):
+  the daemon restarts the thread. Project MCP configs are `.omp/`, `.claude/`, `.codex/config.toml`, OpenCode files and
+  root `mcp.json`/`.mcp.json` only (DMN-190). Language servers come from the daemon's `PATH`.
 - omp leaves the tool-call intent field out of RPC sessions unless `PI_INTENT_TRACING=1`, which the daemon sets.
 - At startup omp always fetches its model catalog and no setting disables it: contract tests run omp behind
   `DenyProxy` and fail on hosts outside `KNOWN_DISCOVERY_HOSTS`. On an EC2 host omp takes the instance role as an AWS
   credential, so `OmpEnv` sets `AWS_EC2_METADATA_DISABLED=true` (TST-022).
 - omp-rpc's client is blocking, closes the omp process group on drop, and times commands out after 30 s. Where omp and
   omp-rpc disagree on number types the frame is `Undecodable`: add the field to `FRACTIONAL_INTEGER_FIELDS`.
-- omp creates `agent.db`'s `settings` table with a check, then a `CREATE TABLE` outside any transaction: two omps
-  starting at once on a fresh profile race and the loser exits (`table settings already exists`, seen as `omp did
-  not become ready: server closed`). The daemon starts a profile's omps one at a time until one started (DMN-913).
+- `auth.encrypt` (default `auto`) seals a new credential store (`auth_credentials.salt` non-NULL) when the OS vault
+  answers: the daemon runs omp with `OMP_AUTH_ENCRYPT=0` so its MCP client can read logins, and never touches sealed
+  rows (DMN-915, DMN-352). omp's MCP credentials are named `mcp_oauth…`. RPC `logout` revokes at the provider.
 - Our harness docs (`omp://…`) may describe a different omp version than the pinned one: verify against the source at
   `~/.cargo/git/checkouts/oh-my-pi-*/<rev>/` (docs in `docs/`, Rust client in `sdk/rust/omp-rpc/`).
 

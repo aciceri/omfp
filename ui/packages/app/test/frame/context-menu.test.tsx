@@ -1,6 +1,7 @@
 /**
  * L4: omfp's context menu (UI-314..UI-319) on messages, files and threads over a fake client: the right click, the
- * built-in items, the keyboard, a resting finger and the items a widget adds.
+ * built-in items, the keyboard, a resting finger and the items a widget adds; in a window answering every right click
+ * (UI-1005), the text menu of text fields and selected text (UI-1006).
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
@@ -158,6 +159,14 @@ function Pins({ ran }: { ran: string[][] }) {
 
 function touch(y: number) {
   return { pointerId: 1, isPrimary: true, button: 0, pointerType: "touch", clientX: 10, clientY: y };
+}
+
+/** Selects the text of `element` in the page. */
+function select(element: Element) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(range);
 }
 
 describe("the context menu", () => {
@@ -405,5 +414,135 @@ describe("the context menu", () => {
     await test.user.click(item("Pin"));
     expect(ran).toEqual([["2"]]);
     expect(test.client.callsTo("threads.fork")).toEqual([]);
+  });
+});
+
+describe("in a window answering every right click", () => {
+  /** The engine's editing commands run: each command, then the focused element's test id and the selected text. */
+  let ran: string[][] = [];
+  /** What the engine answers them. */
+  let answer = true;
+  beforeEach(() => {
+    ran = [];
+    answer = true;
+    // happy-dom has no `execCommand`.
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: (command: string) => {
+        const focused = document.activeElement;
+        const selected =
+          focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement
+            ? focused.value.slice(focused.selectionStart ?? 0, focused.selectionEnd ?? 0)
+            : String(window.getSelection());
+        ran.push([command, focused?.getAttribute("data-testid") ?? "", selected]);
+        return answer;
+      },
+    });
+    // The Linux desktop window's own script says so.
+    Object.defineProperty(window, "omfpOwnMenus", { configurable: true, value: true });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(window, "omfpOwnMenus");
+    Reflect.deleteProperty(document, "execCommand");
+    window.getSelection()?.removeAllRanges();
+  });
+
+  // spec: UI-1005
+  test("no engine menu opens but on Shift, and no menu outside omfp's; a widget's own menu stays", () => {
+    page(
+      <div>
+        <span data-testid="plain">checkout</span>
+        <button type="button" data-testid="own" onContextMenu={(event) => event.preventDefault()}>
+          own
+        </button>
+      </div>,
+    );
+    const outside = document.createElement("p");
+    document.body.append(outside);
+    try {
+      expect(fireEvent.contextMenu(screen.getByTestId("plain"), { shiftKey: true })).toBe(true);
+      expect(fireEvent.contextMenu(outside)).toBe(false);
+      expect(fireEvent.contextMenu(screen.getByTestId("plain"))).toBe(false);
+      expect(fireEvent.contextMenu(screen.getByTestId("own"))).toBe(false);
+      expect(screen.queryByTestId("context-menu")).toBeNull();
+    } finally {
+      outside.remove();
+    }
+  });
+
+  // spec: UI-1006
+  test("a text field's menu pastes over the text selected at the right click, which the menu moved", async () => {
+    const test = page(
+      <>
+        <textarea aria-label="draft" data-testid="draft" defaultValue="hello world" />
+        <input aria-label="name" data-testid="name" readOnly defaultValue="omfp" />
+        <input aria-label="mail" data-testid="mail" type="email" defaultValue="dev@omfp.io" />
+        <button type="button" data-testid="elsewhere">
+          elsewhere
+        </button>
+      </>,
+    );
+    const draft = screen.getByTestId("draft") as HTMLTextAreaElement;
+    draft.setSelectionRange(6, 11);
+    expect(fireEvent.contextMenu(draft, { clientX: 5, clientY: 5 })).toBe(false);
+    expect(screen.getByTestId("context-menu").getAttribute("aria-label")).toBe("Text menu");
+    expect(titles()).toEqual(["Cut", "Copy", "Paste", "Select all"]);
+    draft.setSelectionRange(0, 0);
+    act(() => screen.getByTestId("elsewhere").focus());
+    await test.user.click(item("Paste"));
+    expect(ran).toEqual([["paste", "draft", "world"]]);
+    expect(screen.queryByTestId("context-menu")).toBeNull();
+
+    // Without a selection, nothing to cut or copy; a read-only field offers no change.
+    draft.setSelectionRange(2, 2);
+    fireEvent.contextMenu(draft, { clientX: 5, clientY: 5 });
+    expect(titles()).toEqual(["Paste", "Select all"]);
+    await test.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("context-menu")).toBeNull());
+    const name = screen.getByTestId("name") as HTMLInputElement;
+    name.setSelectionRange(0, 4);
+    fireEvent.contextMenu(name, { clientX: 5, clientY: 5 });
+    expect(titles()).toEqual(["Copy", "Select all"]);
+    await test.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("context-menu")).toBeNull());
+
+    // An email input has no selection range (`selectionStart` is null), so what is selected there is unknown: Cut and
+    // Copy stay, and Copy runs in that input.
+    const mail = screen.getByTestId("mail");
+    for (const property of ["selectionStart", "selectionEnd"]) {
+      Object.defineProperty(mail, property, { configurable: true, get: () => null });
+    }
+    fireEvent.contextMenu(mail, { clientX: 5, clientY: 5 });
+    expect(titles()).toEqual(["Cut", "Copy", "Paste", "Select all"]);
+    await test.user.click(item("Copy"));
+    expect(ran.at(-1)?.slice(0, 2)).toEqual(["copy", "mail"]);
+  });
+
+  // spec: UI-1006
+  test("selected text gets the text menu's Copy, even on a message, copying what the right click had selected", async () => {
+    const test = page(
+      <div data-omfp-message="0" data-testid="message">
+        first answer
+      </div>,
+    );
+    const message = screen.getByTestId("message");
+    select(message);
+    expect(fireEvent.contextMenu(message, { clientX: 5, clientY: 5 })).toBe(false);
+    expect(screen.getByTestId("context-menu").dataset.target).toBe("text");
+    expect(titles()).toEqual(["Copy"]);
+    window.getSelection()?.removeAllRanges();
+    await test.user.click(item("Copy"));
+    expect(ran.map(([command, , selected]) => [command, selected])).toEqual([["copy", "first answer"]]);
+    expect(test.host.window.get(ERRORS)).toEqual([]);
+  });
+
+  // spec: UI-1006
+  test("an editing command the window refuses says so", async () => {
+    answer = false;
+    const test = page(<p data-testid="text">first answer</p>);
+    select(screen.getByTestId("text"));
+    fireEvent.contextMenu(screen.getByTestId("text"), { clientX: 5, clientY: 5 });
+    await test.user.click(item("Copy"));
+    expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Copy did nothing: the window refused it"]);
   });
 });

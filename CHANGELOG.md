@@ -13,6 +13,9 @@ The version's section is also the source of the GitHub release notes.
   `onOpenWindow({ url, userGesture })`, called for `target="_blank"` links, middle and Ctrl clicks, the context menu's
   "Open Link in New Window" and `window.open` instead of loading them in the same view (desktop app only). A browser
   widget can open them in a new tab; `userGesture` is `false` for a script's `window.open` without a click.
+- On Linux, the desktop app answers every right click on its own UI with omfp's menus instead of WebKit's (Back,
+  Reload and the like): text fields get *Cut*, *Copy*, *Paste* and *Select all*, selected text *Copy*, and places
+  without an omfp menu none. Shift-right-click still opens WebKit's menu; browsers and the macOS app keep theirs.
 
 ### Fixed
 

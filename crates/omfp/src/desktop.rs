@@ -40,6 +40,8 @@ mod local;
 #[cfg(any(target_os = "macos", test))]
 mod macos;
 #[cfg(target_os = "linux")]
+mod menus;
+#[cfg(target_os = "linux")]
 mod open;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -867,11 +869,12 @@ impl Windows {
         #[cfg(target_os = "linux")]
         let builder = builder.data_directory(self.0.webview_data.clone());
         // UI-283: the page zoom, which WebKitGTK has on no key and no wheel and the Linux window on no menu. UI-682:
-        // web views over the page. UI-380: pages opened without a click (a login's page).
+        // web views over the page. UI-380: pages opened without a click (a login's page). UI-1005: omfp's menus only.
         #[cfg(target_os = "linux")]
         let builder = builder
             .initialization_script(zoom::zoom_script(&origin, &nonce))
             .initialization_script(open::open_script(&origin, &nonce))
+            .initialization_script(menus::menus_script(&origin))
             .initialization_script(web_views::script(
                 &origin,
                 &nonce,

@@ -3,7 +3,9 @@
  * kit `Menu` in a `Popover` at the pointer, with the items of `sdk/context-menu.ts` (the built-in ones, then those of
  * init files and widgets) whose commands answer for the target. A right click opens it, a finger resting on the target
  * (UI-318), and `menu.open` (`Shift-F10`, the menu key, `:menu`) on the focused target (UI-317). Shift-right-click, a
- * text field, selected text and a target without items keep the native menu, as does a widget that handled the event.
+ * text field, selected text and a target without items keep the native menu, as does a widget that handled the event;
+ * where the window answers every right click (UI-1005, `text-menu.ts`), a text field and selected text get omfp's text
+ * menu instead and the rest no menu, Shift-right-click alone keeping WebKit's.
  */
 
 import { Menu, MenuItem, Popover } from "@omfp/kit";
@@ -11,14 +13,17 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import {
   type ContextMenuEntry,
   type ContextTarget,
+  type ContextTargetKind,
   contextMenuEntries,
   contextTargetAt,
+  type OmfpHost,
   reportError,
   runContextEntry,
   useCommand,
   useHost,
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
+import { ownsEveryMenu, selectedAt, type TextAction, type TextMenu, textMenuAt } from "./text-menu.ts";
 
 const text = strings.shell.contextMenu;
 
@@ -27,27 +32,59 @@ export const MENU_LONG_PRESS_MS = 500;
 /** How far a finger may move while resting; farther, it scrolls (or, once the menu opened, drags). */
 const TOUCH_SLOP = 8;
 
-interface OpenMenu {
+/** What an open menu shows and does: a target's commands or the text menu's actions. */
+interface MenuItems {
+  readonly kind: ContextTargetKind | "text";
+  readonly items: readonly { readonly key: string; readonly title: string; readonly command?: string }[];
+  /** Runs the item of `key`. */
+  readonly run: (key: string) => void;
+}
+
+interface OpenMenu extends MenuItems {
   /** Which opening this is: a new one (another right click while open) places a new popover. */
   readonly serial: number;
-  readonly target: ContextTarget;
-  readonly entries: readonly ContextMenuEntry[];
   readonly x: number;
   readonly y: number;
+}
+
+const TEXT_TITLES: Readonly<Record<TextAction, string>> = {
+  cut: text.cut,
+  copy: text.copy,
+  paste: text.paste,
+  selectAll: text.selectAll,
+};
+
+/** The items of `target`'s menu, each running its command on the target. */
+function targetItems(host: OmfpHost, target: ContextTarget, entries: readonly ContextMenuEntry[]): MenuItems {
+  return {
+    kind: target.kind,
+    items: entries,
+    run: (key) => {
+      const entry = entries.find((candidate) => candidate.key === key);
+      if (entry !== undefined) {
+        runContextEntry(host.commands, entry, target);
+      }
+    },
+  };
+}
+
+/** The items of the text menu `menu`, each saying so when the engine refused it. */
+function textItems(host: OmfpHost, menu: TextMenu): MenuItems {
+  return {
+    kind: "text",
+    items: menu.actions.map((action) => ({ key: action, title: TEXT_TITLES[action] })),
+    run: (key) => {
+      const action = menu.actions.find((candidate) => candidate === key);
+      if (action !== undefined && !menu.run(action)) {
+        reportError(host, text.refused(TEXT_TITLES[action]));
+      }
+    },
+  };
 }
 
 /** Whether `element` is in a text field, whose own menu (paste, spelling) stays. */
 function editable(element: Element): boolean {
   return element.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !== null;
-}
-
-/** Whether a right click on `element` keeps the browser's menu: Shift held, a text field, or selected text there. */
-function keepsNativeMenu(event: MouseEvent, element: Element): boolean {
-  if (event.shiftKey || editable(element)) {
-    return true;
-  }
-  const selection = window.getSelection();
-  return selection !== null && !selection.isCollapsed && selection.containsNode(element, true);
 }
 
 /** Where a menu opened without a pointer shows: at the start of the element's first visible line. */
@@ -62,6 +99,11 @@ export function ContextMenuLayer(): ReactNode {
   const [open, setOpen] = useState<OpenMenu | undefined>(undefined);
   const anchor = useRef<HTMLSpanElement>(null);
   const serial = useRef(0);
+  /** Opens a menu of `items` at `x`, `y`. */
+  const place = useCallback((items: MenuItems, x: number, y: number) => {
+    serial.current += 1;
+    setOpen({ serial: serial.current, ...items, x, y });
+  }, []);
   /** Opens `target`'s menu at `x`, `y`; `false` when it has no item now. */
   const show = useCallback(
     (target: ContextTarget, x: number, y: number): boolean => {
@@ -69,13 +111,24 @@ export function ContextMenuLayer(): ReactNode {
       if (entries.length === 0) {
         return false;
       }
-      serial.current += 1;
-      setOpen({ serial: serial.current, target, entries, x, y });
+      place(targetItems(host, target, entries), x, y);
       return true;
     },
-    [host],
+    [host, place],
   );
   const close = useCallback(() => setOpen(undefined), []);
+  /**
+   * The item chosen, run once the menu is gone: while it shows, its focus containment takes back any focus elsewhere,
+   * and the text menu must give the field of the right click its focus before its editing command runs.
+   */
+  const chosen = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    const run = chosen.current;
+    if (open === undefined && run !== undefined) {
+      chosen.current = undefined;
+      run();
+    }
+  }, [open]);
 
   useEffect(() => {
     /** The finger resting on a target now: opens its menu at once (the native long-press menu came first). */
@@ -92,17 +145,32 @@ export function ContextMenuLayer(): ReactNode {
         }
         return;
       }
-      const target = contextTargetAt(event.target);
-      if (target === undefined || keepsNativeMenu(event, event.target)) {
+      if (event.shiftKey) {
         return;
       }
+      const element = event.target;
       // The keyboard's menu key fires it without a pointer position.
-      const point =
-        event.clientX === 0 && event.clientY === 0
-          ? elementPoint(target.element)
-          : { x: event.clientX, y: event.clientY };
-      if (show(target, point.x, point.y)) {
-        event.preventDefault();
+      const at = (shown: Element) =>
+        event.clientX === 0 && event.clientY === 0 ? elementPoint(shown) : { x: event.clientX, y: event.clientY };
+      // A text field, or selected text there: the text's menu, not the target's.
+      const onText = editable(element) || selectedAt(element);
+      const target = onText ? undefined : contextTargetAt(element);
+      if (target !== undefined) {
+        const point = at(target.element);
+        if (show(target, point.x, point.y)) {
+          event.preventDefault();
+          return;
+        }
+      }
+      // The rest keeps the engine's menu, unless the window answers every right click (UI-1005).
+      if (!ownsEveryMenu()) {
+        return;
+      }
+      event.preventDefault();
+      const menu = onText ? textMenuAt(element) : undefined;
+      if (menu !== undefined) {
+        const point = at(element);
+        place(textItems(host, menu), point.x, point.y);
       }
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -177,7 +245,7 @@ export function ContextMenuLayer(): ReactNode {
       document.removeEventListener("contextmenu", onContextMenu);
       document.removeEventListener("pointerdown", onPointerDown, { capture: true });
     };
-  }, [show, close]);
+  }, [host, place, show, close]);
 
   useCommand({
     id: "menu.open",
@@ -215,27 +283,19 @@ export function ContextMenuLayer(): ReactNode {
         className="omfp-context-menu"
       >
         <Menu
-          aria-label={text.label(open.target.kind)}
+          aria-label={text.label(open.kind)}
           data-testid="context-menu"
-          data-target={open.target.kind}
+          data-target={open.kind}
           autoFocus="first"
-          items={open.entries}
+          items={open.items}
           onAction={(key) => {
-            const entry = open.entries.find((candidate) => candidate.key === key);
+            chosen.current = () => open.run(String(key));
             close();
-            if (entry !== undefined) {
-              runContextEntry(host.commands, entry, open.target);
-            }
           }}
         >
-          {(entry) => (
-            <MenuItem
-              id={entry.key}
-              textValue={entry.title}
-              data-testid="context-menu-item"
-              data-command={entry.command}
-            >
-              {entry.title}
+          {(item) => (
+            <MenuItem id={item.key} textValue={item.title} data-testid="context-menu-item" data-command={item.command}>
+              {item.title}
             </MenuItem>
           )}
         </Menu>

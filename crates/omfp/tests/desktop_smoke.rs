@@ -1195,6 +1195,76 @@ fn the_linux_window_zooms_on_the_pages_ctrl_keys_and_wheel() {
     );
 }
 
+// spec: TST-033, UI-1005, UI-1006
+#[cfg(target_os = "linux")]
+#[test]
+fn the_linux_window_answers_right_clicks_and_lets_the_text_menu_reach_the_clipboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let workspaces = dir.path().join("workspaces");
+    // The user's init file copies a field's text and pastes it into another as the text menu does, with the engine's
+    // editing commands, trying the paste again until it arrives; it records what it saw in `data-smoke`.
+    let config = dir.path().join(".config/omfp");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("init.ts"),
+        r#"export default function init() {
+  const source = document.createElement("textarea");
+  const target = document.createElement("textarea");
+  source.value = "omfp clipboard";
+  document.body.append(source, target);
+  source.focus();
+  source.select();
+  const copied = document.execCommand("copy");
+  const deadline = performance.now() + 20000;
+  const paste = () => {
+    target.value = "";
+    target.focus();
+    const pasted = document.execCommand("paste");
+    if (target.value === "" && performance.now() < deadline) {
+      setTimeout(paste, 20);
+      return;
+    }
+    document.body.dataset.smoke = JSON.stringify({ own: window.omfpOwnMenus === true, copied, pasted, value: target.value });
+  };
+  paste();
+}
+"#,
+    )
+    .unwrap();
+    let _daemon = BackgroundDaemon(&data);
+    let output = desktop_with(
+        dir.path(),
+        &[
+            ("OMFP_SMOKE", "local"),
+            ("OMFP_SMOKE_WAIT", "body[data-smoke]"),
+            ("ANTHROPIC_API_KEY", "sk-ant-omfp-test"),
+        ],
+        &[
+            "--data-dir",
+            data.to_str().unwrap(),
+            "--",
+            "--static-dir",
+            web_bundle().to_str().unwrap(),
+            "--workspaces-root",
+            workspaces.to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let state: serde_json::Value = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("OMFP_SMOKE_READY "))
+        .map(|json| serde_json::from_str(json).unwrap())
+        .unwrap();
+    let smoke: serde_json::Value = serde_json::from_str(state["smoke"].as_str().unwrap()).unwrap();
+    let expected = serde_json::json!({
+        "own": true, "copied": true, "pasted": true, "value": "omfp clipboard"
+    });
+    assert_eq!(smoke, expected, "{state}");
+}
+
 /// Stops the background daemon of a test, also when the test fails.
 struct Daemon(i32);
 

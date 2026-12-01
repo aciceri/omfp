@@ -525,6 +525,12 @@ export const shell = {
     unarchive: "Unarchive",
     copyConversation: "Copy conversation",
     export: "Export",
+    /** The text menu of the desktop window (UI-1006). */
+    cut: "Cut",
+    copy: "Copy",
+    paste: "Paste",
+    selectAll: "Select all",
+    refused: (item: string) => `${item} did nothing: the window refused it`,
     noTarget: "The focus is on nothing with a menu: focus a message (j and k), a file or a thread",
     noPath: "Focus a file's path to copy it, or give one: :copy-path <path>",
     badTarget: (on: unknown) => `A context menu's "on" is "message", "file" or "thread", not ${JSON.stringify(on)}`,

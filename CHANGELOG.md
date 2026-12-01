@@ -7,6 +7,11 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+
+- The README opens with a one-minute video of omfp: an inbox as a deck of cards, a review room for a pull request and
+  a video editor, each built by an agent on request (real views, staged data).
+
 ## 0.4.11 — 2026-12-01
 
 No changes to omfp itself: the same app as 0.4.10, released from a commit whose whole test suite passes (two tests of

@@ -78,6 +78,7 @@ export function indexHtml({
     '<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">',
     "<title>omfp</title>",
     ...FAVICONS.map(({ link }) => link),
+    // The daemon points this very tag at a view's app's own manifest (UI-1008): keep it verbatim.
     `<link rel="manifest" href="/${MANIFEST_NAME}">`,
     `<script type="importmap">${JSON.stringify(importMap)}</script>`,
     ...styles.map((href) => `<link rel="stylesheet" href="${href}">`),

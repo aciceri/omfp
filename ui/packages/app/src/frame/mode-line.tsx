@@ -115,7 +115,8 @@ export interface ModeLineViews {
  * messages button (UI-523), and `trail` after it (Hide/Show panel of the view's side panel, UI-1001); in
  * command mode `children` (the `:` line or the file picker)
  * replace the segments, the views and the notice. On a phone (`phone`) it stands at the top in place of the chat
- * header (UI-419): the state is its mark, and the thread's `⋯` ends the line.
+ * header (UI-419): the state is its mark, and the thread's `⋯` ends the line. A view's app (`app`, UI-1009) shows no
+ * thread: neither its segments nor its `⋯`.
  */
 export function WindowModeLine({
   mode,
@@ -125,6 +126,7 @@ export function WindowModeLine({
   lead,
   trail,
   phone = false,
+  app = false,
   children,
 }: {
   mode: WindowMode;
@@ -135,6 +137,7 @@ export function WindowModeLine({
   lead?: ReactNode;
   trail?: ReactNode;
   phone?: boolean;
+  app?: boolean;
   children?: ReactNode;
 }): ReactNode {
   const shown = vim === undefined ? mode : vim === "insert" || vim === "replace" ? "insert" : "normal";
@@ -167,11 +170,11 @@ export function WindowModeLine({
               {trail}
             </>
           )}
-          {phone && <ThreadMore shown={mode !== "cmdline"} />}
+          {phone && !app && <ThreadMore shown={mode !== "cmdline"} />}
         </>
       }
     >
-      {mode !== "cmdline" && <ThreadSegments phone={phone} />}
+      {mode !== "cmdline" && !app && <ThreadSegments phone={phone} />}
       {children}
     </ModeLine>
   );

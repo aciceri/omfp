@@ -1405,6 +1405,84 @@ async fn index_html_carries_the_configured_theme_skin_density_motion_and_font_si
     }
 }
 
+// spec: UI-1008
+#[tokio::test(flavor = "multi_thread")]
+async fn a_views_app_has_its_page_and_its_own_manifest_made_from_the_url_alone() {
+    let site = tempfile::tempdir().unwrap();
+    std::fs::write(
+        site.path().join("index.html"),
+        "<html lang=\"en\"><head><link rel=\"manifest\" href=\"/manifest.webmanifest\"></head></html>",
+    )
+    .unwrap();
+    std::fs::write(
+        site.path().join("manifest.webmanifest"),
+        r#"{"id":"/","name":"omfp","short_name":"omfp","start_url":"/","scope":"/","display":"standalone","icons":[{"src":"/app-icon-192.png"}]}"#,
+    )
+    .unwrap();
+    let daemon = daemon(&["--static-dir", site.path().to_str().unwrap()]).await;
+    let body = |response: String| response.split_once("\r\n\r\n").unwrap().1.to_owned();
+    let link = |response: String| {
+        let body = body(response);
+        let start = body.find("<link").unwrap();
+        body[start..=start + body[start..].find('>').unwrap()].to_owned()
+    };
+
+    // The page: the bundle's `index.html`, linking the app's manifest with the page's query; never cached.
+    assert_eq!(
+        index_html_tag(&daemon, "/app/Home/messaggi").await,
+        "<html lang=\"en\">"
+    );
+    assert_eq!(
+        link(http_get(&daemon, "/app/Home/messaggi?name=Chat%20%26%20co&x=1").await),
+        "<link rel=\"manifest\" href=\"/app/Home/messaggi/manifest.webmanifest?name=Chat%20%26%20co&amp;x=1\">"
+    );
+    assert_eq!(
+        link(http_get(&daemon, "/app/Home/messaggi/").await),
+        "<link rel=\"manifest\" href=\"/app/Home/messaggi/manifest.webmanifest\">"
+    );
+    // Other pages keep the bundle's manifest.
+    assert_eq!(
+        link(http_get(&daemon, "/threads/x").await),
+        "<link rel=\"manifest\" href=\"/manifest.webmanifest\">"
+    );
+
+    let manifest = |path: &'static str| {
+        let daemon = &daemon;
+        async move {
+            let response = http_get(daemon, path).await;
+            let head = response.split_once("\r\n\r\n").unwrap().0.to_lowercase();
+            assert!(head.starts_with("http/1.1 200"), "{response}");
+            assert!(
+                head.contains("content-type: application/manifest+json"),
+                "{head}"
+            );
+            serde_json::from_str::<Value>(&body(response)).unwrap()
+        }
+    };
+    assert_eq!(
+        manifest("/app/Home/messaggi/manifest.webmanifest?name=Chat+%26+co").await,
+        json!({
+            "id": "/app/Home/messaggi",
+            "name": "Chat & co",
+            "short_name": "Chat & co",
+            "start_url": "/app/Home/messaggi?name=Chat+%26+co",
+            "scope": "/app/Home/messaggi",
+            "display": "standalone",
+            "icons": [{ "src": "/app-icon-192.png" }],
+        })
+    );
+    // Without a name, the view's; the workspace need not exist: nothing of the daemon's state is read.
+    let unnamed = manifest("/app/nowhere/my%20view/manifest.webmanifest").await;
+    assert_eq!(
+        [&unnamed["id"], &unnamed["start_url"], &unnamed["name"]],
+        [
+            &json!("/app/nowhere/my%20view"),
+            &json!("/app/nowhere/my%20view"),
+            &json!("my view")
+        ]
+    );
+}
+
 /// The body of `GET /theme.css`, after checking its headers.
 async fn theme_css(daemon: &TestDaemon) -> String {
     let response = http_get(daemon, "/theme.css").await;

@@ -7,6 +7,13 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- A view can be installed as an app of its own: `/app/<workspace>/<view>` opens the window on that view alone (no
+  threads, no view tabs) every time, with its own web app manifest named after the view, so the browser's *Install
+  app* puts it on a phone's home screen next to omfp. `:app` (also in the phone's *Commands*) takes the window to the
+  current view's app.
+
 ### Changed
 
 - The README opens with a one-minute video of omfp: an inbox as a deck of cards, a review room for a pull request and

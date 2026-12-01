@@ -129,6 +129,7 @@ focus was before the line opened. Every built-in command id is a dotted `<area>.
 | `:import-logins` | Copy your standalone omp's provider logins into omfp's omp (`auth.import`). See "Logging in". |
 | `:model` | Open the selected thread's model list in its header (Log in when omp offers no model). |
 | `:view <id>` | Switch view. |
+| `:app` | Open the current view as an app of its own: the window goes to `/app/<workspace id>/<view>?name=<title>`, which shows that view alone (no threads, no view tabs) and has its own web app manifest, so the browser's *Install app* adds it to a phone's home screen or a desktop as an app named after the view, opening on that view every time. Any `/app/<workspace>/<view>` works the same (the workspace by id, name or folder). Installing needs a secure origin (HTTPS, or `localhost`). |
 | `:view-reset` | Write the default `views.json` again (replacing the file, every view and mount), after a confirmation. |
 | `:widget add <reference>` | Add a widget to the current view (last side tab, else the end) and write `views.json`; refused on views that exist only in an init file. |
 | `:widget copy <reference> [<name>]` | Copy a built-in widget into `.omfp/widgets/<name>/`. |

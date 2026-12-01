@@ -42,6 +42,11 @@ describe("index.html", () => {
     ]);
   });
 
+  // spec: UI-1008
+  test("links the manifest with the very tag the daemon points at a view's app's own", () => {
+    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+  });
+
   // spec: UI-091
   test("the import map and the bundle's CSS come before the user theme, which wins", () => {
     expect([

@@ -325,13 +325,13 @@ const AREA_ITEMS: readonly AreaItem[] = [
 
 /**
  * The phone's bottom bar (UI-204): Threads · Chat · Side (Side only when the view has a side area), then Commands,
- * which opens the commands sheet (UI-460).
+ * which opens the commands sheet (UI-460). A view's app (UI-1009) has no Threads (`threads` false).
  */
-export function Areas({ side }: { side: boolean }): ReactNode {
+export function Areas({ side, threads = true }: { side: boolean; threads?: boolean }): ReactNode {
   const [open, setOpen] = useWindowState(LEFT_OPEN);
   const [area, setArea] = useWindowState(MOBILE_AREA);
   const [commands, setCommands] = useState(false);
-  const items = side ? AREA_ITEMS : AREA_ITEMS.filter((item) => item.id !== "side");
+  const items = AREA_ITEMS.filter((item) => (item.id !== "side" || side) && (item.id !== "threads" || threads));
   return (
     <>
       <AreaBar

@@ -1038,6 +1038,13 @@
       "aliases": []
     },
     {
+      "id": "view.app",
+      "title": "Open the view as an app of its own, which the browser can install (:app)",
+      "aliases": [
+        "app"
+      ]
+    },
+    {
       "id": "view.focus",
       "title": "Focus the view where it was last (View mode: the keys go to its widget)",
       "aliases": []

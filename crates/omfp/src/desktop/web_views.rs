@@ -12,7 +12,8 @@
 //! `WebKitGTK` views in a `gtk::Overlay` on Linux (`gtk`; Tauri's child webviews are packed into a `GtkBox` there and
 //! ignore their position, S-17), Tauri child webviews on macOS (`macos`). Each view tells the page where it went
 //! (`__omfpWebViews.navigated`), when it loaded and when it took or lost the keyboard focus (`focused`), which
-//! `WebView` hands to the widget.
+//! `WebView` hands to the widget. On Linux it also tells the page of a right click its page left alone (`menu`), and
+//! omfp's page menu opens there; its editing commands come back as `{"edit": …}` (UI-1007).
 //!
 //! A native view is always on top of the page, so omfp's own UI (the `:` line, dialogs, another panel) would show under
 //! it. While anything covers a placeholder the view hides, behind a capture of it in the placeholder where the engine
@@ -81,6 +82,16 @@ pub enum Command {
     Forward,
 }
 
+/// An editing command omfp's menu over a view's page runs there (UI-1007, Linux): the macOS window draws no such menu.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
 /// What a widget's `WebView` gives its page beyond the URL (UI-687): scripts run in the page at document start, whether
 /// the page gets `window.omfp.post` to send the widget messages, and whether the widget opens the page's new windows
 /// itself (UI-696). A change makes a new view.
@@ -110,12 +121,16 @@ pub enum Message {
     Post { id: String, json: String },
     /// The capture of freeze `generation` of placeholder `id` is on screen: its view can hide.
     Captured { id: String, generation: u64 },
+    /// An editing command for the page of placeholder `id`, from omfp's menu over it (UI-1007).
+    #[cfg(any(target_os = "linux", test))]
+    Edit { id: String, edit: Edit },
 }
 
 /// A message of [`script`]: `{"slots": […], "setups": {id: {"scripts": […], "channel": …, "windows": …}}, "vw": …}`
 /// (`windows` may be left out: `false`),
-/// `{"command": "back", "id": …}` (also `"focus"` and `"blur"`), `{"post": "<json>", "id": …}` or
-/// `{"captured": id, "generation": n}`; `None` for anything else. A slot or setup entry of the wrong shape is left out.
+/// `{"command": "back", "id": …}` (also `"focus"` and `"blur"`), `{"post": "<json>", "id": …}`,
+/// `{"captured": id, "generation": n}` or, on Linux, `{"edit": "paste", "id": …}` (also `"cut"`, `"copy"` and
+/// `"selectAll"`); `None` for anything else. A slot or setup entry of the wrong shape is left out.
 #[must_use]
 pub fn parse_message(json: &str) -> Option<Message> {
     let message: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -141,6 +156,18 @@ pub fn parse_message(json: &str) -> Option<Message> {
             id: captured.as_str()?.to_owned(),
             generation: message.get("generation")?.as_u64()?,
         });
+    }
+    #[cfg(any(target_os = "linux", test))]
+    if let Some(edit) = message.get("edit") {
+        let id = message.get("id")?.as_str()?.to_owned();
+        let edit = match edit.as_str()? {
+            "cut" => Edit::Cut,
+            "copy" => Edit::Copy,
+            "paste" => Edit::Paste,
+            "selectAll" => Edit::SelectAll,
+            _ => return None,
+        };
+        return Some(Message::Edit { id, edit });
     }
     let slots = message
         .get("slots")?
@@ -228,6 +255,45 @@ pub fn deliver_call(key: &str, json: &str) -> String {
 pub fn focused_call(id: &str, focused: bool) -> String {
     format!(
         "window.__omfpWebViews?.focused({}, {focused})",
+        serde_json::Value::from(id)
+    )
+}
+
+/// What a right click in a view's page was on (UI-1007): where, in the window's page's CSS pixels, the link and image
+/// under the pointer, whether it was in a text field or on selected text, and where the page can go.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "what WebKit's hit test and history say"
+)]
+pub struct MenuAt {
+    pub x: f64,
+    pub y: f64,
+    pub link: Option<String>,
+    pub image: Option<String>,
+    pub editable: bool,
+    pub selection: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+/// The JavaScript that tells the page of a right click in the page of placeholder `id`, for omfp's menu (UI-1007).
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub fn menu_call(id: &str, at: &MenuAt) -> String {
+    let detail = serde_json::json!({
+        "x": at.x,
+        "y": at.y,
+        "link": at.link,
+        "image": at.image,
+        "editable": at.editable,
+        "selection": at.selection,
+        "canGoBack": at.can_go_back,
+        "canGoForward": at.can_go_forward,
+    });
+    format!(
+        "window.__omfpWebViews?.menu({}, {detail})",
         serde_json::Value::from(id)
     )
 }
@@ -567,6 +633,16 @@ const BRIDGE: &str = r#"  if (window.top !== window || location.origin !== ORIGI
     // A widget's message `json` (its data as JSON) for the page of placeholder `id` (UI-687).
     post(id, json) {
       send(JSON.stringify({ post: json, id }));
+    },
+    // An editing command of omfp's menu for the page of placeholder `id` (UI-1007): "cut", "copy", "paste" or
+    // "selectAll".
+    edit(id, edit) {
+      send(JSON.stringify({ edit, id }));
+    },
+    // The window's report: a right click in the page of `id` that the page left alone (UI-1007): `detail` says where
+    // and on what. omfp's menu opens there; it bubbles from the placeholder to the window's listener.
+    menu(id, detail) {
+      placeholder(id)?.dispatchEvent(new CustomEvent("omfp-web-view-menu", { bubbles: true, detail }));
     },
     // The window's report: the view of `id` took (true) or lost (false) the keyboard focus (UI-688).
     focused(id, focused) {
@@ -938,6 +1014,13 @@ impl<E: Engine> Views<E> {
         }
     }
 
+    /// The view of placeholder `id`, for what only Linux does with it: the editing commands of omfp's menu (UI-1007).
+    #[cfg(target_os = "linux")]
+    #[must_use]
+    pub fn view(&self, id: &str) -> Option<&E::View> {
+        self.natives.get(id).map(|native| &native.view)
+    }
+
     /// Gives the keyboard focus back to the window's page if `view` has it.
     fn release(&self, view: &E::View) {
         if self.engine.focused(view) {
@@ -1265,6 +1348,51 @@ mod tests {
         );
         assert_eq!(parse_message(r#"{"command":"print","id":"r1"}"#), None);
         assert_eq!(parse_message("not json"), None);
+    }
+
+    // spec: UI-1007
+    #[test]
+    fn the_page_hears_of_a_right_click_in_a_view_and_posts_its_menus_editing_commands() {
+        let call = menu_call(
+            "r1",
+            &MenuAt {
+                x: 10.5,
+                y: 20.0,
+                link: Some("https://example.com/".to_owned()),
+                image: None,
+                editable: false,
+                selection: true,
+                can_go_back: true,
+                can_go_forward: false,
+            },
+        );
+        let detail = call
+            .strip_prefix(r#"window.__omfpWebViews?.menu("r1", "#)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(detail).unwrap(),
+            serde_json::json!({
+                "x": 10.5, "y": 20.0, "link": "https://example.com/", "image": null, "editable": false,
+                "selection": true, "canGoBack": true, "canGoForward": false
+            })
+        );
+        for (name, edit) in [
+            ("cut", Edit::Cut),
+            ("copy", Edit::Copy),
+            ("paste", Edit::Paste),
+            ("selectAll", Edit::SelectAll),
+        ] {
+            assert_eq!(
+                parse_message(&format!(r#"{{"edit":"{name}","id":"r1"}}"#)),
+                Some(Message::Edit {
+                    id: "r1".to_owned(),
+                    edit
+                })
+            );
+        }
+        assert_eq!(parse_message(r#"{"edit":"print","id":"r1"}"#), None);
+        assert_eq!(parse_message(r#"{"edit":"copy"}"#), None);
     }
 
     // spec: UI-686

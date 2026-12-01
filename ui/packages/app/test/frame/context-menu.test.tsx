@@ -1,11 +1,12 @@
 /**
  * L4: omfp's context menu (UI-314..UI-319) on messages, files and threads over a fake client: the right click, the
  * built-in items, the keyboard, a resting finger and the items a widget adds; in a window answering every right click
- * (UI-1005), the text menu of text fields and selected text (UI-1006).
+ * (UI-1005), the text menu of text fields and selected text (UI-1006); over a native web view's page (UI-1007).
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { ThreadEvent } from "@omfp/core";
+import { WEB_VIEW_MENU_EVENT } from "@omfp/kit";
 import type { IndexSnapshot } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -544,5 +545,72 @@ describe("in a window answering every right click", () => {
     fireEvent.contextMenu(screen.getByTestId("text"), { clientX: 5, clientY: 5 });
     await test.user.click(item("Copy"));
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Copy did nothing: the window refused it"]);
+  });
+});
+
+describe("over a native web view's page", () => {
+  /** What the menu asked of the window's script: its editing commands and the handle's commands. */
+  const asked: unknown[][] = [];
+  beforeEach(() => {
+    asked.length = 0;
+    // The Linux desktop window's page script.
+    Object.assign(globalThis, {
+      __omfpWebViews: {
+        command: (...args: unknown[]) => asked.push(["command", ...args]),
+        edit: (...args: unknown[]) => asked.push(["edit", ...args]),
+      },
+    });
+  });
+  afterEach(() => Reflect.deleteProperty(globalThis, "__omfpWebViews"));
+
+  /** The window's report of a right click in the page of placeholder `r1`. */
+  function rightClick(detail: Record<string, unknown>) {
+    const base = { x: 40, y: 50, link: null, image: null, editable: false, selection: false };
+    const flags = { canGoBack: false, canGoForward: false };
+    const event = new CustomEvent(WEB_VIEW_MENU_EVENT, { bubbles: true, detail: { ...base, ...flags, ...detail } });
+    act(() => {
+      screen.getByTestId("view").dispatchEvent(event);
+    });
+  }
+
+  // spec: UI-1007
+  test("a right click the window reports opens the page's menu: editing, the link and image, history", async () => {
+    const test = page(<div data-omfp-web-view="r1" data-testid="view" />);
+    rightClick({
+      link: "https://example.com/a",
+      image: "https://example.com/a.png",
+      editable: true,
+      selection: true,
+      canGoBack: true,
+    });
+    expect(screen.getByTestId("context-menu").getAttribute("aria-label")).toBe("Page menu");
+    expect(titles()).toEqual([
+      "Cut",
+      "Copy",
+      "Paste",
+      "Select all",
+      "Open link in browser",
+      "Copy link",
+      "Copy image address",
+      "Back",
+      "Reload",
+    ]);
+    await test.user.click(item("Paste"));
+    expect(asked).toEqual([["edit", "r1", "paste"]]);
+
+    rightClick({ canGoForward: true });
+    expect(titles()).toEqual(["Forward", "Reload"]);
+    await test.user.click(item("Forward"));
+    expect(asked).toEqual([
+      ["edit", "r1", "paste"],
+      ["command", "r1", "forward"],
+    ]);
+
+    // A link that is no web page is copied, not opened.
+    rightClick({ link: "mailto:dev@omfp.io" });
+    expect(titles()).toEqual(["Copy link", "Reload"]);
+    await test.user.click(item("Copy link"));
+    await waitFor(() => expect(test.host.window.get(SUCCESSES).map(({ text }) => text)).toEqual(["Copied the URL"]));
+    expect(await navigator.clipboard.readText()).toBe("mailto:dev@omfp.io");
   });
 });

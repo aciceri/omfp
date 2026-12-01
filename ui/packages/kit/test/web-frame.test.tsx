@@ -1,6 +1,7 @@
 /**
  * L1: the kit's web view and web frame (UI-670..UI-675, UI-682, UI-685, UI-687, UI-688, UI-696): the URLs they show,
- * the sandbox, the bare view and its handle, the frame's toolbar and its refusal hint.
+ * the sandbox, the bare view and its handle, the frame's toolbar and its refusal hint; the right clicks a native view
+ * reports for omfp's menu and what the menu does to its page (UI-1007).
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
@@ -8,13 +9,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import {
+  actOnWebView,
   WEB_FRAME_SANDBOX,
+  WEB_VIEW_MENU_EVENT,
   WebFrame,
   WebView,
   type WebViewHandle,
   type WebViewLocation,
+  type WebViewMenu,
   type WebViewWindowRequest,
   webFrameUrl,
+  webViewMenuOf,
 } from "../src/index.ts";
 
 afterEach(cleanup);
@@ -265,15 +270,64 @@ describe("WebView in a window that draws web pages (UI-682)", () => {
   // The desktop window's page script defines it before the app runs.
   const commands: unknown[][] = [];
   const posts: unknown[][] = [];
+  const edits: unknown[][] = [];
   beforeAll(() =>
     Object.assign(globalThis, {
       __omfpWebViews: {
         command: (...args: unknown[]) => commands.push(args),
         post: (...args: unknown[]) => posts.push(args),
+        edit: (...args: unknown[]) => edits.push(args),
       },
     }),
   );
   afterAll(() => Reflect.deleteProperty(globalThis, "__omfpWebViews"));
+
+  // spec: UI-1007
+  test("reads the right click the window reports on its placeholder, and acts on the page for omfp's menu", () => {
+    render(<WebView url="https://example.com/" />);
+    const placeholder = screen.getByTestId("web-view-native");
+    const id = placeholder.getAttribute("data-omfp-web-view") ?? "";
+    const menus: (WebViewMenu | undefined)[] = [];
+    const listener = (event: Event) => menus.push(webViewMenuOf(event));
+    document.addEventListener(WEB_VIEW_MENU_EVENT, listener);
+    try {
+      const detail = {
+        x: 12,
+        y: 34,
+        link: "https://example.com/a",
+        image: null,
+        editable: true,
+        selection: false,
+        canGoBack: true,
+        canGoForward: false,
+      };
+      placeholder.dispatchEvent(new CustomEvent(WEB_VIEW_MENU_EVENT, { bubbles: true, detail }));
+      placeholder.dispatchEvent(new CustomEvent(WEB_VIEW_MENU_EVENT, { bubbles: true, detail: { x: 1 } }));
+    } finally {
+      document.removeEventListener(WEB_VIEW_MENU_EVENT, listener);
+    }
+    expect(menus).toEqual([
+      {
+        id,
+        x: 12,
+        y: 34,
+        link: "https://example.com/a",
+        image: undefined,
+        editable: true,
+        selection: false,
+        canGoBack: true,
+        canGoForward: false,
+      },
+      undefined,
+    ]);
+    commands.length = 0;
+    actOnWebView(id, "paste");
+    actOnWebView(id, "back");
+    expect(edits).toEqual([[id, "paste"]]);
+    expect(commands).toEqual([[id, "back"]]);
+    // The handle's tests read the commands from the start.
+    commands.length = 0;
+  });
 
   // spec: UI-682
   test("is a placeholder naming its page, and a web frame there has no Blank?", () => {

@@ -440,7 +440,8 @@ the attributes the window uses: `data-omfp-path` (and `data-omfp-line`) for a fi
 `data-omfp-message` for a message index; the innermost one under the pointer wins. Shift-right-click, text fields and
 selected text keep the browser's menu (in the Linux desktop app, omfp's text menu: *Cut*, *Copy*, *Paste*, *Select
 all*), and a widget that handles `onContextMenu` itself (calling `preventDefault()`) keeps its own. Elsewhere the
-Linux desktop app opens no menu. Web pages (`omfp:web`) keep the engine's menu.
+Linux desktop app opens no menu. Web pages (`omfp:web`, `WebView`) keep the engine's menu, but in the Linux desktop
+app, where they open omfp's page menu: editing, the link and image under the pointer, back, forward and reload.
 
 ## Checking your work in the window
 

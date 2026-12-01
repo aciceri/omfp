@@ -329,16 +329,21 @@ export {
   type WebFrameTexts,
 } from "./web-frame.tsx";
 export {
+  actOnWebView,
   hasNativeWebViews,
   WEB_FRAME_SANDBOX,
+  WEB_VIEW_MENU_EVENT,
   WEB_VIEW_TEXTS,
   type WebFrameRefusal,
   type WebFrameUrl,
   WebView,
   type WebViewHandle,
   type WebViewLocation,
+  type WebViewMenu,
+  type WebViewMenuAction,
   type WebViewProps,
   type WebViewTexts,
   type WebViewWindowRequest,
   webFrameUrl,
+  webViewMenuOf,
 } from "./web-view.tsx";

@@ -531,6 +531,13 @@ export const shell = {
     paste: "Paste",
     selectAll: "Select all",
     refused: (item: string) => `${item} did nothing: the window refused it`,
+    /** The menu over a web page of the Linux desktop window (UI-1007). */
+    openLink: "Open link in browser",
+    copyLink: "Copy link",
+    copyImage: "Copy image address",
+    back: "Back",
+    forward: "Forward",
+    reload: "Reload",
     noTarget: "The focus is on nothing with a menu: focus a message (j and k), a file or a thread",
     noPath: "Focus a file's path to copy it, or give one: :copy-path <path>",
     badTarget: (on: unknown) => `A context menu's "on" is "message", "file" or "thread", not ${JSON.stringify(on)}`,

@@ -3,7 +3,9 @@
  * container — a placeholder the desktop window draws a native web view over where the window defines `__omfpWebViews`,
  * a sandboxed frame elsewhere — with what a widget needs to build a browser around it (where the page went, its loads,
  * its links to new windows, reload, back, forward), to talk with the page (scripts run in it, messages either way) and
- * to hand it the keyboard and take it back. Also `webFrameUrl`, the check of the URLs a web view may show.
+ * to hand it the keyboard and take it back. Also `webFrameUrl`, the check of the URLs a web view may show, and what
+ * omfp's menu over a native view's page needs (UI-1007): `webViewMenuOf`, the right click the window reports, and
+ * `actOnWebView`, what an item does to the page.
  */
 
 import {
@@ -132,6 +134,30 @@ export interface WebViewWindowRequest {
   userGesture: boolean;
 }
 
+/**
+ * A right click in a native view's page that the page left alone, as the Linux desktop window reports it (UI-1007):
+ * the view's placeholder, where (the window's page's CSS pixels), the link and image under the pointer, whether it was
+ * in a text field or on selected text, and whether the page can go back or forward. The window opens no menu of its
+ * own there: omfp's opens instead.
+ */
+export interface WebViewMenu {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly link: string | undefined;
+  readonly image: string | undefined;
+  readonly editable: boolean;
+  readonly selection: boolean;
+  readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
+}
+
+/** What omfp's menu over a native view's page does to it (UI-1007): an editing command, or the handle's own. */
+export type WebViewMenuAction = "cut" | "copy" | "paste" | "selectAll" | "back" | "forward" | "reload";
+
+/** The event the window's script dispatches on a view's placeholder for a right click in its page; it bubbles. */
+export const WEB_VIEW_MENU_EVENT = "omfp-web-view-menu";
+
 /** What a widget can ask of its web view's page (UI-685, UI-687, UI-688). */
 export interface WebViewHandle {
   /** Whether the page is a native view of the window (UI-682): `back` and `forward` work only then. */
@@ -217,6 +243,48 @@ function post(id: string, data: unknown): void {
   if (typeof send === "function") {
     send(id, json);
   }
+}
+
+/** Runs `action` of omfp's menu on the page of the native view of placeholder `id` (UI-1007). */
+export function actOnWebView(id: string, action: WebViewMenuAction): void {
+  if (action === "back" || action === "forward" || action === "reload") {
+    command(id, action);
+    return;
+  }
+  const send = bridge()?.edit;
+  if (typeof send === "function") {
+    send(id, action);
+  }
+}
+
+/** The right click of a {@link WEB_VIEW_MENU_EVENT} the window's script dispatched; `undefined` for anything else. */
+export function webViewMenuOf(event: Event): WebViewMenu | undefined {
+  const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+  const id = event.target instanceof HTMLElement ? event.target.dataset.omfpWebView : undefined;
+  if (typeof detail !== "object" || detail === null || id === undefined) {
+    return undefined;
+  }
+  const field = (key: string): unknown => Reflect.get(detail, key);
+  const text = (key: string): string | undefined => {
+    const value = field(key);
+    return typeof value === "string" ? value : undefined;
+  };
+  const [x, y] = [field("x"), field("y")];
+  const flags = ["editable", "selection", "canGoBack", "canGoForward"].map(field);
+  if (typeof x !== "number" || typeof y !== "number" || !flags.every((flag) => typeof flag === "boolean")) {
+    return undefined;
+  }
+  return {
+    id,
+    x,
+    y,
+    link: text("link"),
+    image: text("image"),
+    editable: field("editable") === true,
+    selection: field("selection") === true,
+    canGoBack: field("canGoBack") === true,
+    canGoForward: field("canGoForward") === true,
+  };
 }
 
 /** The location of a navigation event the window's script dispatched; `undefined` for anything else. */

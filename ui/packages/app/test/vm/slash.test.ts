@@ -83,6 +83,11 @@ describe("slash commands over omp's RPC", () => {
       type: "refuse",
       message: "/settings was not sent: Needs oh-my-pi's terminal UI",
     });
+    // omp 19.4's `/schedule` has only a TUI handler: over RPC it would reach the model as text.
+    expect(action("/schedule 2h30m check the build")).toEqual({
+      type: "refuse",
+      message: "/schedule was not sent: Needs oh-my-pi's terminal UI",
+    });
     expect(action("/q")).toEqual({
       type: "refuse",
       message: "/quit was not sent: Needs oh-my-pi's terminal UI; :stop stops the thread's process",

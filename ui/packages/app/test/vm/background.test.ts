@@ -89,7 +89,7 @@ describe("background work", () => {
         subagent: counter,
       },
     ]);
-    expect(rows[0]?.lastLine).toContain("Wall time");
+    expect(rows[0]?.lastLine).toContain("[took ");
     // Plain calls and calls of other tools are no jobs.
     expect(backgroundRows(fixture("bash_tool_call").tools, [], new Set(), NO_TIMES, 0)).toEqual([]);
   });

@@ -386,7 +386,18 @@ export const chat = {
     unavailable: (value: string) => `\u201c${value}\u201d is not available`,
     unexpected: (value: string) => `\u201c${value}\u201d is not an answer this question takes`,
     unknownField: "Not a field of this form",
+    wantsYesNo: "Takes yes or no",
     fixErrors: "Fix the answers marked above",
+    /** The cards of a `<booldeck>` (UI-075). */
+    deck: {
+      label: "Cards",
+      progress: (card: number, cards: number) => `${card} of ${cards}`,
+      skip: "Skip",
+      undo: "Undo",
+      done: "That\u2019s every card",
+      tally: (count: number, label: string) => `${count} ${label}`,
+      skipped: "skipped",
+    },
   },
   announce: {
     working: "Agent working",

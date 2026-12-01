@@ -98,8 +98,7 @@ fn examine(
                 |path| {
                     let prefix = path
                         .parent()
-                        .map(|folder| format!("{}/", folder.display()))
-                        .unwrap_or_default();
+                        .map_or_default(|folder| format!("{}/", folder.display()));
                     examine_init(
                         widgets,
                         path,

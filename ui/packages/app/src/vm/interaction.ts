@@ -1,6 +1,6 @@
 /**
  * Pending interactions (UI-070..074): titles, countdowns, the `ask` form with its selection rules, omp's HTML `form`
- * with its constraints, and requests that another client or omp closed.
+ * with its constraints and its `<booldeck>` cards (UI-075), and requests that another client or omp closed.
  */
 
 import type { ClosedInteraction, InteractionRequest } from "@omfp/client";
@@ -185,9 +185,14 @@ export type FieldDraft =
     }
   | { readonly kind: "text"; readonly text: string };
 
+/** What the user did with a `<booldeck>` card (UI-075): answered yes or no, or skipped it. */
+export type FormCardVerdict = "yes" | "no" | "skip";
+
 /** A `form` being filled. */
 export interface FormDraft {
   readonly fields: readonly FieldDraft[];
+  /** The verdicts on the form's cards so far, in card order: the card on top is `cards[verdicts.length]`. */
+  readonly verdicts: readonly FormCardVerdict[];
   /** Submit was pressed while omp would refuse an answer: the refused field shows why from then on. */
   readonly attempted: boolean;
 }
@@ -196,6 +201,7 @@ export interface FormDraft {
 export function emptyFormDraft(form: HtmlForm): FormDraft {
   return {
     attempted: false,
+    verdicts: [],
     fields: form.fields.map((field) =>
       field.kind === "text"
         ? { kind: "text", text: field.value }
@@ -270,6 +276,40 @@ export function setFormText(draft: FormDraft, index: number, text: string): Form
   return draft.fields[index]?.kind === "text" ? withField(draft, index, { kind: "text", text }) : draft;
 }
 
+/** Gives the card on top `verdict`, bringing up the next one; nothing once every card is decided. */
+export function decideFormCard(form: HtmlForm, draft: FormDraft, verdict: FormCardVerdict): FormDraft {
+  return draft.verdicts.length < form.cards.length ? { ...draft, verdicts: [...draft.verdicts, verdict] } : draft;
+}
+
+/** Brings the last decided card back on top, undecided. */
+export function undoFormCard(draft: FormDraft): FormDraft {
+  return draft.verdicts.length === 0 ? draft : { ...draft, verdicts: draft.verdicts.slice(0, -1) };
+}
+
+/**
+ * What yes or no reads as across the deck: the label every card shares (`<booldeck yes="Fix">`), else `Yes`/`No`;
+ * each card's own labels name its buttons.
+ */
+export function formDeckLabel(form: HtmlForm, side: "yes" | "no"): string {
+  const labels = new Set(form.cards.map((card) => card[side]));
+  const [only] = labels;
+  return labels.size === 1 && only ? only : side === "yes" ? "Yes" : "No";
+}
+
+/** Pixels a card must be dragged to be decided. */
+const SWIPE_PX = 80;
+
+/**
+ * The verdict a card dragged by (`dx`, `dy`) pixels gets: right yes, left no, up skip, along the axis it moved most;
+ * none for a drag shorter than 80 pixels or a downward one.
+ */
+export function formCardSwipe(dx: number, dy: number): FormCardVerdict | undefined {
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return Math.abs(dx) < SWIPE_PX ? undefined : dx > 0 ? "yes" : "no";
+  }
+  return dy <= -SWIPE_PX ? "skip" : undefined;
+}
+
 /** What field `index` submits: omp's value rules, a checkbox group's Other text never repeating a checked value. */
 function fieldValue(field: FormField, draft: FieldDraft | undefined): HtmlFormValue | undefined {
   if (field.kind === "text") {
@@ -280,7 +320,10 @@ function fieldValue(field: FormField, draft: FieldDraft | undefined): HtmlFormVa
   return isArrayChoice(field) && Array.isArray(value) ? [...new Set(value)] : value;
 }
 
-/** The submitted data: hidden inputs, then each named field's value (a later field of the same name wins). */
+/**
+ * The submitted data: hidden inputs, then each named field's value (a later field of the same name wins), then each
+ * decided named card's `true` (yes) or `false` (no), a skipped one left out.
+ */
 export function formData(form: HtmlForm, draft: FormDraft): FormAnswerData {
   const entries: [string, HtmlFormValue][] = [...form.hidden];
   form.fields.forEach((field, index) => {
@@ -289,13 +332,19 @@ export function formData(form: HtmlForm, draft: FormDraft): FormAnswerData {
       entries.push([field.name, value]);
     }
   });
+  draft.verdicts.forEach((verdict, index) => {
+    const name = form.cards[index]?.name;
+    if (name && verdict !== "skip") {
+      entries.push([name, verdict === "yes"]);
+    }
+  });
   // `fromEntries` keeps a control named `__proto__` an ordinary key.
   return Object.fromEntries(entries);
 }
 
 /**
  * The form's answers as they stand (UI-074). `flags` holds each answered field's broken rule (`pattern`, a range, a
- * length, `email`/`url`), shown as the user types: omp 19.2 sends such an answer anyway, so a flag never blocks, and
+ * length, `email`/`url`), shown as the user types: omp 19.4 sends such an answer anyway, so a flag never blocks, and
  * an unanswered field shows only its `required` mark, as omp sends unanswered questions too. `ok` carries the data
  * unless omp's check of the reply would refuse it (an Other text naming a disabled option, same-name fields of
  * different shapes), then the field it refuses and why.

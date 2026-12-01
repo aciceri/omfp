@@ -1508,9 +1508,9 @@ fn mcp_examples() -> Vec<(&'static str, Value)> {
         transport: McpTransport::Stdio,
         target: "npx -y fs-server".to_owned(),
         source: McpSource {
-            path: "/work/checkout/.cursor/mcp.json".to_owned(),
-            workspace_path: Some(".cursor/mcp.json".to_owned()),
-            tool: "cursor".to_owned(),
+            path: "/work/checkout/.claude/.mcp.json".to_owned(),
+            workspace_path: Some(".claude/.mcp.json".to_owned()),
+            tool: "claude".to_owned(),
         },
         state: McpState::Configured,
         checkable: false,
@@ -1982,12 +1982,11 @@ fn live_sessions_take_one_of_omps_voices_by_its_name() {
         .iter()
         .map(|voice| serde_json::to_value(voice).unwrap())
         .collect();
+    let omps = "arbor aube breeze bubbie cove ember haetsal hanul himari juniper leher maple marin \
+                miko neer porto rindo rio rivage selva sol sonna spruce tinta vale viola";
     assert_eq!(
         names,
-        [
-            "arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale"
-        ]
-        .map(|name| json!(name))
+        omps.split(' ').map(|name| json!(name)).collect::<Vec<_>>()
     );
     for voice in LiveVoice::ALL {
         assert_eq!(serde_json::to_value(voice).unwrap(), json!(voice.as_str()));

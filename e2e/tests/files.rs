@@ -286,8 +286,7 @@ async fn a_file_opened_from_a_tool_card_is_edited_reloaded_conflicted_and_diffed
     let name = repo
         .path()
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|name| name.to_string_lossy().into_owned());
     let file = format!("{name}/notes.txt");
     let disk = repo.path().join("notes.txt");
     let rewritten = "alpha\nbeta\nrewritten by the agent\n";

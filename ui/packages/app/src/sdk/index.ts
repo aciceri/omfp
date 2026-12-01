@@ -118,7 +118,11 @@ export {
   widgetTabId,
   workspaceFilePath,
 } from "../vm/files.ts";
-export { fieldQuestions as formFieldQuestions } from "../vm/form/data.ts";
+export {
+  cardQuestion as formCardQuestion,
+  cardTitle as formCardTitle,
+  fieldQuestions as formFieldQuestions,
+} from "../vm/form/data.ts";
 export type {
   ChoiceField as FormChoiceField,
   FormBlock,
@@ -126,6 +130,7 @@ export type {
   FormSection,
   FormSpan,
   HtmlForm,
+  SwipeCard as FormCard,
   TextField as FormTextField,
 } from "../vm/form/parse.ts";
 export {
@@ -161,13 +166,17 @@ export {
   chooseFormOther,
   closedRows,
   type Dialog as InteractionDialog,
+  decideFormCard,
   emptyAskForm,
   emptyFormDraft,
   type FieldDraft as FormFieldDraft,
+  type FormCardVerdict,
   type FormCheck,
   type FormDraft,
   formatCountdown,
+  formCardSwipe,
   formData,
+  formDeckLabel,
   formImageSource,
   formOf,
   isDialog,
@@ -179,6 +188,7 @@ export {
   timeoutMs,
   title as interactionTitle,
   toggleOption,
+  undoFormCard,
 } from "../vm/interaction.ts";
 export { type InterruptedTurn, interruptedTurn } from "../vm/interrupted.ts";
 export {

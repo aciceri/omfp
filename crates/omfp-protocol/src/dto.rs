@@ -275,35 +275,69 @@ pub struct UiSettings {
     pub live_voice: Option<LiveVoice>,
 }
 
-/// A realtime voice of omp's live sessions (PRT-228, UI-999): the voices omp 19.2.0's Codex-backed realtime sessions
+/// A realtime voice of omp's live sessions (PRT-228, UI-999): the voices omp 19.4.0's Codex-backed realtime sessions
 /// accept (`packages/coding-agent/src/live/voices.ts`; omp's `live.voice` takes any name for other endpoints), named as
 /// omp names them; `sol` is omp's default. Any other name does not decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveVoice {
     Arbor,
+    Aube,
     Breeze,
+    Bubbie,
     Cove,
     Ember,
+    Haetsal,
+    Hanul,
+    Himari,
     Juniper,
+    Leher,
     Maple,
+    Marin,
+    Miko,
+    Neer,
+    Porto,
+    Rindo,
+    Rio,
+    Rivage,
+    Selva,
     Sol,
+    Sonna,
     Spruce,
+    Tinta,
     Vale,
+    Viola,
 }
 
 impl LiveVoice {
     /// Every voice, in omp's order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 26] = [
         Self::Arbor,
+        Self::Aube,
         Self::Breeze,
+        Self::Bubbie,
         Self::Cove,
         Self::Ember,
+        Self::Haetsal,
+        Self::Hanul,
+        Self::Himari,
         Self::Juniper,
+        Self::Leher,
         Self::Maple,
+        Self::Marin,
+        Self::Miko,
+        Self::Neer,
+        Self::Porto,
+        Self::Rindo,
+        Self::Rio,
+        Self::Rivage,
+        Self::Selva,
         Self::Sol,
+        Self::Sonna,
         Self::Spruce,
+        Self::Tinta,
         Self::Vale,
+        Self::Viola,
     ];
 
     /// The name omp takes (`live_connect`/`live_start` `voice`, its `live.voice` setting).
@@ -311,14 +345,31 @@ impl LiveVoice {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Arbor => "arbor",
+            Self::Aube => "aube",
             Self::Breeze => "breeze",
+            Self::Bubbie => "bubbie",
             Self::Cove => "cove",
             Self::Ember => "ember",
+            Self::Haetsal => "haetsal",
+            Self::Hanul => "hanul",
+            Self::Himari => "himari",
             Self::Juniper => "juniper",
+            Self::Leher => "leher",
             Self::Maple => "maple",
+            Self::Marin => "marin",
+            Self::Miko => "miko",
+            Self::Neer => "neer",
+            Self::Porto => "porto",
+            Self::Rindo => "rindo",
+            Self::Rio => "rio",
+            Self::Rivage => "rivage",
+            Self::Selva => "selva",
             Self::Sol => "sol",
+            Self::Sonna => "sonna",
             Self::Spruce => "spruce",
+            Self::Tinta => "tinta",
             Self::Vale => "vale",
+            Self::Viola => "viola",
         }
     }
 }

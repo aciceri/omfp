@@ -2,12 +2,16 @@
 //!
 //! The pinned omp's `omp auth export` opens its credential store read-write — it creates a missing one, migrates an
 //! older schema and adds what its own schema lacks — so omfp never runs it on standalone omp's store. omfp finds that
-//! store the way omp 19.2.0 does ([`credential_store`], from the user's environment: the daemon's with
+//! store the way omp 19.4.0 does ([`credential_store`], from the user's environment: the daemon's with
 //! [`SupervisorConfig::user_omp_env`](super::SupervisorConfig::user_omp_env)), has SQLite write a copy of it into a
 //! private snapshot directory under `<data-dir>/login/` with `VACUUM INTO` ([`Snapshot`]), and runs the export on
 //! that copy with omfp's profile environment; the snapshot is removed right after. omfp's omp then stores the logins
 //! with `omp auth import -`, the document going through a pipe only. omfp never reads a credential itself, and MCP
-//! server credentials (`mcp:<server>`) stay behind: only model-provider logins are copied.
+//! server credentials (`mcp_oauth…`) stay behind: only model-provider logins are copied.
+//!
+//! omp 19.4.0 may keep standalone omp's logins sealed (`auth.encrypt`) under a master key in the OS credential vault.
+//! The export opens them with that key; a login it cannot open is left out of its document, never exported as
+//! ciphertext. omfp names the providers whose logins were left out so (`sealed_logins`, `Export::locked_providers`).
 
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
@@ -25,16 +29,17 @@ use tracing::{info, warn};
 use super::{Result, Supervisor, SupervisorError, blocking};
 use crate::omp::{LaunchSpec, StartError};
 
-/// The export document version omfp reads (omp 19.2.0's `omp auth export`).
+/// The export document version omfp reads (omp 19.4.0's `omp auth export`).
 const EXPORT_VERSION: u64 = 1;
 
 /// How long copying the store waits for standalone omp's writers.
 const STORE_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The provider prefix of an MCP server's credential, which is no model-provider login.
-const MCP_PREFIX: &str = "mcp:";
+/// The provider prefix of omp's MCP server credentials (`mcp_oauth:<url>`, `mcp_oauth:profile:<profile>:<url>`, legacy
+/// `mcp_oauth_<random>`), which are no model-provider logins.
+const MCP_PREFIX: &str = "mcp_oauth";
 
-/// The name of omp's credential store in its agent directory (omp 19.2.0's `getAgentDbPath`).
+/// The name of omp's credential store in its agent directory (omp 19.4.0's `getAgentDbPath`).
 const STORE: &str = "agent.db";
 
 /// omp's `auth export` document; fields omfp does not know pass through untouched to `auth import`.
@@ -45,6 +50,9 @@ struct Export {
     credentials: Vec<Entry>,
     #[serde(flatten)]
     rest: Map<String, Value>,
+    /// The providers some of whose sealed logins omp could not open, so left out (`Export::locked_providers`).
+    #[serde(skip)]
+    locked: Vec<String>,
 }
 
 /// One stored credential of the export.
@@ -104,6 +112,64 @@ impl Export {
         }
         OmpLogins { providers }
     }
+
+    /// The providers of `sealed` with fewer logins in this export than active in the store: omp could not open the
+    /// sealed ones (the OS vault was out of reach or holds another key), which an export leaves out.
+    fn locked_providers(&self, sealed: &[Sealed]) -> Vec<String> {
+        sealed
+            .iter()
+            .filter(|sealed| {
+                let exported = self
+                    .credentials
+                    .iter()
+                    .filter(|entry| entry.provider == sealed.provider)
+                    .count();
+                i64::try_from(exported).is_ok_and(|exported| exported < sealed.active)
+            })
+            .map(|sealed| sealed.provider.clone())
+            .collect()
+    }
+}
+
+/// A model provider with logins omp sealed in a store (`auth.encrypt`, omp 19.4.0).
+struct Sealed {
+    provider: String,
+    /// How many of its logins are active, sealed or not.
+    active: i64,
+}
+
+/// The model providers of the store at `path` with active sealed logins (a non-NULL `salt`, omp 19.4.0's auth schema
+/// v9), in first-stored order; none in a store no omp 19.4.0 opened. Reads the `provider`, `salt` and
+/// `disabled_cause` columns only, never a credential.
+fn sealed_logins(path: &Path) -> rusqlite::Result<Vec<Sealed>> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let salted: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('auth_credentials') WHERE name = 'salt')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !salted {
+        return Ok(Vec::new());
+    }
+    let mut statement = db.prepare(
+        "SELECT provider, COUNT(*) FROM auth_credentials WHERE disabled_cause IS NULL \
+         GROUP BY provider HAVING COUNT(salt) > 0 ORDER BY MIN(id)",
+    )?;
+    let sealed = statement
+        .query_map([], |row| {
+            Ok(Sealed {
+                provider: row.get(0)?,
+                active: row.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(sealed
+        .into_iter()
+        .filter(|sealed| !sealed.provider.starts_with(MCP_PREFIX))
+        .collect())
 }
 
 /// What standalone omp has to copy.
@@ -215,7 +281,7 @@ fn profile_name(value: &OsStr) -> Option<String> {
 }
 
 /// The directory of the data files (`agent.db`, `sessions/`, …) of the omp whose environment `var` gives,
-/// `cwd` being its working directory, mirroring omp 19.2.0's `DirResolver` and its `agentSubdir(…, "data")`
+/// `cwd` being its working directory, mirroring omp 19.4.0's `DirResolver` and its `agentSubdir(…, "data")`
 /// (`getAgentDbPath`; `packages/utils/src/dirs.ts`; re-check on an omp upgrade, ENV-020):
 /// - the base root is `path.join(HOME, PI_CONFIG_DIR || ".omp")`;
 /// - the profile is `OMP_PROFILE` when set (empty: the default), else `PI_PROFILE`; a refused name is the default;
@@ -461,6 +527,13 @@ impl Supervisor {
         };
         let logins = export.logins();
         if logins.providers.is_empty() {
+            if !export.locked.is_empty() {
+                return Err(SupervisorError::StandaloneStore(format!(
+                    "standalone omp keeps its logins to {} encrypted (`auth.encrypt`) and the OS \
+                     credential vault did not open them; log in to them in omfp",
+                    export.locked.join(", ")
+                )));
+            }
             return Ok(logins);
         }
         let document = serde_json::to_string(&export)
@@ -490,7 +563,8 @@ impl Supervisor {
     /// another than omfp's profile's (compared as canonical paths), copies it into a [`Snapshot`] and runs
     /// `omp auth export` (DMN-229) on that copy: omfp's omp with omfp's profile environment, its agent directory the
     /// snapshot's (`PI_CODING_AGENT_DIR`, non-empty, so no `.env` file moves it and no XDG directory replaces it), and
-    /// no log below errors. Nothing it writes reaches standalone omp; the snapshot goes once the export ended.
+    /// no log below errors. Nothing it writes reaches standalone omp; the snapshot goes once the export ended. The
+    /// export's `locked` names the providers whose sealed logins it left out (logged).
     async fn standalone(&self) -> Result<Standalone<Export>> {
         if self.inner.shutting_down.load(Ordering::SeqCst) {
             return Err(SupervisorError::ShuttingDown);
@@ -529,6 +603,10 @@ impl Supervisor {
                 Err(CopyError::Gone) => return Ok(Standalone::Absent),
                 Err(error) => return Ok(Standalone::Unreadable(error.to_string())),
             }
+            let sealed = match sealed_logins(&snapshot.store()) {
+                Ok(sealed) => sealed,
+                Err(error) => return Ok(Standalone::Unreadable(error.to_string())),
+            };
             let agent_dir = snapshot.dir().as_os_str().to_owned();
             for key in ["PI_CODING_AGENT_DIR", "OMP_CODING_AGENT_DIR"] {
                 spec.env.push((key.into(), Some(agent_dir.clone())));
@@ -536,12 +614,24 @@ impl Supervisor {
             spec.env
                 .push(("OMP_LOG_LEVEL".into(), Some(OsStr::new("error").to_owned())));
             std::fs::create_dir_all(&spec.cwd)?;
-            launcher.export_logins(&spec).map(Standalone::Exported)
+            launcher
+                .export_logins(&spec)
+                .map(|stdout| Standalone::Exported((stdout, sealed)))
         })
         .await?
         .map_err(auth_error)?;
         Ok(match found {
-            Standalone::Exported(stdout) => Standalone::Exported(Export::parse(&stdout)?),
+            Standalone::Exported((stdout, sealed)) => {
+                let mut export = Export::parse(&stdout)?;
+                export.locked = export.locked_providers(&sealed);
+                if !export.locked.is_empty() {
+                    warn!(
+                        providers = ?export.locked,
+                        "standalone omp's encrypted logins could not be opened: not copied"
+                    );
+                }
+                Standalone::Exported(export)
+            }
             Standalone::Absent => Standalone::Absent,
             Standalone::Unreadable(error) => Standalone::Unreadable(error),
         })
@@ -580,7 +670,8 @@ mod tests {
     fn the_export_groups_providers_in_order_without_mcp_servers() {
         let parsed = export(&serde_json::json!({ "version": 1, "credentials": [
             { "provider": "openai", "credential": { "type": "api_key", "key": "k" } },
-            { "provider": "mcp:fixture", "credential": { "type": "oauth", "access": "a" } },
+            { "provider": "mcp_oauth:profile:default:https://mcp.example/mcp", "credential": { "type": "oauth", "access": "a" } },
+            { "provider": "mcp_oauth_1700000000000_abc", "credential": { "type": "oauth", "access": "a" } },
             { "provider": "anthropic", "credential": { "type": "api_key", "key": "k" } },
             { "provider": "openai", "credential": { "type": "oauth", "access": "a" } },
         ] }))
@@ -602,7 +693,56 @@ mod tests {
         );
         let document = serde_json::to_value(&parsed).unwrap();
         assert_eq!(document["credentials"].as_array().unwrap().len(), 3);
-        assert!(!document.to_string().contains("mcp:"));
+        assert!(!document.to_string().contains("mcp_oauth"));
+    }
+
+    // spec: DMN-229
+    #[test]
+    fn sealed_logins_omp_could_not_open_are_named_and_never_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join(STORE);
+        Connection::open(&store)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE auth_credentials (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL,
+                    credential_type TEXT NOT NULL, data TEXT NOT NULL, salt TEXT DEFAULT NULL,
+                    disabled_cause TEXT DEFAULT NULL);
+                INSERT INTO auth_credentials (provider, credential_type, data, salt, disabled_cause)
+                VALUES
+                    ('openai', 'api_key', '{}', NULL, NULL),
+                    ('anthropic', 'oauth', 'c2VhbGVk', 'c2FsdA==', NULL),
+                    ('openai', 'oauth', 'c2VhbGVk', 'c2FsdA==', NULL),
+                    ('google', 'oauth', 'c2VhbGVk', 'c2FsdA==', 'replaced'),
+                    ('mcp_oauth_1700000000000_abc', 'oauth', 'c2VhbGVk', 'c2FsdA==', NULL);",
+            )
+            .unwrap();
+
+        let sealed = sealed_logins(&store).unwrap();
+        let found: Vec<(&str, i64)> = sealed
+            .iter()
+            .map(|sealed| (sealed.provider.as_str(), sealed.active))
+            .collect();
+        assert_eq!(found, [("openai", 2), ("anthropic", 1)]);
+
+        // omp opened `openai`'s sealed login, not `anthropic`'s: its export leaves that one out.
+        let mut parsed = export(&serde_json::json!({ "version": 1, "credentials": [
+            { "provider": "openai", "credential": { "type": "api_key", "key": "k" } },
+            { "provider": "openai", "credential": { "type": "oauth", "access": "a" } },
+        ] }))
+        .unwrap();
+        parsed.locked = parsed.locked_providers(&sealed);
+        assert_eq!(parsed.locked, ["anthropic"]);
+        let document = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(document.get("locked"), None, "omp's import never sees it");
+
+        // A store no omp 19.4.0 opened has no `salt` column, so no sealed login.
+        let older = dir.path().join("older.db");
+        Connection::open(&older)
+            .unwrap()
+            .execute_batch("CREATE TABLE auth_credentials (id INTEGER PRIMARY KEY, provider TEXT);")
+            .unwrap();
+        assert!(sealed_logins(&older).unwrap().is_empty());
     }
 
     // spec: DMN-229

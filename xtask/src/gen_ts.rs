@@ -312,8 +312,7 @@ fn object_type(
     let required: Vec<&str> = object
         .get("required")
         .and_then(Value::as_array)
-        .map(|required| required.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|required| required.iter().filter_map(Value::as_str).collect());
     let pad = "  ".repeat(indent + 1);
     let mut out = String::from("{\n");
     // Sorted: the output must not depend on serde_json's `preserve_order` feature.

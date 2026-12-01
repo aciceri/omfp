@@ -37,7 +37,7 @@ async fn auth(harness: &Harness, env: &Environment, key: Option<&str>) -> Value 
             "version": 1,
             "credentials": [
                 { "provider": "openai", "credential": { "type": "api_key", "key": key, "source": "login" } },
-                { "provider": "mcp:fixture", "credential": {
+                { "provider": "mcp_oauth_fixture", "credential": {
                     "type": "oauth", "access": key, "refresh": "inert-refresh", "expires": 4_102_444_800_000_i64
                 } }
             ]
@@ -290,7 +290,7 @@ async fn fresh_profile_never_imports_standalone_state_and_mutations_are_bidirect
         1,
         "only the MCP credential remains"
     );
-    assert_eq!(after["credentials"][0]["provider"], "mcp:fixture");
+    assert_eq!(after["credentials"][0]["provider"], "mcp_oauth_fixture");
     let profile_before = snapshot(&profile);
     auth(&harness, &standalone_env, Some("standalone-changed")).await;
     write(
@@ -347,17 +347,15 @@ fn untouched(harness: &Harness) -> Vec<BTreeMap<std::path::PathBuf, [u8; 20]>> {
 
 /// The snapshot directories left in `<data>/login/`.
 fn snapshots(data: &Path) -> Vec<std::path::PathBuf> {
-    std::fs::read_dir(data.join("login"))
-        .map(|entries| {
-            entries
-                .map(|entry| entry.unwrap().path())
-                .filter(|path| {
-                    path.file_name()
-                        .is_some_and(|name| name.to_string_lossy().starts_with("snapshot-"))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    std::fs::read_dir(data.join("login")).map_or_default(|entries| {
+        entries
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("snapshot-"))
+            })
+            .collect()
+    })
 }
 
 /// A requested copy against the pinned omp, standalone omp's store at `store`: only the provider login reaches the
@@ -380,7 +378,7 @@ async fn copy_scenario(store: StandaloneStore) {
         "XDG_CONFIG_HOME".into(),
         Some(standalone_xdg.join("config").into_os_string()),
     ));
-    // An `openai` API key and the `mcp:fixture` MCP server's OAuth credential, stored by omp itself.
+    // An `openai` API key and an MCP server's OAuth credential (`mcp_oauth_fixture`), stored by omp itself.
     auth(&harness, &standalone_env, Some("standalone-key")).await;
     let stored = match store {
         StandaloneStore::Xdg => standalone_xdg.join("data").join("omp").join("agent.db"),

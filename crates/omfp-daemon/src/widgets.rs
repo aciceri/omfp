@@ -405,7 +405,7 @@ impl Widgets {
     /// The names of the built-in widgets (`omfp:<name>`) of the bundle; none without one.
     #[must_use]
     pub fn builtin_names(&self) -> Vec<String> {
-        self.builtin_dir().map(builtin_names).unwrap_or_default()
+        self.builtin_dir().map_or_default(builtin_names)
     }
 
     /// The manifest of the workspace at `workspace` and why it is refused (AGT-010, AGT-011, DMN-082).

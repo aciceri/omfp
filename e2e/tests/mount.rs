@@ -163,8 +163,7 @@ fn views_json(folder: &std::path::Path) -> anyhow::Result<Value> {
 fn side_tabs(manifest: &Value) -> Vec<Value> {
     manifest["views"]["default"]["layout"][3]
         .as_array()
-        .map(|tabs| tabs[2..].to_vec())
-        .unwrap_or_default()
+        .map_or_default(|tabs| tabs[2..].to_vec())
 }
 
 // spec: E2E-79, UI-375, UI-376

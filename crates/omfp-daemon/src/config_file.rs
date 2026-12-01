@@ -22,7 +22,7 @@
 //! show_xdev_notices = false     # show informational MCP mount/unmount notices in the transcript
 //! skin = "crush"                # crush | boring
 //! recent_threads = 20           # hidden threads a window keeps followed, 0..=100 or "all"
-//! live_voice = "sol"            # arbor | breeze | cove | ember | juniper | maple | sol | spruce | vale (omp's voices)
+//! live_voice = "sol"            # one of omp's 26 voices: arbor | aube | breeze | … | sol | … | vale | viola (PRT-228)
 //!
 //! [ui.fonts]
 //! prose = "Literata, serif"

@@ -719,7 +719,7 @@
     },
     {
       "id": "live.voice",
-      "title": "Voice of live sessions (:voice arbor|breeze|cove|ember|juniper|maple|sol|spruce|vale)",
+      "title": "Voice of live sessions (:voice <voice>: one of omp's voices, sol by default)",
       "aliases": [
         "voice"
       ]

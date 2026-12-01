@@ -59,11 +59,16 @@ webkit2gtk = { workspace = true, optional = true }
 # the daemon idles; glibc's malloc keeps it in its arenas.
 tikv-jemallocator.workspace = true
 
-# macOS (M11, S-15): the menu bar item through Tauri's tray (tray-icon, AppKit's NSStatusItem); the page's
-# notifications through Foundation's user notification center (UI-252); the app icon through AppKit (UI-222); the wait
-# for WebKit's `localStorage` commit at exit through SQLite (UI-250, the daemon's rusqlite).
+# macOS (M11, S-15): the menu bar item through Tauri's tray (tray-icon, AppKit's NSStatusItem); the child webviews of
+# the native web views through Tauri's `unstable` API (UI-686; macOS only: on Linux it would move the window's page out
+# of the box the GTK web views overlay, UI-682); the page's notifications through Foundation's user notification center
+# (UI-252); the app icon through AppKit (UI-222); the wait for WebKit's `localStorage` commit at exit through SQLite
+# (UI-250, the daemon's rusqlite).
 [target.'cfg(target_os = "macos")'.dependencies]
-tauri = { workspace = true, optional = true, features = ["tray-icon"] }
+tauri = { workspace = true, optional = true, features = [
+  "tray-icon",
+  "unstable",
+] }
 objc2 = { workspace = true, optional = true }
 objc2-app-kit = { workspace = true, optional = true }
 objc2-foundation = { workspace = true, optional = true }

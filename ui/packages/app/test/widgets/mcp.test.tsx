@@ -121,7 +121,7 @@ describe("omfp:mcp", () => {
     expect(hint).toContain("Add them to this workspace's /work/w1/.omp/mcp.json");
     expect(hint).toContain('"command": "<program>"');
     expect(hint).toContain('"type": "http"');
-    expect(hint).toContain("Cursor (.cursor/)");
+    expect(hint).toContain("Codex (.codex/config.toml)");
     expect(hint).not.toContain("every workspace");
   });
 

@@ -100,10 +100,6 @@
   left: 0;
 }
 
-.xterm .xterm-scroll-area {
-  visibility: hidden;
-}
-
 .xterm-char-measure-element {
   position: absolute;
   top: 0;
@@ -140,8 +136,14 @@
 }
 
 .xterm .xterm-accessibility-tree {
+  font-family: monospace;
   user-select: text;
   white-space: pre;
+}
+
+.xterm .xterm-accessibility-tree > div {
+  width: fit-content;
+  transform-origin: left;
 }
 
 .xterm .live-region {
@@ -225,4 +227,29 @@
 .xterm-decoration-top {
   position: relative;
   z-index: 2;
+}
+
+/*
+ * The scrollbar, from VS Code's scrollbar.css. xterm.js colors its slider from the theme (`scrollbarSlider*`, by
+ * default the foreground) and creates neither arrows nor shadows, so their rules are left out.
+ */
+
+.xterm .xterm-scrollable-element > .scrollbar {
+  cursor: default;
+}
+
+.xterm .xterm-scrollable-element > .visible {
+  z-index: 11;
+  background: transparent;
+  opacity: 1;
+  transition: opacity 100ms linear;
+}
+
+.xterm .xterm-scrollable-element > .invisible {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.xterm .xterm-scrollable-element > .invisible.fade {
+  transition: opacity 800ms linear;
 }

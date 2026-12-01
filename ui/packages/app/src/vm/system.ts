@@ -23,8 +23,9 @@ const SYSTEM_NOTICE_SOURCES: readonly string[] = ["xdev", "toolCommands"];
 /** The `customType` of the spoken conversation of an ended live session (DMN-113). */
 const VOICE_LOG = "omfp-voice";
 
-const SYSTEM_NOTICE_OPEN = "<system-notice>";
-const SYSTEM_NOTICE_TAGS = /<\/?system-notice>/g;
+/** A `<system-notice>` opening tag, with or without attributes (`<system-notice id="mcp-instructions">`). */
+const SYSTEM_NOTICE_OPEN = /^<system-notice[\s>]/;
+const SYSTEM_NOTICE_TAGS = /<\/?system-notice\b[^>]*>/g;
 
 /** The system row of `message`, `undefined` when it is not omp's bookkeeping. */
 export function systemMessage(message: AgentMessage): SystemRow | undefined {
@@ -35,7 +36,7 @@ export function systemMessage(message: AgentMessage): SystemRow | undefined {
   if (message.customType === VOICE_LOG) {
     return voiceRow(raw, message.details);
   }
-  if (message.display !== false && !raw.trimStart().startsWith(SYSTEM_NOTICE_OPEN)) {
+  if (message.display !== false && !SYSTEM_NOTICE_OPEN.test(raw.trimStart())) {
     return undefined;
   }
   const text = raw.replace(SYSTEM_NOTICE_TAGS, "").trim();

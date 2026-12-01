@@ -2027,7 +2027,7 @@ mod portal {
     use std::process::{Child, Command, Stdio};
     use std::sync::mpsc;
 
-    use gio::glib::{self, ToVariant as _};
+    use gio::glib::{self, variant::ToVariant as _};
 
     use super::{desktop_with, web_bundle};
 
@@ -2088,41 +2088,34 @@ mod portal {
                             .lookup_interface(PORTAL_SETTINGS)
                             .unwrap();
                         let _registration = connection
-                            .register_object(
-                                PORTAL_PATH,
-                                &interface,
-                                move |connection, _, _, _, _, parameters, invocation| {
-                                    let (namespace, key) =
-                                        parameters.get::<(String, String)>().unwrap_or_default();
-                                    if namespace != "org.freedesktop.appearance"
-                                        || key != "color-scheme"
-                                    {
-                                        invocation.return_dbus_error(
-                                            "org.freedesktop.portal.Error.NotFound",
-                                            "no such setting",
-                                        );
-                                        return;
-                                    }
-                                    invocation
-                                        .return_value(Some(&(initial.to_variant(),).to_variant()));
-                                    if let Some(then) = then {
-                                        connection
-                                            .emit_signal(
-                                                None,
-                                                PORTAL_PATH,
-                                                PORTAL_SETTINGS,
-                                                "SettingChanged",
-                                                Some(
-                                                    &(namespace, key, then.to_variant())
-                                                        .to_variant(),
-                                                ),
-                                            )
-                                            .unwrap();
-                                    }
-                                },
-                                |_, _, _, _, _| "".to_variant(),
-                                |_, _, _, _, _, _| false,
-                            )
+                            .register_object(PORTAL_PATH, &interface)
+                            .method_call(move |connection, _, _, _, _, parameters, invocation| {
+                                let (namespace, key) =
+                                    parameters.get::<(String, String)>().unwrap_or_default();
+                                if namespace != "org.freedesktop.appearance"
+                                    || key != "color-scheme"
+                                {
+                                    invocation.return_dbus_error(
+                                        "org.freedesktop.portal.Error.NotFound",
+                                        "no such setting",
+                                    );
+                                    return;
+                                }
+                                invocation
+                                    .return_value(Some(&(initial.to_variant(),).to_variant()));
+                                if let Some(then) = then {
+                                    connection
+                                        .emit_signal(
+                                            None,
+                                            PORTAL_PATH,
+                                            PORTAL_SETTINGS,
+                                            "SettingChanged",
+                                            Some(&(namespace, key, then.to_variant()).to_variant()),
+                                        )
+                                        .unwrap();
+                                }
+                            })
+                            .build()
                             .unwrap();
                         // Owned after the object is registered, so the window never sees the name without it.
                         connection

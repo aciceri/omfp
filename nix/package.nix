@@ -73,7 +73,7 @@ rustPlatform.buildRustPackage {
   cargoLock = {
     lockFile = ../Cargo.lock;
     # The omp-rpc git dependency (the oh-my-pi tag of ENV-010); changes with every omp upgrade (ENV-020).
-    outputHashes."omp-rpc-0.1.0" = "sha256-m5KNiozZE+F5QmmqLW4ELqdOStRc3nXAi7nqQiRg2so=";
+    outputHashes."omp-rpc-0.1.0" = "sha256-vzQog5Z5s9HjeGSumhxQkq363bowagyXDq7ztUB8eR0=";
   };
 
   cargoBuildFlags = [

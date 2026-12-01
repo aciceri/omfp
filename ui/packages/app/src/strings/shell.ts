@@ -354,7 +354,7 @@ export const shell = {
       `Add them to this workspace's ${projectConfig}, as ` +
       '{ "mcpServers": { "<name>": { "command": "<program>", "args": [] } } } or ' +
       '{ "mcpServers": { "<name>": { "type": "http", "url": "<url>" } } }. oh-my-pi also reads the configs of ' +
-      "Claude Code (.claude/), Cursor (.cursor/) and VS Code (.vscode/mcp.json).",
+      "Claude Code (.claude/), Codex (.codex/config.toml) and OpenCode (opencode.json).",
     workspaceOnly: "No thread selected: the servers configured for this workspace, not checked.",
     notRunning: "The thread is not running: its servers start with it.",
     checked: "Checked by the thread's oh-my-pi.",
@@ -954,7 +954,7 @@ export const shell = {
     theme:
       "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one)",
     density: "Density (compact, normal)",
-    voice: "Voice of live sessions (:voice arbor|breeze|cove|ember|juniper|maple|sol|spruce|vale)",
+    voice: "Voice of live sessions (:voice <voice>: one of omp's voices, sol by default)",
     set: "Change a setting (:set key=value)",
     cmdline: "Open the command line",
     search: "Search the current conversation",

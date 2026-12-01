@@ -306,7 +306,7 @@ pub enum ThreadWorkspace {
 }
 
 /// omp's `--approval-mode` (`tools.approvalMode`): which tool calls omp asks the user to approve (DMN-074, DMN-210).
-/// omp 19.2.0 exits at startup on any other value.
+/// omp 19.4.0 exits at startup on any other value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalMode {
@@ -731,7 +731,8 @@ pub enum InteractionResponse {
     Cancelled,
     /// Answers `ask`: one entry per question, in order (DMN-054).
     Answers(Vec<AskAnswer>),
-    /// Answers `form`: the submitted values by control `name` (a string, a number or a string array), DMN-055.
+    /// Answers `form`: the submitted values by control `name` (a string, a number, a string array, or a `<booldeck>`
+    /// card's boolean, skipped cards omitted), DMN-055.
     Data(serde_json::Map<String, Value>),
 }
 

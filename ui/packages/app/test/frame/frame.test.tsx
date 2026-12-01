@@ -10,6 +10,7 @@ import { Frame, type FrameProps } from "../../src/frame/frame.tsx";
 import { LOGIN_RUN } from "../../src/frame/login.tsx";
 import type { NotificationPort } from "../../src/frame/notifications.ts";
 import { COARSE_POINTER, SHORT_TOUCH_SCREEN } from "../../src/frame/responsive.ts";
+import { VOICES } from "../../src/frame/set.ts";
 import { Toasts } from "../../src/frame/status.tsx";
 import {
   chooseView,
@@ -489,9 +490,7 @@ describe("frame", () => {
     const input = screen.getByTestId("command-line-input");
     await user.type(input, "voice ");
     expect(screen.getAllByTestId("command-option").map((option) => option.dataset.value)).toEqual(
-      ["arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale"].map(
-        (voice) => `voice ${voice}`,
-      ),
+      VOICES.map((voice) => `voice ${voice}`),
     );
     await user.type(input, "maple{Enter}");
     expect(client.callsTo("settings.set").map((call) => call.params)).toEqual([{ ui: { liveVoice: "maple" } }]);

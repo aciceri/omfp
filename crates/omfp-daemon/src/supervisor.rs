@@ -1418,8 +1418,7 @@ impl Supervisor {
                         state
                             .live
                             .as_ref()
-                            .map(|live| live.transcript.clone())
-                            .unwrap_or_default()
+                            .map_or_default(|live| live.transcript.clone())
                     });
                     if let Some(spoken) = crate::voice_log::Spoken::from_lines(&lines) {
                         lock(&actor.voice_logs).push(spoken);
@@ -1474,8 +1473,7 @@ impl Supervisor {
             state
                 .live
                 .as_ref()
-                .map(|live| live.transcript.clone())
-                .unwrap_or_default()
+                .map_or_default(|live| live.transcript.clone())
         });
         let path = self.inner.data.thread_live_transcript(&actor.id);
         if let Err(error) = crate::voice_log::write_transcript(&path, &lines) {

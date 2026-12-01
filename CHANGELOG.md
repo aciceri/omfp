@@ -20,12 +20,44 @@ The version's section is also the source of the GitHub release notes.
   instead of WebKit's: *Cut*, *Copy*, *Paste* and *Select all* where they apply, *Open link in browser* and *Copy
   link* on a link, *Copy image address* on an image, *Back*, *Forward* and *Reload*. Shift-right-click still opens
   WebKit's menu.
+- `ask` forms can ask quick yes/no questions as a deck of cards (omp 19.4's `<booldeck>`), one card at a time with its
+  pictures and diagrams: answer with Yes / No / Skip / Undo, the keyboard (→ ← ↑ ↓) or a swipe. Forms also draw
+  Mermaid diagrams and show `<mark>` text highlighted.
+- `:voice` and `[ui] live_voice` offer omp 19.4's 26 live voices (17 new, such as `aube`, `marin`, `viola`).
+
+### Changed
+
+- omfp runs omp 19.4.0 (from 19.2.0). Highlights from omp's changelog: subagents no longer start subagents of their
+  own by default (`task.maxRecursionDepth: 1`), logging out also signs the login out at providers that support it,
+  MCP servers connecting mid-conversation no longer rewrite the system prompt, `bash` results end with bracketed
+  notices (`[exit code 3]`), and omp no longer reads other agents' user configuration. System prompt overrides and
+  command templates in your omp configuration now use omp's Jinja-like syntax: see omp's system prompt guide.
+- The MCP servers panel lists exactly the project configs omp 19.4 reads: `.omp/`, `.claude/`, `.codex/config.toml`,
+  `opencode.json[c]` and `.opencode/`, then the root `mcp.json` and `.mcp.json`. Cursor and VS Code configs are no
+  longer listed (omp stopped reading them in 19.3); widgets can call remote MCP servers of Codex and OpenCode configs.
+- omfp's own omp keeps its logins unencrypted (`OMP_AUTH_ENCRYPT=0`), as before: omp 19.4 would otherwise encrypt a
+  new credential store and MCP servers could no longer use their logins. A login that is still encrypted now fails
+  with a clear message instead of being misread. Copying logins from your own omp skips the ones it keeps encrypted
+  and cannot open, and no longer copies MCP server logins.
+- Spoken requests of a live session reach the agent with omp's notice that its final answer is read aloud, so it
+  answers in speakable prose.
+- The terminal runs on xterm.js 6: its scrollbar is a thin overlay in the terminal's colours, and Alt+Arrow keys send
+  the standard `ESC[1;3D`/`ESC[1;3C` instead of acting like Ctrl+Arrow (bind them in your shell to jump by word, e.g.
+  `bindkey '^[[1;3D' backward-word` in zsh).
+- Threads of a fresh profile start their omps in parallel again: omp 19.4 creates its database safely when several
+  start at once.
 
 ### Fixed
 
 - On Linux, web pages in widgets no longer refuse to open with "its web process cannot be sandboxed on this system"
   where the sandbox works: omfp's check of the sandbox could fail on a GL context it did not need, and then kept every
   page closed until omfp restarted. A failed check is now tried again after 30 s.
+- Live voice no longer fails to start when the thread's title, workspace or conversation contains `{{`, `{%` or `{#`
+  (omp 19.4's template syntax).
+- Tool cards of commands run through `bash` (`lsp`, `ast_grep`, …) no longer show bash's exit line in their output.
+- omp's MCP instruction notices and other `<system-notice id=…>` messages show as a muted system row instead of their
+  raw tag; `/schedule` is refused as needing omp's terminal instead of reaching the model as text.
+- A root `.mcp.json` next to a root `mcp.json` is listed too.
 - On Linux, a new `omfp desktop` window takes the keys at once: until a click in it, keys such as a widget's `Ctrl-l`
   did nothing.
 - Web pages in widgets (`WebView`, `omfp:web`) no longer lose their sign-ins when several `omfp desktop` windows are

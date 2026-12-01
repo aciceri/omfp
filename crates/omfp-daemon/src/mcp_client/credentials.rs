@@ -1,8 +1,12 @@
 //! omp's MCP OAuth credentials in its `agent.db` (DMN-352, DMN-353): the daemon reads the login omp made for a
-//! server and refreshes it the way omp 19.2.0 does (`mcp/oauth-credentials.ts`, `ai/src/auth/refresh.ts`): under the
+//! server and refreshes it the way omp 19.4.0 does (`mcp/oauth-credentials.ts`, `ai/src/auth/refresh.ts`): under the
 //! row's lease in `auth_credential_refresh_leases`, written back by compare-and-set, so a thread's omp and the daemon
 //! never spend each other's rotated refresh tokens. The database's own triggers bump `auth_change_revision`, which
 //! tells running omp processes the row changed.
+//!
+//! omp 19.4.0 may seal a row (`auth.encrypt`): its `data` is then AES-GCM ciphertext under a master key in the OS
+//! vault, marked by a non-NULL `salt` (auth schema v9). The daemon never opens, sends or writes a sealed row; omfp's
+//! omps run with `OMP_AUTH_ENCRYPT=0` (DMN-915), which keeps rows plaintext and has omp unseal those it can open.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -43,6 +47,8 @@ pub(super) enum CredentialError {
     Store(#[from] rusqlite::Error),
     #[error("the token refresh failed: {0}")]
     Refresh(String),
+    #[error("omp keeps this login encrypted (`auth.encrypt`) until a thread's omp decrypts it")]
+    Sealed,
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -78,6 +84,8 @@ fn credential_ids(remote: &Remote, explicit_only: bool) -> Vec<String> {
 struct Row {
     id: i64,
     data: String,
+    /// omp sealed `data` (a non-NULL `salt`): it is ciphertext.
+    sealed: bool,
 }
 
 fn open(db: &Path) -> Result<Option<Connection>> {
@@ -92,21 +100,44 @@ fn open(db: &Path) -> Result<Option<Connection>> {
     Ok(Some(conn))
 }
 
+/// Whether `auth_credentials` has omp 19.4.0's `salt` column. omp adds it on every open, so only a store no omp
+/// 19.4.0 opened yet lacks it, and holds no sealed row then.
+fn has_salt(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('auth_credentials') WHERE name = 'salt')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// The column expression telling whether a row is sealed.
+fn sealed_column(conn: &Connection) -> Result<&'static str> {
+    Ok(if has_salt(conn)? {
+        "salt IS NOT NULL"
+    } else {
+        "0"
+    })
+}
+
+fn to_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+    Ok(Row {
+        id: row.get(0)?,
+        data: row.get(1)?,
+        sealed: row.get(2)?,
+    })
+}
+
 /// The first active OAuth row of the first id that has one, as omp's `credentials.get` picks it.
 fn read_row(conn: &Connection, ids: &[String]) -> Result<Option<Row>> {
-    let mut statement = conn.prepare_cached(
-        "SELECT id, data FROM auth_credentials \
-         WHERE provider = ?1 AND credential_type = 'oauth' AND disabled_cause IS NULL ORDER BY id ASC LIMIT 1",
-    )?;
+    let sql = format!(
+        "SELECT id, data, {} FROM auth_credentials \
+         WHERE provider = ?1 AND credential_type = 'oauth' AND disabled_cause IS NULL \
+         ORDER BY id ASC LIMIT 1",
+        sealed_column(conn)?
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
     for id in ids {
-        let row = statement
-            .query_row([id], |row| {
-                Ok(Row {
-                    id: row.get(0)?,
-                    data: row.get(1)?,
-                })
-            })
-            .optional()?;
+        let row = statement.query_row([id], to_row).optional()?;
         if row.is_some() {
             return Ok(row);
         }
@@ -117,14 +148,13 @@ fn read_row(conn: &Connection, ids: &[String]) -> Result<Option<Row>> {
 fn read_by_id(conn: &Connection, id: i64) -> Result<Option<Row>> {
     Ok(conn
         .query_row(
-            "SELECT id, data FROM auth_credentials WHERE id = ?1 AND disabled_cause IS NULL",
+            &format!(
+                "SELECT id, data, {} FROM auth_credentials \
+                 WHERE id = ?1 AND disabled_cause IS NULL",
+                sealed_column(conn)?
+            ),
             [id],
-            |row| {
-                Ok(Row {
-                    id: row.get(0)?,
-                    data: row.get(1)?,
-                })
-            },
+            to_row,
         )
         .optional()?)
 }
@@ -160,13 +190,23 @@ fn release_lease(conn: &Connection, row: i64, owner: &str) -> Result<()> {
     Ok(())
 }
 
-/// omp's `tryUpdateAuthCredentialIfMatches` with its lease fence: writes `data` only over the row as read, while this
-/// owner still holds the lease.
+/// omp's `tryUpdateAuthCredentialIfMatches` with its lease fence: writes `data` only over the plaintext row as read,
+/// while this owner still holds the lease. The row stays plaintext (`salt` NULL), which omp reads whatever its own
+/// `auth.encrypt`; omp 19.4.0 compares the stored credential, not its bytes, so its own CAS still matches it.
 fn save(conn: &Connection, row: i64, expected: &str, data: &str, owner: &str) -> Result<bool> {
+    let plaintext = if has_salt(conn)? {
+        " AND salt IS NULL"
+    } else {
+        ""
+    };
     let changed = conn.execute(
-        "UPDATE auth_credentials SET data = ?1, updated_at = CAST(strftime('%s','now') AS INTEGER) \
-         WHERE id = ?2 AND data = ?3 AND disabled_cause IS NULL AND EXISTS ( \
-           SELECT 1 FROM auth_credential_refresh_leases WHERE credential_id = ?2 AND owner = ?4 AND expires_at_ms > ?5)",
+        &format!(
+            "UPDATE auth_credentials SET data = ?1, \
+             updated_at = CAST(strftime('%s','now') AS INTEGER) \
+             WHERE id = ?2 AND data = ?3 AND disabled_cause IS NULL{plaintext} AND EXISTS ( \
+             SELECT 1 FROM auth_credential_refresh_leases \
+             WHERE credential_id = ?2 AND owner = ?4 AND expires_at_ms > ?5)"
+        ),
         params![data, row, expected, owner, now_ms()],
     )?;
     Ok(changed == 1)
@@ -204,7 +244,7 @@ fn text(fields: &Map<String, Value>, key: &str) -> Option<String> {
 
 /// Where a refresh goes (omp's `selectMcpOAuthRefreshMaterial`): the credential's own fields when it carries a
 /// `tokenUrl`, else the entry's `auth` block (credentials minted before omp stored them); the scope the grant holds
-/// always comes from the credential (omp 19.2, `refreshManagedMcpOAuthCredential`).
+/// always comes from the credential (omp 19.4.0, `refreshManagedMcpOAuthCredential`).
 struct Material {
     token_url: String,
     client_id: Option<String>,
@@ -499,12 +539,14 @@ impl Credentials {
                 }
                 // A peer that took a lapsed lease saved first: its row is the one to use.
                 warn!("the refreshed MCP token was not saved: another process changed the row");
-                Ok(read_by_id(conn, id)?.and_then(|row| {
-                    parse(&row.data).map(|stored| Token {
+                match read_by_id(conn, id)? {
+                    Some(row) if row.sealed => Err(CredentialError::Sealed),
+                    Some(row) => Ok(parse(&row.data).map(|stored| Token {
                         data: row.data,
                         access: stored.access,
-                    })
-                }))
+                    })),
+                    None => Ok(None),
+                }
             },
             None,
         )
@@ -524,6 +566,10 @@ fn look(
     let Some(row) = read_row(conn, ids)? else {
         return Ok(Step::None);
     };
+    // Only omp, with the vault's key, can tell which login it holds: no later row may stand in for it.
+    if row.sealed {
+        return Err(CredentialError::Sealed);
+    }
     let Some(stored) = parse(&row.data) else {
         return Ok(Step::None);
     };
@@ -546,7 +592,7 @@ fn look(
             release_lease(conn, row.id, owner)?;
             return Ok(Step::None);
         };
-        if again.data != row.data {
+        if again.sealed || again.data != row.data {
             release_lease(conn, row.id, owner)?;
             return Ok(Step::Wait(0));
         }
@@ -575,11 +621,12 @@ pub(super) mod tests {
 
     use super::*;
 
-    /// The tables of omp 19.2.0's `agent.db` the daemon touches, with omp's revision trigger on credential updates.
+    /// The tables of omp 19.4.0's `agent.db` the daemon touches (auth schema v9, with `salt`), with omp's revision
+    /// trigger on credential updates.
     pub(in crate::mcp_client) const SCHEMA: &str = "
         CREATE TABLE auth_credentials (
             id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, credential_type TEXT NOT NULL,
-            data TEXT NOT NULL, disabled_cause TEXT DEFAULT NULL, identity_key TEXT DEFAULT NULL,
+            data TEXT NOT NULL, salt TEXT DEFAULT NULL, disabled_cause TEXT DEFAULT NULL, identity_key TEXT DEFAULT NULL,
             created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)),
             updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)));
         CREATE TABLE auth_credential_refresh_leases (
@@ -598,11 +645,15 @@ pub(super) mod tests {
     }
 
     fn fixture() -> Fixture {
+        fixture_with(SCHEMA)
+    }
+
+    fn fixture_with(schema: &str) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("agent.db");
         Connection::open(&db)
             .unwrap()
-            .execute_batch(SCHEMA)
+            .execute_batch(schema)
             .unwrap();
         Fixture {
             credentials: Credentials::new(db.clone()),
@@ -610,6 +661,9 @@ pub(super) mod tests {
             _dir: dir,
         }
     }
+
+    /// A salt as omp 19.4.0's `CredentialCipher.seal` writes it: 16 bytes, base64.
+    const SALT: &str = "AAECAwQFBgcICQoLDA0ODw==";
 
     impl Fixture {
         fn conn(&self) -> Connection {
@@ -624,6 +678,26 @@ pub(super) mod tests {
             )
             .unwrap();
             conn.last_insert_rowid()
+        }
+
+        /// Seals row `id` as omp 19.4.0 does with `auth.encrypt`: base64 ciphertext in `data`, its salt beside it.
+        fn seal(&self, id: i64) {
+            self.conn()
+                .execute(
+                    "UPDATE auth_credentials SET data = ?2, salt = ?3 WHERE id = ?1",
+                    params![id, "q83vASNFZ4mrze8BI0VniQ==", SALT],
+                )
+                .unwrap();
+        }
+
+        fn salt(&self, id: i64) -> Option<String> {
+            self.conn()
+                .query_row(
+                    "SELECT salt FROM auth_credentials WHERE id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .unwrap()
         }
 
         fn data(&self, id: i64) -> Value {
@@ -841,6 +915,84 @@ pub(super) mod tests {
         );
         assert_eq!(f.revision(), 1, "omp's trigger saw the update");
         assert_eq!(f.leases(), 0, "the lease was given back");
+        assert_eq!(
+            f.salt(id),
+            None,
+            "written in plaintext, which omp reads whatever its `auth.encrypt`"
+        );
+    }
+
+    // spec: DMN-352
+    #[tokio::test]
+    async fn a_sealed_login_is_reported_and_neither_sent_nor_written() {
+        let f = fixture();
+        let (server, token_url) = token_server().await;
+        let id = f.insert(&keyed(), &stored(&token_url, now_ms() + 60_000));
+        // A later plaintext row of the same server must not stand in for the sealed one.
+        f.insert(&keyed(), &stored(&token_url, now_ms() + 3_600_000));
+        f.seal(id);
+        let revision = f.revision();
+
+        for force in [false, true] {
+            let got = f
+                .credentials
+                .token(&Client::new(), &remote(URL, None), false, None, force)
+                .await;
+            assert!(matches!(got, Err(CredentialError::Sealed)), "{got:?}");
+        }
+        let message = CredentialError::Sealed.to_string();
+        assert!(message.contains("encrypted"), "{message}");
+        assert_eq!(server.forms.lock().unwrap().len(), 0, "no token spent");
+        assert_eq!(f.revision(), revision, "the sealed row was not written");
+        assert_eq!(f.salt(id).as_deref(), Some(SALT));
+        assert_eq!(f.leases(), 0);
+    }
+
+    // spec: DMN-353
+    #[test]
+    fn a_row_sealed_since_it_was_read_is_never_overwritten() {
+        let f = fixture();
+        let id = f.insert(
+            &keyed(),
+            &stored("https://auth.example/token", now_ms() + 60_000),
+        );
+        let conn = f.conn();
+        let ids = [keyed()];
+        let step = look(&conn, &ids, "omfp-a", None, None, false).unwrap();
+        let Step::Refresh(refreshing) = step else {
+            panic!("the lease was not taken");
+        };
+
+        // omp sealed the row meanwhile; its `data` is kept here to show the `salt` alone stops the write.
+        conn.execute(
+            "UPDATE auth_credentials SET salt = ?2 WHERE id = ?1",
+            params![id, SALT],
+        )
+        .unwrap();
+        let saved = save(&conn, id, &refreshing.row.data, "{}", "omfp-a").unwrap();
+
+        assert!(!saved);
+        assert_eq!(f.data(id)["access"], "access-0");
+        let next = look(&conn, &ids, "omfp-b", None, None, false);
+        assert!(matches!(next, Err(CredentialError::Sealed)));
+    }
+
+    // spec: DMN-353
+    #[tokio::test]
+    async fn a_store_no_omp_19_4_opened_yet_is_read_and_refreshed_without_a_salt_column() {
+        let f = fixture_with(&SCHEMA.replace("salt TEXT DEFAULT NULL, ", ""));
+        let (_server, token_url) = token_server().await;
+        let id = f.insert(&keyed(), &stored(&token_url, now_ms() + 60_000));
+
+        let token = f
+            .credentials
+            .token(&Client::new(), &remote(URL, None), false, None, false)
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(token.access, "access-1");
+        assert_eq!(f.data(id)["refresh"], "refresh-1");
     }
 
     // spec: DMN-353

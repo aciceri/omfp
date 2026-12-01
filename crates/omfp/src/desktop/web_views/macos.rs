@@ -138,7 +138,7 @@ impl Engine for Children {
         let new_window_origin = self.origin.clone();
         let (opener, opened, windows) = (self.window.clone(), id.to_owned(), setup.windows);
         let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
-            .data_store_identifier(self.store)
+            .profile_identifier(self.store)
             // UI-684: no permission. Wry grants a request nobody answers, and the app may hold the microphone for live
             // voice (UI-251).
             .on_permission_request(|_, _| PermissionResponse::Deny)

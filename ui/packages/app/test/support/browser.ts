@@ -1,10 +1,10 @@
 /**
- * `eval` calls driving omp's browser, as omp 19.2.0 sends them to an RPC host (UI-870..UI-872). The recorded fixtures
+ * `eval` calls driving omp's browser, as omp 19.4.0 sends them to an RPC host (UI-870..UI-872). The recorded fixtures
  * cannot hold one: the contract tests run omp behind `DenyProxy`, where its Chromium can be neither downloaded nor
  * reached. The shapes follow omp's sources: each cell's `statusEvents` hold `{ op: "browser", detail }` from
- * `describeBrowserCall` (`tools/browser.ts`) and `{ op, error }` for a failed call (`eval/js/tool-bridge.ts`); a
- * screenshot is an image of the call's content marked `detail: "original"` (`tools/browser/screenshot.ts`), in
- * `details.images` while the call runs (`tools/eval.ts`).
+ * `describeBrowserCall` (`tools/browser/actions.ts`) and `{ op, error }` for a failed call
+ * (`eval/js/tool-bridge.ts`); a screenshot is an image of the call's content marked `detail: "original"`
+ * (`tools/browser/screenshot.ts`), in `details.images` while the call runs (`tools/eval.ts`).
  */
 
 import type { JsonObject, ThreadEvent } from "@omfp/core";

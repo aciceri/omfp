@@ -134,8 +134,7 @@ async fn a_file_outside_the_workspace_opens_read_only_from_its_tool_card_and_fro
     let worktree = elsewhere
         .path()
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|name| name.to_string_lossy().into_owned());
     let journey = Journey::start(vec![
         Step::reply(Reply::tool_calls(vec![ToolCall::new(
             "call_read_1",

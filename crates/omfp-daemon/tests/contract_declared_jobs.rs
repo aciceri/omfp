@@ -137,7 +137,7 @@ async fn thread(client: &mut Client, workspace_id: &str, thread_id: &str) -> Val
 fn local_minute(at_ms: i64) -> String {
     jiff::Timestamp::from_millisecond(at_ms)
         .unwrap()
-        .to_zoned(jiff::tz::TimeZone::system())
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime("%Y-%m-%d %H:%M")
         .to_string()
 }

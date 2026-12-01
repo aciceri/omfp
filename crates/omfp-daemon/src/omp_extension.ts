@@ -2,12 +2,14 @@
 // root every omp gets with `--extension`.
 // - `/omfp-voice-log <json>` appends the spoken conversation of a live voice session, `{ content, turns }` built by
 //   the daemon, to the session as one `custom` message, without a turn (DMN-113).
-// - Each request the live voice delegates (omp's `live-delegation` message) reaches the model marked as relayed by the
-//   voice, with the session's transcript when it arrived (DMN-116). The daemon keeps the running session's transcript
-//   in the file named by `OMFP_LIVE_TRANSCRIPT`; the first model request after a delegation copies it into the session
-//   as a `custom` entry (never sent to the model), so the request reads the same on every later model call and after a
-//   restart. Only delegations made since this omp started get a copy: a live session ends with its omp, so the file
-//   never holds the words of an older delegation's session, and one without a copy gets no transcript.
+// - Each request the live voice delegates (omp's `live-delegation` message) reaches the model marked as worded by the
+//   voice, with the session's transcript when it arrived (DMN-116). omp 19.4.0 puts its own notice (the request was
+//   spoken, the answer is read aloud: `live/prompts/voice-request.md`) before the content this extension marks. The
+//   daemon keeps the running session's transcript in the file named by `OMFP_LIVE_TRANSCRIPT`; the first model
+//   request after a delegation copies it into the session as a `custom` entry (never sent to the model), so the
+//   request reads the same on every later model call and after a restart. Only delegations made since this omp
+//   started get a copy: a live session ends with its omp, so the file never holds the words of an older delegation's
+//   session, and one without a copy gets no transcript.
 
 import { readFileSync } from "node:fs";
 
@@ -57,11 +59,11 @@ const DELEGATION = "live-delegation";
 /** The session entry holding the transcript a delegation was sent with. */
 const SNAPSHOT = "omfp-voice-transcript";
 
+/** What omp's notice leaves out: who worded the request, and that the user's own words in the transcript win. */
 const NOTE =
-  "Relayed by the realtime voice model of a live voice session, not typed by the user: the request is that " +
-  "model's wording of what the user said aloud, and it reads your final answer to the user. The voice " +
-  "conversation is the transcript of this session so far (speech recognition, so expect misheard words): " +
-  "the user's own words, which win when the request and the conversation disagree.";
+  "The voice model worded this request from what the user said aloud. The voice conversation is the transcript of " +
+  "this live session so far (speech recognition, so expect misheard words): the user's own words, which win when the " +
+  "request and the conversation disagree.";
 
 interface Snapshot {
   key: string;

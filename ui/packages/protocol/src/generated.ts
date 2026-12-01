@@ -54,7 +54,7 @@ export type AnswerWindowParams = {
 
 /**
  * omp's `--approval-mode` (`tools.approvalMode`): which tool calls omp asks the user to approve (DMN-074, DMN-210).
- * omp 19.2.0 exits at startup on any other value.
+ * omp 19.4.0 exits at startup on any other value.
  */
 export type ApprovalMode =
   /** Runs read tools; asks before write and exec tools. */
@@ -967,11 +967,11 @@ export type LiveStarted = {
 };
 
 /**
- * A realtime voice of omp's live sessions (PRT-228, UI-999): the voices omp 19.2.0's Codex-backed realtime sessions
+ * A realtime voice of omp's live sessions (PRT-228, UI-999): the voices omp 19.4.0's Codex-backed realtime sessions
  * accept (`packages/coding-agent/src/live/voices.ts`; omp's `live.voice` takes any name for other endpoints), named as
  * omp names them; `sol` is omp's default. Any other name does not decode.
  */
-export type LiveVoice = "arbor" | "breeze" | "cove" | "ember" | "juniper" | "maple" | "sol" | "spruce" | "vale";
+export type LiveVoice = "arbor" | "aube" | "breeze" | "bubbie" | "cove" | "ember" | "haetsal" | "hanul" | "himari" | "juniper" | "leher" | "maple" | "marin" | "miko" | "neer" | "porto" | "rindo" | "rio" | "rivage" | "selva" | "sol" | "sonna" | "spruce" | "tinta" | "vale" | "viola";
 
 /** `auth.login` result (PRT-130): omp stored the provider's credential. */
 export type LoggedIn = {
@@ -1072,7 +1072,7 @@ export type McpServers = {
 export type McpSource = {
   /** Absolute path of the config file. */
   path: string;
-  /** The tool whose config it is: `omp`, `claude`, `cursor`, `vscode` (omp imports the others' files). */
+  /** The tool whose config it is: `omp`, `claude`, `codex`, `opencode` (omp imports the others' files). */
   tool: string;
   /** The path relative to the workspace folder when the file is in it (a workspace file the UI can open). */
   workspacePath?: string | null;

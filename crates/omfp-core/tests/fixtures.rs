@@ -14,12 +14,11 @@ fn last_message_text(state: &ThreadState) -> String {
     state
         .transcript
         .last()
-        .map(|entry| message_text(&entry.message))
-        .unwrap_or_default()
+        .map_or_default(|entry| message_text(&entry.message))
 }
 
 fn result_text(value: Option<&Value>) -> String {
-    value.map(Value::to_string).unwrap_or_default()
+    value.map_or_default(Value::to_string)
 }
 
 // spec: ARC-006, TST-012, DMN-043

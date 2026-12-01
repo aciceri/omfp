@@ -115,8 +115,7 @@ fn view_ids(manifest: &Value) -> Vec<String> {
     let mut ids: Vec<String> = manifest
         .get("views")
         .and_then(Value::as_object)
-        .map(|views| views.keys().cloned().collect())
-        .unwrap_or_default();
+        .map_or_default(|views| views.keys().cloned().collect());
     ids.sort();
     ids
 }

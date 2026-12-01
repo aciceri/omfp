@@ -211,10 +211,10 @@ exact omp version its client was built for.
 
 | Item | Where | Current |
 | --- | --- | --- |
-| omp binary | `flake.nix` → `inputs.oh-my-pi.url = "github:can1357/oh-my-pi/v19.2.0"` (locked rev `5c5ecb16fa4903c09a57a84983e482d9c9c2232e`) | 19.2.0 |
-| `omp-rpc` crate | workspace `Cargo.toml` → `omp-rpc = { git = "https://github.com/can1357/oh-my-pi", tag = "v19.2.0" }` | 19.2.0 |
-| Expected version in code | `omfp_core::OMP_VERSION` (DMN-001, contract tests) | `19.2.0` |
-| Rust | `rust-toolchain.toml` | 1.99.1 |
+| omp binary | `flake.nix` → `inputs.oh-my-pi.url = "github:can1357/oh-my-pi/v19.4.0"` (locked rev `b28a3d938dfc2dc51a94c4e068e7f5041f77379a`) | 19.4.0 |
+| `omp-rpc` crate | workspace `Cargo.toml` → `omp-rpc = { git = "https://github.com/can1357/oh-my-pi", tag = "v19.4.0" }` | 19.4.0 |
+| Expected version in code | `omfp_core::OMP_VERSION` (DMN-001, contract tests) | `19.4.0` |
+| Rust | `rust-toolchain.toml` | 1.100.1 |
 
 | ID | Requirement |
 | --- | --- |

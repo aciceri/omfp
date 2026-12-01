@@ -122,8 +122,7 @@ impl Supervisor {
 
         let agent_tools = lock(&self.inner.agent_host)
             .clone()
-            .map(|host| host.tools(&actor.id, &thread.workspace_id))
-            .unwrap_or_default();
+            .map_or_default(|host| host.tools(&actor.id, &thread.workspace_id));
         let tools = host_tools::thread_tools(
             self.file_opener(&actor.id),
             self.notifier(&actor.id),

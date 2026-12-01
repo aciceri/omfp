@@ -18,7 +18,7 @@ pub fn environment(data: &DataDir, mut env: Environment) -> std::io::Result<Envi
         .filter(|home| home.is_absolute())
         .ok_or_else(|| std::io::Error::other("omp profile requires an absolute HOME"))?;
     let root = std::path::absolute(data.omp_profile())?;
-    // omp 19.2.0 joins PI_CONFIG_DIR to HOME even when it is absolute. Use a home-relative spelling so its
+    // omp 19.4.0 joins PI_CONFIG_DIR to HOME even when it is absolute. Use a home-relative spelling so its
     // generic config helpers resolve the same root as getAgentDir(); changing only PI_CODING_AGENT_DIR is unsafe.
     let mut config = PathBuf::new();
     let depth = home
@@ -77,6 +77,9 @@ pub fn environment(data: &DataDir, mut env: Environment) -> std::io::Result<Envi
         DATA_DIR_VARIABLE,
         std::path::absolute(data.root())?.into_os_string(),
     );
+    // omp 19.4.0 seals a new agent.db under an OS-vault key by default (`auth.encrypt`), which the daemon cannot open
+    // to use omp's MCP logins (DMN-352). Off, omp stores credentials in plaintext and unseals those it can (DMN-915).
+    set("OMP_AUTH_ENCRYPT", "0".into());
     Ok(env)
 }
 
@@ -132,6 +135,22 @@ mod tests {
             Some("explicit-environment-key".into())
         );
         assert_eq!(value("OMFP_DATA_DIR"), Some("/data/omfp".into()));
+    }
+
+    // spec: DMN-915
+    #[test]
+    fn omp_keeps_the_profile_credentials_unencrypted_whatever_the_user_set() {
+        let inherited = vec![
+            ("HOME".into(), Some("/home/user".into())),
+            ("OMP_AUTH_ENCRYPT".into(), Some("1".into())),
+        ];
+        let env = environment(&DataDir::new("/data/omfp"), inherited).unwrap();
+        let key = OsString::from("OMP_AUTH_ENCRYPT");
+        let encrypt = env.iter().rev().find(|(name, _)| *name == key);
+        assert_eq!(
+            encrypt.map(|(_, value)| value.clone()),
+            Some(Some("0".into()))
+        );
     }
 
     // spec: ARC-021

@@ -15,6 +15,8 @@ import type { Workspace } from "@omfp/protocol";
 import { isObject as isRecord } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { type AstMatch, astEditDiffs, astMatches, type EditedFile, type LspResult, lspResult } from "./code-intel.ts";
+import { cardQuestion } from "./form/data.ts";
+import { parseHtmlForm } from "./form/parse.ts";
 
 const text = strings.chat.tool;
 
@@ -267,6 +269,11 @@ export function toolOutput(value: unknown): ToolOutput | undefined {
   };
 }
 
+/** omp's notes on a URL read, each once: omp 19.4 may repeat a failure note it got from its reader. */
+function fetchNotes(details: Readonly<Record<string, unknown>>): string[] {
+  return [...new Set(list(details.notes).flatMap((note) => (typeof note === "string" ? [note] : [])))];
+}
+
 /**
  * Why a call that omp did not flag `isError` still failed: `web_search` reports engine failures in `details.error`,
  * a `read` of a URL that could not be fetched has `details.method` `failed`, an `lsp` call that failed has
@@ -281,7 +288,7 @@ export function quietFailure(name: string, output: ToolOutput | undefined): stri
     return str(details.error);
   }
   if (name === "read" && details.kind === "url" && details.method === "failed") {
-    const notes = list(details.notes).flatMap((note) => (typeof note === "string" ? [note] : []));
+    const notes = fetchNotes(details);
     return notes.join("\n") || text.fetchFailed;
   }
   if (name === "lsp" && details.success === false) {
@@ -362,8 +369,8 @@ function commandCall(output: ToolOutput | undefined): DeviceCall | undefined {
   };
 }
 
-/** The status line omp's `bash` appends to the output of a failed command: the bash call's, not the tool's. */
-const EXIT_LINE = /\n*Command exited with code -?\d+$/;
+/** The line omp's `bash` adds to the output of a failed command (`[exit code 3]`): the bash call's, not the tool's. */
+const EXIT_LINE = /\n*\[exit code -?\d+\]$/;
 
 /** A device write's content as its JSON arguments object, if it is one. */
 function writtenArguments(content: string | undefined): Readonly<Record<string, unknown>> | undefined {
@@ -413,7 +420,10 @@ function editPath(input: string | undefined): string | undefined {
   return match?.[1];
 }
 
-/** The questions of an `ask` form in order: each `<fieldset>`'s `<legend>`, and each `<label>` outside a fieldset. */
+/**
+ * The questions of an `ask` form in order: each `<fieldset>`'s `<legend>` and each `<label>` outside a fieldset, then
+ * the question of each `<booldeck>` card (UI-075), as the form shows it.
+ */
 function askQuestions(html: string): string[] {
   const questions = [
     ...html.matchAll(/<fieldset\b[^>]*>([\s\S]*?)<\/fieldset>|<label\b[^>]*>([\s\S]*?)<\/label>/gi),
@@ -421,7 +431,8 @@ function askQuestions(html: string): string[] {
     const legend = match[1] === undefined ? undefined : /<legend[^>]*>([\s\S]*?)<\/legend>/i.exec(match[1])?.[1];
     return (legend ?? match[2] ?? "").replace(/<[^>]*>/g, "").trim();
   });
-  return questions.filter((question) => question !== "");
+  const cards = /<booldeck\b/i.test(html) ? parseHtmlForm(html).cards.map(cardQuestion) : [];
+  return [...questions, ...cards].filter((question) => question !== "");
 }
 
 /**
@@ -499,7 +510,7 @@ export function toolView(
           kind: "fetch",
           url: str(details.finalUrl) ?? str(details.url) ?? raw,
           content: output?.text,
-          notes: list(details.notes).flatMap((note) => (typeof note === "string" ? [note] : [])),
+          notes: fetchNotes(details),
         };
       }
       const { path, selector } = splitSelector(raw);
@@ -631,7 +642,7 @@ export function toolView(
         line: num(input.line),
         symbol,
         result: answer === undefined ? undefined : lspResult(action, answer, { symbol, newName: str(input.new_name) }),
-        // omp 19.2: "No language server handles .txt files", "… found for this file", "… servers configured".
+        // omp 19.4: "No language server handles .txt files", "… found for this file", "… servers configured".
         noServer: answer?.includes("No language server") === true,
       };
     }

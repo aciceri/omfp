@@ -114,13 +114,11 @@ pub(crate) fn error_text(error: &ErrorBody) -> String {
     let omp_code = error
         .omp_code
         .as_ref()
-        .map(|omp_code| format!(" (omp code {omp_code})"))
-        .unwrap_or_default();
+        .map_or_default(|omp_code| format!(" (omp code {omp_code})"));
     let details = error
         .details
         .as_ref()
-        .map(|details| format!("\ndetails: {details}"))
-        .unwrap_or_default();
+        .map_or_default(|details| format!("\ndetails: {details}"));
     format!("{code}: {}{omp_code}{details}", error.message)
 }
 

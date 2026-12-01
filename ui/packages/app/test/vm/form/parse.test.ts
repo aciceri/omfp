@@ -240,4 +240,78 @@ hello</textarea>
       "Choose · Pro",
     ]);
   });
+
+  // spec: UI-074
+  test("a placeholder's line breaks collapse to single spaces", () => {
+    expect(text(`<textarea name="t" placeholder="one   \n   two"></textarea>`).placeholder).toBe("one two");
+    expect(text(`<input name="i" placeholder="a\nb">`).placeholder).toBe("a b");
+  });
+
+  // spec: UI-075
+  test("a booldeck's cards keep their name, content and labels; the text around them stays in the sections", () => {
+    const form = parseHtmlForm(`<form>
+      <p>Which findings should I fix?</p>
+      <booldeck yes=" Fix " no="Ignore">
+        <card name="n_plus_one"><img src="https://example.com/q.png" alt="Queries"><p>N+1 queries in <code>/orders</code></p><ul><li>12 queries</li></ul></card>
+        <card name="stale_badge" yes="Keep" no="  "><p>Badge count lags</p><input name="sneaky" value="x"><input type="hidden" name="h" value="1"></card>
+        <card><svg aria-label="A chart"></svg></card>
+        <p>Not a card</p>
+      </booldeck>
+      <p>Thanks</p>
+    </form>`);
+    expect(form.cards.map((card) => [card.name, card.yes, card.no])).toEqual([
+      ["n_plus_one", "Fix", "Ignore"],
+      ["stale_badge", "Keep", "Ignore"],
+      ["", "Fix", "Ignore"],
+    ]);
+    expect(form.cards.map((card) => card.blocks.map((block) => block.kind))).toEqual([
+      ["image", "text", "list"],
+      ["text"],
+      ["svg"],
+    ]);
+    const [question] = form.cards[0]?.blocks.filter((block) => block.kind === "text") ?? [];
+    expect(question?.kind === "text" ? spansText(question.spans) : "").toBe("N+1 queries in /orders");
+    // A card holds content only: its controls and hidden inputs are dropped, so the form has no field.
+    expect([form.fields.length, form.hidden.length]).toEqual([0, 0]);
+    const texts = form.sections.flatMap((section) =>
+      section.blocks.flatMap((block) => (block.kind === "text" ? [spansText(block.spans)] : [])),
+    );
+    expect(texts).toEqual(["Which findings should I fix?", "Thanks"]);
+  });
+
+  // spec: UI-075
+  test("a card inside a card is a card of the deck on its own; a fieldset in a card is a plain block", () => {
+    const form = parseHtmlForm(`<form><booldeck>
+      <card name="outer"><fieldset><legend>Context</legend><p>Outer</p></fieldset><card name="inner"><p>Inner</p></card></card>
+    </booldeck></form>`);
+    const cards = form.cards.map((card) => [
+      card.name,
+      card.blocks.map((block) => (block.kind === "text" ? spansText(block.spans) : block.kind)),
+    ]);
+    expect(cards).toEqual([
+      ["outer", ["Context", "Outer"]],
+      ["inner", ["Inner"]],
+    ]);
+    expect(form.sections).toEqual([]);
+  });
+
+  // spec: UI-076
+  test("Mermaid blocks keep their source; <mark> text keeps its highlight", () => {
+    const form = parseHtmlForm(`<form>
+      <pre class="mermaid">flowchart LR
+  a --- b</pre>
+      <pre><code class="language-mermaid">
+graph TD
+  x --- y
+</code></pre>
+      <pre class="code"><code class="language-ts">let a = 1;</code></pre>
+      <p>Pick <mark>one</mark></p>
+    </form>`);
+    expect(form.sections[0]?.blocks).toEqual([
+      { kind: "mermaid", source: "flowchart LR\n  a --- b" },
+      { kind: "mermaid", source: "graph TD\n  x --- y" },
+      { kind: "pre", text: "let a = 1;" },
+      { kind: "text", spans: [{ text: "Pick " }, { text: "one", style: "mark" }], heading: false },
+    ]);
+  });
 });

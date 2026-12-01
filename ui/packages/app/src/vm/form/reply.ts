@@ -1,10 +1,11 @@
 /**
- * Ported from oh-my-pi v19.2.0 `packages/coding-agent/src/modes/rpc/rpc-mode.ts` (`parseFormDialogResponse` and its
+ * Ported from oh-my-pi v19.4.0 `packages/coding-agent/src/modes/rpc/rpc-mode.ts` (`parseFormDialogResponse` and its
  * helpers). MIT License, Copyright (c) 2025 Mario Zechner.
  *
  * omp checks a `form` answer's `data` against the form it parsed and fails the whole `ask` call on any mismatch, with
  * no round for correcting a field. The card runs the same check before sending (UI-074), so what it sends is accepted.
- * Since omp 19.2 the check covers the answer's shape only: a broken rule (`required`, `pattern`, a range) is sent.
+ * Since omp 19.2 the check covers the answer's shape only: a broken rule (`required`, `pattern`, a range) is sent. A
+ * `<booldeck>` card takes `true` or `false`, or nothing when skipped (UI-075).
  */
 
 import type { FormAnswerData } from "@omfp/core";
@@ -110,8 +111,9 @@ export function checkFormReply(form: HtmlForm, submitted: FormAnswerData): FormR
     }
   }
   const hidden = new Map(form.hidden);
+  const cards = new Set(form.cards.map((card) => card.name));
   for (const name of Object.keys(submitted)) {
-    if (!byName.has(name) && !hidden.has(name)) {
+    if (!byName.has(name) && !hidden.has(name) && !cards.has(name)) {
       return { ok: false, name, reason: text.unknownField };
     }
   }
@@ -152,6 +154,17 @@ export function checkFormReply(form: HtmlForm, submitted: FormAnswerData): FormR
         entries.push([name, value]);
       }
     }
+  }
+  // A card answers `true` (yes) or `false` (no); a skipped card is left out.
+  for (const { name } of form.cards) {
+    if (!name || !Object.hasOwn(submitted, name)) {
+      continue;
+    }
+    const value = submitted[name];
+    if (typeof value !== "boolean") {
+      return { ok: false, name, reason: text.wantsYesNo };
+    }
+    entries.push([name, value]);
   }
   return { ok: true, data: Object.fromEntries(entries) };
 }

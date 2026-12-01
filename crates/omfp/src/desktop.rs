@@ -426,8 +426,7 @@ impl BrowserUrl {
         let from = self
             .token_file
             .as_ref()
-            .map(|file| format!(" from {}", file.display()))
-            .unwrap_or_default();
+            .map_or_default(|file| format!(" from {}", file.display()));
         format!("omfp desktop: {} (add #token=<token>{from})", self.base)
     }
 }
@@ -884,7 +883,7 @@ impl Windows {
         // posts to the system's notification center (UI-252).
         #[cfg(target_os = "macos")]
         let builder = builder
-            .data_store_identifier(self.0.stores[0])
+            .profile_identifier(self.0.stores[0])
             .initialization_script(macos::notification_script(&origin, &nonce))
             .initialization_script(web_views::script(
                 &origin,

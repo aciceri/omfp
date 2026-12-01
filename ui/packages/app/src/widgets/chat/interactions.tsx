@@ -1,7 +1,8 @@
 /**
  * `omfp:interactions`: the selected thread's pending requests (UI-070) — approval selects, confirms, inputs, editors,
- * `ask` forms (UI-071) and omp's HTML forms (UI-074) with their countdown (UI-073) — and rows for requests another
- * client or omp closed (UI-072). The first control of the first request takes the focus.
+ * `ask` forms (UI-071) and omp's HTML forms (UI-074) with their `<booldeck>` cards (UI-075) and their countdown
+ * (UI-073) — and rows for requests another client or omp closed (UI-072). The first control of the first request takes
+ * the focus.
  */
 
 import type { ThreadView } from "@omfp/client";
@@ -13,6 +14,7 @@ import {
   Icon,
   IconButton,
   InteractionCard as KitInteractionCard,
+  MermaidDiagram,
   OptionText,
   Radio,
   RadioGroup,
@@ -31,15 +33,22 @@ import {
   chooseFormOther,
   closedRows,
   type InteractionDialog as Dialog,
+  decideFormCard,
   emptyAskForm,
   emptyFormDraft,
   type FormBlock,
+  type FormCard,
+  type FormCardVerdict,
   type FormChoiceField,
   type FormDraft,
   type FormFieldDraft,
   type FormSpan,
   type FormTextField,
   formatCountdown,
+  formCardQuestion,
+  formCardSwipe,
+  formCardTitle,
+  formDeckLabel,
   formFieldQuestions,
   formImageSource,
   formOf,
@@ -54,11 +63,12 @@ import {
   timeoutMs,
   interactionTitle as title,
   toggleOption,
+  undoFormCard,
   useAnnounce,
   useCall,
   useWindowState,
 } from "omfp/sdk";
-import { type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, Fragment, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { testId, type WidgetProps } from "./props.ts";
 import {
   ANSWERED_HERE,
@@ -166,10 +176,12 @@ function InteractionCard({ threadId, request, first }: { threadId: string; reque
   const timeout = timeoutMs(request);
   const body = { disabled: answered, onRespond };
   const cardRef = useRef<HTMLElement>(null);
-  // The first request's first control takes the focus (UI-070).
+  // The first request's first control takes the focus (UI-070); a diagram's Source toggle answers nothing.
   useEffect(() => {
     if (first) {
-      cardRef.current?.querySelector<HTMLElement>("input, textarea, button")?.focus();
+      const selector = "input, textarea, button, [data-focus-first]";
+      const controls = Array.from(cardRef.current?.querySelectorAll<HTMLElement>(selector) ?? []);
+      controls.find((control) => control.closest(".omfp-diagram") === null)?.focus();
     }
   }, [first]);
   return (
@@ -427,9 +439,9 @@ function AskBody({ formKey, request, disabled, onRespond }: BodyProps<AskUiReque
 type FormRequest = Extract<Dialog, { method: "form" }>;
 
 /** The element each inline style draws with. */
-const SPAN_TAG = { code: "code", strong: "strong", em: "em" } as const;
+const SPAN_TAG = { code: "code", strong: "strong", em: "em", mark: "mark" } as const;
 
-/** Inline text of a form: `<code>`, `<strong>` and `<em>` runs, `<br>` as line breaks. */
+/** Inline text of a form: `<code>`, `<strong>`, `<em>` and `<mark>` runs, `<br>` as line breaks. */
 function Spans({ spans }: { spans: readonly FormSpan[] }) {
   return spans.map((span, index) => {
     const Tag = span.style === undefined ? "span" : SPAN_TAG[span.style];
@@ -451,9 +463,10 @@ function Spans({ spans }: { spans: readonly FormSpan[] }) {
 
 /**
  * omp's HTML `form` (UI-074): its sections, context and fields drawn with the kit's controls. An answered field that
- * breaks one of the form's rules is flagged as the user types, and Submit sends `{ data }` anyway, as omp 19.2 does;
+ * breaks one of the form's rules is flagged as the user types, and Submit sends `{ data }` anyway, as omp 19.4 does;
  * only an answer omp's own check would refuse (it fails the whole call on one) holds Submit back: the refused field
- * then says why and takes the focus.
+ * then says why and takes the focus. A form with `<booldeck>` cards shows its text and then the cards instead of its
+ * fields, as omp does (UI-075).
  */
 function FormBody({ formKey, request, disabled, onRespond }: BodyProps<FormRequest> & { formKey: string }) {
   const form = formOf(request);
@@ -465,6 +478,7 @@ function FormBody({ formKey, request, disabled, onRespond }: BodyProps<FormReque
   const refused = draft.attempted && !checked.ok ? checked.refused : undefined;
   const errors = checked.flags.map((flag, index) => (index === refused?.index ? refused.reason : flag));
   const questions = formFieldQuestions(form);
+  const deck = form.cards.length > 0;
   const formRef = useRef<HTMLFormElement>(null);
   const submit = () => {
     if (checked.ok) {
@@ -509,6 +523,9 @@ function FormBody({ formKey, request, disabled, onRespond }: BodyProps<FormReque
               // biome-ignore lint/suspicious/noArrayIndexKey: see above
               return <FormContext key={blockIndex} block={block} />;
             }
+            if (deck) {
+              return null;
+            }
             const props = fieldProps(block.field);
             return block.field.kind === "text" ? (
               <FormTextInput key={`field-${props.index}`} field={block.field} {...props} />
@@ -518,6 +535,7 @@ function FormBody({ formKey, request, disabled, onRespond }: BodyProps<FormReque
           })}
         </fieldset>
       ))}
+      {deck && <FormDeck form={form} draft={draft} disabled={disabled} edit={edit} />}
       {refused !== undefined && (
         <p className="omfp-ask__error" data-testid="form-error" role="alert">
           {strings.chat.form.fixErrors}
@@ -533,7 +551,7 @@ function FormBody({ formKey, request, disabled, onRespond }: BodyProps<FormReque
   );
 }
 
-/** A context block of a form: text and headings, lists, preformatted text, tables, pictures. */
+/** A context block of a form: text and headings, lists, preformatted text, tables, pictures, diagrams (UI-076). */
 function FormContext({ block }: { block: Exclude<FormBlock, { kind: "field" }> }) {
   switch (block.kind) {
     case "text":
@@ -585,7 +603,246 @@ function FormContext({ block }: { block: Exclude<FormBlock, { kind: "field" }> }
       return (
         <img className="omfp-form__image" data-testid="form-image" src={svgImageSource(block.markup)} alt={block.alt} />
       );
+    case "mermaid":
+      return <MermaidDiagram source={block.source} />;
   }
+}
+
+/** The keys deciding the card on top (UI-075), as omp binds them: Vim's `hjkl` lean like the arrows. */
+const DECK_KEYS: Readonly<Record<string, FormCardVerdict | "undo">> = {
+  ArrowRight: "yes",
+  l: "yes",
+  y: "yes",
+  ArrowLeft: "no",
+  h: "no",
+  n: "no",
+  ArrowUp: "skip",
+  k: "skip",
+  s: "skip",
+  ArrowDown: "undo",
+  j: "undo",
+  Backspace: "undo",
+  u: "undo",
+};
+
+/**
+ * A form's `<booldeck>` cards (UI-075), one at a time: the card on top with its pictures, diagrams and text, decided
+ * with its Yes and No buttons (labelled by the card), Skip, the keys, or a swipe (right yes, left no, up skip); Undo
+ * brings the last decided card back. Once every card is decided a tally replaces it and Submit takes the focus.
+ */
+function FormDeck({
+  form,
+  draft,
+  disabled,
+  edit,
+}: {
+  form: HtmlForm;
+  draft: FormDraft;
+  disabled: boolean;
+  edit: (change: (draft: FormDraft) => FormDraft) => void;
+}) {
+  const deckText = strings.chat.form.deck;
+  const top = draft.verdicts.length;
+  const card = form.cards[top];
+  const total = form.cards.length;
+  const deckRef = useRef<HTMLElement>(null);
+  const decide = (action: FormCardVerdict | "undo") =>
+    edit((previous) => (action === "undo" ? undoFormCard(previous) : decideFormCard(form, previous, action)));
+  // After a decision the focus stays in the deck: on Submit once every card is decided, else on the deck when the
+  // button pressed went away.
+  const shown = useRef(top);
+  useEffect(() => {
+    if (shown.current === top) {
+      return;
+    }
+    shown.current = top;
+    const deckElement = deckRef.current;
+    const active = document.activeElement;
+    const lost = active === null || active === document.body;
+    const submit = deckElement?.closest("form")?.querySelector<HTMLElement>('[data-testid="interaction-submit"]');
+    if (top >= total && (lost || deckElement?.contains(active) === true)) {
+      submit?.focus();
+    } else if (lost) {
+      deckElement?.focus();
+    }
+  }, [top, total]);
+  const tally = (["yes", "no", "skip"] as const).flatMap((verdict) => {
+    const count = draft.verdicts.filter((decided) => decided === verdict).length;
+    const label = verdict === "skip" ? deckText.skipped : formDeckLabel(form, verdict);
+    return count === 0 ? [] : [deckText.tally(count, label)];
+  });
+  return (
+    <section
+      ref={deckRef}
+      aria-label={deckText.label}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: the deck takes the keys deciding its card (UI-075).
+      tabIndex={0}
+      data-focus-first
+      className="omfp-deck omfp-focus-inset"
+      data-testid="form-deck"
+      onKeyDown={(event) => {
+        const action = DECK_KEYS[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+        if (disabled || action === undefined || event.ctrlKey || event.metaKey || event.altKey) {
+          return;
+        }
+        event.preventDefault();
+        decide(action);
+      }}
+    >
+      <p className="omfp-deck__progress" data-testid="deck-progress">
+        {deckText.progress(Math.min(top + 1, total), total)}
+      </p>
+      {card === undefined ? (
+        <div className="omfp-deck__done" data-testid="deck-done" role="status">
+          <p className="omfp-deck__question">{deckText.done}</p>
+          <p className="omfp-deck__tally" data-testid="deck-tally">
+            {tally.join(" \u00b7 ")}
+          </p>
+        </div>
+      ) : (
+        <DeckCard key={top} card={card} disabled={disabled} onDecide={decide} />
+      )}
+      <ol className="omfp-deck__pips" aria-hidden="true">
+        {form.cards.map((_, at) => (
+          // Cards are fixed for the request's lifetime.
+          // biome-ignore lint/suspicious/noArrayIndexKey: see above
+          <li key={at} data-verdict={draft.verdicts[at] ?? (at === top ? "current" : undefined)} />
+        ))}
+      </ol>
+      <div className="omfp-deck__buttons">
+        <Button
+          variant="quiet"
+          icon={<Icon name="undo-2" />}
+          kbd="⌫"
+          data-testid="deck-undo"
+          isDisabled={disabled || top === 0}
+          onPress={() => decide("undo")}
+        >
+          {deckText.undo}
+        </Button>
+        <Button
+          icon={<Icon name="x" />}
+          kbd="←"
+          data-testid="deck-no"
+          isDisabled={disabled || card === undefined}
+          onPress={() => decide("no")}
+        >
+          {card?.no ?? formDeckLabel(form, "no")}
+        </Button>
+        <Button
+          variant="quiet"
+          icon={<Icon name="arrow-up" />}
+          kbd="↑"
+          data-testid="deck-skip"
+          isDisabled={disabled || card === undefined}
+          onPress={() => decide("skip")}
+        >
+          {deckText.skip}
+        </Button>
+        <Button
+          icon={<Icon name="check" />}
+          kbd="→"
+          data-testid="deck-yes"
+          isDisabled={disabled || card === undefined}
+          onPress={() => decide("yes")}
+        >
+          {card?.yes ?? formDeckLabel(form, "yes")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The card on top: its pictures and diagrams, then its question over the rest of its text. Dragged, it follows the
+ * pointer and shows the verdict it leans to; let go past the swipe distance, it gets that verdict.
+ */
+function DeckCard({
+  card,
+  disabled,
+  onDecide,
+}: {
+  card: FormCard;
+  disabled: boolean;
+  onDecide: (verdict: FormCardVerdict) => void;
+}) {
+  const start = useRef<{ readonly x: number; readonly y: number; readonly pointer: number }>(undefined);
+  const [drag, setDrag] = useState<{ readonly x: number; readonly y: number }>();
+  const leaning = drag === undefined ? undefined : formCardSwipe(drag.x, drag.y);
+  const title = formCardTitle(card);
+  const pictures: ReactNode[] = [];
+  const copy: ReactNode[] = [];
+  card.blocks.forEach((block, at) => {
+    if (block.kind === "field") {
+      return;
+    }
+    // A card's blocks are fixed for the request's lifetime.
+    if (at === title && block.kind === "text") {
+      copy.push(
+        // biome-ignore lint/suspicious/noArrayIndexKey: see above
+        <p key={at} className="omfp-deck__question" data-testid="deck-question">
+          <Spans spans={block.spans} />
+        </p>,
+      );
+    } else if (block.kind === "image" || block.kind === "svg" || block.kind === "mermaid") {
+      // biome-ignore lint/suspicious/noArrayIndexKey: see above
+      pictures.push(<FormContext key={at} block={block} />);
+    } else {
+      // biome-ignore lint/suspicious/noArrayIndexKey: see above
+      copy.push(<FormContext key={at} block={block} />);
+    }
+  });
+  const release = (event: PointerEvent<HTMLElement>) => {
+    const started = start.current;
+    start.current = undefined;
+    setDrag(undefined);
+    if (started === undefined || started.pointer !== event.pointerId) {
+      return;
+    }
+    const verdict = formCardSwipe(event.clientX - started.x, event.clientY - started.y);
+    if (verdict !== undefined) {
+      onDecide(verdict);
+    }
+  };
+  const transform = drag === undefined ? undefined : `translate(${drag.x}px, ${drag.y}px) rotate(${drag.x / 24}deg)`;
+  return (
+    <article
+      aria-label={formCardQuestion(card)}
+      className="omfp-deck__card"
+      data-testid="deck-card"
+      data-leaning={leaning}
+      style={transform === undefined ? undefined : { transform }}
+      onPointerDown={(event) => {
+        const target = event.target;
+        if (disabled || event.button !== 0 || (target instanceof Element && target.closest("button, a") !== null)) {
+          return;
+        }
+        event.preventDefault();
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        start.current = { x: event.clientX, y: event.clientY, pointer: event.pointerId };
+        setDrag({ x: 0, y: 0 });
+      }}
+      onPointerMove={(event) => {
+        const started = start.current;
+        if (started !== undefined && started.pointer === event.pointerId) {
+          setDrag({ x: event.clientX - started.x, y: event.clientY - started.y });
+        }
+      }}
+      onPointerUp={release}
+      onPointerCancel={() => {
+        start.current = undefined;
+        setDrag(undefined);
+      }}
+    >
+      {pictures.length > 0 && <div className="omfp-deck__media">{pictures}</div>}
+      <div className="omfp-deck__copy">{copy}</div>
+      {leaning !== undefined && (
+        <span className="omfp-deck__stamp" data-verdict={leaning} aria-hidden="true">
+          {leaning === "yes" ? card.yes : leaning === "no" ? card.no : strings.chat.form.deck.skip}
+        </span>
+      )}
+    </article>
+  );
 }
 
 function FormTable({ rows, headerRows }: { rows: readonly FormSpan[][][]; headerRows: number }) {

@@ -1,4 +1,4 @@
-//! Entities the daemon exposes: workspaces, thread summaries, git status and repository suggestions.
+//! Entities the daemon exposes: workspaces, thread summaries and directory listings.
 //!
 //! Timestamps are Unix epoch milliseconds.
 
@@ -36,17 +36,6 @@ pub enum CreatedBy {
     },
 }
 
-/// A repository the daemon has seen in a workspace, suggested when adding repositories (DMN-021).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SeenRepository {
-    /// Canonical path: a link's target or a clone, the main repository of a worktree.
-    pub path: String,
-    /// The path's last component.
-    pub name: String,
-    pub last_seen_at: i64,
-}
-
 /// A child directory on the daemon host, offered while typing a path (DMN-021).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -58,7 +47,7 @@ pub struct PathEntry {
     pub is_git_root: bool,
 }
 
-/// A folder threads work in; its repositories are its top-level entries (D-11, DMN-020).
+/// A folder threads work in (D-11, DMN-020).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
@@ -67,9 +56,8 @@ pub struct Workspace {
     pub name: String,
     /// Absolute path of the folder (under the daemon's workspaces root), unique among workspaces.
     pub path: String,
-    /// Repositories discovered in the folder (DMN-022): the folder itself first when it is a git root, then the
-    /// entries by name.
-    pub repos: Vec<WorkspaceRepo>,
+    /// The visible top-level directories of the folder, symlinks to directories included, by name (D-11, DMN-022).
+    pub folders: Vec<WorkspaceFolder>,
     /// Threads living in the workspace, archived ones included, oldest first (DMN-027).
     pub thread_ids: Vec<String>,
     pub provenance: Provenance,
@@ -81,46 +69,17 @@ pub struct Workspace {
     pub jobs: Option<JobCounts>,
 }
 
-/// A repository discovered in a workspace folder (DMN-022).
+/// A top-level directory of a workspace folder (DMN-022).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceRepo {
-    /// Entry name in the folder; the folder's own name for the root.
+pub struct WorkspaceFolder {
+    /// Entry name in the workspace folder.
     pub name: String,
-    /// Path inside the workspace (the symlink path for a link, never its target).
+    /// Absolute path inside the workspace (the symlink path for a link, never its target).
     pub path: String,
-    #[serde(flatten)]
-    pub kind: RepoKind,
-    /// `None` on a detached HEAD.
+    /// For a symlink: its target, as written in the link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    /// Commit id of HEAD; `None` before the first commit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub head: Option<String>,
-    /// The workspace folder itself is this repository.
-    pub is_root: bool,
-    /// The checkout with symlinks resolved: entries with the same canonical path are the same files (DMN-027).
-    pub canonical_path: String,
-    /// Other workspaces holding the same checkout (same canonical path), so clients can warn (DMN-027).
-    pub shared_with: Vec<String>,
-}
-
-/// How a repository sits in its workspace folder (DMN-022).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum RepoKind {
-    /// A symlink to a repository elsewhere.
-    Link {
-        /// The symlink's target, as written in the link.
-        target: String,
-    },
-    /// A linked git worktree.
-    Worktree {
-        /// Root of the main working tree (`git rev-parse --git-common-dir`).
-        main: String,
-    },
-    /// A repository of its own (a clone, or a folder initialized in place).
-    Clone,
+    pub target: Option<String>,
 }
 
 /// What the thread list shows about a thread.
@@ -536,84 +495,6 @@ pub struct IndexSnapshot {
     pub login: Option<crate::LoginActivity>,
 }
 
-/// Git status of one repository of a workspace (the `workspace/<id>` topic, DMN-026).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoStatus {
-    /// The repository's name in the workspace.
-    pub name: String,
-    /// Empty when `error` is set.
-    pub status: GitStatus,
-    /// Why the repository's status could not be read (DMN-383); absent when it was. The workspace's other
-    /// repositories still have theirs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-/// Git state of a repository relative to its upstream or base ref (DMN-026).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GitStatus {
-    /// `None` on a detached HEAD.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-    /// What `ahead`/`behind` count against: the branch's upstream; absent without one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_ref: Option<String>,
-    /// Commits on HEAD not in the base ref.
-    pub ahead: u32,
-    /// Commits in the base ref not on HEAD.
-    pub behind: u32,
-    /// Uncommitted changes, untracked files included.
-    pub dirty: bool,
-    /// Files changed since the base ref, committed or not.
-    pub files: Vec<FileChange>,
-}
-
-/// One changed file with its line counts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct FileChange {
-    pub path: String,
-    /// Previous path of a renamed file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_path: Option<String>,
-    pub status: FileStatus,
-    pub additions: u32,
-    pub deletions: u32,
-}
-
-/// Kind of change to a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FileStatus {
-    Added,
-    Modified,
-    Deleted,
-    Renamed,
-    Untracked,
-}
-
-/// One page of a workspace diff (PRT-013).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct DiffPage {
-    pub files: Vec<FileDiff>,
-    /// Pass as `cursor` to fetch the next page; absent on the last page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
-
-/// Unified diff of one file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct FileDiff {
-    pub path: String,
-    pub patch: String,
-    /// The patch was cut to fit the frame limit.
-    pub truncated: bool,
-}
-
 /// What a file of a workspace holds, as `workspaces.read_file` shows it (DMN-089).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -651,8 +532,9 @@ pub struct FileContent {
     /// The MIME type of an image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mime: Option<String>,
-    /// The name of the workspace repository holding the file; for a file `outside` the folder, the name of the folder
-    /// of the git working tree holding it (DMN-311); absent outside every repository.
+    /// The name of the git working tree holding the file (DMN-089, DMN-311): the workspace's top-level folder when
+    /// it is that working tree, else the working tree's folder name; absent outside every repository and when
+    /// `unchanged`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     /// The file's text at `HEAD` of that repository; absent for a file `HEAD` does not have (new, untracked), for
@@ -686,7 +568,7 @@ pub struct FileWritten {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum FileMatch {
-    /// The query is the file's path relative to the workspace folder or to its repository.
+    /// The query is the file's path relative to the workspace folder or to the git working tree holding it.
     Exact,
     /// The file's path ends with the query, which has a `/`.
     Suffix,
@@ -702,7 +584,7 @@ pub enum FileMatch {
 pub struct FileCandidate {
     /// Relative to the workspace folder (what `workspaces.read_file` takes).
     pub path: String,
-    /// The workspace repository holding the file; absent outside every repository.
+    /// The name of the git working tree holding the file, as in `FileContent`; absent outside every repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     #[serde(rename = "match")]

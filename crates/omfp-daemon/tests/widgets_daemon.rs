@@ -505,10 +505,7 @@ async fn widget_state_is_published_kept_across_restarts_and_bounded() {
 
     // Removing the workspace deletes its state.
     client
-        .ok(
-            "workspaces.remove",
-            json!({ "workspaceId": id, "force": true }),
-        )
+        .ok("workspaces.remove", json!({ "workspaceId": id }))
         .await;
     let error = client
         .call("subscribe", json!({ "topic": format!("views/{id}") }))

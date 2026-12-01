@@ -178,12 +178,9 @@ export {
   type DiffStatProps,
   ExitCode,
   type ExitCodeProps,
-  KindMark,
-  type KindMarkProps,
   type MarkState,
   Meter,
   type MeterProps,
-  type RepoKind,
   StateBadge,
   type StateBadgeProps,
   StateMark,
@@ -194,7 +191,7 @@ export {
 export { MathFormula, type MathFormulaProps } from "./math.tsx";
 export { MermaidDiagram, type MermaidDiagramProps } from "./mermaid.tsx";
 export { type MotionLevel, motionLevel, useMotionLevel } from "./motion.ts";
-export { type PathCompletion, PathField, type PathFieldProps, type PathSuggestion } from "./path-field.tsx";
+export { type PathCompletion, PathField, type PathFieldProps } from "./path-field.tsx";
 export {
   linkReference,
   type OpenPath,

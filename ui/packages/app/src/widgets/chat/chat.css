@@ -407,8 +407,8 @@
     min-inline-size: 0;
   }
 
-  /* The repository holding the path, as a muted prefix (`repo/path`): no chip inside the card's own box. */
-  .omfp-tool-card__repo {
+  /* The top-level folder holding the path, as a muted prefix (`folder/path`): no chip inside the card's own box. */
+  .omfp-tool-card__folder {
     flex: none;
     color: var(--omfp-on-surface-variant);
   }

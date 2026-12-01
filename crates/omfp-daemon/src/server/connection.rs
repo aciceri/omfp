@@ -466,17 +466,9 @@ impl Connection {
                 )));
                 (task, Some(Watch::Thread { guard }))
             }
-            Topic::Workspace(workspace_id) => {
-                let log = services.workspace_log(workspace_id).await?;
-                let watch = watch_workspace(workspace_id);
-                let task = self
-                    .start(id, topic, since, &log, TopicEvent::Workspace)
-                    .await;
-                (task, watch)
-            }
             Topic::Views(workspace_id) => {
                 let log = services.views_log(workspace_id).await?;
-                // Watched like `workspace/<id>`: the polls read its views every round (DMN-082).
+                // Watched: the polls read its views every round (DMN-082).
                 let watch = watch_workspace(workspace_id);
                 let task = self.start(id, topic, since, &log, TopicEvent::Views).await;
                 (task, watch)

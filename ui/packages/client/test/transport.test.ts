@@ -231,7 +231,7 @@ describe("transport suite", () => {
       const links = new Switch();
       const refused = client("suite/auth", { switch: links, token: "not-the-token" });
       try {
-        const pending = refused.call("repos.suggest", {}).then(
+        const pending = refused.call("workspaces.list", {}).then(
           () => "resolved",
           (error: unknown) => error,
         );

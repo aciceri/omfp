@@ -198,7 +198,7 @@ async fn an_image_changed_since_head_zooms_pans_and_compares() -> anyhow::Result
         .git
         .clone()
         .ok_or_else(|| anyhow::anyhow!("a fake launcher journey has the fake git"))?;
-    git.add_repo(&folder, "main");
+    git.init(&folder);
     git.commit_file(&folder, "art/photo.bmp", &bmp(false));
     std::fs::write(folder.join("art/photo.bmp"), bmp(true))?;
     // A rescan the daemon has finished: the folder's repository holds the image before it opens.

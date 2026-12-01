@@ -35,14 +35,6 @@ export type ActivityPage = {
   more: boolean;
 };
 
-/** `workspaces.add_repo` params (DMN-024). */
-export type AddRepoParams = {
-  /** Entry name in the folder; default: derived from the source (made unique). */
-  name?: string | null;
-  source: RepoSource;
-  workspaceId: string;
-};
-
 /** `"all"`: no bound on the threads a window keeps (UI-996). */
 export type AllThreads = "all";
 
@@ -284,7 +276,7 @@ export type CreateThreadParams = {
 
 /** `workspaces.create` params (DMN-020). */
 export type CreateWorkspaceParams = {
-  /** A git repository to link into the new folder in the same call, as `workspaces.add_repo` with `link` does. */
+  /** An existing directory to link into the new folder (a symlink named after it) in the same call. */
   link?: string | null;
   /** Unique name; default: the folder name of `link` when given, else `workspace` (made unique). */
   name?: string | null;
@@ -333,13 +325,6 @@ export type DefineJobParams = {
 /** Row height and spacing of the UI. */
 export type Density = "compact" | "normal";
 
-/** One page of a workspace diff (PRT-013). */
-export type DiffPage = {
-  files: FileDiff[];
-  /** Pass as `cursor` to fetch the next page; absent on the last page. */
-  nextCursor?: string | null;
-};
-
 /** No params, or the `{}` result. */
 export type Empty = Record<string, never>;
 
@@ -372,7 +357,7 @@ export type FileCandidate = {
   mentioned?: boolean;
   /** Relative to the workspace folder (what `workspaces.read_file` takes). */
   path: string;
-  /** The workspace repository holding the file; absent outside every repository. */
+  /** The name of the git working tree holding the file, as in `FileContent`; absent outside every repository. */
   repo?: string | null;
 };
 
@@ -382,16 +367,6 @@ export type FileCandidates = {
   candidates: FileCandidate[];
   /** More files matched than were returned. */
   truncated?: boolean;
-};
-
-/** One changed file with its line counts. */
-export type FileChange = {
-  additions: number;
-  deletions: number;
-  /** Previous path of a renamed file. */
-  oldPath?: string | null;
-  path: string;
-  status: FileStatus;
 };
 
 /** A file of a workspace (DMN-089). */
@@ -427,8 +402,9 @@ export type FileContent = {
    */
   path: string;
   /**
-   * The name of the workspace repository holding the file; for a file `outside` the folder, the name of the folder
-   * of the git working tree holding it (DMN-311); absent outside every repository.
+   * The name of the git working tree holding the file (DMN-089, DMN-311): the workspace's top-level folder when
+   * it is that working tree, else the working tree's folder name; absent outside every repository and when
+   * `unchanged`.
    */
   repo?: string | null;
   /** Size in bytes. */
@@ -437,14 +413,6 @@ export type FileContent = {
   truncated?: boolean;
   /** The `knownHash` of the request still matches: no `content`, no `head` and no `headHash`. */
   unchanged?: boolean;
-};
-
-/** Unified diff of one file. */
-export type FileDiff = {
-  patch: string;
-  path: string;
-  /** The patch was cut to fit the frame limit. */
-  truncated: boolean;
 };
 
 /** One runtime error a window shows of an init file (PRT-115). */
@@ -466,7 +434,7 @@ export type FileKind =
 
 /** How a candidate of `workspaces.find_file` matches the query (DMN-092), best first. */
 export type FileMatch =
-  /** The query is the file's path relative to the workspace folder or to its repository. */
+  /** The query is the file's path relative to the workspace folder or to the git working tree holding it. */
   | "exact"
   /** The file's path ends with the query, which has a `/`. */
   | "suffix"
@@ -474,9 +442,6 @@ export type FileMatch =
   | "basename"
   /** The query's non-whitespace characters are a case-insensitive subsequence of the workspace-relative path. */
   | "fuzzy";
-
-/** Kind of change to a file. */
-export type FileStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
 
 /** The result of `workspaces.write_file` (DMN-090). */
 export type FileWritten = {
@@ -525,22 +490,6 @@ export type ForkParams = {
    */
   entryId?: string | null;
   threadId: string;
-};
-
-/** Git state of a repository relative to its upstream or base ref (DMN-026). */
-export type GitStatus = {
-  /** Commits on HEAD not in the base ref. */
-  ahead: number;
-  /** What `ahead`/`behind` count against: the branch's upstream; absent without one. */
-  baseRef?: string | null;
-  /** Commits in the base ref not on HEAD. */
-  behind: number;
-  /** `None` on a detached HEAD. */
-  branch?: string | null;
-  /** Uncommitted changes, untracked files included. */
-  dirty: boolean;
-  /** Files changed since the base ref, committed or not. */
-  files: FileChange[];
 };
 
 /** `thread.goal` params. */
@@ -1382,7 +1331,10 @@ export type ReadFileParams = {
    * neither its content nor its `HEAD` text.
    */
   knownHash?: string | null;
-  /** Relative to the workspace folder (else to one of its repositories), or absolute inside the workspace folder. */
+  /**
+   * Relative to the workspace folder (else to one of its top-level folders), or absolute inside the workspace
+   * folder.
+   */
   path: string;
   workspaceId: string;
 };
@@ -1393,21 +1345,8 @@ export type ReadFileParams = {
  */
 export type RecentThreads = number | AllThreads;
 
-/** `workspaces.remove_repo` params (DMN-025). */
-export type RemoveRepoParams = {
-  /** Also delete a worktree's branch. */
-  deleteBranch?: boolean;
-  /** Remove a worktree or clone even with uncommitted changes. */
-  force?: boolean;
-  /** The repository's name in the workspace. */
-  name: string;
-  workspaceId: string;
-};
-
 /** `workspaces.remove` params (DMN-028). */
 export type RemoveWorkspaceParams = {
-  /** Remove worktrees and clones even with uncommitted changes (DMN-028). */
-  force?: boolean;
   workspaceId: string;
 };
 
@@ -1425,54 +1364,6 @@ export type ReorderWorkspaceParams = {
   /** The workspace it goes just before; absent: last. */
   beforeId?: string | null;
   workspaceId: string;
-};
-
-/** `workspaces.status` params. */
-export type RepoRef = {
-  /** The repository's name in the workspace. */
-  repo: string;
-  workspaceId: string;
-};
-
-/** Where a repository added to a workspace comes from (DMN-024). */
-export type RepoSource =
-  /** A symlink `<name> → <path>`. */
-  | {
-    kind: "link";
-    path: string;
-  }
-  /** `git worktree add` of a repository. */
-  | {
-    /** Base of a new branch; default: the repository's checked-out branch. */
-    baseRef?: string | null;
-    /** Existing branch to check out, or new branch name; default: a new `omfp/<slug>-<n>` branch. */
-    branch?: string | null;
-    kind: "worktree";
-    /** A path inside a git repository (e.g. a `repos.suggest` path). */
-    repo: string;
-  }
-  /** `git clone <url> <name>`. */
-  | {
-    kind: "clone";
-    url: string;
-  };
-
-/** Git status of one repository of a workspace (the `workspace/<id>` topic, DMN-026). */
-export type RepoStatus = {
-  /**
-   * Why the repository's status could not be read (DMN-383); absent when it was. The workspace's other
-   * repositories still have theirs.
-   */
-  error?: string | null;
-  /** The repository's name in the workspace. */
-  name: string;
-  /** Empty when `error` is set. */
-  status: GitStatus;
-};
-
-/** `repos.suggest` result: most recently seen first. */
-export type RepoSuggestions = {
-  repos: SeenRepository[];
 };
 
 /** `widgets.report` params (PRT-043, AGT-026): what this connection's window shows of a workspace's own widgets. */
@@ -1564,15 +1455,6 @@ export type RunTrigger =
 export type SearchThreadsParams = {
   /** Case-insensitive substring of the conversation text; shorter than 2 characters finds nothing. */
   query: string;
-};
-
-/** A repository the daemon has seen in a workspace, suggested when adding repositories (DMN-021). */
-export type SeenRepository = {
-  lastSeenAt: number;
-  /** The path's last component. */
-  name: string;
-  /** Canonical path: a link's target or a clone, the main repository of a worktree. */
-  path: string;
 };
 
 /** Tokens of a session's model calls so far. */
@@ -1734,7 +1616,7 @@ export type SubscribeResult =
   }
   /**
    * The topic's state at `seq`; live events after `seq` follow. `state` is a `omfp_core::ThreadState` for
-   * `thread/<id>`, an `IndexSnapshot` for `index`, and a list of `RepoStatus` for `workspace/<id>`.
+   * `thread/<id>` and an `IndexSnapshot` for `index`.
    */
   | {
     epoch: string;
@@ -1742,12 +1624,6 @@ export type SubscribeResult =
     seq: number;
     state: unknown;
   };
-
-/** `repos.suggest` params (DMN-021). */
-export type SuggestReposParams = {
-  /** Keeps repositories whose path or name contains it (case-insensitive); absent or empty: all. */
-  query?: string | null;
-};
 
 /** Cursor position in an agent-readable terminal screen (TRM-106); row and column are zero-based. */
 export type TerminalCursor = {
@@ -1858,13 +1734,6 @@ export type ThreadCloseParams = {
   threadId: string;
 };
 
-/** `thread.git` result: the git status of every repository of the thread's workspace. */
-export type ThreadGit = {
-  /** In the order of the workspace's `repos`. */
-  repos: RepoStatus[];
-  workspaceId: string;
-};
-
 /** `threads.list` result (PRT-090). */
 export type ThreadList = {
   /** In the order of the `index` topic. */
@@ -1911,7 +1780,7 @@ export type ThreadSession = {
   /** `omfp_core::ProcessState`, as on the thread summary. */
   process: unknown;
   /**
-   * The repository roots the thread's omp session has (`--add-dir` at its last start, `/add-dir` and
+   * The folder roots the thread's omp session has (`--add-dir` at its last start, `/add-dir` and
    * `/remove-dir` since, DMN-029); `[]` before its first start.
    */
   roots: string[];
@@ -2009,7 +1878,7 @@ export type TitleSource =
   /** Set by the user or an agent (`threads.create`, `threads.update`, host tool `set_thread_title`); never replaced. */
   | "set";
 
-/** `index`, `thread/<id>`, `workspace/<id>`, `views/<id>`, `job/<id>`, `jobs/<id>` or `terminal/<id>`. */
+/** `index`, `thread/<id>`, `views/<id>`, `job/<id>`, `jobs/<id>` or `terminal/<id>`. */
 export type Topic = string;
 
 /** Params naming one topic (`unsubscribe`). */
@@ -2428,9 +2297,11 @@ export type WindowView = {
   widgets: string[];
 };
 
-/** A folder threads work in; its repositories are its top-level entries (D-11, DMN-020). */
+/** A folder threads work in (D-11, DMN-020). */
 export type Workspace = {
   createdAt: number;
+  /** The visible top-level directories of the folder, symlinks to directories included, by name (D-11, DMN-022). */
+  folders: WorkspaceFolder[];
   id: string;
   /** Its declared jobs at a glance; absent without jobs and without a refused file (PRT-210). */
   jobs?: JobCounts | null;
@@ -2441,11 +2312,6 @@ export type Workspace = {
   /** Its place among the workspaces in the left column, from 0; the same in every window (PRT-172, DMN-284). */
   position: number;
   provenance: Provenance;
-  /**
-   * Repositories discovered in the folder (DMN-022): the folder itself first when it is a git root, then the
-   * entries by name.
-   */
-  repos: WorkspaceRepo[];
   /** Threads living in the workspace, archived ones included, oldest first (DMN-027). */
   threadIds: string[];
 };
@@ -2465,24 +2331,15 @@ export type WorkspaceBinding = {
   mode: KeymapMode;
 };
 
-/** `workspaces.diff` params. */
-export type WorkspaceDiffParams = {
-  /** `nextCursor` of the previous page. */
-  cursor?: string | null;
-  /** Only this file. */
-  path?: string | null;
-  /** The repository's name in the workspace. */
-  repo: string;
-  workspaceId: string;
+/** A top-level directory of a workspace folder (DMN-022). */
+export type WorkspaceFolder = {
+  /** Entry name in the workspace folder. */
+  name: string;
+  /** Absolute path inside the workspace (the symlink path for a link, never its target). */
+  path: string;
+  /** For a symlink: its target, as written in the link. */
+  target?: string | null;
 };
-
-/** Change on a `workspace/<id>` topic, whose state is the git status of each repository of the workspace. */
-export type WorkspaceEvent =
-  /** The git status of the workspace's repositories changed; replaces the previous list. */
-  | {
-    kind: "status";
-    repos: RepoStatus[];
-  };
 
 /** `workspaces.list` result (PRT-091). */
 export type WorkspaceList = {
@@ -2495,40 +2352,6 @@ export type WorkspaceRef = {
   workspaceId: string;
 };
 
-/** A repository discovered in a workspace folder (DMN-022). */
-export type WorkspaceRepo = ({
-  /** `None` on a detached HEAD. */
-  branch?: string | null;
-  /** The checkout with symlinks resolved: entries with the same canonical path are the same files (DMN-027). */
-  canonicalPath: string;
-  /** Commit id of HEAD; `None` before the first commit. */
-  head?: string | null;
-  /** The workspace folder itself is this repository. */
-  isRoot: boolean;
-  /** Entry name in the folder; the folder's own name for the root. */
-  name: string;
-  /** Path inside the workspace (the symlink path for a link, never its target). */
-  path: string;
-  /** Other workspaces holding the same checkout (same canonical path), so clients can warn (DMN-027). */
-  sharedWith: string[];
-}) & (
-  /** A symlink to a repository elsewhere. */
-  | {
-    kind: "link";
-    /** The symlink's target, as written in the link. */
-    target: string;
-  }
-  /** A linked git worktree. */
-  | {
-    kind: "worktree";
-    /** Root of the main working tree (`git rev-parse --git-common-dir`). */
-    main: string;
-  }
-  /** A repository of its own (a clone, or a folder initialized in place). */
-  | {
-    kind: "clone";
-  });
-
 /** `workspaces.write_file` params (DMN-090). */
 export type WriteFileParams = {
   /** The new text of the file (UTF-8). */
@@ -2538,7 +2361,7 @@ export type WriteFileParams = {
    * must not exist yet.
    */
   expectedHash?: string | null;
-  /** As in `workspaces.read_file`, without the fallback to the repositories. */
+  /** As in `workspaces.read_file`, without the fallback to the top-level folders. */
   path: string;
   workspaceId: string;
 };
@@ -2549,16 +2372,11 @@ export interface Methods {
   "subscribe": { params: SubscribeParams; result: SubscribeResult };
   "unsubscribe": { params: TopicParams; result: Empty };
   "watch": { params: WatchParams; result: Empty };
-  "repos.suggest": { params: SuggestReposParams; result: RepoSuggestions };
   "fs.complete": { params: CompletePathParams; result: PathCompletions };
   "workspaces.create": { params: CreateWorkspaceParams; result: Workspace };
   "workspaces.update": { params: UpdateWorkspaceParams; result: Workspace };
   "workspaces.remove": { params: RemoveWorkspaceParams; result: Empty };
   "workspaces.rescan": { params: WorkspaceRef; result: Workspace };
-  "workspaces.add_repo": { params: AddRepoParams; result: Workspace };
-  "workspaces.remove_repo": { params: RemoveRepoParams; result: Workspace };
-  "workspaces.status": { params: RepoRef; result: GitStatus };
-  "workspaces.diff": { params: WorkspaceDiffParams; result: DiffPage };
   "workspaces.read_file": { params: ReadFileParams; result: FileContent };
   "workspaces.find_file": { params: FindFileParams; result: FileCandidates };
   "workspaces.write_file": { params: WriteFileParams; result: FileWritten };
@@ -2594,7 +2412,6 @@ export interface Methods {
   "thread.goal": { params: GoalParams; result: unknown };
   "thread.btw": { params: BtwParams; result: unknown };
   "thread.bash": { params: BashParams; result: unknown };
-  "thread.git": { params: ThreadRef; result: ThreadGit };
   "thread.state": { params: ThreadRef; result: unknown };
   "thread.session": { params: ThreadRef; result: ThreadSession };
   "thread.restart": { params: ThreadRef; result: Empty };
@@ -2669,16 +2486,11 @@ export const METHODS: readonly MethodName[] = [
   "subscribe",
   "unsubscribe",
   "watch",
-  "repos.suggest",
   "fs.complete",
   "workspaces.create",
   "workspaces.update",
   "workspaces.remove",
   "workspaces.rescan",
-  "workspaces.add_repo",
-  "workspaces.remove_repo",
-  "workspaces.status",
-  "workspaces.diff",
   "workspaces.read_file",
   "workspaces.find_file",
   "workspaces.write_file",
@@ -2714,7 +2526,6 @@ export const METHODS: readonly MethodName[] = [
   "thread.goal",
   "thread.btw",
   "thread.bash",
-  "thread.git",
   "thread.state",
   "thread.session",
   "thread.restart",

@@ -1,53 +1,28 @@
 /**
  * `omfp:workspace` (UI-025): the current workspace — the selected thread's, else the draft thread's (UI-023). Header:
- * name (renamed in place), folder path (copyable). Repositories: kind, name, branch, git status live from
- * `workspace/<id>`, origin (link target, worktree's main repository), a badge when the checkout is in another workspace
- * with live threads (DMN-027), remove for every kind (confirmation for anything but a link, DMN-025). One "add
- * repository" control with a Link / Clone switch; paths come with suggestions and completion (DMN-021). The daemon
- * rescans on its own (DMN-023); `:rescan` forces it.
+ * name (renamed in place), folder path (copyable), a warning when several threads work in it (DMN-027). Then its
+ * top-level folders (DMN-022): name, and the target of a symlink. The daemon rescans on its own (DMN-023); `:rescan`
+ * forces it.
  */
 
 import type { Workspace } from "@omfp/protocol";
+import { Badge, BorderBox, Button, EmptyState, Icon, IconButton, TextField } from "omfp/kit";
 import {
-  Badge,
-  BorderBox,
-  Button,
-  ConfirmDialog,
-  EmptyState,
-  Icon,
-  IconButton,
-  KindMark,
-  PathField,
-  Radio,
-  RadioGroup,
-  TextField,
-} from "omfp/kit";
-import {
-  ADD_KINDS,
-  type AddKind,
-  addRepoSource,
-  type RepoRow,
-  removalNeedsConfirmation,
   reportError,
   strings,
   useCall,
   useCurrentWorkspaceId,
   useHost,
-  usePathSources,
   useReportSuccess,
   useThreads,
   useWorkspace,
-  useWorkspaces,
   type WidgetProps,
   type WorkspaceRow,
   workspaceRow,
 } from "omfp/sdk";
-import { type FormEvent, type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useMemo, useState } from "react";
 
 const text = strings.shell.workspace;
-
-/** The icon of each add kind on the Link/Clone switch. */
-const ADD_ICON: Record<AddKind, "link-2" | "copy"> = { link: "link-2", clone: "copy" };
 
 /** Runs a call, reporting its failure to the frame; resolves to whether it succeeded. */
 function useAttempt(): (call: () => Promise<unknown>) => Promise<boolean> {
@@ -82,24 +57,19 @@ export function WorkspaceWidget(_props: WidgetProps): ReactNode {
 }
 
 function CurrentWorkspace({ workspaceId }: { workspaceId: string }): ReactNode {
-  const { workspace, status } = useWorkspace(workspaceId);
-  const threads = useList(useThreads());
-  const workspaces = useList(useWorkspaces());
+  const { workspace } = useWorkspace(workspaceId);
+  const summaries = useThreads();
+  const threads = useMemo(() => [...summaries.values()], [summaries]);
   if (workspace === undefined) {
     return null;
   }
-  const row = workspaceRow(workspace, threads, workspaces, status);
+  const row = workspaceRow(workspace, threads);
   return (
     <article className="omfp-workspace__current" data-testid="workspace-current" data-workspace-id={workspaceId}>
       <Header workspace={workspace} row={row} />
-      <Repos row={row} />
-      <AddRepository workspaceId={workspaceId} />
+      <Folders row={row} />
     </article>
   );
-}
-
-function useList<T>(map: ReadonlyMap<string, T>): readonly T[] {
-  return useMemo(() => [...map.values()], [map]);
 }
 
 function Header({ workspace, row }: { workspace: Workspace; row: WorkspaceRow }): ReactNode {
@@ -190,181 +160,33 @@ function WorkspaceName({ workspace }: { workspace: Workspace }): ReactNode {
   );
 }
 
-function Repos({ row }: { row: WorkspaceRow }): ReactNode {
-  const call = useCall();
-  const attempt = useAttempt();
-  const [confirming, setConfirming] = useState<RepoRow | undefined>(undefined);
-  const remove = (name: string) => void attempt(() => call("workspaces.remove_repo", { workspaceId: row.id, name }));
+/** The top-level folders (DMN-022): a link's icon and target say it is a symlink. */
+function Folders({ row }: { row: WorkspaceRow }): ReactNode {
   return (
-    <BorderBox aria-labelledby="omfp-workspace-repos" title={text.repos} level={3} titleId="omfp-workspace-repos">
-      {row.repos.length === 0 ? (
-        <EmptyState icon="folder-git-2" title={text.noRepo} />
+    <BorderBox aria-labelledby="omfp-workspace-folders" title={text.folders} level={3} titleId="omfp-workspace-folders">
+      {row.folders.length === 0 ? (
+        <EmptyState icon="folder" title={text.noFolder} />
       ) : (
         <ul>
-          {row.repos.map((repo) => (
+          {row.folders.map((folder) => (
             <li
-              key={repo.name}
-              className="omfp-workspace__repo"
-              data-testid="workspace-repo"
-              data-kind={repo.kind}
-              data-name={repo.name}
-              data-dirty={repo.dirty === undefined ? undefined : String(repo.dirty)}
+              key={folder.name}
+              className="omfp-workspace__entry"
+              data-testid="workspace-folder"
+              data-name={folder.name}
+              data-link={folder.target === undefined ? undefined : "true"}
             >
-              <strong className="omfp-workspace__repo-name">{repo.name}</strong>
-              <KindMark
-                kind={repo.kind}
-                className="omfp-workspace__kind"
-                role="img"
-                aria-label={text.kinds[repo.kind]}
-                title={text.kinds[repo.kind]}
-                data-testid="repo-kind"
-              >
-                {text.kinds[repo.kind].toLowerCase()}
-              </KindMark>
-              {repo.git !== undefined && (
-                <span className="omfp-workspace__git" data-testid="git-status">
-                  {repo.git}
+              <Icon name={folder.target === undefined ? "folder" : "link-2"} className="omfp-workspace__entry-icon" />
+              <strong className="omfp-workspace__entry-name">{folder.name}</strong>
+              {folder.target !== undefined && (
+                <span className="omfp-workspace__target" data-testid="folder-target" title={text.linkHint}>
+                  {text.linkTarget(folder.target)}
                 </span>
-              )}
-              <IconButton
-                className="omfp-workspace__remove"
-                label={text.removeRepo(repo.name)}
-                icon={<Icon name="x" />}
-                data-testid="remove-repo"
-                onPress={() => (removalNeedsConfirmation(repo.kind) ? setConfirming(repo) : remove(repo.name))}
-              />
-              <span className="omfp-workspace__where">
-                <span className="omfp-workspace__branch" data-testid="repo-branch">
-                  <Icon name="git-branch" />
-                  {repo.branch}
-                </span>
-                {repo.origin !== undefined && (
-                  <span className="omfp-workspace__origin" data-testid="repo-origin">
-                    {repo.origin}
-                  </span>
-                )}
-              </span>
-              {repo.alsoIn.length > 0 && (
-                <Badge tone="warning" data-testid="shared-repo" title={text.alsoInHint}>
-                  {text.alsoIn(repo.alsoIn.join(", "))}
-                </Badge>
               )}
             </li>
           ))}
         </ul>
       )}
-      <ConfirmDialog
-        isOpen={confirming !== undefined}
-        onOpenChange={(open) => {
-          if (!open) {
-            setConfirming(undefined);
-          }
-        }}
-        title={text.removeRepoTitle(confirming?.name ?? "")}
-        message={text.removeRepoMessage}
-        confirmLabel={text.removeNow}
-        cancelLabel={text.cancel}
-        tone="danger"
-        onConfirm={() => {
-          if (confirming !== undefined) {
-            remove(confirming.name);
-          }
-        }}
-        testId="remove-repo-dialog"
-        confirmTestId="confirm-remove-repo"
-        cancelTestId="cancel-remove-repo"
-      />
-    </BorderBox>
-  );
-}
-
-/** One control adds a link or a clone (UI-025): a kind switch, the kind's field, one submit. Enter in a field submits
- * too; once the repository is added its field clears, unless something else was typed there meanwhile: the daemon
- * publishes the new repository before it answers (DMN-023), so the next one may already be typed. */
-function AddRepository({ workspaceId }: { workspaceId: string }): ReactNode {
-  const call = useCall();
-  const attempt = useAttempt();
-  const { suggest, complete } = usePathSources();
-  const [kind, setKind] = useState<AddKind>("link");
-  const [path, setPath] = useState("");
-  const [url, setUrl] = useState("");
-  const source = addRepoSource(kind, { path, url });
-  const submit = (typedPath = path) => {
-    const chosen = addRepoSource(kind, { path: typedPath, url });
-    if (chosen === undefined) {
-      return;
-    }
-    void attempt(() => call("workspaces.add_repo", { workspaceId, source: chosen })).then((ok) => {
-      if (ok) {
-        setPath((current) => (current === typedPath ? "" : current));
-        setUrl((current) => (current === url ? "" : current));
-      }
-    });
-  };
-  const submitOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      submit();
-    }
-  };
-  return (
-    <BorderBox
-      aria-labelledby="omfp-workspace-add"
-      data-testid="add-repo"
-      title={text.addRepository}
-      level={3}
-      titleId="omfp-workspace-add"
-    >
-      <RadioGroup
-        label={text.addKind}
-        hideLabel
-        orientation="horizontal"
-        value={kind}
-        onChange={(value) => setKind(ADD_KINDS.find((candidate) => candidate === value) ?? "link")}
-        data-testid="add-repo-kind"
-      >
-        <div className="omfp-workspace__kind-options">
-          {ADD_KINDS.map((candidate) => (
-            <Radio key={candidate} value={candidate} data-value={candidate} className="omfp-focus-inset">
-              <Icon name={ADD_ICON[candidate]} />
-              {text.kinds[candidate]}
-            </Radio>
-          ))}
-        </div>
-      </RadioGroup>
-      <div className="omfp-workspace__add-fields">
-        {kind === "clone" ? (
-          <TextField
-            label={text.cloneUrl}
-            hideLabel
-            placeholder={text.clonePlaceholder}
-            value={url}
-            onChange={setUrl}
-            inputProps={{ "data-testid": "add-repo-url", onKeyDown: submitOnEnter }}
-          />
-        ) : (
-          <PathField
-            label={text.linkPath}
-            hideLabel
-            placeholder={text.linkPlaceholder}
-            value={path}
-            onChange={setPath}
-            onSubmit={submit}
-            suggest={suggest}
-            complete={complete}
-            data-testid="add-repo-path"
-          />
-        )}
-        <Button
-          size="sm"
-          variant="primary"
-          isDisabled={source === undefined}
-          data-testid="add-repo-submit"
-          onPress={() => submit()}
-        >
-          {text.add}
-        </Button>
-      </div>
     </BorderBox>
   );
 }

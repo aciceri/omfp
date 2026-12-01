@@ -1,94 +1,114 @@
-//! Discovering the repositories of a workspace folder (DMN-022): the folder itself when it is a git root, and every
-//! top-level entry that is a git root, symlinks followed. Hidden entries (`.omp`, `.git`, …) and non-git entries are
-//! ignored; nothing deeper is looked at.
+//! The top-level folders of a workspace folder (DMN-022): its visible directory entries, symlinks to directories
+//! included. Hidden entries (`.omfp`, `.omp`, `.git`, …), files and dangling links are skipped; nothing deeper is
+//! looked at, and nothing tells repositories apart: a workspace is a folder (D-11).
 
 use std::path::{Path, PathBuf};
 
-use crate::git::{Git, Result};
-
-/// How a discovered repository sits in its folder.
+/// A top-level folder of a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RepoKind {
-    /// A symlink; `target` as written in the link.
-    Link { target: PathBuf },
-    /// A linked worktree of the repository whose main working tree is `main`.
-    Worktree { main: PathBuf },
-    /// A repository of its own.
-    Clone,
-}
-
-/// A repository found in a workspace folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Discovered {
-    /// Entry name; the folder's own name for the root.
+pub struct Folder {
+    /// Entry name.
     pub name: String,
     /// Path inside the workspace (never a symlink's target).
     pub path: PathBuf,
-    pub kind: RepoKind,
-    pub branch: Option<String>,
-    pub head: Option<String>,
-    /// The workspace folder itself.
-    pub is_root: bool,
-    /// `path` with symlinks resolved.
-    pub canonical: PathBuf,
+    /// For a symlink: its target, as written in the link.
+    pub target: Option<PathBuf>,
 }
 
-/// The repositories of `folder`: the folder itself first when it is a git root, then the entries by name.
-pub fn scan(git: &dyn Git, folder: &Path) -> Result<Vec<Discovered>> {
-    let mut found = Vec::new();
-    let folder_name = folder
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    if let Some(root) = inspect(git, folder, folder_name, true)? {
-        found.push(root);
-    }
-    let mut entries: Vec<(String, PathBuf)> = std::fs::read_dir(folder)?
+/// The top-level folders of `folder`, by name.
+pub fn scan(folder: &Path) -> std::io::Result<Vec<Folder>> {
+    let mut found: Vec<Folder> = std::fs::read_dir(folder)?
         .filter_map(std::result::Result::ok)
         .filter_map(|entry| {
             let name = entry.file_name().to_str()?.to_owned();
-            (!name.starts_with('.')).then(|| (name, entry.path()))
+            let path = entry.path();
+            // `is_dir` follows symlinks: links to files and dangling links are skipped.
+            if name.starts_with('.') || !path.is_dir() {
+                return None;
+            }
+            let target = std::fs::read_link(&path).ok();
+            Some(Folder { name, path, target })
         })
         .collect();
-    entries.sort();
-    for (name, path) in entries {
-        // `is_dir` follows symlinks: links to files and dangling links are skipped.
-        if path.is_dir()
-            && let Some(repo) = inspect(git, &path, name, false)?
-        {
-            found.push(repo);
-        }
-    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
 }
 
-/// `Some` when `path` is the root of a git working tree.
-fn inspect(git: &dyn Git, path: &Path, name: String, is_root: bool) -> Result<Option<Discovered>> {
-    let canonical = std::fs::canonicalize(path)?;
-    let Some(toplevel) = git.toplevel(path)? else {
-        return Ok(None);
-    };
-    if std::fs::canonicalize(&toplevel)? != canonical {
-        return Ok(None);
+/// Whether `dir` is the root of a git working tree: it holds `.git`, a directory or the file of a linked worktree.
+/// Only a file check, never a git call.
+#[must_use]
+pub fn is_git_root(dir: &Path) -> bool {
+    dir.join(".git").exists()
+}
+
+/// The `--add-dir` roots of a workspace (DMN-029): every top-level folder, by its path inside the workspace, so omp
+/// loads each one's `AGENTS.md`; when the workspace folder is itself a git working tree, its folders are that
+/// repository's own and only those holding a working tree of their own are roots.
+#[must_use]
+pub fn root_paths(folder: &Path, folders: &[Folder]) -> Vec<PathBuf> {
+    let own_repository = is_git_root(folder);
+    folders
+        .iter()
+        .filter(|entry| !own_repository || is_git_root(&entry.path))
+        .map(|entry| entry.path.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: DMN-022
+    #[test]
+    fn the_folders_are_the_visible_directories_and_links_to_directories_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(ws.join("notes/deeper")).unwrap();
+        std::fs::create_dir_all(ws.join("api/.git")).unwrap();
+        std::fs::create_dir_all(ws.join(".omfp")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(ws.join("README.md"), "hi").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, ws.join("lib")).unwrap();
+        std::os::unix::fs::symlink(ws.join("README.md"), ws.join("readme")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("missing"), ws.join("gone")).unwrap();
+
+        let folders = scan(&ws).unwrap();
+
+        assert_eq!(
+            folders,
+            [
+                Folder {
+                    name: "api".to_owned(),
+                    path: ws.join("api"),
+                    target: None,
+                },
+                Folder {
+                    name: "lib".to_owned(),
+                    path: ws.join("lib"),
+                    target: Some(elsewhere),
+                },
+                Folder {
+                    name: "notes".to_owned(),
+                    path: ws.join("notes"),
+                    target: None,
+                },
+            ]
+        );
     }
-    let kind = if !is_root && std::fs::symlink_metadata(path)?.file_type().is_symlink() {
-        RepoKind::Link {
-            target: std::fs::read_link(path)?,
-        }
-    } else {
-        let main = std::fs::canonicalize(git.main_root(path)?)?;
-        if main == canonical {
-            RepoKind::Clone
-        } else {
-            RepoKind::Worktree { main }
-        }
-    };
-    Ok(Some(Discovered {
-        name,
-        path: path.to_owned(),
-        kind,
-        branch: git.current_branch(path)?,
-        head: git.head(path)?,
-        is_root,
-        canonical,
-    }))
+
+    // spec: DMN-029
+    #[test]
+    fn every_folder_is_a_root_unless_the_workspace_folder_is_a_repository_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        std::fs::create_dir_all(ws.join("api/.git")).unwrap();
+        std::fs::create_dir_all(ws.join("notes")).unwrap();
+        let folders = scan(ws).unwrap();
+        assert_eq!(root_paths(ws, &folders), [ws.join("api"), ws.join("notes")]);
+
+        std::fs::write(ws.join(".git"), "gitdir: /elsewhere/.git/worktrees/ws\n").unwrap();
+        assert!(is_git_root(ws));
+        assert_eq!(root_paths(ws, &folders), [ws.join("api")]);
+    }
 }

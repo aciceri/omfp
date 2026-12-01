@@ -20,17 +20,16 @@ fn user_version(path: &Path) -> i64 {
 }
 
 /// The `user_version` of a database with every migration applied.
-const LATEST: i64 = 15;
+const LATEST: i64 = 16;
 
 /// Every table of a database with every migration applied. Only metadata lives in the database: no transcript
 /// tables, no repositories of workspaces (DMN-022).
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 11] = [
     "activity",
     "interrupted_turns",
     "job_runs",
     "job_state",
     "prompt_history",
-    "seen_repositories",
     "settings",
     "thread_forks",
     "thread_roots",
@@ -391,4 +390,29 @@ fn migration_15_keeps_the_marks_as_daemon_stops_and_stores_what_interrupted_a_tu
         store.take_interrupted(&crashed.id).unwrap(),
         Some((30, Interruption::Crash))
     );
+}
+
+// spec: DMN-010
+#[test]
+fn migration_16_drops_the_repositories_seen_in_workspaces_and_keeps_the_rest() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("omfp.db");
+    let ws = workspace("a");
+    {
+        let store = open(&dir);
+        store.insert_workspace(&ws).unwrap();
+    }
+    // The table as the baseline made it, with a repository a daemon of version 15 recorded.
+    raw(&db)
+        .execute_batch(
+            "CREATE TABLE seen_repositories (path TEXT PRIMARY KEY NOT NULL, last_seen_at INTEGER NOT NULL);
+             INSERT INTO seen_repositories VALUES ('/src/app', 10); PRAGMA user_version = 15;",
+        )
+        .unwrap();
+
+    let store = open(&dir);
+
+    assert_eq!(user_version(&db), LATEST);
+    assert_eq!(tables(&db), TABLES);
+    assert_eq!(store.workspaces().unwrap(), vec![ws]);
 }

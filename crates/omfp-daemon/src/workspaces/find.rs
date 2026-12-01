@@ -1,7 +1,7 @@
 //! Finding files of a workspace by a bare or partial name (DMN-092): `theme.ts` or `src/theme.ts` when the path as
-//! given does not exist. The files are those of the workspace's repositories as git lists them (tracked, plus
-//! untracked ones that are not ignored) and the folder's own files outside them; files a thread's tool cards name
-//! rank first among candidates that match alike.
+//! given does not exist. The files are those git lists in the git working trees among the workspace folder and its
+//! top-level folders (tracked, plus untracked ones that are not ignored) and the other files of the folder; files a
+//! thread's tool cards name rank first among candidates that match alike.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -12,19 +12,19 @@ use omfp_protocol::{FileCandidate, FileCandidates, FileMatch};
 use serde_json::Value;
 
 use super::files::{Resolved, resolve};
-use super::{Discovered, Result, Workspaces};
+use super::{Folder, Result, Workspaces, dir_name, is_git_root};
 
 /// At most this many candidates are returned.
 pub const MAX_CANDIDATES: usize = 50;
 
-/// One file of the workspace: its path relative to the folder and, inside a repository, the repository's name and
-/// the path relative to it.
+/// One file of the workspace: its path relative to the folder and, inside a git working tree, the working tree's
+/// name and the path relative to it.
 struct Listed {
     path: String,
     repo: Option<(String, String)>,
 }
 
-/// How `path` matches `query` (both relative, `/`-separated); `inside` is the path in its repository.
+/// How `path` matches `query` (both relative, `/`-separated); `inside` is the path in its working tree.
 fn matches(query: &str, path: &str, inside: Option<&str>) -> Option<FileMatch> {
     if path == query || inside == Some(query) {
         return Some(FileMatch::Exact);
@@ -60,27 +60,28 @@ fn relative_text(path: &Path) -> String {
         .join("/")
 }
 
-/// The folder's own non-hidden files outside its repositories; traversal must not cut off later matches.
-fn folder_files(folder: &Path, repos: &[Discovered]) -> Vec<String> {
-    let skipped: BTreeSet<&Path> = repos.iter().map(|repo| repo.path.as_path()).collect();
+/// The non-hidden files of `dir` (relative to it, `/`-separated), with those of its subfolders when `deep`; links
+/// inside `dir` are not followed. Traversal must not cut off later matches.
+fn folder_files(dir: &Path, deep: bool) -> Vec<String> {
     let mut files = Vec::new();
-    let mut pending = vec![folder.to_owned()];
-    while let Some(dir) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    let mut pending = vec![dir.to_owned()];
+    while let Some(current) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
             continue;
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            if entry.file_name().to_string_lossy().starts_with('.')
-                || skipped.contains(path.as_path())
-            {
+            if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            // Links are not followed: a linked folder outside the repositories is not the workspace's to search.
+            let path = entry.path();
             match entry.file_type() {
-                Ok(kind) if kind.is_dir() => pending.push(path),
+                Ok(kind) if kind.is_dir() => {
+                    if deep {
+                        pending.push(path);
+                    }
+                }
                 Ok(_) => {
-                    if let Ok(relative) = path.strip_prefix(folder) {
+                    if let Ok(relative) = path.strip_prefix(dir) {
                         files.push(relative_text(relative));
                     }
                 }
@@ -212,13 +213,19 @@ fn card_paths(
 }
 
 /// `mentioned` paths as paths relative to the workspace folder: relative ones as they are, absolute ones inside the
-/// folder or inside a repository's target (`<repo>/<rest>`); others dropped.
+/// folder or inside a top-level folder's target (`<folder>/<rest>`); others dropped.
 fn mentioned_in(
     folder: &Path,
-    repos: &[Discovered],
+    folders: &[Folder],
     mentioned: &BTreeSet<String>,
 ) -> BTreeSet<String> {
     let canonical = std::fs::canonicalize(folder).ok();
+    let mut targets = Vec::new();
+    for entry in folders {
+        if let Ok(target) = std::fs::canonicalize(&entry.path) {
+            targets.push((entry.name.as_str(), target));
+        }
+    }
     mentioned
         .iter()
         .filter_map(|path| {
@@ -232,10 +239,10 @@ fn mentioned_in(
                 .find_map(|folder| path.strip_prefix(folder).ok())
                 .map(relative_text)
                 .or_else(|| {
-                    repos.iter().filter(|repo| !repo.is_root).find_map(|repo| {
-                        path.strip_prefix(&repo.canonical)
+                    targets.iter().find_map(|(name, target)| {
+                        path.strip_prefix(target)
                             .ok()
-                            .map(|rest| relative_text(&Path::new(&repo.name).join(rest)))
+                            .map(|rest| relative_text(&Path::new(name).join(rest)))
                     })
                 })
         })
@@ -243,9 +250,27 @@ fn mentioned_in(
 }
 
 impl Workspaces {
+    /// The files git lists in the working tree `dir`, each as `prefix` and its path and named after `name`; `None`
+    /// when `dir` is no working tree or git cannot list it.
+    fn listed_by_git(&self, dir: &Path, name: &str, prefix: &str) -> Option<Vec<Listed>> {
+        if !is_git_root(dir) {
+            return None;
+        }
+        let files = self.git.list_files(dir).ok()?;
+        Some(
+            files
+                .into_iter()
+                .map(|inside| Listed {
+                    path: format!("{prefix}{inside}"),
+                    repo: Some((name.to_owned(), inside)),
+                })
+                .collect(),
+        )
+    }
+
     /// The files of workspace `id` that `query` names (DMN-092), best first: the exact path (relative to the folder
-    /// or to a repository), then paths ending with the query, then files with its name; among equal matches, files
-    /// in `mentioned` (paths a thread's tool cards name) first, then shorter paths. At most [`MAX_CANDIDATES`].
+    /// or to a git working tree), then paths ending with the query, then files with its name; among equal matches,
+    /// files in `mentioned` (paths a thread's tool cards name) first, then shorter paths. At most [`MAX_CANDIDATES`].
     /// With `fuzzy`, also match case-insensitive subsequences (whitespace ignored); an empty query lists files.
     /// Strict lookup still resolves paths and names no workspace file for an absolute path outside the folder.
     pub fn find_file(
@@ -276,29 +301,32 @@ impl Workspaces {
                 .flat_map(char::to_lowercase)
                 .collect::<String>()
         });
-        let repos = self.discovered(id)?;
-        let mut listed = Vec::new();
-        for repo in &repos {
-            for inside in self.git.list_files(&repo.path)? {
-                let path = if repo.is_root {
-                    inside.clone()
-                } else {
-                    format!("{}/{inside}", repo.name)
-                };
-                listed.push(Listed {
-                    path,
-                    repo: Some((repo.name.clone(), inside)),
-                });
+        // The folders as they are on disk now: one made since the last scan holds files too.
+        let folders = super::scan(&ws.path)?;
+        // The workspace folder as a working tree lists its folders' files too, except those of nested working trees.
+        let own = self.listed_by_git(&ws.path, &dir_name(&ws.path), "");
+        let is_own = own.is_some();
+        let mut listed = own.unwrap_or_else(|| {
+            folder_files(&ws.path, false)
+                .into_iter()
+                .map(|path| Listed { path, repo: None })
+                .collect()
+        });
+        for folder in &folders {
+            let prefix = format!("{}/", folder.name);
+            match self.listed_by_git(&folder.path, &folder.name, &prefix) {
+                Some(files) => listed.extend(files),
+                None if !is_own => {
+                    let files = folder_files(&folder.path, true).into_iter();
+                    listed.extend(files.map(|rest| Listed {
+                        path: format!("{prefix}{rest}"),
+                        repo: None,
+                    }));
+                }
+                None => {}
             }
         }
-        if !repos.iter().any(|repo| repo.is_root) {
-            listed.extend(
-                folder_files(&ws.path, &repos)
-                    .into_iter()
-                    .map(|path| Listed { path, repo: None }),
-            );
-        }
-        let mentioned = mentioned_in(&ws.path, &repos, mentioned);
+        let mentioned = mentioned_in(&ws.path, &folders, mentioned);
         let mut found: Vec<FileCandidate> = listed
             .into_iter()
             .filter_map(|file| {

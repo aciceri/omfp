@@ -274,11 +274,6 @@ export function fileName(path: string): string {
   return trimmed.slice(trimmed.lastIndexOf("/") + 1) || path;
 }
 
-/** A repository's file as a path of the workspace: under the repository's entry, or as is for the folder itself. */
-export function workspaceFilePath(repo: { readonly name: string; readonly isRoot: boolean }, path: string): string {
-  return repo.isRoot ? path : `${repo.name}/${path}`;
-}
-
 /** The lines of a text and whether it ends with a line break. */
 function lines(text: string): { lines: string[]; newline: boolean } {
   if (text === "") {

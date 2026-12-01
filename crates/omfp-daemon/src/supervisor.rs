@@ -563,7 +563,7 @@ struct Inner {
     changes: broadcast::Sender<String>,
     /// Ids of threads that finished a tool execution (a rescan trigger, DMN-023).
     tool_ends: broadcast::Sender<String>,
-    /// Clients watching each workspace (subscribers of `workspace/<id>`), which polls it (DMN-023).
+    /// Clients watching each workspace (subscribers of `views/<id>` or `jobs/<id>`), which polls it (DMN-023).
     workspace_watchers: Mutex<HashMap<String, usize>>,
     /// Backs the `omfp://` URIs of the workspace of every thread launched from now on (DMN-108, DMN-199, AGT-081);
     /// set by the server once its services exist, dropped at shutdown (the services hold the supervisor too).

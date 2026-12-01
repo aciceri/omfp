@@ -4,8 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use omfp_daemon::store::{
-    ActivityQuery, NewActivity, SeenRepository, Store, StoreError, Thread, ThreadFork, Workspace,
-    new_id, now_ms,
+    ActivityQuery, NewActivity, Store, StoreError, Thread, ThreadFork, Workspace, new_id, now_ms,
 };
 use omfp_protocol::{CreatedBy, TitleSource};
 use serde_json::json;
@@ -63,39 +62,6 @@ fn with_workspace() -> (TempDir, Store, Workspace) {
 fn assert_conflict<T: std::fmt::Debug>(result: Result<T, StoreError>) {
     let error = result.unwrap_err();
     assert!(matches!(error, StoreError::Conflict(_)), "{error:?}");
-}
-
-// spec: DMN-021
-#[test]
-fn seen_repositories_keep_their_latest_sighting_most_recent_first() {
-    let (_dir, store) = open();
-    let seen = |path: &str, at: i64| SeenRepository {
-        path: path.into(),
-        last_seen_at: at,
-    };
-    store
-        .record_seen_repositories(&["/src/app".into(), "/src/api".into()], 10)
-        .unwrap();
-    store
-        .record_seen_repositories(&["/src/lib".into()], 20)
-        .unwrap();
-    store
-        .record_seen_repositories(&["/src/app".into()], 30)
-        .unwrap();
-    // An older sighting never moves a repository back.
-    store
-        .record_seen_repositories(&["/src/lib".into()], 5)
-        .unwrap();
-    store.record_seen_repositories(&[], 40).unwrap();
-
-    assert_eq!(
-        store.seen_repositories().unwrap(),
-        vec![
-            seen("/src/app", 30),
-            seen("/src/lib", 20),
-            seen("/src/api", 10)
-        ]
-    );
 }
 
 #[test]

@@ -6,7 +6,7 @@ built-in command with its title and `:` names.
 
 ## Left column
 
-The frame's own column, outside every view: one filter field at the top (thread titles, workspace and repository
+The frame's own column, outside every view: one filter field at the top (thread titles, workspace and folder
 names and conversation text), then one section per workspace — its name (the current one highlighted) and its thread count, which a
 menu to rename or remove it and a delete button replace on hover and focus, its threads with their state marks
 (running, awaiting input, failed, idle, unread) and "+ thread", which opens a draft thread there (the daemon creates
@@ -124,7 +124,7 @@ focus was before the line opened. Every built-in command id is a dotted `<area>.
 | `:compact [soft\|remote\|snapcompact] [focus]` | Compact the selected thread's context, like omp's `/compact`: omp summarizes the conversation so far and continues from the summary (`thread.compact`; the words after it tell the summary what to focus on). A first word naming one of omp's modes sends omp's `/compact <mode> [focus]` instead, which reports in the transcript (`snapcompact` takes no focus). `/compact` in the composer runs `:compact`. Refused while the thread works (Abort ends the turn); the transcript shows the compaction as a notice and a toast says how big the context was. Also in the header's `⋯`, with a field for the focus; no default key. |
 | `:open <path>[:<line>]`, `:copy-path [<path>]` | Open a file of the workspace in a tab next to the chat; copy a path (without one, the focused path). |
 | `:menu` | The context menu of the focused message, file or thread (`Shift-F10`, the menu key). |
-| `:rescan` | Rescan the current workspace's repositories. |
+| `:rescan` | List the current workspace's top-level folders again. |
 | `:login [<provider>]`, `:logout <provider>` | Log omp in to a provider (without one, pick it); remove omp's stored credentials of one. See "Logging in". |
 | `:import-logins` | Copy your standalone omp's provider logins into omfp's omp (`auth.import`). See "Logging in". |
 | `:model` | Open the selected thread's model list in its header (Log in when omp offers no model). |
@@ -170,7 +170,7 @@ works in Threads and View mode both.
 | `Shift-F10`, `ContextMenu` | The context menu of the focused message, file or thread (`:menu`; `ContextMenu` is the menu key). |
 | `Space v` | Fuzzy view picker: type a title/id subsequence; visible `1`–`9` selects that matching row immediately, or use arrows and Enter. Escape cancels. |
 | `] v`, `[ v`, `Alt-l`, `Alt-h` | Next / previous view (round the list); `Alt-l` / `Alt-h` from anywhere, like `Alt-j` / `Alt-k` for threads. |
-| `Space f` | Fuzzy file picker across every workspace repository and the folder. Each row shows basename, repository and containing folder; type a path subsequence, arrows/Enter choose, Escape cancels. The query searches all eligible files before the 50-result limit; refine it when the list says more matches exist. |
+| `Space f` | Fuzzy file picker across the workspace's files. Each row shows basename, top-level folder and containing folder; type a path subsequence, arrows/Enter choose, Escape cancels. The query searches all eligible files before the 50-result limit; refine it when the list says more matches exist. |
 | `Space a`, `] a`, `Alt-a` | Next thread needing the user. |
 | `Alt-j`, `Alt-k` | Next / previous thread of the left column, across workspaces (round the list), from anywhere; archived threads, folded workspaces and threads the filter hides are skipped. |
 | `Space n`, `Alt-n` | New thread; `Space w` or `Space p n` new workspace, `Space p r` rescan it. |

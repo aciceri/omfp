@@ -2,10 +2,9 @@
 
 use omfp_core::ProcessState;
 use omfp_protocol::{
-    BuiltinTheme, CreatedBy, Density, FileChange, FileStatus, FontSettings, GitStatus, JobCounts,
-    KeymapEntry, KeymapMode, LiveVoice, Motion, NotificationMode, Provenance, RecentThreads,
-    RepoKind, RepoStatus, Settings, Skin, Theme, ThreadSummary, TitleSource, UiSettings, Workspace,
-    WorkspaceRepo,
+    BuiltinTheme, CreatedBy, Density, FontSettings, JobCounts, KeymapEntry, KeymapMode, LiveVoice,
+    Motion, NotificationMode, Provenance, RecentThreads, Settings, Skin, Theme, ThreadSummary,
+    TitleSource, UiSettings, Workspace, WorkspaceFolder,
 };
 
 pub const WORKSPACE_ID: &str = "01JD8X3Q4T9V2W6Y5Z7A1B3C5E";
@@ -26,30 +25,16 @@ pub fn workspace() -> Workspace {
         id: WORKSPACE_ID.to_owned(),
         name: "checkout-v2".to_owned(),
         path: "/home/dev/omfp/workspaces/checkout-v2".to_owned(),
-        repos: vec![
-            WorkspaceRepo {
+        folders: vec![
+            WorkspaceFolder {
                 name: "backend".to_owned(),
                 path: "/home/dev/omfp/workspaces/checkout-v2/backend".to_owned(),
-                kind: RepoKind::Link {
-                    target: "/home/dev/src/shop-backend".to_owned(),
-                },
-                branch: Some("main".to_owned()),
-                head: Some("f6ab326c0e3d4b2a1f9e8d7c6b5a4f3e2d1c0b9a".to_owned()),
-                is_root: false,
-                canonical_path: "/home/dev/src/shop-backend".to_owned(),
-                shared_with: vec![OTHER_WORKSPACE_ID.to_owned()],
+                target: Some("/home/dev/src/shop-backend".to_owned()),
             },
-            WorkspaceRepo {
+            WorkspaceFolder {
                 name: "shop-frontend".to_owned(),
                 path: "/home/dev/omfp/workspaces/checkout-v2/shop-frontend".to_owned(),
-                kind: RepoKind::Worktree {
-                    main: "/home/dev/src/shop-frontend".to_owned(),
-                },
-                branch: Some("omfp/checkout-v2-1".to_owned()),
-                head: Some("0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d".to_owned()),
-                is_root: false,
-                canonical_path: "/home/dev/omfp/workspaces/checkout-v2/shop-frontend".to_owned(),
-                shared_with: Vec::new(),
+                target: None,
             },
         ],
         thread_ids: vec![THREAD_ID.to_owned()],
@@ -68,36 +53,17 @@ pub fn workspace() -> Workspace {
     }
 }
 
-/// A workspace an agent made a repository itself (`git init`), holding a link to a repository of [`workspace`].
+/// A workspace an agent made, holding a link to the repository [`workspace`] links too.
 pub fn root_workspace() -> Workspace {
     Workspace {
         id: OTHER_WORKSPACE_ID.to_owned(),
         name: "scratch".to_owned(),
         path: "/home/dev/omfp/workspaces/scratch".to_owned(),
-        repos: vec![
-            WorkspaceRepo {
-                name: "scratch".to_owned(),
-                path: "/home/dev/omfp/workspaces/scratch".to_owned(),
-                kind: RepoKind::Clone,
-                branch: Some("main".to_owned()),
-                head: Some("f6ab326c0e3d4b2a1f9e8d7c6b5a4f3e2d1c0b9a".to_owned()),
-                is_root: true,
-                canonical_path: "/home/dev/omfp/workspaces/scratch".to_owned(),
-                shared_with: Vec::new(),
-            },
-            WorkspaceRepo {
-                name: "shop-backend".to_owned(),
-                path: "/home/dev/omfp/workspaces/scratch/shop-backend".to_owned(),
-                kind: RepoKind::Link {
-                    target: "/home/dev/src/shop-backend".to_owned(),
-                },
-                branch: Some("main".to_owned()),
-                head: Some("f6ab326c0e3d4b2a1f9e8d7c6b5a4f3e2d1c0b9a".to_owned()),
-                is_root: false,
-                canonical_path: "/home/dev/src/shop-backend".to_owned(),
-                shared_with: vec![WORKSPACE_ID.to_owned()],
-            },
-        ],
+        folders: vec![WorkspaceFolder {
+            name: "shop-backend".to_owned(),
+            path: "/home/dev/omfp/workspaces/scratch/shop-backend".to_owned(),
+            target: Some("/home/dev/src/shop-backend".to_owned()),
+        }],
         thread_ids: Vec::new(),
         provenance: Provenance {
             created_by: CreatedBy::Thread {
@@ -171,65 +137,5 @@ pub fn settings() -> Settings {
             },
         ],
         error: None,
-    }
-}
-
-pub fn repo_statuses() -> Vec<RepoStatus> {
-    vec![
-        RepoStatus {
-            name: "backend".to_owned(),
-            status: GitStatus {
-                branch: Some("main".to_owned()),
-                base_ref: None,
-                ahead: 0,
-                behind: 0,
-                dirty: false,
-                files: Vec::new(),
-            },
-            error: None,
-        },
-        RepoStatus {
-            name: "shop-frontend".to_owned(),
-            status: git_status(),
-            error: None,
-        },
-        RepoStatus {
-            name: "scratch".to_owned(),
-            status: GitStatus::default(),
-            error: Some("git diff failed: fatal: bad object HEAD".to_owned()),
-        },
-    ]
-}
-
-pub fn git_status() -> GitStatus {
-    GitStatus {
-        branch: Some("omfp/checkout-v2-1".to_owned()),
-        base_ref: Some("origin/main".to_owned()),
-        ahead: 2,
-        behind: 1,
-        dirty: true,
-        files: vec![
-            FileChange {
-                path: "src/checkout.rs".to_owned(),
-                old_path: None,
-                status: FileStatus::Modified,
-                additions: 40,
-                deletions: 3,
-            },
-            FileChange {
-                path: "src/cart/total.rs".to_owned(),
-                old_path: Some("src/total.rs".to_owned()),
-                status: FileStatus::Renamed,
-                additions: 1,
-                deletions: 1,
-            },
-            FileChange {
-                path: "notes.txt".to_owned(),
-                old_path: None,
-                status: FileStatus::Untracked,
-                additions: 5,
-                deletions: 0,
-            },
-        ],
     }
 }

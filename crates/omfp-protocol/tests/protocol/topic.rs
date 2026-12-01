@@ -1,4 +1,4 @@
-//! Topic names (`index`, `thread/<id>`, `workspace/<id>`, `views/<id>`, `job/<id>`, `jobs/<id>`, `terminal/<id>`).
+//! Topic names (`index`, `thread/<id>`, `views/<id>`, `job/<id>`, `jobs/<id>`, `terminal/<id>`).
 
 use omfp_protocol::Topic;
 use serde_json::json;
@@ -13,10 +13,6 @@ fn topics_round_trip_through_their_names() {
         (
             Topic::Thread(THREAD_ID.to_owned()),
             format!("thread/{THREAD_ID}"),
-        ),
-        (
-            Topic::Workspace(WORKSPACE_ID.to_owned()),
-            format!("workspace/{WORKSPACE_ID}"),
         ),
         (
             Topic::Views(WORKSPACE_ID.to_owned()),
@@ -56,6 +52,7 @@ fn malformed_topics_are_rejected() {
         "Thread/01J",
         "threads/01J",
         "repo/01J",
+        "workspace/01J",
         "jobs/",
         "jobs/a/b",
         "/01J",

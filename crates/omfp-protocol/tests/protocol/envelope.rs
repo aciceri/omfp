@@ -8,11 +8,11 @@ use omfp_protocol::{
     JobStream, JobTrigger, JobView, JobViewStatus, JobsEvent, KeymapMode, MAX_FRAME_BYTES,
     MissedPolicy, PROTOCOL_VERSION, ReportWidgetsParams, Response, RestartPolicy, RunInfo,
     RunTrigger, ServerFrame, Topic, TopicEvent, TransientEvent, ViewsEvent, ViewsState, WidgetInfo,
-    WidgetSource, WindowAnswer, WindowRequest, WorkspaceBinding, WorkspaceEvent,
+    WidgetSource, WindowAnswer, WindowRequest, WorkspaceBinding,
 };
 use serde_json::{Value, json};
 
-use crate::samples::{THREAD_ID, WORKSPACE_ID, repo_statuses, settings, theme, thread};
+use crate::samples::{THREAD_ID, WORKSPACE_ID, settings, theme, thread};
 
 fn round_trip(frame: &ServerFrame) -> Value {
     let text = serde_json::to_string(frame).expect("frame serializes");
@@ -173,20 +173,6 @@ fn the_index_topic_carries_theme_changes() {
         round_trip(&changed)["event"],
         json!({ "kind": "theme_changed", "theme": { "css": ":root { --omfp-primary: #6750a4; }" } })
     );
-}
-
-#[test]
-fn workspace_event_frame() {
-    let frame = ServerFrame::Event(EventFrame {
-        topic: Topic::Workspace(WORKSPACE_ID.to_owned()),
-        epoch: "e1".to_owned(),
-        seq: 1,
-        event: TopicEvent::Workspace(WorkspaceEvent::Status {
-            repos: repo_statuses(),
-        }),
-    });
-    let golden = round_trip(&frame);
-    insta::assert_json_snapshot!("event_workspace", golden);
 }
 
 fn event(topic: Topic, event: TopicEvent) -> ServerFrame {

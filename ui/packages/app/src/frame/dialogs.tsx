@@ -143,7 +143,7 @@ export function ResetViewsDialog(): ReactNode {
 
 /**
  * Deleting a workspace (UI-020, DMN-028): the daemon refuses while it has threads, so the dialog lists them and
- * deletes them first once "delete the threads too" is ticked; the folder is deleted, linked projects are kept. Cancel
+ * deletes them first once "delete the threads too" is ticked; the folder is deleted, linked folders are kept. Cancel
  * has the focus when it opens.
  */
 export function DeleteWorkspaceDialog(): ReactNode {

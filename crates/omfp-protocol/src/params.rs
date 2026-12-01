@@ -8,10 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::dto::{
-    DaemonSettings, KeymapEntry, LiveVoice, PathEntry, RepoStatus, SeenRepository, UiSettings,
-    WidgetSource,
-};
+use crate::dto::{DaemonSettings, KeymapEntry, LiveVoice, PathEntry, UiSettings, WidgetSource};
 use crate::topic::Topic;
 
 /// No params, or the `{}` result.
@@ -85,7 +82,7 @@ pub enum SubscribeResult {
         from_seq: u64,
     },
     /// The topic's state at `seq`; live events after `seq` follow. `state` is a `omfp_core::ThreadState` for
-    /// `thread/<id>`, an `IndexSnapshot` for `index`, and a list of `RepoStatus` for `workspace/<id>`.
+    /// `thread/<id>` and an `IndexSnapshot` for `index`.
     Snapshot {
         epoch: String,
         seq: u64,
@@ -107,22 +104,6 @@ pub struct WatchParams {
     pub topic: Topic,
     /// `true`: watched, as a shown thread; `false`: kept only for a quick return (PRT-222).
     pub watch: bool,
-}
-
-/// `repos.suggest` params (DMN-021).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SuggestReposParams {
-    /// Keeps repositories whose path or name contains it (case-insensitive); absent or empty: all.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub query: Option<String>,
-}
-
-/// `repos.suggest` result: most recently seen first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoSuggestions {
-    pub repos: Vec<SeenRepository>,
 }
 
 /// `fs.complete` params (DMN-021).
@@ -148,7 +129,7 @@ pub struct CreateWorkspaceParams {
     /// Unique name; default: the folder name of `link` when given, else `workspace` (made unique).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// A git repository to link into the new folder in the same call, as `workspaces.add_repo` with `link` does.
+    /// An existing directory to link into the new folder (a symlink named after it) in the same call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
 }
@@ -167,9 +148,6 @@ pub struct UpdateWorkspaceParams {
 #[serde(rename_all = "camelCase")]
 pub struct RemoveWorkspaceParams {
     pub workspace_id: String,
-    /// Remove worktrees and clones even with uncommitted changes (DMN-028).
-    #[serde(default)]
-    pub force: bool,
 }
 
 /// Params naming one workspace.
@@ -179,84 +157,13 @@ pub struct WorkspaceRef {
     pub workspace_id: String,
 }
 
-/// `workspaces.add_repo` params (DMN-024).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AddRepoParams {
-    pub workspace_id: String,
-    /// Entry name in the folder; default: derived from the source (made unique).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    pub source: RepoSource,
-}
-
-/// Where a repository added to a workspace comes from (DMN-024).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum RepoSource {
-    /// A symlink `<name> → <path>`.
-    Link { path: String },
-    /// `git worktree add` of a repository.
-    #[serde(rename_all = "camelCase")]
-    Worktree {
-        /// A path inside a git repository (e.g. a `repos.suggest` path).
-        repo: String,
-        /// Existing branch to check out, or new branch name; default: a new `omfp/<slug>-<n>` branch.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        branch: Option<String>,
-        /// Base of a new branch; default: the repository's checked-out branch.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        base_ref: Option<String>,
-    },
-    /// `git clone <url> <name>`.
-    Clone { url: String },
-}
-
-/// `workspaces.remove_repo` params (DMN-025).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoveRepoParams {
-    pub workspace_id: String,
-    /// The repository's name in the workspace.
-    pub name: String,
-    /// Remove a worktree or clone even with uncommitted changes.
-    #[serde(default)]
-    pub force: bool,
-    /// Also delete a worktree's branch.
-    #[serde(default)]
-    pub delete_branch: bool,
-}
-
-/// `workspaces.status` params.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoRef {
-    pub workspace_id: String,
-    /// The repository's name in the workspace.
-    pub repo: String,
-}
-
-/// `workspaces.diff` params.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceDiffParams {
-    pub workspace_id: String,
-    /// The repository's name in the workspace.
-    pub repo: String,
-    /// Only this file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    /// `nextCursor` of the previous page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
 /// `workspaces.read_file` params (DMN-089).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadFileParams {
     pub workspace_id: String,
-    /// Relative to the workspace folder (else to one of its repositories), or absolute inside the workspace folder.
+    /// Relative to the workspace folder (else to one of its top-level folders), or absolute inside the workspace
+    /// folder.
     pub path: String,
     /// The `hash` the client already shows: while the file still has it, the result is `unchanged` and carries
     /// neither its content nor its `HEAD` text.
@@ -284,7 +191,7 @@ pub struct FindFileParams {
 #[serde(rename_all = "camelCase")]
 pub struct WriteFileParams {
     pub workspace_id: String,
-    /// As in `workspaces.read_file`, without the fallback to the repositories.
+    /// As in `workspaces.read_file`, without the fallback to the top-level folders.
     pub path: String,
     /// The new text of the file (UTF-8).
     pub content: String,
@@ -606,15 +513,6 @@ pub struct BashParams {
     /// Keep the command and its output out of the model's context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude_from_context: Option<bool>,
-}
-
-/// `thread.git` result: the git status of every repository of the thread's workspace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadGit {
-    pub workspace_id: String,
-    /// In the order of the workspace's `repos`.
-    pub repos: Vec<RepoStatus>,
 }
 
 /// `thread.live_connect` params (PRT-050, DMN-100).

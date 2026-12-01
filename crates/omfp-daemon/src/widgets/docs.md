@@ -44,8 +44,9 @@ carries `interruptedAt`, its last turn was cut by a daemon restart or a crash of
 notice whose Resume is `thread.resume { threadId }`, which starts its omp and tells the agent what interrupted it, to
 check what was in progress and continue; any message to the thread clears the mark too), `omfp:transcript`,
 `omfp:interactions`, `omfp:composer`, `omfp:canvas` (the default view's empty side panel), `omfp:workspace`,
-`omfp:changes` (`{ repo? }`: changed files and diffs of the
-workspace's repositories, or of the repository named `repo` only), `omfp:background` (the selected thread's background
+`omfp:changes` (`{ repo? }`: changed files and diffs of the workspace's git working trees — the folder's own and its
+top-level folders' — or of the top-level folder named `repo` only; it runs git itself as a job, so copy it to change
+it), `omfp:background` (the selected thread's background
 jobs and subagents: state, duration, last output line; stop a job, cancel a subagent; a subagent's row opens its kind,
 use, transcript and, while it runs, a steer field under it), `omfp:todos`
 (its todo list and goal), `omfp:debug` (its debug session from the agent's `debug` tool results: status, where
@@ -253,7 +254,7 @@ sequence. `Space` alone opens it at once: the leader menu. The leader map:
 | `Space t` | focus the threads column (wide), show or hide it (narrow); then `za` folds the focused workspace |
 | `Space b` | hide or show the left column (wide; `:threads.collapse`) |
 | `Space v`, `] v` / `[ v` | fuzzy view picker (visible `1`–`9`, arrows and Enter); next / previous view |
-| `Space f` | fuzzy file picker across all workspace repositories and the folder; each row shows repository and containing folder; arrows/Enter open the exact file, Escape cancels |
+| `Space f` | fuzzy file picker across the workspace's files; each row shows top-level folder and containing folder; arrows/Enter open the exact file, Escape cancels |
 | `Space h h`, `Space h k` | the help panel (`?`, `:help`), `:describe-key` |
 | `u` | normal-mode restoration of this thread's last Ctrl-C-cleared draft (text, images and paste chips), not general undo; leave the composer with Esc first |
 
@@ -269,8 +270,8 @@ relative imports). Do the work in the default export, `export default function i
 `InitApi`, `ViewsApi` and `Layout` come from `omfp/sdk`: `import type { InitApi } from "omfp/sdk"`; types are
 stripped, so a plain `.js`-style `init(omfp)` works as well); return a cleanup function if something must be undone. Before the file runs again, or when it goes away, the window calls that cleanup and removes
 everything the run registered through the API, so a run never needs to undo its own `command`, `bind`, `views.use`,
-`views.transform`, `panel` or `on`. A file that read `views.json` (`views.load`) or the repositories
-(`workspace.repos`) also runs again when they change.
+`views.transform`, `panel` or `on`. A file that read `views.json` (`views.load`) or the top-level folders
+(`workspace.folders`) also runs again when they change.
 
 ```ts
 import type { InitApi } from "omfp/sdk";
@@ -304,7 +305,7 @@ export default function init(omfp: InitApi) {
 | `views.load("views.json")` | The workspace's `views.json` as views (the default view while it is missing or invalid): see Views of init files. `"views.json"` is the only file it loads; any other argument throws. |
 | `views.use(views)` | Shows `views`, as they are at the call, in this window instead of `views.json`'s (the workspace's file wins over the user's). |
 | `views.transform(fn)` | `fn(views)` changes the views it gets (or returns other views): applied after `use`, the user's file's first, each in registration order; one that throws changes nothing. |
-| `workspace` | `{ id, repos }`: the current workspace and its repositories (`{ name, path, kind }`, `kind` as `omfp:workspace` shows it: `link`, `worktree`, `clone`, …). |
+| `workspace` | `{ id, folders }`: the current workspace and its visible top-level folders (`{ name, path }`, links to directories included). |
 | `panel(id, node)` | Floats a layout node over every view (its `title` prop labels it); closing it hides it until the file runs again. |
 | `on(event, listener)` | `"attention"` (a thread starts needing the user), `"failed"`, `"finished"` (a turn ended): `listener(thread)` gets the thread summary. Use it for auto-actions, e.g. select or notify. `"job_started"`, `"job_ended"`, `"job_failed"`: `listener(run)` gets the run of a declared job (see Declared jobs); notify or show, never start runs. |
 | `notify({ title, body, threadId? })` | Like `useNotify()`. |
@@ -351,14 +352,14 @@ import type { InitApi } from "omfp/sdk";
 
 export default function init(omfp: InitApi) {
   const views = omfp.views.load("views.json"); // views.json stays writable by `:widget add` and agents
-  const repos = omfp.workspace.repos;
+  const folders = omfp.workspace.folders;
   views.add("review", {
     title: "Review",
-    // The `main` slot keeps the chat and the files the user opens; one `omfp:changes` per repository, each its own
+    // The `main` slot keeps the chat and the files the user opens; one `omfp:changes` per top-level folder, each its own
     // `instance` and tab title.
     layout: ["row", {},
       ["tabs", { id: "main" }, "omfp:chat"],
-      ["tabs", {}, ...repos.map((r) => ["omfp:changes", { repo: r.name, instance: `changes-${r.name}`, title: r.name }])]],
+      ["tabs", {}, ...folders.map((f) => ["omfp:changes", { repo: f.name, instance: `changes-${f.name}`, title: f.name }])]],
   });
   omfp.views.use(views); // the user switches with the mode line's tabs, `:view review`, `Space v`, `] v`
 }
@@ -526,7 +527,7 @@ export default function Tests({ command = "make test" }: { command?: string }) {
 | `useMcp(server, { workspaceId? })` | `{ tools, error, refreshing, refresh, call(tool, args?) }`: the tools of the workspace's MCP server `server` (`mcp.tools`, `useCall` semantics; `tools` `undefined` before the first listing, `server` `null` lists nothing); `call` runs `mcp.call` and resolves to its `{ content, structuredContent?, isError }`. The workspace is the widget's unless `workspaceId` is given (see MCP tools). |
 | `useMcpTool(server, tool, args, { workspaceId? })` | `useCall("mcp.call", { workspaceId, server, tool, arguments: args })`: `{ data, error, refreshing, refresh }`, called on mount, when `args` change (compared as JSON) and on `refresh()`; `args` `null` calls nothing. |
 | `mcpText(result)` | The text of an MCP result's `text` content blocks joined with newlines (`""` when none). |
-| `useTopic(topic)` | Follows a topic (`index`, `thread/<id>`, `workspace/<id>`, `views/<id>`, `job/<id>`, `terminal/<id>`) while mounted; returns its subscription state. The threads most recently unmounted (`[ui] recent_threads`, default 20, or `"all"`) stay followed, so showing one again is immediate; a kept thread is not watched (the subscription's `watch: false`), so its idle omp still stops after the idle timeout. |
+| `useTopic(topic)` | Follows a topic (`index`, `thread/<id>`, `views/<id>`, `job/<id>`, `terminal/<id>`) while mounted; returns its subscription state. The threads most recently unmounted (`[ui] recent_threads`, default 20, or `"all"`) stay followed, so showing one again is immediate; a kept thread is not watched (the subscription's `watch: false`), so its idle omp still stops after the idle timeout. |
 | `useSnapshot(select)` | `select(snapshot)` over the window's per-frame model (`connection`, `index`, `threads`, `workspaces`, `views`, `jobs` and `terminals` by id, `topics`), rendering again only when its result changes (by identity): for what no other hook gives. Return a part of the snapshot, never a new object or array (it would change on every call); `useTopic` follows what is not followed yet. |
 | `useIndex()` | Workspaces, threads, theme and settings (the `index` topic), and `models`: how many models omp can use (`null` until the daemon checked; `0` before the first login). |
 | `useThreads()` | Thread summaries by id. |
@@ -537,7 +538,7 @@ export default function Tests({ command = "make test" }: { command?: string }) {
 | `useThreadCost(threadId)` | `{ session, subagents }` in US dollars, as the header's cost shows them (`$0.3800 (+$1.27)`; `costLabel(cost)` gives that text and its description): the session's own model calls (its assistant messages, plus what omp spent outside the transcript — titles, judgments — read with `thread.session` while omp runs) and its subagents' (their `task` results' usage, or their progress while they run when that is more); `undefined` until the thread's state arrives. |
 | `useSubagentRows(threadId)` | `{ rows, refresh }`: the thread's subagents (`{ id, index, agent, status, description, task, activity, meta, durationMs, live }`), from its state plus `thread.subagents` while omp runs, read again when one starts or ends and on `refresh()`. |
 | `useWorkspaces()` | Workspaces by id. |
-| `useWorkspace(workspaceId)` | The workspace and its repositories' git status (`status`: per repository `{ name, status, error? }`; `error` is why its status could not be read, its `status` then empty). |
+| `useWorkspace(workspaceId)` | `{ workspace }`: the workspace from the index (`name`, `path`, `folders`), live. |
 | `useViews(workspaceId)` | The workspace's views manifest, keymap (`keymap`, `keymapError`), widget folders and stored state (the `views/<id>` topic). |
 | `useConnection()` | The connection status. |
 | `useWindowState(key)` | Window-local state; `SELECTED_THREAD` is the thread this window shows. |
@@ -559,13 +560,13 @@ export default function Tests({ command = "make test" }: { command?: string }) {
 | `useNotify()` | `notify({ title, body, threadId? })`: tells the user something without covering anything. While the window has focus it is a notice at the right end of the mode line (`◆ title body`, a click or `:notice` opens it, gone after 8 s); while it has not, a system notification (when the user allowed them; `[ui] notifications = "never"` shows neither). With `threadId`, opening it selects that thread, visiting the thread clears it, and nothing is shown about the thread the user is on. Use it for results worth a look (a build turned red, a long job finished), not for every output line. |
 | `useSettings()` | `{ daemon?, ui, keymap, error }`: the daemon's settings (`ui.density`, `ui.fontSize`, `ui.motion`, `ui.notifications`, `ui.fonts`, `ui.theme`: the built-in theme, `ui.skin`: `crush` or `boring`, `ui.liveVoice`: the voice of live sessions; `daemon.deleteArchivedAfter`: how long a thread stays archived before the daemon deletes it, absent for the default `7d`; `error` when the config file failed to load), live. |
 | `useSetSettings()` | `set(patch)`: `settings.set` with `{ daemon?, ui?, keymap? }`, merged into the daemon's config file (`ui`: `density`, `fontSize`, `fonts`, `motion`, `notifications`, `theme`, `skin`, `liveVoice`; `daemon`: `deleteArchivedAfter`, e.g. `"30d"` or `"never"`); a failure goes to the error list. |
-| `useFile(path, { follow? })` | `{ status, file, error, refreshing, reload, save }`: a file of the current workspace (`workspaces.read_file`: `file.content`, `file.hash`, `file.head`, …). `path` is relative to the workspace folder (then looked up in its repositories) or absolute; an absolute path outside the folder (an agent's worktree elsewhere, `/etc/hosts`) is read too, read-only: `file.outside` is `true`, `file.path` the absolute path, `file.repo` / `file.head` come from the git working tree holding it, if any, and `save` is refused. A relative path never leaves the folder (`..` past it is an error). `status` is `"loading"`, `"ready"`, `"missing"` or `"error"` (an error keeps the `file` read before). With `follow` (default `true`) it is checked every 2 s and on every git status change. A new mount shows the window's last copy of the file at once (`ready`, `refreshing: true`) until its first read answers. `save(content, expectedHash?)` writes it only if the file still has that hash (default: the one read) and resolves to `{ ok: true, file }` or `{ ok: false, conflict, error }`. |
-| `useFileUrl(path)` | The URL of a file's raw bytes in the current workspace (`path` as `useFile` takes it, an absolute path outside the folder included), for `<video src>`, `<audio src>`, `<img src>` or `fetch(url)`: served with its type, byte ranges (seeking) and cache validators, any size, binary or not. `undefined` without a workspace or before the window connected. The URL holds a secret of the daemon's run in place of the token, valid until the daemon restarts: use it inside the window, never print or send it elsewhere. Add `?v=<hash>` to load a changed file again; `?rev=HEAD` gives the file's bytes at `HEAD` of its repository (`404` when `HEAD` lacks it). |
+| `useFile(path, { follow? })` | `{ status, file, error, refreshing, reload, save }`: a file of the current workspace (`workspaces.read_file`: `file.content`, `file.hash`, `file.head`, …). `path` is relative to the workspace folder (then looked up in its top-level folders by name) or absolute; an absolute path outside the folder (an agent's worktree elsewhere, `/etc/hosts`) is read too, read-only: `file.outside` is `true`, `file.path` the absolute path, `file.repo` / `file.head` come from the git working tree holding it, if any, and `save` is refused. A relative path never leaves the folder (`..` past it is an error). `status` is `"loading"`, `"ready"`, `"missing"` or `"error"` (an error keeps the `file` read before). With `follow` (default `true`) it is checked every 2 s. A new mount shows the window's last copy of the file at once (`ready`, `refreshing: true`) until its first read answers. `save(content, expectedHash?)` writes it only if the file still has that hash (default: the one read) and resolves to `{ ok: true, file }` or `{ ok: false, conflict, error }`. |
+| `useFileUrl(path)` | The URL of a file's raw bytes in the current workspace (`path` as `useFile` takes it, an absolute path outside the folder included), for `<video src>`, `<audio src>`, `<img src>` or `fetch(url)`: served with its type, byte ranges (seeking) and cache validators, any size, binary or not. `undefined` without a workspace or before the window connected. The URL holds a secret of the daemon's run in place of the token, valid until the daemon restarts: use it inside the window, never print or send it elsewhere. Add `?v=<hash>` to load a changed file again; `?rev=HEAD` gives the file's bytes at `HEAD` of its git working tree (`404` when `HEAD` lacks it). |
 | `useLive()` | `[live, snapshot]`: this window's live voice session (M6). `live.start(threadId)` opens the microphone and a WebRTC call relayed to omp's realtime voice (`thread.live_connect`), or, without WebRTC on the daemon's machine (`#local=1`, the desktop app), omp's own session (`thread.live_start`, the spectrum then draws omp's levels), or `live.start({ create, fail, shown })` opens the microphone, then makes the thread with `create({ running, created })` (its id, `undefined` when that failed; `running()` is false once the start ended, when it must create nothing; call `created(threadId)` before selecting the new thread) and starts on it, `fail(message)` reporting a failure before it exists, `shown()` saying whether the draft it began from is still the one shown (asked when the draft changes). Showing another thread, dropping that draft or leaving the page before the session opens ends the start. `live.end()`, `live.endThread(threadId)` (any window's session), `live.toggleMute()`, `live.source()` (the audio for `Spectrum`), `live.support()` (`"webrtc"`, `"host"`, `"insecure"`, `"unsupported"`); `snapshot.local` is the session (`idle`, `starting` — with no `threadId` while `create` runs —, `running`, `failed`). The thread's `state.live` has omp's phase and transcript. |
 | `useOpenFile()` | `openFile(path, { line?, diff? })`: opens a file of the current workspace in a tab next to the chat (the view's `tabs` with `"id": "main"`; keep that slot in your views), else as a tab of a floating panel; `diff: true` shows it against `HEAD`. A file has one tab whatever path reached it: a path inside the workspace folder (absolute or with `.`/`..`) becomes workspace-relative, and opening an open file again moves its tab to the new `line`. An absolute path outside the workspace folder opens too, read-only. A bare or partial name (`theme.ts`, `src/theme.ts`) that does not exist as given opens the file it names, or lets the user pick when several match. |
 | `useMissingFile(path, missing, { line?, diff? })` | For a widget showing a file: while `missing`, looks for the file `path` names (`workspaces.find_file`); one match opens in its place, several open the window's picker. Gives `"finding"`, `"opened"`, `"choosing"` or `"none"`. |
 | `useFileTabs(workspaceId)` | This window's opened tabs of the workspace's `main` slot: `{ tabs, widgets, active, select(id), close(path), closeTab(id) }` (files, then revealed widgets). The tabs are the workspace's; `active` and `select` are the selected thread's in the view shown (each thread remembers its tab per view); `select(undefined)` shows the slot's first tab. |
-| `usePathSources()` | `{ suggest(query), complete(path) }` for the kit's `PathField`: repositories the daemon has seen (`repos.suggest`) and directories on the daemon's machine (`fs.complete`), even when the browser is remote. |
+| `usePathSources()` | `{ complete(path) }` for the kit's `PathField`: directories on the daemon's machine (`fs.complete`), even when the browser is remote. |
 | `SELECTED_THREAD` | Window key of the selected thread id (`useWindowState(SELECTED_THREAD)`). |
 | `REVEAL_WIDGET` | Window key of the latest reveal request, `{ reference, nonce }` (`nonce`: a new number per request): shows that widget in its tab of the view, else in a tab of the `main` slot, else in a floating panel (see Views in the window). |
 | `OPEN_SUBAGENT` | Window key of a request to open a subagent's transcript and steer field under its row of `omfp:background`: set `{ threadId, subagentId, nonce }` (`nonce`: a new number per request), and reveal `omfp:background` (`REVEAL_WIDGET`) to show it. |
@@ -603,8 +604,8 @@ command (a `jobs.start` run, followed on `job/<id>`) runs in:
 - **Shell**: `sh -c <command>`, non-interactive and not a login shell, so no `~/.profile`, `~/.bashrc`, aliases or shell
   functions; `sh` is the first one on the daemon's `PATH` (bash in POSIX mode on NixOS, `/bin/sh` on macOS). Use
   `bash -c '…'` explicitly for bash syntax.
-- **Working directory**: the workspace folder, whose entries are the repositories — not a repository: write
-  `cd <repo> && …` (or `git -C <repo> …`).
+- **Working directory**: the workspace folder, whose top-level folders hold the projects: write `cd <folder> && …`
+  (or `git -C <folder> …`).
 - **Environment**: the daemon's, unchanged — whatever started the daemon decides `PATH` and the variables: a terminal
   (`omfp daemon`, `just serve`) passes its shell's, `omfp desktop` launched from the desktop starts the daemon with the
   graphical session's (often a shorter `PATH` than your terminal's), a systemd user service with the user manager's

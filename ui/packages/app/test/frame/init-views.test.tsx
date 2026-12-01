@@ -16,7 +16,7 @@ import {
   type WidgetProps,
 } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
-import { repo, thread, workspace } from "../support/fixtures.ts";
+import { folder, thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, type TestHost, testHost } from "../support/host.tsx";
 
 afterEach(() => {
@@ -26,7 +26,9 @@ afterEach(() => {
 
 const stub =
   (name: string): WidgetComponent =>
-  (props: WidgetProps) => <p data-testid="stub">{typeof props.repo === "string" ? `${name} ${props.repo}` : name}</p>;
+  (props: WidgetProps) => (
+    <p data-testid="stub">{typeof props.folder === "string" ? `${name} ${props.folder}` : name}</p>
+  );
 
 const registry: WidgetRegistry = new Map<string, WidgetComponent>(
   ["header", "chat", "workspace", "changes", "background", "mcp", "todos", "file"].map((name) => [
@@ -60,7 +62,7 @@ const workspaceInit = (omfp: InitApi) => {
   const views = omfp.views.load("views.json");
   views.add("review", {
     title: "Review",
-    layout: ["row", {}, "omfp:chat", ...omfp.workspace.repos.map((r) => ["omfp:changes", { repo: r.name }] as const)],
+    layout: ["row", {}, "omfp:chat", ...omfp.workspace.folders.map((f) => ["omfp:todos", { folder: f.name }] as const)],
   });
   omfp.views.use(views);
 };
@@ -80,7 +82,7 @@ function setup(
   const test = renderWithHost(<Frame registry={registry} now={() => 0} />, base);
   test.client.connected();
   test.client.index({
-    workspaces: [workspace("w1", [repo("w1", "api", "main")])],
+    workspaces: [workspace("w1", [folder("w1", "api")])],
     threads: [thread("t1", "c", "w1")],
     init: user,
   });
@@ -195,17 +197,17 @@ describe("views of init files in the window", () => {
       within(screen.getByTestId("view"))
         .getAllByTestId("stub")
         .map((element) => element.textContent),
-    ).toEqual(["chat", "changes api"]);
+    ).toEqual(["chat", "todos api"]);
     await command("widget add omfp:mcp");
     expect(written(test).length).toBe(1);
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
       "View review comes from the workspace's .omfp/init.ts: add the widget there (layout.addTab), :widget add writes only views.json",
     ]);
 
-    // A new repository runs the file again: the computed view follows.
+    // A new top-level folder runs the file again: the computed view follows.
     test.client.indexEvents({
       kind: "workspace_upserted",
-      workspace: workspace("w1", [repo("w1", "api", "main"), repo("w1", "web", "main")]),
+      workspace: workspace("w1", [folder("w1", "api"), folder("w1", "web")]),
     });
     test.flush();
     await settle(test);
@@ -213,7 +215,7 @@ describe("views of init files in the window", () => {
       within(screen.getByTestId("view"))
         .getAllByTestId("stub")
         .map((element) => element.textContent),
-    ).toEqual(["chat", "changes api", "changes web"]);
+    ).toEqual(["chat", "todos api", "todos web"]);
 
     // A new views.json runs it again with the new file.
     test.client.viewsEvents("w1", {

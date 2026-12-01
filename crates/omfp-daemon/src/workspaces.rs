@@ -1,7 +1,7 @@
-//! Workspace folders (02-daemon, "Workspaces and their repositories"): creating and removing workspaces, discovering
-//! their repositories (DMN-022) and suggesting the ones seen before (DMN-021), adding and removing repositories
-//! (DMN-024, DMN-025), their git status (DMN-026), the cheap check that polls watched workspaces (DMN-023), and
-//! reading and writing their files (`files`, DMN-089, DMN-090) and finding them by a partial name (`find`, DMN-092).
+//! Workspace folders (02-daemon, "Workspaces"): creating and removing workspaces, listing their top-level folders
+//! (DMN-022), the cheap check that polls watched workspaces (DMN-023), and reading and writing their files (`files`,
+//! DMN-089, DMN-090) and finding them by a partial name (`find`, DMN-092). A workspace is a folder (D-11): which of
+//! its folders are repositories, worktrees or links is the user's and the agent's business, never the daemon's.
 //!
 //! Calls are blocking; the server layer runs them on blocking tasks.
 
@@ -17,34 +17,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub use files::{IMAGE_CAP, TEXT_CAP, image_mime};
 pub use find::{MAX_CANDIDATES, named_files};
 pub use fingerprint::{Fingerprint, fingerprint};
-pub use scan::{Discovered, RepoKind, scan};
+pub use scan::{Folder, is_git_root, root_paths, scan};
 
 use omfp_protocol::CreatedBy;
 
-use crate::git::{Git, GitError, GitStatus, WorktreeBranch};
+use crate::git::{Git, GitError};
 use crate::names::{is_entry_name, slugify, unique};
-use crate::store::{SeenRepository, Store, StoreError, Workspace, new_id, now_ms};
+use crate::store::{Store, StoreError, Workspace, new_id, now_ms};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceError {
     #[error("{} is not a directory", .0.display())]
     NotADirectory(PathBuf),
-    #[error("{} is not in a git repository", .0.display())]
-    NotARepository(PathBuf),
-    #[error("{} is not the root of a git repository", .0.display())]
-    NotARepositoryRoot(PathBuf),
-    #[error("{} has a detached HEAD: give a base ref", .0.display())]
-    DetachedHead(PathBuf),
     #[error("{0:?} is not a valid entry name (one visible path component)")]
     InvalidName(String),
-    #[error("the workspace already has an entry named {0:?}")]
-    EntryExists(String),
-    #[error("workspace {workspace} has no repository named {name:?}")]
-    NoSuchRepo { workspace: String, name: String },
-    #[error("{0:?} is the workspace folder itself; remove the workspace instead")]
-    IsRoot(String),
-    #[error("{0} has uncommitted changes")]
-    Dirty(String),
     #[error("workspace {0} still has threads; delete them first")]
     HasThreads(String),
     #[error("{0:?} is outside the workspace folder")]
@@ -74,16 +60,6 @@ pub enum WorkspaceError {
 
 pub type Result<T, E = WorkspaceError> = std::result::Result<T, E>;
 
-/// A repository the daemon has seen in a workspace, offered when adding one (DMN-021).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Suggestion {
-    pub path: PathBuf,
-    /// The path's last component.
-    pub name: String,
-    /// Unix milliseconds.
-    pub last_seen_at: i64,
-}
-
 /// Parameters of [`Workspaces::create`] (DMN-020).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewWorkspace {
@@ -91,7 +67,7 @@ pub struct NewWorkspace {
     pub name: Option<String>,
     /// Name used when `name` is absent, made unique (default: the folder name of `link`, else `workspace`).
     pub fallback_name: Option<String>,
-    /// A git repository to link into the new folder, as [`Workspaces::add_repo`] does with [`RepoSource::Link`].
+    /// An existing directory to link into the new folder, by a symlink named after it.
     pub link: Option<PathBuf>,
     pub created_by: CreatedBy,
 }
@@ -115,44 +91,28 @@ impl Default for NewWorkspace {
     }
 }
 
-/// Where a repository added to a workspace comes from (DMN-024).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RepoSource {
-    /// A symlink to the repository at this path.
-    Link(PathBuf),
-    /// A new worktree of the repository containing `repo`: on `branch` (existing, or created from `base_ref`),
-    /// default a new `omfp/<slug>-<n>` branch.
-    Worktree {
-        repo: PathBuf,
-        branch: Option<String>,
-        base_ref: Option<String>,
-    },
-    /// `git clone <url>`.
-    Clone(String),
-}
-
-/// A workspace with its discovered repositories.
+/// A workspace with its top-level folders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceView {
     pub workspace: Workspace,
-    pub repos: Vec<Discovered>,
+    pub folders: Vec<Folder>,
 }
 
-/// Workspace folders and the repositories in them.
+/// Workspace folders and the folders in them.
 #[derive(Debug)]
 pub struct Workspaces {
     store: Arc<Store>,
     git: Arc<dyn Git>,
     /// Where workspace folders are made (`--workspaces-root`).
     root: PathBuf,
-    /// One lock per repository (keyed by its main working tree), held during git operations that mutate the shared
-    /// `.git` (DMN-025).
-    repo_locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
     /// The last scan of each workspace (DMN-023).
-    scans: Mutex<HashMap<String, Vec<Discovered>>>,
+    scans: Mutex<HashMap<String, Vec<Folder>>>,
     /// Workspaces with threads being deleted, by how many (DMN-039): those threads have no record any more while
     /// their omp may still be starting in the folder, so the workspace cannot be removed yet (DMN-028).
     deleting: Mutex<HashMap<String, usize>>,
+    /// How many times [`Self::rescan`] listed a folder, for the polling tests (DMN-023).
+    #[cfg(test)]
+    rescans: std::sync::atomic::AtomicUsize,
 }
 
 /// Holds off the removal of a workspace while one of its threads is deleted ([`Workspaces::hold_removal`]).
@@ -185,48 +145,11 @@ impl Workspaces {
             store,
             git,
             root,
-            repo_locks: Mutex::new(HashMap::new()),
             scans: Mutex::new(HashMap::new()),
             deleting: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            rescans: std::sync::atomic::AtomicUsize::new(0),
         }
-    }
-
-    fn repo_lock(&self, main_root: &Path) -> Arc<Mutex<()>> {
-        self.repo_locks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(main_root.to_owned())
-            .or_default()
-            .clone()
-    }
-
-    /// The git port, for status and diff of discovered repositories.
-    #[must_use]
-    pub fn git(&self) -> &dyn Git {
-        &*self.git
-    }
-
-    // Suggestions
-
-    /// The repositories seen in any workspace whose path or name contains `query` (case-insensitive; empty: all),
-    /// most recently seen first (DMN-021).
-    pub fn suggest(&self, query: &str) -> Result<Vec<Suggestion>> {
-        let query = query.trim().to_lowercase();
-        Ok(self
-            .store
-            .seen_repositories()?
-            .into_iter()
-            .map(|SeenRepository { path, last_seen_at }| Suggestion {
-                name: dir_name(&path),
-                path,
-                last_seen_at,
-            })
-            .filter(|repo| {
-                query.is_empty()
-                    || repo.name.to_lowercase().contains(&query)
-                    || repo.path.to_string_lossy().to_lowercase().contains(&query)
-            })
-            .collect())
     }
 
     // Workspaces
@@ -240,15 +163,11 @@ impl Workspaces {
     }
 
     /// Creates a workspace: always a new folder `<root>/<slug>` (DMN-020) holding the default `.omfp/views.json`
-    /// (DMN-088). With `link`, that repository is checked first (nothing is created unless it is a git root), then
-    /// linked into the folder as [`Self::add_repo`] does; the name then defaults to the repository's folder name.
+    /// (DMN-088). With `link`, that directory is checked first (nothing is created unless it exists), then linked
+    /// into the folder by a symlink named after it; the name then defaults to its folder name.
     pub fn create(&self, new: NewWorkspace) -> Result<WorkspaceView> {
         self.store.check_provenance(&new.created_by)?;
-        let target = new
-            .link
-            .as_deref()
-            .map(|path| git_root(&*self.git, path))
-            .transpose()?;
+        let target = new.link.as_deref().map(existing_dir).transpose()?;
         let name = if let Some(name) = new.name {
             let name = name.trim();
             if name.is_empty() {
@@ -279,7 +198,7 @@ impl Workspaces {
         };
         let filled = || -> Result<()> {
             if let Some(target) = &target {
-                let entry = entry_name(&ws.path, None, &dir_name(target))?;
+                let entry = free_entry(&ws.path, &dir_name(target))?;
                 std::os::unix::fs::symlink(target, ws.path.join(entry))?;
             }
             crate::widgets::write_default_manifest(&ws.path)?;
@@ -316,10 +235,10 @@ impl Workspaces {
         self.view(ws)
     }
 
-    /// Whether [`Self::remove`] would go ahead (DMN-028): no thread left in the workspace, none being deleted
-    /// (DMN-039), and without `force` no worktree or clone with uncommitted changes.
-    pub fn check_removal(&self, id: &str, force: bool) -> Result<()> {
-        self.checked_removal(id, force).map(drop)
+    /// Whether [`Self::remove`] would go ahead (DMN-028): no thread left in the workspace and none being deleted
+    /// (DMN-039).
+    pub fn check_removal(&self, id: &str) -> Result<()> {
+        self.checked_removal(id).map(drop)
     }
 
     /// Holds off the removal of workspace `id` while one of its threads is deleted (DMN-039), until the returned
@@ -338,12 +257,8 @@ impl Workspaces {
         }
     }
 
-    /// The workspace and, when its folder exists, its repositories, once the removal checks passed.
-    fn checked_removal(
-        &self,
-        id: &str,
-        force: bool,
-    ) -> Result<(Workspace, Option<Vec<Discovered>>)> {
+    /// The workspace, once the removal checks passed.
+    fn checked_removal(&self, id: &str) -> Result<Workspace> {
         let ws = self.get(id)?;
         // Records before holds: a deletion holds the workspace before it deletes its thread's records.
         if !self.store.workspace_thread_ids(id)?.is_empty()
@@ -355,30 +270,15 @@ impl Workspaces {
         {
             return Err(WorkspaceError::HasThreads(ws.id));
         }
-        if !std::fs::symlink_metadata(&ws.path).is_ok_and(|meta| meta.is_dir()) {
-            return Ok((ws, None));
-        }
-        let repos = scan(&*self.git, &ws.path)?;
-        if !force {
-            for repo in &repos {
-                if !matches!(repo.kind, RepoKind::Link { .. }) && self.git.is_dirty(&repo.path)? {
-                    return Err(WorkspaceError::Dirty(repo.path.display().to_string()));
-                }
-            }
-        }
-        Ok((ws, Some(repos)))
+        Ok(ws)
     }
 
-    /// Removes a workspace without threads (DMN-028): its repositories are removed as [`Self::remove_repo`] does
-    /// (links unlinked, worktrees and clones refused with uncommitted changes unless `force`, see
-    /// [`Self::check_removal`]), then its folder is deleted. Nothing outside the folder is deleted: symlinks are
-    /// never followed.
-    pub fn remove(&self, id: &str, force: bool) -> Result<()> {
-        let (ws, repos) = self.checked_removal(id, force)?;
-        if let Some(repos) = repos {
-            for repo in repos.iter().filter(|repo| !repo.is_root) {
-                self.remove_entry(repo, true, false)?;
-            }
+    /// Removes a workspace without threads (DMN-028, see [`Self::check_removal`]) and deletes its folder with
+    /// everything in it. Nothing outside the folder is deleted: symlinks are removed, never followed, so a linked
+    /// folder keeps its files.
+    pub fn remove(&self, id: &str) -> Result<()> {
+        let ws = self.checked_removal(id)?;
+        if std::fs::symlink_metadata(&ws.path).is_ok_and(|meta| meta.is_dir()) {
             std::fs::remove_dir_all(&ws.path)?;
         }
         self.store.delete_workspace(&ws.id)?;
@@ -389,33 +289,41 @@ impl Workspaces {
         Ok(())
     }
 
-    /// Scans the folder again (DMN-023); `changed` tells whether the repositories differ from the last scan.
+    /// Lists the folder's top-level folders again (DMN-022, DMN-023); `changed` tells whether they differ from the
+    /// last scan.
     pub fn rescan(&self, id: &str) -> Result<(WorkspaceView, bool)> {
         let ws = self.get(id)?;
-        let repos = if ws.path.is_dir() {
-            scan(&*self.git, &ws.path)?
+        let folders = if ws.path.is_dir() {
+            scan(&ws.path)?
         } else {
             Vec::new()
         };
+        #[cfg(test)]
+        self.rescans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let previous = self
             .scans
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(ws.id.clone(), repos.clone());
-        let changed = previous.as_ref() != Some(&repos);
-        let seen: Vec<PathBuf> = repos.iter().map(seen_path).collect();
-        self.store.record_seen_repositories(&seen, now_ms())?;
+            .insert(ws.id.clone(), folders.clone());
+        let changed = previous.as_ref() != Some(&folders);
         Ok((
             WorkspaceView {
                 workspace: ws,
-                repos,
+                folders,
             },
             changed,
         ))
     }
 
-    /// The repositories found by the last scan; scans when there was none.
-    pub fn discovered(&self, id: &str) -> Result<Vec<Discovered>> {
+    /// How many times [`Self::rescan`] listed a folder so far.
+    #[cfg(test)]
+    pub(crate) fn rescans(&self) -> usize {
+        self.rescans.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The top-level folders the last scan found; scans when there was none.
+    pub fn folders(&self, id: &str) -> Result<Vec<Folder>> {
         let cached = self
             .scans
             .lock()
@@ -423,8 +331,8 @@ impl Workspaces {
             .get(id)
             .cloned();
         match cached {
-            Some(repos) => Ok(repos),
-            None => Ok(self.rescan(id)?.0.repos),
+            Some(folders) => Ok(folders),
+            None => Ok(self.rescan(id)?.0.folders),
         }
     }
 
@@ -434,182 +342,21 @@ impl Workspaces {
         view.workspace = ws;
         Ok(view)
     }
-
-    /// Adds a repository to the workspace folder (DMN-024) and rescans it.
-    pub fn add_repo(
-        &self,
-        id: &str,
-        name: Option<&str>,
-        source: RepoSource,
-    ) -> Result<WorkspaceView> {
-        let ws = self.get(id)?;
-        match source {
-            RepoSource::Link(target) => {
-                let target = git_root(&*self.git, &target)?;
-                let entry = entry_name(&ws.path, name, &dir_name(&target))?;
-                std::os::unix::fs::symlink(&target, ws.path.join(entry))?;
-            }
-            RepoSource::Worktree {
-                repo,
-                branch,
-                base_ref,
-            } => self.add_worktree(&ws, name, &repo, branch, base_ref)?,
-            RepoSource::Clone(url) => {
-                let entry = entry_name(&ws.path, name, &clone_name(&url))?;
-                self.git.clone_repo(&url, &ws.path.join(entry))?;
-            }
-        }
-        Ok(self.rescan(id)?.0)
-    }
-
-    fn add_worktree(
-        &self,
-        ws: &Workspace,
-        name: Option<&str>,
-        repo: &Path,
-        branch: Option<String>,
-        base_ref: Option<String>,
-    ) -> Result<()> {
-        let dir = existing_dir(repo)?;
-        let toplevel = self
-            .git
-            .toplevel(&dir)?
-            .ok_or(WorkspaceError::NotARepository(dir))?;
-        let toplevel = std::fs::canonicalize(toplevel)?;
-        let base_ref = match base_ref {
-            Some(base) => base,
-            None => self
-                .git
-                .current_branch(&toplevel)?
-                .ok_or_else(|| WorkspaceError::DetachedHead(toplevel.clone()))?,
-        };
-        let repo_name = dir_name(&toplevel);
-        let main = std::fs::canonicalize(self.git.main_root(&toplevel)?)?;
-        let lock = self.repo_lock(&main);
-        let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = entry_name(&ws.path, name, &repo_name)?;
-        let spec = match branch {
-            Some(branch) if self.git.branch_exists(&toplevel, &branch)? => {
-                WorktreeBranch::Existing(branch)
-            }
-            Some(branch) => WorktreeBranch::New {
-                name: branch,
-                base_ref,
-            },
-            None => WorktreeBranch::New {
-                name: self.default_branch(&toplevel, &ws.name)?,
-                base_ref,
-            },
-        };
-        self.git
-            .worktree_add(&toplevel, &ws.path.join(entry), &spec)?;
-        Ok(())
-    }
-
-    /// The first `omfp/<slug>-<n>` (n ≥ 1) that is not a branch of `repo` (DMN-024).
-    fn default_branch(&self, repo: &Path, workspace_name: &str) -> Result<String> {
-        let slug = slugify(workspace_name);
-        for n in 1_u32.. {
-            let branch = format!("omfp/{slug}-{n}");
-            if !self.git.branch_exists(repo, &branch)? {
-                return Ok(branch);
-            }
-        }
-        Err(std::io::Error::other("no free branch name").into())
-    }
-
-    /// Removes the repository `name` from the workspace (DMN-025) and rescans it: a link is unlinked (its target
-    /// is never touched); a worktree is removed with `git worktree remove`, refused with uncommitted changes unless
-    /// `force`, its branch kept unless `delete_branch`; a clone is deleted only when clean or forced.
-    pub fn remove_repo(
-        &self,
-        id: &str,
-        name: &str,
-        force: bool,
-        delete_branch: bool,
-    ) -> Result<WorkspaceView> {
-        let ws = self.get(id)?;
-        let repo = scan(&*self.git, &ws.path)?
-            .into_iter()
-            .find(|repo| repo.name == name)
-            .ok_or_else(|| WorkspaceError::NoSuchRepo {
-                workspace: ws.id.clone(),
-                name: name.to_owned(),
-            })?;
-        if repo.is_root {
-            return Err(WorkspaceError::IsRoot(repo.name));
-        }
-        self.remove_entry(&repo, force, delete_branch)?;
-        Ok(self.rescan(id)?.0)
-    }
-
-    fn remove_entry(&self, repo: &Discovered, force: bool, delete_branch: bool) -> Result<()> {
-        match &repo.kind {
-            RepoKind::Link { .. } => std::fs::remove_file(&repo.path)?,
-            RepoKind::Worktree { main } => {
-                let lock = self.repo_lock(main);
-                let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                if !force && self.git.is_dirty(&repo.path)? {
-                    return Err(WorkspaceError::Dirty(repo.path.display().to_string()));
-                }
-                self.git.worktree_remove(main, &repo.path, force)?;
-                if let (true, Some(branch)) = (delete_branch, &repo.branch) {
-                    self.git.delete_branch(main, branch)?;
-                }
-            }
-            RepoKind::Clone => {
-                if !force && self.git.is_dirty(&repo.path)? {
-                    return Err(WorkspaceError::Dirty(repo.path.display().to_string()));
-                }
-                std::fs::remove_dir_all(&repo.path)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The discovered repository `name` of the workspace.
-    pub fn repo(&self, id: &str, name: &str) -> Result<Discovered> {
-        self.discovered(id)?
-            .into_iter()
-            .find(|repo| repo.name == name)
-            .ok_or_else(|| WorkspaceError::NoSuchRepo {
-                workspace: id.to_owned(),
-                name: name.to_owned(),
-            })
-    }
-
-    /// Git status of a repository against its upstream, with the upstream's name (DMN-026).
-    pub fn status(&self, repo: &Discovered) -> Result<(GitStatus, Option<String>)> {
-        let upstream = self.git.upstream(&repo.path)?;
-        let status = self.git.status(&repo.path, upstream.as_deref())?;
-        Ok((status, upstream))
-    }
-
-    /// Changes of a repository against its upstream, uncommitted ones included (DMN-026).
-    pub fn diff(&self, repo: &Discovered) -> Result<String> {
-        let upstream = self.git.upstream(&repo.path)?;
-        Ok(self.git.diff(&repo.path, upstream.as_deref())?)
-    }
 }
 
-/// The entry name to use in `folder`: `name` if valid and free, else the first free variant of `default`.
-fn entry_name(folder: &Path, name: Option<&str>, default: &str) -> Result<String> {
-    let free = |entry: &str| std::fs::symlink_metadata(folder.join(entry)).is_err();
-    match name {
-        Some(name) if !is_entry_name(name) => Err(WorkspaceError::InvalidName(name.to_owned())),
-        Some(name) if !free(name) => Err(WorkspaceError::EntryExists(name.to_owned())),
-        Some(name) => Ok(name.to_owned()),
-        None => {
-            let base = if is_entry_name(default) {
-                default
-            } else {
-                "repository"
-            };
-            unique(base, "-", |entry| Ok::<_, WorkspaceError>(!free(entry)))
-        }
-    }
+/// The first free variant of `default` as an entry name of `folder` (`folder` when `default` is not a valid name).
+fn free_entry(folder: &Path, default: &str) -> Result<String> {
+    let base = if is_entry_name(default) {
+        default
+    } else {
+        "folder"
+    };
+    unique(base, "-", |entry| {
+        Ok::<_, WorkspaceError>(std::fs::symlink_metadata(folder.join(entry)).is_ok())
+    })
 }
 
+/// The canonical path of the directory `path`.
 fn existing_dir(path: &Path) -> Result<PathBuf> {
     match std::fs::canonicalize(path) {
         Ok(path) if path.is_dir() => Ok(path),
@@ -617,39 +364,9 @@ fn existing_dir(path: &Path) -> Result<PathBuf> {
     }
 }
 
-/// The canonical root of the git repository at `path`, which must be that root (DMN-024).
-fn git_root(git: &dyn Git, path: &Path) -> Result<PathBuf> {
-    let path = existing_dir(path)?;
-    let toplevel = git
-        .toplevel(&path)?
-        .ok_or_else(|| WorkspaceError::NotARepository(path.clone()))?;
-    if std::fs::canonicalize(toplevel)? != path {
-        return Err(WorkspaceError::NotARepositoryRoot(path));
-    }
-    Ok(path)
-}
-
-/// The path a discovered repository is suggested by: a worktree's main repository, else the checkout (DMN-021).
-fn seen_path(repo: &Discovered) -> PathBuf {
-    match &repo.kind {
-        RepoKind::Worktree { main } => main.clone(),
-        RepoKind::Link { .. } | RepoKind::Clone => repo.canonical.clone(),
-    }
-}
-
 fn dir_name(path: &Path) -> String {
     path.file_name().map_or_else(
-        || "repository".to_owned(),
+        || "folder".to_owned(),
         |name| name.to_string_lossy().into_owned(),
     )
-}
-
-/// The directory `git clone` would make for `url`: its last path segment without `.git`.
-fn clone_name(url: &str) -> String {
-    let last = url
-        .trim_end_matches('/')
-        .rsplit(['/', ':'])
-        .next()
-        .unwrap_or_default();
-    last.strip_suffix(".git").unwrap_or(last).to_owned()
 }

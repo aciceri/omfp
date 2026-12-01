@@ -21,7 +21,7 @@ const MANIFEST = {
 };
 
 function context(patch: Partial<InitContext> = {}): InitContext {
-  return { workspaceId: "w1", manifest: MANIFEST, manifestError: null, repos: [], ...patch };
+  return { workspaceId: "w1", manifest: MANIFEST, manifestError: null, folders: [], ...patch };
 }
 
 function setup(modules: Record<string, Main>) {
@@ -211,48 +211,43 @@ describe("views of init files", () => {
   });
 
   // spec: UI-267
-  test("a file runs again when the views.json or the repositories it read change, not otherwise", async () => {
+  test("a file runs again when the views.json or the folders it read change, not otherwise", async () => {
     const seen: string[] = [];
     const { host, runs } = setup({
       "/w": (omfp) => {
         const views = omfp.views.load("views.json");
-        const repos = omfp.workspace.repos;
-        seen.push(
-          `${omfp.workspace.id}: ${views.ids.join(",")} | ${repos.map((repo) => `${repo.name}:${repo.kind}`).join(",")}`,
-        );
+        const folders = omfp.workspace.folders;
+        seen.push(`${omfp.workspace.id}: ${views.ids.join(",")} | ${folders.map((folder) => folder.name).join(",")}`);
         omfp.views.use(
-          repos.reduce(
-            (next, repo) => next.add(`changes-${repo.name}`, { layout: ["omfp:changes", { repo: repo.name }] }),
-            views,
-          ),
+          folders.reduce((next, folder) => next.add(`folder-${folder.name}`, { layout: "omfp:chat" }), views),
         );
       },
       "/u": () => {
         seen.push("user");
       },
     });
-    host.init.setContext(context({ repos: [{ name: "api", path: "api", kind: "link" }] }));
+    host.init.setContext(context({ folders: [{ name: "api", path: "/w/api" }] }));
     await host.init.load("user", "/u");
     await host.init.load("workspace", "/w", "w1");
-    expect(seen).toEqual(["user", "w1: logs,work | api:link"]);
+    expect(seen).toEqual(["user", "w1: logs,work | api"]);
 
-    host.init.setContext(context({ repos: [{ name: "api", path: "api", kind: "link" }] }));
+    host.init.setContext(context({ folders: [{ name: "api", path: "/w/api" }] }));
     await host.init.settled();
     expect(seen.length).toBe(2);
 
     host.init.setContext(
       context({
-        repos: [
-          { name: "api", path: "api", kind: "link" },
-          { name: "web", path: "web", kind: "worktree" },
+        folders: [
+          { name: "api", path: "/w/api" },
+          { name: "web", path: "/w/web" },
         ],
       }),
     );
     await host.init.settled();
-    expect(seen.at(-1)).toBe("w1: logs,work | api:link,web:worktree");
+    expect(seen.at(-1)).toBe("w1: logs,work | api,web");
     expect(shown(host.init.getSnapshot())?.slice(-3)).toEqual([
-      ["changes-api", "changes-api", "workspace"],
-      ["changes-web", "changes-web", "workspace"],
+      ["folder-api", "folder-api", "workspace"],
+      ["folder-web", "folder-web", "workspace"],
       "work",
     ]);
 
@@ -260,14 +255,14 @@ describe("views of init files", () => {
     host.init.setContext(
       context({
         manifest: edited,
-        repos: [
-          { name: "api", path: "api", kind: "link" },
-          { name: "web", path: "web", kind: "worktree" },
+        folders: [
+          { name: "api", path: "/w/api" },
+          { name: "web", path: "/w/web" },
         ],
       }),
     );
     await host.init.settled();
-    expect(seen.at(-1)).toBe("w1: logs,more,work | api:link,web:worktree");
+    expect(seen.at(-1)).toBe("w1: logs,more,work | api,web");
     // The user's file read neither: it ran once.
     expect(seen.filter((line) => line === "user").length).toBe(1);
     expect(runs.filter((url) => url === "/w").length).toBe(3);

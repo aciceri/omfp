@@ -1,12 +1,11 @@
 /**
- * Small status marks (UI-157, UI-158, UI-165): state glyphs and badges, counts, exit codes, repository kinds, diff
+ * Small status marks (UI-157, UI-158, UI-165): state glyphs and badges, counts, exit codes, diff
  * stats and the token meter. Glyphs are text in the code family (UI-122), drawn by kit.css from `data-state`, so the
  * running spinner can cycle its braille frames at motion `full` and `reduced` and rest on its first frame at `none`.
  */
 import { type HTMLAttributes, type ReactNode, useEffect, useState } from "react";
 import { Meter as AriaMeter } from "react-aria-components";
 import { cx } from "./class.ts";
-import { Icon, type IconName } from "./icons.tsx";
 import { motionLevel } from "./motion.ts";
 
 /** A thread's state (UI-137). */
@@ -81,27 +80,6 @@ export function ExitCode({ code, className, ...props }: ExitCodeProps) {
   return (
     <span {...props} className={cx("omfp-exit", className)} data-ok={code === 0}>
       exit {code}
-    </span>
-  );
-}
-
-/** How a repository sits in a workspace folder (UI-157). */
-export type RepoKind = "worktree" | "clone" | "link";
-
-const KIND_ICON: Record<RepoKind, IconName> = { worktree: "git-fork", clone: "copy", link: "link-2" };
-
-export interface KindMarkProps extends HTMLAttributes<HTMLSpanElement> {
-  kind: RepoKind;
-  /** The kind's word (the kind's name by default). */
-  children?: ReactNode;
-}
-
-/** A repository kind: its icon and word in the kind's color (UI-157). */
-export function KindMark({ kind, className, children, ...props }: KindMarkProps) {
-  return (
-    <span {...props} className={cx("omfp-kind", className)} data-kind={kind}>
-      <Icon name={KIND_ICON[kind]} />
-      {children ?? kind}
     </span>
   );
 }

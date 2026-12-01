@@ -3,7 +3,7 @@
 Guidance for coding agents working on **omfp**, a GUI client (web + desktop) for the omp coding agent (oh-my-pi). One
 binary, `omfp`: `omfp daemon` runs one `omp --mode rpc-ui` process per thread and serves the WebSocket API and the web
 UI; `omfp desktop` opens one more window on the local daemon, starting it if needed (D-15, D-16). Threads run in
-**workspace folders** whose top-level entries are repositories (D-11). The UI is TypeScript/React built and tested with
+**workspace folders** whose visible top-level folders are omp's roots (D-11). The UI is TypeScript/React built and tested with
 Bun (D-18). Direction (D-17): agents get full access to the protocol and build widgets in JavaScript; never design
 something only the human UI can reach.
 

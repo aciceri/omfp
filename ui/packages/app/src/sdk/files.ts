@@ -32,7 +32,8 @@ import {
 } from "../vm/files.ts";
 import { replaceTab } from "../vm/tab-choices.ts";
 import { currentWorkspaceId, errorMessage, reportError, useCurrentWorkspaceId } from "./actions.ts";
-import { useCall, useSnapshot, useWindowState, useWorkspace } from "./hooks.ts";
+import { useChangeRuns } from "./change-runs.ts";
+import { useCall, useSnapshot, useWindowState } from "./hooks.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
 import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES } from "./keys.ts";
 import { type ResultCache, resultKey } from "./results.ts";
@@ -461,16 +462,15 @@ function startOf(results: ResultCache, key: string): Loaded {
 
 /**
  * A file of the current workspace (`workspaces.read_file`, DMN-089), or, by an absolute path, a file outside its folder,
- * read-only (`file.outside`, DMN-310). With `follow` (the default) it is checked again
- * by the host's poll (`knownHash`, so an unchanged file costs no transfer) and read again whenever the workspace's git
- * status changes (`workspace/<id>`), which also refreshes its `HEAD` text. Until the first read answers, the window's
+ * read-only (`file.outside`, DMN-310). With `follow` (the default) it is checked again by the host's poll (`knownHash`,
+ * so an unchanged file costs no transfer) and read again whenever an `edit`, `write` or `bash` run of the selected
+ * thread ends (a commit moves `HEAD`), which also refreshes its `HEAD` text. Until the first read answers, the window's
  * last copy read by the same widget instance shows, `refreshing` (UI-392).
  */
 export function useFile(path: string, { follow = true }: { readonly follow?: boolean } = {}): FileState {
   const host = useHost();
   const call = useCall();
   const workspaceId = useCurrentWorkspaceId();
-  const { status: gitStatus } = useWorkspace(follow ? workspaceId : undefined);
   const key = resultKey(useContext(WidgetScope), "workspaces.read_file", `${workspaceId ?? ""}\u0000${path}`);
   const [loaded, setLoaded] = useState<Loaded>(() => startOf(host.results, key));
   const current = useRef<FileContent | undefined>(undefined);
@@ -540,16 +540,15 @@ export function useFile(path: string, { follow = true }: { readonly follow?: boo
 
   useEffect(() => (follow ? host.filePoll(() => void read(true)) : undefined), [host, follow, read]);
 
-  // A new git status (an agent's edit, a commit, a rescan): read again, `HEAD` text included.
-  const seenStatus = useRef(gitStatus);
+  // The end of a run that may have changed files (an agent's edit, a commit): read again, `HEAD` text included.
+  const runs = useChangeRuns(follow);
+  const seenRuns = useRef(runs);
   useEffect(() => {
-    const seen = seenStatus.current;
-    seenStatus.current = gitStatus;
-    // The topic's first snapshot is no change: the file was just read.
-    if (gitStatus !== seen && seen !== undefined) {
+    if (runs !== seenRuns.current) {
+      seenRuns.current = runs;
       void read(false);
     }
-  }, [gitStatus, read]);
+  }, [runs, read]);
 
   const save = useCallback(
     async (content: string, expectedHash?: string): Promise<SaveResult> => {

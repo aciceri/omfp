@@ -14,7 +14,7 @@ pub(super) fn tool() -> AgentTool {
         label: "omfp call",
         description: "Calls any omfp protocol method, as the user's omfp windows do: list, create and drive threads \
                       (threads.list, threads.create, thread.prompt, thread.session, interaction.respond), manage \
-                      workspaces and their repositories, read git status and files, run jobs, change views. \
+                      workspaces, read their files, run jobs, change views. \
                       omfp://protocol/methods lists every method; omfp://protocol/methods/<name> gives its params \
                       and result JSON Schemas. Answers the method's JSON result.",
         parameters: json!({
@@ -48,13 +48,10 @@ const READS_OWN_THREAD: &[&str] = &[
     "thread.tree",
     "thread.subagents",
     "thread.subagent_messages",
-    "thread.git",
 ];
 
 /// Methods that only read one workspace: a missing `workspaceId` means the calling thread's workspace (AGT-041).
 const READS_OWN_WORKSPACE: &[&str] = &[
-    "workspaces.status",
-    "workspaces.diff",
     "workspaces.read_file",
     "workspaces.find_file",
     "workspaces.mcp_servers",

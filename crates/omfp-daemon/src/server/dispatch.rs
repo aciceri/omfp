@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use omfp_protocol::{
-    Call, Empty, ErrorBody, PathCompletions, PathEntry, RepoSuggestions, SeenRepository,
-    ThreadList, ThreadSearchResult, ThreadSearchResults, WorkspaceList,
+    Call, Empty, ErrorBody, PathCompletions, PathEntry, ThreadList, ThreadSearchResult,
+    ThreadSearchResults, WorkspaceList,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -85,20 +85,6 @@ async fn run(services: &Services, principal: &Principal, call: Call) -> Reply {
         | Call::WindowsAnswer(_)
         | Call::ThreadLiveConnect(_)
         | Call::ThreadLiveStart(_) => Err(bad_request("handled by the connection")),
-        Call::ReposSuggest(params) => {
-            let query = params.query.unwrap_or_default();
-            let repos = on_workspaces(services, move |all| all.suggest(&query)).await?;
-            ok(&RepoSuggestions {
-                repos: repos
-                    .into_iter()
-                    .map(|repo| SeenRepository {
-                        path: repo.path.to_string_lossy().into_owned(),
-                        name: repo.name,
-                        last_seen_at: repo.last_seen_at,
-                    })
-                    .collect(),
-            })
-        }
         Call::FsComplete(params) => {
             let entries = blocking(move || {
                 let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -142,10 +128,6 @@ async fn run(services: &Services, principal: &Principal, call: Call) -> Reply {
         | Call::WorkspacesUpdate(_)
         | Call::WorkspacesRemove(_)
         | Call::WorkspacesRescan(_)
-        | Call::WorkspacesAddRepo(_)
-        | Call::WorkspacesRemoveRepo(_)
-        | Call::WorkspacesStatus(_)
-        | Call::WorkspacesDiff(_)
         | Call::WorkspacesReadFile(_)
         | Call::WorkspacesFindFile(_)
         | Call::WorkspacesWriteFile(_)) => workspaces::workspaces(services, principal, call).await,
@@ -153,8 +135,7 @@ async fn run(services: &Services, principal: &Principal, call: Call) -> Reply {
         | Call::ThreadsUpdate(_)
         | Call::ThreadsArchive(_)
         | Call::ThreadsUnarchive(_)
-        | Call::ThreadsDelete(_)
-        | Call::ThreadGit(_)) => threads::threads(services, principal, call).await,
+        | Call::ThreadsDelete(_)) => threads::threads(services, principal, call).await,
         call @ (Call::WorkspacesReorder(_) | Call::ThreadsReorder(_)) => {
             order::reorder(services, call).await
         }

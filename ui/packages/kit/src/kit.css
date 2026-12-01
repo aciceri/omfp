@@ -1057,7 +1057,6 @@
   }
 
   :where(.omfp-chip, .omfp-queue-chip, .omfp-thread, .omfp-nested-row) .omfp-icon-button .omfp-ic,
-  .omfp-kind .omfp-ic,
   .omfp-request__countdown .omfp-ic,
   .omfp-modeline__segment .omfp-ic {
     inline-size: 0.75rem;
@@ -1176,22 +1175,6 @@
   .omfp-exit[data-ok="true"] {
     color: var(--omfp-ok);
     background: color-mix(in oklab, var(--omfp-ok) 12%, transparent);
-  }
-
-  .omfp-kind {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--omfp-s1);
-    font-size: var(--omfp-fs-2xs);
-    color: var(--omfp-on-surface-variant);
-  }
-
-  .omfp-kind[data-kind="worktree"] {
-    color: var(--omfp-tertiary);
-  }
-
-  .omfp-kind[data-kind="clone"] {
-    color: var(--omfp-secondary);
   }
 
   .omfp-diffstat {

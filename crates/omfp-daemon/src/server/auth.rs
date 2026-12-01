@@ -48,7 +48,7 @@ impl Principal {
 pub enum Permission {
     /// Session plumbing: hello, subscriptions.
     Connect,
-    /// Read workspaces, threads, their state, repository suggestions and directory listings.
+    /// Read workspaces, threads, their state, their files and directory listings.
     Read,
     /// Create, change or delete workspaces and threads.
     Manage,
@@ -64,16 +64,13 @@ pub fn permission(method: &str) -> Option<Permission> {
     Some(match method {
         "system.hello" | "subscribe" | "unsubscribe" | "watch" | "widgets.report"
         | "windows.answer" => Connect,
-        "repos.suggest"
-        | "fs.complete"
+        "fs.complete"
         | "threads.search"
         | "activity.list"
         | "prompts.history"
         | "prompts.predict_word"
         | "threads.list"
         | "workspaces.list"
-        | "workspaces.status"
-        | "workspaces.diff"
         | "workspaces.read_file"
         | "workspaces.find_file"
         | "thread.models"
@@ -82,7 +79,6 @@ pub fn permission(method: &str) -> Option<Permission> {
         | "thread.tree"
         | "thread.subagents"
         | "thread.subagent_messages"
-        | "thread.git"
         | "thread.state"
         | "thread.session"
         | "theme.get"
@@ -105,8 +101,6 @@ pub fn permission(method: &str) -> Option<Permission> {
         | "workspaces.update"
         | "workspaces.remove"
         | "workspaces.rescan"
-        | "workspaces.add_repo"
-        | "workspaces.remove_repo"
         | "workspaces.write_file"
         | "workspaces.reorder"
         | "threads.create"

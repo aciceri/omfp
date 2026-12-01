@@ -95,27 +95,33 @@ fn repo_with_marker(marker: &str) -> TempRepo {
     repo
 }
 
-/// Adds a repository to the workspace; returns the workspace and the new repository's path in it.
-async fn add_repo(client: &mut Client, workspace: &str, source: Value) -> PathBuf {
-    let before = client
+/// The workspace's folder on disk.
+async fn workspace_folder(client: &mut Client, workspace: &str) -> PathBuf {
+    let view = client
         .ok("workspaces.rescan", json!({ "workspaceId": workspace }))
-        .await["repos"]
+        .await;
+    PathBuf::from(view["path"].as_str().unwrap())
+}
+
+/// Rescans the workspace; returns its folders' paths, sorted.
+async fn rescanned_folders(client: &mut Client, workspace: &str) -> Vec<String> {
+    let view = client
+        .ok("workspaces.rescan", json!({ "workspaceId": workspace }))
+        .await;
+    let mut paths: Vec<String> = view["folders"]
         .as_array()
         .unwrap()
-        .len();
-    let updated = client
-        .ok(
-            "workspaces.add_repo",
-            json!({ "workspaceId": workspace, "source": source }),
-        )
-        .await;
-    let repos = updated["repos"].as_array().unwrap();
-    assert_eq!(repos.len(), before + 1, "{updated}");
-    let added = repos
         .iter()
-        .find(|repo| repo["kind"] == source["kind"])
-        .unwrap();
-    PathBuf::from(added["path"].as_str().unwrap())
+        .map(|folder| folder["path"].as_str().unwrap().to_owned())
+        .collect();
+    paths.sort_unstable();
+    paths
+}
+
+fn sorted_roots(system: &str) -> Vec<String> {
+    let mut roots = workspace_roots(system);
+    roots.sort_unstable();
+    roots
 }
 
 fn assistant_texts(state: &ThreadState) -> Vec<String> {
@@ -141,7 +147,7 @@ async fn prompt(client: &mut Client, thread: &str, text: &str) -> String {
 
 const USER_APPEND: &str = "User append marker: quince-5";
 
-// spec: ARC-008, DMN-029, DMN-030, DMN-024, DMN-025, PRT-030, ARC-001, DMN-021, DMN-076, AGT-024
+// spec: ARC-008, DMN-029, DMN-030, PRT-030, ARC-001, DMN-076, AGT-024
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::too_many_lines)] // One acceptance journey, step by step.
 async fn a_thread_in_a_workspace_folder_sees_its_repositories_the_conventions_and_the_users_append_file()
@@ -171,13 +177,13 @@ async fn a_thread_in_a_workspace_folder_sees_its_repositories_the_conventions_an
         thread["id"].as_str().unwrap().to_owned(),
         thread["workspaceId"].as_str().unwrap().to_owned(),
     );
-    let link = add_repo(
-        &mut client,
-        &workspace,
-        json!({ "kind": "link", "path": frontend.path() }),
-    )
-    .await;
-    let folder = link.parent().unwrap().to_owned();
+    let folder = workspace_folder(&mut client, &workspace).await;
+    let link = folder.join("frontend");
+    std::os::unix::fs::symlink(frontend.path(), &link).unwrap();
+    assert_eq!(
+        rescanned_folders(&mut client, &workspace).await,
+        [link.display().to_string()]
+    );
     let mut view = Follower::snapshot(&mut client, &thread, None).await;
 
     let first = prompt(&mut client, &thread, "hello").await;
@@ -197,12 +203,18 @@ async fn a_thread_in_a_workspace_folder_sees_its_repositories_the_conventions_an
         &system[system.len().saturating_sub(2400)..]
     );
 
-    let worktree = add_repo(
-        &mut client,
-        &workspace,
-        json!({ "kind": "worktree", "repo": backend.path() }),
-    )
-    .await;
+    let worktree = folder.join("backend");
+    let added = std::process::Command::new("git")
+        .arg("-C")
+        .arg(backend.path())
+        .args(["worktree", "add", "-q", "-b", "full-stack"])
+        .arg(&worktree)
+        .status()
+        .unwrap();
+    assert!(added.success());
+    let mut both = [link.display().to_string(), worktree.display().to_string()];
+    both.sort_unstable();
+    assert_eq!(rescanned_folders(&mut client, &workspace).await, both);
     let second = prompt(&mut client, &thread, "and now?").await;
     view.until(&mut client, settled_after(&second)).await;
     let system = system_prompt(&harness.fake.requests()[1]);
@@ -210,17 +222,13 @@ async fn a_thread_in_a_workspace_folder_sees_its_repositories_the_conventions_an
         system.contains("rutabaga-42"),
         "the live /add-dir root: {system}"
     );
-    assert_eq!(
-        workspace_roots(&system),
-        [link.display().to_string(), worktree.display().to_string()]
-    );
+    assert_eq!(sorted_roots(&system), both);
 
-    client
-        .ok(
-            "workspaces.remove_repo",
-            json!({ "workspaceId": workspace, "name": link.file_name().unwrap().to_str() }),
-        )
-        .await;
+    std::fs::remove_file(&link).unwrap();
+    assert_eq!(
+        rescanned_folders(&mut client, &workspace).await,
+        [worktree.display().to_string()]
+    );
     let third = prompt(&mut client, &thread, "one left?").await;
     view.until(&mut client, settled_after(&third)).await;
     let system = system_prompt(&harness.fake.requests()[2]);
@@ -246,22 +254,6 @@ async fn a_thread_in_a_workspace_folder_sees_its_repositories_the_conventions_an
             json!({ "results": [{ "threadId": thread, "snippet": snippet }] })
         );
     }
-    // Both repositories are suggested, the link by its target and the worktree by its repository (DMN-021).
-    let suggested = client.ok("repos.suggest", json!({})).await;
-    let mut paths: Vec<&str> = suggested["repos"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|repo| repo["path"].as_str())
-        .collect();
-    paths.sort_unstable();
-    let mut expected = [
-        frontend.path().canonicalize().unwrap(),
-        backend.path().canonicalize().unwrap(),
-    ]
-    .map(|path| path.display().to_string());
-    expected.sort_unstable();
-    assert_eq!(paths, expected);
     // The daemon's state equals what the client reduced from the stream (PRT-021).
     let latest = Follower::snapshot(&mut client, &thread, None).await;
     assert_eq!(latest.state, view.state);

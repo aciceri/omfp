@@ -1,7 +1,7 @@
 /** L1: the left column's view-model (sections, filter, collapse, unread, attention). */
 
 import { describe, expect, test } from "bun:test";
-import type { ThreadSummary, Workspace, WorkspaceRepo } from "@omfp/protocol";
+import type { ThreadSummary, Workspace } from "@omfp/protocol";
 import { type KeyValueStorage, windowKey } from "../../src/sdk/index.ts";
 import { WindowStore } from "../../src/sdk/window-store.ts";
 import {
@@ -27,19 +27,16 @@ import {
   updateSeen,
   waitingCount,
 } from "../../src/vm/threads.ts";
-import { NO_FILTER, repo, thread, workspace } from "../support/fixtures.ts";
+import { folder, NO_FILTER, thread, workspace } from "../support/fixtures.ts";
 
 function index(): { workspaces: Workspace[]; threads: ThreadSummary[] } {
-  const linked: WorkspaceRepo = {
-    ...repo("w-checkout", "be", "main"),
-    kind: "link",
-    target: "/src/be",
-    canonicalPath: "/src/be",
-  };
   const workspaces = [
     { ...workspace("w-scratch"), name: "scratch" },
-    { ...workspace("w-checkout", [repo("w-checkout", "fe", "feat/checkout"), linked]), name: "checkout" },
-    { ...workspace("w-flaky", [repo("w-flaky", "be", "flaky")]), name: "Flaky" },
+    {
+      ...workspace("w-checkout", [folder("w-checkout", "fe"), folder("w-checkout", "be", "/src/be")]),
+      name: "checkout",
+    },
+    { ...workspace("w-flaky", [folder("w-flaky", "be")]), name: "Flaky" },
     { ...workspace("w-empty"), name: "empty" },
   ];
   const threads = [
@@ -138,7 +135,7 @@ describe("thread list", () => {
   });
 
   // spec: UI-022
-  test("the filter matches title, workspace and repository names, case-insensitively, and hides other workspaces", () => {
+  test("the filter matches title, workspace and folder names, case-insensitively, and hides other workspaces", () => {
     expect(sections(filter("V2"))).toEqual([["checkout", ["t-checkout"], []]]);
     expect(sections(filter("flaky"))).toEqual([["Flaky", ["t-flaky"], ["t-old"]]]);
     expect(sections(filter("FE"))).toEqual([["checkout", ["t-checkout"], []]]);
@@ -150,7 +147,7 @@ describe("thread list", () => {
   });
 
   // spec: UI-023
-  test("+ workspace input starting with / or ~ links that repository, anything else is the name", () => {
+  test("+ workspace input starting with / or ~ links that folder, anything else is the name", () => {
     expect(isWorkspacePath("/src/be")).toBe(true);
     expect(isWorkspacePath("~/src")).toBe(true);
     expect(isWorkspacePath("checkout")).toBe(false);

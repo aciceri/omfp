@@ -6,7 +6,9 @@
 use std::path::Path;
 
 use e2e::Journey;
-use omfp_protocol::method::{ThreadGit, WindowsCheckWidget, WindowsList, WindowsRun, WindowsState};
+use omfp_protocol::method::{
+    ThreadSession, WindowsCheckWidget, WindowsList, WindowsRun, WindowsState,
+};
 use omfp_protocol::{
     CheckWidgetParams, ListWindowsParams, RunInWindowParams, ThreadRef, ViewSource,
     WidgetReportState, WindowRef,
@@ -40,7 +42,7 @@ async fn an_agent_lists_the_window_switches_its_view_and_checks_a_widget_out_of_
     let folder = journey.workspace_folder(&thread).await?;
     let mut agent = journey.connect().await?;
     let workspace_id = agent
-        .call::<ThreadGit>(ThreadRef {
+        .call::<ThreadSession>(ThreadRef {
             thread_id: thread.clone(),
         })
         .await?

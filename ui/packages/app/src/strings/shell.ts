@@ -135,7 +135,7 @@ export const shell = {
   deleteWorkspace: {
     title: (name: string) => `Delete workspace \u201c${name}\u201d?`,
     message: (path: string) =>
-      `Its folder ${path} is deleted with the clones and worktrees in it; linked projects are kept (only the link is removed).`,
+      `Its folder ${path} is deleted with everything in it; linked folders are kept (only the link is removed).`,
     threads: (count: number) => (count === 1 ? "It still has 1 thread:" : `It still has ${count} threads:`),
     deleteThreads: "Delete these threads too (their history is removed for good)",
     confirm: "Delete",
@@ -147,60 +147,49 @@ export const shell = {
     rename: "Rename",
     nameLabel: "Workspace name",
     save: "Save",
-    cancel: "Cancel",
     path: "Folder",
     copyPath: "Copy folder path",
     copied: "Folder path copied",
-    repos: "Repositories",
-    noRepo: "no repository",
+    folders: "Folders",
+    noFolder: "no folder",
     shared: (count: number) => `shared by ${count} threads`,
     sharedHint: "Several threads work in this directory: their changes mix.",
-    alsoIn: (names: string) => `also in ${names}`,
-    alsoInHint: "The same checkout is in another workspace with live threads.",
-    dirty: "dirty",
-    clean: "clean",
-    detached: "detached",
-    aheadBehind: (ahead: number, behind: number) => `↑${ahead} ↓${behind}`,
-    files: (count: number, additions: number, deletions: number) =>
-      `${count} ${count === 1 ? "file" : "files"} +${additions} −${deletions}`,
     linkTarget: (target: string) => `→ ${target}`,
-    worktreeOf: (main: string) => `of ${main}`,
-    kinds: { link: "Link", worktree: "Worktree", clone: "Clone" },
-    removeRepo: (name: string) => `Remove ${name}`,
-    removeNow: "Remove",
-    removeRepoTitle: (name: string) => `Remove ${name}?`,
-    removeRepoMessage: "The worktree or clone is deleted from the workspace folder.",
-    addRepository: "Add repository",
-    addKind: "Kind of repository",
-    add: "Add",
-    linkPath: "Folder to link",
-    linkPlaceholder: "/path/to/folder",
-    cloneUrl: "Clone URL",
-    clonePlaceholder: "https://…",
+    linkHint: "A link to a folder elsewhere",
   },
   changes: {
     label: "Changes",
     none: "No workspace selected",
     noRepos: "No repository in this workspace",
+    /** While the status jobs have found no repository yet. */
+    searching: "Looking for git repositories…",
     /** The mark of the workspace folder's own repository (UI-341). */
     workspace: "workspace",
     workspaceLabel: (name: string) => `${name}, the workspace folder`,
     refresh: "Refresh the changes",
     loading: "Reading the git status…",
-    /** A repository whose status the daemon could not read (DMN-383), with git's error. */
+    /** A repository whose status could not be read, with git's error. */
     failed: (error: string) => `Cannot read the git status: ${error}`,
+    /** A job that failed without a word on its standard error. */
+    exited: (code: number | null, signal: number | null) =>
+      signal === null ? `exited with code ${code ?? "?"}` : `stopped by signal ${signal}`,
+    detached: "detached",
+    clean: "clean",
+    aheadBehind: (ahead: number, behind: number) => `↑${ahead} ↓${behind}`,
+    files: (count: number, additions: number, deletions: number) =>
+      `${count} ${count === 1 ? "file" : "files"} +${additions} −${deletions}`,
     loadingDiff: "Reading the diff…",
+    /** A file whose diff could not be read, with git's error. */
+    diffFailed: (error: string) => `Cannot read the diff: ${error}`,
     /** The disclosure grouping the clean repositories (UI-342). */
     cleanRepos: (count: number) => (count === 1 ? "1 clean repository" : `${count} clean repositories`),
     truncated: "The diff is too large and was cut.",
-    renamedFrom: (path: string) => `from ${path}`,
     /** One letter per kind of change, as `git status --short` writes them. */
-    status: { added: "A", modified: "M", deleted: "D", renamed: "R", untracked: "U" },
+    status: { added: "A", modified: "M", deleted: "D", untracked: "U" },
     statusLabel: {
       added: "added",
       modified: "modified",
       deleted: "deleted",
-      renamed: "renamed",
       untracked: "untracked",
     },
     diffLabel: (path: string) => `Diff of ${path}`,

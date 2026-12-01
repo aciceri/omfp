@@ -6,9 +6,7 @@ use std::sync::Arc;
 
 use omfp_daemon::git::GitCli;
 use omfp_daemon::store::Store;
-use omfp_daemon::workspaces::{
-    IMAGE_CAP, NewWorkspace, RepoSource, TEXT_CAP, WorkspaceError, Workspaces,
-};
+use omfp_daemon::workspaces::{IMAGE_CAP, NewWorkspace, TEXT_CAP, WorkspaceError, Workspaces};
 use omfp_protocol::{FileContent, FileKind};
 use omfp_testkit::TempRepo;
 use tempfile::TempDir;
@@ -41,9 +39,8 @@ fn env() -> Env {
         })
         .unwrap()
         .workspace;
-    workspaces
-        .add_repo(&ws.id, Some("app"), RepoSource::Link(app.path().to_owned()))
-        .unwrap();
+    symlink(app.path(), ws.path.join("app")).unwrap();
+    workspaces.rescan(&ws.id).unwrap();
     Env {
         dir,
         workspaces,
@@ -109,17 +106,12 @@ fn a_text_file_comes_with_its_hash_its_repository_and_its_head_text() {
 
 // spec: DMN-089
 #[test]
-fn a_relative_path_the_folder_lacks_is_looked_up_in_each_repository_in_scan_order() {
+fn a_relative_path_the_folder_lacks_is_looked_up_in_each_top_level_folder_by_name() {
     let env = env();
     let zeta = TempRepo::new().unwrap();
     zeta.commit_file("only-in-zeta.txt", "z\n", "z").unwrap();
-    env.workspaces
-        .add_repo(
-            &env.id,
-            Some("zeta"),
-            RepoSource::Link(zeta.path().to_owned()),
-        )
-        .unwrap();
+    symlink(zeta.path(), env.folder.join("zeta")).unwrap();
+    env.workspaces.rescan(&env.id).unwrap();
 
     // Both repositories have README.md: `app` comes first.
     let readme = env.read("README.md");
@@ -147,7 +139,7 @@ fn a_relative_path_the_folder_lacks_is_looked_up_in_each_repository_in_scan_orde
 
 // spec: DMN-089
 #[test]
-fn an_untracked_file_has_its_repository_but_no_head_and_files_outside_repositories_have_neither() {
+fn an_untracked_file_has_its_working_tree_but_no_head_and_a_loose_file_has_neither() {
     let env = env();
     std::fs::write(env.app_file("new.txt"), "new\n").unwrap();
     let new = env.read("app/new.txt");
@@ -321,6 +313,7 @@ fn a_known_hash_still_matching_is_unchanged_without_content_or_head() {
             content: None,
             head: None,
             head_hash: None,
+            repo: None,
             ..first.clone()
         }
     );

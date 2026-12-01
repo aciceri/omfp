@@ -8,9 +8,9 @@ import { type JsonObject, replay, type ThreadEvent, type ToolRun } from "@omfp/c
 import { isObject } from "../../src/sdk/json.ts";
 import { astMatches } from "../../src/vm/code-intel.ts";
 import { expandedByDefault, type ToolCard, toolCard } from "../../src/vm/tool.ts";
-import { deviceCall, ompDiffLines, quietFailure, repoPath, type ToolView, toolView } from "../../src/vm/tool-view.ts";
+import { deviceCall, folderPath, ompDiffLines, quietFailure, type ToolView, toolView } from "../../src/vm/tool-view.ts";
 import { card, cards, deviceCard, lspCard, omfpCard, streaming } from "../support/cards.ts";
-import { repo, workspace } from "../support/fixtures.ts";
+import { folder, workspace } from "../support/fixtures.ts";
 import { fixtureEvents, isFrame } from "../widgets/chat/fixtures.ts";
 
 function view<K extends ToolView["kind"]>(found: ToolCard, kind: K): Extract<ToolView, { kind: K }> {
@@ -1022,17 +1022,16 @@ describe("task card", () => {
   });
 });
 
-describe("paths in repositories", () => {
+describe("paths in top-level folders", () => {
   // spec: UI-050
-  test("a path in one of the workspace's repositories is shown relative to it with its name", () => {
-    const ws = workspace("w1", [repo("w1", "fe", "main"), repo("w1", "be", "main")]);
-    expect(repoPath("fe/src/app.ts", ws)).toEqual({ repo: "fe", path: "src/app.ts" });
-    expect(repoPath("/work/w1/be/lib.rs", ws)).toEqual({ repo: "be", path: "lib.rs" });
-    expect(repoPath("./notes.md", ws)).toEqual({ repo: undefined, path: "notes.md" });
-    expect(repoPath("/etc/hosts", ws)).toEqual({ repo: undefined, path: "/etc/hosts" });
-    expect(repoPath("fe/x", undefined)).toEqual({ repo: undefined, path: "fe/x" });
-    const rooted = workspace("w2", [{ ...repo("w2", "w2", "main"), isRoot: true }]);
-    expect(repoPath("src/a.rs", rooted)).toEqual({ repo: "w2", path: "src/a.rs" });
+  test("a path in one of the workspace's top-level folders is shown relative to it with its name", () => {
+    const ws = workspace("w1", [folder("w1", "fe"), folder("w1", "be", "/src/be")]);
+    expect(folderPath("fe/src/app.ts", ws)).toEqual({ folder: "fe", path: "src/app.ts" });
+    expect(folderPath("/work/w1/be/lib.rs", ws)).toEqual({ folder: "be", path: "lib.rs" });
+    expect(folderPath("./notes.md", ws)).toEqual({ folder: undefined, path: "notes.md" });
+    expect(folderPath("/work/w1/README.md", ws)).toEqual({ folder: undefined, path: "README.md" });
+    expect(folderPath("/etc/hosts", ws)).toEqual({ folder: undefined, path: "/etc/hosts" });
+    expect(folderPath("fe/x", undefined)).toEqual({ folder: undefined, path: "fe/x" });
   });
 });
 

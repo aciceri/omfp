@@ -16,7 +16,7 @@ pub struct ThreadSession {
     pub workspace_id: String,
     /// omp's working directory: the workspace folder (ARC-008).
     pub cwd: String,
-    /// The repository roots the thread's omp session has (`--add-dir` at its last start, `/add-dir` and
+    /// The folder roots the thread's omp session has (`--add-dir` at its last start, `/add-dir` and
     /// `/remove-dir` since, DMN-029); `[]` before its first start.
     pub roots: Vec<String>,
     /// The thread's private omp session directory (`--session-dir`, ARC-020).

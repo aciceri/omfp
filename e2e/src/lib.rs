@@ -804,30 +804,14 @@ impl Journey {
         .await
     }
 
-    /// Types `typed` into the path field `input` (a CSS selector) and picks the offered option for `path`: a
-    /// suggestion or a directory completion (DMN-021).
+    /// Types `typed` into the path field `input` (a CSS selector) and picks the offered directory completion for
+    /// `path` (DMN-021).
     pub async fn pick_path(&self, input: &str, typed: &str, path: &str) -> anyhow::Result<()> {
         self.type_into(input, typed).await?;
         self.click(&format!(
             "[data-testid=path-option][data-path={}]",
             json!(path)
         ))
-        .await
-    }
-
-    /// Waits until the Workspace widget's pending `workspaces.add_repo` answered: its path field is empty again
-    /// (UI-025). The new repository shows earlier, since the daemon publishes the rescan before it syncs the threads'
-    /// roots and answers (DMN-023, DMN-029), so typing the next path before this would append to the last one.
-    pub async fn add_repo_answered(&self) -> anyhow::Result<()> {
-        self.until("the add repository field to clear", async |page| {
-            let value = page
-                .eval(
-                    "return document.querySelector('[data-testid=add-repo-path]').value;",
-                    Vec::new(),
-                )
-                .await?;
-            Ok((value.as_str() == Some("")).then_some(()))
-        })
         .await
     }
 
@@ -921,17 +905,17 @@ impl Journey {
         self.until_scheme(scheme).await
     }
 
-    /// The folder of thread `thread_id`'s workspace, asked from the daemon.
+    /// The folder of thread `thread_id`'s workspace, asked from the daemon (which rescans it, DMN-023).
     pub async fn workspace_folder(&self, thread_id: &str) -> anyhow::Result<PathBuf> {
         let mut connection = self.connect().await?;
-        let git = connection
-            .call::<omfp_protocol::method::ThreadGit>(omfp_protocol::ThreadRef {
+        let session = connection
+            .call::<omfp_protocol::method::ThreadSession>(omfp_protocol::ThreadRef {
                 thread_id: thread_id.to_owned(),
             })
             .await?;
         let workspace = connection
             .call::<omfp_protocol::method::WorkspacesRescan>(omfp_protocol::WorkspaceRef {
-                workspace_id: git.workspace_id,
+                workspace_id: session.workspace_id,
             })
             .await?;
         connection.close().await?;

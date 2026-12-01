@@ -38,14 +38,6 @@ export {
   wheelScrolls,
 } from "../vm/bounded.ts";
 export { type BrowserScreenshot, type BrowserTab, type BrowserView, browserView } from "../vm/browser.ts";
-export {
-  type ChangedFile,
-  type ChangesRepo,
-  type ChangesSections,
-  changeRunsKey,
-  changesSections,
-  changesView,
-} from "../vm/changes.ts";
 export type {
   AstMatch,
   CodeActionItem,
@@ -116,7 +108,6 @@ export {
   originalFromPatch,
   resizePanel,
   widgetTabId,
-  workspaceFilePath,
 } from "../vm/files.ts";
 export {
   cardQuestion as formCardQuestion,
@@ -309,7 +300,6 @@ export type { SystemRow } from "../vm/system.ts";
 export {
   type ForkLineage,
   forkLineage,
-  type RepoKind,
   statusLabel,
   type ThreadStatus,
   threadMark,
@@ -321,8 +311,8 @@ export {
   type AstEditFile,
   type CardAnswerView,
   type EditPreviewFile,
-  type RepoPath,
-  repoPath,
+  type FolderPath,
+  folderPath,
   type SearchFile,
   type SubagentRun,
   type TodoPhase,
@@ -375,15 +365,7 @@ export {
   type ScrollPosition,
   scrollPosition,
 } from "../vm/virtual.ts";
-export {
-  ADD_KINDS,
-  type AddKind,
-  addRepoSource,
-  type RepoRow,
-  removalNeedsConfirmation,
-  type WorkspaceRow,
-  workspaceRow,
-} from "../vm/workspaces.ts";
+export { type FolderRow, type WorkspaceRow, workspaceRow } from "../vm/workspaces.ts";
 export {
   closeThread,
   currentWorkspaceId,
@@ -406,6 +388,7 @@ export { chooseView, useActiveView, useViewChoicesUpkeep } from "./active-view.t
 export { type Answer, type CardInfoScope, CardScope, useAnswer } from "./answer.ts";
 export { type Background, useBackground, useRunningInBackground, useSubagentRows } from "./background.ts";
 export { CardWidget, type CardWidgetProps, CardWidgetScope } from "./card.tsx";
+export { changeRunsKey, useChangeRuns } from "./change-runs.ts";
 export { type Command, CommandRegistry, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
 export {
   CONTEXT_TARGET_KINDS,
@@ -488,8 +471,8 @@ export type {
   InitError,
   InitEventKind,
   InitFile,
+  InitFolder,
   InitJobs,
-  InitRepo,
   InitSnapshot,
   InitWorkspace,
   ThreadEventKind,

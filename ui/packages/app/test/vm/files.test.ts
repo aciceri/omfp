@@ -22,7 +22,6 @@ import {
   resizePanel,
   retargetTab,
   widgetTabId,
-  workspaceFilePath,
   workspaceTabId,
   workspaceTabPath,
 } from "../../src/vm/files.ts";
@@ -159,11 +158,9 @@ describe("file tabs", () => {
   });
 
   // spec: UI-115
-  test("names and workspace paths", () => {
+  test("names", () => {
     expect(fileName("fe/src/lib.rs")).toBe("lib.rs");
     expect(fileName("Makefile")).toBe("Makefile");
-    expect(workspaceFilePath({ name: "fe", isRoot: false }, "src/lib.rs")).toBe("fe/src/lib.rs");
-    expect(workspaceFilePath({ name: "ws", isRoot: true }, "src/lib.rs")).toBe("src/lib.rs");
   });
 });
 

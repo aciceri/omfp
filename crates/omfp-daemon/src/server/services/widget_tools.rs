@@ -1483,7 +1483,8 @@ mod tests {
             folders.push(path);
         }
         write(&folders[1], ".omfp/views.json", "{ \"mine\": true }");
-        git.add_repo(&folders[2], "main");
+        // A git working tree of its own: `.git` in the folder.
+        std::fs::create_dir(folders[2].join(".git")).unwrap();
         drop(store);
 
         let _services = services(&dir, git).await;

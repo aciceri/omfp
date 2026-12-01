@@ -25,7 +25,7 @@ pub struct LaunchSpec {
     pub program: PathBuf,
     /// Working directory: the thread's workspace folder (DMN-030).
     pub cwd: PathBuf,
-    /// The workspace's repositories, passed as `--add-dir` in order (DMN-029).
+    /// The workspace's top-level folders, passed as `--add-dir` in order (DMN-029).
     pub add_dirs: Vec<PathBuf>,
     /// Directory holding the thread's omp sessions (ARC-020).
     pub session_dir: PathBuf,

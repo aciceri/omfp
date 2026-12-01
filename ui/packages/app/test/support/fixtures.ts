@@ -7,7 +7,7 @@ import type {
   RunInfo,
   ThreadSummary,
   Workspace,
-  WorkspaceRepo,
+  WorkspaceFolder,
 } from "@omfp/protocol";
 import type { ThreadFilter } from "../../src/vm/threads.ts";
 
@@ -16,24 +16,14 @@ export const provenance: Provenance = { createdBy: { kind: "user" }, client: "om
 /** The left column without a query or a spawned tree. */
 export const NO_FILTER: ThreadFilter = { query: "", conversation: new Map() };
 
-/** Entry `name` of the folder `/work/<workspace>`: a worktree of `/src/<name>` on `branch`. */
-export function repo(workspace: string, name: string, branch: string | null): WorkspaceRepo {
-  return {
-    name,
-    path: `/work/${workspace}/${name}`,
-    kind: "worktree",
-    main: `/src/${name}`,
-    branch,
-    head: null,
-    isRoot: false,
-    canonicalPath: `/work/${workspace}/${name}`,
-    sharedWith: [],
-  };
+/** Top-level folder `name` of the workspace folder `/work/<workspace>`; a symlink to `target` when given. */
+export function folder(workspace: string, name: string, target?: string): WorkspaceFolder {
+  return { name, path: `/work/${workspace}/${name}`, ...(target === undefined ? {} : { target }) };
 }
 
-/** A folder `/work/<id>` named `id` holding `repos`. */
-export function workspace(id: string, repos: WorkspaceRepo[] = [], threadIds: string[] = []): Workspace {
-  return { id, name: id, path: `/work/${id}`, repos, threadIds, provenance, createdAt: 1, position: 0 };
+/** A folder `/work/<id>` named `id` holding `folders`. */
+export function workspace(id: string, folders: WorkspaceFolder[] = [], threadIds: string[] = []): Workspace {
+  return { id, name: id, path: `/work/${id}`, folders, threadIds, provenance, createdAt: 1, position: 0 };
 }
 
 /** An idle running thread in `workspaceId`. */

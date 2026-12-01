@@ -60,7 +60,7 @@ export function workspace(id: string): Workspace {
     id,
     name: id.toLowerCase(),
     path: `/ws/${id}`,
-    repos: [],
+    folders: [],
     threadIds: [],
     provenance: { createdBy: { kind: "user" } },
     createdAt: 1,

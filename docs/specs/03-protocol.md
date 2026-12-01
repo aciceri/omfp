@@ -46,13 +46,12 @@ sequenceDiagram
 | PRT-010 | Every request MUST have a client-chosen `id`, unique per connection; the response echoes it. Responses MAY arrive out of request order. |
 | PRT-011 | Error `code` values are a closed set: `unauthorized`, `bad_request`, `not_found`, `conflict`, `already_resolved`, `limit_reached`, `version_mismatch`, `thread_failed`, `omp_error`, `git_error`, `internal`. `omp_error` carries omp's own `code` in `ompCode` when present (DMN-071). |
 | PRT-012 | Unknown `method` MUST yield `bad_request`; unknown fields in `params` MUST be ignored (forward compatibility). |
-| PRT-013 | A single frame MUST NOT exceed 16 MiB. Larger payloads (huge diffs, long transcripts) MUST be paged or truncated with an explicit `truncated: true`. |
+| PRT-013 | A single frame MUST NOT exceed 16 MiB. Larger payloads (long transcripts, big files) MUST be paged or truncated with an explicit `truncated: true`. |
 
 ## Topics, snapshots and catch-up
 
-Topics: `index` (workspaces with their repositories, thread summaries, theme), `thread/<id>`, `workspace/<id>` (git
-status per repository, `error` for one that could not be read, DMN-383), `views/<id>` (PRT-040), `job/<id>`
-(PRT-041), `jobs/<id>` (PRT-200) and `terminal/<id>` (TRM-100).
+Topics: `index` (workspaces with their top-level folders, thread summaries, theme), `thread/<id>`, `views/<id>`
+(PRT-040), `job/<id>` (PRT-041), `jobs/<id>` (PRT-200) and `terminal/<id>` (TRM-100).
 
 The `index` state is `{ workspaces, threads, theme, settings, init, models }`; its events are `workspace_upserted` /
 `workspace_removed`, `thread_upserted` / `thread_removed`, `theme_changed { theme }` (`{ css: string | null }`,

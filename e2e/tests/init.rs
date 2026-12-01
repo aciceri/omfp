@@ -1,7 +1,7 @@
 //! The init file journeys (06-testing.md). E2E-22: a workspace's `.omfp/init.ts` adds
 //! a command, a key binding and a view to the window, a syntax error in it shows a banner while the window keeps
 //! working, and `:describe-key` says where the binding comes from. E2E-23: an init file adds views computed from the
-//! workspace's repositories, picked with `Space v`, whose splitters resize for the window and keep their sizes across
+//! workspace's folders, picked with `Space v`, whose splitters resize for the window and keep their sizes across
 //! view switches. Run with `just test-e2e`.
 
 use std::path::Path;
@@ -119,13 +119,13 @@ async fn a_workspace_init_file_adds_a_bound_command_and_a_view_and_survives_a_sy
     journey.finish("E2E-22").await
 }
 
-/// The workspace's init file of E2E-23: `views.json`'s views, one computed from the repositories, one fixed layout.
+/// The workspace's init file of E2E-23: `views.json`'s views, one computed from the folders, one fixed layout.
 const VIEWS_INIT: &str = r#"export default function init(omfp) {
   const views = omfp.views.load("views.json");
-  const repos = omfp.workspace.repos;
+  const folders = omfp.workspace.folders;
   views.add("review", {
     title: "Review",
-    layout: ["row", {}, "omfp:chat", ...repos.map((r) => ["omfp:changes", { repo: r.name, title: r.name }])],
+    layout: ["row", {}, "omfp:chat", ...folders.map((f) => ["omfp:changes", { repo: f.name, title: f.name }])],
   });
   views.add("ops", {
     title: "Ops",
@@ -223,7 +223,7 @@ async fn an_init_file_adds_computed_views_that_resize_and_keep_their_sizes() -> 
     let folder = journey.workspace_folder(&thread).await?;
 
     write_init(&folder, VIEWS_INIT)?;
-    // The computed view, a tab of the mode line: the chat beside the changes of each repository.
+    // The computed view, a tab of the mode line: the chat beside the changes of each folder.
     journey
         .element("[data-testid=mode-view][data-view=review]")
         .await?;

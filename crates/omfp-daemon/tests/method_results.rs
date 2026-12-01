@@ -10,22 +10,20 @@ use omfp_core::wire::{ExtensionUiRequest, ThinkingLevel};
 use omfp_daemon::agent::FakeRun;
 use omfp_protocol::method::ActivityList;
 use omfp_protocol::method::{
-    FsComplete, InteractionRespond, ReposSuggest, Subscribe, SystemHello, ThemeGet, ThemeSet,
-    ThreadFollowUp, ThreadGit, ThreadLabel, ThreadPrompt, ThreadRestart, ThreadSetModel,
-    ThreadSetThinking, ThreadSteer, ThreadStop, ThreadSubagentCancel, ThreadSubagentSteer,
-    ThreadsArchive, ThreadsCreate, ThreadsDelete, ThreadsSearch, ThreadsUnarchive, ThreadsUpdate,
-    Unsubscribe, WorkspacesAddRepo, WorkspacesCreate, WorkspacesDiff, WorkspacesFindFile,
-    WorkspacesReadFile, WorkspacesRemove, WorkspacesRemoveRepo, WorkspacesRescan, WorkspacesStatus,
-    WorkspacesUpdate, WorkspacesWriteFile,
+    FsComplete, InteractionRespond, Subscribe, SystemHello, ThemeGet, ThemeSet, ThreadFollowUp,
+    ThreadLabel, ThreadPrompt, ThreadRestart, ThreadSetModel, ThreadSetThinking, ThreadSteer,
+    ThreadStop, ThreadSubagentCancel, ThreadSubagentSteer, ThreadsArchive, ThreadsCreate,
+    ThreadsDelete, ThreadsSearch, ThreadsUnarchive, ThreadsUpdate, Unsubscribe, WorkspacesCreate,
+    WorkspacesFindFile, WorkspacesReadFile, WorkspacesRemove, WorkspacesRescan, WorkspacesUpdate,
+    WorkspacesWriteFile,
 };
 use omfp_protocol::{
-    AddRepoParams, ApprovalMode, CompletePathParams, CreateThreadParams, CreateWorkspaceParams,
-    Empty, FileMatch, FindFileParams, HelloParams, InteractionResponse, LabelParams, MessageParams,
-    PromptParams, ReadFileParams, RemoveRepoParams, RemoveWorkspaceParams, RepoRef, RepoSource,
-    RespondParams, SearchThreadsParams, SetModelParams, SetThinkingParams, SubagentRef,
-    SubagentSteerParams, SubscribeParams, SubscribeResult, SuggestReposParams, Theme,
+    ApprovalMode, CompletePathParams, CreateThreadParams, CreateWorkspaceParams, Empty, FileMatch,
+    FindFileParams, HelloParams, InteractionResponse, LabelParams, MessageParams, PromptParams,
+    ReadFileParams, RemoveWorkspaceParams, RespondParams, SearchThreadsParams, SetModelParams,
+    SetThinkingParams, SubagentRef, SubagentSteerParams, SubscribeParams, SubscribeResult, Theme,
     ThreadCloseParams, ThreadRef, ThreadWorkspace, Topic, TopicParams, UpdateThreadParams,
-    UpdateWorkspaceParams, WorkspaceDiffParams, WorkspaceRef, WriteFileParams,
+    UpdateWorkspaceParams, WorkspaceRef, WriteFileParams,
 };
 use omfp_protocol::{ListActivityParams, StopThreadParams};
 
@@ -82,7 +80,7 @@ fn message(thread_id: &str, text: &str) -> MessageParams {
 // spec: TST-117
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::too_many_lines)] // One method after the other.
-async fn connection_repository_and_workspace_methods_return_their_declared_results() {
+async fn connection_and_workspace_methods_return_their_declared_results() {
     let daemon = TestDaemon::start(&[]).await;
     let mut client = Client::connect(daemon.handle.addr()).await;
     let hello = client
@@ -108,7 +106,8 @@ async fn connection_repository_and_workspace_methods_return_their_declared_resul
         .await;
 
     let root = daemon.folder("repo");
-    daemon.git.add_repo(Path::new(&root), "main");
+    // A working tree: a relative path the workspace folder lacks is looked up in it (DMN-089).
+    daemon.git.init(Path::new(&root));
     let completed = client
         .typed::<FsComplete>(CompletePathParams {
             path: format!("{}/folders/re", daemon.dir.path().display()),
@@ -125,7 +124,7 @@ async fn connection_repository_and_workspace_methods_return_their_declared_resul
     let workspace = client
         .typed::<WorkspacesCreate>(CreateWorkspaceParams {
             name: Some("checkout".into()),
-            link: None,
+            link: Some(root.clone()),
         })
         .await;
     let workspace_ref = || WorkspaceRef {
@@ -138,45 +137,16 @@ async fn connection_repository_and_workspace_methods_return_their_declared_resul
         })
         .await;
     assert_eq!(renamed.name, "checkout-v2");
-    let added = client
-        .typed::<WorkspacesAddRepo>(AddRepoParams {
-            workspace_id: workspace.id.clone(),
-            name: None,
-            source: RepoSource::Worktree {
-                repo: root.clone(),
-                branch: Some("feature".into()),
-                base_ref: Some("main".into()),
-            },
-        })
-        .await;
-    assert_eq!(added.repos.len(), 1);
-    let rescanned = client.typed::<WorkspacesRescan>(workspace_ref()).await;
-    assert_eq!(rescanned.repos, added.repos);
-    let suggested = client
-        .typed::<ReposSuggest>(SuggestReposParams { query: None })
-        .await;
     assert_eq!(
-        suggested
-            .repos
+        workspace
+            .folders
             .iter()
-            .map(|repo| repo.name.as_str())
+            .map(|folder| folder.name.as_str())
             .collect::<Vec<_>>(),
         ["repo"]
     );
-    let repo = RepoRef {
-        workspace_id: workspace.id.clone(),
-        repo: "repo".into(),
-    };
-    let status = client.typed::<WorkspacesStatus>(repo).await;
-    assert_eq!(status.branch.as_deref(), Some("feature"));
-    client
-        .typed::<WorkspacesDiff>(WorkspaceDiffParams {
-            workspace_id: workspace.id.clone(),
-            repo: "repo".into(),
-            path: None,
-            cursor: None,
-        })
-        .await;
+    let rescanned = client.typed::<WorkspacesRescan>(workspace_ref()).await;
+    assert_eq!(rescanned.folders, workspace.folders);
     let written = client
         .typed::<WorkspacesWriteFile>(WriteFileParams {
             workspace_id: workspace.id.clone(),
@@ -196,22 +166,15 @@ async fn connection_repository_and_workspace_methods_return_their_declared_resul
         (read.path.as_str(), read.hash, read.content.as_deref()),
         ("repo/notes.md", written.hash, Some("hi\n"))
     );
-    let emptied = client
-        .typed::<WorkspacesRemoveRepo>(RemoveRepoParams {
-            workspace_id: workspace.id.clone(),
-            name: "repo".into(),
-            force: true,
-            delete_branch: true,
-        })
-        .await;
-    assert_eq!(emptied.repos, Vec::new());
-
     client
         .typed::<WorkspacesRemove>(RemoveWorkspaceParams {
             workspace_id: workspace.id.clone(),
-            force: false,
         })
         .await;
+    assert!(
+        Path::new(&root).join("notes.md").is_file(),
+        "the link's target is kept"
+    );
 }
 
 // spec: TST-117
@@ -229,9 +192,6 @@ async fn thread_management_methods_return_their_declared_results() {
         })
         .await;
     assert_eq!(updated.title, "renamed");
-    let git = client.typed::<ThreadGit>(thread_ref(&thread.id)).await;
-    assert_eq!(git.workspace_id, thread.workspace_id);
-    assert_eq!(git.repos, Vec::new());
     client
         .typed::<WorkspacesWriteFile>(WriteFileParams {
             workspace_id: thread.workspace_id.clone(),

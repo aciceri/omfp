@@ -10,12 +10,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// A stream of events a client can subscribe to; on the wire, its name (`index`, `thread/<id>`, …).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Topic {
-    /// Repositories, workspaces and thread summaries.
+    /// Workspaces and thread summaries.
     Index,
     /// One thread: `omfp_core::ThreadEvent`s.
     Thread(String),
-    /// Git status of one workspace.
-    Workspace(String),
     /// Views manifest, widget folders and widget state of one workspace (PRT-040).
     Views(String),
     /// Output of one job (PRT-041).
@@ -26,7 +24,7 @@ pub enum Topic {
     Jobs(String),
 }
 
-/// A topic name that is not `index` or `<thread|workspace|views|job|jobs|terminal>/<id>`.
+/// A topic name that is not `index` or `<thread|views|job|jobs|terminal>/<id>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicParseError {
     pub name: String,
@@ -36,7 +34,7 @@ impl fmt::Display for TopicParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "invalid topic {:?}: expected `index` or `<thread|workspace|views|job|jobs|terminal>/<id>`",
+            "invalid topic {:?}: expected `index` or `<thread|views|job|jobs|terminal>/<id>`",
             self.name
         )
     }
@@ -62,7 +60,6 @@ impl FromStr for Topic {
         let topic = match name.split_once('/') {
             Some((kind, id)) if is_valid_id(id) => match kind {
                 "thread" => Some(Self::Thread(id.to_owned())),
-                "workspace" => Some(Self::Workspace(id.to_owned())),
                 "views" => Some(Self::Views(id.to_owned())),
                 "job" => Some(Self::Job(id.to_owned())),
                 "terminal" => Some(Self::Terminal(id.to_owned())),
@@ -82,7 +79,6 @@ impl fmt::Display for Topic {
         match self {
             Self::Index => f.write_str("index"),
             Self::Thread(id) => write!(f, "thread/{id}"),
-            Self::Workspace(id) => write!(f, "workspace/{id}"),
             Self::Views(id) => write!(f, "views/{id}"),
             Self::Job(id) => write!(f, "job/{id}"),
             Self::Terminal(id) => write!(f, "terminal/{id}"),
@@ -111,9 +107,9 @@ impl JsonSchema for Topic {
 
     fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "`index`, `thread/<id>`, `workspace/<id>`, `views/<id>`, `job/<id>`, `jobs/<id>` or `terminal/<id>`.",
+            "description": "`index`, `thread/<id>`, `views/<id>`, `job/<id>`, `jobs/<id>` or `terminal/<id>`.",
             "type": "string",
-            "pattern": "^(index|(thread|workspace|views|job|jobs|terminal)/[A-Za-z0-9_-]+)$"
+            "pattern": "^(index|(thread|views|job|jobs|terminal)/[A-Za-z0-9_-]+)$"
         })
     }
 }

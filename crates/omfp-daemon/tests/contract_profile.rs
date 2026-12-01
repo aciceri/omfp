@@ -99,6 +99,24 @@ fn snapshot(root: &Path) -> BTreeMap<std::path::PathBuf, [u8; 20]> {
     files
 }
 
+/// [`snapshot`] of `root` once no SQLite store under it has a write-ahead log, waiting up to 10 s: omp keeps a store's
+/// `-wal` and `-shm` files while it has the store open and deletes them when the last connection closes, which an omp
+/// of omfp's stopped daemon may do a moment after the daemon's shutdown returned. Taken earlier, the snapshot would
+/// hold side files that then vanish without anything having written to the profile.
+async fn settled_snapshot(root: &Path) -> BTreeMap<std::path::PathBuf, [u8; 20]> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let files = snapshot(root);
+        let logging = files
+            .keys()
+            .any(|path| path.to_string_lossy().ends_with("-wal"));
+        if !logging || tokio::time::Instant::now() >= deadline {
+            return files;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 fn write(path: &Path, contents: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, contents).unwrap();
@@ -291,7 +309,7 @@ async fn fresh_profile_never_imports_standalone_state_and_mutations_are_bidirect
         "only the MCP credential remains"
     );
     assert_eq!(after["credentials"][0]["provider"], "mcp_oauth_fixture");
-    let profile_before = snapshot(&profile);
+    let profile_before = settled_snapshot(&profile).await;
     auth(&harness, &standalone_env, Some("standalone-changed")).await;
     write(
         &harness.env.agent_dir().join("config.yml"),

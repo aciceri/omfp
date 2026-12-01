@@ -633,7 +633,8 @@ const BRIDGE: &str = r#"  if (window.top !== window || location.origin !== ORIGI
       note.dataset.omfpWebViewUnavailable = "";
       note.style.cssText = "position:absolute;inset:0;overflow:auto;padding:1em;white-space:pre-wrap";
       note.textContent =
-        "omfp did not open this page: its web process cannot be sandboxed on this system.\n\n" +
+        "omfp did not open this page: a sandboxed web process did not start. omfp tries again when the page is shown " +
+        "again, at most every 30 s.\n\n" +
         reason +
         "\n\nWebKit's sandbox needs unprivileged user namespaces (on Ubuntu: sudo sysctl " +
         "kernel.apparmor_restrict_unprivileged_userns=0). To open pages without it, at your own risk, start " +

@@ -20,8 +20,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -142,23 +142,39 @@ thread_local! {
     static CONTEXTS: RefCell<HashMap<PathBuf, WebContext>> = RefCell::default();
 }
 
-/// Whether `WebKitGTK` can sandbox a web process here (UI-689), found by [`probe_in_child`] once per process: `Err`
-/// says why not. Started early by [`check_sandbox`], waited for by the first view.
-static SANDBOX: LazyLock<Result<(), String>> = LazyLock::new(|| {
-    let found = probe_in_child();
-    if let Err(reason) = &found {
+/// What [`probe_in_child`] found, and when (UI-689): a success holds for the process; a failure is tried again once
+/// [`PROBE_RETRY`] passed, so a probe that failed for a passing reason does not keep pages closed until a restart.
+static SANDBOX: Mutex<Option<(Instant, Result<(), String>)>> = Mutex::new(None);
+
+/// How long a failed probe's answer holds before the next view tries again.
+const PROBE_RETRY: Duration = Duration::from_secs(30);
+
+/// How long the probe may take to load a page in a sandboxed web process.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Whether `WebKitGTK` can sandbox a web process here (UI-689): `Err` says why not. Probes on the first call, again
+/// after a failure that is [`PROBE_RETRY`] old; waits for a probe another thread is running.
+fn sandbox() -> Result<(), String> {
+    let mut found = SANDBOX.lock().unwrap_or_else(PoisonError::into_inner);
+    match &*found {
+        Some((_, Ok(()))) => return Ok(()),
+        Some((at, Err(reason))) if at.elapsed() < PROBE_RETRY => return Err(reason.clone()),
+        _ => {}
+    }
+    let result = probe_in_child();
+    if let Err(reason) = &result {
         eprintln!("omfp desktop: web pages do not open, their sandbox does not start: {reason}");
     }
-    found
-});
-
-/// How long the probe may take to show a page in a sandboxed web process.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+    *found = Some((Instant::now(), result.clone()));
+    result
+}
 
 /// Starts finding whether web processes can be sandboxed (UI-689), in the background: by the time a widget shows a
 /// web page the answer is usually there.
 pub fn check_sandbox() {
-    std::thread::spawn(|| LazyLock::force(&SANDBOX));
+    std::thread::spawn(|| {
+        let _ = sandbox();
+    });
 }
 
 /// `omfp desktop --sandbox-probe` in a process of its own: when bubblewrap or its D-Bus proxy cannot start (no user
@@ -188,17 +204,16 @@ fn probe_in_child() -> Result<(), String> {
     })
 }
 
-/// Runs `omfp desktop --sandbox-probe` (UI-689): shows an empty page in a sandboxed web process of an offscreen view;
-/// returns 0 once it loaded, 1 when its web process ended or nothing loaded within [`PROBE_TIMEOUT`]. `WebKitGTK` aborts
-/// this process itself when the sandbox cannot start.
+/// Runs `omfp desktop --sandbox-probe` (UI-689): loads an empty page in a sandboxed web process of a view that is never
+/// shown; returns 0 once it loaded, 1 when its web process ended or nothing loaded within [`PROBE_TIMEOUT`]. `WebKitGTK`
+/// aborts this process itself when the sandbox cannot start. The view is in no window and draws nothing: in an
+/// offscreen window, `WebKitGTK` could ask that window for a GL context it cannot have and abort for that instead
+/// (`GDK is not able to create a GL context`), which is no word on the sandbox.
 pub fn probe() -> anyhow::Result<i32> {
     gtk::init()?;
     let context = WebContext::new_ephemeral();
     context.set_sandbox_enabled(true);
     let view = WebView::builder().web_context(&context).build();
-    let window = gtk::OffscreenWindow::new();
-    window.add(&view);
-    window.show_all();
     let main_loop = glib::MainLoop::new(None, false);
     let loaded = std::rc::Rc::new(std::cell::Cell::new(false));
     view.connect_load_changed({
@@ -234,7 +249,7 @@ pub fn probe() -> anyhow::Result<i32> {
 /// The web context of the views: web data and cookies kept in `data`; `Err` says why web processes cannot be sandboxed
 /// here, when they cannot (UI-689).
 fn web_context(data: &Path) -> Result<WebContext, String> {
-    SANDBOX.clone()?;
+    sandbox()?;
     Ok(CONTEXTS.with_borrow_mut(|contexts| {
         contexts
             .entry(data.to_path_buf())

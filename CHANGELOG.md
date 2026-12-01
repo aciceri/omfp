@@ -7,6 +7,11 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+## 0.4.11 — 2026-12-01
+
+No changes to omfp itself: the same app as 0.4.10, released from a commit whose whole test suite passes (two tests of
+0.4.10 failed now and then on CI, among them the one for the sign-in popups).
+
 ## 0.4.10 — 2026-12-01
 
 ### Added

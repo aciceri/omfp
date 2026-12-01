@@ -16,6 +16,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- On Linux, web pages in widgets no longer refuse to open with "its web process cannot be sandboxed on this system"
+  where the sandbox works: omfp's check of the sandbox could fail on a GL context it did not need, and then kept every
+  page closed until omfp restarted. A failed check is now tried again after 30 s.
 - On Linux, a new `omfp desktop` window takes the keys at once: until a click in it, keys such as a widget's `Ctrl-l`
   did nothing.
 - Web pages in widgets (`WebView`, `omfp:web`) no longer lose their sign-ins when several `omfp desktop` windows are

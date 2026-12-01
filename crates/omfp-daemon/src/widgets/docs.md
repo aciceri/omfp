@@ -438,8 +438,9 @@ keys), so a command can offer itself on some targets only; its `run(args, elemen
 `:rename <title>` takes a title), so name them in a menu only for that. A widget makes its own elements targets with
 the attributes the window uses: `data-omfp-path` (and `data-omfp-line`) for a file, `data-omfp-thread` for a thread,
 `data-omfp-message` for a message index; the innermost one under the pointer wins. Shift-right-click, text fields and
-selected text keep the browser's menu, and a widget that handles `onContextMenu` itself (calling `preventDefault()`)
-keeps its own. Web pages (`omfp:web`) keep the engine's menu.
+selected text keep the browser's menu (in the Linux desktop app, omfp's text menu: *Cut*, *Copy*, *Paste*, *Select
+all*), and a widget that handles `onContextMenu` itself (calling `preventDefault()`) keeps its own. Elsewhere the
+Linux desktop app opens no menu. Web pages (`omfp:web`) keep the engine's menu.
 
 ## Checking your work in the window
 

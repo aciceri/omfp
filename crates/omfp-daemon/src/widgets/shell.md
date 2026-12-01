@@ -100,8 +100,9 @@ messages and the agent's) and *Copy* (that message as Markdown), a file *Open* a
 message gets the file's menu. `Shift-F10` or the menu key (`:menu`) opens the menu of the focused message, file or
 thread; arrows move, Enter runs, Escape closes. On a touch screen, rest a finger on it for half a second (on a thread
 row, moving the finger then drags the row instead). Shift-right-click, text fields and selected text keep the
-browser's menu (to copy a selection); web pages keep the engine's. Init files and widgets add their own commands to
-these menus (omfp://docs/widgets, Context menus).
+browser's menu (to copy a selection); web pages keep the engine's. In the Linux desktop app WebKit's menu never opens
+(Shift-right-click aside): text fields get *Cut*, *Copy*, *Paste* and *Select all*, selected text *Copy*, and other
+places no menu. Init files and widgets add their own commands to these menus (omfp://docs/widgets, Context menus).
 
 ## The `:` line
 

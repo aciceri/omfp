@@ -762,9 +762,11 @@ fn a_native_views_popup_keeps_its_opener_in_a_view_its_widget_adopts_until_close
     // popups, in theirs. On the widget's word (a user's gesture) the opener opens a blank popup, which the widget sends
     // to `/first`, then one on `/second`. Each popup posts its address to its own widget placeholder and to its
     // opener; the first closes itself on the widget's word, the second's tab is closed by the widget. The opener says
-    // when it sees each popup closed.
+    // when it sees each popup closed. The blank popup's own document runs the script too, and may load before the
+    // opener sends it on: only a page with an address posts.
     let script = r#"if (window.opener) {
   addEventListener("load", () => {
+    if (location.protocol === "about:") return;
     window.omfp.post({ popup: location.pathname });
     window.opener.postMessage(`from ${location.pathname}`, "*");
   });

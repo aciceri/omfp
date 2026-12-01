@@ -173,6 +173,8 @@ export const shell = {
     /** A job that failed without a word on its standard error. */
     exited: (code: number | null, signal: number | null) =>
       signal === null ? `exited with code ${code ?? "?"}` : `stopped by signal ${signal}`,
+    /** A status longer than the job keeps: its start, with the repository it names, was dropped. */
+    tooLong: "too many changes to list (the git status is longer than a job keeps)",
     detached: "detached",
     clean: "clean",
     aheadBehind: (ahead: number, behind: number) => `↑${ahead} ↓${behind}`,

@@ -384,8 +384,8 @@ export type FileContent = {
    */
   head?: string | null;
   /**
-   * For an image: the hex SHA-1 of its bytes at `HEAD` of that repository (DMN-255), whatever its size; absent for
-   * an image `HEAD` does not have, for text and binary files, when `unchanged` and outside repositories.
+   * For a text or an image: the hex SHA-1 of its bytes at `HEAD` of that repository (DMN-255), whatever its size;
+   * absent for a file `HEAD` does not have, for binary files, when `unchanged` and outside repositories.
    */
   headHash?: string | null;
   kind: FileKind;
@@ -1331,6 +1331,11 @@ export type ReadFileParams = {
    * neither its content nor its `HEAD` text.
    */
   knownHash?: string | null;
+  /**
+   * With `knownHash`: the `headHash` the client shows (`""` for none); `unchanged` also needs the file's version at
+   * `HEAD` to be the same, so a commit made anywhere refreshes it (DMN-089).
+   */
+  knownHeadHash?: string | null;
   /**
    * Relative to the workspace folder (else to one of its top-level folders), or absolute inside the workspace
    * folder.

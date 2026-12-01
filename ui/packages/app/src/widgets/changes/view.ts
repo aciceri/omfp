@@ -45,6 +45,8 @@ export interface StatusRun {
   readonly exitCode: number | null;
   readonly signal: number | null;
   readonly startedAt: number | null;
+  /** Output lines the job's buffer dropped (the oldest first, the repository mark among them). */
+  readonly dropped: number;
 }
 
 /**
@@ -64,9 +66,22 @@ export function repoCandidates(
 
 /**
  * The repository `candidate`'s status job describes: `null` once it said the folder is no repository's top,
- * `undefined` while that is not known; a repository whose status is still being read has no files yet.
+ * `undefined` while that is not known; a repository whose status is still being read has no files yet. A status too
+ * long for the job's buffer lost its start: an error, never "no repository".
  */
 export function repoView(candidate: RepoCandidate, run: StatusRun): ChangesRepo | null | undefined {
+  if (run.dropped > 0) {
+    return {
+      ...candidate,
+      branch: undefined,
+      readAt: run.startedAt,
+      aheadBehind: undefined,
+      summary: undefined,
+      clean: false,
+      files: undefined,
+      error: text.tooLong,
+    };
+  }
   const reading = parseStatus(run.stdout);
   const failed = run.status === "failed";
   if (reading === undefined && !failed) {

@@ -463,9 +463,9 @@ function startOf(results: ResultCache, key: string): Loaded {
 /**
  * A file of the current workspace (`workspaces.read_file`, DMN-089), or, by an absolute path, a file outside its folder,
  * read-only (`file.outside`, DMN-310). With `follow` (the default) it is checked again by the host's poll (`knownHash`,
- * so an unchanged file costs no transfer) and read again whenever an `edit`, `write` or `bash` run of the selected
- * thread ends (a commit moves `HEAD`), which also refreshes its `HEAD` text. Until the first read answers, the window's
- * last copy read by the same widget instance shows, `refreshing` (UI-392).
+ * so an unchanged file costs no transfer; `knownHeadHash` for a file in a repository, so a commit made anywhere
+ * refreshes its `HEAD` text) and read again whenever an `edit`, `write` or `bash` run of the selected thread ends.
+ * Until the first read answers, the window's last copy read by the same widget instance shows, `refreshing` (UI-392).
  */
 export function useFile(path: string, { follow = true }: { readonly follow?: boolean } = {}): FileState {
   const host = useHost();
@@ -491,12 +491,13 @@ export function useFile(path: string, { follow = true }: { readonly follow?: boo
         });
         return;
       }
-      const known = check ? current.current?.hash : undefined;
+      const known = check ? current.current : undefined;
       try {
         const file = await call("workspaces.read_file", {
           workspaceId,
           path,
-          ...(known === undefined ? {} : { knownHash: known }),
+          ...(known === undefined ? {} : { knownHash: known.hash }),
+          ...(known?.repo == null ? {} : { knownHeadHash: known.headHash ?? "" }),
         });
         if (asked !== generation.current || file.unchanged === true) {
           return;

@@ -169,6 +169,10 @@ pub struct ReadFileParams {
     /// neither its content nor its `HEAD` text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_hash: Option<String>,
+    /// With `knownHash`: the `headHash` the client shows (`""` for none); `unchanged` also needs the file's version at
+    /// `HEAD` to be the same, so a commit made anywhere refreshes it (DMN-089).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_head_hash: Option<String>,
 }
 
 /// `workspaces.find_file` params (DMN-092).

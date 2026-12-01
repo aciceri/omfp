@@ -386,6 +386,9 @@ async fn rev_head_serves_the_bytes_head_has_with_their_hash_as_validator() {
     daemon.git.init(&app);
     daemon.git.commit_file(&app, "logo.png", b"at HEAD");
     daemon.git.commit_file(&app, "gone.png", b"only at HEAD");
+    daemon
+        .git
+        .commit_file(&app, "old/art/icon.png", b"folder deleted since");
     std::fs::remove_file(app.join("gone.png")).unwrap();
     let mut client =
         Client::hello(daemon.handle.addr(), daemon.handle.token().expose(), "test").await;
@@ -421,6 +424,14 @@ async fn rev_head_serves_the_bytes_head_has_with_their_hash_as_validator() {
             .await
             .body,
         b"only at HEAD"
+    );
+    // So is a file whose folders were all deleted.
+    assert_eq!(
+        daemon
+            .get(&format!("{base}/{id}/app/old/art/icon.png?rev=HEAD"), &[])
+            .await
+            .body,
+        b"folder deleted since"
     );
 
     for refused in [

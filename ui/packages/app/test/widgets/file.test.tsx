@@ -143,7 +143,13 @@ describe("omfp:file", () => {
     await editorText();
     test.poll.run();
     const calls = test.client.callsTo("workspaces.read_file");
-    expect(calls.at(-1)?.params).toEqual({ workspaceId: "w1", path: "src/lib.rs", knownHash: `h-${TEXT.length}` });
+    // In a repository, the poll also names the `HEAD` version it shows (`""`: none), so a commit refreshes it.
+    expect(calls.at(-1)?.params).toEqual({
+      workspaceId: "w1",
+      path: "src/lib.rs",
+      knownHash: `h-${TEXT.length}`,
+      knownHeadHash: "",
+    });
     expect(await editorText()).toBe(TEXT);
     test.setDisk(text("fn changed() {}\n"));
     test.poll.run();

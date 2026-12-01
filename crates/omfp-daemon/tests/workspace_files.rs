@@ -9,7 +9,13 @@ use omfp_daemon::store::Store;
 use omfp_daemon::workspaces::{IMAGE_CAP, NewWorkspace, TEXT_CAP, WorkspaceError, Workspaces};
 use omfp_protocol::{FileContent, FileKind};
 use omfp_testkit::TempRepo;
+use sha1::Digest as _;
 use tempfile::TempDir;
+
+/// Hex SHA-1 of `bytes`, as `hash` and `headHash` give it.
+fn sha1_hex(bytes: &[u8]) -> String {
+    hex::encode(sha1::Sha1::digest(bytes))
+}
 
 /// SHA-1 of `abc`.
 const ABC: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
@@ -96,7 +102,7 @@ fn a_text_file_comes_with_its_hash_its_repository_and_its_head_text() {
             mime: None,
             repo: Some("app".into()),
             head: Some("fn a() {}\n".into()),
-            head_hash: None,
+            head_hash: Some(sha1_hex(b"fn a() {}\n")),
             outside: false,
         }
     );
@@ -267,8 +273,8 @@ fn an_image_comes_with_the_hash_of_its_bytes_at_head_and_read_head_gives_them() 
     );
     assert_eq!(
         env.read("app/src/lib.rs").head_hash,
-        None,
-        "text has its head"
+        Some(sha1_hex(b"fn a() {}\n")),
+        "text has its head's hash too"
     );
     let unchanged = env
         .workspaces
@@ -324,6 +330,42 @@ fn a_known_hash_still_matching_is_unchanged_without_content_or_head() {
         .unwrap();
     assert!(!changed.unchanged);
     assert_eq!(changed.content.as_deref(), Some("changed\n"));
+}
+
+// spec: DMN-089
+#[test]
+fn a_commit_that_moves_head_makes_an_unchanged_file_changed_for_a_known_head_hash() {
+    let env = env();
+    std::fs::write(env.app_file("src/lib.rs"), "fn a() {}\nfn b() {}\n").unwrap();
+    let first = env.read("app/src/lib.rs");
+    let known_head = first.head_hash.clone().unwrap();
+    let poll = |head: &str| {
+        env.workspaces
+            .read_file_checked(&env.id, "app/src/lib.rs", Some(&first.hash), Some(head))
+            .unwrap()
+    };
+    assert!(poll(&known_head).unchanged, "nothing moved");
+
+    // Committed elsewhere (a terminal, another thread): the file is the same, `HEAD` is not.
+    env.app
+        .commit_file("src/lib.rs", "fn a() {}\nfn b() {}\n", "b")
+        .unwrap();
+    let moved = poll(&known_head);
+    assert!(!moved.unchanged);
+    assert_eq!(moved.head.as_deref(), Some("fn a() {}\nfn b() {}\n"));
+    assert_eq!(moved.head_hash.as_deref(), Some(moved.hash.as_str()));
+    assert!(poll(&moved.hash).unchanged);
+
+    // A file `HEAD` lacks is known by `""`.
+    std::fs::write(env.app_file("new.txt"), "new\n").unwrap();
+    let new = env.read("app/new.txt");
+    assert_eq!(new.head_hash, None);
+    assert!(
+        env.workspaces
+            .read_file_checked(&env.id, "app/new.txt", Some(&new.hash), Some(""))
+            .unwrap()
+            .unchanged
+    );
 }
 
 // spec: DMN-089, DMN-090, DMN-312, DMN-313

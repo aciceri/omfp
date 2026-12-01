@@ -35,7 +35,7 @@ const CLEAN = [REPO_MARK, "# branch.head main", DIFF_MARK, UNTRACKED_MARK];
 /** A status job in `status` that printed `stdout` and `stderr`, started at 5. */
 function run(status: StatusRun["status"], stdout: readonly string[], stderr: readonly string[] = []): StatusRun {
   const exitCode = status === "failed" ? 128 : status === "succeeded" ? 0 : null;
-  return { status, stdout, stderr, exitCode, signal: null, startedAt: 5 };
+  return { status, stdout, stderr, exitCode, signal: null, startedAt: 5, dropped: 0 };
 }
 
 /** A repository the test knows was found. */
@@ -127,6 +127,13 @@ describe("changes", () => {
     ]);
     // Without a word on its standard error, before the mark too (no git at all).
     expect(repoView(FE, run("failed", []))?.error).toBe("exited with code 128");
+    // A status longer than the job keeps lost its mark: an error, never "no repository".
+    const long = known(repoView(FE, { ...run("succeeded", ["?? a.txt"]), dropped: 3 }));
+    expect([long.clean, long.files, long.error]).toEqual([
+      false,
+      undefined,
+      "too many changes to list (the git status is longer than a job keeps)",
+    ]);
     // Not clean: it stays listed rather than going to the clean group (UI-342).
     const sections = changesSections([failed, known(repoView(candidate("be"), run("succeeded", CLEAN)))], undefined);
     expect([sections.listed.map((row) => row.name), sections.clean.map((row) => row.name)]).toEqual([["fe"], ["be"]]);

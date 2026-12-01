@@ -71,10 +71,11 @@ pub(super) async fn workspaces(services: &Services, principal: &Principal, call:
         Call::WorkspacesRescan(params) => params.workspace_id,
         Call::WorkspacesReadFile(params) => {
             return ok(&on_workspaces(services, move |all| {
-                all.read_file(
+                all.read_file_checked(
                     &params.workspace_id,
                     &params.path,
                     params.known_hash.as_deref(),
+                    params.known_head_hash.as_deref(),
                 )
             })
             .await?);

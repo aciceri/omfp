@@ -112,11 +112,11 @@ pub(super) fn resolve(folder: &Path, path: &str) -> Result<Resolved> {
 
 /// The git working tree holding a file, where its `HEAD` version is read (DMN-089, DMN-311).
 struct Holder {
-    /// The file's folder, which `inside` is relative to.
+    /// The file's nearest existing folder, which `inside` is relative to.
     dir: PathBuf,
     /// The name the result gives the working tree.
     name: String,
-    /// The file's name.
+    /// The file's path from `dir`: its name, under the folders deleted from the working tree if any.
     inside: PathBuf,
 }
 
@@ -312,9 +312,11 @@ impl Workspaces {
 
     /// The git working tree holding a located file (DMN-089, DMN-311), named after the workspace's top-level folder
     /// when it is that working tree, else after its own folder; `None` outside every working tree or when git cannot
-    /// tell (a missing folder included).
+    /// tell. A file whose folders were deleted is looked for from its nearest existing folder, so its `HEAD` version
+    /// is still found (DMN-255).
     fn holder_of(&self, located: &Located) -> Option<Holder> {
-        let dir = located.full.parent()?;
+        let dir = located.full.ancestors().skip(1).find(|dir| dir.is_dir())?;
+        let inside = located.full.strip_prefix(dir).ok()?.to_owned();
         let top = std::fs::canonicalize(self.git.toplevel(dir).ok()??).ok()?;
         let entry = located
             .folder
@@ -329,7 +331,7 @@ impl Workspaces {
         Some(Holder {
             dir: dir.to_owned(),
             name,
-            inside: PathBuf::from(located.full.file_name()?),
+            inside,
         })
     }
 
@@ -364,6 +366,18 @@ impl Workspaces {
     /// (DMN-310). A relative path the folder does not hold is looked up in each top-level folder. With `known_hash`
     /// equal to the file's hash the result is `unchanged`, without its content, `repo` or `HEAD` text.
     pub fn read_file(&self, id: &str, path: &str, known_hash: Option<&str>) -> Result<FileContent> {
+        self.read_file_checked(id, path, known_hash, None)
+    }
+
+    /// [`Self::read_file`], where `known_head_hash` (the `headHash` the client shows, `""` for none) also has to
+    /// match for the result to be `unchanged`: a commit made anywhere moves `HEAD` without touching the file.
+    pub fn read_file_checked(
+        &self,
+        id: &str,
+        path: &str,
+        known_hash: Option<&str>,
+        known_head_hash: Option<&str>,
+    ) -> Result<FileContent> {
         let located = self.locate(id, path)?;
         let mut file = open(&located.full, path)?;
         let mime = image_mime(&located.shown);
@@ -376,7 +390,21 @@ impl Workspaces {
         } else {
             FileKind::Binary
         };
-        let unchanged = known_hash == Some(scanned.hash.as_str());
+        let same = known_hash == Some(scanned.hash.as_str());
+        // Finding the working tree runs git: a file polled as unchanged without `known_head_hash` skips it.
+        let holder = if same && known_head_hash.is_none() {
+            None
+        } else {
+            self.holder_of(&located)
+        };
+        let at_head = match &holder {
+            Some(holder) if kind != FileKind::Binary => self.at_head(holder)?,
+            _ => None,
+        };
+        let head_hash = at_head.as_deref().map(hash);
+        let unchanged = same
+            && known_head_hash
+                .is_none_or(|known| head_hash.as_deref().unwrap_or_default() == known);
         let (content, truncated) = match kind {
             _ if unchanged => (None, false),
             FileKind::Text => {
@@ -389,24 +417,11 @@ impl Workspaces {
             ),
             FileKind::Binary => (None, false),
         };
-        let outside = located.folder.is_none();
-        // Finding the working tree runs git: an unchanged file, polled, skips it.
-        let holder = if unchanged {
-            None
-        } else {
-            self.holder_of(&located)
-        };
-        let (head, head_hash) = match &holder {
-            Some(holder) if !unchanged => match kind {
-                FileKind::Text if !truncated => (
-                    self.at_head(holder)?
-                        .and_then(|bytes| String::from_utf8(bytes).ok()),
-                    None,
-                ),
-                FileKind::Image => (None, self.at_head(holder)?.map(|bytes| hash(&bytes))),
-                _ => (None, None),
-            },
-            _ => (None, None),
+        let head = match at_head {
+            Some(bytes) if !unchanged && kind == FileKind::Text && !truncated => {
+                String::from_utf8(bytes).ok()
+            }
+            _ => None,
         };
         Ok(FileContent {
             path: text(&located.shown),
@@ -417,10 +432,10 @@ impl Workspaces {
             content,
             truncated,
             mime: mime.map(str::to_owned),
-            repo: holder.map(|holder| holder.name),
+            repo: holder.filter(|_| !unchanged).map(|holder| holder.name),
             head,
-            head_hash,
-            outside,
+            head_hash: head_hash.filter(|_| !unchanged),
+            outside: located.folder.is_none(),
         })
     }
 

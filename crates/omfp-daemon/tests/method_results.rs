@@ -160,6 +160,7 @@ async fn connection_and_workspace_methods_return_their_declared_results() {
             workspace_id: workspace.id.clone(),
             path: "notes.md".into(),
             known_hash: None,
+            known_head_hash: None,
         })
         .await;
     assert_eq!(

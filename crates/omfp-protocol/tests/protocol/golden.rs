@@ -234,6 +234,7 @@ fn file_examples() -> Vec<(&'static str, Value)> {
                 workspace_id: WORKSPACE_ID.to_owned(),
                 path: "src/checkout.rs".to_owned(),
                 known_hash: None,
+                known_head_hash: None,
             },
             &FileContent {
                 path: "shop-frontend/src/checkout.rs".to_owned(),

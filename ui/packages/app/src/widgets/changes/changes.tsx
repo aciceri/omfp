@@ -139,6 +139,7 @@ function StatusJob({ candidate, refreshes, report }: StatusJobProps): null {
   const { folder, name, isWorkspace } = candidate;
   const job = useJob(statusCommand(folder), { key: `status:${folder}` });
   const { restart, status, stdout, stderr, exitCode, signal, startedAt } = job;
+  const dropped = job.state?.dropped ?? 0;
 
   const seenRefreshes = useRef(refreshes);
   useEffect(() => {
@@ -149,8 +150,8 @@ function StatusJob({ candidate, refreshes, report }: StatusJobProps): null {
   }, [refreshes, restart]);
 
   const read = useMemo(
-    () => repoView({ folder, name, isWorkspace }, { status, stdout, stderr, exitCode, signal, startedAt }),
-    [folder, name, isWorkspace, status, stdout, stderr, exitCode, signal, startedAt],
+    () => repoView({ folder, name, isWorkspace }, { status, stdout, stderr, exitCode, signal, startedAt, dropped }),
+    [folder, name, isWorkspace, status, stdout, stderr, exitCode, signal, startedAt, dropped],
   );
   const finished = status === "succeeded" || status === "failed";
   const kept = useRef<ChangesRepo | null | undefined>(undefined);

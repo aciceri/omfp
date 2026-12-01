@@ -9,30 +9,28 @@ use omfp_protocol::{
     ThreadsStopped,
 };
 use omfp_protocol::{
-    AddRepoParams, ApprovalMode, BashParams, BtwParams, Call, CompactParams, CompletePathParams,
-    CopyWidgetParams, CreateThreadParams, CreateWorkspaceParams, DiffPage, Empty, FileCandidate,
-    FileCandidates, FileContent, FileDiff, FileKind, FileMatch, FileWritten, FindFileParams,
-    ForkParams, GoalParams, HelloParams, HelloResult, IndexSnapshot, InteractionResponse, JobInfo,
-    JobRef, JobStatus, LabelParams, LiveConnectParams, LiveConnected, LiveMuteParams, LiveMuted,
-    LiveStartParams, LiveStarted, LiveVoice, METHODS, MessageParams, Method, NavigateParams,
-    PROTOCOL_VERSION, PathCompletions, PathEntry, Position, PromptBehavior, PromptParams,
-    PromptResult, QueueMessageParams, ReadFileParams, RemoveRepoParams, RemoveWorkspaceParams,
-    RepoRef, RepoSource, RepoSuggestions, ReportWidgetsParams, Request, RespondParams, Response,
-    SearchThreadsParams, SeenRepository, ServerFrame, SetModelParams, SetSettingsParams,
-    SetThinkingParams, SetViewsParams, SetWidgetStateParams, StartJobParams, StartTerminalParams,
-    SubagentMessagesParams, SubagentRef, SubagentSteerParams, SubscribeParams, SubscribeResult,
-    SuggestReposParams, TerminalCursor, TerminalInfo, TerminalInputParams, TerminalRef,
-    TerminalResizeParams, TerminalScreen, TerminalScreenParams, TerminalStatus, Theme, ThreadGit,
-    ThreadRef, ThreadSearchResult, ThreadSearchResults, ThreadWorkspace, Topic, TopicParams,
-    UpdateThreadParams, UpdateWorkspaceParams, ViewsFile, WidgetCopied, WidgetJobReport,
-    WidgetReport, WidgetReportState, WidgetSource, WorkspaceDiffParams, WorkspaceRef,
-    WriteFileParams, decode_request, method,
-};
-use omfp_protocol::{
     AnswerWindowParams, CheckWidgetParams, CommandSource, KeymapMode, ListWindowsParams,
     RanInWindow, RunFailure, RunInWindowParams, ViewSource, WatchParams, WidgetChecked,
     WindowAnswer, WindowBinding, WindowCommand, WindowList, WindowRef, WindowReport, WindowState,
     WindowSummary, WindowView,
+};
+use omfp_protocol::{
+    ApprovalMode, BashParams, BtwParams, Call, CompactParams, CompletePathParams, CopyWidgetParams,
+    CreateThreadParams, CreateWorkspaceParams, Empty, FileCandidate, FileCandidates, FileContent,
+    FileKind, FileMatch, FileWritten, FindFileParams, ForkParams, GoalParams, HelloParams,
+    HelloResult, IndexSnapshot, InteractionResponse, JobInfo, JobRef, JobStatus, LabelParams,
+    LiveConnectParams, LiveConnected, LiveMuteParams, LiveMuted, LiveStartParams, LiveStarted,
+    LiveVoice, METHODS, MessageParams, Method, NavigateParams, PROTOCOL_VERSION, PathCompletions,
+    PathEntry, Position, PromptBehavior, PromptParams, PromptResult, QueueMessageParams,
+    ReadFileParams, RemoveWorkspaceParams, ReportWidgetsParams, Request, RespondParams, Response,
+    SearchThreadsParams, ServerFrame, SetModelParams, SetSettingsParams, SetThinkingParams,
+    SetViewsParams, SetWidgetStateParams, StartJobParams, StartTerminalParams,
+    SubagentMessagesParams, SubagentRef, SubagentSteerParams, SubscribeParams, SubscribeResult,
+    TerminalCursor, TerminalInfo, TerminalInputParams, TerminalRef, TerminalResizeParams,
+    TerminalScreen, TerminalScreenParams, TerminalStatus, Theme, ThreadRef, ThreadSearchResult,
+    ThreadSearchResults, ThreadWorkspace, Topic, TopicParams, UpdateThreadParams,
+    UpdateWorkspaceParams, ViewsFile, WidgetCopied, WidgetJobReport, WidgetReport,
+    WidgetReportState, WidgetSource, WorkspaceRef, WriteFileParams, decode_request, method,
 };
 use omfp_protocol::{
     AuthProvider, AuthProviders, AuthStatus, AuthStatusParams, LoggedIn, LoggedOut, LoginCancelled,
@@ -62,8 +60,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::samples::{
-    OTHER_WORKSPACE_ID, THREAD_ID, WORKSPACE_ID, git_status, repo_statuses, root_workspace,
-    settings, theme, thread, workspace,
+    OTHER_WORKSPACE_ID, THREAD_ID, WORKSPACE_ID, root_workspace, settings, theme, thread, workspace,
 };
 
 const REQUEST_ID: &str = "c42";
@@ -175,40 +172,26 @@ fn system_examples() -> Vec<(&'static str, Value)> {
     ]
 }
 
-fn repository_examples() -> Vec<(&'static str, Value)> {
-    vec![
-        example::<method::ReposSuggest>(
-            SuggestReposParams {
-                query: Some("shop".to_owned()),
-            },
-            &RepoSuggestions {
-                repos: vec![SeenRepository {
-                    path: "/home/dev/src/shop-frontend".to_owned(),
-                    name: "shop-frontend".to_owned(),
-                    last_seen_at: 1_794_268_800_000,
-                }],
-            },
-        ),
-        example::<method::FsComplete>(
-            CompletePathParams {
-                path: "~/src/sh".to_owned(),
-            },
-            &PathCompletions {
-                entries: vec![
-                    PathEntry {
-                        name: "shop-backend".to_owned(),
-                        path: "/home/dev/src/shop-backend".to_owned(),
-                        is_git_root: true,
-                    },
-                    PathEntry {
-                        name: "shared".to_owned(),
-                        path: "/home/dev/src/shared".to_owned(),
-                        is_git_root: false,
-                    },
-                ],
-            },
-        ),
-    ]
+fn path_examples() -> Vec<(&'static str, Value)> {
+    vec![example::<method::FsComplete>(
+        CompletePathParams {
+            path: "~/src/sh".to_owned(),
+        },
+        &PathCompletions {
+            entries: vec![
+                PathEntry {
+                    name: "shop-backend".to_owned(),
+                    path: "/home/dev/src/shop-backend".to_owned(),
+                    is_git_root: true,
+                },
+                PathEntry {
+                    name: "shared".to_owned(),
+                    path: "/home/dev/src/shared".to_owned(),
+                    is_git_root: false,
+                },
+            ],
+        },
+    )]
 }
 
 fn workspace_ref() -> WorkspaceRef {
@@ -236,55 +219,10 @@ fn workspace_examples() -> Vec<(&'static str, Value)> {
         example::<method::WorkspacesRemove>(
             RemoveWorkspaceParams {
                 workspace_id: WORKSPACE_ID.to_owned(),
-                force: false,
             },
             &Empty {},
         ),
         example::<method::WorkspacesRescan>(workspace_ref(), &workspace()),
-        example::<method::WorkspacesAddRepo>(
-            AddRepoParams {
-                workspace_id: WORKSPACE_ID.to_owned(),
-                name: None,
-                source: RepoSource::Worktree {
-                    repo: "/home/dev/src/shop-frontend".to_owned(),
-                    branch: None,
-                    base_ref: Some("origin/main".to_owned()),
-                },
-            },
-            &workspace(),
-        ),
-        example::<method::WorkspacesRemoveRepo>(
-            RemoveRepoParams {
-                workspace_id: WORKSPACE_ID.to_owned(),
-                name: "backend".to_owned(),
-                force: false,
-                delete_branch: false,
-            },
-            &workspace(),
-        ),
-        example::<method::WorkspacesStatus>(
-            RepoRef {
-                workspace_id: WORKSPACE_ID.to_owned(),
-                repo: "shop-frontend".to_owned(),
-            },
-            &git_status(),
-        ),
-        example::<method::WorkspacesDiff>(
-            WorkspaceDiffParams {
-                workspace_id: WORKSPACE_ID.to_owned(),
-                repo: "shop-frontend".to_owned(),
-                path: None,
-                cursor: Some("p2".to_owned()),
-            },
-            &DiffPage {
-                files: vec![FileDiff {
-                    path: "src/checkout.rs".to_owned(),
-                    patch: "@@ -1,3 +1,4 @@\n use std::fmt;\n+use crate::cart;\n".to_owned(),
-                    truncated: false,
-                }],
-                next_cursor: Some("p3".to_owned()),
-            },
-        ),
     ]
 }
 
@@ -296,6 +234,7 @@ fn file_examples() -> Vec<(&'static str, Value)> {
                 workspace_id: WORKSPACE_ID.to_owned(),
                 path: "src/checkout.rs".to_owned(),
                 known_hash: None,
+                known_head_hash: None,
             },
             &FileContent {
                 path: "shop-frontend/src/checkout.rs".to_owned(),
@@ -775,13 +714,6 @@ fn tool_examples() -> Vec<(&'static str, Value)> {
                 "outputBytes": 45,
                 "exitCode": 0
             })),
-        ),
-        example::<method::ThreadGit>(
-            thread_ref(),
-            &ThreadGit {
-                workspace_id: WORKSPACE_ID.to_owned(),
-                repos: repo_statuses(),
-            },
         ),
         example::<method::ThreadState>(
             thread_ref(),
@@ -2040,7 +1972,7 @@ fn a_finished_job_carries_its_exit() {
 fn every_method_has_a_golden_request_and_response() {
     let examples: Vec<(&str, Value)> = [
         system_examples(),
-        repository_examples(),
+        path_examples(),
         workspace_examples(),
         file_examples(),
         threads_examples(),
@@ -2233,22 +2165,22 @@ fn index_snapshot_lists_workspaces_threads_the_theme_and_settings() {
     insta::assert_json_snapshot!("index_snapshot", snapshot);
 }
 
-// spec: DMN-027
+// spec: DMN-022, DMN-027
 #[test]
-fn a_discovered_repository_carries_its_kind_inline() {
-    let repos = serde_json::to_value(&workspace().repos).unwrap();
-    assert_eq!(repos[0]["kind"], "link");
-    assert_eq!(repos[0]["target"], "/home/dev/src/shop-backend");
-    assert_eq!(repos[0]["sharedWith"], json!([root_workspace().id]));
-    assert_eq!(repos[1]["kind"], "worktree");
-    assert_eq!(repos[1]["main"], "/home/dev/src/shop-frontend");
-    let root = serde_json::to_value(&root_workspace().repos[0]).unwrap();
+fn a_workspace_lists_its_top_level_folders_and_its_threads() {
+    let value = serde_json::to_value(workspace()).unwrap();
     assert_eq!(
-        (root["kind"].clone(), root["isRoot"].clone()),
-        (json!("clone"), json!(true))
+        value["folders"],
+        json!([
+            {
+                "name": "backend",
+                "path": "/home/dev/omfp/workspaces/checkout-v2/backend",
+                "target": "/home/dev/src/shop-backend"
+            },
+            { "name": "shop-frontend", "path": "/home/dev/omfp/workspaces/checkout-v2/shop-frontend" }
+        ])
     );
-    let link = serde_json::to_value(&root_workspace().repos[1]).unwrap();
-    assert_eq!(link["sharedWith"], json!([workspace().id]));
+    assert_eq!(value["threadIds"], json!([THREAD_ID]));
 }
 
 // spec: UI-097, PRT-143, PRT-213, PRT-228
@@ -2348,40 +2280,6 @@ fn skins_are_named_in_snake_case_and_unknown_names_are_refused() {
     }
     assert!(serde_json::from_value::<Skin>(json!("Boring")).is_err());
     assert!(serde_json::from_value::<Skin>(json!("orca")).is_err());
-}
-
-// spec: DMN-024
-#[test]
-fn repository_sources_are_tagged_by_kind() {
-    let cases = [
-        (
-            RepoSource::Link {
-                path: "/src/app".to_owned(),
-            },
-            json!({ "kind": "link", "path": "/src/app" }),
-        ),
-        (
-            RepoSource::Worktree {
-                repo: "/src/app".to_owned(),
-                branch: Some("fix".to_owned()),
-                base_ref: None,
-            },
-            json!({ "kind": "worktree", "repo": "/src/app", "branch": "fix" }),
-        ),
-        (
-            RepoSource::Clone {
-                url: "https://example.com/app.git".to_owned(),
-            },
-            json!({ "kind": "clone", "url": "https://example.com/app.git" }),
-        ),
-    ];
-    for (source, expected) in cases {
-        assert_eq!(serde_json::to_value(&source).unwrap(), expected);
-        assert_eq!(
-            serde_json::from_value::<RepoSource>(expected).unwrap(),
-            source
-        );
-    }
 }
 
 // spec: DMN-020

@@ -29,10 +29,10 @@ flowchart LR
 | M0 | Foundations | done | Cargo workspace, justfile, `cargo xtask spec-trace`, minimal `fake-llm`, dev shell and CI |
 | M1 | Headless daemon | done | Daemon running one omp per thread over RPC, SQLite store and the WebSocket protocol, tested against the pinned omp |
 | M2 | Web UI MVP | done | First browser UI: threads, transcript, composer, interactive requests (Dioxus, replaced in M3) |
-| M2b | Workspace folders | done | Workspaces are folders whose top-level entries are repositories, discovered by scanning (D-11) |
+| M2b | Workspace folders | done | Workspaces are folders whose visible top-level folders are omp's roots, discovered by scanning (D-11) |
 | M3 | TypeScript UI | done | React 19 + React Aria UI bundled and tested with Bun, TypeScript client and reducer port (D-18) |
 | M4 | Widgets | done | Workspace and built-in widgets as ES modules served by the daemon, views file, SDK and kit (D-19) |
-| M5 | Tools and changes | done | Tool cards from recorded fixtures, changes and diffs of the workspace's repositories |
+| M5 | Tools and changes | done | Tool cards from recorded fixtures, changes and diffs of the workspace's git working trees |
 | M5b | Widget loop and views file | done | Mode line; the agent checks and places its widgets; views file edited live |
 | M5c | Files | done | CodeMirror 6 file viewer and editor with vim keys and diffs |
 | M5d | Crush | done | The visual design of 09 applied to the shell and the kit (D-20) |

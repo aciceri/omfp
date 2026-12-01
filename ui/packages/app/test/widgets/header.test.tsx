@@ -23,7 +23,7 @@ import { Composer } from "../../src/widgets/chat/composer.tsx";
 import { ThreadMoreButton, ThreadRename } from "../../src/widgets/header/header.tsx";
 import { HeaderWidget } from "../../src/widgets/header/index.ts";
 import { captureDownloads } from "../support/downloads.ts";
-import { repo, thread, workspace } from "../support/fixtures.ts";
+import { folder, thread, workspace } from "../support/fixtures.ts";
 import { type FakeClient, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
 import { fixtureEvents, isFrame, priced } from "./chat/fixtures.ts";
@@ -63,7 +63,7 @@ function setup(summary: ThreadSummary = thread("t1", "checkout", "w1")) {
   base.host.window.set(SELECTED_THREAD, summary.id);
   const test = renderWithHost(<HeaderWidget />, base);
   test.client.connected();
-  test.client.index({ workspaces: [workspace("w1", [repo("w1", "fe", "main")])], threads: [summary] });
+  test.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [summary] });
   test.flush();
   return { ...test, user: userEvent.setup() };
 }
@@ -239,7 +239,7 @@ describe("omfp:header", () => {
       }));
     const settled = (value: boolean) => {
       test.client.index({
-        workspaces: [workspace("w1", [repo("w1", "fe", "main")])],
+        workspaces: [workspace("w1", [folder("w1", "fe")])],
         threads: [thread("t1", "checkout", "w1", { settled: value })],
       });
       test.flush();
@@ -590,7 +590,7 @@ describe("the header on a phone", () => {
       base,
     );
     test.client.connected();
-    test.client.index({ workspaces: [workspace("w1", [repo("w1", "fe", "main")])], threads: [summary] });
+    test.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [summary] });
     test.flush();
     const user = userEvent.setup();
     expect(screen.queryAllByTestId("thread-header").length).toBe(0);
@@ -754,7 +754,7 @@ describe("a fork's header", () => {
       forkedFrom: { threadId: "t0", title: "old title", entryId: "e1", message: "Fix the cart" },
     };
     const test = setup(fork);
-    test.client.index({ workspaces: [workspace("w1", [repo("w1", "fe", "main")])], threads: [source, fork] });
+    test.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [source, fork] });
     test.flush();
     const lineage = within(await openMore(test.user)).getByTestId("fork-lineage");
     expect(lineage.textContent).toBe("Forked from checkout at \u201cFix the cart\u201d");

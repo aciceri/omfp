@@ -832,35 +832,30 @@ function resultStatus(result: Readonly<Record<string, unknown>>): string {
   return exitCode === undefined || exitCode === 0 ? "completed" : "failed";
 }
 
-/** A path as the card shows it: in a repository of the workspace (its chip) or as given. */
-export interface RepoPath {
-  readonly repo: string | undefined;
+/** A path as the card shows it: in a top-level folder of the workspace (its prefix) or as given. */
+export interface FolderPath {
+  readonly folder: string | undefined;
   readonly path: string;
 }
 
 /**
- * `path` (absolute, or relative to the workspace folder, the agent's cwd) relative to the repository of `workspace`
- * holding it, with that repository's name; as given when no repository holds it.
+ * `path` (absolute, or relative to the workspace folder, the agent's cwd) relative to the top-level folder of
+ * `workspace` holding it, with that folder's name; relative to the workspace folder when no top-level folder holds it,
+ * as given outside the workspace.
  */
-export function repoPath(path: string, workspace: Pick<Workspace, "path" | "repos"> | undefined): RepoPath {
+export function folderPath(path: string, workspace: Pick<Workspace, "path" | "folders"> | undefined): FolderPath {
   if (workspace === undefined) {
-    return { repo: undefined, path };
+    return { folder: undefined, path };
   }
-  const folder = workspace.path.replace(/\/+$/, "");
-  const inside = path.startsWith(`${folder}/`)
-    ? path.slice(folder.length + 1)
-    : path.startsWith("/")
-      ? undefined
-      : path;
+  const root = workspace.path.replace(/\/+$/, "");
+  const inside = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path.startsWith("/") ? undefined : path;
   if (inside === undefined) {
-    return { repo: undefined, path };
+    return { folder: undefined, path };
   }
   const relative = inside.replace(/^\.\//, "");
   const [first, ...rest] = relative.split("/");
-  const repo = workspace.repos.find((candidate) => !candidate.isRoot && candidate.name === first);
-  if (repo !== undefined && rest.length > 0) {
-    return { repo: repo.name, path: rest.join("/") };
-  }
-  const root = workspace.repos.find((candidate) => candidate.isRoot);
-  return root === undefined ? { repo: undefined, path: relative } : { repo: root.name, path: relative };
+  const folder = workspace.folders.find((candidate) => candidate.name === first);
+  return folder !== undefined && rest.length > 0
+    ? { folder: folder.name, path: rest.join("/") }
+    : { folder: undefined, path: relative };
 }

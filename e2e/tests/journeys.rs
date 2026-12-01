@@ -3,6 +3,8 @@
 
 use e2e::{Journey, OLD_SIDE_WIDGETS, row, system_prompt, workspace_roots};
 use fake_llm::{Reply, Step, ToolCall};
+use omfp_protocol::ThreadRef;
+use omfp_protocol::method::ThreadSession;
 use omfp_testkit::TempRepo;
 use serde_json::json;
 use thirtyfour::prelude::*;
@@ -50,11 +52,7 @@ async fn a_draft_thread_in_a_workspace_linking_a_repository_is_created_by_its_fi
         "a draft is no thread yet"
     );
     let name = dir_name(&repo);
-    journey
-        .element(&format!(
-            "[data-testid=workspace-repo][data-kind=link][data-name=\"{name}\"]"
-        ))
-        .await?;
+    journey.element(&link_entry(&name)).await?;
     let thread = journey.first_message("hello").await?;
 
     journey.reply("Hello from the linked repository.").await?;
@@ -477,37 +475,47 @@ async fn a_removed_follow_up_and_an_abort_bring_the_steer_back_to_the_composer()
     journey.finish("E2E-05").await
 }
 
-/// Links the folder at `path` into the shown workspace from the Workspace widget; returns the entry name.
-async fn link(journey: &Journey, path: &str) -> anyhow::Result<String> {
-    let css = "[data-testid=workspace-repo][data-kind=link]";
-    let before = journey.attrs(css, "data-name").await?;
-    journey
-        .click("[data-testid=add-repo-kind] [data-value=link]")
-        .await?;
-    journey
-        .type_into("[data-testid=add-repo-path]", path)
-        .await?;
-    journey.click("[data-testid=add-repo-submit]").await?;
-    let name = new_entry(journey, css, &before).await?;
-    journey.add_repo_answered().await?;
+/// The selector of the Workspace panel's folder `name`.
+fn entry(name: &str) -> String {
+    format!("[data-testid=workspace-folder][data-name=\"{name}\"]")
+}
+
+/// The selector of the Workspace panel's link `name`.
+fn link_entry(name: &str) -> String {
+    format!("[data-testid=workspace-folder][data-link=true][data-name=\"{name}\"]")
+}
+
+/// Links the repository `repo` into thread `thread`'s workspace folder on disk, under its folder's name, and waits
+/// until the Workspace widget lists the link, picked up by the daemon's poll of the shown workspace (DMN-023) and
+/// the thread's omp has it among its roots (DMN-029); returns the entry name.
+async fn link(journey: &Journey, thread: &str, repo: &TempRepo) -> anyhow::Result<String> {
+    let name = dir_name(repo);
+    let folder = journey.workspace_folder(thread).await?;
+    std::os::unix::fs::symlink(repo.path(), folder.join(&name))?;
+    journey.element(&link_entry(&name)).await?;
+    rooted(journey, thread, &name, true).await?;
     Ok(name)
 }
 
-/// Waits until an entry matching `css` not named in `before` shows in the Workspace widget; returns its name.
-async fn new_entry(
-    journey: &Journey,
-    css: &str,
-    before: &[Option<String>],
-) -> anyhow::Result<String> {
+/// Waits until thread `thread`'s omp has the workspace's folder `name` among its roots (`present`) or no longer has it
+/// (DMN-029), as `thread.session` reports them (DMN-213).
+async fn rooted(journey: &Journey, thread: &str, name: &str, present: bool) -> anyhow::Result<()> {
+    let mut connection = journey.connect().await?;
+    let suffix = format!("/{name}");
+    let what = format!("{name} among the roots: {present}");
     journey
-        .until("the new repository", async |page| {
-            let names = page.attrs(css, "data-name").await?;
-            Ok(names
-                .into_iter()
-                .find(|name| !before.contains(name))
-                .flatten())
+        .until(&what, async |_| {
+            let session = connection
+                .call::<ThreadSession>(ThreadRef {
+                    thread_id: thread.to_owned(),
+                })
+                .await?;
+            let found = session.roots.iter().any(|root| root.ends_with(&suffix));
+            Ok((found == present).then_some(()))
         })
-        .await
+        .await?;
+    connection.close().await?;
+    Ok(())
 }
 
 /// `path` without its last three characters: typed into a path field, its completions include `path`.
@@ -525,32 +533,6 @@ fn dir_name(repo: &TempRepo) -> String {
         .into_owned()
 }
 
-/// Links `front` and `back`, two repositories in two different folders, each picked from the path field's
-/// completions (DMN-021), into the shown workspace.
-async fn link_two_by_completion(
-    journey: &Journey,
-    front: &TempRepo,
-    back: &TempRepo,
-) -> anyhow::Result<()> {
-    let path = "[data-testid=add-repo-path]";
-    let links = "[data-testid=workspace-repo][data-kind=link]";
-    for repo in [back, front] {
-        let before = journey.attrs(links, "data-name").await?;
-        journey
-            .pick_path(path, &partial(repo.path()), &repo.path().to_string_lossy())
-            .await?;
-        journey.click("[data-testid=add-repo-submit]").await?;
-        new_entry(journey, links, &before).await?;
-        journey.add_repo_answered().await?;
-    }
-    journey
-        .until(
-            "the Workspace widget listing both repositories",
-            async |page| Ok((page.count(links).await? == 2).then_some(())),
-        )
-        .await
-}
-
 /// Replaces the left column's filter text with `query` and waits until thread `id` shows `rows` times.
 async fn filter(journey: &Journey, query: &str, id: &str, rows: usize) -> anyhow::Result<()> {
     let field = journey.element("[data-testid=thread-filter]").await?;
@@ -564,31 +546,53 @@ async fn filter(journey: &Journey, query: &str, id: &str, rows: usize) -> anyhow
 
 // spec: E2E-08, UI-022, UI-023, UI-025, UI-092, DMN-021
 #[tokio::test(flavor = "multi_thread")]
-async fn repositories_picked_by_completion_make_the_thread_findable_by_their_names()
--> anyhow::Result<()> {
+async fn linked_repositories_make_the_thread_findable_by_their_names() -> anyhow::Result<()> {
     let front = repository("front-1");
     let back = repository("back-2");
     let journey = Journey::start(vec![Step::reply(Reply::text("Ready."))]).await?;
     journey.connected().await?;
 
-    // Space w (normal mode) focuses the "+ workspace" field; Enter opens a draft, the first message makes the thread.
+    // Space w (normal mode) focuses the "+ workspace" field; a path picked from its completions (DMN-021) and Enter
+    // open a draft in a new workspace linking it, the first message makes the thread.
     normal_mode(&journey).await?;
     journey.keys(" w").await?;
     journey.until_focused("new-workspace-input").await?;
-    journey.keys("two repositories").await?;
-    journey.keys(Key::Enter).await?;
+    journey
+        .pick_path(
+            "[data-testid=new-workspace-input]",
+            &partial(back.path()),
+            &back.path().to_string_lossy(),
+        )
+        .await?;
+    journey
+        .element("[data-testid=new-workspace-input]")
+        .await?
+        .send_keys(Key::Enter)
+        .await?;
     journey.element("[data-testid=draft-thread]").await?;
     journey.until_focused("composer-input").await?;
     let thread = journey.first_message("hello").await?;
     journey.reply("Ready.").await?;
     journey.side_widgets(&["omfp:workspace"]).await?;
+    journey.element(&link_entry(&dir_name(&back))).await?;
 
-    // Two links from two different folders, both picked from the completions.
-    link_two_by_completion(&journey, &front, &back).await?;
-    // The Workspace widget and its add control fit its column at a 1400 px window.
+    // A second link, from another folder, made on disk.
+    link(&journey, &thread, &front).await?;
+    journey
+        .until(
+            "the Workspace widget listing both repositories",
+            async |page| {
+                let links = page
+                    .count("[data-testid=workspace-folder][data-link=true]")
+                    .await?;
+                Ok((links == 2).then_some(()))
+            },
+        )
+        .await?;
+    // The Workspace widget fits its column at a 1400 px window.
     journey.fits("[data-widget=\"omfp:workspace\"]").await?;
 
-    // The column's persistent filter still finds repository names; `/` now searches the conversation.
+    // The column's persistent filter finds folder names; `/` now searches the conversation.
     journey.click("[data-testid=thread-filter]").await?;
     journey.until_focused("thread-filter").await?;
     filter(&journey, &dir_name(&back), &thread, 1).await?;
@@ -599,21 +603,14 @@ async fn repositories_picked_by_completion_make_the_thread_findable_by_their_nam
     journey.finish("E2E-08").await
 }
 
-/// The selector of the Workspace panel's entry `name`.
-fn entry(name: &str) -> String {
-    format!("[data-testid=workspace-repo][data-name=\"{name}\"]")
-}
-
-// spec: E2E-09, UI-025, DMN-029
+// spec: E2E-09, UI-025, DMN-022, DMN-023, DMN-029
 #[tokio::test(flavor = "multi_thread")]
-async fn workspace_folder_entries_follow_the_ui_and_the_agent_live() -> anyhow::Result<()> {
+async fn workspace_folder_entries_follow_the_disk_and_the_agent_live() -> anyhow::Result<()> {
     let linked = repository("apricot-31");
-    let source = repository("quince-58");
     let target = repository("medlar-94");
     let command = format!(
-        "git -C {} worktree add -b agent-branch \"$PWD/agent-wt\" && ln -s {} agent-link",
-        source.path().display(),
-        target.path().display(),
+        "mkdir agent-dir && ln -s {} agent-link",
+        target.path().display()
     );
     let journey = Journey::start(vec![
         Step::reply(Reply::text("Linked and ready.")),
@@ -622,7 +619,7 @@ async fn workspace_folder_entries_follow_the_ui_and_the_agent_live() -> anyhow::
             "bash",
             json!({ "command": command }),
         )])),
-        Step::reply(Reply::text("Made a worktree and a link.")),
+        Step::reply(Reply::text("Made a folder and a link.")),
         Step::reply(Reply::text("One repository less.")),
     ])
     .await?;
@@ -630,8 +627,8 @@ async fn workspace_folder_entries_follow_the_ui_and_the_agent_live() -> anyhow::
     let thread = journey.create_thread("folders journey").await?;
     journey.side_widgets(&["omfp:workspace"]).await?;
 
-    // A link made in the Workspace panel shows there, and the next turn loads its AGENTS.md.
-    let name = link(&journey, &linked.path().to_string_lossy()).await?;
+    // A link made on disk shows in the Workspace panel, and the next turn loads its AGENTS.md.
+    let name = link(&journey, &thread, &linked).await?;
     journey.send("hello").await?;
     journey.reply("Linked and ready.").await?;
     let system = system_prompt(&journey.fake.requests()[0]);
@@ -647,26 +644,25 @@ async fn workspace_folder_entries_follow_the_ui_and_the_agent_live() -> anyhow::
         .cloned()
         .unwrap_or_else(|| panic!("the link is a workspace root: {roots:?}"));
 
-    // Entries the agent makes in the folder show up live.
+    // Entries the agent makes in the folder show up live: a folder, and a link with its target.
     journey.send("add two more").await?;
-    journey.reply("Made a worktree and a link.").await?;
-    journey.element(&entry("agent-wt")).await?;
-    journey.element(&entry("agent-link")).await?;
-    assert_eq!(
-        journey.attr(&entry("agent-wt"), "data-kind").await?,
-        Some("worktree".to_owned())
-    );
-    assert_eq!(
-        journey.attr(&entry("agent-link"), "data-kind").await?,
-        Some("link".to_owned())
+    journey.reply("Made a folder and a link.").await?;
+    journey.element(&entry("agent-dir")).await?;
+    journey.element(&link_entry("agent-link")).await?;
+    assert_eq!(journey.attr(&entry("agent-dir"), "data-link").await?, None);
+    let shown = format!("{} [data-testid=folder-target]", link_entry("agent-link"));
+    let shown = journey.text(&shown).await?;
+    assert!(
+        shown.contains(target.path().to_string_lossy().as_ref()),
+        "the link's target: {shown}"
     );
     journey.status(&thread, "idle").await?;
 
-    // Removing the link (no confirmation for a link) detaches it from the session with `/remove-dir`.
-    journey
-        .click(&format!("{} [data-testid=remove-repo]", entry(&name)))
-        .await?;
+    // Removing the link on disk drops it from the panel and from the session's roots (`/remove-dir`), target kept.
+    let folder = journey.workspace_folder(&thread).await?;
+    std::fs::remove_file(folder.join(&name))?;
     journey.gone(&entry(&name)).await?;
+    rooted(&journey, &thread, &name, false).await?;
     journey.send("and now?").await?;
     journey.reply("One repository less.").await?;
     let system = system_prompt(&journey.fake.requests()[3]);
@@ -677,7 +673,7 @@ async fn workspace_folder_entries_follow_the_ui_and_the_agent_live() -> anyhow::
     );
     assert!(!system.contains("apricot-31"), "{system}");
     assert!(
-        roots.iter().any(|root| root.ends_with("/agent-wt"))
+        roots.iter().any(|root| root.ends_with("/agent-dir"))
             && roots.iter().any(|root| root.ends_with("/agent-link")),
         "the agent's entries were added: {roots:?}"
     );
@@ -1264,43 +1260,6 @@ async fn an_archived_thread_is_found_under_archived_unarchived_then_deleted_with
     journey.finish("archive and delete").await
 }
 
-// spec: UI-025, DMN-021
-#[tokio::test(flavor = "multi_thread")]
-async fn a_repository_seen_in_one_workspace_is_suggested_in_another() -> anyhow::Result<()> {
-    let repo = repository("seen-3");
-    let journey = Journey::start(Vec::new()).await?;
-    journey.connected().await?;
-    journey.create_thread("first sighting").await?;
-    journey.side_widgets(&["omfp:workspace"]).await?;
-    link(&journey, &repo.path().to_string_lossy()).await?;
-
-    // In another workspace the empty path field suggests it first; picking it fills the field, Add links it.
-    journey.create_thread("second sighting").await?;
-    journey.side_widgets(&["omfp:workspace"]).await?;
-    journey
-        .until("the second workspace in the widget", async |page| {
-            let name = page.text("[data-testid=workspace-name]").await?;
-            let empty = page.count("[data-testid=workspace-repo]").await? == 0;
-            Ok((name.contains("second sighting") && empty).then_some(()))
-        })
-        .await?;
-    journey.click("[data-testid=add-repo-path]").await?;
-    let suggestion = format!(
-        "[data-testid=path-option][data-kind=suggestion][data-path={}]",
-        json!(repo.path().canonicalize()?.to_string_lossy())
-    );
-    journey.click(&suggestion).await?;
-    journey.click("[data-testid=add-repo-submit]").await?;
-    let name = new_entry(
-        &journey,
-        "[data-testid=workspace-repo][data-kind=link]",
-        &[],
-    )
-    .await?;
-    assert_eq!(name, dir_name(&repo));
-    journey.finish("suggestions").await
-}
-
 /// The computed text color of the first highlighted keyword of the reply's code block.
 async fn keyword_color(journey: &Journey) -> anyhow::Result<String> {
     let value = journey
@@ -1367,7 +1326,7 @@ async fn code_follows_the_theme(journey: &Journey) -> anyhow::Result<()> {
     Ok(())
 }
 
-// spec: E2E-06, UI-080, UI-090, DMN-026, UI-025, DMN-023
+// spec: E2E-06, UI-080, UI-090, UI-025
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_the_agent_edits_shows_its_diff_in_the_changes_widget() -> anyhow::Result<()> {
     let repo = repository("fig-6");
@@ -1427,26 +1386,22 @@ async fn a_file_the_agent_edits_shows_its_diff_in_the_changes_widget() -> anyhow
             ))
             .await?;
     }
-    // The workspace widget shows the edited repository as dirty, without a refresh (UI-025, DMN-023).
-    let edited = format!(
-        "[data-widget=\"omfp:workspace\"] [data-testid=workspace-repo][data-name=\"{name}\"][data-dirty=true]"
-    );
-    journey.element(&edited).await?;
-    assert_eq!(
-        journey
-            .text(&format!("{edited} [data-testid=git-status]"))
-            .await?,
-        "dirty · 1 file +1 −0"
-    );
+    // The workspace widget lists the linked repository's folder (UI-025).
+    journey
+        .element(&format!(
+            "[data-widget=\"omfp:workspace\"] [data-testid=workspace-folder][data-link=true][data-name=\"{name}\"]"
+        ))
+        .await?;
     journey.screenshot("m5-transcript").await?;
 
-    changes_widget_shows_the_diff(&journey).await?;
+    changes_widget_shows_the_diff(&journey, &name).await?;
     code_follows_the_theme(&journey).await?;
     journey.finish("E2E-06").await
 }
 
-/// The Changes tab next to the workspace widget lists the edited file; it expands to its diff.
-async fn changes_widget_shows_the_diff(journey: &Journey) -> anyhow::Result<()> {
+/// The Changes tab next to the workspace widget lists the file the agent edited in repository `name` as modified, with
+/// its counts, without a refresh (UI-080); it expands to its diff.
+async fn changes_widget_shows_the_diff(journey: &Journey, name: &str) -> anyhow::Result<()> {
     let clicked = journey
         .eval(
             "const tab = [...document.querySelectorAll('[data-testid=view-tab]')]
@@ -1457,8 +1412,11 @@ async fn changes_widget_shows_the_diff(journey: &Journey) -> anyhow::Result<()> 
         )
         .await?;
     assert_eq!(clicked, json!(true), "the view has a Changes tab");
-    let entry = "[data-testid=changes-file][data-path=\"AGENTS.md\"]";
-    journey.element(entry).await?;
+    let entry = format!(
+        "[data-testid=changes-repo][data-repo=\"{name}\"] \
+         [data-testid=changes-file][data-path=\"AGENTS.md\"][data-status=modified]"
+    );
+    journey.element(&entry).await?;
     // The counts count up from 0 at motion `full` (UI-146): wait for their final value. They are two flex items, so
     // `innerText` puts a line break between them.
     let counts = format!("{entry} [data-testid=changes-counts]");

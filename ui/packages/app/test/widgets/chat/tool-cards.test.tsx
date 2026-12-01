@@ -18,7 +18,7 @@ import type { MessageView } from "../../../src/vm/transcript.ts";
 import { MessageRow, ToolCardView } from "../../../src/widgets/chat/message.tsx";
 import { type Clock, ClockContext } from "../../../src/widgets/chat/state.ts";
 import { card, cards, composingCard, lspCard, streaming } from "../../support/cards.ts";
-import { repo, thread, workspace } from "../../support/fixtures.ts";
+import { folder, thread, workspace } from "../../support/fixtures.ts";
 import { renderWithHost, type TestHost, testHost } from "../../support/host.tsx";
 import { fixtureEvents, isFrame } from "./fixtures.ts";
 import { ManualClock } from "./harness.tsx";
@@ -30,12 +30,13 @@ afterEach(cleanup);
 /** The host of the last {@link show}. */
 let shownHost: OmfpHost | undefined;
 
-/** A test host showing thread `t1` of workspace `w1` (folder `/work/w1`, whose repository `src` holds the fixtures). */
+/** A test host showing thread `t1` of workspace `w1` (folder `/work/w1`, whose top-level folder `src` holds the
+ * fixtures). */
 function threadHost(): TestHost {
   const test = testHost();
   test.client.connected();
   test.client.index({
-    workspaces: [workspace("w1", [{ ...repo("w1", "src", "main"), kind: "clone" }])],
+    workspaces: [workspace("w1", [folder("w1", "src")])],
     threads: [thread("t1", "cards", "w1")],
   });
   test.host.window.set(SELECTED_THREAD, "t1");
@@ -224,12 +225,12 @@ describe("bash card", () => {
 
 describe("read card", () => {
   // spec: UI-050, UI-051
-  test("streaming: the path relative to its repository, the repository as a prefix", () => {
+  test("streaming: the path relative to its top-level folder, the folder as a prefix", () => {
     const element = show(streaming("read_tool_calls", "call_read_1"));
     expect(element.dataset.status).toBe("running");
-    expect(byTestId(element, "tool-repo").textContent).toBe("src/");
+    expect(byTestId(element, "tool-folder").textContent).toBe("src/");
     // A muted prefix inside the card, not a chip: no box in a box.
-    expect(byTestId(element, "tool-repo").classList.contains("omfp-chip")).toBe(false);
+    expect(byTestId(element, "tool-folder").classList.contains("omfp-chip")).toBe(false);
     expect(byTestId(element, "tool-path").textContent).toBe("src/lib.rs");
   });
 
@@ -1332,7 +1333,7 @@ describe("read group card", () => {
     shownHost = test.host;
     test.client.connected();
     test.client.index({
-      workspaces: [workspace("w1", [{ ...repo("w1", "src", "main"), kind: "clone" }])],
+      workspaces: [workspace("w1", [folder("w1", "src")])],
       threads: [thread("t1", "cards", "w1")],
     });
     test.host.window.set(SELECTED_THREAD, "t1");

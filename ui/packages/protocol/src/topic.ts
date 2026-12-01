@@ -5,9 +5,7 @@
 import type { Topic } from "./generated.ts";
 
 /** A topic name taken apart. */
-export type ParsedTopic =
-  | { kind: "index" }
-  | { kind: "thread" | "workspace" | "views" | "job" | "jobs" | "terminal"; id: string };
+export type ParsedTopic = { kind: "index" } | { kind: "thread" | "views" | "job" | "jobs" | "terminal"; id: string };
 
 /** The `index` topic: workspaces and thread summaries. */
 export const INDEX_TOPIC: Topic = "index";
@@ -15,7 +13,7 @@ export const INDEX_TOPIC: Topic = "index";
 /** Ids are ULIDs today; any non-empty `[A-Za-z0-9_-]` string is accepted. */
 const ID = /^[A-Za-z0-9_-]+$/;
 
-/** Parses a topic name; `undefined` unless it is `index` or `<thread|workspace|views|job|jobs|terminal>/<id>`. */
+/** Parses a topic name; `undefined` unless it is `index` or `<thread|views|job|jobs|terminal>/<id>`. */
 export function parseTopic(name: string): ParsedTopic | undefined {
   if (name === "index") {
     return { kind: "index" };
@@ -31,7 +29,6 @@ export function parseTopic(name: string): ParsedTopic | undefined {
   }
   switch (kind) {
     case "thread":
-    case "workspace":
     case "views":
     case "job":
     case "jobs":
@@ -50,11 +47,6 @@ export function formatTopic(topic: ParsedTopic): Topic {
 /** The topic of one thread's events. */
 export function threadTopic(threadId: string): Topic {
   return formatTopic({ kind: "thread", id: threadId });
-}
-
-/** The topic of one workspace's git status. */
-export function workspaceTopic(workspaceId: string): Topic {
-  return formatTopic({ kind: "workspace", id: workspaceId });
 }
 
 /** The topic of one workspace's views manifest, widget folders and widget state (PRT-040). */

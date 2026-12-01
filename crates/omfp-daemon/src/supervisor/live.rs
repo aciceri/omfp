@@ -133,7 +133,7 @@ impl Supervisor {
             let about = crate::live_context::About {
                 workspace: view.workspace.name,
                 folder: view.workspace.path,
-                repositories: view.repos.into_iter().map(|repo| repo.name).collect(),
+                folders: view.folders.into_iter().map(|folder| folder.name).collect(),
                 model: thread.model,
             };
             Ok::<_, SupervisorError>((process, thread.title, about))

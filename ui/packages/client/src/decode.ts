@@ -20,7 +20,6 @@ import {
   type LoginActivity,
   type ParsedTopic,
   parseTopic,
-  type RepoStatus,
   type RunInfo,
   type ServerFrame,
   type Settings,
@@ -36,7 +35,6 @@ import {
   type WidgetInfo,
   type WindowRequest,
   type WorkspaceBinding,
-  type WorkspaceEvent,
 } from "@omfp/protocol";
 
 /** A decoded value, or why it does not decode. */
@@ -221,20 +219,6 @@ const THREAD_EVENTS: Record<ThreadEvent["kind"], (event: Record<string, unknown>
   unknown: (event) => "raw" in event,
 };
 
-function isRepoStatusList(value: unknown): value is RepoStatus[] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (repo) =>
-        isObject(repo) && typeof repo.name === "string" && isObject(repo.status) && isOptionalString(repo.error),
-    )
-  );
-}
-
-const WORKSPACE_EVENTS: Record<WorkspaceEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  status: (event) => isRepoStatusList(event.repos),
-};
-
 function checkKind(table: Record<string, (event: Record<string, unknown>) => boolean>, event: unknown): boolean {
   if (!isObject(event) || typeof event.kind !== "string" || !Object.hasOwn(table, event.kind)) {
     return false;
@@ -289,7 +273,6 @@ const JOBS_EVENTS: Record<JobsEvent["kind"], (event: Record<string, unknown>) =>
 const EVENT_TABLES: Record<ParsedTopic["kind"], Record<string, (event: Record<string, unknown>) => boolean>> = {
   index: INDEX_EVENTS,
   thread: THREAD_EVENTS,
-  workspace: WORKSPACE_EVENTS,
   views: VIEWS_EVENTS,
   job: JOB_EVENTS,
   jobs: JOBS_EVENTS,
@@ -559,11 +542,6 @@ export function decodeThreadState(value: unknown): Decoded<ThreadState> {
   }
   // Every field checked above; nested omp wire objects are the reducer's business.
   return valid(value as ThreadState);
-}
-
-/** Decodes the state of a `workspace/<id>` snapshot: the git status of each repository. */
-export function decodeRepoStatusList(value: unknown): Decoded<RepoStatus[]> {
-  return isRepoStatusList(value) ? valid(value) : invalid("expected a list of `{ name, status }` repository statuses");
 }
 
 function isStoredMap(value: unknown): value is Record<string, Record<string, unknown>> {

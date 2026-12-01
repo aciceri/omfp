@@ -14,14 +14,14 @@ import {
   SPAWNED_BY,
   ThreadsWidget,
 } from "../../src/widgets/threads/index.ts";
-import { repo, thread, workspace } from "../support/fixtures.ts";
+import { folder, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost } from "../support/host.tsx";
 
 afterEach(cleanup);
 
 const INDEX: Partial<IndexSnapshot> = {
   workspaces: [
-    { ...workspace("w1", [repo("w1", "fe", "main")]), name: "checkout" },
+    { ...workspace("w1", [folder("w1", "fe")]), name: "checkout" },
     { ...workspace("w2"), name: "scratch", path: "/home/me/scratch" },
   ],
   threads: [
@@ -501,7 +501,7 @@ describe("omfp:threads", () => {
   });
 
   // spec: UI-020, DMN-028
-  test("deleting a workspace without threads asks, saying its folder goes and linked projects stay", async () => {
+  test("deleting a workspace without threads asks, saying its folder goes and linked folders stay", async () => {
     const { client, host, user } = setup({
       ...INDEX,
       threads: [thread("t2", "", "w2")],
@@ -513,7 +513,7 @@ describe("omfp:threads", () => {
     expect(within(dialog).queryByTestId("delete-workspace-folder")).toBeNull();
     const message = within(dialog).getByTestId("delete-workspace-message").textContent ?? "";
     expect(message).toContain("/work/w1 is deleted");
-    expect(message).toContain("linked projects are kept");
+    expect(message).toContain("linked folders are kept");
     await user.click(within(dialog).getByTestId("confirm-delete-workspace"));
     await waitFor(() =>
       expect(client.callsTo("workspaces.remove").map((call) => call.params)).toEqual([{ workspaceId: "w1" }]),

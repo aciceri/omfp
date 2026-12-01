@@ -26,9 +26,9 @@ pub fn list() -> String {
     let mut text = format!(
         "# omfp protocol methods\n\nCall one with {CALL} {{ method, params }}; read {METHODS_URL}/<name> for its \
          params and result JSON Schemas. From a thread, a read-only `thread.*` method without `threadId` reads the \
-         calling thread, and a read-only method of one workspace (`workspaces.status`, `workspaces.diff`, \
-         `workspaces.read_file`, `workspaces.find_file`, `workspaces.mcp_servers`, `mcp.tools`, `jobs.list`, \
-         `jobs.runs`, `views.errors`) without `workspaceId` reads the calling thread's workspace.\n\n"
+         calling thread, and a read-only method of one workspace (`workspaces.read_file`, `workspaces.find_file`, \
+         `workspaces.mcp_servers`, `mcp.tools`, `jobs.list`, `jobs.runs`, `views.errors`) without `workspaceId` \
+         reads the calling thread's workspace.\n\n"
     );
     for method in methods() {
         let description = method_description(method).unwrap_or_default();
@@ -122,7 +122,7 @@ mod tests {
             "{text}"
         );
         // Table order: the first callable method comes first.
-        assert!(lines[0].starts_with("- `repos.suggest` — "), "{text}");
+        assert!(lines[0].starts_with("- `fs.complete` — "), "{text}");
     }
 
     // spec: AGT-042, AGT-007

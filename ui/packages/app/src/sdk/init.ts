@@ -4,7 +4,7 @@
  * export is called with an {@link InitApi} (the user's file first, then the workspace's); what it registers through
  * the API — commands, key bindings, context menu items, the views it uses and their transforms, floating panels, thread
  * event listeners, cleanups — is removed again, and the function it returned is called, before the file runs again (a
- * new version, another current workspace, or a new `views.json` or list of repositories it read) or goes away. A
+ * new version, another current workspace, or a new `views.json` or list of folders it read) or goes away. A
  * failure anywhere (compile error, import, the run, a cleanup, a transform, a command or listener it registered)
  * becomes the file's error, shown in a banner by the frame; the window keeps working.
  */
@@ -52,26 +52,24 @@ export interface InitBinding {
 /** A command an init file registers: a {@link Command} without `init`, which the API sets, nor `widget`. */
 export type InitCommand = Omit<Command, "init" | "widget">;
 
-/** A repository of the workspace, as `omfp.workspace.repos` lists it. */
-export interface InitRepo {
+/** A top-level folder of the workspace, as `omfp.workspace.folders` lists it. */
+export interface InitFolder {
   /** Its entry name in the workspace folder. */
   readonly name: string;
-  /** Its path inside the workspace. */
+  /** Its absolute path inside the workspace (the symlink's path for a link). */
   readonly path: string;
-  /** `repo` (a clone), `link` (a symlink to a repository elsewhere), `worktree`, … as the daemon reports it. */
-  readonly kind: string;
 }
 
-/** What the init files read from the window: the current workspace, its `views.json` and its repositories. */
+/** What the init files read from the window: the current workspace, its `views.json` and its folders. */
 export interface InitContext {
   readonly workspaceId: string | undefined;
   /** `views.json` as on the `views/<id>` topic; `undefined` before it arrives. */
   readonly manifest: unknown;
   readonly manifestError: string | null | undefined;
-  readonly repos: readonly InitRepo[];
+  readonly folders: readonly InitFolder[];
 }
 
-const NO_CONTEXT: InitContext = { workspaceId: undefined, manifest: undefined, manifestError: undefined, repos: [] };
+const NO_CONTEXT: InitContext = { workspaceId: undefined, manifest: undefined, manifestError: undefined, folders: [] };
 
 /** `omfp.views` (UI-267). */
 export interface ViewsApi {
@@ -89,8 +87,8 @@ export interface ViewsApi {
 /** `omfp.workspace`: the window's current workspace. */
 export interface InitWorkspace {
   readonly id: string | undefined;
-  /** Its repositories; reading them runs the file again when they change. */
-  readonly repos: readonly InitRepo[];
+  /** Its top-level folders; reading them runs the file again when they change. */
+  readonly folders: readonly InitFolder[];
 }
 
 /** `omfp.jobs` (UI-748): the current workspace's declared jobs, and the actions on them by name. */
@@ -133,7 +131,7 @@ export interface InitApi {
   on(event: JobEventKind, listener: (run: RunInfo) => void): () => void;
   /** The views of this window (UI-267): `load`, `use`, `transform`. */
   readonly views: ViewsApi;
-  /** The current workspace and its repositories. */
+  /** The current workspace and its folders. */
   readonly workspace: InitWorkspace;
   /** The current workspace's declared jobs (UI-748). */
   readonly jobs: InitJobs;
@@ -193,9 +191,9 @@ interface Run {
   transforms: readonly Transform[];
   readonly panels: Map<string, ResolvedPanel>;
   readonly listeners: Set<Listener>;
-  /** The manifest its `views.load` read, and the repositories it read (as JSON): a change runs it again. */
+  /** The manifest its `views.load` read, and the folders it read (as JSON): a change runs it again. */
   readManifest: unknown;
-  readRepos: string | typeof UNREAD;
+  readFolders: string | typeof UNREAD;
 }
 
 function newRun(file: InitFile, url: string | undefined, workspaceId: string | undefined): Run {
@@ -211,7 +209,7 @@ function newRun(file: InitFile, url: string | undefined, workspaceId: string | u
     panels: new Map(),
     listeners: new Set(),
     readManifest: UNREAD,
-    readRepos: UNREAD,
+    readFolders: UNREAD,
   };
 }
 
@@ -257,8 +255,8 @@ export class InitFiles {
   }
 
   /**
-   * What the files read (UI-267): the current workspace, its `views.json` and repositories. A file whose run read the
-   * manifest or the repositories runs again when they change.
+   * What the files read (UI-267): the current workspace, its `views.json` and folders. A file whose run read the
+   * manifest or the folders runs again when they change.
    */
   setContext(context: InitContext): void {
     this.#context = context;
@@ -276,12 +274,12 @@ export class InitFiles {
     this.#changed();
   }
 
-  /** Whether `run` read a manifest or repositories the context no longer has. */
+  /** Whether `run` read a manifest or folders the context no longer has. */
   #stale(run: Run): boolean {
-    const { manifest, repos } = this.#context;
+    const { manifest, folders } = this.#context;
     return (
       (run.readManifest !== UNREAD && run.readManifest !== manifest) ||
-      (run.readRepos !== UNREAD && run.readRepos !== JSON.stringify(repos))
+      (run.readFolders !== UNREAD && run.readFolders !== JSON.stringify(folders))
     );
   }
 
@@ -516,10 +514,10 @@ export class InitFiles {
         get id() {
           return context().workspaceId;
         },
-        get repos() {
-          const { repos } = context();
-          run.readRepos = JSON.stringify(repos);
-          return repos;
+        get folders() {
+          const { folders } = context();
+          run.readFolders = JSON.stringify(folders);
+          return folders;
         },
       },
       jobs: {

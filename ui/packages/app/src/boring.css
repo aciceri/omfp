@@ -43,8 +43,7 @@
       .omfp-mcp,
       .omfp-changes,
       .omfp-workspace,
-      .omfp-browser,
-      .omfp-workspace__kind-options .omfp-radio
+      .omfp-browser
     ) {
     font-family: var(--omfp-font-ui);
   }

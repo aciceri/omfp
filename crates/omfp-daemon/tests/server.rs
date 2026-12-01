@@ -116,7 +116,7 @@ fn hello(token: &str, protocol: u32) -> String {
 async fn any_frame_before_hello_closes_the_connection_with_4401() {
     let daemon = daemon(&[]).await;
     for first in [
-        json!({ "type": "request", "id": "1", "method": "repos.suggest" }).to_string(),
+        json!({ "type": "request", "id": "1", "method": "workspaces.list" }).to_string(),
         "not json".to_owned(),
     ] {
         let mut client = Client::connect(daemon.handle.addr()).await;
@@ -700,7 +700,7 @@ async fn unsubscribe_stops_delivery_of_the_topic() {
             state.settled && !state.prompts.is_empty()
         })
         .await;
-    client.ok("repos.suggest", json!({})).await;
+    client.ok("workspaces.list", json!({})).await;
 
     let leaked: Vec<Value> = client
         .take_buffered()
@@ -868,7 +868,7 @@ impl TestDaemon {
     fn external_repo(&self, name: &str) -> std::path::PathBuf {
         let path = self.dir.path().join("src").join(name);
         std::fs::create_dir_all(&path).unwrap();
-        self.git.add_repo(&path, "main");
+        self.git.init(&path);
         std::fs::canonicalize(path).unwrap()
     }
 
@@ -900,10 +900,9 @@ async fn next_workspace(client: &mut Client, id: &Value) -> Value {
     }
 }
 
-// spec: DMN-020, DMN-024, DMN-025, DMN-029, ARC-008
+// spec: DMN-020, DMN-029, ARC-008
 #[tokio::test(flavor = "multi_thread")]
-async fn linking_a_repository_into_a_live_threads_workspace_adds_its_root_and_unlinking_removes_it()
-{
+async fn a_folder_linked_into_a_live_threads_workspace_adds_its_root_and_unlinking_removes_it() {
     let daemon = daemon(&[]).await;
     let mut client = daemon.client("test").await;
     let thread = client
@@ -916,12 +915,17 @@ async fn linking_a_repository_into_a_live_threads_workspace_adds_its_root_and_un
     let workspace_id = thread["workspaceId"].clone();
     client.ok("thread.state", json!({ "threadId": id })).await;
     let target = daemon.external_repo("shop-frontend");
+    let folder = client
+        .ok("workspaces.rescan", json!({ "workspaceId": workspace_id }))
+        .await["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let link = Path::new(&folder).join("shop-frontend");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
 
     let linked = client
-        .ok(
-            "workspaces.add_repo",
-            json!({ "workspaceId": workspace_id, "source": { "kind": "link", "path": target } }),
-        )
+        .ok("workspaces.rescan", json!({ "workspaceId": workspace_id }))
         .await;
     assert_eq!(linked["name"], "Checkout v2");
     assert!(
@@ -932,29 +936,25 @@ async fn linking_a_repository_into_a_live_threads_workspace_adds_its_root_and_un
         "{linked}"
     );
     assert_eq!(linked["threadIds"], json!([id]));
-    let repo = &linked["repos"][0];
+    let entry = &linked["folders"][0];
     assert_eq!(
-        (&repo["name"], &repo["kind"], &repo["target"]),
-        (&json!("shop-frontend"), &json!("link"), &json!(target))
+        (&entry["name"], &entry["path"], &entry["target"]),
+        (&json!("shop-frontend"), &json!(link), &json!(target))
     );
-    let link = repo["path"].as_str().unwrap().to_owned();
-    client
-        .ok(
-            "workspaces.remove_repo",
-            json!({ "workspaceId": workspace_id, "name": "shop-frontend" }),
-        )
+    std::fs::remove_file(&link).unwrap();
+    let unlinked = client
+        .ok("workspaces.rescan", json!({ "workspaceId": workspace_id }))
         .await;
+    assert_eq!(unlinked["folders"], json!([]), "{unlinked}");
 
+    let link = link.display();
     assert_eq!(
         daemon.local_commands(),
         [format!("/add-dir {link}"), format!("/remove-dir {link}")]
     );
     assert!(target.is_dir(), "the link's target is never touched");
     let removal = client
-        .call(
-            "workspaces.remove",
-            json!({ "workspaceId": workspace_id, "force": true }),
-        )
+        .call("workspaces.remove", json!({ "workspaceId": workspace_id }))
         .await
         .unwrap_err();
     assert_eq!(
@@ -1004,8 +1004,8 @@ async fn a_repository_the_agent_links_appears_after_its_tool_run() {
     daemon.launcher.process(0).emit(vec![tool_end]);
 
     let workspace = next_workspace(&mut client, &workspace_id).await;
-    assert_eq!(workspace["repos"][0]["name"], "lib");
-    assert_eq!(workspace["repos"][0]["path"], json!(link));
+    assert_eq!(workspace["folders"][0]["name"], "lib");
+    assert_eq!(workspace["folders"][0]["path"], json!(link));
     while daemon.local_commands().is_empty() {
         tokio::task::yield_now().await;
     }
@@ -1017,7 +1017,7 @@ async fn a_repository_the_agent_links_appears_after_its_tool_run() {
 
 // spec: DMN-020, DMN-023, DMN-028
 #[tokio::test(flavor = "multi_thread")]
-async fn a_workspace_open_in_a_window_is_polled_and_removing_it_unlinks_its_repositories() {
+async fn a_workspace_open_in_a_window_is_polled_and_removing_it_unlinks_its_folders() {
     let daemon = daemon(&[]).await;
     let mut client = daemon.client("test").await;
     let app = daemon.external_repo("app");
@@ -1025,25 +1025,25 @@ async fn a_workspace_open_in_a_window_is_polled_and_removing_it_unlinks_its_repo
     assert_eq!(workspace["name"], "app");
     assert_eq!(
         (
-            &workspace["repos"][0]["name"],
-            &workspace["repos"][0]["kind"]
+            &workspace["folders"][0]["name"],
+            &workspace["folders"][0]["target"]
         ),
-        (&json!("app"), &json!("link"))
+        (&json!("app"), &json!(app))
     );
     let id = workspace["id"].clone();
     let folder = std::path::PathBuf::from(workspace["path"].as_str().unwrap());
     client.ok("subscribe", json!({ "topic": "index" })).await;
-    let topic = format!("workspace/{}", id.as_str().unwrap());
+    let topic = format!("views/{}", id.as_str().unwrap());
     client.ok("subscribe", json!({ "topic": topic })).await;
 
     // No request follows: only the poll of the watched workspace sees the new link.
     std::os::unix::fs::symlink(daemon.external_repo("lib"), folder.join("lib")).unwrap();
     let updated = next_workspace(&mut client, &id).await;
-    let names: Vec<&str> = updated["repos"]
+    let names: Vec<&str> = updated["folders"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|repo| repo["name"].as_str().unwrap())
+        .map(|entry| entry["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["app", "lib"]);
 
@@ -1054,130 +1054,9 @@ async fn a_workspace_open_in_a_window_is_polled_and_removing_it_unlinks_its_repo
     assert!(app.is_dir(), "a link's target is never touched");
 }
 
-// spec: DMN-026, UI-080
-#[tokio::test(flavor = "multi_thread")]
-async fn workspaces_status_publishes_the_fresh_status_of_every_repository_on_the_workspace_topic() {
-    let daemon = daemon(&[]).await;
-    let mut client = daemon.client("test").await;
-    let app = daemon.external_repo("app");
-    let workspace = client.ok("workspaces.create", json!({ "link": app })).await;
-    let id = workspace["id"].as_str().unwrap().to_owned();
-    let topic = format!("workspace/{id}");
-    let subscribed = client.ok("subscribe", json!({ "topic": topic })).await;
-    assert_eq!(
-        subscribed["state"][0]["status"]["dirty"], false,
-        "{subscribed}"
-    );
-
-    // An edit the cheap poll cannot see: `workspaces.status` (what `omfp:changes` calls after a tool run) publishes it.
-    daemon.git.set_dirty(&app, true);
-    let status = client
-        .ok(
-            "workspaces.status",
-            json!({ "workspaceId": id, "repo": "app" }),
-        )
-        .await;
-    assert_eq!(status["dirty"], true);
-    let event = client.event(&topic).await;
-    assert_eq!(event["event"]["kind"], "status", "{event}");
-    assert_eq!(event["event"]["repos"][0]["name"], "app");
-    assert_eq!(event["event"]["repos"][0]["status"]["dirty"], true);
-}
-
-// spec: DMN-383
-#[tokio::test(flavor = "multi_thread")]
-async fn a_repository_whose_status_fails_is_published_with_its_error_and_the_others_with_their_status()
- {
-    let daemon = daemon(&[]).await;
-    let mut client = daemon.client("test").await;
-    let app = daemon.external_repo("app");
-    let lib = daemon.external_repo("lib");
-    daemon.git.fail_status(&lib, Some("fatal: bad object HEAD"));
-    let workspace = client.ok("workspaces.create", json!({ "link": app })).await;
-    let id = workspace["id"].as_str().unwrap().to_owned();
-    client
-        .ok(
-            "workspaces.add_repo",
-            json!({ "workspaceId": id, "source": { "kind": "link", "path": lib } }),
-        )
-        .await;
-    let topic = format!("workspace/{id}");
-    let repo = |repos: &serde_json::Value, name: &str| {
-        repos
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|repo| repo["name"] == name)
-            .cloned()
-            .unwrap_or_else(|| panic!("no {name} in {repos}"))
-    };
-
-    let subscribed = client.ok("subscribe", json!({ "topic": topic })).await;
-    let state = &subscribed["state"];
-    assert_eq!(repo(state, "app")["status"]["branch"], "main", "{state}");
-    assert_eq!(repo(state, "app").get("error"), None, "{state}");
-    let broken = repo(state, "lib");
-    assert!(
-        broken["error"]
-            .as_str()
-            .unwrap()
-            .contains("fatal: bad object HEAD"),
-        "{broken}"
-    );
-    assert_eq!(broken["status"]["files"], json!([]), "{broken}");
-
-    // The good repository still refreshes and publishes; the broken one answers its own error.
-    daemon.git.set_dirty(&app, true);
-    let status = client
-        .ok(
-            "workspaces.status",
-            json!({ "workspaceId": id, "repo": "app" }),
-        )
-        .await;
-    assert_eq!(status["dirty"], true);
-    let event = client.event(&topic).await;
-    assert_eq!(
-        repo(&event["event"]["repos"], "app")["status"]["dirty"],
-        true,
-        "{event}"
-    );
-    assert!(
-        repo(&event["event"]["repos"], "lib")["error"].is_string(),
-        "{event}"
-    );
-    let failed = client
-        .call(
-            "workspaces.status",
-            json!({ "workspaceId": id, "repo": "lib" }),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(failed["code"], "git_error", "{failed}");
-    assert!(
-        failed["message"]
-            .as_str()
-            .unwrap()
-            .contains("fatal: bad object HEAD"),
-        "{failed}"
-    );
-
-    // Fixed, it gets its status back.
-    daemon.git.fail_status(&lib, None);
-    client
-        .ok(
-            "workspaces.status",
-            json!({ "workspaceId": id, "repo": "lib" }),
-        )
-        .await;
-    let event = client.event(&topic).await;
-    let fixed = repo(&event["event"]["repos"], "lib");
-    assert_eq!(fixed.get("error"), None, "{event}");
-    assert_eq!(fixed["status"]["branch"], "main", "{event}");
-}
-
 // spec: DMN-089, DMN-090
 #[tokio::test(flavor = "multi_thread")]
-async fn a_written_file_republishes_the_workspace_status_and_a_stale_write_is_a_conflict() {
+async fn a_written_file_lands_and_a_stale_write_is_a_conflict() {
     let daemon = daemon(&[]).await;
     let mut client = daemon.client("test").await;
     let app = daemon.external_repo("app");
@@ -1185,8 +1064,6 @@ async fn a_written_file_republishes_the_workspace_status_and_a_stale_write_is_a_
     daemon.git.commit_file(&app, "notes.md", b"zero\n");
     let workspace = client.ok("workspaces.create", json!({ "link": app })).await;
     let id = workspace["id"].as_str().unwrap().to_owned();
-    let topic = format!("workspace/{id}");
-    client.ok("subscribe", json!({ "topic": topic })).await;
 
     let read = client
         .ok(
@@ -1201,8 +1078,6 @@ async fn a_written_file_republishes_the_workspace_status_and_a_stale_write_is_a_
     assert_eq!(read["head"], "zero\n");
     let hash = read["hash"].as_str().unwrap().to_owned();
 
-    // What git would now report: the write's rescan publishes it, as after an agent's edit.
-    daemon.git.set_dirty(&app, true);
     let written = client
         .ok(
             "workspaces.write_file",
@@ -1214,11 +1089,6 @@ async fn a_written_file_republishes_the_workspace_status_and_a_stale_write_is_a_
     assert_eq!(
         std::fs::read_to_string(app.join("notes.md")).unwrap(),
         "two\n"
-    );
-    let event = client.event(&topic).await;
-    assert_eq!(
-        event["event"]["repos"][0]["status"]["dirty"], true,
-        "{event}"
     );
 
     let stale = client
@@ -2250,7 +2120,7 @@ async fn a_repository_linked_while_omp_starts_is_a_root_before_the_next_prompt()
     // The rescan publishes the link, then syncs the roots of the thread whose omp still starts; then omp comes up.
     loop {
         let workspace = next_workspace(&mut client, &workspace_id).await;
-        if workspace["repos"][0]["path"] == json!(link) {
+        if workspace["folders"][0]["path"] == json!(link) {
             break;
         }
     }

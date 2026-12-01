@@ -308,29 +308,6 @@ describe("model", () => {
     expect(model.untrack(TOPIC)).toBe(false);
   });
 
-  test("workspace topics keep the git status of each repository", () => {
-    const model = new Model();
-    const topic = "workspace/01W";
-    model.track(topic);
-
-    expect(model.applySubscribed(topic, snapshot("w1", 0, [])).ok).toBe(true);
-    expect(model.workspaces.get("01W")).toEqual([]);
-
-    const frame: EventFrame = {
-      type: "event",
-      topic,
-      epoch: "w1",
-      seq: 1,
-      event: {
-        kind: "status",
-        repos: [{ name: "app", status: { ahead: 1, behind: 0, dirty: false, files: [] } }],
-      },
-    };
-    expect(model.applyEvent(frame)).toBe("applied");
-    const repos = model.workspaces.get("01W") ?? [];
-    expect(repos.map((repo) => [repo.name, repo.status.ahead])).toEqual([["app", 1]]);
-  });
-
   // spec: PRT-040
   test("views topics keep the manifest, the widget folders and the stored values", () => {
     const model = new Model();
@@ -800,7 +777,6 @@ describe("model", () => {
       topics: true,
       index: true,
       threads: new Set([THREAD]),
-      workspaces: new Set(),
       views: new Set(),
       jobs: new Set(),
       terminals: new Set(),

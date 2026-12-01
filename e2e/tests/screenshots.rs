@@ -1,7 +1,7 @@
 //! Screenshots of the main screens for a visual check (06-testing.md, L5): a busy thread with a Markdown reply, a tool
 //! card and a queued follow-up in the light and dark schemes and in a custom matugen theme, the `:` command line, the
-//! left column's "+ workspace" field in path mode completing a folder, the Workspace widget (Link / Clone switch) with
-//! two linked repositories and its path field completing a folder, a pending approval and an `ask` question. The
+//! left column's "+ workspace" field in path mode completing a folder, the Workspace widget with two linked
+//! repositories, a pending approval and an `ask` question. The
 //! screenshots land in the run's screenshot directory; nothing compares pixels. Run with `just test-e2e`.
 
 use std::path::Path;
@@ -278,8 +278,7 @@ async fn answer(journey: &Journey, needle: &str) -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_workspace_panel_path_completion_a_pending_approval_and_an_ask_question()
--> anyhow::Result<()> {
+async fn the_workspace_panel_a_pending_approval_and_an_ask_question() -> anyhow::Result<()> {
     let form = r#"<form>
   <fieldset><legend>Which database should the service use?</legend>
     <label><input type="radio" name="db" value="postgres"> Postgres</label>
@@ -309,49 +308,25 @@ async fn the_workspace_panel_path_completion_a_pending_approval_and_an_ask_quest
     let thread = journey.create_asking_thread("approval screenshot").await?;
     journey.side_widgets(&["omfp:workspace"]).await?;
 
+    // Two repositories linked into the workspace folder on disk, then a rescan.
+    let folder = journey.workspace_folder(&thread).await?;
     for repo in [&linked, &other] {
-        let before = journey
-            .count("[data-testid=workspace-repo][data-kind=link]")
-            .await?;
-        journey
-            .type_into(
-                "[data-testid=add-repo-path]",
-                &repo.path().to_string_lossy(),
-            )
-            .await?;
-        journey.click("[data-testid=add-repo-submit]").await?;
-        journey
-            .until("the new link", async |page| {
-                Ok((page
-                    .count("[data-testid=workspace-repo][data-kind=link]")
-                    .await?
-                    > before)
-                    .then_some(()))
-            })
-            .await?;
-        journey.add_repo_answered().await?;
+        let name = repo.path().file_name().unwrap_or_default();
+        std::os::unix::fs::symlink(repo.path(), folder.join(name))?;
     }
+    journey.workspace_folder(&thread).await?;
+    journey
+        .until("the two links", async |page| {
+            let links = page
+                .count("[data-testid=workspace-folder][data-link=true]")
+                .await?;
+            Ok((links == 2).then_some(()))
+        })
+        .await?;
     journey.fits("[data-widget=\"omfp:workspace\"]").await?;
     journey.screenshot("g-workspace-linked").await?;
     journey.screenshot("fix1-workspace-widget").await?;
     journey.screenshot("paths-workspace").await?;
-    // The add control's path field, completing a folder to link.
-    let (_folder, typed) = completion_folder()?;
-    journey
-        .type_into("[data-testid=add-repo-path]", &typed)
-        .await?;
-    journey
-        .until("three completions", async |page| {
-            Ok((page
-                .count("[data-testid=path-option][data-kind=directory]")
-                .await?
-                == 3)
-                .then_some(()))
-        })
-        .await?;
-    journey.screenshot("paths-workspace-completion").await?;
-    journey.click("[data-testid=composer-input]").await?;
-    journey.gone("[data-testid=path-option]").await?;
 
     journey.send("build it").await?;
     // Approvals (bash, and the ask tool if it needs one) until the question's form card shows (titled by its legend);

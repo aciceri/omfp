@@ -1,35 +1,29 @@
-//! The desktop layout at 1100, 1440 and 1920 px (E2E-38), headless Chromium (omp and git for real: the rows need git statuses): the workspace
-//! widget's repository rows with a long name, a dirty status, an origin and an "also in" warning never draw one cell
-//! over another nor past the row (UI-453); the side tab bar stays one row (UI-452); floating panels open below the
-//! view's top bars and do not hide each other's title bars (UI-454). The composer and the transcript (E2E-41) at 1100,
-//! 1280, 1440 and 1920 px: the composer's buttons on one row, the primary last at its bottom-right, idle and busy
+//! The desktop layout at 1100, 1440 and 1920 px (E2E-38), headless Chromium: the workspace widget's folder rows with
+//! a long name and a link's long target never draw one cell over another nor past the row (UI-453); the side tab bar
+//! stays one row (UI-452); floating panels open below the view's top bars and do not hide each other's title bars
+//! (UI-454). The composer and the transcript (E2E-41) at 1100, 1280, 1440 and 1920 px: the composer's buttons on one
+//! row, the primary last at its bottom-right, idle and busy
 //! alike (UI-480, UI-481), and the transcript's column where the composer's is (UI-485). Screenshots land in the run's
 //! screenshot directory (`e2e::screenshot_dir`) as `omfp-desktop-<width>.png`, `omfp-desktop-<width>-panels.png` and
 //! `omfp-composer-<width>-<state>.png`; nothing compares pixels.
 
 use e2e::{Journey, OLD_SIDE_WIDGETS, row};
 use fake_llm::{Reply, Step};
-use omfp_protocol::method::{ThreadsCreate, ViewsMount, WorkspacesAddRepo};
-use omfp_protocol::{
-    AddRepoParams, CreateThreadParams, CreateWorkspaceParams, MountParams, RepoSource,
-    ThreadWorkspace,
-};
-use omfp_testkit::TempRepo;
+use omfp_protocol::method::{ThreadsCreate, ViewsMount};
+use omfp_protocol::{CreateThreadParams, CreateWorkspaceParams, MountParams, ThreadWorkspace};
 use serde_json::Value;
 use thirtyfour::prelude::Key;
 
-/// The repository name of the QA report that broke the rows.
+/// The folder name of the QA report that broke the rows.
 const LONG: &str = "infra-terraform-modules-shared-configuration";
-/// The other workspace linking the same checkout: the row's "also in" warning names it.
-const OTHER: &str = "web-client-redesign";
 
-/// A thread in a new workspace `name`, linking `link` when given.
-fn new_thread(name: &str, link: Option<String>) -> CreateThreadParams {
+/// A thread in a new workspace `name`.
+fn new_thread(name: &str) -> CreateThreadParams {
     CreateThreadParams {
         title: None,
         workspace: ThreadWorkspace::New(CreateWorkspaceParams {
             name: Some(name.to_owned()),
-            link,
+            link: None,
         }),
         model: None,
         thinking_level: None,
@@ -39,45 +33,28 @@ fn new_thread(name: &str, link: Option<String>) -> CreateThreadParams {
     }
 }
 
-/// Two workspaces sharing the dirty checkout `shared`: the selected thread's links it as [`LONG`] next to `other`;
-/// returns the selected thread's workspace id.
-async fn workspaces(
-    journey: &Journey,
-    shared: &TempRepo,
-    other: &TempRepo,
-) -> anyhow::Result<String> {
-    let path = |repo: &TempRepo| repo.path().to_string_lossy().into_owned();
+/// A workspace whose folder holds [`LONG`], a link to `target`, next to the plain folder `api-server`; returns its id
+/// once the Workspace widget lists both.
+async fn workspace(journey: &Journey, target: &std::path::Path) -> anyhow::Result<String> {
     let mut connection = journey.connect().await?;
-    connection
-        .call::<ThreadsCreate>(new_thread(OTHER, Some(path(shared))))
-        .await?;
     let thread = connection
-        .call::<ThreadsCreate>(new_thread("desktop-layout", None))
+        .call::<ThreadsCreate>(new_thread("desktop-layout"))
         .await?;
-    for (name, repo) in [(LONG, shared), ("api-server", other)] {
-        connection
-            .call::<WorkspacesAddRepo>(AddRepoParams {
-                workspace_id: thread.workspace_id.clone(),
-                name: Some(name.to_owned()),
-                source: RepoSource::Link { path: path(repo) },
-            })
-            .await?;
-    }
     connection.close().await?;
+    let folder = journey.workspace_folder(&thread.id).await?;
+    std::os::unix::fs::symlink(target, folder.join(LONG))?;
+    std::fs::create_dir(folder.join("api-server"))?;
+    // A rescan: the folder's entries reach the index.
+    journey.workspace_folder(&thread.id).await?;
     journey.click(&row(&thread.id)).await?;
     journey.opened(&thread.id).await?;
     journey.side_widgets(&OLD_SIDE_WIDGETS).await?;
-    let long = format!("[data-testid=workspace-repo][data-name=\"{LONG}\"]");
+    let long = format!("[data-testid=workspace-folder][data-link=true][data-name=\"{LONG}\"]");
     journey
-        .until("the long row with its status and warning", async |page| {
-            let ready = page
-                .count(&format!(
-                    "{long} [data-testid=git-status], {long} [data-testid=shared-repo]"
-                ))
-                .await?
-                == 2;
-            Ok(ready.then_some(()))
-        })
+        .element(&format!("{long} [data-testid=folder-target]"))
+        .await?;
+    journey
+        .element("[data-testid=workspace-folder][data-name=api-server]")
         .await?;
     Ok(thread.workspace_id)
 }
@@ -90,12 +67,11 @@ async fn none(journey: &Journey, what: &str, script: &str) -> anyhow::Result<()>
     Ok(())
 }
 
-/// Every repository row: no two of its parts overlap, none runs past the row, none is cut (UI-453).
+/// Every folder row: no two of its parts overlap, none runs past the row, none is cut (UI-453).
 const ROWS: &str = "
-const parts = ['.omfp-workspace__repo-name', '[data-testid=repo-kind]', '[data-testid=git-status]',
-  '[data-testid=remove-repo]', '[data-testid=repo-branch]', '[data-testid=repo-origin]', '[data-testid=shared-repo]'];
+const parts = ['.omfp-workspace__entry-icon', '.omfp-workspace__entry-name', '.omfp-workspace__target'];
 const out = [];
-for (const row of document.querySelectorAll('[data-widget=\"omfp:workspace\"] [data-testid=workspace-repo]')) {
+for (const row of document.querySelectorAll('[data-widget=\"omfp:workspace\"] [data-testid=workspace-folder]')) {
   const box = row.getBoundingClientRect();
   const shown = parts.map((css) => [css, row.querySelector(css)]).filter(([, e]) => e !== null)
     .map(([css, e]) => [css, e, e.getBoundingClientRect()]);
@@ -141,7 +117,7 @@ async fn window(journey: &Journey, width: u32) -> anyhow::Result<()> {
 /// The rows and the side tabs at `width`, then a screenshot.
 async fn layout_at(journey: &Journey, width: u32) -> anyhow::Result<()> {
     window(journey, width).await?;
-    none(journey, &format!("repository rows at {width} px"), ROWS).await?;
+    none(journey, &format!("folder rows at {width} px"), ROWS).await?;
     journey.fits("[data-widget=\"omfp:workspace\"]").await?;
     none(journey, &format!("side tabs at {width} px"), SIDE_TABS).await?;
     journey.screenshot(&format!("desktop-{width}")).await?;
@@ -211,14 +187,15 @@ async fn panels_at(journey: &Journey, workspace_id: &str, width: u32) -> anyhow:
 
 // spec: E2E-38, UI-452, UI-453, UI-454, TST-111
 #[tokio::test(flavor = "multi_thread")]
-async fn repository_rows_side_tabs_and_floating_panels_at_desktop_widths() -> anyhow::Result<()> {
-    let shared = TempRepo::new()?;
-    std::fs::write(shared.path().join("README.md"), "changed\n")?;
-    let other = TempRepo::new()?;
+async fn folder_rows_side_tabs_and_floating_panels_at_desktop_widths() -> anyhow::Result<()> {
+    // The link's target, a long path: the row's target wraps, never cut nor drawn over the name.
+    let checkouts = tempfile::tempdir()?;
+    let target = checkouts.path().join("checkouts").join(LONG);
+    std::fs::create_dir_all(&target)?;
     let journey = Journey::start(Vec::new()).await?;
     journey.connected().await?;
     journey.scheme("light").await?;
-    let workspace_id = workspaces(&journey, &shared, &other).await?;
+    let workspace_id = workspace(&journey, &target).await?;
     for width in [1920, 1440, 1100] {
         layout_at(&journey, width).await?;
     }
@@ -227,7 +204,7 @@ async fn repository_rows_side_tabs_and_floating_panels_at_desktop_widths() -> an
     settled(&journey, "floating panels at 1920 px", PANELS).await?;
     journey.screenshot("desktop-1920-panels").await?;
     journey
-        .finish("desktop layout: repository rows, side tabs, floating panels")
+        .finish("desktop layout: folder rows, side tabs, floating panels")
         .await
 }
 

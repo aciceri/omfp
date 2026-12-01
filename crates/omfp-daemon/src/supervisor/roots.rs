@@ -1,4 +1,4 @@
-//! Root sync (DMN-029): a running omp's roots follow the repositories of its workspace through the local commands
+//! Root sync (DMN-029): a running omp's roots follow the top-level folders of its workspace through the local commands
 //! `/add-dir` and `/remove-dir`, whose one `command_output` answers the daemon and stays out of the thread's log. The
 //! frames carry no id, so an output is the command's only when its text is one omp 19.4.0 writes for that command
 //! and path (`slash-commands/builtin-lifecycle.ts`); any other output, such as a background `/mcp reauth`'s, goes on
@@ -14,7 +14,7 @@ use tracing::warn;
 
 use super::{Actor, OUTPUT_WAIT, Result, Supervisor, SupervisorError, blocking, lock};
 use crate::agent::AgentProcess;
-use crate::workspaces::Discovered;
+use crate::workspaces::root_paths;
 
 /// One local command of a root sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,7 +78,7 @@ pub(super) struct PendingRoot {
 }
 
 impl Supervisor {
-    /// Brings the live process's roots in line with the repositories discovered in its workspace (DMN-029):
+    /// Brings the live process's roots in line with the top-level folders of its workspace (DMN-029):
     /// `/add-dir` for new ones, `/remove-dir` for roots that disappeared, through `prompt` (local commands). omp
     /// refuses them while the agent streams, so a busy thread syncs once its session settles. A process still starting
     /// is waited for (it holds the lifecycle lock), since its flags come from a scan made before. A stopped thread
@@ -101,7 +101,8 @@ impl Supervisor {
         let (desired, recorded) = self
             .stores(move |inner| {
                 let thread = inner.threads.get(&thread_id)?;
-                let desired = root_paths(&inner.workspaces.discovered(&thread.workspace_id)?);
+                let folder = inner.workspaces.get(&thread.workspace_id)?.path;
+                let desired = root_paths(&folder, &inner.workspaces.folders(&thread.workspace_id)?);
                 Ok::<_, SupervisorError>((desired, inner.threads.roots(&thread_id)?))
             })
             .await?;
@@ -189,16 +190,6 @@ impl Supervisor {
             drop(actor.lifecycle.lock().await);
         }
     }
-}
-
-/// The `--add-dir` roots for a workspace's repositories: every one but the folder itself, by its path inside the
-/// workspace (DMN-029).
-pub(super) fn root_paths(repos: &[Discovered]) -> Vec<PathBuf> {
-    repos
-        .iter()
-        .filter(|repo| !repo.is_root)
-        .map(|repo| repo.path.clone())
-        .collect()
 }
 
 #[cfg(test)]

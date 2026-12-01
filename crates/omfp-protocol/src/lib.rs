@@ -30,21 +30,19 @@ pub use auth::{
     OmpLogin, OmpLogins, ProviderRef,
 };
 pub use dto::{
-    AllThreads, BuiltinTheme, CreatedBy, DaemonSettings, Density, DiffPage, FileCandidate,
-    FileCandidates, FileChange, FileContent, FileDiff, FileKind, FileMatch, FileStatus,
-    FileWritten, FontSettings, ForkOrigin, GitStatus, IndexSnapshot, JobCounts, JobDefinition,
-    JobInfo, JobLine, JobPrompt, JobRunStatus, JobRuns, JobState, JobStatus, JobStream, JobTrigger,
-    JobView, JobViewStatus, JobsState, KeymapEntry, KeymapMode, LiveVoice, MissedPolicy, Motion,
-    NotificationMode, PathEntry, PromptThread, Provenance, RecentThreads, RepoKind, RepoStatus,
-    RestartPolicy, RestartReason, RunInfo, RunTrigger, SeenRepository, Settings, Skin,
+    AllThreads, BuiltinTheme, CreatedBy, DaemonSettings, Density, FileCandidate, FileCandidates,
+    FileContent, FileKind, FileMatch, FileWritten, FontSettings, ForkOrigin, IndexSnapshot,
+    JobCounts, JobDefinition, JobInfo, JobLine, JobPrompt, JobRunStatus, JobRuns, JobState,
+    JobStatus, JobStream, JobTrigger, JobView, JobViewStatus, JobsState, KeymapEntry, KeymapMode,
+    LiveVoice, MissedPolicy, Motion, NotificationMode, PathEntry, PromptThread, Provenance,
+    RecentThreads, RestartPolicy, RestartReason, RunInfo, RunTrigger, Settings, Skin,
     TerminalCursor, TerminalInfo, TerminalScreen, TerminalState, TerminalStatus, Theme,
     ThreadSummary, TitleSource, UiSettings, ViewsState, WidgetInfo, WidgetSource, Workspace,
-    WorkspaceBinding, WorkspaceRepo,
+    WorkspaceBinding, WorkspaceFolder,
 };
 pub use envelope::{
     ErrorBody, ErrorCode, EventFrame, IndexEvent, JobEvent, JobsEvent, ProtocolError, Request,
-    Response, ServerFrame, TerminalEvent, TopicEvent, TransientEvent, ViewsEvent, WorkspaceEvent,
-    decode_request,
+    Response, ServerFrame, TerminalEvent, TopicEvent, TransientEvent, ViewsEvent, decode_request,
 };
 pub use lists::{ListThreadsParams, ThreadList, WorkspaceList};
 pub use mcp::{
@@ -53,22 +51,20 @@ pub use mcp::{
 };
 pub use method::{Call, METHODS, Method, method_description, method_schemas};
 pub use params::{
-    AddRepoParams, ApprovalMode, BashParams, BtwParams, CloseJobs, CompactParams,
-    CompletePathParams, CopyWidgetParams, CreateThreadParams, CreateWorkspaceParams,
-    DefineJobParams, Empty, EnableJobParams, FindFileParams, ForkParams, GoalParams, HelloParams,
-    HelloResult, InteractionResponse, JobNameParams, JobRef, JobRemoveParams, JobRunsParams,
-    LabelParams, LiveConnectParams, LiveConnected, LiveMuteParams, LiveMuted, LiveStartParams,
-    LiveStarted, MessageParams, NavigateParams, PathCompletions, Position, PromptBehavior,
-    PromptParams, PromptResult, QueueMessageParams, ReadFileParams, RemoveRepoParams,
-    RemoveWorkspaceParams, ReorderThreadParams, ReorderWorkspaceParams, RepoRef, RepoSource,
-    RepoSuggestions, ReportWidgetsParams, RespondParams, SearchThreadsParams, SetModelParams,
-    SetSettingsParams, SetThinkingParams, SetViewsParams, SetWidgetStateParams, StartJobParams,
-    StartTerminalParams, SubagentMessagesParams, SubagentRef, SubagentSteerParams, SubscribeParams,
-    SubscribeResult, SuggestReposParams, TerminalInputParams, TerminalRef, TerminalResizeParams,
-    TerminalScreenParams, ThreadCloseParams, ThreadGit, ThreadRef, ThreadSearchResult,
-    ThreadSearchResults, ThreadWorkspace, TopicParams, UpdateThreadParams, UpdateWorkspaceParams,
-    WidgetCopied, WidgetJobReport, WidgetReport, WidgetReportState, WorkspaceDiffParams,
-    WorkspaceRef, WriteFileParams,
+    ApprovalMode, BashParams, BtwParams, CloseJobs, CompactParams, CompletePathParams,
+    CopyWidgetParams, CreateThreadParams, CreateWorkspaceParams, DefineJobParams, Empty,
+    EnableJobParams, FindFileParams, ForkParams, GoalParams, HelloParams, HelloResult,
+    InteractionResponse, JobNameParams, JobRef, JobRemoveParams, JobRunsParams, LabelParams,
+    LiveConnectParams, LiveConnected, LiveMuteParams, LiveMuted, LiveStartParams, LiveStarted,
+    MessageParams, NavigateParams, PathCompletions, Position, PromptBehavior, PromptParams,
+    PromptResult, QueueMessageParams, ReadFileParams, RemoveWorkspaceParams, ReorderThreadParams,
+    ReorderWorkspaceParams, ReportWidgetsParams, RespondParams, SearchThreadsParams,
+    SetModelParams, SetSettingsParams, SetThinkingParams, SetViewsParams, SetWidgetStateParams,
+    StartJobParams, StartTerminalParams, SubagentMessagesParams, SubagentRef, SubagentSteerParams,
+    SubscribeParams, SubscribeResult, TerminalInputParams, TerminalRef, TerminalResizeParams,
+    TerminalScreenParams, ThreadCloseParams, ThreadRef, ThreadSearchResult, ThreadSearchResults,
+    ThreadWorkspace, TopicParams, UpdateThreadParams, UpdateWorkspaceParams, WidgetCopied,
+    WidgetJobReport, WidgetReport, WidgetReportState, WorkspaceRef, WriteFileParams,
 };
 pub use params::{CardAnswer, CardAnswerParams, CompileWidgetParams, CompiledWidget, ViewsFile};
 pub use params::{FileErrorReport, ViewErrors, WatchParams, WindowFileErrors};

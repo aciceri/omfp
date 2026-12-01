@@ -1485,10 +1485,8 @@ async fn a_restored_audio_tab_keeps_the_desktop_responsive_and_can_be_closed() {
     use omfp_daemon::config::Config;
     use omfp_daemon::git::FakeGit;
     use omfp_daemon::{Ports, start_with};
-    use omfp_protocol::method::{ThreadGit, ThreadsCreate, WorkspacesRescan};
-    use omfp_protocol::{
-        CreateThreadParams, CreateWorkspaceParams, ThreadRef, ThreadWorkspace, WorkspaceRef,
-    };
+    use omfp_protocol::method::{ThreadsCreate, WorkspacesRescan};
+    use omfp_protocol::{CreateThreadParams, CreateWorkspaceParams, ThreadWorkspace, WorkspaceRef};
     use std::sync::Arc;
 
     let dir = tempfile::tempdir().unwrap();
@@ -1554,15 +1552,9 @@ export default function init(omfp) {
         })
         .await
         .unwrap();
-    let git = client
-        .call::<ThreadGit>(ThreadRef {
-            thread_id: thread.id.clone(),
-        })
-        .await
-        .unwrap();
     let workspace = client
         .call::<WorkspacesRescan>(WorkspaceRef {
-            workspace_id: git.workspace_id,
+            workspace_id: thread.workspace_id,
         })
         .await
         .unwrap();
@@ -1787,10 +1779,8 @@ async fn desktop_file_viewers_open_restore_and_close() {
     use omfp_daemon::config::Config;
     use omfp_daemon::git::FakeGit;
     use omfp_daemon::{Ports, start_with};
-    use omfp_protocol::method::{ThreadGit, ThreadsCreate, WorkspacesRescan};
-    use omfp_protocol::{
-        CreateThreadParams, CreateWorkspaceParams, ThreadRef, ThreadWorkspace, WorkspaceRef,
-    };
+    use omfp_protocol::method::{ThreadsCreate, WorkspacesRescan};
+    use omfp_protocol::{CreateThreadParams, CreateWorkspaceParams, ThreadWorkspace, WorkspaceRef};
     use std::sync::Arc;
 
     let dir = tempfile::tempdir().unwrap();
@@ -1826,15 +1816,9 @@ async fn desktop_file_viewers_open_restore_and_close() {
         })
         .await
         .unwrap();
-    let thread_git = client
-        .call::<ThreadGit>(ThreadRef {
-            thread_id: thread.id.clone(),
-        })
-        .await
-        .unwrap();
     let workspace = client
         .call::<WorkspacesRescan>(WorkspaceRef {
-            workspace_id: thread_git.workspace_id.clone(),
+            workspace_id: thread.workspace_id.clone(),
         })
         .await
         .unwrap();
@@ -1930,12 +1914,12 @@ async fn desktop_file_viewers_open_restore_and_close() {
     ] {
         std::fs::write(viewers.join(name), text).unwrap();
     }
-    git.add_repo(folder, "main");
+    git.init(folder);
     git.commit_file(folder, "viewers/large.bmp", &matrix_bmp(false));
     std::fs::write(viewers.join("large.bmp"), matrix_bmp(true)).unwrap();
     client
         .call::<WorkspacesRescan>(WorkspaceRef {
-            workspace_id: thread_git.workspace_id,
+            workspace_id: thread.workspace_id,
         })
         .await
         .unwrap();

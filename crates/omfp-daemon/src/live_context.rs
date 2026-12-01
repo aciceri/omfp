@@ -54,8 +54,8 @@ const ESCAPES: [(&str, &str); 3] = [
 pub struct About {
     pub workspace: String,
     pub folder: std::path::PathBuf,
-    /// The workspace's repositories, by name.
-    pub repositories: Vec<String>,
+    /// The workspace's top-level folders, by name.
+    pub folders: Vec<String>,
     /// The thread's chosen `provider/id`, if any.
     pub model: Option<String>,
 }
@@ -168,7 +168,7 @@ pub fn window_context(identity: &str, user: &LiveUser) -> Vec<String> {
     chunks
 }
 
-/// The `<about>` section (DMN-117): omfp, the voice and the agent, the workspace with its repositories, and the agent's
+/// The `<about>` section (DMN-117): omfp, the voice and the agent, the workspace with its folders, and the agent's
 /// model (the thread's choice, else the one of its last answer). Every tag opener is escaped for omp's renderer.
 fn about_section(about: &About, state: &ThreadState) -> String {
     let model = about.model.clone().or_else(|| {
@@ -186,10 +186,10 @@ fn about_section(about: &About, state: &ThreadState) -> String {
                 _ => None,
             })
     });
-    let repositories = if about.repositories.is_empty() {
+    let folders = if about.folders.is_empty() {
         "none".to_owned()
     } else {
-        about.repositories.join(", ")
+        about.folders.join(", ")
     };
     let model = model.map_or_default(|model| format!("Agent model: {model}\n"));
     let section = format!(
@@ -200,7 +200,7 @@ fn about_section(about: &About, state: &ThreadState) -> String {
          reports. The agent is omp on that computer, working in this thread's workspace with its own model: it reads \
          and changes files, runs commands and tools, and reaches the user's notes and data from there.\n\
          Workspace: {} (folder {})\n\
-         Repositories: {repositories}\n\
+         Folders: {folders}\n\
          {model}</about>\n",
         about.workspace,
         about.folder.display(),
@@ -903,7 +903,7 @@ mod tests {
         About {
             workspace: "omfp".into(),
             folder: "/home/u/ws".into(),
-            repositories: vec!["api".into(), "web".into()],
+            folders: vec!["api".into(), "web".into()],
             model: None,
         }
     }
@@ -964,16 +964,16 @@ mod tests {
         assert!(section.starts_with("\n<about>\nYou are omfp's voice. omfp is the user's app"));
         assert!(section.contains("only your speech model is OpenAI's"));
         assert!(section.ends_with(
-            "Workspace: omfp (folder /home/u/ws)\nRepositories: api, web\nAgent model: anthropic/claude-x\n</about>\n"
+            "Workspace: omfp (folder /home/u/ws)\nFolders: api, web\nAgent model: anthropic/claude-x\n</about>\n"
         ));
         let chosen = About {
             model: Some("openai/gpt-y".into()),
-            repositories: Vec::new(),
+            folders: Vec::new(),
             ..about()
         };
         assert!(
             about_section(&chosen, &answered)
-                .ends_with("Repositories: none\nAgent model: openai/gpt-y\n</about>\n"),
+                .ends_with("Folders: none\nAgent model: openai/gpt-y\n</about>\n"),
             "the thread's choice wins"
         );
         assert!(!about_section(&about(), &ThreadState::default()).contains("Agent model"));

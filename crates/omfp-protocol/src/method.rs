@@ -10,8 +10,8 @@ use serde_json::{Map, Value, json};
 use std::fmt::Debug;
 
 use crate::dto::{
-    DiffPage, FileCandidates, FileContent, FileWritten, GitStatus, JobInfo, JobRuns, JobView,
-    JobsState, RunInfo, Settings, TerminalInfo, TerminalScreen, Theme, ThreadSummary, Workspace,
+    FileCandidates, FileContent, FileWritten, JobInfo, JobRuns, JobView, JobsState, RunInfo,
+    Settings, TerminalInfo, TerminalScreen, Theme, ThreadSummary, Workspace,
 };
 use crate::{activity, auth, lists, mcp, params, session, windows};
 use omfp_core::wire;
@@ -133,29 +133,20 @@ methods! {
     /// Sets whether the live subscription of a `thread/<id>` topic watches the thread, without a new snapshot
     /// (PRT-223): `false` when the window only keeps it for a quick return, `true` when a widget shows it again.
     Watch = "watch" (params::WatchParams) -> params::Empty;
-    /// Repositories seen in any workspace, most recent first (DMN-021).
-    ReposSuggest = "repos.suggest" (params::SuggestReposParams) -> params::RepoSuggestions;
     /// Child directories of a path on the daemon host (DMN-021).
     FsComplete = "fs.complete" (params::CompletePathParams) -> params::PathCompletions;
-    /// Creates a workspace: a new folder under the workspaces root, optionally holding a link to a repository.
+    /// Creates a workspace: a new folder under the workspaces root, optionally holding a link to a directory.
     WorkspacesCreate = "workspaces.create" (params::CreateWorkspaceParams) -> Workspace;
     /// Renames a workspace.
     WorkspacesUpdate = "workspaces.update" (params::UpdateWorkspaceParams) -> Workspace;
-    /// Removes a workspace without threads: its repositories, then its folder.
+    /// Removes a workspace without threads and its folder (links unlinked, never followed).
     WorkspacesRemove = "workspaces.remove" (params::RemoveWorkspaceParams) -> params::Empty;
-    /// Scans the workspace folder for repositories again.
+    /// Lists the workspace folder's top-level folders again.
     WorkspacesRescan = "workspaces.rescan" (params::WorkspaceRef) -> Workspace;
-    /// Adds a repository to a workspace: link, worktree or clone.
-    WorkspacesAddRepo = "workspaces.add_repo" (params::AddRepoParams) -> Workspace;
-    /// Removes a repository from a workspace.
-    WorkspacesRemoveRepo = "workspaces.remove_repo" (params::RemoveRepoParams) -> Workspace;
-    /// Git status of one repository of a workspace.
-    WorkspacesStatus = "workspaces.status" (params::RepoRef) -> GitStatus;
-    /// One page of the diff of one repository of a workspace.
-    WorkspacesDiff = "workspaces.diff" (params::WorkspaceDiffParams) -> DiffPage;
     /// A file of a workspace with its hash and `HEAD` text (DMN-089).
     WorkspacesReadFile = "workspaces.read_file" (params::ReadFileParams) -> FileContent;
-    /// Files across every repository and the workspace folder: strict name/path lookup or fuzzy path search (DMN-092).
+    /// Files across the workspace folder and its git working trees: strict name/path lookup or fuzzy path search
+    /// (DMN-092).
     WorkspacesFindFile = "workspaces.find_file" (params::FindFileParams) -> FileCandidates;
     /// Writes a file of a workspace unless it changed since it was read (DMN-090).
     WorkspacesWriteFile = "workspaces.write_file" (params::WriteFileParams) -> FileWritten;
@@ -228,8 +219,6 @@ methods! {
     ThreadBtw = "thread.btw" (params::BtwParams) -> wire::BtwResult as Value;
     /// Runs a shell command in the session (omp `bash`).
     ThreadBash = "thread.bash" (params::BashParams) -> wire::BashResult as Value;
-    /// Git status of every repository of the thread's workspace.
-    ThreadGit = "thread.git" (params::ThreadRef) -> params::ThreadGit;
     /// omp's full session state (`get_state`, with tool definitions and system prompt: tens of KB); starts omp.
     ThreadState = "thread.state" (params::ThreadRef) -> wire::SessionState as Value;
     /// The small facts of the thread's omp session (id, file, model, state, usage) without starting omp (PRT-125).

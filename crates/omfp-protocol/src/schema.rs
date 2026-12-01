@@ -5,10 +5,10 @@
 use schemars::schema_for;
 use serde_json::{Map, Value};
 
-use crate::dto::{IndexSnapshot, JobState, JobsState, RepoStatus, TerminalState, ViewsState};
+use crate::dto::{IndexSnapshot, JobState, JobsState, TerminalState, ViewsState};
 use crate::envelope::{
     ErrorBody, ErrorCode, IndexEvent, JobEvent, JobsEvent, TerminalEvent, TransientEvent,
-    ViewsEvent, WorkspaceEvent,
+    ViewsEvent,
 };
 use crate::topic::Topic;
 use crate::windows::WindowRequest;
@@ -20,8 +20,6 @@ pub fn type_schemas() -> Value {
         ("Topic", schema_for!(Topic)),
         ("IndexSnapshot", schema_for!(IndexSnapshot)),
         ("IndexEvent", schema_for!(IndexEvent)),
-        ("RepoStatus", schema_for!(RepoStatus)),
-        ("WorkspaceEvent", schema_for!(WorkspaceEvent)),
         ("ViewsState", schema_for!(ViewsState)),
         ("ViewsEvent", schema_for!(ViewsEvent)),
         ("JobState", schema_for!(JobState)),

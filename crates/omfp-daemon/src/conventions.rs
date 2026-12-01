@@ -8,30 +8,27 @@ use std::path::{Path, PathBuf};
 
 use crate::paths::{DataDir, replace_file};
 
-/// The daemon's workspace conventions for the agent of a thread living in workspace `name`, `id` and `path`.
+/// The daemon's workspace conventions for the agent of a thread living in workspace `name`, `id` and `path`: a
+/// workspace is a folder whose top-level folders are workspace roots (DMN-030), and committing names the repository's
+/// folder ([`COMMIT_RULE`]).
 #[must_use]
 pub fn workspace_conventions(name: &str, id: &str, path: &Path) -> String {
     let path = path.display();
     format!(
         "# omfp workspace\n\
          \n\
-         You work in the omfp workspace \"{name}\" (ID: {id}), the folder {path} (your working directory). Its \
-         repositories are its top-level entries; omfp finds them there and adds each one as a workspace root.\n\
+         You work in the omfp workspace \"{name}\" (ID: {id}), the folder {path} (your working directory). omfp adds \
+         its top-level folders as workspace roots, so each one's `AGENTS.md` applies.\n\
          \n\
-         - Work on a project from elsewhere: link it with `ln -s <project> {path}/<name>`.\n\
-         - Work on a separate branch: `git -C <repo> worktree add {path}/<name> -b <branch>`.\n\
-         - Get a remote repository: `git clone <url> {path}/<name>`.\n\
-         - Keep repositories at the top level of the workspace: omfp does not look deeper.\n\
          - {COMMIT_RULE}\n\
          - {LSP_RULE}"
     )
 }
 
-/// The commit line of the workspace conventions (AGT-100): the cwd is never a repository, so `commit.draft()` needs
-/// `repo`.
-pub const COMMIT_RULE: &str = "Your working directory is the workspace folder, never a repository: commit with \
-    `commit.draft(repo=\"<repository>\")` (`{ repo }` in JavaScript), naming the repository or worktree folder the \
-    change is in.";
+/// The commit line of the workspace conventions (AGT-100): `commit.draft()` commits in the repository of the cwd,
+/// which the workspace folder usually is not, so it names the repository.
+pub const COMMIT_RULE: &str = "Commit with `commit.draft(repo=\"<folder>\")` (`{ repo }` in JavaScript), naming the \
+    folder of the repository the change is in (`.` when the workspace folder is the repository).";
 
 /// The language servers line of the workspace conventions (AGT-099): where `lsp` finds servers, the quiet fallback
 /// without one, and the docs section saying how to get one.
@@ -280,21 +277,21 @@ mod tests {
 
     // spec: DMN-030
     #[test]
-    fn conventions_name_the_workspace_and_how_to_bring_repositories_in() {
+    fn conventions_name_the_workspace_and_its_folders_as_roots_and_nothing_about_repositories() {
         let text = workspace_conventions("checkout", "01WORKSPACE", Path::new("/ws/checkout"));
         assert!(text.starts_with("# omfp workspace\n"), "{text}");
         assert!(
             text.contains("\"checkout\" (ID: 01WORKSPACE), the folder /ws/checkout"),
             "{text}"
         );
-        for rule in [
-            "top-level entries",
-            "ln -s <project> /ws/checkout/<name>",
-            "worktree add /ws/checkout/<name>",
-            "git clone <url> /ws/checkout/<name>",
-            "does not look deeper",
-        ] {
-            assert!(text.contains(rule), "{rule:?} missing: {text}");
+        assert!(
+            text.contains(
+                "top-level folders as workspace roots, so each one's `AGENTS.md` applies"
+            ),
+            "{text}"
+        );
+        for gone in ["worktree", "git clone", "ln -s", "repositories"] {
+            assert!(!text.contains(gone), "{gone:?} still there: {text}");
         }
         assert!(text.lines().count() <= 10, "short: {text}");
         assert!(!text.ends_with('\n'));
@@ -331,16 +328,17 @@ mod tests {
             "one line: {text}"
         );
         for rule in [
-            "never a repository",
-            "commit.draft(repo=\"<repository>\")",
+            "commit.draft(repo=\"<folder>\")",
             "`{ repo }` in JavaScript",
-            "repository or worktree folder",
+            "the folder of the repository",
         ] {
             assert!(
                 COMMIT_RULE.contains(rule),
                 "{rule:?} missing: {COMMIT_RULE}"
             );
         }
+        assert!(!COMMIT_RULE.contains("worktree"), "{COMMIT_RULE}");
+        assert!(text.ends_with(&format!("- {LSP_RULE}")), "{text}");
     }
 
     // spec: AGT-024, AGT-028, AGT-029, AGT-031, AGT-032, AGT-075, AGT-076, AGT-084

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use omfp_core::wire::{ConfiguredThinkingLevel, ImageContent, ThinkingLevel};
 use omfp_protocol::{
     Call, CloseJobs, CreatedBy, ErrorBody, ErrorCode, JobRunStatus, LiveMuted, MessageParams,
-    PromptBehavior, PromptResult, RunInfo, RunTrigger, ThreadGit, ThreadWorkspace, ThreadsStopped,
+    PromptBehavior, PromptResult, RunInfo, RunTrigger, ThreadWorkspace, ThreadsStopped,
     TitleSource,
 };
 use omp_rpc::{
@@ -159,7 +159,7 @@ pub(super) async fn discard_thread(services: &Services, id: &str) {
 /// Best effort: removes the workspace `threads.create` made for a thread it could not create; the new folder had no
 /// other use.
 async fn remove_new_workspace(services: &Services, workspace_id: String) {
-    let _ = on_workspaces(services, move |all| all.remove(&workspace_id, false)).await;
+    let _ = on_workspaces(services, move |all| all.remove(&workspace_id)).await;
     services.refresh_index_quietly().await;
 }
 
@@ -254,15 +254,6 @@ pub(super) async fn threads(services: &Services, principal: &Principal, call: Ca
             supervisor.delete(&params.thread_id).await?;
             services.refresh_index_quietly().await;
             empty()
-        }
-        Call::ThreadGit(params) => {
-            let thread = on_threads(services, move |all| all.get(&params.thread_id)).await?;
-            services.rescan(&thread.workspace_id).await?;
-            let repos = services.workspace_status(&thread.workspace_id).await?;
-            ok(&ThreadGit {
-                workspace_id: thread.workspace_id,
-                repos,
-            })
         }
         _ => Err(internal("not a threads method")),
     }

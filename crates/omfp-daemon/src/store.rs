@@ -1,10 +1,9 @@
-//! SQLite persistence (02-daemon, "Persistence"): workspace folders, threads and their roots, the repositories seen in
-//! workspaces (DMN-021), settings, widget state (DMN-086); the activity log and prompt history in `history`, declared
-//! jobs' runs in `jobs`.
+//! SQLite persistence (02-daemon, "Persistence"): workspace folders, threads and their roots, settings, widget state
+//! (DMN-086); the activity log and prompt history in `history`, declared jobs' runs in `jobs`.
 //!
 //! Transcripts are not stored here (DMN-012): omp's session files in each thread's `session_dir` are the source of
-//! truth, and the repositories inside a workspace are discovered from its folder (DMN-022). All calls are blocking;
-//! the server layer runs them on blocking tasks.
+//! truth, and the folders inside a workspace are listed from its folder (DMN-022). All calls are blocking; the server
+//! layer runs them on blocking tasks.
 
 mod history;
 mod jobs;
@@ -83,15 +82,6 @@ pub enum Interruption {
     DaemonStop,
     /// omp exited on its own while the daemon ran: a crash, an out-of-memory kill (DMN-377).
     Crash,
-}
-
-/// A repository seen in a workspace (DMN-021).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SeenRepository {
-    /// Canonical path: a link's target or a clone, the main repository of a worktree.
-    pub path: PathBuf,
-    /// Unix milliseconds.
-    pub last_seen_at: i64,
 }
 
 /// A workspace folder (DMN-020).
@@ -188,43 +178,6 @@ impl Store {
     fn conn(&self) -> MutexGuard<'_, Connection> {
         // A panic while holding the lock leaves no open transaction behind (rolled back on drop).
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    // Seen repositories
-
-    /// Records that the repositories at `paths` were seen at `at` (DMN-021); one transaction.
-    pub fn record_seen_repositories(&self, paths: &[PathBuf], at: i64) -> Result<()> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO seen_repositories (path, last_seen_at) VALUES (?1, ?2)
-                 ON CONFLICT (path) DO UPDATE SET last_seen_at = max(last_seen_at, excluded.last_seen_at)",
-            )?;
-            for path in paths {
-                stmt.execute(params![path_str(path)?, at])?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Every seen repository, most recently seen first, then by path.
-    pub fn seen_repositories(&self) -> Result<Vec<SeenRepository>> {
-        query_all(
-            &self.conn(),
-            "SELECT path, last_seen_at FROM seen_repositories ORDER BY last_seen_at DESC, path",
-            [],
-            |row| {
-                Ok(SeenRepository {
-                    path: PathBuf::from(row.get::<_, String>(0)?),
-                    last_seen_at: row.get(1)?,
-                })
-            },
-        )
     }
 
     // Workspaces

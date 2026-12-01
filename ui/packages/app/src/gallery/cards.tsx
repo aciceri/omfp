@@ -139,7 +139,7 @@ export function ToolCards() {
 export function BorderBoxes() {
   return (
     <Section title="Border box" note="UI-187 · title on the border, labelled rule">
-      <BorderBox title="Repositories" level={3}>
+      <BorderBox title="Folders" level={3}>
         A box whose title sits on its top border; the line never runs under the text.
       </BorderBox>
       <BorderBox title="Run a command?" end="0:42">

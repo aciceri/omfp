@@ -9,7 +9,7 @@ import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { DRAFT_MESSAGE, DRAFT_THREAD, draftKey, ERRORS, SELECTED_THREAD, threadActions } from "../../src/sdk/index.ts";
 import { ChatWidget } from "../../src/widgets/chat/index.ts";
 import { HeaderWidget } from "../../src/widgets/header/index.ts";
-import { repo, thread, workspace } from "../support/fixtures.ts";
+import { folder, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost } from "../support/host.tsx";
 import { PointerMedia } from "../support/pointer.ts";
 
@@ -40,7 +40,7 @@ function setup() {
   );
   test.client.connected();
   test.client.index({
-    workspaces: [{ ...workspace("w1", [repo("w1", "fe", "main")]), name: "checkout" }],
+    workspaces: [{ ...workspace("w1", [folder("w1", "fe")]), name: "checkout" }],
     threads: [thread("t1", "older", "w1")],
   });
   test.flush();

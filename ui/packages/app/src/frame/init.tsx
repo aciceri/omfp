@@ -2,7 +2,7 @@
  * The init files in the window (UI-260..UI-263): imports the user's `init.ts` (its
  * version on the `index` topic) and the current workspace's `.omfp/init.ts` (on its `views/<id>` topic) from the
  * daemon's widget base, again when a version or the current workspace changes; gives them the current workspace, its
- * `views.json` and repositories (UI-267); hands thread changes to their listeners; follows the `jobs/<id>` of every
+ * `views.json` and folders (UI-267); hands thread changes to their listeners; follows the `jobs/<id>` of every
  * workspace whose jobs the index counts and hands each run event to their listeners once (UI-748); and shows the
  * banner of a file that failed. What the files add (bindings, views, panels) the frame reads with {@link useInit}.
  */
@@ -11,7 +11,7 @@ import { jobsTopic, type ThreadSummary, type ViewsState } from "@omfp/protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   type InitError,
-  type InitRepo,
+  type InitFolder,
   type InitSnapshot,
   runEventKinds,
   useHost,
@@ -48,18 +48,18 @@ export function InitLoader({
   const base = useWidgetBase();
   const user = useSnapshot((snapshot) => snapshot.index.init);
   const workspace = views?.init ?? null;
-  const repos = useSnapshot((snapshot) =>
-    workspaceId === undefined ? undefined : snapshot.index.workspaces.get(workspaceId)?.repos,
+  const folders = useSnapshot((snapshot) =>
+    workspaceId === undefined ? undefined : snapshot.index.workspaces.get(workspaceId)?.folders,
   );
-  // Only what `omfp.workspace.repos` gives: a new branch or commit must not run the files again.
-  const listed = (repos ?? []).map(({ name, path, kind }): InitRepo => ({ name, path, kind }));
-  const reposKey = JSON.stringify(listed);
+  // Only what `omfp.workspace.folders` gives: a new link target must not run the files again.
+  const listed = (folders ?? []).map(({ name, path }): InitFolder => ({ name, path }));
+  const foldersKey = JSON.stringify(listed);
   const manifest = views?.manifest;
   const manifestError = views?.error;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `reposKey` stands for `listed`
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `foldersKey` stands for `listed`
   const context = useMemo(
-    () => ({ workspaceId, manifest, manifestError, repos: listed }),
-    [workspaceId, manifest, manifestError, reposKey],
+    () => ({ workspaceId, manifest, manifestError, folders: listed }),
+    [workspaceId, manifest, manifestError, foldersKey],
   );
   // Before the loads, so a run reads this context; the user's file first: loads run in call order, and effects in
   // declaration order.

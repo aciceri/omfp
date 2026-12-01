@@ -4,8 +4,8 @@
  *
  * - Model: {@link useSnapshot} and its shorthands read the per-frame snapshot (UI-012); results are immutable
  *   references, stable while unchanged.
- * - Topics: {@link useThread}, {@link useWorkspace}, {@link useViews} and {@link useTopic} follow their topic while mounted
- *   (reference-counted across widgets), with the protocol's replay/snapshot semantics.
+ * - Topics: {@link useThread}, {@link useViews} and {@link useTopic} follow their topic while mounted (reference-counted
+ *   across widgets), with the protocol's replay/snapshot semantics.
  * - Calls: {@link useCall} is the full protocol (`call("thread.prompt", { threadId, text })`); `useCall(method, params)`
  *   its result, shown again from the window's last results while a new mount refreshes it (UI-392).
  * - Window: {@link useWindowState} for window-local state shared by key; {@link useCommand} registers a command for
@@ -16,7 +16,6 @@
 import type { CallMethod, ConnectionStatus, Index, ThreadView, TopicState } from "@omfp/client";
 import {
   type ParamsOf,
-  type RepoStatus,
   type ResultOf,
   type ThreadSummary,
   type Topic,
@@ -24,7 +23,6 @@ import {
   type ViewsState,
   viewsTopic,
   type Workspace,
-  workspaceTopic,
 } from "@omfp/protocol";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Command } from "./commands.ts";
@@ -81,22 +79,16 @@ export function useThread(threadId: string | undefined): ThreadView | undefined 
   return useSnapshot((snapshot) => (threadId === undefined ? undefined : snapshot.threads.get(threadId)));
 }
 
-/** A workspace from the index with the git status of its repositories (`workspace/<id>`, followed while mounted). */
+/** A workspace from the index. */
 export interface WorkspaceData {
   readonly workspace: Workspace | undefined;
-  /** `undefined` until the topic's snapshot arrives. */
-  readonly status: readonly RepoStatus[] | undefined;
 }
 
 export function useWorkspace(workspaceId: string | undefined): WorkspaceData {
-  useTopic(workspaceId === undefined ? undefined : workspaceTopic(workspaceId));
   const workspace = useSnapshot((snapshot) =>
     workspaceId === undefined ? undefined : snapshot.index.workspaces.get(workspaceId),
   );
-  const status = useSnapshot((snapshot) =>
-    workspaceId === undefined ? undefined : snapshot.workspaces.get(workspaceId),
-  );
-  return { workspace, status };
+  return { workspace };
 }
 
 /** A workspace's views manifest, widget folders and widget state (PRT-040), following `views/<id>` while mounted;

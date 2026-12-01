@@ -1,7 +1,7 @@
-//! What request handlers use: the store-backed services, the agent supervisor, and the logs of the `index`,
-//! `workspace/<id>` and `views/<id>` topics. Workspace folders are rescanned here (DMN-023), and a change reaches the
-//! index, the roots of the live threads in the workspace (DMN-029) and its views (`views`, DMN-082); watched
-//! workspaces are polled (`polls`).
+//! What request handlers use: the store-backed services, the agent supervisor, and the logs of the `index` and
+//! `views/<id>` topics. Workspace folders are rescanned here (DMN-023), and a change reaches the index, the roots of
+//! the live threads in the workspace (DMN-029) and its views (`views`, DMN-082); watched workspaces are polled
+//! (`polls`).
 
 mod archive_cleanup;
 mod file_checks;
@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use omfp_protocol::{
-    ErrorBody, GitStatus, IndexEvent, IndexSnapshot, JobCounts, RepoStatus, SetSettingsParams,
-    Settings, Theme, ThreadSummary, Workspace, WorkspaceEvent,
+    ErrorBody, IndexEvent, IndexSnapshot, JobCounts, SetSettingsParams, Settings, Theme,
+    ThreadSummary, Workspace,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -57,11 +57,7 @@ impl Drop for AbortOnDrop {
 /// The `index` topic: workspaces and thread summaries.
 pub(crate) type IndexLog = EventLog<IndexEvent, IndexSnapshot>;
 
-/// A `workspace/<id>` topic: the git status of each repository of the workspace.
-pub(crate) type WorkspaceLog = EventLog<WorkspaceEvent, Vec<RepoStatus>>;
-
 const INDEX_CAPACITY: usize = 512;
-const WORKSPACE_CAPACITY: usize = 16;
 const LIVE_BUFFER: usize = 1024;
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // `EventLog` takes `fn(&mut S, &E)`.
@@ -90,13 +86,6 @@ fn apply_index(state: &mut IndexSnapshot, event: &IndexEvent) {
         IndexEvent::InitChanged { init } => state.init.clone_from(init),
         IndexEvent::ModelsChanged { models } => state.models = Some(*models),
         IndexEvent::LoginChanged { login } => state.login.clone_from(login),
-    }
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)] // `EventLog` takes `fn(&mut S, &E)`.
-fn apply_workspace(state: &mut Vec<RepoStatus>, event: &WorkspaceEvent) {
-    match event {
-        WorkspaceEvent::Status { repos } => state.clone_from(repos),
     }
 }
 
@@ -131,9 +120,6 @@ pub(crate) struct Services {
     pub mcp: crate::mcp_client::McpClient,
     /// Serializes index refreshes so their events never interleave.
     refresh: Arc<tokio::sync::Mutex<()>>,
-    workspace_logs: Arc<Mutex<HashMap<String, Arc<WorkspaceLog>>>>,
-    /// By workspace, the repositories whose git status failed last time, with their error, logged once (DMN-384).
-    repo_errors: Arc<Mutex<HashMap<String, HashMap<String, String>>>>,
     settings: Arc<Mutex<SettingsState>>,
     /// Serializes `settings.set` writes to the config file.
     settings_writes: Arc<tokio::sync::Mutex<()>>,
@@ -210,8 +196,6 @@ impl Services {
             terminals: Terminals::default(),
             mcp,
             refresh: Arc::new(tokio::sync::Mutex::new(())),
-            workspace_logs: Arc::new(Mutex::new(HashMap::new())),
-            repo_errors: Arc::new(Mutex::new(HashMap::new())),
             settings: Arc::new(Mutex::new(SettingsState::default())),
             settings_writes: Arc::new(tokio::sync::Mutex::new(())),
             clock,
@@ -230,8 +214,7 @@ impl Services {
             let list = workspaces.list()?;
             for ws in &list {
                 match workspaces.rescan(&ws.id) {
-                    Ok((view, _)) if view.repos.iter().any(|repo| repo.is_root) => {}
-                    Ok(_) if !ws.path.is_dir() => {}
+                    Ok(_) if !ws.path.is_dir() || crate::workspaces::is_git_root(&ws.path) => {}
                     Ok(_) => {
                         if let Err(error) = crate::widgets::write_default_manifest(&ws.path) {
                             warn!(workspace = %ws.id, %error, "cannot write the default views.json");
@@ -266,9 +249,8 @@ impl Services {
         Ok(services)
     }
 
-    /// Rescans the workspace of every thread that finishes a tool execution and publishes its git status (DMN-023):
-    /// an edit of a tracked file changes nothing the poll's cheap check sees, so the dirty state of `workspace/<id>`
-    /// (UI-025) would otherwise wait for the next full scan.
+    /// Rescans the workspace of every thread that finishes a tool execution (DMN-023), so a folder the agent made or
+    /// linked reaches the index and the thread's roots at once rather than at the next poll.
     pub fn spawn_rescans(&self) -> JoinHandle<()> {
         let mut tool_ends = self.supervisor.subscribe_tool_ends();
         let services = self.clone();
@@ -288,7 +270,7 @@ impl Services {
                             .map_err(ErrorBody::from)
                     })
                     .await?;
-                    services.full_scan(&workspace_id).await
+                    services.rescan(&workspace_id).await.map(drop)
                 }
                 .await;
                 if let Err(error) = result {
@@ -662,81 +644,6 @@ impl Services {
             .with_state(|index| index.workspaces.iter().find(|ws| ws.id == id).cloned())
             .ok_or_else(|| not_found("workspace", id))
     }
-
-    /// The log of `workspace/<id>`, its status refreshed.
-    pub async fn workspace_log(&self, id: &str) -> Result<Arc<WorkspaceLog>, ErrorBody> {
-        self.workspace_status(id).await?;
-        Ok(self.workspace_log_entry(id))
-    }
-
-    fn workspace_log_entry(&self, id: &str) -> Arc<WorkspaceLog> {
-        let mut logs = lock(&self.workspace_logs);
-        Arc::clone(logs.entry(id.to_owned()).or_insert_with(|| {
-            Arc::new(EventLog::new(
-                new_id(),
-                Vec::new(),
-                apply_workspace,
-                WORKSPACE_CAPACITY,
-                LIVE_BUFFER,
-            ))
-        }))
-    }
-
-    /// The git status of every repository of the workspace now (DMN-026), published on its topic when it changed. A
-    /// repository whose status fails is published with its error, the others with their status (DMN-383).
-    pub async fn workspace_status(&self, id: &str) -> Result<Vec<RepoStatus>, ErrorBody> {
-        let workspaces = Arc::clone(&self.workspaces);
-        let workspace_id = id.to_owned();
-        let repos = blocking(move || {
-            let repos = workspaces.discovered(&workspace_id)?;
-            Ok(repos
-                .iter()
-                .map(|repo| {
-                    let read = || -> crate::workspaces::Result<GitStatus> {
-                        let (status, upstream) = workspaces.status(repo)?;
-                        let diff = workspaces.diff(repo)?;
-                        Ok(convert::git_status(&status, upstream.as_deref(), &diff))
-                    };
-                    let (status, error) = match read() {
-                        Ok(status) => (status, None),
-                        Err(error) => (GitStatus::default(), Some(ErrorBody::from(error).message)),
-                    };
-                    RepoStatus {
-                        name: repo.name.clone(),
-                        status,
-                        error,
-                    }
-                })
-                .collect::<Vec<_>>())
-        })
-        .await?;
-        self.log_repo_errors(id, &repos);
-        let log = self.workspace_log_entry(id);
-        if log.with_state(|current| *current != repos) {
-            log.push(WorkspaceEvent::Status {
-                repos: repos.clone(),
-            });
-        }
-        Ok(repos)
-    }
-
-    /// Logs the error of each repository of workspace `id` whose status failed, once per change of its error
-    /// (DMN-384): the polls and the rescans after tool runs read the status again and again.
-    fn log_repo_errors(&self, id: &str, repos: &[RepoStatus]) {
-        let mut known = lock(&self.repo_errors);
-        let previous = known.remove(id).unwrap_or_default();
-        let mut failing = HashMap::new();
-        for repo in repos {
-            let Some(error) = &repo.error else { continue };
-            if previous.get(&repo.name) != Some(error) {
-                warn!(workspace = %id, repo = %repo.name, %error, "cannot read the git status of a repository");
-            }
-            failing.insert(repo.name.clone(), error.clone());
-        }
-        if !failing.is_empty() {
-            known.insert(id.to_owned(), failing);
-        }
-    }
 }
 
 /// The index as stored and scanned now; thread summaries keep their `updated_at` unless something in them changed
@@ -755,40 +662,26 @@ fn load_index(
     let threads = store.threads()?;
     let positions = store.positions()?;
     let position = |id: &str| positions.get(id).copied().unwrap_or_default();
-    let mut scanned = Vec::new();
-    for ws in workspaces.list()? {
-        let repos = workspaces.discovered(&ws.id)?;
-        scanned.push((ws, repos));
-    }
-    // Which workspaces hold each checkout (DMN-027).
-    let mut holders: HashMap<PathBuf, Vec<String>> = HashMap::new();
-    for (ws, repos) in &scanned {
-        for repo in repos {
-            holders
-                .entry(repo.canonical.clone())
-                .or_default()
-                .push(ws.id.clone());
-        }
-    }
-    let workspaces = scanned
+    let workspaces = workspaces
+        .list()?
         .iter()
-        .map(|(ws, repos)| {
+        .map(|ws| -> Result<Workspace, ErrorBody> {
+            let folders = workspaces.folders(&ws.id)?;
             let thread_ids = threads
                 .iter()
                 .filter(|thread| thread.workspace_id == ws.id)
                 .map(|thread| thread.id.clone())
                 .collect();
-            convert::workspace(
+            Ok(convert::workspace(
                 ws,
-                repos,
+                &folders,
                 thread_ids,
-                &holders,
                 &clients,
                 position(&ws.id),
                 counts.get(&ws.id).copied(),
-            )
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, _>>()?;
     let threads = threads
         .iter()
         .map(|thread| {

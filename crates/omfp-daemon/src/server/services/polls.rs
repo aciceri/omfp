@@ -1,11 +1,10 @@
 //! Polling of watched workspaces (DMN-023), with no filesystem watcher: every [`POLL`] the cheap check of each watched
-//! workspace (its [`fingerprint`]), a full scan (the rescan, then the git status of `workspace/<id>`) only when the
-//! fingerprint changed, and a full scan of each watched workspace every [`FULL_SCAN`] anyway (edits outside omfp that
-//! touch no git file). The fingerprint does not see `.omfp/`, so every round also reads the views and widget folders
-//! again (DMN-082; a full scan does it as part of the rescan). A workspace is watched while a client subscribes to
-//! `workspace/<id>`, `views/<id>` or `jobs/<id>` or to the `thread/<id>` of one of its threads, or while one of its
-//! threads runs omp. Every round also looks at the declared jobs file of every workspace, watched or not (DMN-322),
-//! and compares the MCP configs of the running threads with the ones their omp read (DMN-201).
+//! workspace (its [`fingerprint`]), and a rescan only when the fingerprint is new or changed. The fingerprint does
+//! not see `.omfp/`, so every round also reads the views and widget folders again (DMN-082; a rescan does it as part
+//! of its work). A workspace is watched while a client subscribes to `views/<id>` or `jobs/<id>` or to the
+//! `thread/<id>` of one of its threads, or while one of its threads runs omp. Every round also looks at the declared
+//! jobs file of every workspace, watched or not (DMN-322), and compares the MCP configs of the running threads with
+//! the ones their omp read (DMN-201).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -14,7 +13,7 @@ use std::time::Duration;
 
 use omfp_protocol::ErrorBody;
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::MissedTickBehavior;
 use tracing::warn;
 
 use super::{Services, blocking};
@@ -24,16 +23,6 @@ use crate::workspaces::{Fingerprint, fingerprint};
 
 /// How often watched workspaces get the cheap check.
 pub(crate) const POLL: Duration = Duration::from_secs(2);
-
-/// How often a watched workspace gets a full scan whatever its fingerprint.
-pub(crate) const FULL_SCAN: Duration = Duration::from_secs(30);
-
-/// A watched workspace's last full scan.
-struct Scanned {
-    /// Taken after the scan, so files git rewrites while scanning (the index) do not trigger another.
-    fingerprint: Fingerprint,
-    at: Instant,
-}
 
 impl Services {
     /// Polls the watched workspaces until the returned task is aborted (DMN-023).
@@ -52,49 +41,28 @@ impl Services {
         })
     }
 
-    /// One round: a full scan of each watched workspace that has none yet, changed, or is due; the views of the others;
-    /// the jobs files of all.
-    async fn poll(&self, scanned: &mut HashMap<String, Scanned>) -> Result<(), ErrorBody> {
+    /// One round: a rescan of each watched workspace whose fingerprint is new or changed, the views of the others,
+    /// the jobs files of all. `scanned` keeps the fingerprint each watched workspace had at its last rescan.
+    async fn poll(&self, scanned: &mut HashMap<String, Fingerprint>) -> Result<(), ErrorBody> {
         self.supervisor.check_mcp_configs().await;
         // Jobs run without windows: an edit of their file applies whether anyone watches the workspace or not.
         self.declared.poll_files().await;
         let (store, supervisor) = (Arc::clone(&self.store), self.supervisor.clone());
         let watched = blocking(move || watched(&store, &supervisor)).await?;
-        // A workspace watched again starts with a full scan.
+        // A workspace watched again starts with a rescan.
         scanned.retain(|id, _| watched.iter().any(|(watched, _)| watched == id));
         for (id, path) in watched {
-            let due = match scanned.get(&id) {
-                Some(last) if last.at.elapsed() < FULL_SCAN => {
-                    let path = path.clone();
-                    blocking(move || Ok(fingerprint(&path))).await? != last.fingerprint
-                }
-                _ => true,
-            };
-            if !due {
+            // Taken before the rescan: a change while it runs is seen by the next round.
+            let now = blocking(move || Ok(fingerprint(&path))).await?;
+            if scanned.get(&id) == Some(&now) {
                 self.refresh_views(&id).await;
                 continue;
             }
-            if let Err(error) = self.full_scan(&id).await {
+            if let Err(error) = self.rescan(&id).await {
                 warn!(workspace = %id, error = %error.message, "workspace scan failed");
             }
-            let fingerprint = blocking(move || Ok(fingerprint(&path))).await?;
-            scanned.insert(
-                id,
-                Scanned {
-                    fingerprint,
-                    at: Instant::now(),
-                },
-            );
+            scanned.insert(id, now);
         }
-        Ok(())
-    }
-
-    /// The rescan (a change reaches the index and the live threads' roots), then the git status published on
-    /// `workspace/<id>`; also what a tool run's end triggers (`spawn_rescans`) and a written file
-    /// (`workspaces.write_file`, DMN-090).
-    pub(crate) async fn full_scan(&self, id: &str) -> Result<(), ErrorBody> {
-        self.rescan(id).await?;
-        self.workspace_status(id).await?;
         Ok(())
     }
 }
@@ -118,11 +86,11 @@ fn watched(store: &Store, supervisor: &Supervisor) -> Result<Vec<(String, PathBu
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Mutex;
 
     use omfp_core::ThreadEvent;
     use omp_rpc::{RpcAgentEvent, RpcNotification};
     use tempfile::TempDir;
+    use tokio::time::Instant;
 
     use super::*;
     use crate::agent::FakeLauncher;
@@ -137,10 +105,9 @@ mod tests {
         dir: TempDir,
         services: Services,
         launcher: FakeLauncher,
-        git: Arc<FakeGit>,
-        /// The checkouts `git status` ran in, in order.
-        statuses: Arc<Mutex<Vec<PathBuf>>>,
-        /// A workspace holding one fake clone, `app`.
+        /// The rescans the harness itself made.
+        baseline: usize,
+        /// A workspace holding one folder, `app`.
         workspace: String,
         app: PathBuf,
     }
@@ -152,20 +119,14 @@ mod tests {
         let root = dir.path().join("workspaces");
         let store = Arc::new(Store::open(&data.db()).unwrap());
         let threads = Arc::new(Threads::new(Arc::clone(&store), data.clone()));
-        let git = Arc::new(FakeGit::new());
         let workspaces = Arc::new(Workspaces::new(
             Arc::clone(&store),
-            Arc::clone(&git) as Arc<dyn Git>,
+            Arc::new(FakeGit::new()) as Arc<dyn Git>,
             root,
         ));
         let view = workspaces.create(NewWorkspace::new()).unwrap();
         let app = view.workspace.path.join("app");
-        std::fs::create_dir_all(app.join(".git")).unwrap();
-        std::fs::write(app.join(".git/index"), "1").unwrap();
-        git.add_repo(&app, "main");
-        let statuses = Arc::new(Mutex::new(Vec::new()));
-        let seen = Arc::clone(&statuses);
-        git.on_status(move |dir| seen.lock().unwrap().push(dir.to_owned()));
+        std::fs::create_dir_all(&app).unwrap();
         let widgets = Arc::new(crate::widgets::Widgets::new(None));
         let launcher = FakeLauncher::new();
         let supervisor = Supervisor::new(
@@ -187,20 +148,18 @@ mod tests {
         .unwrap();
         Harness {
             dir,
+            baseline: services.workspaces.rescans(),
             services,
             launcher,
-            git,
-            statuses,
             workspace: view.workspace.id,
             app,
         }
     }
 
     impl Harness {
-        /// Full scans of the workspace so far: `git status` runs once in `app` per full scan.
-        fn full_scans(&self) -> usize {
-            let statuses = self.statuses.lock().unwrap();
-            statuses.iter().filter(|dir| **dir == self.app).count()
+        /// The rescans of the workspace folder since the harness was made.
+        fn rescans(&self) -> usize {
+            self.services.workspaces.rescans() - self.baseline
         }
 
         fn thread(&self) -> String {
@@ -211,37 +170,25 @@ mod tests {
                 .id
         }
 
-        fn index_repos(&self) -> Vec<String> {
+        fn index_folders(&self) -> Vec<String> {
             self.services.index.with_state(|index| {
                 index
                     .workspaces
                     .iter()
                     .find(|ws| ws.id == self.workspace)
-                    .map_or_default(|ws| ws.repos.iter().map(|repo| repo.name.clone()).collect())
+                    .map_or_default(|ws| {
+                        ws.folders
+                            .iter()
+                            .map(|folder| folder.name.clone())
+                            .collect()
+                    })
             })
-        }
-
-        fn app_dirty(&self) -> Option<bool> {
-            self.services
-                .workspace_log_entry(&self.workspace)
-                .with_state(|repos| {
-                    repos
-                        .iter()
-                        .find(|repo| repo.name == "app")
-                        .map(|repo| repo.status.dirty)
-                })
         }
     }
 
     /// Lets paused time run to `at` seconds after the start of the test (`start`), between two polls.
     async fn until(start: Instant, at: u64) {
         tokio::time::sleep_until(start + Duration::from_secs(at)).await;
-    }
-
-    fn grow(file: &Path) {
-        let mut text = std::fs::read_to_string(file).unwrap_or_default();
-        text.push('x');
-        std::fs::write(file, text).unwrap();
     }
 
     // spec: DMN-023
@@ -253,7 +200,7 @@ mod tests {
 
         until(start, 61).await;
 
-        assert_eq!(h.full_scans(), 0);
+        assert_eq!(h.rescans(), 0);
     }
 
     // spec: DMN-322
@@ -299,128 +246,79 @@ mod tests {
             }
         };
         assert_eq!((ended.id, ended.status), (run.id, JobRunStatus::Killed));
-        assert_eq!(h.full_scans(), 0, "the workspace was never rescanned");
+        assert_eq!(h.rescans(), 0, "the workspace was never rescanned");
     }
 
-    // spec: DMN-023
+    // spec: DMN-023, DMN-022
     #[tokio::test(start_paused = true)]
-    async fn a_watched_workspace_without_change_gets_a_full_scan_every_30_s_only() {
-        let h = harness().await;
-        let _watch = h.services.supervisor.watch_workspace(&h.workspace);
-        let start = Instant::now();
-        let _polls = AbortOnDrop(h.services.spawn_polls());
-
-        until(start, 1).await;
-        assert_eq!(h.full_scans(), 1, "the first poll scans");
-        until(start, 29).await;
-        assert_eq!(h.full_scans(), 1, "14 cheap checks, nothing changed");
-        until(start, 31).await;
-        assert_eq!(h.full_scans(), 2, "the 30 s full scan");
-    }
-
-    // spec: DMN-023
-    #[tokio::test(start_paused = true)]
-    async fn a_change_seen_by_the_cheap_check_runs_a_full_scan_at_the_next_poll() {
+    async fn a_watched_workspace_is_rescanned_only_when_the_cheap_check_sees_a_change() {
         let h = harness().await;
         let _watch = h.services.supervisor.watch_workspace(&h.workspace);
         let start = Instant::now();
         let _polls = AbortOnDrop(h.services.spawn_polls());
         until(start, 1).await;
         assert_eq!(
-            (h.full_scans(), h.index_repos()),
-            (1, vec!["app".to_owned()])
+            (h.rescans(), h.index_folders()),
+            (1, vec!["app".to_owned()]),
+            "the first poll scans"
         );
+        until(start, 29).await;
+        assert_eq!(h.rescans(), 1, "14 cheap checks, nothing changed");
 
         // A new link (a new top-level entry): the rescan updates the index.
         let lib = h.dir.path().join("src/lib");
         std::fs::create_dir_all(&lib).unwrap();
-        h.git.add_repo(&lib, "main");
         let folder = h.app.parent().unwrap();
         std::os::unix::fs::symlink(&lib, folder.join("lib")).unwrap();
-        until(start, 3).await;
-        assert_eq!(h.full_scans(), 2);
-        assert_eq!(h.index_repos(), ["app", "lib"]);
-
-        // A touched index (git add, commit, checkout…): the git status reaches `workspace/<id>`.
-        assert_eq!(h.app_dirty(), Some(false));
-        h.git.set_dirty(&h.app, true);
-        grow(&h.app.join(".git/index"));
-        until(start, 5).await;
-        assert_eq!(h.full_scans(), 3);
-        assert_eq!(h.app_dirty(), Some(true));
+        until(start, 31).await;
+        assert_eq!(h.rescans(), 2);
+        assert_eq!(h.index_folders(), ["app", "lib"]);
     }
 
     // spec: DMN-023
     #[tokio::test(start_paused = true)]
-    async fn the_fingerprint_is_taken_after_the_scan_so_files_git_rewrites_do_not_loop() {
-        let h = harness().await;
-        // `git status` refreshes the index, as real git does.
-        let index = h.app.join(".git/index");
-        let seen = Arc::clone(&h.statuses);
-        h.git.on_status(move |dir| {
-            seen.lock().unwrap().push(dir.to_owned());
-            grow(&index);
-        });
-        let _watch = h.services.supervisor.watch_workspace(&h.workspace);
-        let start = Instant::now();
-        let _polls = AbortOnDrop(h.services.spawn_polls());
-
-        until(start, 1).await;
-        assert_eq!(h.full_scans(), 1);
-        until(start, 29).await;
-        assert_eq!(h.full_scans(), 1);
-    }
-
-    // spec: DMN-023, UI-025
-    #[tokio::test(start_paused = true)]
-    async fn a_tool_runs_end_publishes_a_dirty_state_the_cheap_check_cannot_see() {
+    async fn a_tool_runs_end_lists_a_new_folder_without_waiting_for_a_poll() {
         let h = harness().await;
         let thread = h.thread();
         h.services.supervisor.start(&thread).await.unwrap();
-        h.services.workspace_log(&h.workspace).await.unwrap();
-        assert_eq!(h.app_dirty(), Some(false));
         let _rescans = AbortOnDrop(h.services.spawn_rescans());
 
-        // The agent's `write` to a tracked file: no top-level entry, no git file changes, no poll runs.
-        h.git.set_dirty(&h.app, true);
+        // The agent's `git clone` makes a folder; no poll runs.
+        std::fs::create_dir(h.app.parent().unwrap().join("shop")).unwrap();
         h.launcher.process(0).emit(vec![tool_end()]);
 
         tokio::time::timeout(Duration::from_secs(10), async {
-            while h.app_dirty() != Some(true) {
+            while h.index_folders() != ["app", "shop"] {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("the tool run's end publishes the dirty state on `workspace/<id>`");
+        .expect("the tool run's end lists the new folder");
     }
 
     // spec: DMN-023
     #[tokio::test(start_paused = true)]
-    async fn only_tools_that_can_change_files_trigger_a_git_scan() {
+    async fn only_tools_that_can_change_files_trigger_a_rescan() {
         let h = harness().await;
         let thread = h.thread();
         h.services.supervisor.start(&thread).await.unwrap();
         let _rescans = AbortOnDrop(h.services.spawn_rescans());
-        let before = h.full_scans();
+        let before = h.rescans();
 
         for name in ["read", "grep", "glob", "web_search", "todo", "ask"] {
             h.launcher.process(0).emit(vec![tool_end_named(name)]);
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
-        assert_eq!(
-            h.full_scans(),
-            before,
-            "read-only tools run no `git status`"
-        );
+        assert_eq!(h.rescans(), before, "read-only tools rescan nothing");
 
         h.launcher.process(0).emit(vec![tool_end_named("edit")]);
         tokio::time::timeout(Duration::from_secs(10), async {
-            while h.full_scans() == before {
+            while h.rescans() == before {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("an `edit` end runs a full scan");
+        .expect("an `edit` end runs a rescan");
     }
 
     fn tool_end_named(name: &str) -> RpcNotification {
@@ -459,26 +357,26 @@ mod tests {
         let start = Instant::now();
         let _polls = AbortOnDrop(h.services.spawn_polls());
         until(start, 1).await;
-        assert_eq!(h.full_scans(), 0);
+        assert_eq!(h.rescans(), 0);
 
         // A client on `thread/<id>`.
         let watch = h.services.supervisor.watch(&thread, 1, true).await.unwrap();
         until(start, 3).await;
-        assert_eq!(h.full_scans(), 1);
+        assert_eq!(h.rescans(), 1);
         drop(watch);
         until(start, 61).await;
-        assert_eq!(h.full_scans(), 1, "unwatched again");
+        assert_eq!(h.rescans(), 1, "unwatched again");
 
-        // The thread's omp runs.
+        // The thread's omp runs (its start lists the folders for its roots).
         h.services.supervisor.start(&thread).await.unwrap();
-        let started = Instant::now();
+        let (started, scans) = (Instant::now(), h.rescans());
         tokio::time::sleep_until(started + POLL).await;
-        assert_eq!(h.full_scans(), 2);
+        assert_eq!(h.rescans(), scans + 1);
     }
 
     // spec: DMN-082, AGT-013
     #[tokio::test(start_paused = true)]
-    async fn every_poll_round_reads_the_views_of_a_watched_workspace_without_a_full_scan() {
+    async fn every_poll_round_reads_the_views_of_a_watched_workspace_without_a_rescan() {
         let h = harness().await;
         // The folder exists already: a new top-level entry is a change of the fingerprint.
         let folder = h.app.parent().unwrap().join(".omfp");
@@ -488,7 +386,7 @@ mod tests {
         let start = Instant::now();
         let _polls = AbortOnDrop(h.services.spawn_polls());
         until(start, 1).await;
-        assert_eq!(h.full_scans(), 1);
+        assert_eq!(h.rescans(), 1);
         assert_eq!(log.with_state(|views| views.widgets.len()), 0);
 
         std::fs::create_dir(folder.join("widgets/tests")).unwrap();
@@ -500,7 +398,7 @@ mod tests {
         .unwrap();
         until(start, 3).await;
 
-        assert_eq!(h.full_scans(), 1, "`.omfp/` is not in the fingerprint");
+        assert_eq!(h.rescans(), 1, "`.omfp/` is not in the fingerprint");
         let (manifest, widgets) =
             log.with_state(|views| (views.manifest.clone(), views.widgets.clone()));
         assert!(manifest.is_some());
@@ -514,63 +412,5 @@ mod tests {
             log.with_state(|views| views.widgets[0].version.clone()),
             version
         );
-    }
-
-    /// What a test's tracing subscriber writes.
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Captured {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    // spec: DMN-384
-    #[tokio::test]
-    async fn a_failing_repository_is_logged_once_per_change_of_its_error() {
-        let h = harness().await;
-        let logs = Arc::new(Mutex::new(Vec::new()));
-        let writer = Arc::clone(&logs);
-        // The scans' async part runs on this thread (a current-thread runtime), where the subscriber applies.
-        let _logging = tracing::subscriber::set_default(
-            tracing_subscriber::fmt()
-                .with_ansi(false)
-                .with_writer(move || Captured(Arc::clone(&writer)))
-                .finish(),
-        );
-        let warnings = || {
-            String::from_utf8(logs.lock().unwrap().clone())
-                .unwrap()
-                .matches("cannot read the git status of a repository")
-                .count()
-        };
-        let scan = async || h.services.full_scan(&h.workspace).await.unwrap();
-
-        h.git.fail_status(&h.app, Some("fatal: one"));
-        for _ in 0..3 {
-            scan().await;
-        }
-        assert_eq!(
-            warnings(),
-            1,
-            "every poll and rescan reads the status again"
-        );
-
-        h.git.fail_status(&h.app, Some("fatal: two"));
-        scan().await;
-        scan().await;
-        assert_eq!(warnings(), 2, "another error is news");
-
-        h.git.fail_status(&h.app, None);
-        scan().await;
-        assert_eq!(warnings(), 2);
-        h.git.fail_status(&h.app, Some("fatal: two"));
-        scan().await;
-        assert_eq!(warnings(), 3, "failing again after a success is news");
     }
 }

@@ -9,7 +9,6 @@ import {
   ExitCode,
   Icon,
   Kbd,
-  KindMark,
   Log,
   type LogEntry,
   MessageLog,
@@ -63,9 +62,6 @@ export function Marks() {
         <Count>12</Count>
       </Line>
       <Line>
-        <KindMark kind="worktree" />
-        <KindMark kind="clone" />
-        <KindMark kind="link" />
         <ExitCode code={0} />
         <ExitCode code={1} />
         <DiffStat added={128} removed={14} />

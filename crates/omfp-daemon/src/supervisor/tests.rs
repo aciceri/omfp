@@ -90,7 +90,7 @@ impl Harness {
         crate::live_context::About {
             workspace: view.workspace.name,
             folder: view.workspace.path,
-            repositories: view.repos.into_iter().map(|repo| repo.name).collect(),
+            folders: view.folders.into_iter().map(|folder| folder.name).collect(),
             model: thread.model,
         }
     }
@@ -99,7 +99,7 @@ impl Harness {
     fn external_repo(&self, name: &str) -> PathBuf {
         let path = self.dir.path().join("src").join(name);
         std::fs::create_dir_all(&path).unwrap();
-        self.git.add_repo(&path, "main");
+        self.git.init(&path);
         path
     }
 
@@ -188,7 +188,7 @@ async fn a_prompt_on_a_stopped_thread_starts_omp_and_reduces_the_recorded_turn()
 
 // spec: DMN-030, DMN-029, DMN-060, ARC-008, AGT-024, DMN-107, DMN-116
 #[tokio::test]
-async fn omp_starts_in_its_workspace_folder_with_one_add_dir_per_repository() {
+async fn omp_starts_in_its_workspace_folder_with_one_add_dir_per_top_level_folder() {
     let agent_dir = tempfile::tempdir().unwrap();
     std::fs::write(
         agent_dir.path().join("APPEND_SYSTEM.md"),
@@ -203,7 +203,7 @@ async fn omp_starts_in_its_workspace_folder_with_one_add_dir_per_repository() {
     let external = h.external_repo("shop-frontend");
     std::os::unix::fs::symlink(&external, folder.join("frontend")).unwrap();
     std::fs::create_dir(folder.join("backend")).unwrap();
-    h.git.add_repo(&folder.join("backend"), "main");
+    h.git.init(&folder.join("backend"));
     std::fs::create_dir(folder.join("notes")).unwrap();
     let mut new = NewThread::new("multi", &ws);
     new.model = Some("fake/scripted".into());
@@ -225,8 +225,12 @@ async fn omp_starts_in_its_workspace_folder_with_one_add_dir_per_repository() {
     assert_eq!(launch.spec.cwd, folder);
     assert_eq!(
         launch.spec.add_dirs,
-        [folder.join("backend"), folder.join("frontend")],
-        "repositories by name, the symlink path and not its target; `notes` is no repository"
+        [
+            folder.join("backend"),
+            folder.join("frontend"),
+            folder.join("notes")
+        ],
+        "every folder by name, the symlink path and not its target"
     );
     assert_eq!(
         launch.spec.append_system_prompt.as_deref(),
@@ -1745,7 +1749,7 @@ async fn a_workspace_is_not_removed_while_a_deleted_threads_omp_still_starts_in_
     }
 
     // The thread's record is gone, but its omp still starts in the folder, which the launch creates again.
-    let removal = h.workspaces.check_removal(&ws, false);
+    let removal = h.workspaces.check_removal(&ws);
     launches.open();
     assert!(
         matches!(removal, Err(WorkspaceError::HasThreads(_))),
@@ -1754,7 +1758,7 @@ async fn a_workspace_is_not_removed_while_a_deleted_threads_omp_still_starts_in_
     deletion.await.unwrap().unwrap();
     let _ = start.await.unwrap();
     assert!(h.launcher.process(0).is_closed());
-    h.workspaces.remove(&ws, false).unwrap();
+    h.workspaces.remove(&ws).unwrap();
 }
 
 #[test]
@@ -2123,9 +2127,8 @@ async fn live_connect_starts_omp_records_the_owner_and_relays_the_answer() {
 async fn live_connect_sends_the_live_prompt_with_the_threads_conversation() {
     let h = harness(|_| {});
     let (ws, folder) = h.workspace();
-    // The folder is a repository of its own (Codex's case): it is the workspace's one repository.
-    h.git.add_repo(&folder, "main");
-    let root = folder.file_name().unwrap().to_string_lossy().into_owned();
+    // The workspace holds one folder: the voice names it.
+    std::fs::create_dir(folder.join("api")).unwrap();
     let id = h
         .threads
         .create(NewThread::new("Login bug", ws))
@@ -2157,7 +2160,7 @@ async fn live_connect_sends_the_live_prompt_with_the_threads_conversation() {
         .collect();
     let state = h.log(&id).await.with_state(Clone::clone);
     let about = h.about(&id);
-    assert_eq!(about.repositories, std::slice::from_ref(&root));
+    assert_eq!(about.folders, ["api"]);
     assert_eq!(
         instructions,
         vec![Some(crate::live_context::live_instructions(
@@ -2170,7 +2173,7 @@ async fn live_connect_sends_the_live_prompt_with_the_threads_conversation() {
     let sent = instructions[0].as_deref().unwrap();
     assert!(sent.starts_with("You: omfp's voice, the realtime voice between"));
     assert!(sent.contains(&format!(
-        "Workspace: {} (folder {})\nRepositories: {root}\n</about>",
+        "Workspace: {} (folder {})\nFolders: api\n</about>",
         about.workspace,
         folder.display()
     )));

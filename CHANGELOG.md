@@ -47,6 +47,19 @@ The version's section is also the source of the GitHub release notes.
 - Threads of a fresh profile start their omps in parallel again: omp 19.4 creates its database safely when several
   start at once.
 
+### Changed
+
+- A workspace is now just a folder: omfp no longer tells repositories, worktrees and links apart. Every visible
+  top-level folder (a symlink to a folder included) is a workspace root passed to omp, so its `AGENTS.md` applies;
+  the workspace panel lists those folders. The protocol's `Workspace.repos` is now `folders` (`{ name, path, target? }`),
+  and the init API's `omfp.workspace.repos` is now `omfp.workspace.folders` (`{ name, path }`).
+- `omfp:changes` runs `git` itself through `useJob`: it finds the git repositories among the workspace folder and its
+  top-level folders and shows their branch, ahead/behind, changed files and diffs as before. Copy it with
+  `widgets.copy` to change what it shows.
+- Removing a workspace deletes its folder with everything in it once it has no threads; linked folders keep their
+  files (only the link goes). There is no `force` any more.
+- `workspaces.create { link }` accepts any existing directory, not only a repository root.
+
 ### Fixed
 
 - On Linux, web pages in widgets no longer refuse to open with "its web process cannot be sandboxed on this system"
@@ -70,6 +83,15 @@ The version's section is also the source of the GitHub release notes.
 - On Linux, a web page in a widget no longer flashes empty when omfp's own UI (a menu, a dialog, the `:` line) opens
   over it: the page hides only once its stand-in image is on screen. That image is now a JPEG instead of a PNG, ten
   times faster to make, so at a display scale of 2 the UI also comes on top sooner (about 105 ms instead of 130).
+
+### Removed
+
+- `workspaces.add_repo`, `workspaces.remove_repo`, `repos.suggest`, `workspaces.status`, `workspaces.diff`,
+  `thread.git` and the `workspace/<id>` topic, with the repository suggestions of the path field and `useWorkspace`'s
+  `status`. To add a repository, do it in the folder yourself or ask the agent: `ln -s <path> <workspace>/<name>`,
+  `git clone <url> <workspace>/<name>` or `git -C <repo> worktree add <workspace>/<name> -b <branch>`; to remove one,
+  delete the folder (or `git worktree remove`). Git status and diffs come from `omfp:changes` or your own widget
+  running `git` with `useJob`.
 
 ### Security
 

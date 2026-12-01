@@ -1,19 +1,18 @@
 //! Conversions between the daemon's records and the protocol's DTOs and errors (PRT-011).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use omfp_protocol::{
-    CreatedBy, DiffPage, ErrorBody, ErrorCode, FileChange, FileDiff, FileStatus, ForkOrigin,
-    GitStatus, JobCounts, Provenance, RepoKind, ThreadSummary, Workspace, WorkspaceRepo,
+    CreatedBy, ErrorBody, ErrorCode, ForkOrigin, JobCounts, Provenance, ThreadSummary, Workspace,
+    WorkspaceFolder,
 };
 use serde_json::json;
 
-use crate::git::{self, GitError};
+use crate::git::GitError;
 use crate::store::{self, StoreError};
 use crate::supervisor::{SupervisorError, ThreadStatus};
 use crate::threads::ThreadError;
-use crate::workspaces::{self, Discovered, WorkspaceError};
+use crate::workspaces::{Folder, WorkspaceError};
 
 pub(crate) fn bad_request(message: impl Into<String>) -> ErrorBody {
     ErrorBody::new(ErrorCode::BadRequest, message)
@@ -98,23 +97,14 @@ impl From<WorkspaceError> for ErrorBody {
         };
         let code = match &error {
             WorkspaceError::NotADirectory(_)
-            | WorkspaceError::NotARepository(_)
-            | WorkspaceError::NotARepositoryRoot(_)
-            | WorkspaceError::DetachedHead(_)
             | WorkspaceError::InvalidName(_)
-            | WorkspaceError::IsRoot(_)
             | WorkspaceError::OutsideFolder(_)
             | WorkspaceError::ReadOnly(_)
             | WorkspaceError::Unreadable(_)
             | WorkspaceError::IsADirectory(_)
             | WorkspaceError::Git(GitError::NotARepository(_)) => ErrorCode::BadRequest,
-            WorkspaceError::NoSuchRepo { .. }
-            | WorkspaceError::NoSuchFile(_)
-            | WorkspaceError::NoSuchFolder(_) => ErrorCode::NotFound,
-            WorkspaceError::Dirty(_)
-            | WorkspaceError::EntryExists(_)
-            | WorkspaceError::HasThreads(_)
-            | WorkspaceError::FileChanged(_) => ErrorCode::Conflict,
+            WorkspaceError::NoSuchFile(_) | WorkspaceError::NoSuchFolder(_) => ErrorCode::NotFound,
+            WorkspaceError::HasThreads(_) | WorkspaceError::FileChanged(_) => ErrorCode::Conflict,
             WorkspaceError::Git(_) => ErrorCode::GitError,
             WorkspaceError::Store(_) | WorkspaceError::Io(_) => ErrorCode::Internal,
         };
@@ -187,14 +177,12 @@ fn provenance(created_by: &CreatedBy, client: Option<&String>) -> Provenance {
     }
 }
 
-/// The protocol's workspace: the record, its discovered repositories (with the other workspaces holding the same
-/// checkout, from `holders`), its threads (DMN-027), its place in the column (DMN-284) and the counts of its declared
-/// jobs (PRT-210).
+/// The protocol's workspace: the record, its top-level folders (DMN-022), its threads (DMN-027), its place in the
+/// column (DMN-284) and the counts of its declared jobs (PRT-210).
 pub(crate) fn workspace(
     ws: &store::Workspace,
-    repos: &[Discovered],
+    folders: &[Folder],
     thread_ids: Vec<String>,
-    holders: &HashMap<PathBuf, Vec<String>>,
     clients: &HashMap<String, String>,
     position: u32,
     jobs: Option<JobCounts>,
@@ -204,31 +192,12 @@ pub(crate) fn workspace(
         id: ws.id.clone(),
         name: ws.name.clone(),
         path: text(&ws.path),
-        repos: repos
+        folders: folders
             .iter()
-            .map(|repo| WorkspaceRepo {
-                name: repo.name.clone(),
-                path: text(&repo.path),
-                kind: match &repo.kind {
-                    workspaces::RepoKind::Link { target } => RepoKind::Link {
-                        target: text(target),
-                    },
-                    workspaces::RepoKind::Worktree { main } => {
-                        RepoKind::Worktree { main: text(main) }
-                    }
-                    workspaces::RepoKind::Clone => RepoKind::Clone,
-                },
-                branch: repo.branch.clone(),
-                head: repo.head.clone(),
-                is_root: repo.is_root,
-                canonical_path: text(&repo.canonical),
-                shared_with: holders
-                    .get(&repo.canonical)
-                    .into_iter()
-                    .flatten()
-                    .filter(|id| **id != ws.id)
-                    .cloned()
-                    .collect(),
+            .map(|folder| WorkspaceFolder {
+                name: folder.name.clone(),
+                path: text(&folder.path),
+                target: folder.target.as_deref().map(text),
             })
             .collect(),
         thread_ids,
@@ -274,251 +243,9 @@ pub(crate) fn thread_summary(
     }
 }
 
-/// One file of a unified diff.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FilePatch<'a> {
-    path: String,
-    old_path: Option<String>,
-    status: FileStatus,
-    patch: &'a str,
-}
-
-/// Splits a `git diff` patch into its files.
-fn split_patch(diff: &str) -> Vec<FilePatch<'_>> {
-    let mut starts: Vec<usize> = diff
-        .match_indices("diff --git ")
-        .map(|(index, _)| index)
-        .filter(|&index| index == 0 || diff.as_bytes()[index - 1] == b'\n')
-        .collect();
-    starts.push(diff.len());
-    starts
-        .windows(2)
-        .map(|window| parse_file(&diff[window[0]..window[1]]))
-        .collect()
-}
-
-fn parse_file(patch: &str) -> FilePatch<'_> {
-    let mut status = FileStatus::Modified;
-    let (mut old, mut new, mut rename_from, mut rename_to) = (None, None, None, None);
-    for line in patch.lines().skip(1) {
-        if line.starts_with("@@") || line.starts_with("Binary files") {
-            break;
-        }
-        if line.starts_with("new file mode") {
-            status = FileStatus::Added;
-        } else if line.starts_with("deleted file mode") {
-            status = FileStatus::Deleted;
-        } else if let Some(from) = line.strip_prefix("rename from ") {
-            rename_from = Some(from.to_owned());
-        } else if let Some(to) = line.strip_prefix("rename to ") {
-            rename_to = Some(to.to_owned());
-        } else if let Some(path) = line.strip_prefix("--- a/") {
-            old = Some(path.to_owned());
-        } else if let Some(path) = line.strip_prefix("+++ b/") {
-            new = Some(path.to_owned());
-        }
-    }
-    let header_path = patch
-        .lines()
-        .next()
-        .and_then(|header| header.rsplit_once(" b/"))
-        .map(|(_, path)| path.to_owned());
-    let path = rename_to
-        .clone()
-        .or(new)
-        .or(old)
-        .or(header_path)
-        .unwrap_or_default();
-    let old_path = rename_from.filter(|_| rename_to.is_some());
-    if old_path.is_some() {
-        status = FileStatus::Renamed;
-    }
-    FilePatch {
-        path,
-        old_path,
-        status,
-        patch,
-    }
-}
-
-/// The protocol's git status: counts from git, the kind of change of each file from the diff headers (DMN-026).
-pub(crate) fn git_status(status: &git::GitStatus, base_ref: Option<&str>, diff: &str) -> GitStatus {
-    let kinds: HashMap<String, FilePatch<'_>> = split_patch(diff)
-        .into_iter()
-        .map(|file| (file.path.clone(), file))
-        .collect();
-    let count = |value: Option<u64>| u32::try_from(value.unwrap_or(0)).unwrap_or(u32::MAX);
-    GitStatus {
-        branch: status.branch.clone(),
-        base_ref: base_ref.map(str::to_owned),
-        ahead: count(status.ahead),
-        behind: count(status.behind),
-        dirty: status.dirty,
-        files: status
-            .files
-            .iter()
-            .map(|file| {
-                let kind = kinds.get(&file.path);
-                FileChange {
-                    path: file.path.clone(),
-                    old_path: kind.and_then(|kind| kind.old_path.clone()),
-                    status: kind.map_or(FileStatus::Modified, |kind| kind.status),
-                    additions: count(file.additions),
-                    deletions: count(file.deletions),
-                }
-            })
-            .collect(),
-    }
-}
-
-/// Bytes of patch text per diff page, and per file before truncation (PRT-013).
-const PAGE_BYTES: usize = 4 * 1024 * 1024;
-const FILE_BYTES: usize = 1024 * 1024;
-
-/// One page of a workspace diff: whole files from `cursor` (an index) until the page is full; a single file larger
-/// than [`FILE_BYTES`] is cut and marked `truncated` (PRT-013). `path` keeps only that file.
-pub(crate) fn diff_page(
-    diff: &str,
-    path: Option<&str>,
-    cursor: Option<&str>,
-) -> Result<DiffPage, ErrorBody> {
-    let files: Vec<FilePatch<'_>> = split_patch(diff)
-        .into_iter()
-        .filter(|file| path.is_none_or(|path| file.path == path))
-        .collect();
-    let start = match cursor {
-        None => 0,
-        Some(cursor) => cursor
-            .parse::<usize>()
-            .ok()
-            .filter(|&start| start <= files.len())
-            .ok_or_else(|| {
-                bad_request(format!("invalid cursor {cursor:?}"))
-                    .with_details(json!({ "cursor": cursor }))
-            })?,
-    };
-    let mut page = DiffPage {
-        files: Vec::new(),
-        next_cursor: None,
-    };
-    let mut used = 0;
-    for (index, file) in files.iter().enumerate().skip(start) {
-        let (patch, truncated) = truncate(file.patch, FILE_BYTES);
-        if !page.files.is_empty() && used + patch.len() > PAGE_BYTES {
-            page.next_cursor = Some(index.to_string());
-            break;
-        }
-        used += patch.len();
-        page.files.push(FileDiff {
-            path: file.path.clone(),
-            patch: patch.to_owned(),
-            truncated,
-        });
-    }
-    Ok(page)
-}
-
-fn truncate(text: &str, max: usize) -> (&str, bool) {
-    if text.len() <= max {
-        return (text, false);
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    (&text[..end], true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const DIFF: &str = "diff --git a/src/lib.rs b/src/lib.rs
-index 1..2 100644
---- a/src/lib.rs
-+++ b/src/lib.rs
-@@ -1 +1 @@
--a
-+b
-diff --git a/new.txt b/new.txt
-new file mode 100644
---- /dev/null
-+++ b/new.txt
-@@ -0,0 +1 @@
-+hello
-diff --git a/gone.txt b/gone.txt
-deleted file mode 100644
---- a/gone.txt
-+++ /dev/null
-@@ -1 +0,0 @@
--bye
-diff --git a/old name.md b/new name.md
-similarity index 100%
-rename from old name.md
-rename to new name.md
-";
-
-    #[test]
-    fn diff_headers_give_each_file_its_kind_of_change() {
-        let files = split_patch(DIFF);
-        let kinds: Vec<(&str, FileStatus, Option<&str>)> = files
-            .iter()
-            .map(|file| (file.path.as_str(), file.status, file.old_path.as_deref()))
-            .collect();
-
-        assert_eq!(
-            kinds,
-            [
-                ("src/lib.rs", FileStatus::Modified, None),
-                ("new.txt", FileStatus::Added, None),
-                ("gone.txt", FileStatus::Deleted, None),
-                ("new name.md", FileStatus::Renamed, Some("old name.md")),
-            ]
-        );
-    }
-
-    // spec: PRT-013
-    #[test]
-    fn diff_pages_follow_cursors_and_filter_by_path() {
-        let page = diff_page(DIFF, None, None).unwrap();
-        assert_eq!(page.files.len(), 4);
-        assert_eq!(page.next_cursor, None);
-
-        let one = diff_page(DIFF, Some("new.txt"), None).unwrap();
-        assert_eq!(one.files.len(), 1);
-        assert!(one.files[0].patch.contains("+hello"));
-
-        let rest = diff_page(DIFF, None, Some("3")).unwrap();
-        assert_eq!(rest.files[0].path, "new name.md");
-        assert_eq!(
-            diff_page(DIFF, None, Some("x")).unwrap_err().code,
-            ErrorCode::BadRequest
-        );
-    }
-
-    // spec: PRT-013
-    #[test]
-    fn huge_files_are_truncated_and_pages_stay_bounded() {
-        let big = format!(
-            "diff --git a/big b/big\n--- a/big\n+++ b/big\n@@ -1 +1 @@\n{}\n",
-            "+é".repeat(FILE_BYTES)
-        );
-        let diff = big.repeat(6);
-
-        let first = diff_page(&diff, None, None).unwrap();
-
-        assert!(
-            first
-                .files
-                .iter()
-                .all(|file| file.truncated && file.patch.len() <= FILE_BYTES)
-        );
-        assert_eq!(first.files.len(), 4);
-        assert_eq!(first.next_cursor.as_deref(), Some("4"));
-        let second = diff_page(&diff, None, first.next_cursor.as_deref()).unwrap();
-        assert_eq!(second.files.len(), 2);
-        assert_eq!(second.next_cursor, None);
-    }
 
     // spec: DMN-071
     #[test]

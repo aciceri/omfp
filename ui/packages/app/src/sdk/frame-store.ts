@@ -4,7 +4,7 @@
  */
 
 import type { ConnectionStatus, Dirty, Index, ModelView, ThreadView, TopicState, WorkspaceJobs } from "@omfp/client";
-import type { JobState, RepoStatus, TerminalState, ViewsState } from "@omfp/protocol";
+import type { JobState, TerminalState, ViewsState } from "@omfp/protocol";
 
 /** What the store reads from the client. */
 export interface ModelSource {
@@ -26,7 +26,6 @@ export interface Snapshot {
   readonly connection: ConnectionStatus;
   readonly index: Index;
   readonly threads: ReadonlyMap<string, ThreadView>;
-  readonly workspaces: ReadonlyMap<string, readonly RepoStatus[]>;
   /** Views state of followed workspaces (PRT-040), by workspace id. */
   readonly views: ReadonlyMap<string, ViewsState>;
   /** Followed jobs (PRT-041), by job id. */
@@ -53,7 +52,6 @@ function capture(model: ModelView, dirty: Dirty, frame: number): Snapshot {
     connection: model.connection,
     index: model.index,
     threads: model.threads,
-    workspaces: model.workspaces,
     views: model.views,
     jobs: model.jobs,
     terminals: model.terminals,

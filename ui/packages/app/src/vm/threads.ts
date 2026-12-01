@@ -5,7 +5,7 @@
  */
 
 import type { ThreadState as MarkState } from "@omfp/kit";
-import type { CreateWorkspaceParams, ThreadSummary, Workspace, WorkspaceRepo } from "@omfp/protocol";
+import type { CreateWorkspaceParams, ThreadSummary, Workspace } from "@omfp/protocol";
 import { strings } from "../strings/index.ts";
 
 /** What a thread's badge says; also its `data-status` token. */
@@ -52,13 +52,6 @@ export function displayTitle(thread: Pick<ThreadSummary, "title">): string {
   return thread.title.trim() === "" ? strings.shell.untitled : thread.title;
 }
 
-export type RepoKind = WorkspaceRepo["kind"];
-
-/** `name:branch`, or `name` on a detached HEAD. */
-function repoLabel(repo: Pick<WorkspaceRepo, "name" | "branch">): string {
-  return repo.branch === undefined || repo.branch === null ? repo.name : `${repo.name}:${repo.branch}`;
-}
-
 /** The filter of the column (UI-022, UI-240): the query, what `threads.search` found for it, and a spawned tree. */
 export interface ThreadFilter {
   readonly query: string;
@@ -74,7 +67,7 @@ export function isFiltering(filter: ThreadFilter): boolean {
   return filter.query.trim() !== "" || filter.spawned !== undefined;
 }
 
-/** `query` (case-insensitive) is in the title, the workspace's name or one of its repositories' names. */
+/** `query` (case-insensitive) is in the title, the workspace's name or one of its top-level folders' names. */
 function matchesLocally(thread: ThreadSummary, workspace: Workspace | undefined, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (needle === "") {
@@ -82,9 +75,7 @@ function matchesLocally(thread: ThreadSummary, workspace: Workspace | undefined,
   }
   const fields = [
     displayTitle(thread),
-    ...(workspace === undefined
-      ? []
-      : [workspace.name, ...workspace.repos.flatMap((repo) => [repo.name, repoLabel(repo)])]),
+    ...(workspace === undefined ? [] : [workspace.name, ...workspace.folders.map((folder) => folder.name)]),
   ];
   return fields.some((field) => field.toLowerCase().includes(needle));
 }
@@ -145,7 +136,7 @@ function treeOf(children: ReadonlyMap<string, readonly string[]>, rootId: string
   return tree;
 }
 
-/** "+ workspace" input starting with `/` or `~` is a repository path, anything else a name (UI-023). */
+/** "+ workspace" input starting with `/` or `~` is the path of a folder to link, anything else a name (UI-023). */
 export function isWorkspacePath(input: string): boolean {
   const trimmed = input.trim();
   return trimmed.startsWith("/") || trimmed.startsWith("~");

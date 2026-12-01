@@ -1,17 +1,12 @@
-/** L4: the path field (suggestions and completion for typed paths, DMN-021) used by UI-023 and UI-025. */
+/** L4: the path field (completion for typed paths, DMN-021) used by UI-023. */
 
 import { afterEach, describe, expect, type Mock, mock, test } from "bun:test";
 import { act, cleanup, configure, getConfig, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { type PathCompletion, PathField, type PathSuggestion } from "../src/index.ts";
+import { type PathCompletion, PathField } from "../src/index.ts";
 
 afterEach(cleanup);
-
-const SEEN: readonly PathSuggestion[] = [
-  { path: "/home/u/src/omfp", name: "omfp" },
-  { path: "/home/u/src/notes", name: "notes" },
-];
 
 /** A fake daemon host: directories by parent, answered as `fs.complete` does (DMN-021). */
 const TREE: Readonly<Record<string, readonly { name: string; isGitRoot: boolean }[]>> = {
@@ -40,30 +35,21 @@ function fakeComplete(path: string): readonly PathCompletion[] {
 }
 
 interface Sources {
-  readonly suggest: Mock<(query: string) => Promise<readonly PathSuggestion[]>>;
   readonly complete: Mock<(path: string) => Promise<readonly PathCompletion[]>>;
 }
 
 function sources(): Sources {
-  return {
-    suggest: mock(
-      async (query: string): Promise<readonly PathSuggestion[]> =>
-        SEEN.filter((repo) => repo.path.includes(query) || repo.name.includes(query)),
-    ),
-    complete: mock(async (path: string): Promise<readonly PathCompletion[]> => fakeComplete(path)),
-  };
+  return { complete: mock(async (path: string): Promise<readonly PathCompletion[]> => fakeComplete(path)) };
 }
 
 function Harness({
   initial = "",
   source,
   onSubmit,
-  withSuggest = true,
 }: {
   initial?: string;
-  source: Pick<Sources, "complete"> & Partial<Pick<Sources, "suggest">>;
+  source: Sources;
   onSubmit?: (value: string) => void;
-  withSuggest?: boolean;
 }) {
   const [value, setValue] = useState(initial);
   return (
@@ -73,7 +59,6 @@ function Harness({
         value={value}
         onChange={setValue}
         {...(onSubmit === undefined ? {} : { onSubmit })}
-        {...(withSuggest && source.suggest !== undefined ? { suggest: source.suggest } : {})}
         complete={source.complete}
         data-testid="path"
       />
@@ -103,24 +88,21 @@ function completedPaths(source: Sources): string[] {
 }
 
 describe("PathField", () => {
-  // spec: UI-023, UI-025, DMN-021
-  test("lists the repositories seen first, then the directories of the typed path, git roots marked", async () => {
+  // spec: UI-023, DMN-021
+  test("lists the directories of the typed path, git roots marked", async () => {
     const user = userEvent.setup();
     const source = sources();
     render(<Harness source={source} initial="/home/u/projects/" />);
     await user.click(input());
     await waitFor(() => expect(shown().length).toBe(2));
-    // Nothing seen matches the projects folder yet: only directories.
     expect(shown()).toEqual([
       { path: "/home/u/projects/api", kind: "directory", git: true },
       { path: "/home/u/projects/archive", kind: "directory", git: false },
     ]);
     await user.clear(input());
     await user.type(input(), "/home/u/");
-    await waitFor(() => expect(shown().length).toBe(5));
+    await waitFor(() => expect(shown().length).toBe(3));
     expect(shown()).toEqual([
-      { path: "/home/u/src/omfp", kind: "suggestion", git: false },
-      { path: "/home/u/src/notes", kind: "suggestion", git: false },
       { path: "/home/u/projects", kind: "directory", git: false },
       { path: "/home/u/prototypes", kind: "directory", git: false },
       { path: "/home/u/src", kind: "directory", git: false },
@@ -135,14 +117,12 @@ describe("PathField", () => {
     const source = sources();
     render(<Harness source={source} />);
     await user.type(input(), "omf");
-    await waitFor(() => expect(shown().map((option) => option.path)).toEqual(["/home/u/src/omfp"]));
     expect(completedPaths(source)).toEqual([]);
-    expect(source.suggest.mock.calls.at(-1)).toEqual(["omf"]);
+    expect(shown()).toEqual([]);
     await user.clear(input());
     await user.type(input(), "/a");
     await waitFor(() => expect(shown().map((option) => option.path)).toEqual(["/abc"]));
     expect(completedPaths(source).at(-1)).toBe("/a");
-    expect(source.suggest.mock.calls.at(-1)).toEqual(["/a"]);
   });
 
   // spec: DMN-021
@@ -191,11 +171,11 @@ describe("PathField", () => {
     }
   });
 
-  // spec: UI-023, UI-025, DMN-021
+  // spec: UI-023, DMN-021
   test("Tab completes the common prefix of the directories, then a single match with its slash", async () => {
     const user = userEvent.setup();
     const source = sources();
-    render(<Harness source={source} initial="/home/u/pr" withSuggest={false} />);
+    render(<Harness source={source} initial="/home/u/pr" />);
     await user.click(input());
     await waitFor(() => expect(shown().length).toBe(2));
     await user.keyboard("{Tab}");
@@ -213,7 +193,7 @@ describe("PathField", () => {
   test("Tab moves on when it has nothing to complete", async () => {
     const user = userEvent.setup();
     const source = sources();
-    render(<Harness source={source} initial="/home/u/" withSuggest={false} />);
+    render(<Harness source={source} initial="/home/u/" />);
     await user.click(input());
     // `projects`, `prototypes` and `src` share no prefix.
     await waitFor(() => expect(shown().length).toBe(3));
@@ -222,11 +202,11 @@ describe("PathField", () => {
     expect(document.activeElement === screen.getByTestId("after")).toBe(true);
   });
 
-  // spec: UI-023, UI-025, DMN-021
+  // spec: UI-023, DMN-021
   test("picking a directory appends a slash and keeps the list open for its children", async () => {
     const user = userEvent.setup();
     const source = sources();
-    render(<Harness source={source} initial="/home/u/" withSuggest={false} />);
+    render(<Harness source={source} initial="/home/u/" />);
     await user.click(input());
     await waitFor(() => expect(shown().length).toBe(3));
     const projects = screen
@@ -241,12 +221,12 @@ describe("PathField", () => {
     );
   });
 
-  // spec: UI-023, UI-025
+  // spec: UI-023
   test("the arrows highlight an option; Enter on a git root takes its path and closes the list", async () => {
     const user = userEvent.setup();
     const onSubmit = mock((_value: string) => undefined);
     const source = sources();
-    render(<Harness source={source} initial="/home/u/projects/" onSubmit={onSubmit} withSuggest={false} />);
+    render(<Harness source={source} initial="/home/u/projects/" onSubmit={onSubmit} />);
     await user.click(input());
     await waitFor(() => expect(shown().length).toBe(2));
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
@@ -261,20 +241,6 @@ describe("PathField", () => {
     // After accepting an option, Enter submits.
     await user.keyboard("{Enter}");
     expect(onSubmit.mock.calls).toEqual([["/home/u/projects/api"]]);
-  });
-
-  // spec: UI-023, UI-025
-  test("clicking a suggestion takes its path and closes the list", async () => {
-    const user = userEvent.setup();
-    const source = sources();
-    render(<Harness source={source} />);
-    await user.type(input(), "notes");
-    await waitFor(() => expect(shown().map((option) => option.kind)).toEqual(["suggestion"]));
-    const [notes] = screen.getAllByTestId("path-option");
-    if (notes === undefined) throw new Error("no suggestion");
-    await user.click(notes);
-    expect(input().value).toBe("/home/u/src/notes");
-    expect(shown()).toEqual([]);
   });
 
   // spec: UI-023
@@ -294,7 +260,7 @@ describe("PathField", () => {
   test("Escape closes the list and keeps the value", async () => {
     const user = userEvent.setup();
     const source = sources();
-    render(<Harness source={source} initial="/" withSuggest={false} />);
+    render(<Harness source={source} initial="/" />);
     await user.click(input());
     await waitFor(() => expect(shown().length).toBe(2));
     await user.keyboard("{Escape}");

@@ -1,8 +1,8 @@
-//! Files of a workspace (DMN-089, DMN-090): reading one with its hash and its text at `HEAD`, writing one unless it
-//! changed on disk since it was read.
+//! Files of a workspace (DMN-089, DMN-090): reading one with its hash and its text at `HEAD` of the git working tree
+//! holding it, writing one unless it changed on disk since it was read.
 //!
 //! Paths are relative to the workspace folder or absolute; `..` is resolved without following links. A relative path
-//! may not leave the folder, while links inside it (linked repositories) are followed: they are the workspace's. An
+//! may not leave the folder, while links inside it (linked folders) are followed: they are the workspace's. An
 //! absolute path outside the folder is read as it is, read-only (DMN-310): the daemon's agents already read anything
 //! the user may (D-17), and writes stay in the folder (DMN-313).
 
@@ -15,7 +15,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use omfp_protocol::{FileContent, FileKind, FileWritten};
 use sha1::{Digest, Sha1};
 
-use super::{Discovered, Result, WorkspaceError, Workspaces};
+use super::{Result, WorkspaceError, Workspaces};
 use crate::paths::replace_file;
 
 /// Text beyond this many bytes is cut at the last line end before it (DMN-089).
@@ -110,36 +110,14 @@ pub(super) fn resolve(folder: &Path, path: &str) -> Result<Resolved> {
     Ok(Resolved::Inside(relative))
 }
 
-/// The repository holding a file, where its `HEAD` version is read (DMN-089, DMN-311).
+/// The git working tree holding a file, where its `HEAD` version is read (DMN-089, DMN-311).
 struct Holder {
-    /// A folder of the repository's working tree that `inside` is relative to.
+    /// The file's nearest existing folder, which `inside` is relative to.
     dir: PathBuf,
-    /// The name the result gives the repository.
+    /// The name the result gives the working tree.
     name: String,
-    /// The file's path relative to `dir`.
+    /// The file's path from `dir`: its name, under the folders deleted from the working tree if any.
     inside: PathBuf,
-}
-
-/// The repository holding `relative` (a path in the workspace folder) and the path inside it: the repository whose
-/// entry is its first component, else the folder's own repository.
-fn holder(repos: &[Discovered], relative: &Path) -> Option<Holder> {
-    let held = |repo: &Discovered, inside: &Path| Holder {
-        dir: repo.path.clone(),
-        name: repo.name.clone(),
-        inside: inside.to_owned(),
-    };
-    let mut components = relative.components();
-    let first = components.next()?.as_os_str();
-    repos
-        .iter()
-        .find(|repo| !repo.is_root && first == repo.name.as_str())
-        .map(|repo| held(repo, components.as_path()))
-        .or_else(|| {
-            repos
-                .iter()
-                .find(|repo| repo.is_root)
-                .map(|repo| held(repo, relative))
-        })
 }
 
 /// Where a requested file is.
@@ -148,8 +126,8 @@ struct Located {
     full: PathBuf,
     /// The path the results name: relative to the workspace folder, or absolute outside it (DMN-310).
     shown: PathBuf,
-    /// The workspace's repositories the last scan found; `None` for a file outside the folder.
-    repos: Option<Vec<Discovered>>,
+    /// The workspace folder; `None` for a file outside it.
+    folder: Option<PathBuf>,
 }
 
 fn text(path: &Path) -> String {
@@ -292,7 +270,9 @@ fn new_file_target(full: &Path, path: &str) -> Result<PathBuf> {
 
 impl Workspaces {
     /// Where the file `path` of workspace `id` is (DMN-089, DMN-310). A relative path the folder does not hold is
-    /// looked up in each repository, in scan order; an absolute path outside the folder is taken as it is.
+    /// looked up in each top-level folder that is a git working tree (a path an agent gave relative to its
+    /// repository); an absolute path outside the folder is taken as it is. Other names are left to
+    /// `workspaces.find_file`, which the window asks for a missing file (UI-117).
     fn locate(&self, id: &str, path: &str) -> Result<Located> {
         let ws = self.get(id)?;
         let mut relative = match resolve(&ws.path, path)? {
@@ -301,16 +281,23 @@ impl Workspaces {
                 return Ok(Located {
                     full: absolute.clone(),
                     shown: absolute,
-                    repos: None,
+                    folder: None,
                 });
             }
         };
-        let repos = self.discovered(id)?;
         if Path::new(path).is_relative() && std::fs::metadata(ws.path.join(&relative)).is_err() {
-            let found = repos
+            // The folders as they are on disk now (one made since the last scan holds files too), those git says are
+            // the top of a working tree.
+            let found = super::scan(&ws.path)?
                 .iter()
-                .filter(|repo| !repo.is_root)
-                .map(|repo| Path::new(&repo.name).join(&relative))
+                .filter(|folder| {
+                    let top = self.git.toplevel(&folder.path).ok().flatten();
+                    top.and_then(|top| std::fs::canonicalize(top).ok())
+                        .is_some_and(|top| {
+                            std::fs::canonicalize(&folder.path).is_ok_and(|own| own == top)
+                        })
+                })
+                .map(|folder| Path::new(&folder.name).join(&relative))
                 .find(|candidate| std::fs::metadata(ws.path.join(candidate)).is_ok());
             if let Some(found) = found {
                 relative = found;
@@ -319,23 +306,32 @@ impl Workspaces {
         Ok(Located {
             full: ws.path.join(&relative),
             shown: relative,
-            repos: Some(repos),
+            folder: Some(ws.path),
         })
     }
 
-    /// The repository holding a located file: a repository of the workspace (DMN-089) or, outside the folder, the
-    /// git working tree holding it (DMN-311); `None` outside every repository.
+    /// The git working tree holding a located file (DMN-089, DMN-311), named after the workspace's top-level folder
+    /// when it is that working tree, else after its own folder; `None` outside every working tree or when git cannot
+    /// tell. A file whose folders were deleted is looked for from its nearest existing folder, so its `HEAD` version
+    /// is still found (DMN-255).
     fn holder_of(&self, located: &Located) -> Option<Holder> {
-        if let Some(repos) = &located.repos {
-            return holder(repos, &located.shown);
-        }
-        let dir = located.full.parent()?;
-        // A folder that is missing, or that git cannot tell about, is outside every repository.
-        let top = self.git.toplevel(dir).ok()??;
+        let dir = located.full.ancestors().skip(1).find(|dir| dir.is_dir())?;
+        let inside = located.full.strip_prefix(dir).ok()?.to_owned();
+        let top = std::fs::canonicalize(self.git.toplevel(dir).ok()??).ok()?;
+        let entry = located
+            .folder
+            .as_ref()
+            .zip(located.shown.components().next())
+            .map(|(folder, first)| folder.join(first))
+            .filter(|entry| std::fs::canonicalize(entry).is_ok_and(|entry| entry == top));
+        let name = match entry {
+            Some(entry) => entry.file_name()?.to_string_lossy().into_owned(),
+            None => top.file_name()?.to_string_lossy().into_owned(),
+        };
         Some(Holder {
             dir: dir.to_owned(),
-            name: top.file_name()?.to_string_lossy().into_owned(),
-            inside: PathBuf::from(located.full.file_name()?),
+            name,
+            inside,
         })
     }
 
@@ -348,16 +344,16 @@ impl Workspaces {
     }
 
     /// The file `path` of workspace `id`, opened for reading its raw bytes (DMN-250, DMN-314), with the path
-    /// [`Self::read_file`] names: resolved, refused and looked up in the repositories as it does.
+    /// [`Self::read_file`] names: resolved, refused and looked up in the top-level folders as it does.
     pub fn open_file(&self, id: &str, path: &str) -> Result<(File, PathBuf)> {
         let located = self.locate(id, path)?;
         let file = open(&located.full, path)?;
         Ok((file, located.shown))
     }
 
-    /// The bytes of the file `path` of workspace `id` at `HEAD` of the repository holding it (DMN-255, DMN-311), with
-    /// the path [`Self::read_file`] names: resolved as it does, though the file need not exist any more; `None` for a
-    /// file `HEAD` does not have or outside every repository.
+    /// The bytes of the file `path` of workspace `id` at `HEAD` of the git working tree holding it (DMN-255,
+    /// DMN-311), with the path [`Self::read_file`] names: resolved as it does, though the file need not exist any
+    /// more; `None` for a file `HEAD` does not have or outside every working tree.
     pub fn read_head(&self, id: &str, path: &str) -> Result<Option<(Vec<u8>, PathBuf)>> {
         let located = self.locate(id, path)?;
         let Some(holder) = self.holder_of(&located) else {
@@ -367,9 +363,21 @@ impl Workspaces {
     }
 
     /// The file `path` of workspace `id` (DMN-089), or, for an absolute path outside its folder, that file, read-only
-    /// (DMN-310). A relative path the folder does not hold is looked up in each repository, in scan order. With
-    /// `known_hash` equal to the file's hash the result is `unchanged`, without its content or `HEAD` text.
+    /// (DMN-310). A relative path the folder does not hold is looked up in each top-level folder. With `known_hash`
+    /// equal to the file's hash the result is `unchanged`, without its content, `repo` or `HEAD` text.
     pub fn read_file(&self, id: &str, path: &str, known_hash: Option<&str>) -> Result<FileContent> {
+        self.read_file_checked(id, path, known_hash, None)
+    }
+
+    /// [`Self::read_file`], where `known_head_hash` (the `headHash` the client shows, `""` for none) also has to
+    /// match for the result to be `unchanged`: a commit made anywhere moves `HEAD` without touching the file.
+    pub fn read_file_checked(
+        &self,
+        id: &str,
+        path: &str,
+        known_hash: Option<&str>,
+        known_head_hash: Option<&str>,
+    ) -> Result<FileContent> {
         let located = self.locate(id, path)?;
         let mut file = open(&located.full, path)?;
         let mime = image_mime(&located.shown);
@@ -382,7 +390,27 @@ impl Workspaces {
         } else {
             FileKind::Binary
         };
-        let unchanged = known_hash == Some(scanned.hash.as_str());
+        let same = known_hash == Some(scanned.hash.as_str());
+        // A text cut at the cap has no `HEAD` side, and its whole `HEAD` blob is never loaded (bounded memory).
+        let compared = match kind {
+            FileKind::Text => scanned.size <= TEXT_CAP as u64,
+            FileKind::Image => true,
+            FileKind::Binary => false,
+        };
+        // Finding the working tree runs git: a file polled as unchanged skips it unless its `HEAD` is compared.
+        let holder = if same && (known_head_hash.is_none() || !compared) {
+            None
+        } else {
+            self.holder_of(&located)
+        };
+        let at_head = match &holder {
+            Some(holder) if compared => self.at_head(holder)?,
+            _ => None,
+        };
+        let head_hash = at_head.as_deref().map(hash);
+        let unchanged = same
+            && known_head_hash
+                .is_none_or(|known| head_hash.as_deref().unwrap_or_default() == known);
         let (content, truncated) = match kind {
             _ if unchanged => (None, false),
             FileKind::Text => {
@@ -395,24 +423,11 @@ impl Workspaces {
             ),
             FileKind::Binary => (None, false),
         };
-        let outside = located.repos.is_none();
-        // Outside the folder, finding the repository runs git: an unchanged file, polled, skips it.
-        let holder = if outside && unchanged {
-            None
-        } else {
-            self.holder_of(&located)
-        };
-        let (head, head_hash) = match &holder {
-            Some(holder) if !unchanged => match kind {
-                FileKind::Text if !truncated => (
-                    self.at_head(holder)?
-                        .and_then(|bytes| String::from_utf8(bytes).ok()),
-                    None,
-                ),
-                FileKind::Image => (None, self.at_head(holder)?.map(|bytes| hash(&bytes))),
-                _ => (None, None),
-            },
-            _ => (None, None),
+        let head = match at_head {
+            Some(bytes) if !unchanged && kind == FileKind::Text && !truncated => {
+                String::from_utf8(bytes).ok()
+            }
+            _ => None,
         };
         Ok(FileContent {
             path: text(&located.shown),
@@ -423,10 +438,10 @@ impl Workspaces {
             content,
             truncated,
             mime: mime.map(str::to_owned),
-            repo: holder.map(|holder| holder.name),
+            repo: holder.filter(|_| !unchanged).map(|holder| holder.name),
             head,
-            head_hash,
-            outside,
+            head_hash: head_hash.filter(|_| !unchanged),
+            outside: located.folder.is_none(),
         })
     }
 

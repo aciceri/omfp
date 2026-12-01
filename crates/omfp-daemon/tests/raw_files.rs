@@ -225,7 +225,7 @@ async fn rev_head_serves_an_outside_file_at_head_of_the_working_tree_holding_it(
         &outside.path().join("loose.png"),
         b"outside every repository",
     );
-    daemon.git.add_repo(&other, "main");
+    daemon.git.init(&other);
     daemon.git.commit_file(&other, "img/logo.png", b"at HEAD");
 
     let url = format!("{base}/{id}/{}", other.join("img/logo.png").display());
@@ -383,9 +383,12 @@ async fn rev_head_serves_the_bytes_head_has_with_their_hash_as_validator() {
     write(&app.join("logo.png"), b"working copy");
     write(&app.join("gone.png"), b"deleted below");
     write(&folder.join("notes.png"), b"outside every repository");
-    daemon.git.add_repo(&app, "main");
+    daemon.git.init(&app);
     daemon.git.commit_file(&app, "logo.png", b"at HEAD");
     daemon.git.commit_file(&app, "gone.png", b"only at HEAD");
+    daemon
+        .git
+        .commit_file(&app, "old/art/icon.png", b"folder deleted since");
     std::fs::remove_file(app.join("gone.png")).unwrap();
     let mut client =
         Client::hello(daemon.handle.addr(), daemon.handle.token().expose(), "test").await;
@@ -421,6 +424,14 @@ async fn rev_head_serves_the_bytes_head_has_with_their_hash_as_validator() {
             .await
             .body,
         b"only at HEAD"
+    );
+    // So is a file whose folders were all deleted.
+    assert_eq!(
+        daemon
+            .get(&format!("{base}/{id}/app/old/art/icon.png?rev=HEAD"), &[])
+            .await
+            .body,
+        b"folder deleted since"
     );
 
     for refused in [

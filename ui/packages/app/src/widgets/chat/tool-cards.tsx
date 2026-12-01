@@ -34,6 +34,7 @@ import {
   diffCut,
   type EditedFile,
   type EditPreviewFile,
+  folderPath,
   LIST_ITEMS,
   LOCATION_ITEMS,
   type LspResult,
@@ -42,7 +43,6 @@ import {
   type OpenFileOptions,
   QUESTION_ITEMS,
   READ_LINES,
-  repoPath,
   type SubagentRun,
   strings,
   type TodoPhase,
@@ -63,21 +63,21 @@ import { useImageViewer } from "./image-viewer.tsx";
 const text = strings.chat.tool;
 
 /**
- * A file path: relative to the workspace repository holding it, the repository's name as a muted prefix (`repo/path`;
- * no chip, the card is a box already). With `open`, clicking the path opens the file (UI-116); in a card's header the
- * path sits inside the collapse toggle, so it opens on a pointer click without toggling, and the keyboard reaches it with
- * `:open` on the focused card (its `data-omfp-path`).
+ * A file path: relative to the workspace's top-level folder holding it, the folder's name as a muted prefix
+ * (`folder/path`; no chip, the card is a box already). With `open`, clicking the path opens the file (UI-116); in a
+ * card's header the path sits inside the collapse toggle, so it opens on a pointer click without toggling, and the
+ * keyboard reaches it with `:open` on the focused card (its `data-omfp-path`).
  */
 function FilePath({ path, open }: { path: string; open?: OpenFileOptions | undefined }): ReactNode {
   const workspaceId = useCurrentWorkspaceId();
   const workspace = useWorkspaces().get(workspaceId ?? "");
   const openFile = useOpenFile();
-  const shown = repoPath(path, workspace);
+  const shown = folderPath(path, workspace);
   return (
-    <span className="omfp-tool-card__path" data-testid="tool-path" data-repo={shown.repo}>
-      {shown.repo !== undefined && (
-        <span className="omfp-tool-card__repo" data-testid="tool-repo">
-          {shown.repo}/
+    <span className="omfp-tool-card__path" data-testid="tool-path" data-folder={shown.folder}>
+      {shown.folder !== undefined && (
+        <span className="omfp-tool-card__folder" data-testid="tool-folder">
+          {shown.folder}/
         </span>
       )}
       {open === undefined ? (

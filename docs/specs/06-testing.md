@@ -143,14 +143,14 @@ steps; the rows each journey cites specify the behavior.
 
 | ID | Scenario |
 | --- | --- |
-| E2E-01 | "+ workspace" with a linked repository, first message, streamed reply, thread idle (`e2e/tests/journeys.rs`). |
+| E2E-01 | "+ workspace" with a linked folder, first message, streamed reply, thread idle (`e2e/tests/journeys.rs`). |
 | E2E-02 | A tool needing approval is approved in the window and its card completes (`e2e/tests/journeys.rs`). |
 | E2E-03 | An `ask` with a single and a multiple choice question is answered and the agent gets the answers (`e2e/tests/journeys.rs`). |
 | E2E-04 | Reloading the page mid-stream continues the transcript without gaps or duplicates (`e2e/tests/journeys.rs`). |
 | E2E-05 | Queued follow-ups and steers, Esc and `Ctrl-C` abort, draft restored and cleared (`e2e/tests/journeys.rs`). |
-| E2E-06 | An agent's edit shows the repository dirty and its diff in Changes (`e2e/tests/journeys.rs`). |
-| E2E-08 | Two linked repositories; `/` search finds the thread by either repository's name (`e2e/tests/journeys.rs`). |
-| E2E-09 | Linking, agent-made worktrees and symlinks, and unlinking show live in the Workspace panel (`e2e/tests/journeys.rs`). |
+| E2E-06 | An agent's edit shows the changed file and its diff in Changes (`e2e/tests/journeys.rs`). |
+| E2E-08 | Two linked folders; `/` search finds the thread by either folder's name (`e2e/tests/journeys.rs`). |
+| E2E-09 | Folders and links made on disk or by the agent, and removed again, show live in the Workspace panel and as the thread's roots (`e2e/tests/journeys.rs`). |
 | E2E-10 | An agent writes, checks and mounts a widget, then fixes it after a reported error (`e2e/tests/widgets.rs`). |
 | E2E-11 | An invalid `views.json` falls back with a banner; several views switch from the mode line (`e2e/tests/widgets.rs`). |
 | E2E-12 | `:widget add` and `:widget copy` change `views.json` and the copy reloads on edit (`e2e/tests/widgets.rs`). |
@@ -169,7 +169,7 @@ steps; the rows each journey cites specify the behavior.
 | E2E-35 | Unsaved edits survive switching tabs (`e2e/tests/files.rs`). |
 | E2E-37 | The composer on a phone with the on-screen keyboard (`e2e/tests/phone_composer.rs`). |
 | E2E-36 | A touch phone: compact frame, popovers inside the window, touch-sized controls (`e2e/tests/responsive.rs`). |
-| E2E-38 | The desktop layout at 1920, 1440 and 1100 px with long repository names (`e2e/tests/desktop_layout.rs`). |
+| E2E-38 | The desktop layout at 1920, 1440 and 1100 px with long folder names and link targets (`e2e/tests/desktop_layout.rs`). |
 | E2E-39 | The commands sheet on a phone (`e2e/tests/phone_commands.rs`). |
 | E2E-40 | Transcript turns with thinking, tools and result images (`e2e/tests/transcript_turns.rs`). |
 | E2E-41 | The composer's controls at desktop widths, idle and busy (`e2e/tests/desktop_layout.rs`). |

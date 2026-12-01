@@ -1,7 +1,7 @@
 /**
  * Pure client state kept from the daemon's frames: connection status, the `index` topic, per-thread `ThreadState`,
- * workspace git status, per-workspace views state (PRT-040), per-job output (PRT-041) and per-workspace declared jobs
- * (PRT-200), plus the position `{epoch, seq}` of every subscribed topic.
+ * per-workspace views state (PRT-040), per-job output (PRT-041) and per-workspace declared jobs (PRT-200), plus the
+ * position `{epoch, seq}` of every subscribed topic.
  *
  * Thread state comes only from the shared reducer (UI-010): snapshots are the daemon's reducer output, events are
  * applied with `reduce` from `@omfp/core` (PRT-021). Exposed data is immutable: a change replaces the objects on its
@@ -24,7 +24,6 @@ import {
   type ParsedTopic,
   type Position,
   parseTopic,
-  type RepoStatus,
   type RunInfo,
   type Settings,
   type SubscribeParams,
@@ -44,7 +43,6 @@ import {
   decodeIndexSnapshot,
   decodeJobState,
   decodeJobsState,
-  decodeRepoStatusList,
   decodeTerminalState,
   decodeThreadState,
   decodeViewsState,
@@ -153,8 +151,6 @@ export interface Dirty {
   index: boolean;
   /** Thread ids whose {@link ThreadView} changed or went away. */
   threads: Set<string>;
-  /** Workspace ids whose git status changed or went away. */
-  workspaces: Set<string>;
   /** Workspace ids whose views state changed or went away. */
   views: Set<string>;
   /** Job ids whose state changed or went away. */
@@ -168,7 +164,6 @@ export interface Dirty {
 /** The data of every topic kind but `index`, by topic id. */
 interface Keyed {
   thread: ThreadView;
-  workspace: readonly RepoStatus[];
   views: ViewsState;
   job: JobState;
   terminal: TerminalState;
@@ -180,7 +175,6 @@ type KeyedKind = keyof Keyed;
 /** The {@link Dirty} set of each keyed topic kind. */
 const DIRTY = {
   thread: "threads",
-  workspace: "workspaces",
   views: "views",
   job: "jobs",
   terminal: "terminals",
@@ -193,7 +187,6 @@ function emptyDirty(): Dirty {
     topics: false,
     index: false,
     threads: new Set(),
-    workspaces: new Set(),
     views: new Set(),
     jobs: new Set(),
     terminals: new Set(),
@@ -231,8 +224,6 @@ export interface ModelView {
   /** Subscribed threads that received their snapshot. */
   readonly threads: ReadonlyMap<string, ThreadView>;
   thread(id: string): ThreadView | undefined;
-  /** Git status of each repository of subscribed workspaces. */
-  readonly workspaces: ReadonlyMap<string, readonly RepoStatus[]>;
   /** Views state of subscribed `views/<workspaceId>` topics (PRT-040), by workspace id. */
   readonly views: ReadonlyMap<string, ViewsState>;
   /** State of subscribed `job/<id>` topics (PRT-041), by job id. */
@@ -456,7 +447,6 @@ const SNAPSHOTS: { [K in KeyedKind]: (state: unknown, previous: Keyed[K] | undef
     const thread = decodeThreadState(state);
     return thread.ok ? { ok: true, value: { state: thread.value, closed: [] } } : thread;
   },
-  workspace: decodeRepoStatusList,
   views: decodeViewsState,
   job: decodeJobState,
   terminal: decodeTerminalState,
@@ -472,7 +462,6 @@ export class Model implements ModelView {
   #index: Index = EMPTY_INDEX;
   readonly #data: { [K in KeyedKind]: ReadonlyMap<string, Keyed[K]> } = {
     thread: new Map(),
-    workspace: new Map(),
     views: new Map(),
     job: new Map(),
     terminal: new Map(),
@@ -498,10 +487,6 @@ export class Model implements ModelView {
 
   thread(id: string): ThreadView | undefined {
     return this.#data.thread.get(id);
-  }
-
-  get workspaces(): ReadonlyMap<string, readonly RepoStatus[]> {
-    return this.#data.workspace;
   }
 
   get views(): ReadonlyMap<string, ViewsState> {
@@ -753,11 +738,6 @@ export class Model implements ModelView {
         if (parsed?.kind === "index") {
           this.#index = applyIndexEvent(this.#index, event);
           this.#dirty.index = true;
-        }
-        break;
-      case "status":
-        if (parsed?.kind === "workspace") {
-          this.#set("workspace", parsed.id, event.repos);
         }
         break;
       case "views_manifest":

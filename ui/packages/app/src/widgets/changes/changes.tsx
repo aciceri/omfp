@@ -1,40 +1,44 @@
 /**
- * `omfp:changes` (UI-080): for each repository of the current workspace, its branch, ahead/behind and changed files
- * with +/− counts, from the `workspace/<id>` topic (DMN-026); a file expands to its diff (`workspaces.diff`). The clean
- * repositories other than the workspace folder's are one collapsed group at the bottom (UI-342); a repository's head is
- * one line (UI-343). The status refreshes after each `edit`, `write` or `bash` run of the selected thread ends, and
- * from the refresh button: `workspaces.status` rescans the workspace and publishes the fresh status of every
- * repository on the topic.
+ * `omfp:changes` (UI-080): the git repositories of the current workspace, each with its branch, ahead/behind and
+ * changed files with +/− counts; a file expands to its diff. It runs git itself through `useJob` (`git.ts`): one
+ * status job per folder where a repository may be — the workspace folder itself (UI-341) and each of its top-level
+ * folders (`Workspace.folders`) — that prints nothing for a folder that is not the top of a git working tree, and one
+ * job per expanded file printing its patch. The clean repositories other than the workspace folder's are one
+ * collapsed group at the bottom (UI-342); a repository's head is one line (UI-343). A mount shows the stored jobs'
+ * last output; the refresh button and the end of each `edit`, `write` or `bash` run of the selected thread run the
+ * status jobs again, and an expanded file's diff is read again once its repository's status is newer than it.
  */
 
-import type { FileContent, FileDiff } from "@omfp/protocol";
+import type { FileContent } from "@omfp/protocol";
 import { Badge, CodeDiff, Diff, DiffStat, Disclosure, EmptyState, Icon, IconButton, languageOfPath } from "omfp/kit";
 import {
-  type ChangedFile,
-  type ChangesRepo,
-  changeRunsKey,
-  changesSections,
-  changesView,
   errorCode,
   originalFromPatch,
-  SELECTED_THREAD,
   strings,
   useCall,
+  useChangeRuns,
   useCurrentWorkspaceId,
+  useJob,
   useOpenFile,
   useReportError,
   useStored,
-  useThread,
-  useWindowState,
   useWorkspace,
   type WidgetProps,
-  workspaceFilePath,
 } from "omfp/sdk";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ChangedFile, diffCommand, patchOf, statusCommand } from "./git.ts";
+import {
+  type ChangesRepo,
+  changesSections,
+  type RepoCandidate,
+  repoCandidates,
+  repoView,
+  workspacePath,
+} from "./view.ts";
 
 const text = strings.shell.changes;
 
-/** `{ repo? }`: only that repository of the workspace (by name); every repository without it. */
+/** `{ repo? }`: only that repository of the workspace (by folder name); every repository without it. */
 export function ChangesWidget({ repo }: WidgetProps): ReactNode {
   const workspaceId = useCurrentWorkspaceId();
   if (workspaceId === undefined) {
@@ -42,25 +46,20 @@ export function ChangesWidget({ repo }: WidgetProps): ReactNode {
       <EmptyState icon="folder-open" title={text.none} className="omfp-changes__none" data-testid="changes-none" />
     );
   }
-  return <Changes workspaceId={workspaceId} only={typeof repo === "string" ? repo : undefined} />;
+  // Another workspace is another set of folders and jobs.
+  return <Changes key={workspaceId} workspaceId={workspaceId} only={typeof repo === "string" ? repo : undefined} />;
 }
 
-function Changes({ workspaceId, only }: { workspaceId: string; only: string | undefined }): ReactNode {
-  const { workspace, status } = useWorkspace(workspaceId);
-  const [selected] = useWindowState(SELECTED_THREAD);
-  const runs = changeRunsKey(useThread(selected)?.state.tools);
-  const call = useCall();
-  const reportError = useReportError();
-  const firstRepo = workspace?.repos[0]?.name;
-  const refresh = useCallback(() => {
-    const request =
-      firstRepo === undefined
-        ? call("workspaces.rescan", { workspaceId })
-        : call("workspaces.status", { workspaceId, repo: firstRepo });
-    request.catch(reportError);
-  }, [call, reportError, workspaceId, firstRepo]);
+/** What each folder's status job found: a repository, `null` for none; absent while not known. */
+type Found = ReadonlyMap<string, ChangesRepo | null>;
 
-  // Subscribing already computes a fresh status: refresh only when a run ends after that.
+function Changes({ workspaceId, only }: { workspaceId: string; only: string | undefined }): ReactNode {
+  const { workspace } = useWorkspace(workspaceId);
+  const runs = useChangeRuns();
+  // Each increment runs the status jobs again.
+  const [refreshes, setRefreshes] = useState(0);
+  const refresh = useCallback(() => setRefreshes((count) => count + 1), []);
+
   const seenRuns = useRef(runs);
   useEffect(() => {
     if (runs !== seenRuns.current) {
@@ -69,10 +68,32 @@ function Changes({ workspaceId, only }: { workspaceId: string; only: string | un
     }
   }, [runs, refresh]);
 
+  const candidates = useMemo(() => (workspace === undefined ? [] : repoCandidates(workspace, only)), [workspace, only]);
+  const [found, setFound] = useState<Found>(() => new Map());
+  const report = useCallback((folder: string, repo: ChangesRepo | null | undefined) => {
+    setFound((previous) => {
+      if (repo === undefined ? !previous.has(folder) : previous.get(folder) === repo) {
+        return previous;
+      }
+      const next = new Map(previous);
+      if (repo === undefined) {
+        next.delete(folder);
+      } else {
+        next.set(folder, repo);
+      }
+      return next;
+    });
+  }, []);
   const sections = useMemo(
-    () => (workspace === undefined ? { listed: [], clean: [] } : changesSections(changesView(workspace, status), only)),
-    [workspace, status, only],
+    () =>
+      changesSections(
+        candidates.flatMap((candidate) => found.get(candidate.folder) ?? []),
+        only,
+      ),
+    [candidates, found, only],
   );
+  const searching = candidates.some((candidate) => !found.has(candidate.folder));
+
   return (
     <section className="omfp-changes" data-testid="changes" aria-label={text.label}>
       <div className="omfp-changes__bar">
@@ -83,18 +104,64 @@ function Changes({ workspaceId, only }: { workspaceId: string; only: string | un
           data-testid="changes-refresh"
         />
       </div>
+      {candidates.map((candidate) => (
+        <StatusJob key={candidate.folder} candidate={candidate} refreshes={refreshes} report={report} />
+      ))}
       {sections.listed.length === 0 && sections.clean.length === 0 ? (
-        <EmptyState icon="folder-git-2" title={text.noRepos} data-testid="changes-no-repo" />
+        searching ? (
+          <p className="omfp-changes__empty">{text.searching}</p>
+        ) : (
+          <EmptyState icon="folder-git-2" title={text.noRepos} data-testid="changes-no-repo" />
+        )
       ) : (
         <>
           {sections.listed.map((repo) => (
-            <RepoChanges key={repo.name} workspaceId={workspaceId} repo={repo} runs={runs} />
+            <RepoChanges key={repo.folder} workspaceId={workspaceId} repo={repo} />
           ))}
           {sections.clean.length > 0 && <CleanRepos repos={sections.clean} />}
         </>
       )}
     </section>
   );
+}
+
+interface StatusJobProps {
+  readonly candidate: RepoCandidate;
+  readonly refreshes: number;
+  readonly report: (folder: string, repo: ChangesRepo | null | undefined) => void;
+}
+
+/**
+ * The status job of one folder (renders nothing): reports what it found to the list, keeping the last finished
+ * reading while the job runs again, and runs again on each refresh.
+ */
+function StatusJob({ candidate, refreshes, report }: StatusJobProps): null {
+  const { folder, name, isWorkspace } = candidate;
+  const job = useJob(statusCommand(folder), { key: `status:${folder}` });
+  const { restart, status, stdout, stderr, exitCode, signal, startedAt } = job;
+  const dropped = job.state?.dropped ?? 0;
+
+  const seenRefreshes = useRef(refreshes);
+  useEffect(() => {
+    if (refreshes !== seenRefreshes.current) {
+      seenRefreshes.current = refreshes;
+      restart();
+    }
+  }, [refreshes, restart]);
+
+  const read = useMemo(
+    () => repoView({ folder, name, isWorkspace }, { status, stdout, stderr, exitCode, signal, startedAt, dropped }),
+    [folder, name, isWorkspace, status, stdout, stderr, exitCode, signal, startedAt, dropped],
+  );
+  const finished = status === "succeeded" || status === "failed";
+  const kept = useRef<ChangesRepo | null | undefined>(undefined);
+  if (finished) {
+    kept.current = read;
+  }
+  const shown = finished || kept.current === undefined ? read : kept.current;
+  useEffect(() => report(folder, shown), [report, folder, shown]);
+  useEffect(() => () => report(folder, undefined), [report, folder]);
+  return null;
 }
 
 /**
@@ -116,7 +183,7 @@ function CleanRepos({ repos }: { repos: readonly ChangesRepo[] }): ReactNode {
       {expanded && (
         <ul className="omfp-changes__clean-list">
           {repos.map((repo) => (
-            <li key={repo.name}>
+            <li key={repo.folder}>
               <section
                 className="omfp-changes__repo"
                 data-testid="changes-repo"
@@ -134,17 +201,11 @@ function CleanRepos({ repos }: { repos: readonly ChangesRepo[] }): ReactNode {
   );
 }
 
-interface RepoChangesProps {
-  readonly workspaceId: string;
-  readonly repo: ChangesRepo;
-  readonly runs: string;
-}
-
 /**
  * A repository's changes; the workspace folder's own one (UI-341) has the workspace icon and mark, and a rule below. A
  * clean one is its head alone (UI-342).
  */
-function RepoChanges({ workspaceId, repo, runs }: RepoChangesProps): ReactNode {
+function RepoChanges({ workspaceId, repo }: { workspaceId: string; repo: ChangesRepo }): ReactNode {
   return (
     <section
       className="omfp-changes__repo"
@@ -165,13 +226,7 @@ function RepoChanges({ workspaceId, repo, runs }: RepoChangesProps): ReactNode {
         <ul className="omfp-changes__files">
           {repo.files.map((file) => (
             <li key={file.path}>
-              <FileChanges
-                workspaceId={workspaceId}
-                repo={repo.name}
-                filePath={workspaceFilePath({ name: repo.name, isRoot: repo.isWorkspace }, file.path)}
-                file={file}
-                runs={runs}
-              />
+              <ChangedFileRow workspaceId={workspaceId} repo={repo} file={file} />
             </li>
           ))}
         </ul>
@@ -193,10 +248,12 @@ function RepoHead({ repo, level, summary }: { repo: ChangesRepo; level: 2 | 3; s
         {repo.name}
       </span>
       {repo.isWorkspace && <Badge data-testid="changes-workspace-mark">{text.workspace}</Badge>}
-      <span className="omfp-changes__branch" title={repo.branch} data-testid="changes-branch">
-        <Icon name="git-branch" />
-        <span className="omfp-changes__branch-name">{repo.branch}</span>
-      </span>
+      {repo.branch !== undefined && (
+        <span className="omfp-changes__branch" title={repo.branch} data-testid="changes-branch">
+          <Icon name="git-branch" />
+          <span className="omfp-changes__branch-name">{repo.branch}</span>
+        </span>
+      )}
       {repo.aheadBehind !== undefined && (
         <span className="omfp-changes__meta" data-testid="changes-ahead-behind">
           {repo.aheadBehind}
@@ -211,18 +268,17 @@ function RepoHead({ repo, level, summary }: { repo: ChangesRepo; level: 2 | 3; s
   );
 }
 
-interface FileChangesProps {
+interface ChangedFileRowProps {
   readonly workspaceId: string;
-  readonly repo: string;
-  /** The file's path in the workspace folder (what `workspaces.read_file` and `openFile` take). */
-  readonly filePath: string;
+  readonly repo: ChangesRepo;
   readonly file: ChangedFile;
-  readonly runs: string;
 }
 
-function FileChanges({ workspaceId, repo, filePath, file, runs }: FileChangesProps): ReactNode {
+function ChangedFileRow({ workspaceId, repo, file }: ChangedFileRowProps): ReactNode {
   const [expanded, setExpanded] = useState(false);
   const openFile = useOpenFile();
+  // The file's path in the workspace folder (what `workspaces.read_file` and `openFile` take).
+  const filePath = workspacePath(repo, file.path);
   return (
     <Disclosure
       className="omfp-changes__file"
@@ -257,7 +313,6 @@ function FileChanges({ workspaceId, repo, filePath, file, runs }: FileChangesPro
           >
             {file.path}
           </span>
-          {file.from !== undefined && <span className="omfp-changes__meta">{text.renamedFrom(file.from)}</span>}
           <DiffStat
             added={file.additions}
             removed={file.deletions}
@@ -267,14 +322,15 @@ function FileChanges({ workspaceId, repo, filePath, file, runs }: FileChangesPro
         </>
       }
     >
-      {expanded && <FileDiffView workspaceId={workspaceId} repo={repo} filePath={filePath} file={file} runs={runs} />}
+      {expanded && <PatchView workspaceId={workspaceId} repo={repo} file={file} filePath={filePath} />}
     </Disclosure>
   );
 }
 
-/** A file's diff and its text now (`undefined`: the file is gone). */
+/** A file's patch and its text now (`undefined`: the file is gone), read together. */
 interface Loaded {
-  readonly diff: FileDiff;
+  readonly patch: string;
+  readonly truncated: boolean;
   readonly current: FileContent | undefined;
 }
 
@@ -288,59 +344,84 @@ function currentText(current: FileContent | undefined): string | undefined {
     : undefined;
 }
 
+interface PatchViewProps {
+  readonly workspaceId: string;
+  readonly repo: ChangesRepo;
+  readonly file: ChangedFile;
+  readonly filePath: string;
+}
+
 /**
- * The diff of one file, read again whenever its status or the selected thread's ended runs change: the whole file
- * against its text before the change (the patch applied in reverse) in CodeMirror's unified merge view, else the
- * patch itself (UI-080).
+ * The diff of one file from its own job, run again whenever its repository's status was read after it: the whole
+ * file against its text before the change (the patch applied in reverse) in CodeMirror's unified merge view, else the
+ * patch itself (UI-080). The last diff stays while the next is read.
  */
-function FileDiffView({
-  workspaceId,
-  repo,
-  filePath,
-  file,
-  runs,
-}: {
-  workspaceId: string;
-  repo: string;
-  filePath: string;
-  file: ChangedFile;
-  runs: string;
-}): ReactNode {
+function PatchView({ workspaceId, repo, file, filePath }: PatchViewProps): ReactNode {
   const call = useCall();
   const reportError = useReportError();
-  const [loaded, setLoaded] = useState<Loaded | undefined>(undefined);
-  const { path, status, additions, deletions } = file;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the status, counts and runs say when to read it again
+  const { path } = file;
+  const job = useJob(diffCommand(repo.folder, path, file.status === "untracked"), {
+    key: `diff:${repo.folder}/${path}`,
+  });
+  const { restart, status, startedAt, stdout, stderr, exitCode, signal } = job;
+  const dropped = job.state?.dropped ?? 0;
+  const finished = status === "succeeded" || status === "failed";
+  const stale = startedAt !== null && repo.readAt !== null && startedAt < repo.readAt;
+
+  // Once per status reading, so a failing start never loops.
+  const restartedFor = useRef<number | null>(null);
   useEffect(() => {
+    if (finished && stale && restartedFor.current !== repo.readAt) {
+      restartedFor.current = repo.readAt;
+      restart();
+    }
+  }, [finished, stale, repo.readAt, restart]);
+
+  const fresh = useMemo(
+    () => (status === "succeeded" && !stale ? { patch: patchOf(stdout), truncated: dropped > 0 } : undefined),
+    [status, stale, stdout, dropped],
+  );
+  const [loaded, setLoaded] = useState<Loaded | undefined>(undefined);
+  useEffect(() => {
+    if (fresh === undefined) {
+      return;
+    }
     let live = true;
-    const current = call("workspaces.read_file", { workspaceId, path: filePath }).catch((error: unknown) => {
-      if (errorCode(error) === "not_found") {
-        return undefined;
-      }
-      throw error;
-    });
-    Promise.all([call("workspaces.diff", { workspaceId, repo, path }), current])
-      .then(([page, now]) => {
+    call("workspaces.read_file", { workspaceId, path: filePath })
+      .catch((error: unknown) => {
+        if (errorCode(error) === "not_found") {
+          return undefined;
+        }
+        throw error;
+      })
+      .then((current) => {
         if (live) {
-          setLoaded({
-            diff: page.files.find((entry) => entry.path === path) ?? { path, patch: "", truncated: false },
-            current: now,
-          });
+          setLoaded({ ...fresh, current });
         }
       })
       .catch(reportError);
     return () => {
       live = false;
     };
-  }, [call, reportError, workspaceId, repo, path, filePath, status, additions, deletions, runs]);
+  }, [call, reportError, workspaceId, filePath, fresh]);
+
   const merge = useMemo(() => {
     const value = loaded === undefined ? undefined : currentText(loaded.current);
-    if (loaded === undefined || value === undefined || loaded.diff.truncated) {
+    if (loaded === undefined || value === undefined || loaded.truncated) {
       return undefined;
     }
-    const original = originalFromPatch(value, loaded.diff.patch);
+    const original = originalFromPatch(value, loaded.patch);
     return original === undefined ? undefined : { original, value };
   }, [loaded]);
+
+  if (status === "failed" && !stale) {
+    const error = stderr.filter((line) => line.trim() !== "").join("\n");
+    return (
+      <p className="omfp-changes__empty omfp-changes__error">
+        {text.diffFailed(error === "" ? text.exited(exitCode, signal) : error)}
+      </p>
+    );
+  }
   if (loaded === undefined) {
     return <p className="omfp-changes__empty">{text.loadingDiff}</p>;
   }
@@ -362,13 +443,13 @@ function FileDiffView({
   return (
     <>
       <Diff
-        patch={loaded.diff.patch}
+        patch={loaded.patch}
         language={languageOfPath(path)}
         aria-label={text.diffLabel(path)}
         data-testid="changes-diff"
         data-view="patch"
       />
-      {loaded.diff.truncated && <p className="omfp-changes__empty">{text.truncated}</p>}
+      {loaded.truncated && <p className="omfp-changes__empty">{text.truncated}</p>}
     </>
   );
 }

@@ -6,11 +6,12 @@ An application for working with many omp agents in parallel:
 
 - **threads** are conversations with an omp agent; each thread lives in one **workspace**, and several threads may
   share it;
-- a **workspace** is a folder the daemon creates under its workspaces root, the agent's cwd; its **repositories** are
-  its top-level entries — clones, git worktrees, or links to projects elsewhere — so one thread can span several
-  repositories; the agent adds or removes repos itself and the UI shows them (D-11, DMN-023);
-- adding a repository needs no registry: the daemon suggests repositories it has seen and completes paths on its own
-  machine (DMN-021); an existing project comes in as a link (UI-023);
+- a **workspace** is a folder the daemon creates under its workspaces root, the agent's cwd; its visible **top-level
+  folders** — clones, git worktrees, links to projects elsewhere, plain directories, omfp does not tell them apart —
+  are omp's roots, so one thread can span several projects; the agent adds or removes them with ordinary tools and the
+  UI shows them (D-11, DMN-023);
+- adding a project needs no registry: the daemon completes paths on its own machine (DMN-021); an existing directory
+  comes in as a link (UI-020);
 - conversations stream live, with readable tool cards, approvals, agent questions, the message queue, subagents and the
   session tree;
 - the same TypeScript UI (D-18) runs **in the browser** and **as a desktop app** (Tauri webview), connected to the same
@@ -41,7 +42,7 @@ erDiagram
 | Entity | Meaning |
 | --- | --- |
 | Workspace | A folder created by the daemon under the workspaces root (`<root>/<slug>`), the cwd of its threads. An existing project comes in as a link inside it, never as the workspace folder itself. |
-| Workspace repo | A git repository among the workspace's top-level entries — a `link`, a `worktree` or a `clone` — or the folder itself when it is a repository. Not stored: discovered by scanning the folder. |
+| Top-level folder | A visible directory entry of the workspace folder, a symlink to a directory included; one of omp's roots. Not stored: discovered by scanning the folder. |
 | Thread | One omp session (its own session directory) in one workspace, with title, model settings and provenance. |
 
 ## Components
@@ -73,7 +74,7 @@ flowchart LR
 | ARC-005 | Each thread MUST have at most one live omp process at a time. |
 | ARC-006 | A thread's visible state MUST derive from the `omfp-core` reducer applied to its event sequence; the UI runs its TypeScript port (`@omfp/core`), which produces the same state on every recorded fixture (D-04). |
 | ARC-007 | **API-first** (D-12): every action available in the UI MUST be a protocol method; the UI holds no business logic that another client could not reproduce through the protocol. |
-| ARC-008 | Threads MUST NOT be bound to a single repository: a thread lives in a workspace folder that holds zero or more repositories, which the user or the agent can add and remove during the thread's life (D-11). |
+| ARC-008 | Threads MUST NOT be bound to a single repository: a thread lives in a workspace folder that holds zero or more top-level folders, which the user or the agent can add and remove during the thread's life (D-11). |
 | ARC-009 | Every created entity (thread, workspace, view) MUST record its provenance: `user` or the id of the thread whose agent created it (08). |
 
 ## Code boundaries
@@ -114,14 +115,14 @@ sequenceDiagram
 
 ```text
 $XDG_DATA_HOME/omfp/            (default ~/.local/share/omfp; macOS ~/Library/Application Support/omfp, DMN-170)
-  omfp.db                        SQLite: seen repositories, workspaces, threads, settings, widget state, jobs
+  omfp.db                        SQLite: workspaces, threads, settings, widget state, jobs
   token                          access token (mode 0600)
   daemon.json, daemon.log        the running daemon's address (DMN-007) and log (DMN-390)
   omp-profile/                   isolated omp user configuration, credentials and runtime state (ARC-021)
   threads/<thread-id>/sessions/  sessionDir passed to omp (open_session)
   threads/<thread-id>/omp.log    omp stderr
 
-~/.omfp/<slug>/                  workspaces created by the daemon (--workspaces-root); repos are top-level entries
+~/.omfp/<slug>/                  workspaces created by the daemon (--workspaces-root); its top-level folders are roots
 ```
 
 | ID | Requirement |

@@ -377,7 +377,7 @@ describe("session", () => {
   test("a refused token stops the client without retrying", async () => {
     for (const answerFirst of [true, false]) {
       const rig = new Rig();
-      const pending = rig.call("repos.suggest", {});
+      const pending = rig.call("workspaces.list", {});
       const server = rig.accept();
       const [helloRequest] = server.frames();
 
@@ -414,7 +414,7 @@ describe("session", () => {
   test("responses are matched to calls by id in any order", async () => {
     const rig = new Rig();
     const [server] = rig.connect();
-    const first = rig.call("repos.suggest", {});
+    const first = rig.call("workspaces.list", {});
     const second = rig.call("thread.state", { threadId: THREAD });
 
     const frames = server.frames();
@@ -430,29 +430,29 @@ describe("session", () => {
 
   test("calls made offline are sent once connected and in-flight calls fail on loss", async () => {
     const rig = new Rig();
-    const queued = rig.call("repos.suggest", {});
+    const queued = rig.call("workspaces.list", {});
     const [server, frames] = rig.connect();
-    expect(methods(frames)).toEqual(["repos.suggest"]);
-    server.respond(frames[0]?.id, { repos: [] });
+    expect(methods(frames)).toEqual(["workspaces.list"]);
+    server.respond(frames[0]?.id, { workspaces: [] });
     const inFlight = rig.call("thread.state", { threadId: THREAD });
     expect(server.frames()).toHaveLength(1);
 
     server.close();
 
-    expect(await settled(queued)).toEqual({ ok: true, value: { repos: [] } });
+    expect(await settled(queued)).toEqual({ ok: true, value: { workspaces: [] } });
     expect(inFlight.settled?.ok === false && inFlight.settled.error.failure).toEqual({ kind: "connection_lost" });
   });
 
   test("typed requests resolve to their result", async () => {
     const rig = new Rig();
     const [server] = rig.connect();
-    const request = rig.client.call("repos.suggest", {});
+    const request = rig.client.call("workspaces.list", {});
     const frames = server.frames();
 
-    server.respond(frames[0]?.id, { repos: [] });
+    server.respond(frames[0]?.id, { workspaces: [] });
 
     const list = await request;
-    expect(list.repos).toEqual([]);
+    expect(list.workspaces).toEqual([]);
   });
 
   test("session methods cannot be called directly", async () => {
@@ -488,7 +488,7 @@ describe("session", () => {
     expect(rig.done).toBe(true);
     expect(server.closedByClient).toBe(true);
     expect(rig.timer.requested).toEqual([]);
-    const late = await settled(rig.call("repos.suggest", {}));
+    const late = await settled(rig.call("workspaces.list", {}));
     expect(late?.ok === false && late.error.failure).toEqual({ kind: "closed" });
   });
 
@@ -517,7 +517,6 @@ describe("session", () => {
       topics: false,
       index: false,
       threads: new Set(),
-      workspaces: new Set(),
       views: new Set(),
       jobs: new Set(),
       terminals: new Set(),
@@ -530,14 +529,14 @@ describe("session", () => {
     const rig = new Rig();
     const first = rig.accept();
     const [helloRequest] = first.frames();
-    const one = rig.call("repos.suggest", {});
+    const one = rig.call("workspaces.list", {});
     const two = rig.call("thread.state", { threadId: THREAD });
     const three = rig.call("thread.restart", { threadId: THREAD });
     first.failSendsAfter(1);
 
     first.respond(helloRequest?.id, hello());
 
-    expect(methods(first.frames())).toEqual(["repos.suggest"]);
+    expect(methods(first.frames())).toEqual(["workspaces.list"]);
     expect(reconnecting(rig).attempt).toBe(1);
     const lost = await settled(one);
     expect(lost?.ok === false && lost.error.failure).toEqual({ kind: "connection_lost" });
@@ -558,21 +557,21 @@ describe("session", () => {
     const [first] = rig.connect();
     first.failSendsAfter(0);
 
-    const call = rig.call("repos.suggest", {});
+    const call = rig.call("workspaces.list", {});
 
     expect(reconnecting(rig).attempt).toBe(1);
     expect(await settled(call)).toBeUndefined();
     rig.timer.fire();
     const [server, frames] = rig.connect();
-    expect(methods(frames)).toEqual(["repos.suggest"]);
-    server.respond(frames[0]?.id, { repos: [] });
-    expect(await settled(call)).toEqual({ ok: true, value: { repos: [] } });
+    expect(methods(frames)).toEqual(["workspaces.list"]);
+    server.respond(frames[0]?.id, { workspaces: [] });
+    expect(await settled(call)).toEqual({ ok: true, value: { workspaces: [] } });
   });
 
   test("a malformed response fails its call", async () => {
     const rig = new Rig();
     const [server] = rig.connect();
-    const call = rig.call("repos.suggest", {});
+    const call = rig.call("workspaces.list", {});
     const id = server.frames()[0]?.id;
 
     server.send({ type: "response", id, ok: true, error: { code: "internal", message: "both" } });
@@ -655,15 +654,15 @@ describe("session", () => {
     rig.client.subscribe(INDEX_TOPIC);
     rig.client.subscribe(THREAD_TOPIC);
     rig.client.unsubscribe(THREAD_TOPIC);
-    const call = rig.call("repos.suggest", {});
+    const call = rig.call("workspaces.list", {});
     expect(server.frames()).toEqual([]);
     server.respond(helloRequest?.id, hello());
 
     const frames = server.frames();
-    expect(methods(frames)).toEqual(["subscribe", "repos.suggest"]);
+    expect(methods(frames)).toEqual(["subscribe", "workspaces.list"]);
     expect(frames[0]?.params).toEqual({ topic: "index" });
-    server.respond(frames[1]?.id, { repos: [] });
-    expect(await settled(call)).toEqual({ ok: true, value: { repos: [] } });
+    server.respond(frames[1]?.id, { workspaces: [] });
+    expect(await settled(call)).toEqual({ ok: true, value: { workspaces: [] } });
     expect(server.frames()).toEqual([]);
   });
 

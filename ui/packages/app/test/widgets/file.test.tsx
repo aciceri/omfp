@@ -2,8 +2,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
-import type { FileCandidate, FileContent, GitStatus } from "@omfp/protocol";
-import { workspaceTopic } from "@omfp/protocol";
+import type { FileCandidate, FileContent } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, type ReactNode, useState } from "react";
@@ -22,8 +21,9 @@ import { openTab } from "../../src/vm/files.ts";
 import { chooseTab, chosenTab, NO_TAB_CHOICES } from "../../src/vm/tab-choices.ts";
 import { FileWidget } from "../../src/widgets/file/index.ts";
 import { mediaKind } from "../../src/widgets/file/media.tsx";
-import { repo, thread, workspace } from "../support/fixtures.ts";
+import { folder, thread, workspace } from "../support/fixtures.ts";
 import { FakeClient, renderWithHost, testHost } from "../support/host.tsx";
+import { eventsUntil, fixtureEvents, isFrame } from "./chat/fixtures.ts";
 
 afterEach(cleanup);
 
@@ -93,7 +93,7 @@ function setup(props: Record<string, unknown> = {}, first: FileContent = text(TE
   );
   test.client.connected();
   test.client.index({
-    workspaces: [workspace("w1", [repo("w1", "fe", "feat")])],
+    workspaces: [workspace("w1", [folder("w1", "fe")])],
     threads: [thread("t1", "one", "w1")],
   });
   test.flush();
@@ -138,32 +138,42 @@ describe("omfp:file", () => {
   });
 
   // spec: UI-110, AGT-027
-  test("the poll asks with the known hash and reloads the view when the file changed; a git status change reads it again", async () => {
+  test("the poll asks with the known hash and reloads the view when the file changed", async () => {
     const test = setup();
     await editorText();
     test.poll.run();
     const calls = test.client.callsTo("workspaces.read_file");
-    expect(calls.at(-1)?.params).toEqual({ workspaceId: "w1", path: "src/lib.rs", knownHash: `h-${TEXT.length}` });
+    // In a repository, the poll also names the `HEAD` version it shows (`""`: none), so a commit refreshes it.
+    expect(calls.at(-1)?.params).toEqual({
+      workspaceId: "w1",
+      path: "src/lib.rs",
+      knownHash: `h-${TEXT.length}`,
+      knownHeadHash: "",
+    });
     expect(await editorText()).toBe(TEXT);
     test.setDisk(text("fn changed() {}\n"));
     test.poll.run();
     await waitFor(() => expect(lines(screen.getByTestId("file-editor"))).toBe("fn changed() {}\n"));
-    const status: GitStatus = { branch: "feat", ahead: 0, behind: 0, dirty: true, files: [] };
-    for (const [seq, dirty] of [[0, true] as const, [1, false] as const]) {
-      test.client.model.applySubscribed(workspaceTopic("w1"), {
-        mode: "snapshot",
-        epoch: "e1",
-        seq,
-        state: [{ name: "fe", status: { ...status, dirty } }],
-      });
-      test.client.notify();
-      test.flush();
-    }
-    // The first snapshot is no change; the second one reads the file again, `HEAD` included (no known hash).
-    expect(test.client.callsTo("workspaces.read_file").at(-1)?.params).toEqual({
-      workspaceId: "w1",
-      path: "src/lib.rs",
-    });
+  });
+
+  // spec: UI-110, AGT-027
+  test("the end of a bash run of the selected thread reads the file again, HEAD text included", async () => {
+    const test = setup();
+    await editorText();
+    test.client.thread("t1", eventsUntil("bash_tool_call", isFrame("tool_execution_end")));
+    test.flush();
+    // A run still going is no change.
+    expect(test.client.callsTo("workspaces.read_file")).toHaveLength(1);
+    test.setDisk(text("fn committed() {}\n"));
+    const events = fixtureEvents("bash_tool_call");
+    test.client.threadEvents("t1", ...events.slice(events.findIndex(isFrame("tool_execution_end"))));
+    test.flush();
+    // No known hash: the answer carries the new `HEAD` text too.
+    expect(test.client.callsTo("workspaces.read_file").map((call) => call.params)).toEqual([
+      { workspaceId: "w1", path: "src/lib.rs" },
+      { workspaceId: "w1", path: "src/lib.rs" },
+    ]);
+    await waitFor(() => expect(lines(screen.getByTestId("file-editor"))).toBe("fn committed() {}\n"));
   });
 
   // spec: UI-111, AGT-027, UI-520

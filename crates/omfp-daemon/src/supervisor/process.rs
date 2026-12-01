@@ -12,7 +12,6 @@ use omp_rpc::RpcNotification;
 use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 
-use super::roots::root_paths;
 use super::{
     Actor, Live, Result, Supervisor, SupervisorError, TitleSource, blocking, conventions, lock,
 };
@@ -21,6 +20,7 @@ use crate::host_tools;
 use crate::omp::{LaunchSpec, startup_events, thread_event};
 use crate::session_file::SessionRead;
 use crate::store::{Thread, new_id};
+use crate::workspaces::root_paths;
 
 /// Lines of `omp.log` reported with a crash (DMN-035).
 pub(super) const STDERR_TAIL_LINES: usize = 20;
@@ -63,15 +63,15 @@ impl Supervisor {
         actor: &Actor,
     ) -> Result<(Thread, LaunchSpec, Vec<PathBuf>, Vec<PathBuf>)> {
         let id = actor.id.clone();
-        let (thread, ws, repos, recorded) = self
+        let (thread, ws, folders, recorded) = self
             .stores(move |inner| {
                 let thread = inner.threads.get(&id)?;
                 let (view, _) = inner.workspaces.rescan(&thread.workspace_id)?;
                 let recorded = inner.threads.roots(&id)?;
-                Ok::<_, SupervisorError>((thread, view.workspace, view.repos, recorded))
+                Ok::<_, SupervisorError>((thread, view.workspace, view.folders, recorded))
             })
             .await?;
-        let add_dirs = root_paths(&repos);
+        let add_dirs = root_paths(&ws.path, &folders);
         let data = &self.inner.data;
         let spec = LaunchSpec {
             program: self.inner.config.omp_program.clone(),

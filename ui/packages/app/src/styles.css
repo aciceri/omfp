@@ -667,9 +667,8 @@
     margin: 0;
   }
 
-  /* The summary's focus (UI-912) and the new workspace's fields take the row's room beside their button. */
-  .omfp-thread-header__compaction > .omfp-field,
-  .omfp-workspace__add-fields > .omfp-field {
+  /* The summary's focus (UI-912) takes the row's room beside its button. */
+  .omfp-thread-header__compaction > .omfp-field {
     flex: 1 1 12rem;
     min-inline-size: 0;
   }
@@ -788,8 +787,7 @@
   }
 
   .omfp-file-tab__close:hover,
-  .omfp-floating-file__grip:hover,
-  .omfp-workspace__kind-options .omfp-radio[data-hovered] {
+  .omfp-floating-file__grip:hover {
     color: var(--omfp-on-surface);
     background: var(--omfp-hover);
   }
@@ -1753,8 +1751,7 @@
     border-block-start: 1px solid var(--omfp-outline-variant);
   }
 
-  .omfp-changes__branch,
-  .omfp-workspace__branch {
+  .omfp-changes__branch {
     display: inline-flex;
     align-items: center;
     gap: var(--omfp-s1);
@@ -1763,8 +1760,7 @@
     color: var(--omfp-on-surface);
   }
 
-  .omfp-changes__branch .omfp-ic,
-  .omfp-workspace__branch .omfp-ic {
+  .omfp-changes__branch .omfp-ic {
     flex: none;
     inline-size: 0.75rem;
     block-size: 0.75rem;
@@ -1935,8 +1931,7 @@
 
   .omfp-workspace__title,
   .omfp-workspace__folder,
-  .omfp-workspace__meta,
-  .omfp-workspace__add-fields {
+  .omfp-workspace__meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -1965,28 +1960,29 @@
     color: var(--omfp-on-surface-variant);
   }
 
-  /* One repository (UI-453): name, kind, git status, remove; then branch and origin; then the "also in" warning.
-     Nothing is cut or drawn over another cell: a long name, status, branch or origin wraps, the name keeps 6rem. */
-  .omfp-workspace__repo {
-    display: grid;
-    grid-template-columns: minmax(6rem, 1fr) auto auto auto;
-    grid-template-areas:
-      "name kind git remove"
-      "where where where where"
-      "shared shared shared shared";
+  /* One top-level folder (DMN-022): its icon (a link's for a symlink), name, then a link's target, which wraps instead
+     of being cut. */
+  .omfp-workspace__entry {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    column-gap: var(--omfp-s2);
-    row-gap: var(--omfp-s1);
+    gap: var(--omfp-s1) var(--omfp-s2);
     padding: var(--omfp-s2) var(--omfp-s1);
     border-block-start: var(--omfp-bw) solid var(--omfp-rule);
   }
 
-  .omfp-workspace__repo:first-child {
+  .omfp-workspace__entry:first-child {
     border-block-start: 0;
   }
 
-  .omfp-workspace__repo-name {
-    grid-area: name;
+  .omfp-workspace__entry-icon {
+    flex: none;
+    inline-size: var(--omfp-ic-sm);
+    block-size: var(--omfp-ic-sm);
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-workspace__entry-name {
     min-inline-size: 0;
     overflow-wrap: anywhere;
     font-size: var(--omfp-fs-sm);
@@ -1994,129 +1990,12 @@
     color: var(--omfp-primary);
   }
 
-  .omfp-workspace__kind {
-    grid-area: kind;
-  }
-
-  .omfp-workspace__git {
-    grid-area: git;
-    justify-self: end;
+  .omfp-workspace__target {
     min-inline-size: 0;
     overflow-wrap: anywhere;
-    text-align: end;
-    font-size: var(--omfp-fs-2xs);
-    font-variant-numeric: tabular-nums;
-    color: var(--omfp-on-surface-variant);
-  }
-
-  /* A dirty repository is `--omfp-warn` (UI-137). */
-  .omfp-workspace__repo[data-dirty="true"] .omfp-workspace__git {
-    color: var(--omfp-warn);
-  }
-
-  .omfp-workspace__remove {
-    grid-area: remove;
-  }
-
-  /* The branch, then the origin at the end of the line, or on the next one when they do not fit side by side. */
-  .omfp-workspace__where {
-    grid-area: where;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--omfp-s1) var(--omfp-s2);
-    min-inline-size: 0;
-  }
-
-  .omfp-workspace__where > .omfp-workspace__branch {
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .omfp-workspace__origin {
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
-    text-align: end;
-    font-size: var(--omfp-fs-2xs);
-    color: var(--omfp-on-surface-variant);
-  }
-
-  /* The badge's names wrap inside the row instead of running past its edge. */
-  .omfp-workspace__repo [data-testid="shared-repo"] {
-    grid-area: shared;
-    justify-self: start;
-    block-size: auto;
-    min-block-size: calc(var(--omfp-fs-xs) * 1.9);
-    padding-block: 2px;
-    line-height: 1.3;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  /* In a narrow side area the git status takes its own line (UI-203, UI-453). */
-  @container (max-width: 22rem) {
-    .omfp-workspace__repo {
-      grid-template-columns: minmax(0, 1fr) auto auto;
-      grid-template-areas:
-        "name kind remove"
-        "git git git"
-        "where where where"
-        "shared shared shared";
-    }
-
-    .omfp-workspace__git {
-      justify-self: start;
-      text-align: start;
-    }
-  }
-
-  /* The Link/Clone switch of "add repository": a segmented control, the chosen kind in the soft gradient. */
-  .omfp-workspace__kind-options {
-    display: inline-flex;
-    align-self: flex-start;
-    border: var(--omfp-bw) solid var(--omfp-rule-strong);
-    border-radius: var(--omfp-r-ctl);
-    overflow: hidden;
-  }
-
-  .omfp-workspace__kind-options .omfp-radio {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--omfp-s1);
-    min-block-size: var(--omfp-ctl-h-sm);
-    padding: 0 var(--omfp-s3);
     font-family: var(--omfp-font-code);
-    font-size: var(--omfp-fs-xs);
+    font-size: var(--omfp-fs-2xs);
     color: var(--omfp-on-surface-variant);
-    cursor: pointer;
-    transition:
-      color var(--omfp-dur-1) var(--omfp-ease),
-      background var(--omfp-dur-1) var(--omfp-ease);
-  }
-
-  .omfp-workspace__kind-options .omfp-radio .omfp-ic {
-    inline-size: var(--omfp-ic-sm);
-    block-size: var(--omfp-ic-sm);
-  }
-
-  .omfp-workspace__kind-options .omfp-radio + .omfp-radio {
-    border-inline-start: var(--omfp-bw) solid var(--omfp-rule-strong);
-  }
-
-  .omfp-workspace__kind-options .omfp-radio__dot {
-    display: none;
-  }
-
-  .omfp-workspace__kind-options .omfp-radio[data-selected] {
-    font-weight: var(--omfp-fw-strong);
-    color: var(--omfp-primary);
-    background: var(--omfp-sel-bg);
-  }
-
-  /* The Add button stays beside the field: the path completion list opens below the field and must not cover it. */
-  .omfp-workspace__add-fields {
-    flex-wrap: nowrap;
   }
 
   /* Token screen (UI-002). */

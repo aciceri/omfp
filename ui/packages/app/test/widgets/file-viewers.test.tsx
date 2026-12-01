@@ -10,7 +10,7 @@ import { type FilePoll, OPEN_FILES, SELECTED_THREAD, SUCCESSES } from "../../src
 import { FileWidget } from "../../src/widgets/file/index.ts";
 import { FileImage } from "../../src/widgets/file/markdown.tsx";
 import { viewerOf } from "../../src/widgets/file/viewers.tsx";
-import { repo, thread, workspace } from "../support/fixtures.ts";
+import { folder, thread, workspace } from "../support/fixtures.ts";
 import { FakeClient, renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
@@ -41,7 +41,7 @@ function setup(path: string, content: string, extra: Partial<FileContent> = {}) 
   const test = renderWithHost(<FileWidget path={path} />, base);
   test.client.connected();
   test.client.index({
-    workspaces: [workspace("w1", [repo("w1", "fe", "feat")])],
+    workspaces: [workspace("w1", [folder("w1", "fe")])],
     threads: [thread("t1", "one", "w1")],
   });
   test.flush();

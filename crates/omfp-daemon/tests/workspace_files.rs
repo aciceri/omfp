@@ -6,12 +6,16 @@ use std::sync::Arc;
 
 use omfp_daemon::git::GitCli;
 use omfp_daemon::store::Store;
-use omfp_daemon::workspaces::{
-    IMAGE_CAP, NewWorkspace, RepoSource, TEXT_CAP, WorkspaceError, Workspaces,
-};
+use omfp_daemon::workspaces::{IMAGE_CAP, NewWorkspace, TEXT_CAP, WorkspaceError, Workspaces};
 use omfp_protocol::{FileContent, FileKind};
 use omfp_testkit::TempRepo;
+use sha1::Digest as _;
 use tempfile::TempDir;
+
+/// Hex SHA-1 of `bytes`, as `hash` and `headHash` give it.
+fn sha1_hex(bytes: &[u8]) -> String {
+    hex::encode(sha1::Sha1::digest(bytes))
+}
 
 /// SHA-1 of `abc`.
 const ABC: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
@@ -41,9 +45,8 @@ fn env() -> Env {
         })
         .unwrap()
         .workspace;
-    workspaces
-        .add_repo(&ws.id, Some("app"), RepoSource::Link(app.path().to_owned()))
-        .unwrap();
+    symlink(app.path(), ws.path.join("app")).unwrap();
+    workspaces.rescan(&ws.id).unwrap();
     Env {
         dir,
         workspaces,
@@ -99,7 +102,7 @@ fn a_text_file_comes_with_its_hash_its_repository_and_its_head_text() {
             mime: None,
             repo: Some("app".into()),
             head: Some("fn a() {}\n".into()),
-            head_hash: None,
+            head_hash: Some(sha1_hex(b"fn a() {}\n")),
             outside: false,
         }
     );
@@ -109,17 +112,12 @@ fn a_text_file_comes_with_its_hash_its_repository_and_its_head_text() {
 
 // spec: DMN-089
 #[test]
-fn a_relative_path_the_folder_lacks_is_looked_up_in_each_repository_in_scan_order() {
+fn a_relative_path_the_folder_lacks_is_looked_up_in_each_top_level_folder_by_name() {
     let env = env();
     let zeta = TempRepo::new().unwrap();
     zeta.commit_file("only-in-zeta.txt", "z\n", "z").unwrap();
-    env.workspaces
-        .add_repo(
-            &env.id,
-            Some("zeta"),
-            RepoSource::Link(zeta.path().to_owned()),
-        )
-        .unwrap();
+    symlink(zeta.path(), env.folder.join("zeta")).unwrap();
+    env.workspaces.rescan(&env.id).unwrap();
 
     // Both repositories have README.md: `app` comes first.
     let readme = env.read("README.md");
@@ -147,7 +145,7 @@ fn a_relative_path_the_folder_lacks_is_looked_up_in_each_repository_in_scan_orde
 
 // spec: DMN-089
 #[test]
-fn an_untracked_file_has_its_repository_but_no_head_and_files_outside_repositories_have_neither() {
+fn an_untracked_file_has_its_working_tree_but_no_head_and_a_loose_file_has_neither() {
     let env = env();
     std::fs::write(env.app_file("new.txt"), "new\n").unwrap();
     let new = env.read("app/new.txt");
@@ -275,8 +273,8 @@ fn an_image_comes_with_the_hash_of_its_bytes_at_head_and_read_head_gives_them() 
     );
     assert_eq!(
         env.read("app/src/lib.rs").head_hash,
-        None,
-        "text has its head"
+        Some(sha1_hex(b"fn a() {}\n")),
+        "text has its head's hash too"
     );
     let unchanged = env
         .workspaces
@@ -297,10 +295,17 @@ fn long_text_is_cut_at_a_line_end_and_comes_without_head() {
 
     assert!(big.truncated);
     assert_eq!(big.size, text.len() as u64);
-    let content = big.content.unwrap();
+    let content = big.content.clone().unwrap();
     assert_eq!(content.len(), TEXT_CAP / line.len() * line.len());
     assert!(content.ends_with('\n'));
-    assert_eq!(big.head, None);
+    assert_eq!((big.head, big.head_hash), (None, None));
+    // Polled with the `HEAD` it shows (none), it stays unchanged: its `HEAD` blob is never read.
+    assert!(
+        env.workspaces
+            .read_file_checked(&env.id, "app/big.txt", Some(&big.hash), Some(""))
+            .unwrap()
+            .unchanged
+    );
 }
 
 // spec: DMN-089
@@ -321,6 +326,7 @@ fn a_known_hash_still_matching_is_unchanged_without_content_or_head() {
             content: None,
             head: None,
             head_hash: None,
+            repo: None,
             ..first.clone()
         }
     );
@@ -331,6 +337,42 @@ fn a_known_hash_still_matching_is_unchanged_without_content_or_head() {
         .unwrap();
     assert!(!changed.unchanged);
     assert_eq!(changed.content.as_deref(), Some("changed\n"));
+}
+
+// spec: DMN-089
+#[test]
+fn a_commit_that_moves_head_makes_an_unchanged_file_changed_for_a_known_head_hash() {
+    let env = env();
+    std::fs::write(env.app_file("src/lib.rs"), "fn a() {}\nfn b() {}\n").unwrap();
+    let first = env.read("app/src/lib.rs");
+    let known_head = first.head_hash.clone().unwrap();
+    let poll = |head: &str| {
+        env.workspaces
+            .read_file_checked(&env.id, "app/src/lib.rs", Some(&first.hash), Some(head))
+            .unwrap()
+    };
+    assert!(poll(&known_head).unchanged, "nothing moved");
+
+    // Committed elsewhere (a terminal, another thread): the file is the same, `HEAD` is not.
+    env.app
+        .commit_file("src/lib.rs", "fn a() {}\nfn b() {}\n", "b")
+        .unwrap();
+    let moved = poll(&known_head);
+    assert!(!moved.unchanged);
+    assert_eq!(moved.head.as_deref(), Some("fn a() {}\nfn b() {}\n"));
+    assert_eq!(moved.head_hash.as_deref(), Some(moved.hash.as_str()));
+    assert!(poll(&moved.hash).unchanged);
+
+    // A file `HEAD` lacks is known by `""`.
+    std::fs::write(env.app_file("new.txt"), "new\n").unwrap();
+    let new = env.read("app/new.txt");
+    assert_eq!(new.head_hash, None);
+    assert!(
+        env.workspaces
+            .read_file_checked(&env.id, "app/new.txt", Some(&new.hash), Some(""))
+            .unwrap()
+            .unchanged
+    );
 }
 
 // spec: DMN-089, DMN-090, DMN-312, DMN-313

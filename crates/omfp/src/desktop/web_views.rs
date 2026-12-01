@@ -25,10 +25,18 @@
 //!
 //! A widget's messages reach its page (UI-687) through a script of the view run in its top frame: the window calls
 //! `window.omfp.deliver(key, json)` there, with a key only the view's channel script knows, so the page's own code
-//! cannot pass itself off as the widget.
+//! cannot pass itself off as the widget. On Linux the page's posts carry its view's route: the window activates the
+//! channel of each new document of a view with it (`window.omfp.activate(key, route)`), and maps the route to the
+//! view's placeholder.
+//!
+//! A page's `window.open` with a user's gesture, in a view whose widget opens new windows itself, makes a view of its
+//! own on Linux (UI-698): a `WebKitGTK` view related to the opener's, so the new page has `window.opener` and the opener
+//! a live handle on it. It waits, hidden, under a token the widget gets with `onOpenWindow`, until a placeholder with
+//! that `data-popup` adopts it, or [`POPUP_WAIT`] passed. Such a view shares its opener's user content manager
+//! (`WebKit` copies the opener's page configuration into it): its page runs the opener's scripts and posts through the
+//! opener's channel, which the route tells apart.
 
-use std::collections::HashMap;
-use std::collections::hash_map::Entry as Slotted;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -52,8 +60,10 @@ pub use macos::{SharedViews, on_navigation, start};
 pub struct Slot {
     /// The placeholder's id: one view per id.
     pub id: String,
-    /// The page it asks for.
+    /// The page it asks for: `about:blank` for a placeholder adopting a page's new window before it went anywhere.
     pub url: String,
+    /// The token of the new window a page opened that the placeholder adopts (UI-698), as `onOpenWindow` gave it.
+    pub popup: Option<String>,
     /// The part of the placeholder that shows, in the viewport.
     pub x: f64,
     pub y: f64,
@@ -99,7 +109,8 @@ pub enum Edit {
 pub struct Setup {
     pub scripts: Vec<String>,
     pub channel: bool,
-    /// The widget has `onOpenWindow`: a link to a new window is handed to it, not opened in the view.
+    /// The widget has `onOpenWindow`: a link to a new window is handed to it, not opened in the view, and a script's
+    /// `window.open` with a user's gesture makes a view it can adopt (UI-698).
     pub windows: bool,
 }
 
@@ -179,6 +190,10 @@ pub fn parse_message(json: &str) -> Option<Message> {
             Some(Slot {
                 id: entry.get("id")?.as_str()?.to_owned(),
                 url: entry.get("url")?.as_str()?.to_owned(),
+                popup: entry
+                    .get("popup")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
                 x: number("x")?,
                 y: number("y")?,
                 width: number("w")?,
@@ -298,7 +313,8 @@ pub fn menu_call(id: &str, at: &MenuAt) -> String {
     )
 }
 
-/// The script message handler a view's page posts its widget's messages to on Linux (UI-687).
+/// The script message handler a view's page posts its widget's messages to on Linux (UI-687): each post is the route of
+/// the view its document is in, a space and the message's JSON ([`routed`]).
 pub const PAGE_HANDLER: &str = "omfp";
 
 /// The scheme of a page's messages to its widget on macOS (UI-687): navigations of hidden frames.
@@ -310,23 +326,53 @@ pub const MESSAGE_SCHEME: &str = "omfp-web-view-message";
 /// stops it. The window delivers those with [`deliver_call`]: `deliver` ignores a call without the view's `key`, which
 /// the page's own code never sees. `JSON.parse` is taken before the page runs, so the page cannot read the messages
 /// by replacing it.
+///
+/// Through [`PAGE_HANDLER`] a post carries the route of the document's view, which the window hands it with
+/// [`activate_call`] (signed with `key` too) once the document committed and the view has a placeholder: views a page
+/// opened with `window.open` share their opener's scripts and handler (UI-698), so only the route says which view's page
+/// posted. Posts before that wait, up to 256 of them.
 #[must_use]
 pub fn channel_script(transport: Transport, key: &str) -> String {
-    let send = match transport {
-        Transport::Handler => format!(
-            "(json) => window.webkit.messageHandlers[{}].postMessage(json)",
-            serde_json::Value::from(PAGE_HANDLER)
+    let (send, route) = match transport {
+        Transport::Handler => (
+            format!(
+                "(route, json) => window.webkit.messageHandlers[{}].postMessage(`${{route}} ${{json}}`)",
+                serde_json::Value::from(PAGE_HANDLER)
+            ),
+            "null",
         ),
-        Transport::Frames => format!(
-            "(json) => {{ const frame = document.createElement(\"iframe\"); frame.hidden = true; \
-             frame.src = `{MESSAGE_SCHEME}:?${{new URLSearchParams({{ m: json }})}}`; \
-             (document.body ?? document.documentElement).append(frame); setTimeout(() => frame.remove(), 1000); }}"
+        Transport::Frames => (
+            format!(
+                "(_, json) => {{ const frame = document.createElement(\"iframe\"); frame.hidden = true; \
+                 frame.src = `{MESSAGE_SCHEME}:?${{new URLSearchParams({{ m: json }})}}`; \
+                 (document.body ?? document.documentElement).append(frame); setTimeout(() => frame.remove(), 1000); }}"
+            ),
+            "\"\"",
         ),
     };
     format!(
-        "(() => {{\n  const send = {send};\n  const KEY = {};\n{CHANNEL}",
+        "(() => {{\n  const send = {send};\n  const KEY = {};\n  let route = {route};\n{CHANNEL}",
         serde_json::Value::from(key)
     )
+}
+
+/// The JavaScript, run in a view's page, that hands its channel the `route` of its view, signed with the `key` of the
+/// view's [`channel_script`]: the page's posts carry it from then on.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub fn activate_call(key: &str, route: &str) -> String {
+    format!(
+        "window.omfp?.activate?.({}, {})",
+        serde_json::Value::from(key),
+        serde_json::Value::from(route)
+    )
+}
+
+/// The route and the JSON of a post to [`PAGE_HANDLER`]; `None` for a post of another shape.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub fn routed(post: &str) -> Option<(&str, &str)> {
+    post.split_once(' ').filter(|(route, _)| !route.is_empty())
 }
 
 // The page shares this script's world and can replace any built-in after document start, so the listeners live in a
@@ -336,10 +382,26 @@ const CHANNEL: &str = r#"  const parse = JSON.parse;
   const stringify = JSON.stringify;
   const listeners = Object.create(null);
   let next = 0;
+  const waiting = Object.create(null);
+  let first = 0;
+  let last = 0;
   const post = (data) => {
     const json = stringify(data);
     if (json === undefined) throw new TypeError("omfp.post: the data has no JSON form");
-    send(json);
+    if (route !== null) {
+      send(route, json);
+    } else if (last - first < 256) {
+      waiting[last] = json;
+      last += 1;
+    }
+  };
+  const activate = (key, to) => {
+    if (key !== KEY || typeof to !== "string") return;
+    route = to;
+    for (; first < last; first += 1) {
+      send(route, waiting[first]);
+      delete waiting[first];
+    }
   };
   const listen = (listener) => {
     if (typeof listener !== "function") throw new TypeError("omfp.listen: the listener is not a function");
@@ -367,7 +429,7 @@ const CHANNEL: &str = r#"  const parse = JSON.parse;
       }
     }
   };
-  Object.defineProperty(window, "omfp", { value: Object.freeze({ post, listen, deliver }) });
+  Object.defineProperty(window, "omfp", { value: Object.freeze({ post, listen, deliver, activate }) });
 })();"#;
 
 /// The script that reports a macOS view's same-document navigations (UI-685): `history.pushState`, `replaceState`,
@@ -484,6 +546,13 @@ pub fn view_loads(url: &Url, origin: &str) -> bool {
     }
 }
 
+/// Whether placeholder `slot` gets a view on the daemon at `origin`: a page [`shows`] lets through, or `about:blank`
+/// while it adopts a page's new window that went nowhere yet (UI-698).
+fn wanted(slot: &Slot, origin: &str) -> bool {
+    Url::parse(&slot.url).is_ok_and(|url| shows(&url, origin))
+        || (slot.popup.is_some() && slot.url == "about:blank")
+}
+
 /// How the page's script posts to the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
@@ -590,6 +659,8 @@ const BRIDGE: &str = r#"  if (window.top !== window || location.origin !== ORIGI
       slots.push({
         id,
         url: element.dataset.url ?? "about:blank",
+        // The new window of a page this placeholder adopts (UI-698): left out of the JSON without one.
+        popup: element.dataset.popup,
         x: rect.left,
         y: rect.top,
         w: rect.width,
@@ -659,9 +730,15 @@ const BRIDGE: &str = r#"  if (window.top !== window || location.origin !== ORIGI
       placeholder(id)?.dispatchEvent(new CustomEvent("omfp-web-view-load"));
     },
     // The window's report: the page of `id` asked for a new window on `url`, with a user's gesture or from a script
-    // without one (UI-696).
-    opened(id, url, userGesture) {
-      placeholder(id)?.dispatchEvent(new CustomEvent("omfp-web-view-open", { detail: { url, userGesture } }));
+    // without one (UI-696); `popup`, when not null, is the token of the view made for it (UI-698).
+    opened(id, url, userGesture, popup) {
+      const detail = typeof popup === "string" ? { url, userGesture, popup } : { url, userGesture };
+      placeholder(id)?.dispatchEvent(new CustomEvent("omfp-web-view-open", { detail }));
+    },
+    // The window's report: the page of `id` closed itself (`window.close()`), or the new window it adopts is gone
+    // (UI-698).
+    closed(id) {
+      placeholder(id)?.dispatchEvent(new CustomEvent("omfp-web-view-close"));
     },
     // The window's report: the page of `id` posted `json` with `window.omfp.post` (UI-687).
     message(id, json) {
@@ -748,15 +825,31 @@ pub fn loaded_call(id: &str) -> String {
     )
 }
 
-/// The JavaScript that tells the page the page of placeholder `id` asked for a new window on `url` (UI-696).
+/// The JavaScript that tells the page the page of placeholder `id` asked for a new window on `url` (UI-696); `popup` is
+/// the token of the view made for it, which a placeholder adopts (UI-698).
 #[must_use]
-pub fn opened_call(id: &str, url: &str, user_gesture: bool) -> String {
+pub fn opened_call(id: &str, url: &str, user_gesture: bool, popup: Option<&str>) -> String {
     format!(
-        "window.__omfpWebViews?.opened({}, {}, {user_gesture})",
+        "window.__omfpWebViews?.opened({}, {}, {user_gesture}, {})",
         serde_json::Value::from(id),
-        serde_json::Value::from(url)
+        serde_json::Value::from(url),
+        serde_json::Value::from(popup)
     )
 }
+
+/// The JavaScript that tells the page the page of placeholder `id` closed (UI-698): it called `window.close()`, or the
+/// new window the placeholder adopts is gone.
+#[must_use]
+pub fn closed_call(id: &str) -> String {
+    format!(
+        "window.__omfpWebViews?.closed({})",
+        serde_json::Value::from(id)
+    )
+}
+
+/// How long the view of a page's new window waits for a placeholder to adopt it (UI-698) before it closes: the opener
+/// then sees it closed.
+pub const POPUP_WAIT: Duration = Duration::from_secs(10);
 
 /// The JavaScript that drops the capture of placeholder `id`.
 #[must_use]
@@ -821,6 +914,12 @@ pub trait Engine {
     /// Runs `js` in the top frame of `view`'s page.
     fn run(&self, view: &Self::View, js: &str);
     fn close(&self, view: Self::View);
+    /// The view of the new window a page opened (UI-698), waiting under `token`, for placeholder `id`, with the key of
+    /// its page's channel (its opener's: such a page shares its opener's scripts and channel); `None` when no view
+    /// waits under `token` (adopted already, closed, or never made).
+    fn adopt(&mut self, token: &str, id: &str) -> Option<(Self::View, String)>;
+    /// Tells the page that the page of placeholder `id` closed (UI-698).
+    fn closed(&self, id: &str);
 }
 
 /// One placeholder's view.
@@ -829,7 +928,7 @@ struct Native<V> {
     view: V,
     /// The page the placeholder asked for last.
     url: String,
-    /// The setup the view was made with.
+    /// The setup the view was made with, or, for a view a page opened, the placeholder's when it adopted it.
     setup: Setup,
     /// The key of the view's channel: what the widget posts its page is signed with it (UI-687).
     key: String,
@@ -850,6 +949,8 @@ pub struct Views<E: Engine> {
     setups: HashMap<String, Setup>,
     /// The generation of the last freeze, of any view.
     freezes: u64,
+    /// The placeholders told that the new window they would adopt is gone (UI-698): told once.
+    orphans: HashSet<String>,
 }
 
 impl<E: Engine> std::fmt::Debug for Views<E> {
@@ -870,6 +971,7 @@ impl<E: Engine> Views<E> {
             natives: HashMap::new(),
             setups: HashMap::new(),
             freezes: 0,
+            orphans: HashSet::new(),
         }
     }
 
@@ -883,10 +985,14 @@ impl<E: Engine> Views<E> {
     /// (UI-683): a view per placeholder of a page [`shows`] lets through, closed with its placeholder and made anew
     /// when its setup changes (UI-687); placed over the part that shows, hidden while none does, frozen while covered.
     /// A placeholder asking for the page its view already went to (a widget following `onNavigate`) loads nothing.
+    /// A placeholder with a `popup` token adopts the view of that new window instead of making one, loading nothing;
+    /// when none waits under it, it opens its URL as usual, or, on `about:blank`, hears that the window closed (UI-698).
     pub fn sync(&mut self, slots: &[Slot], setups: Vec<(String, Setup)>, zoom: f64) {
         self.setups.extend(setups);
         self.setups
             .retain(|id, _| slots.iter().any(|slot| &slot.id == id));
+        self.orphans
+            .retain(|id| slots.iter().any(|slot| &slot.id == id));
         let gone: Vec<String> = self
             .natives
             .iter()
@@ -894,10 +1000,9 @@ impl<E: Engine> Views<E> {
                 self.setups
                     .get(*id)
                     .is_some_and(|setup| *setup != native.setup)
-                    || !slots.iter().any(|slot| {
-                        &slot.id == *id
-                            && Url::parse(&slot.url).is_ok_and(|url| shows(&url, &self.origin))
-                    })
+                    || !slots
+                        .iter()
+                        .any(|slot| &slot.id == *id && wanted(slot, &self.origin))
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -911,26 +1016,17 @@ impl<E: Engine> Views<E> {
             }
         }
         for slot in slots {
-            if !Url::parse(&slot.url).is_ok_and(|url| shows(&url, &self.origin)) {
+            if !wanted(slot, &self.origin) {
                 continue;
             }
-            let native = match self.natives.entry(slot.id.clone()) {
-                Slotted::Occupied(entry) => entry.into_mut(),
-                Slotted::Vacant(entry) => {
-                    let setup = self.setups.get(&slot.id).cloned().unwrap_or_default();
-                    let key = super::page_nonce();
-                    let Some(view) = self.engine.open(&slot.id, &slot.url, &setup, &key) else {
-                        continue;
-                    };
-                    entry.insert(Native {
-                        view,
-                        url: slot.url.clone(),
-                        setup,
-                        key,
-                        shown: false,
-                        frozen: Arc::default(),
-                    })
-                }
+            if !self.natives.contains_key(&slot.id) {
+                let Some(native) = self.make(slot) else {
+                    continue;
+                };
+                self.natives.insert(slot.id.clone(), native);
+            }
+            let Some(native) = self.natives.get_mut(&slot.id) else {
+                continue;
             };
             if native.url != slot.url {
                 if self.engine.current(&native.view).as_deref() != Some(slot.url.as_str()) {
@@ -1027,6 +1123,39 @@ impl<E: Engine> Views<E> {
             self.engine.blur(view);
         }
     }
+
+    /// The view of placeholder `slot`, with its setup as the page last sent it (UI-687): the view of a page's new window
+    /// it adopts, else a new one on its URL when [`shows`] lets it through; `None` when none can be made, or when the
+    /// placeholder waits on `about:blank` for a window that is gone, which it hears once (UI-698).
+    fn make(&mut self, slot: &Slot) -> Option<Native<E::View>> {
+        let setup = self.setups.get(&slot.id).cloned().unwrap_or_default();
+        let adopted = slot
+            .popup
+            .as_deref()
+            .and_then(|token| self.engine.adopt(token, &slot.id));
+        let (view, key) = match adopted {
+            Some(adopted) => adopted,
+            None if Url::parse(&slot.url).is_ok_and(|url| shows(&url, &self.origin)) => {
+                let key = super::page_nonce();
+                let view = self.engine.open(&slot.id, &slot.url, &setup, &key)?;
+                (view, key)
+            }
+            None => {
+                if self.orphans.insert(slot.id.clone()) {
+                    self.engine.closed(&slot.id);
+                }
+                return None;
+            }
+        };
+        Some(Native {
+            view,
+            url: slot.url.clone(),
+            setup,
+            key,
+            shown: false,
+            frozen: Arc::default(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1039,6 +1168,7 @@ mod tests {
         Slot {
             id: "a".to_owned(),
             url: "https://example.com/".to_owned(),
+            popup: None,
             x,
             y,
             width,
@@ -1057,6 +1187,8 @@ mod tests {
         current: RefCell<HashMap<usize, String>>,
         /// The view with the keyboard focus, if any.
         focus: RefCell<Option<usize>>,
+        /// The views of new windows pages opened, waiting for a placeholder: by token, the view and its channel's key.
+        popups: RefCell<HashMap<String, (usize, String)>>,
     }
 
     impl Fake {
@@ -1122,10 +1254,131 @@ mod tests {
         fn close(&self, view: usize) {
             self.log(format!("close {view}"));
         }
+        fn adopt(&mut self, token: &str, id: &str) -> Option<(usize, String)> {
+            let adopted = self.popups.borrow_mut().remove(token);
+            if let Some((view, _)) = &adopted {
+                self.log(format!("adopt {view} {token} {id}"));
+            }
+            adopted
+        }
+        fn closed(&self, id: &str) {
+            self.log(format!("closed {id}"));
+        }
     }
 
     fn views() -> Views<Fake> {
         Views::new(Fake::default(), "http://127.0.0.1:7420".to_owned())
+    }
+
+    // spec: UI-698
+    #[test]
+    fn a_placeholder_adopts_a_pages_new_window_once_and_hears_when_it_is_gone() {
+        let mut views = views();
+        views
+            .engine()
+            .popups
+            .borrow_mut()
+            .insert("t1".to_owned(), (7, "opener-key".to_owned()));
+        // The page reports the placeholder with its token; the widget gives it the window's first address.
+        let Some(Message::Slots { slots, .. }) = parse_message(
+            r#"{"slots":[{"id":"b","url":"about:blank","popup":"t1","x":0,"y":0,"w":100,"h":100,"visible":true,"covered":false}]}"#,
+        ) else {
+            panic!("not a slots message");
+        };
+        let mut b = slots[0].clone();
+        assert_eq!(b.popup.as_deref(), Some("t1"));
+        let channel = Setup {
+            scripts: Vec::new(),
+            channel: true,
+            windows: true,
+        };
+        views.sync(
+            std::slice::from_ref(&b),
+            vec![("b".to_owned(), channel)],
+            1.0,
+        );
+        // Adopted as it is: nothing loads, the opener's page goes on driving it.
+        assert_eq!(
+            views.engine().take(),
+            ["adopt 7 t1 b", "place 7 0,0 100x100", "show 7"]
+        );
+        // The widget follows where the page went: nothing loads either.
+        views
+            .engine()
+            .current
+            .borrow_mut()
+            .insert(7, "https://github.com/login".to_owned());
+        b.url = "https://github.com/login".to_owned();
+        views.sync(std::slice::from_ref(&b), Vec::new(), 1.0);
+        assert_eq!(views.engine().take(), ["place 7 0,0 100x100", "show 7"]);
+        // Its page has its opener's channel: the widget's messages are signed with the opener's key.
+        views.post("b", "1");
+        assert_eq!(
+            views.engine().take(),
+            [r#"run 7 window.omfp?.deliver?.("opener-key", "1")"#]
+        );
+        // A token taken already: a blank placeholder hears once that the window is gone, until it goes and comes back;
+        // one with a page opens it as usual.
+        let c = Slot {
+            id: "c".to_owned(),
+            url: "about:blank".to_owned(),
+            popup: Some("t1".to_owned()),
+            ..slot(0.0, 0.0, 100.0, 100.0)
+        };
+        let d = Slot {
+            id: "d".to_owned(),
+            popup: Some("unknown".to_owned()),
+            ..slot(0.0, 0.0, 100.0, 100.0)
+        };
+        views.sync(&[b.clone(), c.clone(), d.clone()], Vec::new(), 1.0);
+        views.sync(&[b.clone(), c.clone(), d.clone()], Vec::new(), 1.0);
+        let calls = views.engine().take();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| !call.starts_with("place") && !call.starts_with("show"))
+                .collect::<Vec<_>>(),
+            ["closed c", "open 1 d https://example.com/ [] false"]
+        );
+        views.sync(&[b.clone()], Vec::new(), 1.0);
+        views.engine().take();
+        views.sync(&[b.clone(), c], Vec::new(), 1.0);
+        assert_eq!(
+            views.engine().take(),
+            ["place 7 0,0 100x100", "show 7", "closed c"]
+        );
+        // Without a token a blank placeholder gets no view and hears nothing.
+        let blank = Slot {
+            id: "e".to_owned(),
+            url: "about:blank".to_owned(),
+            ..slot(0.0, 0.0, 100.0, 100.0)
+        };
+        views.sync(&[blank], Vec::new(), 1.0);
+        assert_eq!(views.engine().take(), ["close 7"]);
+        assert_eq!(
+            opened_call("a", "about:blank", true, Some("t1")),
+            r#"window.__omfpWebViews?.opened("a", "about:blank", true, "t1")"#
+        );
+        assert_eq!(
+            opened_call("a", "https://example.com/", false, None),
+            r#"window.__omfpWebViews?.opened("a", "https://example.com/", false, null)"#
+        );
+        assert_eq!(closed_call("a"), r#"window.__omfpWebViews?.closed("a")"#);
+    }
+
+    // spec: UI-687, UI-698
+    #[test]
+    fn on_linux_a_pages_posts_carry_its_views_route_once_the_window_activated_it() {
+        assert_eq!(
+            routed(r#"r1 {"go":"a b"}"#),
+            Some(("r1", r#"{"go":"a b"}"#))
+        );
+        assert_eq!(routed("unrouted"), None);
+        assert_eq!(routed(" 1"), None);
+        assert_eq!(
+            activate_call("k", "r1"),
+            r#"window.omfp?.activate?.("k", "r1")"#
+        );
     }
 
     // spec: UI-687, UI-688
@@ -1317,6 +1570,7 @@ mod tests {
                     height: 740.0,
                     visible: true,
                     covered: true,
+                    popup: None,
                 }],
                 setups: vec![
                     (

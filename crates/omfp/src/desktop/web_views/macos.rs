@@ -1,5 +1,8 @@
 //! The macOS engine of the native web views (UI-686, UI-687, UI-688): Tauri child webviews (`WKWebView`s) over the
 //! window's page. Unlike Linux, Tauri places a child webview where it is asked to on macOS, so no container is needed.
+//! A page's `window.open` makes no view of its own (UI-698): Tauri hands the page's configuration only to a new window
+//! it makes itself, never to a child webview, so a page's new window comes to the widget as a link would, without a
+//! `window.opener`.
 //! The page posts through navigations of hidden frames to [`SCHEME`], which the window's navigation handler hands to
 //! [`on_navigation`]; a view's page posts its widget's messages, its same-document navigations and whether it has the
 //! keyboard focus the same way, to [`super::MESSAGE_SCHEME`], caught by the view's own navigation handler, which also
@@ -17,7 +20,7 @@ use tauri::{LogicalPosition, LogicalSize, Manager as _, Url, Webview, WebviewUrl
 
 use super::{
     Command, Engine, MAX_PAGE_MESSAGE, Message, PagePost, Placement, SCHEME, Setup, Transport,
-    Views, channel_script, focused_call, loaded_call, location_script, message_call,
+    Views, channel_script, closed_call, focused_call, loaded_call, location_script, message_call,
     navigated_call, opened_call, page_post, posted, shows, view_loads,
 };
 
@@ -180,7 +183,7 @@ impl Engine for Children {
             // gesture never gets here, so every request here counts as the user's (UI-696).
             .on_new_window(move |url, _| {
                 if windows && shows(&url, &new_window_origin) {
-                    Self::tell(&opener, opened_call(&opened, url.as_str(), true));
+                    Self::tell(&opener, opened_call(&opened, url.as_str(), true, None));
                 } else if shows(&url, &new_window_origin)
                     && let Some(view) = app.get_webview(&own)
                     && let Err(error) = view.navigate(url)
@@ -304,5 +307,14 @@ impl Engine for Children {
         if let Err(error) = view.close() {
             note!("omfp desktop: cannot close a web view: {error}");
         }
+    }
+
+    /// No view waits for a placeholder: a page's new window makes none here.
+    fn adopt(&mut self, _: &str, _: &str) -> Option<(Webview, String)> {
+        None
+    }
+
+    fn closed(&self, id: &str) {
+        Self::tell(&self.window, closed_call(id));
     }
 }

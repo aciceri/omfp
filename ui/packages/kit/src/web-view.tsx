@@ -1,11 +1,11 @@
 /**
- * The kit's `WebView` (UI-670..UI-672, UI-675, UI-682, UI-685, UI-687, UI-688, UI-696): a web page alone, filling its
- * container — a placeholder the desktop window draws a native web view over where the window defines `__omfpWebViews`,
- * a sandboxed frame elsewhere — with what a widget needs to build a browser around it (where the page went, its loads,
- * its links to new windows, reload, back, forward), to talk with the page (scripts run in it, messages either way) and
- * to hand it the keyboard and take it back. Also `webFrameUrl`, the check of the URLs a web view may show, and what
- * omfp's menu over a native view's page needs (UI-1007): `webViewMenuOf`, the right click the window reports, and
- * `actOnWebView`, what an item does to the page.
+ * The kit's `WebView` (UI-670..UI-672, UI-675, UI-682, UI-685, UI-687, UI-688, UI-696, UI-698): a web page alone,
+ * filling its container — a placeholder the desktop window draws a native web view over where the window defines
+ * `__omfpWebViews`, a sandboxed frame elsewhere — with what a widget needs to build a browser around it (where the page
+ * went, its loads, its new windows and popups, its closing, reload, back, forward), to talk with the page (scripts run
+ * in it, messages either way) and to hand it the keyboard and take it back. Also `webFrameUrl`, the check of the URLs a
+ * web view may show, and what omfp's menu over a native view's page needs (UI-1007): `webViewMenuOf`, the right click
+ * the window reports, and `actOnWebView`, what an item does to the page.
  */
 
 import {
@@ -128,10 +128,16 @@ export interface WebViewLocation {
  * A page's link to a new window (UI-696): `url`, and whether a user's gesture asked for it (a `target="_blank"` link
  * clicked, a middle or Ctrl click, the context menu's "Open Link in New Window") or a script did without one
  * (`window.open` outside a click).
+ *
+ * `popup` (UI-698, Linux desktop only): the page's `window.open` with a user's gesture got a view of its own, related to
+ * the opener's: the new page has `window.opener`, and the opener a live handle on it (`location`, `closed`, `close()`,
+ * `postMessage`). The view waits, hidden, for a `WebView` given this token as its `popup`, and closes if none takes it
+ * within 10 s. `url` is where the page opened it, `about:blank` for nowhere yet.
  */
 export interface WebViewWindowRequest {
   url: string;
   userGesture: boolean;
+  popup?: string;
 }
 
 /**
@@ -199,11 +205,27 @@ export interface WebViewProps extends Omit<HTMLAttributes<HTMLElement>, "title" 
   /**
    * The page asked for a new window (UI-696): while given, a native view's links to new windows (`target="_blank"`,
    * middle and Ctrl clicks, the context menu's "Open Link in New Window", `window.open`) load nothing and come here,
-   * for the widget to open where it wants (another tab, the same view); without it they open in the view itself. The
-   * new page has no `window.opener` either way. A frame never calls it: its links to new windows open in the browser.
-   * Giving it or taking it away makes a new view.
+   * for the widget to open where it wants (another tab, the same view); without it they open in the view itself. A
+   * link's new page has no `window.opener`. On the Linux desktop a script's `window.open` with a user's gesture comes
+   * with a `popup` token instead (UI-698): show it in a `WebView` given that `popup`, and the page keeps its opener. A
+   * frame never calls it: its links to new windows open in the browser. Giving it or taking it away makes a new view.
    */
   onOpenWindow?: ((request: WebViewWindowRequest) => void) | undefined;
+  /**
+   * The view of a page's new window to show (UI-698): the `popup` token of an `onOpenWindow` request, with its `url` —
+   * `about:blank` included — as this `WebView`'s. Read when the native view is made: the view waiting under it is shown
+   * as it is, loading nothing, and goes on as its page and opener drive it (follow it with `onNavigate`). Its page runs
+   * its opener's `scripts` and posts through its opener's channel, to this `WebView`'s `onMessage`. When no view waits
+   * under the token (taken, or closed after 10 s) a page `url` opens as usual, and `about:blank` calls `onClose`. Keep
+   * passing it: whatever makes a new view later (`scripts`, `onMessage`, `onOpenWindow` changing) loses the opener. A
+   * frame ignores it.
+   */
+  popup?: string | undefined;
+  /**
+   * The page closed itself (`window.close()`, or its opener's `close()` on it) or the popup it was to show is gone
+   * (UI-698): native views on the Linux desktop only. The view stays until the widget removes it (closes its tab).
+   */
+  onClose?: (() => void) | undefined;
   /**
    * The page took (`true`) or lost (`false`) the keyboard focus (UI-688): a click in it, the handle's `focus` and
    * `blur`, a click in omfp, something covering it. A frame's is a best guess from the window's own focus.
@@ -300,7 +322,7 @@ function locationOf(event: Event): WebViewLocation | undefined {
   return { url: detail.url, canGoBack: flag("canGoBack"), canGoForward: flag("canGoForward") };
 }
 
-/** The request of a new-window event the window's script dispatched (UI-696); `undefined` for anything else. */
+/** The request of a new-window event the window's script dispatched (UI-696, UI-698); `undefined` for anything else. */
 function windowRequestOf(event: Event): WebViewWindowRequest | undefined {
   const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
   if (typeof detail !== "object" || detail === null) {
@@ -308,16 +330,28 @@ function windowRequestOf(event: Event): WebViewWindowRequest | undefined {
   }
   const url: unknown = Reflect.get(detail, "url");
   const userGesture: unknown = Reflect.get(detail, "userGesture");
-  return typeof url === "string" && typeof userGesture === "boolean" ? { url, userGesture } : undefined;
+  const popup: unknown = Reflect.get(detail, "popup");
+  if (typeof url !== "string" || typeof userGesture !== "boolean") {
+    return undefined;
+  }
+  return typeof popup === "string" ? { url, userGesture, popup } : { url, userGesture };
+}
+
+/** The page a native view shows: `about:blank` too while it adopts a page's new window (UI-698). */
+function viewUrl(url: unknown, native: boolean, popup: string | undefined): WebFrameUrl {
+  if (native && popup !== undefined && url === "about:blank") {
+    return { ok: true, href: url };
+  }
+  return webFrameUrl(url, globalThis.location?.origin ?? "");
 }
 
 /**
  * A web page filling its container, and nothing else (UI-670, UI-682): a native view of the window where it draws them
  * (the desktop app), so sites that refuse framing show too; elsewhere a sandboxed frame. Widgets build their own
- * browser around it from `onNavigate`, `onLoad`, `onOpenWindow` and the handle's `reload`, `back` and `forward`
- * (UI-685, UI-696), talk with the page through `scripts`, `onMessage` and the handle's `post` (UI-687), and hand it the
- * keyboard with the handle's `focus` and `blur`, following it with `onFocusChange` (UI-688); the kit's `WebFrame` is
- * one.
+ * browser around it from `onNavigate`, `onLoad`, `onOpenWindow`, `popup`, `onClose` and the handle's `reload`, `back`
+ * and `forward` (UI-685, UI-696, UI-698), talk with the page through `scripts`, `onMessage` and the handle's `post`
+ * (UI-687), and hand it the keyboard with the handle's `focus` and `blur`, following it with `onFocusChange` (UI-688);
+ * the kit's `WebFrame` is one.
  */
 export function WebView({
   url,
@@ -326,6 +360,8 @@ export function WebView({
   onLoad,
   onMessage,
   onOpenWindow,
+  popup,
+  onClose,
   onFocusChange,
   scripts,
   texts,
@@ -336,12 +372,12 @@ export function WebView({
   const words = { ...WEB_VIEW_TEXTS, ...texts };
   const native = hasNativeWebViews();
   const id = useId();
-  const checked = webFrameUrl(url, globalThis.location?.origin ?? "");
+  const checked = viewUrl(url, native, popup);
   const [reloads, setReloads] = useState(0);
   // The latest callbacks, so that a new function each render neither re-adds the listeners nor misses an event.
-  const callbacks = useRef({ onNavigate, onLoad, onMessage, onOpenWindow, onFocusChange });
+  const callbacks = useRef({ onNavigate, onLoad, onMessage, onOpenWindow, onClose, onFocusChange });
   useLayoutEffect(() => {
-    callbacks.current = { onNavigate, onLoad, onMessage, onOpenWindow, onFocusChange };
+    callbacks.current = { onNavigate, onLoad, onMessage, onOpenWindow, onClose, onFocusChange };
   });
   // The frame, and whether it has the keyboard focus as last reported (UI-688).
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -421,6 +457,7 @@ export function WebView({
         callbacks.current.onOpenWindow?.(request);
       }
     };
+    const closed = () => callbacks.current.onClose?.();
     const focused = (event: Event) => {
       const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
       const value: unknown = typeof detail === "object" && detail !== null ? Reflect.get(detail, "focused") : undefined;
@@ -433,12 +470,14 @@ export function WebView({
     element.addEventListener("omfp-web-view-message", message);
     element.addEventListener("omfp-web-view-open", opened);
     element.addEventListener("omfp-web-view-focus", focused);
+    element.addEventListener("omfp-web-view-close", closed);
     return () => {
       element.removeEventListener("omfp-web-view-navigate", navigated);
       element.removeEventListener("omfp-web-view-load", loaded);
       element.removeEventListener("omfp-web-view-message", message);
       element.removeEventListener("omfp-web-view-open", opened);
       element.removeEventListener("omfp-web-view-focus", focused);
+      element.removeEventListener("omfp-web-view-close", closed);
     };
   }, []);
   // A frame's messages: those its own page posted to the window (UI-687). Its focus: the window loses it when the
@@ -493,7 +532,7 @@ export function WebView({
       </EmptyState>
     );
   }
-  const name = title ?? new URL(checked.href).host;
+  const name = title ?? (new URL(checked.href).host || checked.href);
   if (native) {
     return (
       <div
@@ -505,6 +544,7 @@ export function WebView({
         aria-label={name}
         data-omfp-web-view={id}
         data-url={checked.href}
+        data-popup={popup}
         data-setup={JSON.stringify({
           scripts: scripts ?? [],
           channel: onMessage !== undefined,

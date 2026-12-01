@@ -6,6 +6,16 @@
 //! scripts, and the channel its page posts its widget messages through (a script message handler of that view only).
 //! The widget's messages to the page run in the view with `evaluate_javascript`, in the page's own script world.
 //!
+//! A page's `window.open` with a user's gesture, in a view whose widget has `onOpenWindow`, gets a view related to its
+//! opener's (UI-698): `WebKit` makes its page from a copy of the opener's page configuration, so it runs in the
+//! opener's web process with `window.opener`, and shares the opener's user content manager — its scripts and its
+//! message handler. Every view therefore has a route of its own: the window activates the channel of each document a
+//! view commits with it, its posts carry it, and the window maps routes to placeholders. The new view waits, hidden in
+//! the overlay, until a placeholder adopts it; `ready-to-show` tells the opener's widget its token. `WebKit` keeps the
+//! reference `create` hands it and never releases it, so closing such a view destroys it explicitly, through a hidden
+//! toplevel that closes (`gtk_widget_destroy` is `unsafe` in gtk-rs): only then does its page close, and its opener see
+//! it closed.
+//!
 //! A right click the view's page left alone opens omfp's menu instead of the `WebKit` one (UI-1007): the view's
 //! `context-menu` signal tells the window's page where it was and on what (the `WebKit` hit test), and the menu's
 //! editing commands come back as `{"edit": …}` messages, run as `WebKitGTK`'s own (`execute_editing_command`).
@@ -24,6 +34,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -33,21 +44,22 @@ use gtk::prelude::*;
 use tauri::{Url, WebviewWindow};
 use webkit2gtk::{
     CookieManagerExt as _, CookiePersistentStorage, HitTestResultExt as _, LoadEvent,
-    NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecisionExt as _,
-    PolicyDecisionType, SnapshotOptions, SnapshotRegion, URIRequestExt as _,
-    UserContentInjectedFrames, UserContentManager, UserContentManagerExt as _, UserScript,
-    UserScriptInjectionTime, WebContext, WebContextExt as _, WebView, WebViewExt as _,
+    NavigationAction, NavigationPolicyDecision, NavigationPolicyDecisionExt, NavigationType,
+    PolicyDecisionExt as _, PolicyDecisionType, SnapshotOptions, SnapshotRegion,
+    URIRequestExt as _, UserContentInjectedFrames, UserContentManager, UserContentManagerExt as _,
+    UserScript, UserScriptInjectionTime, WebContext, WebContextExt as _, WebView, WebViewExt as _,
     WebsiteDataManager, WebsiteDataManagerExt as _,
 };
 
 use super::{
     CAPTURE_TIMEOUT, Command, Edit, Engine, MAX_PAGE_MESSAGE, MenuAt, Message, PAGE_HANDLER,
-    Placement, Setup, Transport, Views, channel_script, focused_call, freeze_call, handler,
-    loaded_call, menu_call, message_call, navigated_call, opened_call, parse_message, shows,
-    thaw_call, unavailable_call, view_loads,
+    POPUP_WAIT, Placement, Setup, Transport, Views, activate_call, channel_script, closed_call,
+    focused_call, freeze_call, handler, loaded_call, menu_call, message_call, navigated_call,
+    opened_call, parse_message, routed, shows, thaw_call, unavailable_call, view_loads,
 };
 
-/// The views of the window: GTK widgets over its page.
+/// The views of the window: GTK widgets over its page. Cheap to clone: the views' signal handlers keep a clone.
+#[derive(Clone)]
 struct Gtk {
     overlay: gtk::Overlay,
     /// Where the views keep their web data; their web context is made with the first view, once the sandbox is known
@@ -60,6 +72,32 @@ struct Gtk {
     page: glib::WeakRef<WebView>,
     /// The daemon's origin: a view never loads its pages (UI-684).
     origin: String,
+    /// The placeholder of each view's route: a view a page opened has none until adopted (UI-698).
+    routes: Rc<RefCell<HashMap<String, String>>>,
+    /// The views pages opened that wait for a placeholder, by token (UI-698).
+    popups: Rc<RefCell<HashMap<String, Popup>>>,
+}
+
+/// A view of the window.
+#[derive(Debug)]
+struct Page {
+    view: WebView,
+    /// What its page's posts and reports go by ([`Gtk::routes`]).
+    route: String,
+    /// The user content manager its page posts through: its own, or its opener's for a view a page opened (UI-698),
+    /// kept with its message handler as long as the view, which may outlive its opener.
+    #[expect(dead_code, reason = "held for its lifetime only")]
+    manager: UserContentManager,
+    /// Whether a page's `window.open` made it (UI-698): `WebKit` holds a reference to it.
+    opened: bool,
+}
+
+/// A view a page opened, waiting for a placeholder (UI-698), the key of its page's channel (its opener's), and whether
+/// its page has one.
+struct Popup {
+    page: Page,
+    key: String,
+    channel: bool,
 }
 
 /// Puts the window's page into a `gtk::Overlay` and draws a native view over every placeholder the page's [`script`]
@@ -114,6 +152,8 @@ pub fn follow(window: &WebviewWindow, origin: String, nonce: &str, data: &Path) 
             window: owner,
             page: page.downgrade(),
             origin: origin.clone(),
+            routes: Rc::default(),
+            popups: Rc::default(),
         };
         let views = std::cell::RefCell::new(Views::new(engine, origin));
         // The view keeps its manager, which keeps this handler: a weak reference, no cycle.
@@ -130,8 +170,8 @@ pub fn follow(window: &WebviewWindow, origin: String, nonce: &str, data: &Path) 
                 Some(Message::Focus { id, focus }) => views.borrow().focus(&id, focus),
                 Some(Message::Post { id, json }) => views.borrow().post(&id, &json),
                 Some(Message::Edit { id, edit }) => {
-                    if let Some(view) = views.borrow().view(&id) {
-                        view.execute_editing_command(editing_command(edit));
+                    if let Some(page) = views.borrow().view(&id) {
+                        page.view.execute_editing_command(editing_command(edit));
                     }
                 }
                 Some(Message::Captured { id, generation }) => {
@@ -300,100 +340,61 @@ fn tell(window: &WebviewWindow, js: String) {
     });
 }
 
-/// Tells the page where the view of placeholder `id` is now.
-fn report(window: &WebviewWindow, id: &str, view: &WebView) {
-    if let Some(uri) = view.uri() {
-        tell(
-            window,
-            navigated_call(
-                id,
-                &uri,
-                Some(view.can_go_back()),
-                Some(view.can_go_forward()),
-            ),
-        );
+/// Runs `js` in the top frame of `view`'s page, in the page's own script world.
+fn evaluate(view: &WebView, js: &str) {
+    view.evaluate_javascript(js, None, None, None::<&gtk::gio::Cancellable>, |_| {});
+}
+
+/// Destroys `view`, which `WebKit` keeps a reference to since `create` handed it over (UI-698): only a destroyed view
+/// closes its page. A toplevel destroys its children when it closes, and closing one is safe where destroying a widget
+/// is not: the view goes into a hidden window that closes at the main loop's next idle round.
+fn destroy(view: &WebView) {
+    let holder = gtk::Window::new(gtk::WindowType::Toplevel);
+    holder.add(view);
+    holder.realize();
+    holder.close();
+}
+
+impl Gtk {
+    /// The placeholder of the view of `route`: none for a view a page opened that no placeholder adopted yet.
+    fn placeholder(&self, route: &str) -> Option<String> {
+        self.routes.borrow().get(route).cloned()
     }
-}
 
-/// UI-1007: a right click in `view`'s page that the page left alone opens omfp's menu over placeholder `id` instead of
-/// the `WebKit` one; Shift-right-click keeps it. `page` is the window's page, whose zoom places the menu.
-fn follow_menu(view: &WebView, window: &WebviewWindow, id: &str, page: &glib::WeakRef<WebView>) {
-    let (window, placeholder, page) = (window.clone(), id.to_owned(), page.clone());
-    view.connect_context_menu(move |view, _, event, hit| {
-        let shift = gtk::gdk::ModifierType::SHIFT_MASK;
-        if event.state().is_some_and(|state| state.contains(shift)) {
-            return false;
+    /// Tells the page `call(placeholder)` about the view of `route`, if it has a placeholder.
+    fn tell_about(&self, route: &str, call: impl FnOnce(&str) -> String) {
+        if let Some(placeholder) = self.placeholder(route) {
+            tell(&self.window, call(&placeholder));
         }
-        // The pointer in the view (none from the keyboard's menu key: its corner), then in the window's page's CSS
-        // pixels, as the page placed the view (UI-683).
-        let (x, y) = event.coords().unwrap_or_default();
-        let zoom = page.upgrade().map_or(1.0, |page| page.zoom_level());
-        let css = |margin: i32, offset: f64| (f64::from(margin) + offset) / zoom;
-        let at = MenuAt {
-            x: css(view.margin_start(), x),
-            y: css(view.margin_top(), y),
-            link: hit.link_uri().map(String::from),
-            image: hit.image_uri().map(String::from),
-            editable: hit.context_is_editable(),
-            selection: hit.context_is_selection(),
-            can_go_back: view.can_go_back(),
-            can_go_forward: view.can_go_forward(),
-        };
-        tell(&window, menu_call(&placeholder, &at));
-        true
-    });
-}
+    }
 
-impl Engine for Gtk {
-    type View = WebView;
+    /// Tells the page where the view of `route` is now.
+    fn report(&self, route: &str, view: &WebView) {
+        if let Some(uri) = view.uri() {
+            self.tell_about(route, |id| {
+                navigated_call(
+                    id,
+                    &uri,
+                    Some(view.can_go_back()),
+                    Some(view.can_go_forward()),
+                )
+            });
+        }
+    }
 
-    /// A link to a new window opens in the view itself (UI-684), or goes to the widget when it opens new windows itself
-    /// (UI-696); the view gets no permission (`WebKitGTK` denies the requests nobody handles), and only its widget's
-    /// scripts (UI-687).
-    fn open(&mut self, id: &str, url: &str, setup: &Setup, key: &str) -> Option<WebView> {
-        // UI-689: no page outside the sandbox; the placeholder says why.
-        let context = match web_context(&self.data) {
-            Ok(context) => context,
-            Err(reason) => {
-                tell(&self.window, unavailable_call(id, &reason));
-                return None;
-            }
-        };
-        let manager = UserContentManager::new();
-        let script = |source: &str| {
-            UserScript::new(
-                source,
-                UserContentInjectedFrames::TopFrame,
-                UserScriptInjectionTime::Start,
-                &[],
-                &[],
-            )
-        };
-        if setup.channel {
-            if manager.register_script_message_handler(PAGE_HANDLER) {
-                manager.add_script(&script(&channel_script(Transport::Handler, key)));
-                let (window, placeholder) = (self.window.clone(), id.to_owned());
-                manager.connect_script_message_received(Some(PAGE_HANDLER), move |_, message| {
-                    let Some(json) = message.js_value().map(|value| value.to_string()) else {
-                        return;
-                    };
-                    if json.len() <= MAX_PAGE_MESSAGE {
-                        tell(&window, message_call(&placeholder, &json));
-                    }
-                });
-            } else {
-                eprintln!(
-                    "omfp desktop: a web view gets no channel, cannot register its message handler"
-                );
-            }
-        }
-        for source in &setup.scripts {
-            manager.add_script(&script(source));
-        }
-        let view = WebView::builder()
-            .web_context(&context)
-            .user_content_manager(&manager)
-            .build();
+    /// Follows a new view: its loads keep to what a view may show (UI-684), its links to new windows go where its
+    /// `setup` says (UI-696, UI-698), and it reports where it went, its loads, its focus (UI-688), its right clicks
+    /// (UI-1007) and its `window.close()` for its placeholder. Each document it commits while it has a placeholder gets
+    /// its route ([`activate_call`] with `key`) when it has a channel: until then its posts wait in the page.
+    /// `manager` is the user content manager its page posts through. Returns the view's route.
+    fn follow_view(
+        &self,
+        view: &WebView,
+        setup: &Setup,
+        key: &str,
+        manager: &UserContentManager,
+    ) -> String {
+        let route = super::super::page_nonce();
         view.set_halign(gtk::Align::Start);
         view.set_valign(gtk::Align::Start);
         // Every load of the page or its frames, a redirect or a link included, keeps to what a view may show.
@@ -417,74 +418,278 @@ impl Engine for Gtk {
             decision.ignore();
             true
         });
-        let origin = self.origin.clone();
-        let (window, placeholder, windows) = (self.window.clone(), id.to_owned(), setup.windows);
-        // A link to a new window: a `target="_blank"` link, a middle or Ctrl click, the context menu's "Open Link in New
-        // Window", `window.open`. No new view is ever made, so the new page has no `window.opener`.
-        view.connect_create(move |view, action| {
-            let target = action.clone().request().and_then(|request| request.uri());
-            if let Some(target) =
-                target.filter(|target| Url::parse(target).is_ok_and(|url| shows(&url, &origin)))
-            {
-                if windows {
-                    let gesture = action.is_user_gesture();
-                    tell(&window, opened_call(&placeholder, &target, gesture));
-                } else {
-                    view.load_uri(&target);
+        let gtk = self.clone();
+        let opener = Opener {
+            setup: setup.clone(),
+            key: key.to_owned(),
+            route: route.clone(),
+            manager: manager.clone(),
+        };
+        view.connect_create(move |view, action| gtk.create(view, action, &opener));
+        let (gtk, own) = (self.clone(), route.clone());
+        view.connect_uri_notify(move |view| gtk.report(&own, view));
+        let (gtk, own) = (self.clone(), route.clone());
+        let activation = setup.channel.then(|| activate_call(key, &route));
+        view.connect_load_changed(move |view, event| match event {
+            LoadEvent::Committed => {
+                if let Some(js) = &activation
+                    && gtk.placeholder(&own).is_some()
+                {
+                    evaluate(view, js);
                 }
             }
-            None
+            LoadEvent::Finished => {
+                gtk.report(&own, view);
+                gtk.tell_about(&own, loaded_call);
+            }
+            _ => {}
         });
-        let (window, placeholder) = (self.window.clone(), id.to_owned());
-        view.connect_uri_notify(move |view| report(&window, &placeholder, view));
-        let (window, placeholder) = (self.window.clone(), id.to_owned());
-        view.connect_load_changed(move |view, event| {
-            if event == LoadEvent::Finished {
-                report(&window, &placeholder, view);
-                tell(&window, loaded_call(&placeholder));
+        let (gtk, own) = (self.clone(), route.clone());
+        view.connect_is_focus_notify(move |view| {
+            let focused = view.is_focus();
+            gtk.tell_about(&own, |id| focused_call(id, focused));
+        });
+        self.follow_menu(view, &route);
+        let (gtk, own) = (self.clone(), route.clone());
+        view.connect_close(move |_| gtk.closing(&own));
+        route
+    }
+
+    /// A link to a new window: a `target="_blank"` link, a middle or Ctrl click, the context menu's "Open Link in New
+    /// Window", `window.open`, a form posting to a new window. A link opens in the view itself, or goes to the widget
+    /// when its `onOpenWindow` takes new windows (UI-696), with no view made, so its page has no `window.opener`; any
+    /// other with a user's gesture gets a view related to `view`, which waits for a placeholder (UI-698).
+    fn create(
+        &self,
+        view: &WebView,
+        action: &NavigationAction,
+        opener: &Opener,
+    ) -> Option<gtk::Widget> {
+        let target = action
+            .request()
+            .and_then(|request| request.uri())
+            .map(String::from)
+            .filter(|target| Url::parse(target).is_ok_and(|url| shows(&url, &self.origin)));
+        let gesture = action.is_user_gesture();
+        if opener.setup.windows
+            && gesture
+            && action.navigation_type() != NavigationType::LinkClicked
+        {
+            let url = target.unwrap_or_else(|| "about:blank".to_owned());
+            return Some(self.popup(view, url, opener).upcast());
+        }
+        if let Some(target) = target {
+            if opener.setup.windows {
+                self.tell_about(&opener.route, |id| opened_call(id, &target, gesture, None));
+            } else {
+                view.load_uri(&target);
+            }
+        }
+        None
+    }
+
+    /// The view of a new window `opener`'s page opened on `url` (UI-698): related to `view`, so `WebKit` makes its page
+    /// from the opener's, with its scripts and channel. Hidden in the overlay, it waits under a token for a placeholder;
+    /// the opener's widget gets the token once `WebKit` says the window may show, and the view closes after
+    /// [`POPUP_WAIT`] if no placeholder took it by then.
+    fn popup(&self, view: &WebView, url: String, opener: &Opener) -> WebView {
+        let popup = WebView::builder().related_view(view).build();
+        let route = self.follow_view(&popup, &opener.setup, &opener.key, &opener.manager);
+        self.overlay.add_overlay(&popup);
+        let token = super::super::page_nonce();
+        let (gtk, opener_route, told) = (self.clone(), opener.route.clone(), token.clone());
+        popup.connect_ready_to_show(move |_| {
+            gtk.tell_about(&opener_route, |id| opened_call(id, &url, true, Some(&told)));
+        });
+        let page = Page {
+            view: popup.clone(),
+            route,
+            manager: opener.manager.clone(),
+            opened: true,
+        };
+        self.popups.borrow_mut().insert(
+            token.clone(),
+            Popup {
+                page,
+                key: opener.key.clone(),
+                channel: opener.setup.channel,
+            },
+        );
+        let gtk = self.clone();
+        glib::timeout_add_local_once(POPUP_WAIT, move || {
+            let waiting = gtk.popups.borrow_mut().remove(&token);
+            if let Some(waiting) = waiting {
+                gtk.close(waiting.page);
             }
         });
-        let (window, placeholder) = (self.window.clone(), id.to_owned());
-        view.connect_is_focus_notify(move |view| {
-            tell(&window, focused_call(&placeholder, view.is_focus()));
+        popup
+    }
+
+    /// The page of the view of `route` called `window.close()`: its placeholder hears it (UI-698), and a view no
+    /// placeholder adopted yet closes.
+    fn closing(&self, route: &str) {
+        if self.placeholder(route).is_some() {
+            self.tell_about(route, closed_call);
+            return;
+        }
+        let token = self
+            .popups
+            .borrow()
+            .iter()
+            .find(|(_, popup)| popup.page.route == route)
+            .map(|(token, _)| token.clone());
+        let waiting = token.and_then(|token| self.popups.borrow_mut().remove(&token));
+        if let Some(waiting) = waiting {
+            self.close(waiting.page);
+        }
+    }
+
+    /// UI-1007: a right click in `view`'s page that the page left alone opens omfp's menu over its placeholder instead
+    /// of the `WebKit` one; Shift-right-click keeps it. The window's page's zoom places the menu.
+    fn follow_menu(&self, view: &WebView, route: &str) {
+        let (gtk, route) = (self.clone(), route.to_owned());
+        view.connect_context_menu(move |view, _, event, hit| {
+            let shift = gtk::gdk::ModifierType::SHIFT_MASK;
+            if event.state().is_some_and(|state| state.contains(shift)) {
+                return false;
+            }
+            let Some(placeholder) = gtk.placeholder(&route) else {
+                return false;
+            };
+            // The pointer in the view (none from the keyboard's menu key: its corner), then in the window's page's CSS
+            // pixels, as the page placed the view (UI-683).
+            let (x, y) = event.coords().unwrap_or_default();
+            let zoom = gtk.page.upgrade().map_or(1.0, |page| page.zoom_level());
+            let css = |margin: i32, offset: f64| (f64::from(margin) + offset) / zoom;
+            let at = MenuAt {
+                x: css(view.margin_start(), x),
+                y: css(view.margin_top(), y),
+                link: hit.link_uri().map(String::from),
+                image: hit.image_uri().map(String::from),
+                editable: hit.context_is_editable(),
+                selection: hit.context_is_selection(),
+                can_go_back: view.can_go_back(),
+                can_go_forward: view.can_go_forward(),
+            };
+            tell(&gtk.window, menu_call(&placeholder, &at));
+            true
         });
-        follow_menu(&view, &self.window, id, &self.page);
+    }
+}
+
+/// What the new windows of a view's page take from it (UI-698).
+struct Opener {
+    setup: Setup,
+    /// The key of its channel.
+    key: String,
+    /// The opener's route: its widget hears of the new window.
+    route: String,
+    /// The user content manager its page posts through.
+    manager: UserContentManager,
+}
+
+impl Engine for Gtk {
+    type View = Page;
+
+    /// A link to a new window opens in the view itself (UI-684), or goes to the widget when it opens new windows itself
+    /// (UI-696, UI-698); the view gets no permission (`WebKitGTK` denies the requests nobody handles), and only its
+    /// widget's scripts (UI-687).
+    fn open(&mut self, id: &str, url: &str, setup: &Setup, key: &str) -> Option<Page> {
+        // UI-689: no page outside the sandbox; the placeholder says why.
+        let context = match web_context(&self.data) {
+            Ok(context) => context,
+            Err(reason) => {
+                tell(&self.window, unavailable_call(id, &reason));
+                return None;
+            }
+        };
+        let manager = UserContentManager::new();
+        let script = |source: &str| {
+            UserScript::new(
+                source,
+                UserContentInjectedFrames::TopFrame,
+                UserScriptInjectionTime::Start,
+                &[],
+                &[],
+            )
+        };
+        if setup.channel {
+            if manager.register_script_message_handler(PAGE_HANDLER) {
+                manager.add_script(&script(&channel_script(Transport::Handler, key)));
+                // The pages of the views this one's page opens post here too: the route says whose it is.
+                let (window, routes) = (self.window.clone(), Rc::clone(&self.routes));
+                manager.connect_script_message_received(Some(PAGE_HANDLER), move |_, message| {
+                    let Some(post) = message.js_value().map(|value| value.to_string()) else {
+                        return;
+                    };
+                    let Some((route, json)) = routed(&post) else {
+                        return;
+                    };
+                    let placeholder = routes.borrow().get(route).cloned();
+                    if let Some(placeholder) = placeholder
+                        && json.len() <= MAX_PAGE_MESSAGE
+                    {
+                        tell(&window, message_call(&placeholder, json));
+                    }
+                });
+            } else {
+                eprintln!(
+                    "omfp desktop: a web view gets no channel, cannot register its message handler"
+                );
+            }
+        }
+        for source in &setup.scripts {
+            manager.add_script(&script(source));
+        }
+        let view = WebView::builder()
+            .web_context(&context)
+            .user_content_manager(&manager)
+            .build();
+        let route = self.follow_view(&view, setup, key, &manager);
+        self.routes
+            .borrow_mut()
+            .insert(route.clone(), id.to_owned());
         self.overlay.add_overlay(&view);
         view.load_uri(url);
-        Some(view)
+        Some(Page {
+            view,
+            route,
+            manager,
+            opened: false,
+        })
     }
 
-    fn load(&self, view: &WebView, url: &str) {
-        view.load_uri(url);
+    fn load(&self, page: &Page, url: &str) {
+        page.view.load_uri(url);
     }
 
-    fn current(&self, view: &WebView) -> Option<String> {
-        view.uri().map(String::from)
+    fn current(&self, page: &Page) -> Option<String> {
+        page.view.uri().map(String::from)
     }
 
-    fn place(&self, view: &WebView, at: Placement) {
-        view.set_margin_start(at.x);
-        view.set_margin_top(at.y);
-        view.set_size_request(at.width, at.height);
+    fn place(&self, page: &Page, at: Placement) {
+        page.view.set_margin_start(at.x);
+        page.view.set_margin_top(at.y);
+        page.view.set_size_request(at.width, at.height);
     }
 
-    fn show(&self, view: &WebView) {
-        view.show();
+    fn show(&self, page: &Page) {
+        page.view.show();
     }
 
-    fn hide(&self, view: &WebView) {
-        view.hide();
+    fn hide(&self, page: &Page) {
+        page.view.hide();
     }
 
     /// Without a capture the view hides at once all the same: omfp's UI must stay on top.
-    fn freeze(&self, view: &WebView, id: &str, frozen: &Arc<AtomicU64>, generation: u64) {
+    fn freeze(&self, page: &Page, id: &str, frozen: &Arc<AtomicU64>, generation: u64) {
         let (shown, frozen, window, id) = (
-            view.clone(),
+            page.view.clone(),
             Arc::clone(frozen),
             self.window.clone(),
             id.to_owned(),
         );
-        view.snapshot(
+        page.view.snapshot(
             SnapshotRegion::Visible,
             SnapshotOptions::NONE,
             None::<&gtk::gio::Cancellable>,
@@ -510,34 +715,62 @@ impl Engine for Gtk {
         tell(&self.window, thaw_call(id));
     }
 
-    fn act(&self, view: &WebView, command: Command) {
+    fn act(&self, page: &Page, command: Command) {
         match command {
-            Command::Reload => view.reload(),
-            Command::Back => view.go_back(),
-            Command::Forward => view.go_forward(),
+            Command::Reload => page.view.reload(),
+            Command::Back => page.view.go_back(),
+            Command::Forward => page.view.go_forward(),
         }
     }
 
-    fn focus(&self, view: &WebView) {
-        view.grab_focus();
+    fn focus(&self, page: &Page) {
+        page.view.grab_focus();
     }
 
-    fn blur(&self, _: &WebView) {
+    fn blur(&self, _: &Page) {
         if let Some(page) = self.page.upgrade() {
             page.grab_focus();
         }
     }
 
-    fn focused(&self, view: &WebView) -> bool {
-        view.is_focus()
+    fn focused(&self, page: &Page) -> bool {
+        page.view.is_focus()
     }
 
-    fn run(&self, view: &WebView, js: &str) {
-        view.evaluate_javascript(js, None, None, None::<&gtk::gio::Cancellable>, |_| {});
+    fn run(&self, page: &Page, js: &str) {
+        evaluate(&page.view, js);
     }
 
-    fn close(&self, view: WebView) {
-        self.overlay.remove(&view);
+    fn close(&self, page: Page) {
+        self.routes.borrow_mut().remove(&page.route);
+        self.overlay.remove(&page.view);
+        if page.opened {
+            destroy(&page.view);
+        }
+    }
+
+    /// The view waiting under `token` gets the placeholder `id`: its page's posts go there from now on, and the widget
+    /// hears where its page is and, when it is not loading, that it loaded.
+    fn adopt(&mut self, token: &str, id: &str) -> Option<(Page, String)> {
+        let popup = self.popups.borrow_mut().remove(token)?;
+        self.routes
+            .borrow_mut()
+            .insert(popup.page.route.clone(), id.to_owned());
+        if popup.channel {
+            evaluate(
+                &popup.page.view,
+                &activate_call(&popup.key, &popup.page.route),
+            );
+        }
+        self.report(&popup.page.route, &popup.page.view);
+        if !popup.page.view.is_loading() {
+            tell(&self.window, loaded_call(id));
+        }
+        Some((popup.page, popup.key))
+    }
+
+    fn closed(&self, id: &str) {
+        tell(&self.window, closed_call(id));
     }
 }
 

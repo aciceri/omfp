@@ -397,7 +397,8 @@ at them to check what an init file did.
 
 ## Context menus
 
-A right click (a long press on a touch screen, `Shift-F10` or the menu key on the focused item) on a message of the
+A right click (`Shift-F10` or the menu key on the focused item; on a touch screen a long press keeps the phone's own
+selection and menu) on a message of the
 transcript, a file reference (a path in a message or a tool card, a file row) or a thread row of the left column opens
 omfp's own menu instead of the browser's. Each item runs a **command already registered** (built-in, `command(...)` of
 an init file, `useCommand` of a widget) with the clicked target as its one argument, in the target's scopes:

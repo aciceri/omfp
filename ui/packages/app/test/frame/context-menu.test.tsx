@@ -1,7 +1,8 @@
 /**
- * L4: omfp's context menu (UI-314..UI-319) on messages, files and threads over a fake client: the right click, the
- * built-in items, the keyboard, a resting finger and the items a widget adds; in a window answering every right click
- * (UI-1005), the text menu of text fields and selected text (UI-1006); over a native web view's page (UI-1007).
+ * L4: omfp's context menu (UI-314..UI-319) on messages, files and threads over a fake client: the right click, a
+ * touch's long press left to the phone, the built-in items, the keyboard and the items a widget adds; in a window
+ * answering every right click (UI-1005), the text menu of text fields and selected text (UI-1006); over a native web
+ * view's page (UI-1007).
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
@@ -13,7 +14,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { CommandLine } from "../../src/frame/command-line.tsx";
 import { GlobalCommands } from "../../src/frame/commands.tsx";
-import { ContextMenuLayer, MENU_LONG_PRESS_MS } from "../../src/frame/context-menu.tsx";
+import { ContextMenuLayer } from "../../src/frame/context-menu.tsx";
 import { runRequested } from "../../src/frame/window-requests.tsx";
 import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { ERRORS, OPEN_FILES, SELECTED_THREAD, SUCCESSES, useCommand, useContextMenu } from "../../src/sdk/index.ts";
@@ -359,51 +360,17 @@ describe("the context menu", () => {
     );
   });
 
-  // spec: UI-318
-  test("a finger resting on a target opens its menu there, a link that keeps its presses too; the release is taken", async () => {
-    page(
-      <button
-        type="button"
-        data-omfp-path="src/lib.rs"
-        data-testid="path"
-        onPointerDown={(event) => event.stopPropagation()}
-        onPointerUp={(event) => event.stopPropagation()}
-      >
-        lib.rs
-      </button>,
-    );
-    const path = screen.getByTestId("path");
-    fireEvent.pointerDown(path, touch(20));
-    await waitFor(() => expect(screen.getByTestId("context-menu").dataset.target).toBe("file"), {
-      timeout: MENU_LONG_PRESS_MS * 3,
-    });
-    // Android's own long-press menu during the same press.
-    expect(fireEvent.contextMenu(path)).toBe(false);
-    fireEvent.pointerUp(path, touch(20));
-    expect(fireEvent.click(path)).toBe(false);
-    expect(titles()).toEqual(["Open", "Copy path"]);
-  });
-
-  // spec: UI-318
-  test("a finger that moves before the menu opens scrolls; once it opened, moving closes it", async () => {
-    page(
-      <span data-omfp-path="src/lib.rs" data-testid="path">
-        lib.rs
-      </span>,
-    );
-    const path = screen.getByTestId("path");
-    fireEvent.pointerDown(path, touch(20));
-    fireEvent.pointerMove(window, touch(40));
-    fireEvent.pointerUp(window, touch(40));
-    expect(fireEvent.click(path)).toBe(true);
+  // spec: UI-314
+  test("a touch's long press keeps the phone's own selection and menu; a mouse's right click after it opens omfp's", () => {
+    transcript();
+    const message = messages()[0] as HTMLElement;
+    fireEvent.pointerDown(message, touch(20));
+    // Android's long-press menu (its text selection) goes on.
+    expect(fireEvent.contextMenu(message)).toBe(true);
     expect(screen.queryByTestId("context-menu")).toBeNull();
-
-    fireEvent.pointerDown(path, touch(20));
-    await waitFor(() => expect(screen.getByTestId("context-menu").dataset.target).toBe("file"), {
-      timeout: MENU_LONG_PRESS_MS * 3,
-    });
-    fireEvent.pointerMove(window, touch(50));
-    await waitFor(() => expect(screen.queryByTestId("context-menu")).toBeNull());
+    fireEvent.pointerDown(message, { ...touch(20), pointerType: "mouse", button: 2 });
+    expect(fireEvent.contextMenu(message, { clientX: 40, clientY: 50 })).toBe(false);
+    expect(titles()).toEqual(["Fork from here", "Copy"]);
   });
 
   // spec: UI-315, UI-319

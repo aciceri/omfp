@@ -9,6 +9,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- Live voice tells you when it hears you: once a call connects, a short two-note chime plays and the phone vibrates
+  briefly. What you say before it is lost.
 - A view can be installed as an app of its own: `/app/<workspace>/<view>` opens the window on that view alone (no
   threads, no view tabs) every time, with its own web app manifest named after the view, so the browser's *Install
   app* puts it on a phone's home screen next to omfp. `:app` (also in the phone's *Commands*) takes the window to the
@@ -28,6 +30,14 @@ The version's section is also the source of the GitHub release notes.
 
 - The README opens with a one-minute video of omfp: an inbox as a deck of cards, a review room for a pull request and
   a video editor, each built by an agent on request (real views, staged data).
+
+### Fixed
+
+- Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
+  often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
+  stays silent until the voice answers you, and the live panel no longer shows it speaking meanwhile.
+- Live voice plays 7 dB louder on phones, levelled so that louder replies do not clip. On Android, Chrome
+  plays a call's audio at the call volume: the volume keys during a live call set that one.
 
 ## 0.4.11 — 2026-12-01
 

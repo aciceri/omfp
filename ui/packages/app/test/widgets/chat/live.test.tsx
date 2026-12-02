@@ -58,6 +58,8 @@ class FakeLink implements LiveLink {
   readonly answers: string[] = [];
   readonly contexts: string[][] = [];
   readonly muted: boolean[] = [];
+  /** How many times the window played the ready cue (UI-532). */
+  readies = 0;
   closed = false;
   answerError: Error | undefined;
 
@@ -70,6 +72,10 @@ class FakeLink implements LiveLink {
 
   context(chunks: readonly string[]): void {
     this.contexts.push([...chunks]);
+  }
+
+  ready(): void {
+    this.readies += 1;
   }
 
   setMuted(muted: boolean): void {
@@ -279,8 +285,8 @@ describe("live voice", () => {
     expect(screen.getByRole("alert").textContent).toContain("secure page");
   });
 
-  // spec: UI-181
-  test("the panel shows connecting until the peer is connected, then omp's phase", async () => {
+  // spec: UI-181, UI-532
+  test("the panel shows connecting until the peer is connected, then omp's phase; the cue plays once", async () => {
     const live = renderLive();
     await start(live);
     expect(status()).toBe("connecting");
@@ -289,10 +295,16 @@ describe("live voice", () => {
     expect(status()).toBe("connecting");
     live.media.peer("connecting");
     expect(status()).toBe("connecting");
+    expect(live.media.link.readies).toBe(0);
     live.media.peer("connected");
     expect(status()).toBe("listening");
+    expect(live.media.link.readies).toBe(1);
     live.events(phase("working"));
     expect(status()).toBe("working");
+    // A peer that reconnects after a network blip plays no second cue.
+    live.media.peer("disconnected");
+    live.media.peer("connected");
+    expect(live.media.link.readies).toBe(1);
   });
 
   // spec: UI-182

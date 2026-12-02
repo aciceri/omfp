@@ -124,7 +124,7 @@ impl LiveUser {
 
 /// How many UTF-8 bytes one context append carries at most: the realtime endpoint refuses an append over 500 tokens,
 /// and a token is at least one byte, so 500 bytes always fit (omp's own appends use the same bound). The voice may
-/// answer each append aloud; the window keeps it silent until the user speaks (UI-181).
+/// answer each append aloud; the window keeps it silent until the voice answers the user (UI-533).
 const CONTEXT_CHUNK_BYTES: usize = 500;
 
 /// The first context append: without it the voice acknowledges the instructions aloud as they arrive.

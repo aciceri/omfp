@@ -3,7 +3,8 @@
  * window has WebRTC it is the browser half of omp's `live_connect`: the microphone, a WebRTC peer whose offer the
  * daemon relays (`thread.live_connect`), the remote voice through Web Audio, raised to a phone's speech level, and the
  * analysers the spectrum draws. Once the peer's data channel opens it appends the live instructions the daemon
- * returned as silent context (DMN-118), and keeps the voice silent until it answers the user (UI-181).
+ * returned as silent context (DMN-118), and keeps the voice silent until it answers the user (UI-533); a cue says when
+ * the peer connected and the voice hears the user (UI-532).
  * The desktop webview has no WebRTC: on the daemon's machine (`#local=1`) the window starts omp's own session instead
  * (`thread.live_start`: omp's microphone and speakers), and the spectrum draws omp's `live_levels` (transient frames,
  * PRT-054). The window sends `thread.live_stop` when its peer fails or closes, on the end key, on a thread switch and on
@@ -27,7 +28,7 @@ const SPEAKING_LEVEL = 0.015;
 /** … and for this long after (UI-184). */
 const SPEAKING_HOLD_MS = 350;
 /**
- * The gain on the remote voice before its leveler (UI-181): the realtime voice arrives near −27 dBFS, too quiet on a
+ * The gain on the remote voice before its leveler (UI-533): the realtime voice arrives near −27 dBFS, too quiet on a
  * phone, whose Chromium plays it at the call volume.
  */
 const VOICE_GAIN = 6;
@@ -55,6 +56,8 @@ export interface LiveLink extends LiveHold {
    * the realtime endpoint ignores the instructions omp passes at the start.
    */
   context(chunks: readonly string[]): void;
+  /** The peer connected, so the voice hears the microphone from now on: the ready cue (UI-532). */
+  ready(): void;
   /** Closes the peer, the microphone, the remote audio and the analysers. */
   close(): void;
 }
@@ -513,6 +516,9 @@ export class LiveClient {
       // omp cannot see the peer: tell it the call is gone (UI-185).
       this.end();
     } else if (state === "connected") {
+      if (!this.#connected) {
+        link.ready();
+      }
       this.#connected = true;
       const local = this.#snapshot.local;
       if (local.kind === "running" && !local.connected) {
@@ -583,11 +589,11 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
     void context.resume().catch(() => undefined);
     const output = voiceOutput(context);
     // The element plays the voice itself only while the context waits for a user activation; both stay silent while
-    // the voice is held (UI-181).
+    // the voice is held (UI-533).
     const hold = new VoiceHold(() => {
       const playback = voicePlayback(hold.held, context.state === "running");
       audio.muted = playback.elementMuted;
-      output.gain.value = playback.gain;
+      output.gain.value = playback.gate;
     });
     const follow = () => hold.apply();
     context.addEventListener("statechange", follow);
@@ -622,7 +628,8 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
       void audio.play().catch(() => undefined);
       const remote = context.createMediaStreamSource(stream);
       remote.connect(output);
-      source.remote = new Tap(context, remote);
+      // After the hold's gate: the spectrum and `speaking` (UI-184) show what the user hears.
+      source.remote = new Tap(context, output);
       follow();
     });
     peer.addEventListener("connectionstatechange", () => onState(peer.connectionState));
@@ -644,6 +651,12 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
           flush();
         }
       },
+      ready() {
+        playReadyCue(context);
+        if ("vibrate" in navigator) {
+          navigator.vibrate(READY_VIBRATION_MS);
+        }
+      },
       setMuted(muted) {
         for (const local of microphone.getAudioTracks()) {
           local.enabled = !muted;
@@ -658,7 +671,7 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
 }
 
 /**
- * Keeps the voice's audio silent from the first context append until it answers the user (UI-181): once the window
+ * Keeps the voice's audio silent from the first context append until it answers the user (UI-533): once the window
  * appended the live instructions the voice often talks unasked ("Mm-hmm. I'm omfp's voice…", checked on real calls),
  * however it is told not to, and goes on over the user's first words until their speech ends that turn. The hold
  * lasts until the user spoke and every assistant turn open at that moment ended (its `turn.done`, or the user's), then
@@ -758,19 +771,21 @@ function liveEvent(data: string): { type: unknown; role?: unknown; id?: string }
 }
 
 /**
- * How the remote voice plays: through Web Audio at {@link VOICE_GAIN} once the context runs, else through the media
- * element; neither while `held` (UI-181).
+ * How the remote voice plays: through Web Audio once the context runs, else through the media element; neither while
+ * `held` (UI-533). `gate` is the gain before the voice's level ({@link voiceOutput}).
  */
-export function voicePlayback(held: boolean, contextRunning: boolean): { elementMuted: boolean; gain: number } {
-  return { elementMuted: held || contextRunning, gain: held ? 0 : VOICE_GAIN };
+export function voicePlayback(held: boolean, contextRunning: boolean): { elementMuted: boolean; gate: 0 | 1 } {
+  return { elementMuted: held || contextRunning, gate: held ? 0 : 1 };
 }
 
 /**
- * The remote voice's way to the speakers (UI-181): {@link VOICE_GAIN}, a compressor levelling the speech near
- * −13 dBFS, then a limiter keeping its peaks under full scale. Measured on a recorded realtime voice and on it up to
- * 9.5 dB louder: speech −13.3 to −12.4 dBFS, peaks ≤ 0.93 (a single limiter at −3 dB let louder peaks clip).
+ * The remote voice's way to the speakers (UI-533), from its input, the gate the hold closes: {@link VOICE_GAIN}, a
+ * compressor levelling the speech near −13 dBFS, then a limiter keeping its peaks under full scale. Measured on a
+ * recorded realtime voice and on it up to 9.5 dB louder: speech −13.3 to −12.4 dBFS, peaks ≤ 0.93 (a single limiter
+ * at −3 dB let louder peaks clip).
  */
 function voiceOutput(context: AudioContext): GainNode {
+  const gate = context.createGain();
   const gain = context.createGain();
   gain.gain.value = VOICE_GAIN;
   const leveler = context.createDynamicsCompressor();
@@ -785,6 +800,29 @@ function voiceOutput(context: AudioContext): GainNode {
   limiter.ratio.value = 20;
   limiter.attack.value = 0;
   limiter.release.value = 0.05;
-  gain.connect(leveler).connect(limiter).connect(context.destination);
-  return gain;
+  gate.connect(gain).connect(leveler).connect(limiter).connect(context.destination);
+  return gate;
+}
+
+/** How long the phone vibrates with the ready cue (UI-532). */
+const READY_VIBRATION_MS = 60;
+
+/**
+ * The ready cue (UI-532): two rising notes, 0.3 s in all, near the voice's level, straight to the speakers (the hold
+ * does not silence it).
+ */
+function playReadyCue(context: AudioContext): void {
+  const start = context.currentTime;
+  for (const [index, frequency] of [660, 880].entries()) {
+    const at = start + index * 0.12;
+    const note = context.createOscillator();
+    note.frequency.value = frequency;
+    const envelope = context.createGain();
+    envelope.gain.setValueAtTime(0, at);
+    envelope.gain.linearRampToValueAtTime(0.25, at + 0.01);
+    envelope.gain.exponentialRampToValueAtTime(0.001, at + 0.18);
+    note.connect(envelope).connect(context.destination);
+    note.start(at);
+    note.stop(at + 0.18);
+  }
 }

@@ -10,6 +10,8 @@
  * - the favicon files, `icon.svg` and `icon-32.png`, from docs/brand (UI-222);
  * - `manifest.webmanifest` and its icons `app-icon-192.png` (docs/brand) and `app-icon-512.png` (the desktop icon), so
  *   a phone's browser installs the app standalone (UI-425);
+ * - `sw.js` (src/sw.ts), the service worker, unhashed at the root so its scope is the whole UI (UI-1011): one classic
+ *   script with nothing imported, as every browser runs a service worker;
  * - `widget-exports.json`: every export name of each import-map module, which the daemon checks widget imports against
  *   (DMN-085);
  * - `builtin-widgets/<name>/`: the source of each built-in widget as a copyable widget folder (AGT-021, DMN-087);
@@ -110,6 +112,20 @@ try {
 }
 if (!result.success) {
   for (const log of result.logs) {
+    console.error(log);
+  }
+  process.exit(1);
+}
+
+const worker = await Bun.build({
+  entrypoints: [join(root, "src/sw.ts")],
+  outdir,
+  format: "iife",
+  minify: true,
+  naming: "sw.js",
+});
+if (!worker.success) {
+  for (const log of worker.logs) {
     console.error(log);
   }
   process.exit(1);

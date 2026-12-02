@@ -193,6 +193,29 @@ describe("init files", () => {
     );
   });
 
+  // spec: UI-1018
+  test("notify goes to notify.send while connected; the window shows it itself when the call fails", async () => {
+    const { host, client } = setup({
+      "/n": module((omfp) => {
+        omfp.notify({ title: "tests", body: "started", url: "/app/Home/ci", urgency: "high" });
+      }),
+    });
+    client.connected();
+    host.frames.commit();
+    await host.init.load("user", "/n");
+    const sends = client.callsTo("notify.send");
+    expect(sends.map((call) => call.params)).toEqual([
+      { title: "tests", body: "started", url: "/app/Home/ci", urgency: "high" },
+    ]);
+    expect(host.window.get(NOTICES)).toEqual([]);
+    sends[0]?.reject(new Error("connection lost"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(host.window.get(NOTICES).map((notice) => [notice.title, notice.body, notice.url])).toEqual([
+      ["tests", "started", "/app/Home/ci"],
+    ]);
+  });
+
   // spec: UI-261, UI-319
   test("contextMenu adds items after the defaults, the user's file first; a rerun drops them; a bad menu is an error", async () => {
     const ran: string[] = [];

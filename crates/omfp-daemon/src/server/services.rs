@@ -1,12 +1,13 @@
 //! What request handlers use: the store-backed services, the agent supervisor, and the logs of the `index` and
 //! `views/<id>` topics. Workspace folders are rescanned here (DMN-023), and a change reaches the index, the roots of
 //! the live threads in the workspace (DMN-029) and its views (`views`, DMN-082); watched workspaces are polled
-//! (`polls`).
+//! (`polls`). An index refresh also finds the thread notices pushed to the user's devices (`notices`, DMN-916).
 
 mod archive_cleanup;
 mod file_checks;
 mod logins;
 mod mounts;
+mod notices;
 mod oauth;
 mod polls;
 mod views;
@@ -40,6 +41,7 @@ use crate::threads::Threads;
 use crate::watch::{self, WatchedFile};
 use crate::widgets::Widgets;
 use crate::workspaces::{WorkspaceView, Workspaces};
+use notices::Notices;
 use views::ViewsLog;
 pub(crate) use widget_tools::CHECK_WAIT;
 use widget_tools::ServicesWidgetHost;
@@ -138,6 +140,8 @@ pub(crate) struct Services {
     init_file: Arc<Mutex<Option<PathBuf>>>,
     /// The running login every window sees on the `index` topic (DMN-290).
     login_board: Arc<logins::LoginBoard>,
+    /// Where notifications go besides the windows: the devices subscribed to Web Push (DMN-916..DMN-924).
+    notices: Arc<Notices>,
 }
 
 /// `not_found` for `entity` `id`, which the index does not show.
@@ -171,6 +175,17 @@ impl Services {
             jiff::tz::TimeZone::system(),
         );
         let mcp = crate::mcp_client::McpClient::new(supervisor.omp_credentials());
+        let pusher = {
+            let store = Arc::clone(&store);
+            blocking(move || crate::push::Pusher::new(store).map_err(internal)).await?
+        };
+        let windows = Arc::new(Windows::new());
+        let settings = Arc::new(Mutex::new(SettingsState::default()));
+        let notices = Arc::new(Notices::new(
+            Arc::clone(&windows),
+            Arc::clone(&settings),
+            pusher,
+        ));
         let services = Self {
             store,
             threads,
@@ -196,16 +211,17 @@ impl Services {
             terminals: Terminals::default(),
             mcp,
             refresh: Arc::new(tokio::sync::Mutex::new(())),
-            settings: Arc::new(Mutex::new(SettingsState::default())),
+            settings,
             settings_writes: Arc::new(tokio::sync::Mutex::new(())),
             clock,
             widgets,
             views_logs: Arc::new(Mutex::new(HashMap::new())),
             views_refresh: Arc::new(tokio::sync::Mutex::new(())),
-            windows: Arc::new(Windows::new()),
+            windows,
             manifest_edits: Arc::new(tokio::sync::Mutex::new(())),
             init_file: Arc::new(Mutex::new(None)),
             login_board: Arc::default(),
+            notices,
         };
         let workspaces = Arc::clone(&services.workspaces);
         let declared = services.declared.clone();
@@ -234,13 +250,10 @@ impl Services {
         services.supervisor.set_agent_host(Arc::new(
             crate::agent_tools::rpc::ServicesAgentHost::new(services.clone()),
         ));
-        // `omfp_notify`'s last resort: the user's most recently focused window (DMN-375).
-        let windows = Arc::clone(&services.windows);
-        services.supervisor.set_focused_notify(Arc::new(
-            move |thread: &str, title: &str, body: &str| {
-                windows.notify_focused(thread, title, body)
-            },
-        ));
+        // `omfp_notify`'s last resort, the user's most recently focused window (DMN-375), and their devices (DMN-917).
+        services
+            .supervisor
+            .set_notify_host(Arc::clone(&services.notices) as _);
         // Each workspace's jobs once its first scan is done (DMN-322).
         for ws in scanned {
             services.declared.reload(&ws.id).await;
@@ -413,9 +426,11 @@ impl Services {
             )
         })
         .await?;
+        let notices = notices::thread_notices(&current.threads, &fresh.threads);
         for event in diff_index(&current, fresh) {
             self.index.push(event);
         }
+        self.push_thread_notices(notices);
         Ok(())
     }
 

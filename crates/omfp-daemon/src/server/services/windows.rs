@@ -390,27 +390,26 @@ impl Windows {
         self.by_focus().first().map(|window| window.id)
     }
 
-    /// An agent's `omfp_notify` about thread `thread` for the most recently focused window, whatever it shows
-    /// (DMN-375): `Ok(false)` when no window reported, the error a busy or closing window's.
-    pub(crate) fn notify_focused(
-        &self,
-        thread: &str,
-        title: &str,
-        body: &str,
-    ) -> Result<bool, String> {
+    /// Whether a window reported that it has the focus (DMN-916).
+    pub(super) fn any_focused(&self) -> bool {
+        lock(&self.reports).values().any(|window| {
+            window
+                .report
+                .window
+                .as_ref()
+                .is_some_and(|state| state.focused)
+        })
+    }
+
+    /// Sends `request`, a `notify`, to the most recently focused window, whatever it shows (DMN-375, DMN-918):
+    /// `Ok(false)` when no window reported, the error a busy or closing window's.
+    pub(crate) fn notify_focused(&self, request: WindowRequest) -> Result<bool, String> {
         let Some(connection) = self.focused() else {
             return Ok(false);
         };
-        self.notify(
-            connection,
-            WindowRequest::Notify {
-                thread_id: thread.to_owned(),
-                title: title.to_owned(),
-                body: body.to_owned(),
-            },
-        )
-        .map(|()| true)
-        .map_err(|error| error.message)
+        self.notify(connection, request)
+            .map(|()| true)
+            .map_err(|error| error.message)
     }
 
     /// `windows.answer` from `connection`: hands the answer to the request's caller.
@@ -846,8 +845,15 @@ mod tests {
     #[test]
     fn an_agent_notification_goes_to_the_most_recently_focused_window() {
         let windows = Windows::new();
+        let request = WindowRequest::Notify {
+            thread_id: Some("01TH".to_owned()),
+            title: "Key".to_owned(),
+            body: "Load it".to_owned(),
+            url: None,
+            tag: None,
+        };
         assert_eq!(
-            windows.notify_focused("01TH", "Key", "Load it"),
+            windows.notify_focused(request.clone()),
             Ok(false),
             "no window"
         );
@@ -856,22 +862,35 @@ mod tests {
         windows.set(2, "web", report(Some("01OTHER"), Some(focused(true))));
         let mut first = link(&windows, 1);
         let mut second = link(&windows, 2);
-        assert_eq!(windows.notify_focused("01TH", "Key", "Load it"), Ok(true));
+        assert_eq!(windows.notify_focused(request.clone()), Ok(true));
         assert_eq!(
             next_request(&mut second).1,
-            WindowRequest::Notify {
-                thread_id: "01TH".to_owned(),
-                title: "Key".to_owned(),
-                body: "Load it".to_owned(),
-            },
+            request,
             "whatever workspace it shows"
         );
         assert!(first.try_recv().is_err(), "only that window");
         drop(second);
         assert!(
-            windows.notify_focused("01TH", "Key", "Load it").is_err(),
+            windows.notify_focused(request).is_err(),
             "a closing window's error reaches the agent"
         );
+    }
+
+    // spec: DMN-916
+    #[test]
+    fn a_window_has_the_focus_only_while_its_latest_report_says_so() {
+        let windows = Windows::new();
+        assert!(!windows.any_focused(), "no window");
+        windows.set(1, "web", report(None, None));
+        windows.set(2, "web", report(Some("01WS"), Some(focused(false))));
+        assert!(!windows.any_focused(), "none says it has the focus");
+        windows.set(2, "web", report(Some("01WS"), Some(focused(true))));
+        assert!(windows.any_focused());
+        windows.set(2, "web", report(Some("01WS"), Some(focused(false))));
+        assert!(!windows.any_focused(), "it lost the focus");
+        windows.set(1, "web", report(None, Some(focused(true))));
+        windows.forget(1);
+        assert!(!windows.any_focused(), "the focused window closed");
     }
 
     // spec: DMN-206, PRT-124

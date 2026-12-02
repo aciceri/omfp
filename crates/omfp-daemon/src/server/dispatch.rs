@@ -202,6 +202,17 @@ async fn run(services: &Services, principal: &Principal, call: Call) -> Reply {
         Call::WindowsState(params) => ok(&services.window_state(&params)?),
         Call::WindowsRun(params) => ok(&services.run_in_window(params).await?),
         Call::WindowsCheckWidget(params) => ok(&services.check_in_window(params).await?),
+        Call::NotifySend(params) => ok(&services.notify_send(params).await?),
+        Call::PushKey(_) => ok(&services.push_key()),
+        Call::PushSubscribe(params) => {
+            services.push_subscribe(params).await?;
+            empty()
+        }
+        Call::PushUnsubscribe(params) => {
+            services.push_unsubscribe(params).await?;
+            empty()
+        }
+        Call::PushDevices(_) => ok(&services.push_devices().await?),
         Call::ViewsSet(params) => {
             services.set_views(params).await?;
             empty()

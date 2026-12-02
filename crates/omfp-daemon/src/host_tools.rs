@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use omfp_protocol::{NotifySent, Urgency};
 use omp_rpc::{HostTool, HostToolError, HostToolOutput, HostUri, ToolLoadMode};
 use serde_json::{Map, Value, json};
 
@@ -35,13 +36,21 @@ pub type Opener = dyn Fn(&str, Option<u64>) -> Result<(), String> + Send + Sync;
 /// The [`Opener`] of a thread's `omfp_open_file` tool.
 pub type OpenFile = Arc<Opener>;
 
-/// Notifies the user (`title`, `body`) about the thread in the window they last used on it, else in their most
-/// recently focused window; the error, e.g. no window is open, goes back to the agent (DMN-125, DMN-126).
-pub type Notify = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
+/// Notifies the user (`title`, `body`, `urgency`) about the thread in the window they last used on it, else in their
+/// most recently focused window, and on their devices while no window has the focus; the error, e.g. nobody could be
+/// notified, goes back to the agent (DMN-125, DMN-126, DMN-917).
+pub type Notify = Arc<dyn Fn(&str, &str, Urgency) -> Result<NotifySent, String> + Send + Sync>;
 
-/// Notifies the user (`title`, `body`) about thread `threadId` in their most recently focused window, which need not
-/// show the thread (DMN-375); `Ok(false)` when no window is connected. The server implements it.
-pub type FocusedNotify = Arc<dyn Fn(&str, &str, &str) -> Result<bool, String> + Send + Sync>;
+/// Where `omfp_notify` reaches the user besides the windows subscribing the thread (DMN-375, DMN-917); the server
+/// implements it. Its calls run on an `omp-rpc` handler thread and may block it.
+pub trait NotifyHost: Send + Sync {
+    /// Notifies the user (`title`, `body`) about thread `thread_id` in their most recently focused window, which need
+    /// not show the thread (DMN-375); `Ok(false)` when no window is connected.
+    fn focused_window(&self, thread_id: &str, title: &str, body: &str) -> Result<bool, String>;
+    /// Pushes the notification about thread `thread_id` to the user's devices when no window has the focus or
+    /// `urgency` is high (DMN-917); answers how many devices got it.
+    fn push(&self, thread_id: &str, title: &str, body: &str, urgency: Urgency) -> u32;
+}
 
 /// Stores a title the agent set for its thread; the error goes back to the agent.
 pub type SetTitle = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
@@ -255,8 +264,9 @@ pub fn run_open_file(
     )))
 }
 
-/// `omfp_notify { title, body }`: a notification about the thread in the window the user last used on it, else in the
-/// one keeping it, else in their most recently focused window (DMN-125, DMN-375, DMN-376).
+/// `omfp_notify { title, body, urgency? }`: a notification about the thread in the window the user last used on it,
+/// else in the one keeping it, else in their most recently focused window (DMN-125, DMN-375, DMN-376), and on their
+/// devices while no window has the focus or with `urgency: "high"` (DMN-917).
 #[must_use]
 pub fn notify(notifier: Notify) -> HostTool {
     let parameters = schema(&json!({
@@ -273,6 +283,12 @@ pub fn notify(notifier: Notify) -> HostTool {
                 "minLength": 1,
                 "maxLength": MAX_NOTIFY_BODY_CHARS,
                 "description": "One or two sentences: what happened or what you need from the user."
+            },
+            "urgency": {
+                "type": "string",
+                "enum": ["normal", "high"],
+                "description": "`high` reaches the user's phones even while they use an omfp window; only when it \
+                                cannot wait. Default `normal`."
             }
         },
         "required": ["title", "body"],
@@ -282,33 +298,46 @@ pub fn notify(notifier: Notify) -> HostTool {
         NOTIFY,
         "Notifies the user about this thread in omfp: a notice in the window they last used on it, else in the omfp \
          window they focused last (even if it shows another thread), or a system notification while that window is in \
-         the background; opening it shows this thread. Use it when a long task finished or you need the user (a \
-         decision, an approval), at most once per occasion, never for progress. Fails only when no omfp window is open.",
+         the background; while no omfp window has the focus, also a push notification on the devices they subscribed \
+         (their phone). Opening it shows this thread. Use it when a long task finished or you need the user (a \
+         decision, an approval), at most once per occasion, never for progress. Fails only when no omfp window is open \
+         and no device got it.",
         parameters,
         move |arguments, context| run_notify(&arguments, || context.is_cancelled(), &*notifier),
     )
     .label("Notify")
 }
 
-/// The body of [`notify`], without the `omp-rpc` context. Bad arguments, cancellation and no omfp window open become
+/// The body of [`notify`], without the `omp-rpc` context. Bad arguments, cancellation and nobody notified become
 /// tool errors (`isError: true`), never panics (DMN-061, DMN-126, DMN-127).
 pub fn run_notify(
     arguments: &Map<String, Value>,
     is_cancelled: impl Fn() -> bool,
-    notify: impl Fn(&str, &str) -> Result<(), String>,
+    notify: impl Fn(&str, &str, Urgency) -> Result<NotifySent, String>,
 ) -> Result<HostToolOutput, HostToolError> {
     if is_cancelled() {
         return Err("cancelled".into());
     }
     let title = bounded_text(arguments, "title", MAX_NOTIFY_TITLE_CHARS)?;
     let body = bounded_text(arguments, "body", MAX_NOTIFY_BODY_CHARS)?;
+    let urgency = match arguments.get("urgency") {
+        None | Some(Value::Null) => Urgency::Normal,
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|_| HostToolError::from("`urgency` must be \"normal\" or \"high\""))?,
+    };
     if is_cancelled() {
         return Err("cancelled".into());
     }
-    notify(title, body)?;
-    Ok(HostToolOutput::Text(
-        "Notified the user in their omfp window.".to_owned(),
-    ))
+    let sent = notify(title, body, urgency)?;
+    let devices = match sent.devices {
+        1 => "their device".to_owned(),
+        n => format!("{n} devices"),
+    };
+    Ok(HostToolOutput::Text(match (sent.window, sent.devices) {
+        (true, 0) => "Notified the user in their omfp window.".to_owned(),
+        (true, _) => format!("Notified the user in their omfp window and on {devices}."),
+        (false, _) => format!("Notified the user on {devices}."),
+    }))
 }
 
 /// The trimmed string argument `key`: not blank, at most `max` characters.
@@ -430,7 +459,12 @@ mod tests {
     fn the_tools_are_registered_with_their_schemas() {
         let tools = thread_tools(
             Arc::new(|_, _| Ok(())),
-            Arc::new(|_, _| Ok(())),
+            Arc::new(|_, _, _| {
+                Ok(NotifySent {
+                    window: true,
+                    devices: 0,
+                })
+            }),
             Arc::new(|_| Ok(())),
             Vec::new(),
         );
@@ -475,21 +509,30 @@ mod tests {
         }
     }
 
-    /// Runs `omfp_notify` with a notifier that records its calls and fails with `refusal` when given.
+    /// What a notifier that reached the window only answers.
+    const IN_WINDOW: Result<NotifySent, &str> = Ok(NotifySent {
+        window: true,
+        devices: 0,
+    });
+
+    /// The `(title, body, urgency)` of each call a notifier got.
+    type Calls = Vec<(String, String, Urgency)>;
+
+    /// Runs `omfp_notify` with a notifier that records its calls and answers `outcome`.
     fn notify_with(
         arguments: Value,
         cancelled: bool,
-        refusal: Option<&str>,
-    ) -> (Result<String, String>, Vec<(String, String)>) {
+        outcome: &Result<NotifySent, &str>,
+    ) -> (Result<String, String>, Calls) {
         let sent = Mutex::new(Vec::new());
         let result = run_notify(
             &args(arguments),
             || cancelled,
-            |title: &str, body: &str| {
+            |title: &str, body: &str, urgency| {
                 sent.lock()
                     .unwrap()
-                    .push((title.to_owned(), body.to_owned()));
-                refusal.map_or(Ok(()), |refusal| Err(refusal.to_owned()))
+                    .push((title.to_owned(), body.to_owned(), urgency));
+                outcome.clone().map_err(str::to_owned)
             },
         );
         (text(result), sent.into_inner().unwrap())
@@ -501,14 +544,68 @@ mod tests {
         let (result, sent) = notify_with(
             json!({ "title": " Tests ", "body": " All 412 pass.\n" }),
             false,
-            None,
+            &IN_WINDOW,
         );
 
         assert_eq!(
             result,
             Ok("Notified the user in their omfp window.".to_owned())
         );
-        assert_eq!(sent, [("Tests".to_owned(), "All 412 pass.".to_owned())]);
+        assert_eq!(
+            sent,
+            [(
+                "Tests".to_owned(),
+                "All 412 pass.".to_owned(),
+                Urgency::Normal
+            )]
+        );
+    }
+
+    // spec: DMN-917
+    #[test]
+    fn notify_takes_an_urgency_and_says_where_the_user_got_it() {
+        let reached = |window, devices| Ok(NotifySent { window, devices });
+        for (urgency, outcome, answer) in [
+            (
+                json!("high"),
+                reached(true, 2),
+                "Notified the user in their omfp window and on 2 devices.",
+            ),
+            (
+                json!("normal"),
+                reached(false, 1),
+                "Notified the user on their device.",
+            ),
+            (
+                Value::Null,
+                reached(false, 3),
+                "Notified the user on 3 devices.",
+            ),
+        ] {
+            let (result, sent) = notify_with(
+                json!({ "title": "Deploy", "body": "Needs your OK", "urgency": urgency }),
+                false,
+                &outcome,
+            );
+            assert_eq!(result, Ok(answer.to_owned()));
+            let expected = if urgency == "high" {
+                Urgency::High
+            } else {
+                Urgency::Normal
+            };
+            assert_eq!(sent[0].2, expected, "{urgency}");
+        }
+
+        let (result, sent) = notify_with(
+            json!({ "title": "Deploy", "body": "Needs your OK", "urgency": "urgent" }),
+            false,
+            &IN_WINDOW,
+        );
+        assert_eq!(
+            result,
+            Err("`urgency` must be \"normal\" or \"high\"".to_owned())
+        );
+        assert_eq!(sent, Vec::new());
     }
 
     // spec: DMN-126, DMN-061
@@ -517,7 +614,7 @@ mod tests {
         let (result, _) = notify_with(
             json!({ "title": "Tests", "body": "Done" }),
             false,
-            Some("no omfp window shows this thread"),
+            &Err("no omfp window shows this thread"),
         );
 
         assert_eq!(result, Err("no omfp window shows this thread".to_owned()));
@@ -536,19 +633,23 @@ mod tests {
             json!({ "title": "x".repeat(MAX_NOTIFY_TITLE_CHARS + 1), "body": "Done" }),
             json!({ "title": "Tests", "body": "x".repeat(MAX_NOTIFY_BODY_CHARS + 1) }),
         ] {
-            let (result, sent) = notify_with(arguments.clone(), false, None);
+            let (result, sent) = notify_with(arguments.clone(), false, &IN_WINDOW);
             assert!(result.is_err(), "{arguments}");
             assert_eq!(sent, Vec::new());
         }
         let (result, sent) = notify_with(
             json!({ "title": "x".repeat(MAX_NOTIFY_TITLE_CHARS), "body": "x".repeat(MAX_NOTIFY_BODY_CHARS) }),
             false,
-            None,
+            &IN_WINDOW,
         );
         assert!(result.is_ok(), "the longest title and body pass");
         assert_eq!(sent.len(), 1);
 
-        let (result, sent) = notify_with(json!({ "title": "Tests", "body": "Done" }), true, None);
+        let (result, sent) = notify_with(
+            json!({ "title": "Tests", "body": "Done" }),
+            true,
+            &IN_WINDOW,
+        );
         assert_eq!(result, Err("cancelled".to_owned()));
         assert_eq!(sent, Vec::new());
     }

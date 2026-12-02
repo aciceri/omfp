@@ -531,6 +531,7 @@ export {
   MESSAGES,
   type Message,
   type MessageTone,
+  type Navigate,
   NOTICES,
   type Notice,
   type NoticeRequest,
@@ -538,6 +539,8 @@ export {
   Notices,
   type NoticeTimers,
   type NoticeTone,
+  type NotifyRequest,
+  sendNotify,
   useNotify,
 } from "./notify.ts";
 export { OAuthCallbackField } from "./oauth-callback.tsx";

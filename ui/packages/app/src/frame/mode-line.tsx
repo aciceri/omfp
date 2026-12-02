@@ -189,7 +189,8 @@ const KIT_TONES: Readonly<Record<NoticeTone, KitTone>> = {
 
 /**
  * Opens the newest notice (`notice.open`, `:notice`, or a click on it): selects its thread, if any, with the
- * focus in its composer (UI-286), and drops it; visiting the thread clears the thread's other notices.
+ * focus in its composer (UI-286), else goes to its `url` (UI-1019), and drops it; visiting the thread clears the
+ * thread's other notices.
  */
 function useOpenNotice(): () => void {
   const { notices, window } = useHost();
@@ -203,6 +204,8 @@ function useOpenNotice(): () => void {
     if (newest.threadId !== undefined) {
       actions.select(newest.threadId);
       window.set(FOCUS_COMPOSER, newest.threadId);
+    } else if (newest.url !== undefined) {
+      notices.go(newest.url);
     }
   };
   useCommand({

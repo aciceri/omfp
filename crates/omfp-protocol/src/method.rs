@@ -13,7 +13,7 @@ use crate::dto::{
     FileCandidates, FileContent, FileWritten, JobInfo, JobRuns, JobView, JobsState, RunInfo,
     Settings, TerminalInfo, TerminalScreen, Theme, ThreadSummary, Workspace,
 };
-use crate::{activity, auth, lists, mcp, params, session, windows};
+use crate::{activity, auth, lists, mcp, notify, params, session, windows};
 use omfp_core::wire;
 
 /// A protocol method: its wire name and the types of its params and result.
@@ -303,6 +303,17 @@ methods! {
     WindowsCheckWidget = "windows.check_widget" (windows::CheckWidgetParams) -> windows::WidgetChecked;
     /// A window's answer to the daemon's `window_request` frame (PRT-124).
     WindowsAnswer = "windows.answer" (windows::AnswerWindowParams) -> params::Empty;
+    /// Notifies the user: an omfp window shows it, and the devices subscribed to Web Push get it while no window has
+    /// the focus (always with `urgency: "high"`) (PRT-240).
+    NotifySend = "notify.send" (notify::NotifySendParams) -> notify::NotifySent;
+    /// The daemon's VAPID public key, for `PushManager.subscribe` (PRT-241).
+    PushKey = "push.key" (params::Empty) -> notify::PushKey;
+    /// Adds a device's push subscription, or replaces the one of the same endpoint (PRT-242).
+    PushSubscribe = "push.subscribe" (notify::PushSubscribeParams) -> params::Empty;
+    /// Removes a device's push subscription; an unknown endpoint is no error (PRT-242).
+    PushUnsubscribe = "push.unsubscribe" (notify::PushUnsubscribeParams) -> params::Empty;
+    /// The devices the daemon pushes to, the newest first (PRT-243).
+    PushDevices = "push.devices" (params::Empty) -> notify::PushDevices;
     /// Mounts a widget (a reference or inline code) into a view or as a floating panel; replaces an earlier mount of
     /// the same id (PRT-080, AGT-061).
     ViewsMount = "views.mount" (params::MountParams) -> params::Mounted;

@@ -862,6 +862,17 @@ export const shell = {
     /** An agent's notification about a thread the window does not show: the thread, then the agent's title (UI-937). */
     agentTitle: (thread: string, title: string) => `${thread}: ${title}`,
   },
+  /** `:push` and the automatic subscription (UI-1015, UI-1016). */
+  push: {
+    on: "Push notifications on for this browser: it gets them while no omfp window has the focus",
+    off: "Push notifications off for this browser",
+    unsupported: "This window cannot get push notifications",
+    blocked: "Notifications are blocked for this site: allow them in the browser's site settings, then :push on",
+    unasked: "Notifications are not allowed yet: :push on asks",
+    usage: "Usage: :push [on|off]",
+    noKeys: "the browser's subscription has no keys",
+    failed: (message: string) => `Push notifications: ${message}`,
+  },
   /** The window's messages (UI-521..UI-523): the notices and toasts that went by. */
   messages: {
     title: "Messages",
@@ -962,6 +973,7 @@ export const shell = {
     prevView: "Previous view",
     pickView: "Pick a view (Space v; fuzzy search, 1–9 or arrows and Enter)",
     viewApp: "Open the view as an app of its own, which the browser can install (:app)",
+    push: "Push notifications to this browser while no omfp window has the focus (:push [on|off])",
     widget:
       "Add a widget to the view or copy one into the workspace (:widget add <reference>, :widget copy <reference> [<name>])",
     open: "Open a file (:open <path>[:<line>]), or the focused path (:open)",

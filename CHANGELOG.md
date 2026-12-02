@@ -13,6 +13,16 @@ The version's section is also the source of the GitHub release notes.
   threads, no view tabs) every time, with its own web app manifest named after the view, so the browser's *Install
   app* puts it on a phone's home screen next to omfp. `:app` (also in the phone's *Commands*) takes the window to the
   current view's app.
+- Notifications reach phones: omfp installed from Chrome on Android shows them, and while no omfp window has the focus
+  the daemon sends them over Web Push, so they arrive with the app closed or the phone locked (threads that need you,
+  fail or finish a turn, agents' `omfp_notify`, widgets' `notify`). Each browser subscribes once notifications are
+  allowed; `:push off` stops it there, `:push on` starts it again. The daemon must be running, and pushes go through
+  the browser's push service (Google's for Chrome), encrypted.
+- One way to notify for everything: `notify.send { title, body, threadId?, url?, tag?, urgency? }` (also for scripts
+  and jobs through the MCP server) shows a notice in the focused omfp window, else a system notification and a push to
+  the phones; `urgency: "high"` pushes even while you are at the computer. Pressing it opens `url` (e.g. a view's app,
+  `/app/Home/messaggi`) or the thread; a newer notification with the same `tag` replaces it. Widgets' `notify` and
+  init files' `omfp.notify` take the same fields.
 
 ### Changed
 

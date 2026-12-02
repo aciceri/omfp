@@ -1,0 +1,226 @@
+/**
+ * The service worker, `/sw.js` with scope `/` (UI-1011, UI-1012), built unhashed into `dist/` by build.ts and
+ * registered by the browsers' windows, never the desktop app's (`frame/service-worker.ts`, UI-1013). It shows the
+ * daemon's Web Push messages (`{ title, body, tag?, url?, threadId? }`) as system notifications, and on a press focuses
+ * a window of the app — one under the `url`'s `/app/<workspace>/<view>` path for a view's app, else one that is no
+ * app — and tells it what was pressed (`omfp-notification-click`); with no such window it opens `url` (else `/`). The
+ * windows' own notifications shown through it (Chrome on Android, UI-1014) come back the same way.
+ *
+ * The root tsconfig has the DOM library, not WebWorker: the worker scope is typed by the minimal interfaces below, and
+ * the logic is plain functions over them, which the bun tests drive with fakes. {@link installServiceWorker} runs only
+ * in a worker; the app imports this module for the message's shape.
+ */
+
+import { isObject } from "./sdk/json.ts";
+
+/** The `type` of the message a window gets when one of the app's notifications is pressed. */
+export const NOTIFICATION_CLICK = "omfp-notification-click";
+
+/** The icon of the notifications it shows (the installed app's). */
+export const NOTIFICATION_ICON = "/app-icon-192.png";
+
+/** A Web Push message of the daemon. */
+export interface PushMessage {
+  readonly title: string;
+  readonly body: string;
+  readonly tag?: string;
+  /** Where a press goes: a path of the UI. */
+  readonly url?: string;
+  /** The thread it is about: a press selects it. */
+  readonly threadId?: string;
+}
+
+/** What an app notification carries (`Notification.data`). */
+export interface NotificationTarget {
+  readonly threadId?: string;
+  readonly url?: string;
+  /** The window's own notice the notification shows (UI-1014). */
+  readonly tag?: string;
+  /** Which notification of which window it is (UI-1014): a window runs a press's click only for its own. */
+  readonly id?: string;
+}
+
+/** The message a window gets when a notification is pressed. */
+export interface NotificationClick extends NotificationTarget {
+  readonly type: typeof NOTIFICATION_CLICK;
+}
+
+/** The string fields of `value` among `keys`, the others left out. */
+function strings<K extends string>(
+  value: Readonly<Record<string, unknown>>,
+  keys: readonly K[],
+): { [key in K]?: string } {
+  const picked: { [key in K]?: string } = {};
+  for (const key of keys) {
+    const field = value[key];
+    if (typeof field === "string") {
+      picked[key] = field;
+    }
+  }
+  return picked;
+}
+
+/** The push message in a push's text; `undefined` when it is not one. */
+export function parsePushMessage(text: string): PushMessage | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isObject(value) || typeof value.title !== "string" || typeof value.body !== "string") {
+    return undefined;
+  }
+  return { title: value.title, body: value.body, ...strings(value, ["tag", "url", "threadId"]) };
+}
+
+/** `showNotification`'s arguments for a push message. */
+export function pushNotification(message: PushMessage): { title: string; options: NotificationOptions } {
+  const data: NotificationTarget = {
+    ...(message.url === undefined ? {} : { url: message.url }),
+    ...(message.threadId === undefined ? {} : { threadId: message.threadId }),
+  };
+  return {
+    title: message.title,
+    options: {
+      body: message.body,
+      ...(message.tag === undefined ? {} : { tag: message.tag }),
+      icon: NOTIFICATION_ICON,
+      data,
+    },
+  };
+}
+
+/** What a notification's `data` says, as far as it holds the app's fields. */
+export function notificationTarget(data: unknown): NotificationTarget {
+  return isObject(data) ? strings(data, ["threadId", "url", "tag", "id"]) : {};
+}
+
+/** Whether `message` (a window's `message` event's data) is a notification press. */
+export function isNotificationClick(message: unknown): message is NotificationClick {
+  return isObject(message) && message.type === NOTIFICATION_CLICK;
+}
+
+const APP_PREFIX = "/app/";
+
+/** The path of a URL of the UI, `/`-less at its end (but `/` itself). */
+function pathOf(url: string, origin: string): string {
+  const path = new URL(url, origin).pathname;
+  return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+/**
+ * The window a press of a notification going to `url` focuses: with a view's app path (`/app/…`), one at or under that
+ * path; else one that is no view's app and not the `/kit` gallery (it has no notifications). The first such in
+ * `clients`, which the browser lists the most recently focused first.
+ */
+export function chooseClient<C extends { readonly url: string }>(
+  clients: readonly C[],
+  url: string | undefined,
+  origin: string,
+): C | undefined {
+  const target = url === undefined ? undefined : pathOf(url, origin);
+  if (target?.startsWith(APP_PREFIX)) {
+    return clients.find((client) => {
+      const path = pathOf(client.url, origin);
+      return path === target || path.startsWith(`${target}/`);
+    });
+  }
+  return clients.find((client) => {
+    const path = pathOf(client.url, origin);
+    return !`${path}/`.startsWith(APP_PREFIX) && path !== "/kit";
+  });
+}
+
+/** A window of the app, as the worker sees it. */
+export interface WorkerClient {
+  readonly url: string;
+  focus(): Promise<unknown>;
+  postMessage(message: unknown): void;
+}
+
+/** A pressed notification. */
+export interface PressedNotification {
+  readonly tag: string;
+  readonly data: unknown;
+  close(): void;
+}
+
+/** What the worker uses of its global scope. */
+export interface WorkerScope {
+  readonly location: { readonly origin: string };
+  readonly registration: { showNotification(title: string, options: NotificationOptions): Promise<void> };
+  readonly clients: {
+    matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<readonly WorkerClient[]>;
+    openWindow(url: string): Promise<unknown>;
+    claim(): Promise<void>;
+  };
+  skipWaiting(): Promise<void>;
+  addEventListener(type: "install", listener: (event: { waitUntil(promise: Promise<unknown>): void }) => void): void;
+  addEventListener(type: "activate", listener: (event: { waitUntil(promise: Promise<unknown>): void }) => void): void;
+  addEventListener(
+    type: "push",
+    listener: (event: { readonly data: { text(): string } | null; waitUntil(promise: Promise<unknown>): void }) => void,
+  ): void;
+  addEventListener(
+    type: "notificationclick",
+    listener: (event: {
+      readonly notification: PressedNotification;
+      waitUntil(promise: Promise<unknown>): void;
+    }) => void,
+  ): void;
+}
+
+/** Shows the push message in `text`; nothing for one that is not. */
+export async function showPush(scope: Pick<WorkerScope, "registration">, text: string): Promise<void> {
+  const message = parsePushMessage(text);
+  if (message === undefined) {
+    return;
+  }
+  const { title, options } = pushNotification(message);
+  await scope.registration.showNotification(title, options);
+}
+
+/** A press: focuses the window {@link chooseClient} picks and tells it, else opens the notification's `url` (else `/`). */
+export async function pressNotification(
+  scope: Pick<WorkerScope, "clients" | "location">,
+  notification: PressedNotification,
+): Promise<void> {
+  notification.close();
+  const target = notificationTarget(notification.data);
+  const windows = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const client = chooseClient(windows, target.url, scope.location.origin);
+  if (client === undefined) {
+    // No window: one on the notification's page, else on its thread, else the app.
+    await scope.clients.openWindow(
+      target.url ?? (target.threadId === undefined ? "/" : `/#thread=${encodeURIComponent(target.threadId)}`),
+    );
+    return;
+  }
+  const message: NotificationClick = {
+    type: NOTIFICATION_CLICK,
+    tag: target.tag ?? notification.tag,
+    ...(target.threadId === undefined ? {} : { threadId: target.threadId }),
+    ...(target.url === undefined ? {} : { url: target.url }),
+    ...(target.id === undefined ? {} : { id: target.id }),
+  };
+  client.postMessage(message);
+  await client.focus();
+}
+
+/** Wires the worker's events: a new version takes over at once; pushes and presses as above. */
+export function installServiceWorker(scope: WorkerScope): void {
+  scope.addEventListener("install", (event) => event.waitUntil(scope.skipWaiting()));
+  scope.addEventListener("activate", (event) => event.waitUntil(scope.clients.claim()));
+  scope.addEventListener("push", (event) => {
+    if (event.data !== null) {
+      event.waitUntil(showPush(scope, event.data.text()));
+    }
+  });
+  scope.addEventListener("notificationclick", (event) => event.waitUntil(pressNotification(scope, event.notification)));
+}
+
+if ("ServiceWorkerGlobalScope" in globalThis) {
+  // The worker's global scope is a `WorkerScope` (see the module comment).
+  installServiceWorker(globalThis as unknown as WorkerScope);
+}

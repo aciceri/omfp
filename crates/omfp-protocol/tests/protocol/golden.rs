@@ -55,6 +55,10 @@ use omfp_protocol::{
 use omfp_protocol::{
     MountParams, MountPlace, MountUpdateParams, Mounted, UnmountParams, Unmounted,
 };
+use omfp_protocol::{
+    NotifySendParams, NotifySent, PushDevice, PushDevices, PushKey, PushSubscribeParams,
+    PushSubscriptionKeys, PushUnsubscribeParams, Urgency,
+};
 use omfp_protocol::{ReorderThreadParams, ReorderWorkspaceParams};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1284,6 +1288,60 @@ fn window_examples() -> Vec<(&'static str, Value)> {
     ]
 }
 
+fn notify_examples() -> Vec<(&'static str, Value)> {
+    vec![
+        example::<method::NotifySend>(
+            NotifySendParams {
+                title: "Build".to_owned(),
+                body: "fleet is green".to_owned(),
+                thread_id: None,
+                url: Some("/app/Home/messaggi".to_owned()),
+                tag: Some("fleet-build".to_owned()),
+                urgency: Some(Urgency::High),
+            },
+            &NotifySent {
+                window: false,
+                devices: 2,
+            },
+        ),
+        example::<method::PushKey>(
+            Empty {},
+            &PushKey {
+                public_key: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM"
+                    .to_owned(),
+            },
+        ),
+        example::<method::PushSubscribe>(
+            PushSubscribeParams {
+                endpoint: "https://fcm.googleapis.com/fcm/send/abc:123".to_owned(),
+                keys: PushSubscriptionKeys {
+                    p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkMtoIAiw4"
+                        .to_owned(),
+                    auth: "BTBZMqHH6r4Tts7J_aSIgg".to_owned(),
+                },
+                label: Some("Chrome on Android".to_owned()),
+            },
+            &Empty {},
+        ),
+        example::<method::PushUnsubscribe>(
+            PushUnsubscribeParams {
+                endpoint: "https://fcm.googleapis.com/fcm/send/abc:123".to_owned(),
+            },
+            &Empty {},
+        ),
+        example::<method::PushDevices>(
+            Empty {},
+            &PushDevices {
+                devices: vec![PushDevice {
+                    endpoint: "https://fcm.googleapis.com/fcm/send/abc:123".to_owned(),
+                    label: Some("Chrome on Android".to_owned()),
+                    created_at: 1_764_600_000_000,
+                }],
+            },
+        ),
+    ]
+}
+
 fn mount_examples() -> Vec<(&'static str, Value)> {
     let props = json!({ "title": "Checkout", "threads": ["01T1", "01T2"] });
     vec![
@@ -1989,6 +2047,7 @@ fn every_method_has_a_golden_request_and_response() {
         jobs_examples(),
         view_error_examples(),
         window_examples(),
+        notify_examples(),
         mount_examples(),
         activity_examples(),
         list_examples(),

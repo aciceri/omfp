@@ -72,11 +72,14 @@ const StubComposer: WidgetComponent = () => {
   return <textarea id="stub-input" data-testid="stub-input" />;
 };
 
-/** A widget that notifies through the SDK (UI-194). */
+/** A widget that notifies through the SDK (UI-194, UI-1017). */
 const Notifying: WidgetComponent = () => {
   const notify = useNotify();
   return (
-    <button type="button" onClick={() => notify({ title: "Build", body: "is green", threadId: "t2" })}>
+    <button
+      type="button"
+      onClick={() => notify({ title: "Build", body: "is green", threadId: "t2", tag: "ci", urgency: "high" })}
+    >
       notify
     </button>
   );
@@ -897,8 +900,8 @@ describe("frame", () => {
     expect([screen.queryByTestId("mode-notice"), host.window.get(NOTICES), shown]).toEqual([null, [], []]);
   });
 
-  // spec: UI-194
-  test("a widget's notify: a mode-line notice with focus, a system notification without", async () => {
+  // spec: UI-194, UI-1017
+  test("a widget's notify goes to notify.send; when it fails, a mode-line notice with focus, a system notification without", async () => {
     let focused = true;
     const shown: Array<{ notice: Notice; click: () => void }> = [];
     const port: NotificationPort = {
@@ -906,7 +909,7 @@ describe("frame", () => {
       requestPermission: async () => "granted",
       show: (notice, click) => shown.push({ notice, click }),
     };
-    const { user, host } = inWorkspace(
+    const { user, host, client } = inWorkspace(
       {},
       {
         registry: new Map([...registry, ["omfp:header", Notifying]]),
@@ -914,19 +917,41 @@ describe("frame", () => {
         hasFocus: () => focused,
       },
     );
+    const sends = () => client.callsTo("notify.send");
     await user.click(screen.getByRole("button", { name: "notify" }));
+    expect(sends().map((call) => call.params)).toEqual([
+      { title: "Build", body: "is green", threadId: "t2", tag: "ci", urgency: "high" },
+    ]);
+    // The daemon shows it through the focused window's `notify` request (UI-936), not this call.
+    expect(screen.queryByTestId("mode-notice")).toBeNull();
+    // The call fails (the connection dropped): this window shows it itself.
+    await act(async () => sends()[0]?.reject(new Error("connection lost")));
     expect(screen.getByTestId("mode-notice").dataset.tone).toBe("info");
     expect(screen.getByTestId("mode-notice").textContent).toContain("Build");
     expect(shown).toEqual([]);
     expect(screen.getByTestId("live-region").textContent).toBe("Build is green");
     focused = false;
     await user.click(screen.getByRole("button", { name: "notify" }));
-    expect(shown.map(({ notice }) => [notice.title, notice.body, notice.threadId, notice.tone])).toEqual([
-      ["Build", "is green", "t2", "info"],
+    await act(async () => sends()[1]?.reject(new Error("connection lost")));
+    expect(shown.map(({ notice }) => [notice.title, notice.body, notice.threadId, notice.tag, notice.tone])).toEqual([
+      ["Build", "is green", "t2", "ci", "info"],
     ]);
     expect(host.window.get(NOTICES)).toHaveLength(1);
     act(() => shown[0]?.click());
     expect(host.window.get(SELECTED_THREAD)).toBe("t2");
+  });
+
+  // spec: UI-1017
+  test("a widget's notify while disconnected shows in this window at once", async () => {
+    const { user, client, flush } = inWorkspace({}, { registry: new Map([...registry, ["omfp:header", Notifying]]) });
+    act(() => {
+      client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "connection lost" });
+      client.notify();
+    });
+    flush();
+    await user.click(screen.getByRole("button", { name: "notify" }));
+    expect(client.callsTo("notify.send")).toEqual([]);
+    expect(screen.getByTestId("mode-notice").textContent).toContain("Build");
   });
 
   // spec: UI-092, UI-160

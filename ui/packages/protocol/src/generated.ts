@@ -1162,6 +1162,32 @@ export type NotificationMode =
   | "background";
 
 /**
+ * `notify.send` params (PRT-240): text only; a press opens `url` (a path of the daemon's UI, e.g.
+ * `/app/Home/messaggi`), else the thread `threadId`, else the window.
+ */
+export type NotifySendParams = {
+  /** At most 500 characters. */
+  body: string;
+  /** A newer notification with the same tag replaces this one, on every device. */
+  tag?: string | null;
+  /** The thread it is about: pressing the notification selects it. */
+  threadId?: string | null;
+  /** At most 100 characters. */
+  title: string;
+  urgency?: Urgency | null;
+  /** Where pressing the notification goes: a path of the daemon's UI starting with `/`. */
+  url?: string | null;
+};
+
+/** What `notify.send` reached (PRT-240): an omfp window, and how many devices the push went to. */
+export type NotifySent = {
+  /** The devices the push was sent to. */
+  devices: number;
+  /** An omfp window shows it (a notice, or a system notification while it has no focus). */
+  window: boolean;
+};
+
+/**
  * `oauth.callback` params (PRT-212): the address the user's browser ended on after an OAuth sign-in omp started, to
  * be requested on the daemon's own loopback.
  */
@@ -1307,6 +1333,49 @@ export type Provenance = {
 /** `auth.login` and `auth.logout` params: the provider's omp id (PRT-130, PRT-133). */
 export type ProviderRef = {
   providerId: string;
+};
+
+/** A device the daemon pushes to (PRT-243). */
+export type PushDevice = {
+  /** When it subscribed, in milliseconds since the epoch. */
+  createdAt: number;
+  endpoint: string;
+  label?: string | null;
+};
+
+/** `push.devices` result (PRT-243), the newest first. */
+export type PushDevices = {
+  devices: PushDevice[];
+};
+
+/**
+ * `push.key` result (PRT-241): the daemon's VAPID public key, the uncompressed P-256 point in unpadded base64url,
+ * the `applicationServerKey` of `PushManager.subscribe`.
+ */
+export type PushKey = {
+  publicKey: string;
+};
+
+/** `push.subscribe` params (PRT-242): a device's push subscription; the same endpoint again replaces it. */
+export type PushSubscribeParams = {
+  /** The push service's URL for this device (`https:`). */
+  endpoint: string;
+  keys: PushSubscriptionKeys;
+  /** What the device is, for `push.devices` (e.g. the browser's user agent). */
+  label?: string | null;
+};
+
+/** A push subscription's keys, as `PushSubscription.toJSON().keys` gives them (unpadded base64url). */
+export type PushSubscriptionKeys = {
+  /** The device's 16-byte authentication secret. */
+  auth: string;
+  /** The device's P-256 public key, uncompressed. */
+  p256dh: string;
+};
+
+/** `push.unsubscribe` params (PRT-242). */
+export type PushUnsubscribeParams = {
+  endpoint: string;
 };
 
 /** `thread.queue.remove` / `thread.queue.promote` params. */
@@ -1965,6 +2034,12 @@ export type UpdateWorkspaceParams = {
 };
 
 /**
+ * How pressing a notification is: `normal` reaches the phones only while no omfp window has the focus, `high`
+ * always (PRT-240).
+ */
+export type Urgency = "normal" | "high";
+
+/**
  * `views.errors` result (PRT-116): the latest init file errors of every window whose
  * report is about the workspace, by connection.
  */
@@ -2251,15 +2326,17 @@ export type WindowRequest =
     providerId: string;
   }
   /**
-   * An agent's `omfp_notify` about thread `threadId` (DMN-125), sent to the user's most recently focused window when
-   * no window subscribes the thread (DMN-375): the window shows `title` and `body` as a notice about the thread
-   * (UI-936). A notice: the window does not answer it.
+   * A notification for the user (`omfp_notify`, DMN-375; `notify.send`, PRT-240), sent to the user's focused window,
+   * else the most recently focused one: the window shows `title` and `body` as a notice, about the thread `threadId`
+   * if any (UI-936); pressing it goes to `url` if any. A notice: the window does not answer it.
    */
   | {
     body: string;
     kind: "notify";
-    threadId: string;
+    tag?: string | null;
+    threadId?: string | null;
     title: string;
+    url?: string | null;
   };
 
 /** `windows.state` result (PRT-123): all a window reports. */
@@ -2457,6 +2534,11 @@ export interface Methods {
   "windows.run": { params: RunInWindowParams; result: RanInWindow };
   "windows.check_widget": { params: CheckWidgetParams; result: WidgetChecked };
   "windows.answer": { params: AnswerWindowParams; result: Empty };
+  "notify.send": { params: NotifySendParams; result: NotifySent };
+  "push.key": { params: Empty; result: PushKey };
+  "push.subscribe": { params: PushSubscribeParams; result: Empty };
+  "push.unsubscribe": { params: PushUnsubscribeParams; result: Empty };
+  "push.devices": { params: Empty; result: PushDevices };
   "views.mount": { params: MountParams; result: Mounted };
   "views.mount_update": { params: MountUpdateParams; result: Mounted };
   "views.unmount": { params: UnmountParams; result: Unmounted };
@@ -2571,6 +2653,11 @@ export const METHODS: readonly MethodName[] = [
   "windows.run",
   "windows.check_widget",
   "windows.answer",
+  "notify.send",
+  "push.key",
+  "push.subscribe",
+  "push.unsubscribe",
+  "push.devices",
   "views.mount",
   "views.mount_update",
   "views.unmount",

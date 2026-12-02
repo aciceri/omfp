@@ -1,6 +1,8 @@
 /**
  * The web app's entry: the access token (UI-002), one client over the page's own origin, the host with per-frame
- * snapshots (UI-012), and the frame; or, at `/kit`, the component gallery (UI-173). Styles: the kit's tokens, its built-in themes
+ * snapshots (UI-012), and the frame; or, at `/kit`, the component gallery (UI-173). A browser's window registers the
+ * service worker, which shows its notifications where `new Notification` cannot and the daemon's pushes (UI-1013);
+ * the desktop app's window does not. Styles: the kit's tokens, its built-in themes
  * (UI-510) and components, then the app's and the widgets' own (all token-driven, UI-091), each followed by its boring
  * skin (UI-794); the daemon's user theme comes last (`/theme.css`, see `theme/theme.ts`).
  */
@@ -14,12 +16,15 @@ import "./widgets/chat/chat.css";
 import "./boring.css";
 
 import { type Client, connect, webSocketConnector } from "@omfp/client";
+import { hasNativeWebViews } from "@omfp/kit";
 import { INDEX_TOPIC } from "@omfp/protocol";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { TokenScreen } from "./frame/dialogs.tsx";
 import { Frame } from "./frame/frame.tsx";
 import { browserNotifications } from "./frame/notifications.ts";
+import { browserPush } from "./frame/push.ts";
+import { registerServiceWorker } from "./frame/service-worker.ts";
 import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
 import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
@@ -65,7 +70,6 @@ function Root(): ReactNode {
 /** One connection with `token` while mounted; the token screen again when the daemon refuses it. */
 function Connection({ token, onToken }: { token: string; onToken: (token: string) => void }): ReactNode {
   const [{ host, client }] = useState(() => openHost(token));
-  const [notifications] = useState(browserNotifications);
   useEffect(() => {
     host.frames.start();
     const release = host.topics.retain(INDEX_TOPIC);
@@ -84,7 +88,7 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
   }
   return (
     <OmfpProvider host={host}>
-      <Frame {...(notifications === undefined ? {} : { notifications })} />
+      <Frame {...(notifications === undefined ? {} : { notifications })} {...(push === undefined ? {} : { push })} />
     </OmfpProvider>
   );
 }
@@ -112,6 +116,15 @@ if (container === null) {
   throw new Error("index.html has no #root");
 }
 // `/kit`: the component gallery (UI-173), without a connection.
-createRoot(container).render(
-  isGalleryPath(window.location.pathname) ? <Gallery search={window.location.search} /> : <Root />,
-);
+const gallery = isGalleryPath(window.location.pathname);
+// One service worker, notification port and push per page, whatever the connections (UI-1013). Insecure origins have
+// no `serviceWorker`.
+const worker = gallery
+  ? undefined
+  : registerServiceWorker({
+      serviceWorker: "serviceWorker" in navigator ? navigator.serviceWorker : undefined,
+      desktop: hasNativeWebViews(),
+    });
+const notifications = gallery ? undefined : browserNotifications(worker);
+const push = browserPush(worker, pageStorage());
+createRoot(container).render(gallery ? <Gallery search={window.location.search} /> : <Root />);

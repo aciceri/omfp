@@ -633,14 +633,16 @@ fn an_agent_notification_reaches_a_window_as_a_notify_request() {
     let notify = ServerFrame::WindowRequest {
         id: "w6".to_owned(),
         request: WindowRequest::Notify {
-            thread_id: "01HTHREAD".to_owned(),
+            thread_id: Some("01HTHREAD".to_owned()),
             title: "Tests".to_owned(),
             body: "All green".to_owned(),
+            url: None,
+            tag: None,
         },
     };
     assert_eq!(
         round_trip(&notify)["request"],
-        json!({ "kind": "notify", "threadId": "01HTHREAD", "title": "Tests", "body": "All green" })
+        json!({ "kind": "notify", "threadId": "01HTHREAD", "title": "Tests", "body": "All green", "url": null, "tag": null })
     );
 }
 

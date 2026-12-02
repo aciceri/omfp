@@ -96,7 +96,9 @@ pub fn permission(method: &str) -> Option<Permission> {
         | "auth.status"
         | "auth.models"
         | "auth.providers"
-        | "auth.importable" => Read,
+        | "auth.importable"
+        | "push.key"
+        | "push.devices" => Read,
         "workspaces.create"
         | "workspaces.update"
         | "workspaces.remove"
@@ -121,7 +123,9 @@ pub fn permission(method: &str) -> Option<Permission> {
         | "jobs.define"
         | "jobs.remove"
         | "jobs.enable"
-        | "oauth.callback" => Manage,
+        | "oauth.callback"
+        | "push.subscribe"
+        | "push.unsubscribe" => Manage,
         "thread.prompt"
         | "thread.steer"
         | "thread.follow_up"
@@ -163,7 +167,8 @@ pub fn permission(method: &str) -> Option<Permission> {
         | "auth.login"
         | "auth.login_cancel"
         | "auth.logout"
-        | "auth.import" => Drive,
+        | "auth.import"
+        | "notify.send" => Drive,
         _ => return None,
     })
 }
@@ -374,6 +379,27 @@ mod tests {
     fn a_card_is_answered_like_an_interaction_and_compiling_one_only_reads() {
         assert_eq!(permission("card.answer"), permission("interaction.respond"));
         assert_eq!(permission("widgets.compile"), Some(Permission::Read));
+    }
+
+    // spec: PRT-240, PRT-241, PRT-242, PRT-243
+    #[test]
+    fn notifying_drives_and_the_devices_are_read_and_managed() {
+        let agent = Principal::Agent {
+            thread_id: "01J".into(),
+            client: "omp".into(),
+        };
+        let mcp = Principal::Mcp {
+            client: "claude-code".into(),
+        };
+
+        assert_eq!(permission("notify.send"), Some(Permission::Drive));
+        assert_eq!(permission("push.key"), Some(Permission::Read));
+        assert_eq!(permission("push.devices"), Some(Permission::Read));
+        assert_eq!(permission("push.subscribe"), Some(Permission::Manage));
+        assert_eq!(permission("push.unsubscribe"), Some(Permission::Manage));
+        for principal in [&agent, &mcp] {
+            assert_eq!(authorize(principal, "notify.send"), Ok(()));
+        }
     }
 
     // spec: PRT-034

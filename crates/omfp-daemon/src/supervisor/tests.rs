@@ -381,6 +381,52 @@ async fn the_window_last_used_ignores_subscriptions_that_only_keep_the_thread() 
     drop(kept);
 }
 
+/// A [`host_tools::NotifyHost`] recording what reaches the most recently focused window (`focused`, none when
+/// `None`) and pushing to `devices` devices.
+#[derive(Default)]
+struct FakeNotifyHost {
+    focused: Mutex<Option<u64>>,
+    busy: Mutex<bool>,
+    devices: Mutex<u32>,
+    sent: Mutex<Vec<(u64, String, String, String)>>,
+    pushed: Mutex<Vec<(String, String, String, Urgency)>>,
+}
+
+impl host_tools::NotifyHost for FakeNotifyHost {
+    fn focused_window(&self, thread_id: &str, title: &str, body: &str) -> Result<bool, String> {
+        if *self.busy.lock().unwrap() {
+            return Err("omfp window 9 is busy or closing; try again".to_owned());
+        }
+        let Some(window) = *self.focused.lock().unwrap() else {
+            return Ok(false);
+        };
+        self.sent.lock().unwrap().push((
+            window,
+            thread_id.to_owned(),
+            title.to_owned(),
+            body.to_owned(),
+        ));
+        Ok(true)
+    }
+
+    fn push(&self, thread_id: &str, title: &str, body: &str, urgency: Urgency) -> u32 {
+        self.pushed.lock().unwrap().push((
+            thread_id.to_owned(),
+            title.to_owned(),
+            body.to_owned(),
+            urgency,
+        ));
+        *self.devices.lock().unwrap()
+    }
+}
+
+fn in_window(devices: u32) -> NotifySent {
+    NotifySent {
+        window: true,
+        devices,
+    }
+}
+
 // spec: DMN-125, DMN-126
 #[tokio::test]
 async fn notify_reaches_the_window_last_used_on_the_thread_and_fails_without_one() {
@@ -388,16 +434,17 @@ async fn notify_reaches_the_window_last_used_on_the_thread_and_fails_without_one
     let id = h.thread();
     let log = h.log(&id).await;
     let notified = || log.with_state(|state| state.notify.clone());
+    let notify = |title, body| h.supervisor.notify(&id, title, body, Urgency::Normal);
 
     assert_eq!(
-        h.supervisor.notify(&id, "Tests", "All green"),
+        notify("Tests", "All green"),
         Err(NOTIFY_NO_WINDOW.to_owned())
     );
     assert_eq!(notified(), None, "nobody to notify without a window");
 
     let first = h.supervisor.watch(&id, 1, true).await.unwrap();
     let second = h.supervisor.watch(&id, 2, true).await.unwrap();
-    h.supervisor.notify(&id, "Tests", "All green").unwrap();
+    assert_eq!(notify("Tests", "All green"), Ok(in_window(0)));
     let request = notified().unwrap();
     assert_eq!(
         (
@@ -410,7 +457,7 @@ async fn notify_reaches_the_window_last_used_on_the_thread_and_fails_without_one
     );
 
     h.supervisor.used(&id, 1);
-    h.supervisor.notify(&id, "Deploy", "Needs your OK").unwrap();
+    notify("Deploy", "Needs your OK").unwrap();
     let next = notified().unwrap();
     assert_eq!(
         (next.connection, next.title.as_str()),
@@ -427,7 +474,7 @@ async fn notify_reaches_the_window_last_used_on_the_thread_and_fails_without_one
     drop(first);
     drop(second);
     assert_eq!(
-        h.supervisor.notify(&id, "Late", "Nobody watches"),
+        notify("Late", "Nobody watches"),
         Err(NOTIFY_NO_WINDOW.to_owned())
     );
     assert_eq!(
@@ -445,34 +492,21 @@ async fn notify_falls_back_to_the_keeping_window_then_to_the_focused_one() {
     let log = h.log(&id).await;
     let notified =
         || log.with_state(|state| state.notify.clone().map(|request| request.connection));
-    let focused = Arc::new(Mutex::new(None::<u64>));
-    let sent = Arc::new(Mutex::new(Vec::<(u64, String, String, String)>::new()));
-    h.supervisor.set_focused_notify({
-        let (focused, sent) = (Arc::clone(&focused), Arc::clone(&sent));
-        Arc::new(move |thread: &str, title: &str, body: &str| {
-            let Some(window) = *focused.lock().unwrap() else {
-                return Ok(false);
-            };
-            sent.lock().unwrap().push((
-                window,
-                thread.to_owned(),
-                title.to_owned(),
-                body.to_owned(),
-            ));
-            Ok(true)
-        })
-    });
+    let host = Arc::new(FakeNotifyHost::default());
+    h.supervisor
+        .set_notify_host(Arc::clone(&host) as Arc<dyn host_tools::NotifyHost>);
+    let notify = |title, body| h.supervisor.notify(&id, title, body, Urgency::Normal);
 
     assert_eq!(
-        h.supervisor.notify(&id, "Key", "Load it"),
+        notify("Key", "Load it"),
         Err(NOTIFY_NO_WINDOW.to_owned()),
         "no window connected at all"
     );
 
-    *focused.lock().unwrap() = Some(9);
-    h.supervisor.notify(&id, "Key", "Load it").unwrap();
+    *host.focused.lock().unwrap() = Some(9);
+    assert_eq!(notify("Key", "Load it"), Ok(in_window(0)));
     assert_eq!(
-        sent.lock().unwrap().as_slice(),
+        host.sent.lock().unwrap().as_slice(),
         [(9, id.clone(), "Key".to_owned(), "Load it".to_owned())],
         "no window subscribes the thread: the most recently focused one, whatever it shows"
     );
@@ -485,23 +519,82 @@ async fn notify_falls_back_to_the_keeping_window_then_to_the_focused_one() {
     let shown = h.supervisor.watch(&id, 1, true).await.unwrap();
     let first_kept = h.supervisor.watch(&id, 2, false).await.unwrap();
     let kept = h.supervisor.watch(&id, 3, false).await.unwrap();
-    h.supervisor.notify(&id, "Tests", "All green").unwrap();
+    notify("Tests", "All green").unwrap();
     assert_eq!(notified(), Some(1), "the watching window first");
 
     drop(shown);
-    h.supervisor.notify(&id, "Tests", "All green").unwrap();
+    notify("Tests", "All green").unwrap();
     assert_eq!(
         notified(),
         Some(3),
         "else the window that subscribed it last and only keeps it"
     );
-    assert_eq!(sent.lock().unwrap().len(), 1, "not the focused window");
+    assert_eq!(host.sent.lock().unwrap().len(), 1, "not the focused window");
 
     drop(kept);
     drop(first_kept);
-    *focused.lock().unwrap() = None;
+    *host.focused.lock().unwrap() = None;
+    assert_eq!(notify("Late", "Nobody"), Err(NOTIFY_NO_WINDOW.to_owned()));
+}
+
+// spec: DMN-917
+#[tokio::test]
+async fn notify_also_pushes_and_fails_only_when_neither_a_window_nor_a_device_got_it() {
+    let h = harness(|_| {});
+    let id = h.thread();
+    let host = Arc::new(FakeNotifyHost::default());
+    h.supervisor
+        .set_notify_host(Arc::clone(&host) as Arc<dyn host_tools::NotifyHost>);
+    *host.devices.lock().unwrap() = 2;
+
     assert_eq!(
-        h.supervisor.notify(&id, "Late", "Nobody"),
+        h.supervisor
+            .notify(&id, "Deploy", "Needs your OK", Urgency::High),
+        Ok(NotifySent {
+            window: false,
+            devices: 2
+        }),
+        "no window, but the devices got it"
+    );
+    assert_eq!(
+        host.pushed.lock().unwrap().as_slice(),
+        [(
+            id.clone(),
+            "Deploy".to_owned(),
+            "Needs your OK".to_owned(),
+            Urgency::High
+        )],
+        "the host pushes with the agent's urgency"
+    );
+
+    let shown = h.supervisor.watch(&id, 1, true).await.unwrap();
+    assert_eq!(
+        h.supervisor
+            .notify(&id, "Tests", "All green", Urgency::Normal),
+        Ok(in_window(2)),
+        "a window and the devices"
+    );
+    drop(shown);
+
+    *host.busy.lock().unwrap() = true;
+    assert_eq!(
+        h.supervisor
+            .notify(&id, "Tests", "All green", Urgency::Normal)
+            .map(|sent| sent.devices),
+        Ok(2),
+        "a busy window is no error when a device got it"
+    );
+    *host.devices.lock().unwrap() = 0;
+    assert_eq!(
+        h.supervisor
+            .notify(&id, "Tests", "All green", Urgency::Normal),
+        Err("omfp window 9 is busy or closing; try again".to_owned()),
+        "else the window's error"
+    );
+    *host.busy.lock().unwrap() = false;
+    assert_eq!(
+        h.supervisor
+            .notify(&id, "Tests", "All green", Urgency::Normal),
         Err(NOTIFY_NO_WINDOW.to_owned())
     );
 }

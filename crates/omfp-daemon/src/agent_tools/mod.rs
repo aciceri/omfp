@@ -214,7 +214,7 @@ pub(super) mod tests {
 
         let host = host_tools::thread_tools(
             std::sync::Arc::new(|_, _| Ok(())),
-            std::sync::Arc::new(|_, _| Ok(())),
+            std::sync::Arc::new(|_, _, _| Err(String::new())),
             std::sync::Arc::new(|_| Ok(())),
             Vec::new(),
         );

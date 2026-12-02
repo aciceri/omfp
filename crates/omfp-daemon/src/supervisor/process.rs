@@ -237,14 +237,14 @@ impl Supervisor {
         })
     }
 
-    /// What the thread's `omfp_notify` host tool calls (DMN-125): [`Self::notify`] on this thread, holding the
-    /// supervisor weakly like [`Self::file_opener`].
+    /// What the thread's `omfp_notify` host tool calls (DMN-125, DMN-917): [`Self::notify`] on this thread, holding
+    /// the supervisor weakly like [`Self::file_opener`].
     fn notifier(&self, id: &str) -> host_tools::Notify {
         let inner = Arc::downgrade(&self.inner);
         let id = id.to_owned();
-        Arc::new(move |title: &str, body: &str| {
+        Arc::new(move |title: &str, body: &str, urgency| {
             let inner = Weak::upgrade(&inner).ok_or("the daemon is shutting down")?;
-            Self { inner }.notify(&id, title, body)
+            Self { inner }.notify(&id, title, body, urgency)
         })
     }
 

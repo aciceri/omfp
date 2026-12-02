@@ -1,8 +1,11 @@
-/** L1: which live voice path a window takes (UI-188); whether the voice is behind the chat (UI-199). */
+/**
+ * L1: which live voice path a window takes (UI-188); whether the voice is behind the chat (UI-199); the panel's lines
+ * (UI-534).
+ */
 
 import { describe, expect, test } from "bun:test";
 import type { AgentMessage, ThreadState } from "@omfp/core";
-import { IDLE, liveBehind, livePanelView, liveSupport } from "../../src/vm/live.ts";
+import { IDLE, liveBehind, liveLines, livePanelView, liveSupport } from "../../src/vm/live.ts";
 
 describe("live support", () => {
   // spec: UI-188, UI-180
@@ -46,5 +49,28 @@ describe("the voice behind the chat", () => {
   test("another window's session shows it too", () => {
     const view = livePanelView("t1", state([{ role: "user", content: "and the logout?" }]), IDLE, 7, undefined);
     expect(view.kind === "elsewhere" && view.behind).toBe(true);
+  });
+});
+
+describe("the panel's lines", () => {
+  const line = (role: "user" | "assistant", turn: number, text: string) => ({ role, turn, text, final: true });
+
+  // spec: UI-534
+  test("they start at the user's first line: the voice's unasked talk before it never shows", () => {
+    expect(liveLines([line("assistant", 1, "Mm-hmm. I'm omfp's voice,")])).toEqual([]);
+    expect(
+      liveLines([line("assistant", 1, "Mm-hmm. I'm omfp's voice,"), line("user", 1, "Ciao, quanto fa due più due?")]),
+    ).toEqual([{ role: "user", text: "Ciao, quanto fa due più due?" }]);
+    expect(
+      liveLines([
+        line("assistant", 1, "Mm-hmm."),
+        line("user", 1, "Ciao"),
+        line("assistant", 2, "Fa quattro."),
+        line("user", 2, "Grazie"),
+      ]),
+    ).toEqual([
+      { role: "assistant", text: "Fa quattro." },
+      { role: "user", text: "Grazie" },
+    ]);
   });
 });

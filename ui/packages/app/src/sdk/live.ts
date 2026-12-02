@@ -651,12 +651,7 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
           flush();
         }
       },
-      ready() {
-        playReadyCue(context);
-        if ("vibrate" in navigator) {
-          navigator.vibrate(READY_VIBRATION_MS);
-        }
-      },
+      ready: () => playReadyCue(context),
       setMuted(muted) {
         for (const local of microphone.getAudioTracks()) {
           local.enabled = !muted;
@@ -803,9 +798,6 @@ function voiceOutput(context: AudioContext): GainNode {
   gate.connect(gain).connect(leveler).connect(limiter).connect(context.destination);
   return gate;
 }
-
-/** How long the phone vibrates with the ready cue (UI-532). */
-const READY_VIBRATION_MS = 60;
 
 /**
  * The ready cue (UI-532): two rising notes, 0.3 s in all, near the voice's level, straight to the speakers (the hold

@@ -238,7 +238,8 @@ describe("live voice", () => {
       { threadId: THREAD, sdpOffer: OFFER },
     ]);
     expect(status()).toBe("connecting");
-    expect(mic().dataset.live).toBe("end");
+    // The panel replaced the composer and its mic (UI-537): End ends the session.
+    expect(screen.queryByTestId("live-mic")).toBeNull();
     await answer(live);
     expect(live.media.link.answers).toEqual([ANSWER]);
     expect(live.media.link.closed).toBe(false);
@@ -346,10 +347,9 @@ describe("live voice", () => {
     const live = renderLive();
     await connected(live);
     expect(document.activeElement).toBe(panel());
-    const input = screen.getByTestId("composer-input");
-    act(() => input.focus());
-    await key(input, " ");
-    await key(input, "Escape");
+    act(() => panel().blur());
+    await key(document.body, " ");
+    await key(document.body, "Escape");
     expect(live.client.callsTo("thread.live_mute")).toEqual([]);
     expect(live.client.callsTo("thread.live_stop")).toEqual([]);
     await key(panel(), " ");
@@ -479,6 +479,19 @@ describe("live voice", () => {
     expect(mic().dataset.live).toBe("start");
   });
 
+  // spec: UI-537
+  test("the panel replaces the composer while the session starts and runs; the draft comes back with it", async () => {
+    const live = renderLive();
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "half a thought" } });
+    await press(mic());
+    expect(screen.queryByTestId("composer")).toBeNull();
+    await answer(live);
+    live.media.peer("connected");
+    expect(screen.queryByTestId("composer")).toBeNull();
+    await key(panel(), "Escape");
+    expect(screen.getByTestId("composer-input")).toHaveProperty("value", "half a thought");
+  });
+
   // spec: UI-185
   test("a failed or closed peer sends live_stop: omp cannot see it", async () => {
     for (const state of ["failed", "closed"] as const) {
@@ -524,7 +537,12 @@ describe("live voice", () => {
   // spec: UI-182
   test("another window's session shows its state and an end button, no audio", async () => {
     const live = renderLive();
-    live.events(session(2, "omfp/desktop"), phase("listening"), line("assistant", 1, "Sì.", true));
+    live.events(
+      session(2, "omfp/desktop"),
+      phase("listening"),
+      line("user", 1, "Mi senti?", true),
+      line("assistant", 1, "Sì.", true),
+    );
     expect(panel().dataset.view).toBe("elsewhere");
     expect(status()).toBe("listening");
     expect(panel().textContent).toContain("in another window (omfp/desktop)");

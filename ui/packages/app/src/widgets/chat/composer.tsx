@@ -95,7 +95,7 @@ import { Attachments } from "./attachments.tsx";
 import { useCompletions } from "./completion.tsx";
 import { usePromptHistory } from "./history.ts";
 import { useLineKeys } from "./line-keys.ts";
-import { DraftMicButton, LiveVoicePanel, MicButton } from "./live.tsx";
+import { DraftMicButton, LiveToggleCommand, LiveVoicePanel, MicButton } from "./live.tsx";
 import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
@@ -108,6 +108,7 @@ const text = strings.chat.composer;
 export function ComposerWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
   const [draft] = useWindowState(DRAFT_THREAD);
+  const [, live] = useLive();
   if (threadId === undefined && draft !== undefined) {
     return (
       <div className="omfp-composer-area">
@@ -128,20 +129,26 @@ export function ComposerWidget(_props: WidgetProps) {
         : activity?.kind === "working"
           ? text.activity.working
           : undefined;
+  // While this window talks on the thread the panel replaces the composer (UI-537); the draft stays in the window.
+  const talking = (live.local.kind === "starting" || live.local.kind === "running") && live.local.threadId === threadId;
   return (
     <div className="omfp-composer-area">
       <LiveVoicePanel threadId={threadId} state={state} />
       <QueueChips threadId={threadId} state={state} />
-      <Composer
-        key={threadId}
-        threadId={threadId}
-        busy={isBusy(state)}
-        abortable={canAbort(state)}
-        commands={state.commands}
-        {...(activity === undefined || activityLabel === undefined
-          ? {}
-          : { activityKey: activity.key, activityKind: activity.kind, activityLabel })}
-      />
+      {talking ? (
+        <LiveToggleCommand threadId={threadId} />
+      ) : (
+        <Composer
+          key={threadId}
+          threadId={threadId}
+          busy={isBusy(state)}
+          abortable={canAbort(state)}
+          commands={state.commands}
+          {...(activity === undefined || activityLabel === undefined
+            ? {}
+            : { activityKey: activity.key, activityKind: activity.kind, activityLabel })}
+        />
+      )}
     </div>
   );
 }

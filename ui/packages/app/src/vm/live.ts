@@ -90,11 +90,17 @@ export type MicButton =
   /** This browser cannot hold a session: pressing only says why. */
   | { readonly kind: "unavailable"; readonly reason: "insecure" | "unsupported" };
 
-/** The latest line of each role, in the order they first appeared (UI-182). */
+/**
+ * The latest line of each role, in the order they first appeared, from the user's first line on (UI-534): what the
+ * voice said before is its unasked talk after the context appends, kept silent (UI-533).
+ */
 export function liveLines(transcript: readonly LiveLine[]): LiveLineView[] {
   const latest = new Map<LiveLine["role"], number>();
+  const first = transcript.findIndex((line) => line.role === "user");
   transcript.forEach((line, index) => {
-    latest.set(line.role, index);
+    if (first !== -1 && index >= first) {
+      latest.set(line.role, index);
+    }
   });
   return [...latest.values()]
     .sort((a, b) => a - b)

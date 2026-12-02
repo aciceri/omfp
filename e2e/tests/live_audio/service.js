@@ -3,16 +3,12 @@
 // level) and sends `oai-events` messages in the order and spacing of a real call: unasked talk right after the
 // context appends, the user's first words over it, then the answer. What reaches the speakers is measured at the
 // page's `AudioContext.destination` and at its media elements, every 20 ms, in `window.__liveAudio`, with the
-// page's vibrations and the live panel's status.
+// live panel's status.
 // arguments[0]: voice.ogg in base64.
 
 const voiceBytes = Uint8Array.from(atob(arguments[0]), (c) => c.charCodeAt(0));
-const audio = { marks: {}, levels: [], vibrations: [], done: false, error: null };
+const audio = { marks: {}, levels: [], done: false, error: null };
 window.__liveAudio = audio;
-navigator.vibrate = (pattern) => {
-  audio.vibrations.push(pattern);
-  return true;
-};
 
 // The speakers: every node the page connects to its destination is tapped, and every media element it makes.
 const taps = [];

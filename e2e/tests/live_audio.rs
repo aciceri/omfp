@@ -69,18 +69,13 @@ async fn a_cue_when_the_voice_hears_the_user_then_silence_until_it_answers_at_sp
     let (connected, answer_at) = (mark("connected")?, mark("answer")?);
     let levels: Vec<Level> = serde_json::from_value(audio["levels"].clone())?;
 
-    // The ready cue as soon as the peer connected, and one short vibration.
+    // The ready cue as soon as the peer connected.
     let cue = levels
         .iter()
         .filter(|(t, ..)| (connected..connected + CUE_MS).contains(t))
         .map(|&(_, rms, ..)| rms)
         .fold(0.0, f64::max);
     assert!(cue >= CUE_RMS, "the ready cue played: rms {cue:.3}");
-    assert_eq!(
-        audio["vibrations"],
-        serde_json::json!([60]),
-        "one vibration with the cue"
-    );
     let status_at = |at: f64| {
         levels
             .iter()

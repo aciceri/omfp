@@ -65,16 +65,23 @@ export function takeLaunch(page: {
   return launch;
 }
 
-/** A view installed as an app (UI-1008): its workspace (id, name or folder, as `#workspace=`) and its view's id. */
+/**
+ * A view installed as an app (UI-1008): its workspace (id, name or folder, as `#workspace=`) and its view's id; `full`
+ * (`?full=1`, UI-1021) keeps the whole window around it.
+ */
 export interface AppRoute {
   readonly workspace: string;
   readonly view: string;
+  readonly full?: true;
 }
 
 const APP_PREFIX = "/app/";
 
-/** The app `pathname` names: `/app/<workspace>/<view>`, a trailing `/` allowed, its segments percent-encoded. */
-export function appRoute(pathname: string): AppRoute | undefined {
+/**
+ * The app `pathname` names: `/app/<workspace>/<view>`, a trailing `/` allowed, its segments percent-encoded; `search`
+ * with `full=1` makes it a full app.
+ */
+export function appRoute(pathname: string, search = ""): AppRoute | undefined {
   if (!pathname.startsWith(APP_PREFIX)) {
     return undefined;
   }
@@ -84,16 +91,20 @@ export function appRoute(pathname: string): AppRoute | undefined {
   }
   try {
     const [workspace = "", view = ""] = segments.map((segment) => decodeURIComponent(segment).trim());
-    return workspace === "" || view === "" ? undefined : { workspace, view };
+    if (workspace === "" || view === "") {
+      return undefined;
+    }
+    return new URLSearchParams(search).get("full") === "1" ? { workspace, view, full: true } : { workspace, view };
   } catch {
     return undefined;
   }
 }
 
-/** The path of a view's app (UI-1010), its title as `name`, the installed app's name. */
+/** The path of a view's app (UI-1010, UI-1021), its title as `name`, the installed app's name. */
 export function appPath(route: AppRoute, name: string): string {
   const path = `${APP_PREFIX}${encodeURIComponent(route.workspace)}/${encodeURIComponent(route.view)}`;
-  return `${path}?${new URLSearchParams({ name }).toString()}`;
+  const query = new URLSearchParams(route.full === true ? { name, full: "1" } : { name });
+  return `${path}?${query.toString()}`;
 }
 
 /**

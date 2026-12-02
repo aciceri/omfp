@@ -74,15 +74,25 @@ describe("a window opened on a workspace's view", () => {
 });
 
 describe("a view's app", () => {
-  /** A window opened as the app of `w1`'s view `web` (else, `app` false, on that view as usual) at `width` px. */
-  function open(app: boolean, width: number) {
+  /**
+   * A window opened as the app of `w1`'s view `web` (`full`: its full app; `false`: on that view as usual) at `width`
+   * px.
+   */
+  function open(app: boolean | "full", width: number) {
     const base = testHost(undefined, {
       importer: () => new Promise<unknown>(() => {}),
       reportTimers: new ManualTimers(),
       noticeTimers: new ManualTimers(),
     });
     base.client.answers.set("widgets.report", () => ({}));
-    (app ? openApp : applyLaunch)(base.host, { workspace: "w1", view: "web" });
+    if (app === false) {
+      applyLaunch(base.host, { workspace: "w1", view: "web" });
+    } else {
+      openApp(
+        base.host,
+        app === "full" ? { workspace: "w1", view: "web", full: true } : { workspace: "w1", view: "web" },
+      );
+    }
     const test = renderWithHost(<Frame registry={registry} now={() => 0} />, base);
     test.client.connected();
     test.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "One", "w1")] });
@@ -98,10 +108,10 @@ describe("a view's app", () => {
     );
   const areas = () => screen.queryAllByTestId("area-button").map((button) => button.dataset.area);
 
-  // spec: UI-1008, UI-1009
-  test("opens on its view alone, wide, narrow or on a phone: no threads, no view tabs", () => {
+  // spec: UI-1008, UI-1009, UI-1021
+  test("opens on its view alone, wide, narrow or on a phone: no threads, no view tabs; a full app keeps them", () => {
     const seen: unknown[] = [];
-    for (const app of [false, true]) {
+    for (const app of [false, true, "full"] as const) {
       for (const width of [1400, 900, 390]) {
         const test = open(app, width);
         const shown = shownView();
@@ -119,15 +129,25 @@ describe("a view's app", () => {
       [true, 1400, "web", 0, 0, 0, 0, 0, []],
       [true, 900, "web", 0, 0, 0, 0, 0, []],
       [true, 390, "web", 0, 0, 0, 0, 0, ["chat"]],
+      ["full", 1400, "web", 1, 0, 1, 0, 1, []],
+      ["full", 900, "web", 1, 1, 1, 0, 1, []],
+      ["full", 390, "web", 1, 0, 0, 1, 1, ["threads", "chat"]],
     ]);
   });
 
-  // spec: UI-1010
-  test("`:app` takes an ordinary window to its view's app, named after the view; an app offers none", () => {
+  // spec: UI-1010, UI-1021
+  test("`:app` and `:app-full` take an ordinary window to its view's apps, named after the view; an app offers none", () => {
     const paths: string[] = [];
-    const run = (app: boolean) => {
+    const run = (app: boolean | "full", command: string) => {
       const base = testHost();
-      (app ? openApp : applyLaunch)(base.host, { workspace: "w1", view: "web" });
+      if (app === false) {
+        applyLaunch(base.host, { workspace: "w1", view: "web" });
+      } else {
+        openApp(
+          base.host,
+          app === "full" ? { workspace: "w1", view: "web", full: true } : { workspace: "w1", view: "web" },
+        );
+      }
       const test = renderWithHost(
         <ViewAppCommand view={{ id: "web", title: "Web pages" }} navigate={(path) => paths.push(path)} />,
         base,
@@ -135,10 +155,16 @@ describe("a view's app", () => {
       test.client.connected();
       test.client.index({ workspaces: [workspace("w1")] });
       test.flush();
-      const ran = test.host.commands.run("app");
+      const ran = test.host.commands.run(command);
       cleanup();
       return ran;
     };
-    expect([run(false), run(true), paths]).toEqual([true, false, ["/app/w1/web?name=Web+pages"]]);
+    const ran = (["app", "app-full"] as const).flatMap((command) =>
+      ([false, true, "full"] as const).map((app) => run(app, command)),
+    );
+    expect([ran, paths]).toEqual([
+      [true, false, false, true, false, false],
+      ["/app/w1/web?name=Web+pages", "/app/w1/web?name=Web+pages&full=1"],
+    ]);
   });
 });

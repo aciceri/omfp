@@ -1483,6 +1483,43 @@ async fn a_views_app_has_its_page_and_its_own_manifest_made_from_the_url_alone()
     );
 }
 
+// spec: UI-1021
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_apps_manifest_has_an_id_of_its_own() {
+    let site = tempfile::tempdir().unwrap();
+    std::fs::write(site.path().join("index.html"), "<html lang=\"en\"></html>").unwrap();
+    std::fs::write(
+        site.path().join("manifest.webmanifest"),
+        r#"{"id":"/","start_url":"/","scope":"/","display":"standalone"}"#,
+    )
+    .unwrap();
+    let daemon = daemon(&["--static-dir", site.path().to_str().unwrap()]).await;
+    let manifest = |path: &'static str| {
+        let daemon = &daemon;
+        async move {
+            let response = http_get(daemon, path).await;
+            serde_json::from_str::<Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+        }
+    };
+    let full = manifest("/app/Home/web/manifest.webmanifest?name=Web&full=1").await;
+    let plain = manifest("/app/Home/web/manifest.webmanifest?name=Web").await;
+    // Installed next to the plain app of the same view: another id, the same scope; it opens on the full app.
+    assert_eq!(
+        [
+            &full["id"],
+            &full["start_url"],
+            &full["scope"],
+            &plain["id"]
+        ],
+        [
+            &json!("/app/Home/web?full=1"),
+            &json!("/app/Home/web?name=Web&full=1"),
+            &json!("/app/Home/web"),
+            &json!("/app/Home/web")
+        ]
+    );
+}
+
 /// The body of `GET /theme.css`, after checking its headers.
 async fn theme_css(daemon: &TestDaemon) -> String {
     let response = http_get(daemon, "/theme.css").await;

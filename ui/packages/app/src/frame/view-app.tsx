@@ -1,6 +1,7 @@
 /**
  * `view.app` (`:app`, UI-1010): takes the window to the shown view's app, `/app/<workspace id>/<view>?name=<title>`
- * (UI-1008), where the browser installs that view as an app of its own; not offered in a window that already is one.
+ * (UI-1008), where the browser installs that view as an app of its own; `view.appFull` (`:app-full`, UI-1021) to its
+ * full app, the same path with `full=1`. Neither is offered in a window that already is an app.
  */
 
 import type { ReactNode } from "react";
@@ -21,18 +22,27 @@ export function ViewAppCommand({
   navigate?: (path: string) => void;
 }): ReactNode {
   const host = useHost();
+  const enabled = () =>
+    view !== undefined && currentWorkspaceId(host) !== undefined && host.window.get(APP_VIEW) === undefined;
+  const open = (full: boolean) => {
+    const workspace = currentWorkspaceId(host);
+    if (view !== undefined && workspace !== undefined) {
+      navigate(appPath(full ? { workspace, view: view.id, full } : { workspace, view: view.id }, view.title));
+    }
+  };
   useCommand({
     id: "view.app",
     title: strings.shell.commands.viewApp,
     aliases: ["app"],
-    enabled: () =>
-      view !== undefined && currentWorkspaceId(host) !== undefined && host.window.get(APP_VIEW) === undefined,
-    run: () => {
-      const workspace = currentWorkspaceId(host);
-      if (view !== undefined && workspace !== undefined) {
-        navigate(appPath({ workspace, view: view.id }, view.title));
-      }
-    },
+    enabled,
+    run: () => open(false),
+  });
+  useCommand({
+    id: "view.appFull",
+    title: strings.shell.commands.viewAppFull,
+    aliases: ["app-full"],
+    enabled,
+    run: () => open(true),
   });
   return null;
 }

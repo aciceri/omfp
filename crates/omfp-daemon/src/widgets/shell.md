@@ -130,6 +130,7 @@ focus was before the line opened. Every built-in command id is a dotted `<area>.
 | `:model` | Open the selected thread's model list in its header (Log in when omp offers no model). |
 | `:view <id>` | Switch view. |
 | `:app` | Open the current view as an app of its own: the window goes to `/app/<workspace id>/<view>?name=<title>`, which shows that view alone (no threads, no view tabs) and has its own web app manifest, so the browser's *Install app* adds it to a phone's home screen or a desktop as an app named after the view, opening on that view every time. Any `/app/<workspace>/<view>` works the same (the workspace by id, name or folder). Installing needs a secure origin (HTTPS, or `localhost`). |
+| `:app-full` | Like `:app`, but the app is the whole omfp: `/app/<workspace id>/<view>?name=<title>&full=1` opens on a new thread of the workspace in that view every time, and keeps the threads, the view tabs and the thread in the mode line, so you can move on from there. Its manifest has an id of its own, so it installs next to the view's `:app`. |
 | `:view-reset` | Write the default `views.json` again (replacing the file, every view and mount), after a confirmation. |
 | `:widget add <reference>` | Add a widget to the current view (last side tab, else the end) and write `views.json`; refused on views that exist only in an init file. |
 | `:widget copy <reference> [<name>]` | Copy a built-in widget into `.omfp/widgets/<name>/`. |

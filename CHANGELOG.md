@@ -37,6 +37,9 @@ The version's section is also the source of the GitHub release notes.
   a video editor, each built by an agent on request (real views, staged data).
 - Thinking blocks show their section title without opening the block, including OpenAI's short summaries. Open a
   block to read the full text with Markdown formatting.
+- On a phone, a long press on a message or a file no longer opens omfp's menu: it selects text, with the phone's own
+  copy and share bar, and on a thread it only starts dragging the thread. Fork from here stays as the message's
+  button, a thread's archive, copy and export in its `⋯`; on a computer the right click works as before.
 
 ### Fixed
 

@@ -19,6 +19,14 @@ The version's section is also the source of the GitHub release notes.
 - The README opens with a one-minute video of omfp: an inbox as a deck of cards, a review room for a pull request and
   a video editor, each built by an agent on request (real views, staged data).
 
+### Fixed
+
+- Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
+  often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
+  stays silent until the voice answers you.
+- Live voice plays 7 dB louder on phones, levelled so that louder replies do not clip. On Android, Chrome
+  plays a call's audio at the call volume: the volume keys during a live call set that one.
+
 ## 0.4.11 — 2026-12-01
 
 No changes to omfp itself: the same app as 0.4.10, released from a commit whose whole test suite passes (two tests of

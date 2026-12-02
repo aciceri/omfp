@@ -1,9 +1,9 @@
 /**
  * Live voice in the window (UI-180..UI-189, spike S-09): {@link LiveClient} holds this window's one session. Where the
  * window has WebRTC it is the browser half of omp's `live_connect`: the microphone, a WebRTC peer whose offer the
- * daemon relays (`thread.live_connect`), the remote voice through Web Audio at twice its level and the analysers the
- * spectrum draws. Once the peer's data channel opens it appends the live instructions the daemon returned as silent
- * context (DMN-118).
+ * daemon relays (`thread.live_connect`), the remote voice through Web Audio, raised to a phone's speech level, and the
+ * analysers the spectrum draws. Once the peer's data channel opens it appends the live instructions the daemon
+ * returned as silent context (DMN-118), and keeps the voice silent until it answers the user (UI-181).
  * The desktop webview has no WebRTC: on the daemon's machine (`#local=1`) the window starts omp's own session instead
  * (`thread.live_start`: omp's microphone and speakers), and the spectrum draws omp's `live_levels` (transient frames,
  * PRT-054). The window sends `thread.live_stop` when its peer fails or closes, on the end key, on a thread switch and on
@@ -26,8 +26,11 @@ import type { WindowStore } from "./window-store.ts";
 const SPEAKING_LEVEL = 0.015;
 /** … and for this long after (UI-184). */
 const SPEAKING_HOLD_MS = 350;
-/** The gain on the remote voice (UI-181): a phone at full volume is still too quiet. */
-const VOICE_GAIN = 2;
+/**
+ * The gain on the remote voice before its leveler (UI-181): the realtime voice arrives near −27 dBFS, too quiet on a
+ * phone, whose Chromium plays it at the call volume.
+ */
+const VOICE_GAIN = 6;
 
 /** What the window holds while its session is open. */
 interface LiveHold {
@@ -655,13 +658,20 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
 }
 
 /**
- * Keeps the voice's audio silent from the first context append until the user first speaks (UI-181): while the window
- * appends the live instructions the voice may answer them aloud ("Mm-hmm"), however it is told not to (checked on real
- * calls). `apply` makes the playback follow {@link held}.
+ * Keeps the voice's audio silent from the first context append until it answers the user (UI-181): once the window
+ * appended the live instructions the voice often talks unasked ("Mm-hmm. I'm omfp's voice…", checked on real calls),
+ * however it is told not to, and goes on over the user's first words until their speech ends that turn. The hold
+ * lasts until the user spoke and every assistant turn open at that moment ended (its `turn.done`, or the user's), then
+ * the next `output_transcript.added` or assistant `turn.created`, the voice's answer, releases it. `apply` makes the
+ * playback follow {@link held}.
  */
 export class VoiceHold {
   readonly #apply: () => void;
   #held = false;
+  /** The assistant turns open now. */
+  readonly #open = new Set<string>();
+  /** The assistant turns open when the user first spoke, whose output answers nothing; `undefined` before. */
+  #unasked: Set<string> | undefined;
 
   constructor(apply: () => void) {
     this.#apply = apply;
@@ -682,23 +692,69 @@ export class VoiceHold {
     this.#apply();
   }
 
-  /** A message of the `oai-events` channel: the first `input_transcript.added` (the user speaking) releases the hold. */
+  /** A message of the `oai-events` channel: the voice's answer to the user releases the hold. */
   message(data: unknown): void {
     if (!this.#held || typeof data !== "string") {
       return;
     }
-    let type: unknown;
-    try {
-      const event: unknown = JSON.parse(data);
-      type = typeof event === "object" && event !== null && "type" in event ? event.type : undefined;
-    } catch {
-      return;
+    const event = liveEvent(data);
+    switch (event?.type) {
+      case "input_transcript.added":
+        this.#unasked ??= new Set(this.#open);
+        return;
+      case "turn.created":
+        if (event.role === "assistant" && event.id !== undefined) {
+          this.#open.add(event.id);
+          this.#answering();
+        }
+        return;
+      case "turn.done":
+        if (event.id !== undefined) {
+          this.#open.delete(event.id);
+          this.#unasked?.delete(event.id);
+        }
+        // The user's turn is over: whatever the voice says next answers it.
+        if (event.role === "user") {
+          this.#unasked?.clear();
+        }
+        return;
+      case "output_transcript.added":
+        this.#answering();
+        return;
+      default:
+        return;
     }
-    if (type === "input_transcript.added") {
+  }
+
+  /** The voice talks: an answer once the user spoke and no turn it started unasked is still open. */
+  #answering(): void {
+    if (this.#unasked?.size === 0) {
       this.#held = false;
       this.#apply();
     }
   }
+}
+
+/** What {@link VoiceHold} reads of an `oai-events` message: its type, and a turn event's role and id. */
+function liveEvent(data: string): { type: unknown; role?: unknown; id?: string } | undefined {
+  let event: unknown;
+  try {
+    event = JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+  if (typeof event !== "object" || event === null || !("type" in event)) {
+    return undefined;
+  }
+  if (!("turn" in event) || typeof event.turn !== "object" || event.turn === null) {
+    return { type: event.type };
+  }
+  const turn = event.turn;
+  return {
+    type: event.type,
+    role: "role" in turn ? turn.role : undefined,
+    ...("id" in turn && typeof turn.id === "string" ? { id: turn.id } : {}),
+  };
 }
 
 /**
@@ -709,16 +765,26 @@ export function voicePlayback(held: boolean, contextRunning: boolean): { element
   return { elementMuted: held || contextRunning, gain: held ? 0 : VOICE_GAIN };
 }
 
-/** The remote voice's way to the speakers: {@link VOICE_GAIN}, then a limiter so the louder peaks do not clip. */
+/**
+ * The remote voice's way to the speakers (UI-181): {@link VOICE_GAIN}, a compressor levelling the speech near
+ * −13 dBFS, then a limiter keeping its peaks under full scale. Measured on a recorded realtime voice and on it up to
+ * 9.5 dB louder: speech −13.3 to −12.4 dBFS, peaks ≤ 0.93 (a single limiter at −3 dB let louder peaks clip).
+ */
 function voiceOutput(context: AudioContext): GainNode {
   const gain = context.createGain();
   gain.gain.value = VOICE_GAIN;
+  const leveler = context.createDynamicsCompressor();
+  leveler.threshold.value = -24;
+  leveler.knee.value = 10;
+  leveler.ratio.value = 4;
+  leveler.attack.value = 0.005;
+  leveler.release.value = 0.2;
   const limiter = context.createDynamicsCompressor();
-  limiter.threshold.value = -3;
+  limiter.threshold.value = -6;
   limiter.knee.value = 0;
   limiter.ratio.value = 20;
-  limiter.attack.value = 0.003;
-  limiter.release.value = 0.1;
-  gain.connect(limiter).connect(context.destination);
+  limiter.attack.value = 0;
+  limiter.release.value = 0.05;
+  gain.connect(leveler).connect(limiter).connect(context.destination);
   return gain;
 }

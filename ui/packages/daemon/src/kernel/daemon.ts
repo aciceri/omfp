@@ -1,0 +1,191 @@
+/**
+ * Starts the TypeScript daemon (#396): the kernel (store, workspaces with their hosts, threads), an HTTP server
+ * (`Bun.serve`) for the WebSocket protocol and the web bundle, and the per-start secrets: the token (unless given), the
+ * keys of the widget and file bases, and the connection numbering. `system.hello` reports this package's version as
+ * `daemon` and the installed pi SDK's as `omp`.
+ *
+ * The caller sets `PI_OFFLINE` and `PI_CODING_AGENT_DIR` before starting it (`main.ts` does): they are process-wide
+ * and every host inherits them.
+ */
+
+import { timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ModelChoice } from "../contracts.ts";
+import { CLOSE_GOING_AWAY, Connection, type ConnectionContext, type SocketData } from "./connection.ts";
+import { originAllowed, serveHttp } from "./http.ts";
+import { secret } from "./ids.ts";
+import { Kernel } from "./kernel.ts";
+import type { HostTiming } from "./workspaces.ts";
+
+/** The largest frame a client may send (`omfp_protocol::MAX_FRAME_BYTES`). */
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+/** What a client may have buffered before its topics are dropped with `resync_required`. */
+const OUTBOUND_LIMIT_BYTES = 8 * 1024 * 1024;
+/** Connections that may wait for their `system.hello` at once; further upgrades get `503` (DMN-184). */
+const UNAUTHENTICATED_CONNECTIONS = 64;
+
+const DEFAULT_TIMING: HostTiming = { deadlineMs: 10_000, heartbeatMs: 2_000, maxRestarts: 3, restartWindowMs: 60_000 };
+
+/** How to run a daemon. */
+export interface DaemonOptions {
+  /** Holds the store, the threads' sessions and pi's agent directory (`<dataDir>/pi-agent`). */
+  dataDir: string;
+  /** Workspace folders, in the left column's order. */
+  workspaces?: string[];
+  /** Default `127.0.0.1`. */
+  hostname?: string;
+  /** Default `0`: any free port. */
+  port?: number;
+  /** Default: a random token. */
+  token?: string;
+  /** The web bundle to serve at `/` (e.g. `ui/packages/app/dist`); without it only the API is served. */
+  webDir?: string;
+  /**
+   * Origins whose pages may open a WebSocket besides the daemon's own (`http(s)://<Host>`), compared as strings: what
+   * a browser sends, e.g. `https://omfp.example.ts.net`.
+   */
+  allowedOrigins?: string[];
+  /** The user's init file, loaded in every workspace host before the workspace's own; default: none. */
+  userInit?: string;
+  /** The model of every thread; without one, threads cannot start. */
+  model?: ModelChoice;
+  /** The thread host's module; default `src/hosts/thread.ts`. Tests pass a fake. */
+  threadHost?: URL | string;
+  /** The workspace host's module; default `src/hosts/workspace.ts`. Tests pass a fake. */
+  workspaceHost?: URL | string;
+  /** Deadlines and restart policy of every host. */
+  timing?: Partial<HostTiming>;
+  /** What a client may have buffered before its topics are dropped with `resync_required`. */
+  outboundLimitBytes?: number;
+  /** Connections that may wait for their `system.hello` at once; default 64. */
+  unauthenticatedConnections?: number;
+  /** Receives one line per host failure; default: nothing. */
+  log?: (line: string) => void;
+}
+
+/** A running daemon. */
+export interface Daemon {
+  /** `ws://<host>:<port>/api/ws`. */
+  url: string;
+  token: string;
+  port: number;
+  /** Closes every connection, terminates every host and closes the store. */
+  stop(): Promise<void>;
+}
+
+/** Starts a daemon. */
+export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
+  const token = options.token ?? secret();
+  const [daemonVersion, piVersion] = await Promise.all([
+    manifest(new URL("../../package.json", import.meta.url)).then(({ version }) => version),
+    installedVersion("@earendil-works/pi-coding-agent"),
+  ]);
+  const kernel = new Kernel({
+    dataDir: options.dataDir,
+    workspaces: options.workspaces ?? [],
+    model: options.model,
+    threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
+    workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
+    timing: { ...DEFAULT_TIMING, ...options.timing },
+    userInit: options.userInit,
+    log: options.log ?? (() => {}),
+  });
+  const expected = new Bun.CryptoHasher("sha256").update(token).digest();
+  let connections = 0;
+  let unauthenticated = 0;
+  const maxUnauthenticated = options.unauthenticatedConnections ?? UNAUTHENTICATED_CONNECTIONS;
+  const allowedOrigins = options.allowedOrigins ?? [];
+  const context: ConnectionContext = {
+    kernel,
+    tokenMatches: (candidate) => timingSafeEqual(new Bun.CryptoHasher("sha256").update(candidate).digest(), expected),
+    hello: {
+      daemon: daemonVersion,
+      omp: piVersion,
+      warnings: [],
+      widgetBase: `/widgets/${secret()}`,
+      fileBase: `/files/${secret()}`,
+    },
+    nextNumber: () => ++connections,
+    releasePermit: () => {
+      unauthenticated--;
+    },
+    outboundLimitBytes: options.outboundLimitBytes ?? OUTBOUND_LIMIT_BYTES,
+  };
+  const open = new Set<Connection>();
+  const webDir = options.webDir;
+  const server = Bun.serve<SocketData>({
+    hostname: options.hostname ?? "127.0.0.1",
+    port: options.port ?? 0,
+    fetch(request, server) {
+      if (new URL(request.url).pathname !== "/api/ws") return serveHttp(request, webDir);
+      if (!originAllowed(request.headers.get("origin"), request.headers.get("host"), allowedOrigins)) {
+        return new Response("origin not allowed", { status: 403 });
+      }
+      // A connection holds its permit until `system.hello` checked its token or it closes (DMN-184).
+      if (unauthenticated >= maxUnauthenticated) {
+        return new Response("too many connections waiting for system.hello", { status: 503 });
+      }
+      if (!server.upgrade(request, { data: { connection: undefined } })) {
+        return new Response("expected a WebSocket upgrade", { status: 400 });
+      }
+      unauthenticated++;
+      return undefined;
+    },
+    websocket: {
+      maxPayloadLength: MAX_FRAME_BYTES,
+      open(socket) {
+        const connection = new Connection(socket, context);
+        socket.data.connection = connection;
+        open.add(connection);
+      },
+      message(socket, message) {
+        socket.data.connection?.receive(message);
+      },
+      close(socket) {
+        const connection = socket.data.connection;
+        if (connection === undefined) return;
+        connection.closed();
+        open.delete(connection);
+      },
+    },
+  });
+  kernel.start();
+  const hostname = server.hostname ?? "127.0.0.1";
+  const host = hostname.includes(":") ? `[${hostname}]` : hostname;
+  return {
+    url: `ws://${host}:${server.port}/api/ws`,
+    token,
+    port: server.port ?? 0,
+    async stop() {
+      for (const connection of open) connection.close(CLOSE_GOING_AWAY, "daemon shutting down");
+      open.clear();
+      await server.stop(true);
+      kernel.stop();
+    },
+  };
+}
+
+/** The `name` and `version` of a `package.json`. */
+async function manifest(file: URL | string): Promise<{ name: unknown; version: string }> {
+  const value: unknown = await Bun.file(file).json();
+  const { name, version } = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  if (typeof version !== "string") throw new Error(`${String(file)} has no version`);
+  return { name, version };
+}
+
+/** The version of the installed package `name`: its `package.json` is the nearest one above its entry point. */
+async function installedVersion(name: string): Promise<string> {
+  let dir = dirname(fileURLToPath(import.meta.resolve(name)));
+  for (;;) {
+    const file = join(dir, "package.json");
+    if (existsSync(file)) {
+      const found = await manifest(file).catch(() => undefined);
+      if (found?.name === name) return found.version;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) throw new Error(`no package.json of ${name}`);
+    dir = parent;
+  }
+}

@@ -1,0 +1,194 @@
+/**
+ * Supervised hosts (#396): each host is a Bun `Worker` the kernel talks to through an `Endpoint`. The kernel pings
+ * every host on a heartbeat and gives every call a deadline; a host that misses either, throws at its top level or
+ * exits is terminated and started again with the same init data, so it rebuilds itself (a thread host resumes its
+ * session file, a workspace host runs `init.ts` again). Calls in flight fail with `host_restarted`. A host that keeps
+ * failing (`maxRestarts` within `restartWindowMs`) stays `failed` until `start` is called again.
+ */
+
+import { DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
+
+/** What the kernel needs to start a host and keep it alive. */
+export interface HostSpec {
+  /** For messages and logs, e.g. `thread/01J…`. */
+  name: string;
+  /** The worker's module. */
+  entry: URL | string;
+  /** Sent to the host's `init` handler at every start. */
+  init: unknown;
+  /** Deadline of calls without their own, and of the heartbeat (ms). */
+  deadlineMs: number;
+  /** Interval between two pings (ms). */
+  heartbeatMs: number;
+  /** Restarts allowed within `restartWindowMs` before the host is left `failed`. */
+  maxRestarts: number;
+  restartWindowMs: number;
+}
+
+/** Where a host is in its life. */
+export type HostState = "stopped" | "starting" | "running" | "failed";
+
+/** Why a host was restarted or left failed. */
+export interface HostExit {
+  reason: "deadline" | "error" | "exit";
+  message: string;
+}
+
+/** What the owner of a host hears about it. */
+export interface HostHooks {
+  /** Wires the endpoint's handlers before `init` is sent (the host's calls to the kernel, its notices). */
+  attach(endpoint: Endpoint): void;
+  /** The host started (again): `init` answered with `value`. */
+  started?(value: unknown, restarts: number): void;
+  /** The host went away and is being restarted (`willRestart`) or left failed. */
+  exited?(exit: HostExit, willRestart: boolean): void;
+}
+
+/** Error code of the calls that were in flight when their host was restarted. */
+export const HOST_RESTARTED = "host_restarted";
+
+/** A host the kernel owns. */
+export class Host {
+  private worker: Worker | undefined;
+  private endpoint: Endpoint | undefined;
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  private restarts: number[] = [];
+  private generation = 0;
+  private current: HostState = "stopped";
+  private starting: Promise<void> | undefined;
+
+  constructor(
+    readonly spec: HostSpec,
+    private readonly hooks: HostHooks,
+  ) {}
+
+  get state(): HostState {
+    return this.current;
+  }
+
+  /** Starts the host and waits for its `init` to answer; a second call while starting waits for the same start. */
+  start(): Promise<void> {
+    if (this.current === "running") return Promise.resolve();
+    if (this.starting) return this.starting;
+    this.restarts = [];
+    return this.track(this.spawn());
+  }
+
+  /** Makes `start` the one later calls wait for, until it settles or a newer start replaces it. */
+  private track(start: Promise<void>): Promise<void> {
+    const tracked = start.finally(() => {
+      if (this.starting === tracked) this.starting = undefined;
+    });
+    this.starting = tracked;
+    return tracked;
+  }
+
+  /**
+   * Calls `method` on the host with the spec's deadline, or `deadlineMs`; a call past its deadline restarts the host,
+   * since the host may be stuck in a loop that never yields.
+   */
+  async call(method: string, params: unknown, deadlineMs = this.spec.deadlineMs): Promise<unknown> {
+    if (this.current !== "running") await this.start();
+    const endpoint = this.endpoint;
+    if (!endpoint) throw new RpcFailure(HOST_RESTARTED, `${this.spec.name} is not running`);
+    try {
+      return await endpoint.call(method, params, deadlineMs);
+    } catch (error) {
+      if (error instanceof RpcFailure && error.code === DEADLINE && endpoint === this.endpoint) {
+        this.fail({ reason: "deadline", message: error.message });
+      }
+      throw error;
+    }
+  }
+
+  /** Sends a one-way notice to the host when it runs. */
+  notify(name: string, payload: unknown): void {
+    this.endpoint?.notify(name, payload);
+  }
+
+  /** Terminates the host for good; a later `start` spawns a new one. */
+  stop(): void {
+    this.generation++;
+    this.starting = undefined;
+    this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name} stopped` });
+    this.current = "stopped";
+  }
+
+  private async spawn(): Promise<void> {
+    const generation = ++this.generation;
+    this.current = "starting";
+    const worker = new Worker(this.spec.entry);
+    const endpoint = new Endpoint(worker);
+    this.worker = worker;
+    this.endpoint = endpoint;
+    worker.addEventListener("message", (event) => endpoint.receive(event.data));
+    worker.addEventListener("error", (event) => {
+      event.preventDefault();
+      if (generation === this.generation) this.fail({ reason: "error", message: event.message });
+    });
+    worker.addEventListener("close", () => {
+      if (generation === this.generation) this.fail({ reason: "exit", message: `${this.spec.name} exited` });
+    });
+    this.hooks.attach(endpoint);
+    let value: unknown;
+    try {
+      value = await endpoint.call("init", this.spec.init, this.spec.deadlineMs);
+    } catch (error) {
+      if (generation === this.generation) {
+        this.fail({ reason: "error", message: error instanceof Error ? error.message : String(error) });
+      }
+      throw error;
+    }
+    if (generation !== this.generation) return;
+    this.current = "running";
+    this.heartbeat = setInterval(() => this.ping(generation, endpoint), this.spec.heartbeatMs);
+    this.hooks.started?.(value, this.restarts.length);
+  }
+
+  private ping(generation: number, endpoint: Endpoint): void {
+    endpoint.call("ping", null, this.spec.deadlineMs).catch((error: unknown) => {
+      if (generation !== this.generation) return;
+      const message = error instanceof Error ? error.message : String(error);
+      this.fail({ reason: "deadline", message: `heartbeat: ${message}` });
+    });
+  }
+
+  private fail(exit: HostExit): void {
+    this.generation++;
+    this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name}: ${exit.message}` });
+    const now = Date.now();
+    this.restarts = this.restarts.filter((at) => now - at < this.spec.restartWindowMs);
+    const willRestart = this.restarts.length < this.spec.maxRestarts;
+    this.current = willRestart ? "starting" : "failed";
+    this.hooks.exited?.(exit, willRestart);
+    if (!willRestart) return;
+    this.restarts.push(now);
+    // Whoever waits on `starting` sees this restart's outcome; nobody else has to.
+    this.track(this.spawn()).catch(() => {});
+  }
+
+  private teardown(error: { code: string; message: string }): void {
+    clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+    this.endpoint?.close(error);
+    this.endpoint = undefined;
+    this.worker?.terminate();
+    this.worker = undefined;
+  }
+}
+
+/**
+ * The host side: answers `ping`, runs `setup` on `init` with the kernel's init data, and returns the endpoint so the
+ * host can register its handlers. Call it once at the top of a worker module.
+ */
+export function serveHost<Init>(setup: (endpoint: Endpoint, init: Init) => unknown): Endpoint {
+  const scope = globalThis as unknown as {
+    postMessage(message: unknown): void;
+    addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
+  };
+  const endpoint = new Endpoint(scope);
+  endpoint.handle("ping", () => null);
+  endpoint.handle("init", (init) => setup(endpoint, init as Init));
+  scope.addEventListener("message", (event) => endpoint.receive(event.data));
+  return endpoint;
+}

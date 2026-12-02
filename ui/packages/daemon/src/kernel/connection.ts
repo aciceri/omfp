@@ -1,0 +1,340 @@
+/**
+ * One WebSocket connection (port of the Rust daemon's `server/connection.rs`): `system.hello` first, within
+ * `HELLO_TIMEOUT_MS` (anything else closes with 4401; a wrong token answers `unauthorized` and closes with 4401; an
+ * unsupported protocol answers `version_mismatch` and closes with 4426), then requests and topic subscriptions. Until
+ * its token checked out the connection holds one of the daemon's unauthenticated permits (DMN-184).
+ *
+ * Requests run concurrently and may be answered out of order. A subscription's response is followed by its replayed
+ * events, then its live ones, in `seq` order; a thread topic is first hydrated from its session file, and a later
+ * `subscribe` or `unsubscribe` of the same topic supersedes one still waiting for that.
+ *
+ * Outbound frames are bounded by `outboundLimitBytes` (PRT-023): an event or a replay is sent only when what the socket
+ * buffers plus the frame fits; otherwise the client has fallen behind, the topic is dropped with `resync_required` and
+ * the connection stays open. Responses are always sent, since the client waits for them (it ignores `resync_required`
+ * of a topic whose `subscribe` is pending); a snapshot answering a client that is already behind is followed by
+ * `resync_required` at once, and one sent to a client that buffers nothing goes out whatever its size, as it could
+ * never be delivered otherwise.
+ */
+
+import {
+  type ErrorBody,
+  type HelloResult,
+  METHODS,
+  type MethodName,
+  PROTOCOL_VERSION,
+  parseTopic,
+  type Response,
+  type ResyncRequired,
+} from "@omfp/protocol";
+import type { ServerWebSocket } from "bun";
+import { RpcFailure } from "../rpc.ts";
+import { Params, toErrorBody } from "./errors.ts";
+import type { Kernel } from "./kernel.ts";
+
+/** Close code of a connection that did not authenticate (PRT-001). */
+export const CLOSE_UNAUTHORIZED = 4401;
+/** Close code after `version_mismatch` (PRT-004). */
+export const CLOSE_VERSION_MISMATCH = 4426;
+/** Close code when the daemon shuts down. */
+export const CLOSE_GOING_AWAY = 1001;
+/** How long a connection has to complete `system.hello` (DMN-184). */
+export const HELLO_TIMEOUT_MS = 10_000;
+/** Protocol versions `system.hello` accepts (PRT-032). */
+export const SUPPORTED_PROTOCOLS = [PROTOCOL_VERSION];
+
+/** What every connection of one daemon shares. */
+export interface ConnectionContext {
+  kernel: Kernel;
+  /** Compares a token with the daemon's in constant time. */
+  tokenMatches(token: string): boolean;
+  /** `HelloResult` without `protocol` and `connection`. */
+  hello: Omit<HelloResult, "protocol" | "connection">;
+  /** Number of the next connection. */
+  nextNumber(): number;
+  /** Gives back the connection's unauthenticated permit. */
+  releasePermit(): void;
+  outboundLimitBytes: number;
+}
+
+/** The data Bun keeps on each socket. */
+export interface SocketData {
+  connection: Connection | undefined;
+}
+
+/** A decoded request. */
+interface Request {
+  id: string;
+  method: string;
+  params: unknown;
+}
+
+/** One connection. */
+export class Connection {
+  readonly number: number;
+  /** The `system.hello` client name, once authenticated. */
+  #client: string | undefined;
+  #helloTimer: ReturnType<typeof setTimeout> | undefined;
+  #closed = false;
+  /** Live subscriptions by topic: closing one stops its delivery. */
+  readonly #subscriptions = new Map<string, () => void>();
+  /** Subscribe and unsubscribe requests per topic: a subscription still being prepared yields to a later one. */
+  readonly #requests = new Map<string, number>();
+  #permit = true;
+
+  constructor(
+    private readonly socket: ServerWebSocket<SocketData>,
+    private readonly context: ConnectionContext,
+  ) {
+    this.number = context.nextNumber();
+    this.#helloTimer = setTimeout(() => this.#close(CLOSE_UNAUTHORIZED, "system.hello timed out"), HELLO_TIMEOUT_MS);
+  }
+
+  /** Handles one frame of the client. */
+  receive(message: string | Buffer): void {
+    if (this.#closed) return;
+    if (this.#client === undefined) {
+      this.#hello(message);
+      return;
+    }
+    if (typeof message !== "string") {
+      this.#respond("", { error: { code: "bad_request", message: "binary frames are not part of the protocol" } });
+      return;
+    }
+    const request = decodeRequest(message);
+    if ("error" in request) {
+      this.#respond(request.id, request);
+      return;
+    }
+    const { id, method, params } = request;
+    try {
+      switch (method) {
+        case "system.hello":
+          throw new RpcFailure("bad_request", "system.hello was already sent on this connection");
+        case "subscribe":
+          void this.#subscribe(id, params);
+          return;
+        case "unsubscribe": {
+          const topic = new Params(method, params).string("topic");
+          this.#requests.set(topic, (this.#requests.get(topic) ?? 0) + 1);
+          this.#drop(topic);
+          this.#respond(id, { result: {} });
+          return;
+        }
+        default:
+          void this.#dispatch(id, method, params);
+      }
+    } catch (error) {
+      this.#respond(id, { error: toErrorBody(error) });
+    }
+  }
+
+  /** The socket closed: stops every subscription and gives back the permit if it still holds it. */
+  closed(): void {
+    this.#closed = true;
+    clearTimeout(this.#helloTimer);
+    this.#releasePermit();
+    for (const close of this.#subscriptions.values()) close();
+    this.#subscriptions.clear();
+  }
+
+  /** Closes the socket with `code`, as the daemon shutting down or refusing the client does. */
+  close(code: number, reason: string): void {
+    this.#close(code, reason);
+  }
+
+  #hello(message: string | Buffer): void {
+    const request = typeof message === "string" ? decodeRequest(message) : undefined;
+    let token: string;
+    let protocol: number;
+    let client: string;
+    try {
+      if (request === undefined || "error" in request || request.method !== "system.hello") throw new Error();
+      const params = new Params(request.method, request.params);
+      token = params.string("token");
+      client = params.string("client");
+      const version = params.raw("protocol");
+      if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) throw new Error();
+      protocol = version;
+    } catch {
+      this.#close(CLOSE_UNAUTHORIZED, "system.hello required");
+      return;
+    }
+    const { id } = request;
+    if (!this.context.tokenMatches(token)) {
+      this.#respond(id, { error: { code: "unauthorized", message: "invalid token" } });
+      this.#close(CLOSE_UNAUTHORIZED, "invalid token");
+      return;
+    }
+    clearTimeout(this.#helloTimer);
+    this.#releasePermit();
+    if (!SUPPORTED_PROTOCOLS.includes(protocol)) {
+      const error: ErrorBody = {
+        code: "version_mismatch",
+        message: `unsupported protocol version; supported: [${SUPPORTED_PROTOCOLS.join(", ")}]`,
+        details: { supported: SUPPORTED_PROTOCOLS },
+      };
+      this.#respond(id, { error });
+      this.#close(CLOSE_VERSION_MISMATCH, "unsupported protocol version");
+      return;
+    }
+    this.#client = client;
+    const result: HelloResult = { ...this.context.hello, protocol, connection: this.number };
+    this.#respond(id, { result });
+  }
+
+  async #subscribe(id: string, raw: unknown): Promise<void> {
+    try {
+      const params = new Params("subscribe", raw);
+      const topic = params.string("topic");
+      const since = params.optionalObject("since");
+      let position: { epoch: string; seq: number } | undefined;
+      if (since !== undefined) {
+        const seq = since.raw("seq");
+        if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) {
+          throw params.invalid("`since.seq` must be a non-negative integer");
+        }
+        position = { epoch: since.string("epoch"), seq };
+      }
+      const parsed = parseTopic(topic);
+      if (parsed === undefined) throw new RpcFailure("bad_request", `unknown topic \`${topic}\``);
+      if (params.optionalBoolean("watch") === false && parsed.kind !== "thread") {
+        throw new RpcFailure(
+          "bad_request",
+          `only a thread's subscription can be kept without watching, not \`${topic}\``,
+        );
+      }
+      const request = (this.#requests.get(topic) ?? 0) + 1;
+      this.#requests.set(topic, request);
+      await this.context.kernel.prepare(parsed);
+      if (this.#closed) return;
+      if (this.#requests.get(topic) !== request) {
+        throw new RpcFailure("conflict", `a later request on \`${topic}\` superseded this subscription`);
+      }
+      // A new subscription replaces the previous one of the topic.
+      this.#drop(topic);
+      const log = this.context.kernel.topic(parsed);
+      const subscription = log.subscribe(position, (frame) => this.#event(topic, frame));
+      this.#subscriptions.set(topic, subscription.close);
+      const response = this.#responseText(id, { result: subscription.result });
+      const behind = this.socket.getBufferedAmount() > 0 && !this.#fits(response);
+      this.socket.send(response);
+      const replaySize = subscription.replay.reduce((size, frame) => size + Buffer.byteLength(frame), 0);
+      if (behind || !this.#fits(replaySize)) {
+        this.#resync(topic);
+        return;
+      }
+      for (const frame of subscription.replay) this.socket.send(frame);
+    } catch (error) {
+      this.#respond(id, { error: toErrorBody(error) });
+    }
+  }
+
+  /** Sends a live event of `topic`, or drops the topic when the frame does not fit. */
+  #event(topic: string, frame: string): void {
+    if (this.#fits(frame)) this.socket.send(frame);
+    else this.#resync(topic);
+  }
+
+  /** Whether a frame (or `size` bytes) fits in the outbound buffer now. */
+  #fits(frame: string | number): boolean {
+    const size = typeof frame === "number" ? frame : Buffer.byteLength(frame);
+    return this.socket.getBufferedAmount() + size <= this.context.outboundLimitBytes;
+  }
+
+  /** Drops `topic`, which the client fell behind on, and tells it to subscribe again. */
+  #resync(topic: string): void {
+    this.#drop(topic);
+    const resync: ResyncRequired = { type: "resync_required", topic };
+    this.socket.send(JSON.stringify(resync));
+  }
+
+  #drop(topic: string): void {
+    this.#subscriptions.get(topic)?.();
+    this.#subscriptions.delete(topic);
+  }
+
+  #releasePermit(): void {
+    if (!this.#permit) return;
+    this.#permit = false;
+    this.context.releasePermit();
+  }
+
+  async #dispatch(id: string, method: string, params: unknown): Promise<void> {
+    const kernel = this.context.kernel;
+    try {
+      let result: unknown;
+      switch (method) {
+        case "workspaces.list":
+          result = kernel.workspaceList();
+          break;
+        case "threads.create":
+          result = await kernel.createThread(params, this.#client ?? "");
+          break;
+        case "thread.prompt":
+          result = await kernel.prompt(params);
+          break;
+        case "thread.state":
+          result = await kernel.threadState(params);
+          break;
+        case "thread.stop":
+          result = kernel.stopThread(params);
+          break;
+        case "workspace.call":
+          result = await kernel.workspaceCall(params);
+          break;
+        default:
+          throw new RpcFailure(
+            "bad_request",
+            METHODS.includes(method as MethodName)
+              ? `\`${method}\` is not supported by this daemon`
+              : `unknown method \`${method}\``,
+          );
+      }
+      this.#respond(id, { result });
+    } catch (error) {
+      this.#respond(id, { error: toErrorBody(error) });
+    }
+  }
+
+  #respond(id: string, outcome: { result: unknown } | { error: ErrorBody }): void {
+    if (this.#closed) return;
+    this.socket.send(this.#responseText(id, outcome));
+  }
+
+  #responseText(id: string, outcome: { result: unknown } | { error: ErrorBody }): string {
+    const response: Response =
+      "error" in outcome
+        ? { type: "response", id, ok: false, error: outcome.error }
+        : { type: "response", id, ok: true, result: outcome.result };
+    return JSON.stringify(response);
+  }
+
+  #close(code: number, reason: string): void {
+    if (this.#closed) return;
+    this.closed();
+    this.socket.close(code, reason);
+  }
+}
+
+/** Decodes a request frame (port of `omfp_protocol::decode_request`); a failure keeps the request's id if it had one. */
+function decodeRequest(text: string): Request | { id: string; error: ErrorBody } {
+  const failure = (id: string, message: string) => ({ id, error: { code: "bad_request" as const, message } });
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    return failure("", `invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return failure("", "a request must be a JSON object");
+  }
+  const frame = value as Record<string, unknown>;
+  const id = frame.id;
+  if (typeof id !== "string") return failure("", "a request needs a string `id`");
+  if (frame.type !== "request") return failure(id, 'expected `"type": "request"`');
+  const method = frame.method;
+  if (typeof method !== "string") return failure(id, "a request needs a string `method`");
+  const params = frame.params ?? {};
+  if (typeof params !== "object" || Array.isArray(params)) return failure(id, "`params` must be an object");
+  return { id, method, params };
+}

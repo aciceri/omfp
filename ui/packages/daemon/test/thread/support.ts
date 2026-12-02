@@ -1,0 +1,120 @@
+/**
+ * Helpers of the thread host tests: a temporary pi environment, the `@omfp/core` decoder of every frame the adapter
+ * may produce, and a summary of a reduced transcript.
+ */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type AgentMessage, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { arrayOf, type Decoder } from "../../../core/src/decode.ts";
+import { sessionInfo } from "../../../core/src/event.ts";
+import {
+  agentMessage,
+  autoCompactionEndEvent,
+  autoCompactionStartEvent,
+  autoRetryEndEvent,
+  autoRetryStartEvent,
+  extensionError,
+  manualCompactionEndEvent,
+  manualCompactionStartEvent,
+  messageEvent,
+  messageUpdateEvent,
+  queueUpdateEvent,
+  toolExecutionEndEvent,
+  toolExecutionStartEvent,
+  toolExecutionUpdateEvent,
+} from "../../../core/src/wire.ts";
+import type { ThreadInit } from "../../src/contracts.ts";
+
+/** A frame with nothing but its type. */
+const bare: Decoder<null> = () => null;
+
+/** The decoder of each frame type the adapter produces. */
+const FRAMES: Record<string, Decoder<unknown>> = {
+  agent_start: bare,
+  session_settled: bare,
+  message_start: messageEvent,
+  message_update: messageUpdateEvent,
+  message_end: messageEvent,
+  tool_execution_start: toolExecutionStartEvent,
+  tool_execution_update: toolExecutionUpdateEvent,
+  tool_execution_end: toolExecutionEndEvent,
+  queue_update: queueUpdateEvent,
+  auto_retry_start: autoRetryStartEvent,
+  auto_retry_end: autoRetryEndEvent,
+  auto_compaction_start: autoCompactionStartEvent,
+  auto_compaction_end: autoCompactionEndEvent,
+  manual_compaction_start: manualCompactionStartEvent,
+  manual_compaction_end: manualCompactionEndEvent,
+  extension_error: extensionError,
+};
+
+/** Decodes `event` with the reducer's own decoders; throws when any part does not decode. */
+export function decodeEvent(event: ThreadEvent): void {
+  if (event.kind === "history") {
+    sessionInfo(event.session);
+    arrayOf(agentMessage)(event.messages);
+    return;
+  }
+  if (event.kind !== "omp") throw new Error(`the thread host sent a ${event.kind} event`);
+  const type = isObject(event.frame) ? event.frame.type : undefined;
+  const decoder = typeof type === "string" ? FRAMES[type] : undefined;
+  if (decoder === undefined) throw new Error(`no decoder for frame ${String(type)}`);
+  decoder(event.frame);
+}
+
+/** A temporary pi environment: the init of a thread in it, with `PI_CODING_AGENT_DIR` and `PI_OFFLINE` set. */
+export class PiSandbox {
+  readonly root = mkdtempSync(join(tmpdir(), "omfp-thread-"));
+  private readonly saved = { dir: process.env.PI_CODING_AGENT_DIR, offline: process.env.PI_OFFLINE };
+
+  constructor() {
+    // Set before any worker starts: pi reads them where `agentDir` is not passed (its tool binaries, crash log).
+    process.env.PI_CODING_AGENT_DIR = join(this.root, "agent");
+    process.env.PI_OFFLINE = "1";
+  }
+
+  init(script: string): ThreadInit {
+    return {
+      threadId: "thread-1",
+      workspaceId: "workspace-1",
+      cwd: this.root,
+      sessionDir: join(this.root, "sessions"),
+      agentDir: join(this.root, "agent"),
+      model: { faux: script },
+    };
+  }
+
+  dispose(): void {
+    restore("PI_CODING_AGENT_DIR", this.saved.dir);
+    restore("PI_OFFLINE", this.saved.offline);
+    rmSync(this.root, { recursive: true, force: true });
+  }
+}
+
+function restore(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
+/** One line per transcript message: its role and its text, tool calls and tool results. */
+export function summary(messages: readonly AgentMessage[]): string[] {
+  return messages.map((message) => {
+    const content: unknown = message.content;
+    const blocks: unknown[] =
+      typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
+    const parts = blocks.map((block) => {
+      if (!isObject(block)) return String(block);
+      return block.type === "toolCall"
+        ? `call ${String(block.name)} ${JSON.stringify(block.arguments)}`
+        : String(block.text);
+    });
+    return `${message.role}: ${parts.join(" | ")}`;
+  });
+}
+
+/** The transcript of `state` as `summary` lines. */
+export function transcript(state: ThreadState): string[] {
+  return summary(state.transcript.map((entry) => entry.message));
+}

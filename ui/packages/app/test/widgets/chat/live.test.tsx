@@ -492,6 +492,19 @@ describe("live voice", () => {
     expect(screen.getByTestId("composer-input")).toHaveProperty("value", "half a thought");
   });
 
+  // spec: UI-537, UI-368
+  test("with the composer hidden, thread.abort still interrupts the agent's delegated work", async () => {
+    const live = renderLive();
+    await connected(live);
+    expect(screen.queryByTestId("composer")).toBeNull();
+    live.events({ kind: "omp", frame: { type: "agent_start" } });
+    await act(async () => {
+      expect(live.host.commands.run("thread.abort")).toBe(true);
+    });
+    expect(live.client.callsTo("thread.abort").map((call) => call.params)).toEqual([{ threadId: THREAD }]);
+    expect(live.client.callsTo("thread.live_stop")).toEqual([]);
+  });
+
   // spec: UI-185
   test("a failed or closed peer sends live_stop: omp cannot see it", async () => {
     for (const state of ["failed", "closed"] as const) {

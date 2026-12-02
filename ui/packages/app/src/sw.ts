@@ -111,8 +111,9 @@ function pathOf(url: string, origin: string): string {
 
 /**
  * The window a press of a notification going to `url` focuses: with a view's app path (`/app/…`), one at or under that
- * path; else one that is no view's app and not the `/kit` gallery (it has no notifications). The first such in
- * `clients`, which the browser lists the most recently focused first.
+ * path; else one that is no view's app, or a full one (`?full=1`, which shows every thread, UI-1021), and not the
+ * `/kit` gallery (it has no notifications). The first such in `clients`, which the browser lists the most recently
+ * focused first.
  */
 export function chooseClient<C extends { readonly url: string }>(
   clients: readonly C[],
@@ -128,7 +129,8 @@ export function chooseClient<C extends { readonly url: string }>(
   }
   return clients.find((client) => {
     const path = pathOf(client.url, origin);
-    return !`${path}/`.startsWith(APP_PREFIX) && path !== "/kit";
+    const full = new URL(client.url, origin).searchParams.get("full") === "1";
+    return (full || !`${path}/`.startsWith(APP_PREFIX)) && path !== "/kit";
   });
 }
 

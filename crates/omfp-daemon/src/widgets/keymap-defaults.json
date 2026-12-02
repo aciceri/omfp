@@ -1052,6 +1052,13 @@
       ]
     },
     {
+      "id": "view.appFull",
+      "title": "Open omfp as an app opening on a new thread in this view, which the browser can install; threads and views stay (:app-full)",
+      "aliases": [
+        "app-full"
+      ]
+    },
+    {
       "id": "view.focus",
       "title": "Focus the view where it was last (View mode: the keys go to its widget)",
       "aliases": []

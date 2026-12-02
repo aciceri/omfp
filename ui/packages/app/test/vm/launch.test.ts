@@ -82,4 +82,17 @@ describe("a view's app", () => {
       "Chat & co",
     ]);
   });
+
+  // spec: UI-1021
+  test("`?full=1` makes a full app, and its path reads back as one", () => {
+    expect(appRoute("/app/Home/web", "?name=Web&full=1")).toEqual({ workspace: "Home", view: "web", full: true });
+    // Any other value, or none, is the view's plain app.
+    for (const search of ["", "?full=0", "?full", "?name=full"]) {
+      expect(appRoute("/app/Home/web", search)).toEqual({ workspace: "Home", view: "web" });
+    }
+    const path = appPath({ workspace: "w1", view: "web", full: true }, "Web");
+    expect(path).toBe("/app/w1/web?name=Web&full=1");
+    const url = new URL(path, "https://omfp.example");
+    expect(appRoute(url.pathname, url.search)).toEqual({ workspace: "w1", view: "web", full: true });
+  });
 });

@@ -100,9 +100,9 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
   const local = fragmentLocal(window.location.hash);
   const host = createHost(client, storage === undefined ? { local } : { storage, local });
   // `#thread=`, `#workspace=`, `#view=`, `#prompt=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
-  // view's app (`/app/<workspace>/<view>`) opens on its view at every load (UI-1008).
+  // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).
   const launch = takeLaunch({ location: window.location, history: window.history });
-  const app = appRoute(window.location.pathname);
+  const app = appRoute(window.location.pathname, window.location.search);
   if (app !== undefined) {
     openApp(host, app);
   } else if (launch !== undefined) {

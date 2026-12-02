@@ -138,4 +138,13 @@ describe("the service worker", () => {
     expect(chooseClient(clients, undefined, ORIGIN)?.url).toBe(`${ORIGIN}/`);
     expect(chooseClient(clients.slice(0, 2), "/", ORIGIN)).toBeUndefined();
   });
+
+  // spec: UI-1021
+  test("client choice: a full app takes what an ordinary window takes, a plain view's app does not", () => {
+    const clients = (paths: readonly string[]) => paths.map((path) => ({ url: `${ORIGIN}${path}` }));
+    const all = clients(["/app/Home/web?name=Web", "/app/Home/web?name=Web&full=1", "/kit", "/"]);
+    expect(chooseClient(all, undefined, ORIGIN)?.url).toBe(`${ORIGIN}/app/Home/web?name=Web&full=1`);
+    expect(chooseClient(all, "/#thread=t1", ORIGIN)?.url).toBe(`${ORIGIN}/app/Home/web?name=Web&full=1`);
+    expect(chooseClient(clients(["/app/Home/web?name=Web", "/kit"]), undefined, ORIGIN)).toBeUndefined();
+  });
 });

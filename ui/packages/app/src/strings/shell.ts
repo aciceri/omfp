@@ -973,6 +973,8 @@ export const shell = {
     prevView: "Previous view",
     pickView: "Pick a view (Space v; fuzzy search, 1–9 or arrows and Enter)",
     viewApp: "Open the view as an app of its own, which the browser can install (:app)",
+    viewAppFull:
+      "Open omfp as an app opening on a new thread in this view, which the browser can install; threads and views stay (:app-full)",
     push: "Push notifications to this browser while no omfp window has the focus (:push [on|off])",
     widget:
       "Add a widget to the view or copy one into the workspace (:widget add <reference>, :widget copy <reference> [<name>])",

@@ -241,15 +241,17 @@ async fn app_page(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
     serve_static(state, PathBuf::new(), Page::Window { manifest }).await
 }
 
-/// The query of a view's app's manifest: the app's name (UI-1008).
+/// The query of a view's app's manifest: the app's name, and `full=1` for a full app (UI-1008, UI-1021).
 #[derive(Deserialize)]
 struct AppQuery {
     name: Option<String>,
+    full: Option<String>,
 }
 
 /// `GET /app/<workspace>/<view>/manifest.webmanifest` (UI-1008): the bundle's manifest made the view's app's: `id` and
 /// `scope` the app's path, `start_url` that path with the query, `name` and `short_name` the query's `name`, else the
-/// view. Made from the URL alone, like the page it is served without the token, so it tells nothing of the workspaces.
+/// view. A full app's `id` ends in `?full=1` (UI-1021), so a browser installs it next to the view's plain app. Made
+/// from the URL alone, like the page it is served without the token, so it tells nothing of the workspaces.
 async fn app_manifest(
     State(state): State<Arc<AppState>>,
     extract::Path((_, view)): extract::Path<(String, String)>,
@@ -282,8 +284,13 @@ async fn app_manifest(
     let start_url = uri
         .query()
         .map_or_else(|| base.to_owned(), |query| format!("{base}?{query}"));
+    let id = if query.full.as_deref() == Some("1") {
+        format!("{base}?full=1")
+    } else {
+        base.to_owned()
+    };
     for (key, value) in [
-        ("id", base),
+        ("id", id.as_str()),
         ("start_url", &start_url),
         ("scope", base),
         ("name", name),

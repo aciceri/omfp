@@ -17,6 +17,9 @@ The version's section is also the source of the GitHub release notes.
   threads, no view tabs) every time, with its own web app manifest named after the view, so the browser's *Install
   app* puts it on a phone's home screen next to omfp. `:app` (also in the phone's *Commands*) takes the window to the
   current view's app.
+- `:app-full` installs omfp as an app that opens on a new thread of the workspace in the current view every time,
+  but keeps the threads and the view tabs (`/app/<workspace>/<view>?full=1`), so a phone's home screen can start a
+  new conversation in one tap and still switch threads and views.
 - Notifications reach phones: omfp installed from Chrome on Android shows them, and while no omfp window has the focus
   the daemon sends them over Web Push, so they arrive with the app closed or the phone locked (threads that need you,
   fail or finish a turn, agents' `omfp_notify`, widgets' `notify`). Each browser subscribes once notifications are

@@ -3,7 +3,8 @@
  * workspace's draft thread once the live index lists the workspace, the view chosen with either, the prompt in the
  * draft's composer. An unknown workspace is reported in the window's errors. Until the frame shows the named thread's
  * or workspace's views, {@link LAUNCHING} keeps the window from showing the views standing in meanwhile (UI-223).
- * A view's app (`/app/<workspace>/<view>`, UI-1008) opens the same way and marks the window {@link APP_VIEW}.
+ * A view's app (`/app/<workspace>/<view>`, UI-1008; a full one, UI-1021) opens the same way and marks the window
+ * {@link APP_VIEW}.
  */
 
 import { INDEX_TOPIC } from "@omfp/protocol";
@@ -19,10 +20,10 @@ import { windowKey } from "./window-store.ts";
  * and clears this once it shows them; a thread or workspace the daemon lacks clears it too. */
 export const LAUNCHING = windowKey<boolean>("launching", false);
 
-/** The view this window is the app of (UI-1008, UI-1009); none in an ordinary window. */
+/** The view this window is the app of (UI-1008, UI-1009, UI-1021); none in an ordinary window. */
 export const APP_VIEW = windowKey<AppRoute | undefined>("appView", undefined);
 
-/** Opens the window as the app of `route`'s view: on its workspace's draft thread, showing the view (UI-1008). */
+/** Opens the window as the app of `route`'s view: on its workspace's draft thread, showing the view (UI-1008, UI-1021). */
 export function openApp(host: OmfpHost, route: AppRoute): void {
   host.window.set(APP_VIEW, route);
   applyLaunch(host, route);

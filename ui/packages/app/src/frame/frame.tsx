@@ -197,9 +197,10 @@ export function Frame({
   const revealColumn = useRevealColumn(breakpoint);
   useVisualViewport(breakpoint);
   const [leftOpen] = useWindowState(LEFT_OPEN);
-  // A view's app (UI-1009) shows its view alone: no left column, no view tabs, no thread in the mode line.
+  // A view's app (UI-1009) shows its view alone: no left column, no view tabs, no thread in the mode line; a full one
+  // (UI-1021) shows all of them.
   const [appView] = useWindowState(APP_VIEW);
-  const app = appView !== undefined;
+  const app = appView !== undefined && appView.full !== true;
   // A wide frame's column collapsed to nothing, as chosen on the view shown (UI-985, UI-224); narrow and phone frames
   // keep their strip and drawer.
   const leftCollapsed = useLeftCollapsed();

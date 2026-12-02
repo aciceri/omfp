@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use omfp_daemon::store::{Interruption, Store, StoreError, Thread, Workspace, new_id, now_ms};
+use omfp_daemon::store::{
+    Interruption, PushSubscription, Store, StoreError, Thread, Workspace, new_id, now_ms,
+};
 use omfp_protocol::{CreatedBy, TitleSource};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -20,16 +22,18 @@ fn user_version(path: &Path) -> i64 {
 }
 
 /// The `user_version` of a database with every migration applied.
-const LATEST: i64 = 16;
+const LATEST: i64 = 17;
 
 /// Every table of a database with every migration applied. Only metadata lives in the database: no transcript
 /// tables, no repositories of workspaces (DMN-022).
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 13] = [
     "activity",
     "interrupted_turns",
     "job_runs",
     "job_state",
     "prompt_history",
+    "push_key",
+    "push_subscriptions",
     "settings",
     "thread_forks",
     "thread_roots",
@@ -38,8 +42,13 @@ const TABLES: [&str; 11] = [
     "workspaces",
 ];
 
-/// Turns a database back into a version-12 one (the first release): no declared jobs, no interrupted turns.
-const BACK_TO_12: &str = "DROP TABLE job_runs; DROP TABLE job_state; DROP TABLE interrupted_turns; PRAGMA user_version = 12;";
+/// Undoes migration 17: no Web Push.
+const NO_PUSH: &str = "DROP TABLE push_key; DROP TABLE push_subscriptions;";
+
+/// Turns a database back into a version-12 one (the first release): no declared jobs, no interrupted turns, no Web
+/// Push.
+const BACK_TO_12: &str = "DROP TABLE job_runs; DROP TABLE job_state; DROP TABLE interrupted_turns; \
+                          DROP TABLE push_key; DROP TABLE push_subscriptions; PRAGMA user_version = 12;";
 
 fn tables(path: &Path) -> Vec<String> {
     let conn = raw(path);
@@ -306,7 +315,9 @@ fn migration_14_adds_interrupted_turns_kept_until_taken_and_gone_with_their_thre
         store.insert_thread(&other).unwrap();
     }
     raw(&db)
-        .execute_batch("DROP TABLE interrupted_turns; PRAGMA user_version = 13;")
+        .execute_batch(&format!(
+            "{NO_PUSH} DROP TABLE interrupted_turns; PRAGMA user_version = 13;"
+        ))
         .unwrap();
 
     let store = open(&dir);
@@ -353,7 +364,7 @@ fn migration_15_keeps_the_marks_as_daemon_stops_and_stores_what_interrupted_a_tu
     // The table as migration 14 left it, with a mark of a daemon of that version.
     raw(&db)
         .execute_batch(&format!(
-            "DROP TABLE interrupted_turns; {} INSERT INTO interrupted_turns VALUES ('{}', 10); PRAGMA user_version = 14;",
+            "{NO_PUSH} DROP TABLE interrupted_turns; {} INSERT INTO interrupted_turns VALUES ('{}', 10); PRAGMA user_version = 14;",
             include_str!("../src/store/0014_interrupted_turns.sql"),
             stopped.id
         ))
@@ -404,10 +415,10 @@ fn migration_16_drops_the_repositories_seen_in_workspaces_and_keeps_the_rest() {
     }
     // The table as the baseline made it, with a repository a daemon of version 15 recorded.
     raw(&db)
-        .execute_batch(
-            "CREATE TABLE seen_repositories (path TEXT PRIMARY KEY NOT NULL, last_seen_at INTEGER NOT NULL);
-             INSERT INTO seen_repositories VALUES ('/src/app', 10); PRAGMA user_version = 15;",
-        )
+        .execute_batch(&format!(
+            "{NO_PUSH} CREATE TABLE seen_repositories (path TEXT PRIMARY KEY NOT NULL, last_seen_at INTEGER NOT NULL);
+             INSERT INTO seen_repositories VALUES ('/src/app', 10); PRAGMA user_version = 15;"
+        ))
         .unwrap();
 
     let store = open(&dir);
@@ -415,4 +426,57 @@ fn migration_16_drops_the_repositories_seen_in_workspaces_and_keeps_the_rest() {
     assert_eq!(user_version(&db), LATEST);
     assert_eq!(tables(&db), TABLES);
     assert_eq!(store.workspaces().unwrap(), vec![ws]);
+}
+
+// spec: DMN-010, DMN-920, PRT-242
+#[test]
+fn migration_17_keeps_one_vapid_key_and_one_subscription_per_endpoint() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("omfp.db");
+    drop(open(&dir));
+    raw(&db)
+        .execute_batch(&format!("{NO_PUSH} PRAGMA user_version = 16;"))
+        .unwrap();
+
+    let store = open(&dir);
+
+    assert_eq!(user_version(&db), LATEST);
+    assert_eq!(tables(&db), TABLES);
+    assert_eq!(store.push_key().unwrap(), None);
+    assert_eq!(store.insert_push_key(b"first").unwrap(), b"first");
+    assert_eq!(
+        store.insert_push_key(b"second").unwrap(),
+        b"first",
+        "the key is generated once"
+    );
+    let device = |endpoint: &str, auth: &str, created_at| PushSubscription {
+        endpoint: endpoint.into(),
+        p256dh: "key".into(),
+        auth: auth.into(),
+        label: Some(auth.into()),
+        created_at,
+    };
+    store
+        .push_subscribe(&device("https://a", "a1", 10))
+        .unwrap();
+    store
+        .push_subscribe(&device("https://b", "b1", 20))
+        .unwrap();
+    store
+        .push_subscribe(&device("https://a", "a2", 30))
+        .unwrap();
+    assert_eq!(
+        store.push_subscriptions().unwrap(),
+        [device("https://b", "b1", 20), device("https://a", "a2", 10)],
+        "the same endpoint replaces its keys and keeps when it subscribed; the newest first"
+    );
+    assert!(store.push_unsubscribe("https://a").unwrap());
+    assert!(!store.push_unsubscribe("https://a").unwrap());
+    drop(store);
+    let store = open(&dir);
+    assert_eq!(store.push_key().unwrap().as_deref(), Some(&b"first"[..]));
+    assert_eq!(
+        store.push_subscriptions().unwrap(),
+        [device("https://b", "b1", 20)]
+    );
 }

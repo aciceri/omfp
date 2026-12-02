@@ -13,6 +13,7 @@ mod envelope;
 mod lists;
 mod mcp;
 pub mod method;
+mod notify;
 mod params;
 mod schema;
 mod session;
@@ -50,6 +51,10 @@ pub use mcp::{
     McpTool, McpTools, McpToolsParams, McpTransport,
 };
 pub use method::{Call, METHODS, Method, method_description, method_schemas};
+pub use notify::{
+    NotifySendParams, NotifySent, PushDevice, PushDevices, PushKey, PushSubscribeParams,
+    PushSubscriptionKeys, PushUnsubscribeParams, Urgency,
+};
 pub use params::{
     ApprovalMode, BashParams, BtwParams, CloseJobs, CompactParams, CompletePathParams,
     CopyWidgetParams, CreateThreadParams, CreateWorkspaceParams, DefineJobParams, Empty,

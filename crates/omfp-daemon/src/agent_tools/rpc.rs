@@ -116,7 +116,7 @@ mod tests {
 
         let tools = thread_tools(
             Arc::new(|_, _| Ok(())),
-            Arc::new(|_, _| Ok(())),
+            Arc::new(|_, _, _| Err(String::new())),
             Arc::new(|_| Ok(())),
             host.tools(&harness.thread, &harness.workspace),
         );

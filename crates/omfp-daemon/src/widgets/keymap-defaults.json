@@ -792,6 +792,13 @@
       ]
     },
     {
+      "id": "notifications.push",
+      "title": "Push notifications to this browser while no omfp window has the focus (:push [on|off])",
+      "aliases": [
+        "push"
+      ]
+    },
+    {
       "id": "pane.down",
       "title": "Focus the pane below",
       "aliases": []

@@ -1,5 +1,6 @@
 //! SQLite persistence (02-daemon, "Persistence"): workspace folders, threads and their roots, settings, widget state
-//! (DMN-086); the activity log and prompt history in `history`, declared jobs' runs in `jobs`.
+//! (DMN-086); the activity log and prompt history in `history`, declared jobs' runs in `jobs`, the Web Push key and
+//! subscriptions in `push`.
 //!
 //! Transcripts are not stored here (DMN-012): omp's session files in each thread's `session_dir` are the source of
 //! truth, and the folders inside a workspace are listed from its folder (DMN-022). All calls are blocking; the server
@@ -8,9 +9,11 @@
 mod history;
 mod jobs;
 mod migrate;
+mod push;
 
 pub use history::{Activity, ActivityQuery, NewActivity, PromptQuery, SentPrompt};
 pub use jobs::{FINISHED_RUNS_KEPT, JobState, RunEnd, RunOutput};
+pub use push::PushSubscription;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};

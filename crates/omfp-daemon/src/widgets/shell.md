@@ -65,8 +65,8 @@ The bar at the bottom of the view area, like vim's:
   the last 3 views shown in the workspace shows it at once as it was left (its widgets' content, typed text and the
   focus), then updates it;
 - at the right end the newest **notice** (`◆ title body`, `+n` when more wait): a thread that needs the user, failed
-  or finished while the user looked elsewhere, or what a widget, an init file or a thread's agent notified. `:notice`
-  or a click opens its thread; it goes after 8 s;
+  or finished while the user looked elsewhere, or what a widget, an init file, a job or a thread's agent notified.
+  `:notice` or a click opens its thread, or the page of the UI it names; it goes after 8 s;
 - last, once something was said, the **messages** button: it opens `:messages`;
 - after it, when the view has a side panel (`["tabs", { "id": "side" }, …]`, the default view's Canvas), *Hide panel*
   or *Show panel*: it hides or shows that panel in this window, remembered per workspace and view.
@@ -143,6 +143,7 @@ focus was before the line opened. Every built-in command id is a dotted `<area>.
 | `:help` | Every effective key and command, filterable (`?` too). |
 | `:describe-key`, `:describe-command <name>` | What a key runs and where it was bound; a command's names, keys and who registered it. |
 | `:notice` | Open the newest notice. |
+| `:push [on\|off]` | Push notifications to this browser (`notifications.push`): a browser window subscribes to the daemon's Web Push by itself once notifications are allowed (a phone's installed app over HTTPS included), and gets what an agent, widget, init file or job notifies while no omfp window has the focus, even closed. `:push off` stops that for this browser, `:push on` asks for the permission if needed and starts it again; alone it says how push stands. The desktop app's windows have no push. |
 | `:messages` | The notices and toasts that went by, newest first. |
 
 Widgets (`useCommand`) and init files (`omfp.command`) add commands to the same line while they are shown or loaded.

@@ -24,6 +24,7 @@ pub mod omp_binary;
 pub mod omp_mcp;
 pub mod omp_profile;
 pub mod paths;
+pub mod push;
 pub mod search;
 pub mod server;
 pub mod session_file;

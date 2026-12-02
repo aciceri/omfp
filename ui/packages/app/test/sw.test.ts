@@ -1,0 +1,141 @@
+/** L1: the service worker's push and press handling (`src/sw.ts`) over a fake worker scope. */
+
+import { describe, expect, test } from "bun:test";
+import {
+  chooseClient,
+  installServiceWorker,
+  NOTIFICATION_CLICK,
+  NOTIFICATION_ICON,
+  type PressedNotification,
+  parsePushMessage,
+  type WorkerClient,
+  type WorkerScope,
+} from "../src/sw.ts";
+
+const ORIGIN = "https://omfp.example";
+
+type Listener = (event: never) => void;
+
+/** A worker scope that records what it shows, focuses, posts and opens; `fire` dispatches an event and awaits it. */
+function fakeScope(urls: readonly string[]) {
+  const shown: Array<[string, NotificationOptions]> = [];
+  const opened: string[] = [];
+  const log: string[] = [];
+  const clients: WorkerClient[] = urls.map((url) => ({
+    url: `${ORIGIN}${url}`,
+    focus: async () => {
+      log.push(`focus ${url}`);
+    },
+    postMessage: (message) => log.push(`post ${url} ${JSON.stringify(message)}`),
+  }));
+  const listeners = new Map<string, Listener>();
+  const scope: WorkerScope = {
+    location: { origin: ORIGIN },
+    registration: {
+      showNotification: async (title, options) => {
+        shown.push([title, options]);
+      },
+    },
+    clients: {
+      matchAll: async () => clients,
+      openWindow: async (url) => {
+        opened.push(url);
+      },
+      claim: async () => {},
+    },
+    skipWaiting: async () => {},
+    addEventListener: (type: string, listener: Listener) => {
+      listeners.set(type, listener);
+    },
+  };
+  installServiceWorker(scope);
+  const fire = async (type: string, event: object) => {
+    const waits: Promise<unknown>[] = [];
+    listeners.get(type)?.({ ...event, waitUntil: (promise: Promise<unknown>) => waits.push(promise) } as never);
+    await Promise.all(waits);
+  };
+  const push = (text: string) => fire("push", { data: { text: () => text } });
+  const press = (tag: string, data: unknown) => {
+    const notification: PressedNotification = { tag, data, close: () => log.push(`close ${tag}`) };
+    return fire("notificationclick", { notification });
+  };
+  return { shown, opened, log, push, press };
+}
+
+describe("the service worker", () => {
+  // spec: UI-1011
+  test("a push shows its title and body with its tag, the app's icon, and where a press goes", async () => {
+    const worker = fakeScope([]);
+    await worker.push(
+      JSON.stringify({ title: "checkout", body: "needs you", tag: "t1", url: "/#thread=t1", threadId: "t1" }),
+    );
+    await worker.push(JSON.stringify({ title: "Build", body: "is green" }));
+    // Not a message of the daemon: nothing to show.
+    await worker.push("not json");
+    await worker.push(JSON.stringify({ title: "no body" }));
+    expect(worker.shown).toEqual([
+      [
+        "checkout",
+        { body: "needs you", tag: "t1", icon: NOTIFICATION_ICON, data: { url: "/#thread=t1", threadId: "t1" } },
+      ],
+      ["Build", { body: "is green", icon: NOTIFICATION_ICON, data: {} }],
+    ]);
+    expect(parsePushMessage(JSON.stringify({ title: "a", body: "b", tag: 3, extra: "x" }))).toEqual({
+      title: "a",
+      body: "b",
+    });
+  });
+
+  // spec: UI-1012
+  test("a press focuses a window that is no view's app and tells it; with none it opens the url", async () => {
+    const worker = fakeScope(["/app/Home/messages", "/"]);
+    await worker.press("t1", { threadId: "t1", url: "/#thread=t1" });
+    expect(worker.log).toEqual([
+      "close t1",
+      `post / ${JSON.stringify({ type: NOTIFICATION_CLICK, tag: "t1", threadId: "t1", url: "/#thread=t1" })}`,
+      "focus /",
+    ]);
+    expect(worker.opened).toEqual([]);
+
+    const apps = fakeScope(["/app/Home/messages"]);
+    await apps.press("t1", { threadId: "t1", url: "/#thread=t1" });
+    // A window's own notice carries its thread, no url: the new window opens on the thread.
+    await apps.press("notice-4", { tag: "notice-4", threadId: "t 2" });
+    await apps.press("x", {});
+    expect(apps.opened).toEqual(["/#thread=t1", "/#thread=t%202", "/"]);
+    expect(apps.log).toEqual(["close t1", "close notice-4", "close x"]);
+
+    // The `/kit` gallery has no notifications: never the window a press goes to.
+    const gallery = fakeScope(["/kit", "/kit/"]);
+    await gallery.press("t1", { threadId: "t1" });
+    expect([gallery.opened, gallery.log]).toEqual([["/#thread=t1"], ["close t1"]]);
+  });
+
+  // spec: UI-1012
+  test("a press going to a view's app focuses a window of that app, else opens it", async () => {
+    const worker = fakeScope(["/", "/app/Home/other", "/app/Home/messages"]);
+    await worker.press("chat", { url: "/app/Home/messages" });
+    expect(worker.log).toEqual([
+      "close chat",
+      `post /app/Home/messages ${JSON.stringify({ type: NOTIFICATION_CLICK, tag: "chat", url: "/app/Home/messages" })}`,
+      "focus /app/Home/messages",
+    ]);
+
+    const elsewhere = fakeScope(["/", "/app/Home/other"]);
+    await elsewhere.press("chat", { url: "/app/Home/messages" });
+    expect(elsewhere.opened).toEqual(["/app/Home/messages"]);
+
+    // A window's own notice (UI-1014) carries its tag in its data.
+    const own = fakeScope(["/"]);
+    await own.press("notice-3", { tag: "notice-3", threadId: "t2" });
+    expect(own.log[1]).toBe(`post / ${JSON.stringify({ type: NOTIFICATION_CLICK, tag: "notice-3", threadId: "t2" })}`);
+  });
+
+  // spec: UI-1012
+  test("client choice: the first matching window, a view's app by its path and the paths below it", () => {
+    const clients = ["/app/Home/messagesX", "/app/Home/messages/", "/"].map((path) => ({ url: `${ORIGIN}${path}` }));
+    expect(chooseClient(clients, "/app/Home/messages?name=Chat", ORIGIN)?.url).toBe(`${ORIGIN}/app/Home/messages/`);
+    expect(chooseClient(clients, undefined, ORIGIN)?.url).toBe(`${ORIGIN}/`);
+    expect(chooseClient(clients.slice(0, 2), "/", ORIGIN)).toBeUndefined();
+  });
+});

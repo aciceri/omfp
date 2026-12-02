@@ -355,10 +355,14 @@ function decodeWindowRequest(request: unknown): Decoded<WindowRequest> {
         : invalid("`login_input` needs a string `providerId`, `name` and `message`");
     }
     case "notify": {
-      const { threadId, title, body } = request;
-      return typeof threadId === "string" && typeof title === "string" && typeof body === "string"
-        ? valid({ kind: "notify", threadId, title, body })
-        : invalid("`notify` needs a string `threadId`, `title` and `body`");
+      const { threadId, title, body, url, tag } = request;
+      return isOptionalString(threadId) &&
+        typeof title === "string" &&
+        typeof body === "string" &&
+        isOptionalString(url) &&
+        isOptionalString(tag)
+        ? valid({ kind: "notify", threadId: threadId ?? null, title, body, url: url ?? null, tag: tag ?? null })
+        : invalid("`notify` needs a string `title` and `body`; `threadId`, `url` and `tag` are strings when given");
     }
     default:
       return invalid("unknown window request `kind`");

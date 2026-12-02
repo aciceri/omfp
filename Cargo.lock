@@ -2988,6 +2988,7 @@ dependencies = [
  "oxc_transformer",
  "portable-pty",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustix",
  "serde",

@@ -246,14 +246,16 @@ pub enum WindowRequest {
         message: String,
         placeholder: Option<String>,
     },
-    /// An agent's `omfp_notify` about thread `threadId` (DMN-125), sent to the user's most recently focused window when
-    /// no window subscribes the thread (DMN-375): the window shows `title` and `body` as a notice about the thread
-    /// (UI-936). A notice: the window does not answer it.
+    /// A notification for the user (`omfp_notify`, DMN-375; `notify.send`, PRT-240), sent to the user's focused window,
+    /// else the most recently focused one: the window shows `title` and `body` as a notice, about the thread `threadId`
+    /// if any (UI-936); pressing it goes to `url` if any. A notice: the window does not answer it.
     #[serde(rename_all = "camelCase")]
     Notify {
-        thread_id: String,
+        thread_id: Option<String>,
         title: String,
         body: String,
+        url: Option<String>,
+        tag: Option<String>,
     },
 }
 

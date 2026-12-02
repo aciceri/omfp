@@ -28,7 +28,7 @@ import type { OmfpHost, SdkClient } from "./host.tsx";
 import { type InitFile, InitViews } from "./init-views.ts";
 import { type JobActions, jobActions } from "./jobs.ts";
 import { classifyModule, type Importer } from "./modules.ts";
-import type { NoticeRequest } from "./notify.ts";
+import { type NotifyRequest, sendNotify } from "./notify.ts";
 
 const text = strings.init;
 
@@ -120,8 +120,12 @@ export interface InitApi {
    * `{ command, title }`, each run with the clicked target as its argument (UI-319); returns their removal.
    */
   contextMenu(menu: ContextMenu): () => void;
-  /** A notice in the mode line, or a system notification while the window has no focus (UI-194). */
-  notify(request: NoticeRequest): void;
+  /**
+   * Notifies the user through the daemon like `useNotify()` (UI-1018): the focused omfp window shows it, the user's
+   * phones get it while no window has the focus (always with `urgency: "high"`); this window shows it when it cannot
+   * reach the daemon.
+   */
+  notify(request: NotifyRequest): void;
   /** Calls `listener` whenever a thread starts needing the user, fails, or finishes a turn; returns its removal. */
   on(event: ThreadEventKind, listener: (thread: ThreadSummary) => void): () => void;
   /**
@@ -465,7 +469,7 @@ export class InitFiles {
         );
       },
       contextMenu: (menu) => this.#own(run, host.contextMenus.register(menu, run.file)),
-      notify: (request) => host.notices.notify(request),
+      notify: (request) => sendNotify(host, request),
       on: (event: InitEventKind, listener: (value: never) => void) => {
         // Each kind's listener gets that kind's value (`emit`'s overloads).
         const entry: Listener = { event, listener: listener as (value: ThreadSummary | RunInfo) => void };

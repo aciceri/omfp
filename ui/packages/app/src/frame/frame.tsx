@@ -66,6 +66,8 @@ import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
 import { PaneCommands } from "./pane-commands.tsx";
+import type { PushBrowser } from "./push.ts";
+import { PushCommand } from "./push-command.tsx";
 import { LEFT_OPEN, MOBILE_AREA } from "./responsive.ts";
 import {
   Areas,
@@ -104,6 +106,8 @@ export interface FrameProps {
   readonly keyTimers?: KeyTimers;
   /** The Notification API; none by default (main.tsx passes the browser's). */
   readonly notifications?: NotificationPort;
+  /** The browser's Web Push (UI-1015); none by default (main.tsx passes it in browsers). */
+  readonly push?: PushBrowser;
   readonly hasFocus?: () => boolean;
   readonly focusWindow?: () => void;
   /** Timers of the out-of-sight widget checks agents ask for (UI-353); the global timers by default. */
@@ -120,6 +124,7 @@ export function Frame({
   now = performanceNow,
   keyTimers = globalKeyTimers,
   notifications,
+  push,
   hasFocus = documentHasFocus,
   focusWindow = focusThisWindow,
   checkTimers,
@@ -327,6 +332,7 @@ export function Frame({
           <PaneCommands />
           <ContextMenuLayer />
           <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
+          <PushCommand push={push} />
           <AgentFiles />
           <AgentNotices />
           <OpenedUrls />

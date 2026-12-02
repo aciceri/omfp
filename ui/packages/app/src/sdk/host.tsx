@@ -23,7 +23,7 @@ import { type FrameScheduler, FrameStore, type ModelSource, type Snapshot } from
 import { InitFiles } from "./init.ts";
 import { browserLiveMedia, LiveClient, type LiveMedia } from "./live.ts";
 import { browserImporter, type Importer, WidgetModules } from "./modules.ts";
-import { Notices, type NoticeTimers } from "./notify.ts";
+import { type Navigate, Notices, type NoticeTimers } from "./notify.ts";
 import { type ReportTimers, WidgetReporter } from "./reports.ts";
 import { ResultCache } from "./results.ts";
 import { type KeyValueStorage, WindowStore } from "./window-store.ts";
@@ -220,6 +220,8 @@ export interface HostOptions {
   readonly filePoll?: FilePoll;
   /** The browser APIs of live voice; default: the browser's (tests pass a fake peer and microphone). */
   readonly liveMedia?: LiveMedia;
+  /** How opening a notice goes to its `url` (UI-1019); default: `location.assign`, unless the window is on its path. */
+  readonly navigate?: Navigate;
   /** The window runs on the daemon's machine (`#local=1`, UI-188): without WebRTC it starts omp's own live session. */
   readonly local?: boolean;
 }
@@ -248,7 +250,7 @@ export function createHost(client: SdkClient, options: HostOptions = {}): OmfpHo
       window,
       media: options.liveMedia ?? browserLiveMedia(options.local ?? false),
     }),
-    notices: new Notices(window, options.noticeTimers),
+    notices: new Notices(window, options.noticeTimers, options.navigate),
     init: new InitFiles(() => host, importer),
     results: new ResultCache(),
   };

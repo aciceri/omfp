@@ -1,10 +1,14 @@
-/** L4: the notifications an agent sends with `omfp_notify` (UI-215, DMN-125), over a fake client. */
+/**
+ * L4: the notifications the daemon sends the window: an agent's `omfp_notify` (UI-215, DMN-125) and `notify` window
+ * requests (UI-936, UI-1019), and presses of notifications the service worker reports (UI-1020), over a fake client.
+ */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, screen } from "@testing-library/react";
 import { Frame, type FrameProps } from "../../src/frame/frame.tsx";
 import type { NotificationPort } from "../../src/frame/notifications.ts";
 import { NOTICES, type Notice, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
+import { leadsElsewhere } from "../../src/sdk/notify.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
@@ -24,12 +28,14 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:workspace", stub("workspace")],
 ]);
 
-/** A frame on connection 1 (the fake `system.hello`) with `t1` selected and both threads followed. */
-function setup(props: FrameProps) {
+/** A frame on connection 1 (the fake `system.hello`) with `t1` selected and both threads followed; notices' urls go
+ * to `navigated`. */
+function setup(props: FrameProps, navigated: string[] = []) {
   const base = testHost(undefined, {
     importer: () => new Promise<unknown>(() => {}),
     reportTimers: new ManualTimers(),
     noticeTimers: new ManualTimers(),
+    navigate: (url) => navigated.push(url),
   });
   base.client.answers.set("widgets.report", () => ({}));
   const test = renderWithHost(<Frame registry={registry} now={() => 0} {...props} />, base);
@@ -160,5 +166,85 @@ describe("notifications the agent sends", () => {
       screen.getByTestId("mode-notice").click();
     });
     expect(test.host.window.get(SELECTED_THREAD)).toBe("t3");
+  });
+
+  // spec: UI-1019, UI-936
+  test("a notify window request without a thread is a plain notice; opening it goes to its url", () => {
+    const shown: Array<{ notice: Notice; click: () => void }> = [];
+    const navigated: string[] = [];
+    let focused = true;
+    const test = setup({ notifications: grantedPort(shown), hasFocus: () => focused }, navigated);
+    const request = (id: string, title: string, extra: object) =>
+      act(() =>
+        test.client.windowRequest({
+          type: "window_request",
+          id,
+          request: { kind: "notify", title, body: "3 new", ...extra },
+        }),
+      );
+
+    request("w1", "Messages", { url: "/app/Home/messages", tag: "inbox" });
+    test.flush();
+    expect(modeNotice()?.slice(0, 2)).toEqual(["info", undefined]);
+    expect(screen.getByTestId("live-region").textContent).toBe("Messages 3 new");
+    // A newer notice with the same tag replaces it.
+    request("w2", "Messages again", { url: "/app/Home/messages", tag: "inbox" });
+    test.flush();
+    expect(test.host.window.get(NOTICES).map((notice) => [notice.title, notice.url, notice.tag])).toEqual([
+      ["Messages again", "/app/Home/messages", "inbox"],
+    ]);
+    act(() => {
+      screen.getByTestId("mode-notice").click();
+    });
+    expect(navigated).toEqual(["/app/Home/messages"]);
+    expect(test.host.window.get(SELECTED_THREAD)).toBe("t1");
+
+    focused = false;
+    request("w3", "Deploy", { url: "/app/Ops/deploys", threadId: null });
+    test.flush();
+    expect(shown.map(({ notice }) => [notice.title, notice.threadId, notice.url])).toEqual([
+      ["Deploy", undefined, "/app/Ops/deploys"],
+    ]);
+    act(() => shown[0]?.click());
+    expect(navigated).toEqual(["/app/Home/messages", "/app/Ops/deploys"]);
+  });
+
+  // spec: UI-1020
+  test("a press of a notification the window did not show, reported here by the worker, opens its thread or url", () => {
+    const listeners: Array<(target: { threadId?: string; url?: string }) => void> = [];
+    const navigated: string[] = [];
+    let focusedWindow = 0;
+    const port: NotificationPort = {
+      ...grantedPort([]),
+      onWorkerClick: (listener) => {
+        listeners.push(listener);
+        return () => listeners.splice(listeners.indexOf(listener), 1);
+      },
+    };
+    const test = setup(
+      {
+        notifications: port,
+        hasFocus: () => false,
+        focusWindow: () => {
+          focusedWindow += 1;
+        },
+      },
+      navigated,
+    );
+    act(() => listeners.at(-1)?.({ threadId: "t2", url: "/#thread=t2" }));
+    expect(test.host.window.get(SELECTED_THREAD)).toBe("t2");
+    act(() => listeners.at(-1)?.({ url: "/app/Home/messages" }));
+    expect(navigated).toEqual(["/app/Home/messages"]);
+    expect(focusedWindow).toBe(2);
+  });
+
+  // spec: UI-1019
+  test("a notice's url loads in the window only when it is another page", () => {
+    const here = "https://omfp.example/app/Home/messages/?name=Chat#x";
+    expect(leadsElsewhere("/app/Home/messages", here)).toBe(false);
+    expect(leadsElsewhere("/app/Home/messages?name=Other", here)).toBe(false);
+    expect(leadsElsewhere("/#thread=t1", "https://omfp.example/")).toBe(false);
+    expect(leadsElsewhere("/app/Home/other", here)).toBe(true);
+    expect(leadsElsewhere("/", here)).toBe(true);
   });
 });

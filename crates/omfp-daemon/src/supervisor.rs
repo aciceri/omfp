@@ -15,7 +15,7 @@ use std::time::Duration;
 use omfp_core::{
     LiveOwner, NotifyRequest, OpenFileRequest, ProcessState, SessionInfo, ThreadEvent, ThreadState,
 };
-use omfp_protocol::{RestartReason, TitleSource};
+use omfp_protocol::{NotifySent, RestartReason, TitleSource, Urgency};
 use omp_rpc::{
     ExtensionUiRequest, FollowUpCommand, GetMessagesResult, LiveLevelsEvent, PromptCommand,
     RpcAgentEvent, RpcNotification, SetModelCommand, SteerCommand,
@@ -118,9 +118,10 @@ const LEVELS_BUFFER: usize = 8;
 pub const NO_WINDOW: &str = "No omfp window shows this thread, so the file cannot be opened: give the user its path \
                              instead, or ask them to open the thread in omfp and try again.";
 
-/// What `omfp_notify` answers when no omfp window is connected at all (DMN-126).
-pub const NOTIFY_NO_WINDOW: &str = "No omfp window is open, so the user cannot be notified: say it in your reply \
-                                    instead; they will read it when they open the thread.";
+/// What `omfp_notify` answers when neither an omfp window nor a device got the notification (DMN-126, DMN-917).
+pub const NOTIFY_NO_WINDOW: &str = "No omfp window is open and no device takes push notifications, so the user cannot \
+                                    be notified: say it in your reply instead; they will read it when they open the \
+                                    thread.";
 
 /// Default `--max-processes`: concurrent omp processes (DMN-038).
 pub const DEFAULT_MAX_PROCESSES: usize = 64;
@@ -571,9 +572,9 @@ struct Inner {
     /// Backs the agent tools of every thread launched from now on (AGT-040, DMN-151); set and dropped like
     /// `widget_host`.
     agent_host: Mutex<Option<Arc<dyn host_tools::AgentHost>>>,
-    /// Notifies the user in their most recently focused window, the last step of `omfp_notify` (DMN-375); set by the
-    /// server once its windows exist.
-    focused_notify: Mutex<Option<host_tools::FocusedNotify>>,
+    /// Notifies the user in their most recently focused window, the last step of `omfp_notify` (DMN-375), and on
+    /// their devices (DMN-917); set by the server once its windows exist.
+    notify_host: Mutex<Option<Arc<dyn host_tools::NotifyHost>>>,
     shutting_down: AtomicBool,
     /// Held (shared) while a message's admission clears a thread's interrupted mark, and exclusively while the shutdown
     /// marks the unsettled threads, so a clear never deletes a mark the shutdown just wrote (DMN-370, DMN-373).
@@ -703,7 +704,7 @@ impl Supervisor {
                 workspace_watchers: Mutex::new(HashMap::new()),
                 widget_host: Mutex::new(None),
                 agent_host: Mutex::new(None),
-                focused_notify: Mutex::new(None),
+                notify_host: Mutex::new(None),
                 shutting_down: AtomicBool::new(false),
                 interrupted_marks: tokio::sync::RwLock::new(()),
                 login: Mutex::new(None),
@@ -725,9 +726,10 @@ impl Supervisor {
         *lock(&self.inner.agent_host) = Some(host);
     }
 
-    /// Gives `omfp_notify` the user's most recently focused window as its last resort (DMN-375).
-    pub fn set_focused_notify(&self, notify: host_tools::FocusedNotify) {
-        *lock(&self.inner.focused_notify) = Some(notify);
+    /// Gives `omfp_notify` the user's most recently focused window as its last resort (DMN-375) and their devices
+    /// (DMN-917).
+    pub fn set_notify_host(&self, host: Arc<dyn host_tools::NotifyHost>) {
+        *lock(&self.inner.notify_host) = Some(host);
     }
 
     /// Ids of threads whose agent finished a tool execution (`tool_execution_end`).
@@ -805,17 +807,42 @@ impl Supervisor {
     /// Notifies the user about thread `id` (DMN-125, DMN-375): a `notify` event naming the connection of the window
     /// the user last used on the thread, which the window shows as a notice about the thread (UI-215); else one
     /// naming the window that last subscribed the thread and now only keeps it (DMN-357); else a `notify` window
-    /// request to the user's most recently focused window, whatever it shows (UI-936). With no window connected at
-    /// all the error tells the agent what to do instead (DMN-126).
-    pub fn notify(&self, id: &str, title: &str, body: &str) -> Result<(), String> {
-        let event = |connection| {
-            ThreadEvent::Notify(NotifyRequest {
-                id: new_id(),
-                connection,
-                title: title.to_owned(),
-                body: body.to_owned(),
-            })
-        };
+    /// request to the user's most recently focused window, whatever it shows (UI-936). Then a push to the user's
+    /// devices while no window has the focus, or with `urgency` high (DMN-917). The error, when neither a window nor
+    /// a device got it, tells the agent what to do instead (DMN-126); a window too busy to take it is the error only
+    /// when no device got it either.
+    pub fn notify(
+        &self,
+        id: &str,
+        title: &str,
+        body: &str,
+        urgency: Urgency,
+    ) -> Result<NotifySent, String> {
+        let host = lock(&self.inner.notify_host).clone();
+        let window = self.notify_window(id, title, body, host.as_deref());
+        let devices = host.map_or(0, |host| host.push(id, title, body, urgency));
+        match window {
+            Ok(true) => Ok(NotifySent {
+                window: true,
+                devices,
+            }),
+            _ if devices > 0 => Ok(NotifySent {
+                window: false,
+                devices,
+            }),
+            Ok(false) => Err(NOTIFY_NO_WINDOW.to_owned()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The window part of [`Self::notify`]: `Ok(false)` when no window is connected at all.
+    fn notify_window(
+        &self,
+        id: &str,
+        title: &str,
+        body: &str,
+        host: Option<&dyn host_tools::NotifyHost>,
+    ) -> Result<bool, String> {
         if let Some(actor) = self.lookup(id) {
             let connection = {
                 let watchers = lock(&actor.watchers);
@@ -827,16 +854,19 @@ impl Supervisor {
                     .map(|watcher| watcher.connection)
             };
             if let Some(connection) = connection {
-                self.push(&actor, event(connection));
-                return Ok(());
+                self.push(
+                    &actor,
+                    ThreadEvent::Notify(NotifyRequest {
+                        id: new_id(),
+                        connection,
+                        title: title.to_owned(),
+                        body: body.to_owned(),
+                    }),
+                );
+                return Ok(true);
             }
         }
-        let focused = lock(&self.inner.focused_notify).clone();
-        match focused.map(|notify| notify(id, title, body)) {
-            Some(Ok(true)) => Ok(()),
-            Some(Err(error)) => Err(error),
-            Some(Ok(false)) | None => Err(NOTIFY_NO_WINDOW.to_owned()),
-        }
+        host.map_or(Ok(false), |host| host.focused_window(id, title, body))
     }
 
     /// Pushes the event `request` makes for the connection of the window the user last used on thread `id`

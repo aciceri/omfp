@@ -3,12 +3,14 @@
  * `background` (default) a system notification while the window does not have focus, a mode-line notice while it
  * has; `always` adds the system notification while it has focus too; `never` shows neither. A notice about the
  * thread the user is on is dropped while the window has focus, unless its agent asked for it (`onThread`, UI-215);
- * visiting a thread clears its notices. Thread changes become notices here (`notifications.ts`), agents' requests in
- * `agent-notices.tsx`; widgets add theirs with `notify` (`sdk/notify.ts`).
+ * visiting a thread clears its notices. Thread changes become notices here (`notifications.ts`), the notifications the
+ * daemon sends the window (agents', widgets', init files') in `agent-notices.tsx`. A click on a system notification —
+ * the window's own, or one the service worker says was pressed for this window (a push, UI-1020) — focuses the window
+ * and selects its thread, else goes to its `url` (UI-1019).
  */
 
 import type { ThreadSummary } from "@omfp/protocol";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useRef } from "react";
 import {
   DEFAULT_NOTIFICATIONS,
   SELECTED_THREAD,
@@ -40,6 +42,17 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
   const [selected] = useWindowState(SELECTED_THREAD);
   const previous = useRef<ReadonlyMap<string, ThreadSummary> | undefined>(undefined);
   useAskPermission(mode === "never" ? undefined : port);
+  const open = useCallback(
+    (target: { readonly threadId?: string | undefined; readonly url?: string | undefined }) => {
+      focusWindow();
+      if (target.threadId !== undefined) {
+        actions.select(target.threadId);
+      } else if (target.url !== undefined) {
+        notices.go(target.url);
+      }
+    },
+    [focusWindow, actions, notices],
+  );
   useEffect(
     () =>
       notices.route((notice) => {
@@ -57,12 +70,7 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
         }
         const system =
           port !== undefined && port.permission() === "granted" && (mode === "always" || !focused) ? port : undefined;
-        system?.show(notice, () => {
-          focusWindow();
-          if (notice.threadId !== undefined) {
-            actions.select(notice.threadId);
-          }
-        });
+        system?.show(notice, () => open(notice));
         // Without focus the mode line keeps it only when no system notification could be shown; the window's
         // messages keep it either way (UI-521).
         if (focused || system === undefined) {
@@ -75,8 +83,9 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
           notices.remember(notice.tone, notice.body, notice.title);
         }
       }),
-    [notices, window, port, mode, hasFocus, focusWindow, actions, announce],
+    [notices, window, port, mode, hasFocus, open, announce],
   );
+  useEffect(() => port?.onWorkerClick?.(open), [port, open]);
   useEffect(() => {
     const before = previous.current;
     previous.current = threads;

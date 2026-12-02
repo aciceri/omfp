@@ -351,16 +351,22 @@ describe("session", () => {
     expect(methods(server.frames())).toEqual([]);
   });
 
-  // spec: DMN-375
-  test("an agent's notify window request reaches the listener; one missing a field is dropped", () => {
+  // spec: DMN-375, PRT-240
+  test("a notify window request reaches the listener with its thread, url and tag; one missing a field is dropped", () => {
     const [rig, server] = following();
     const seen: unknown[] = [];
     const stop = rig.client.onWindowRequest((frame) => seen.push(frame));
-    const request = { kind: "notify", threadId: "t9", title: "Key", body: "Load it" };
-    server.send({ type: "window_request", id: "n1", request });
-    server.send({ type: "window_request", id: "n2", request: { kind: "notify", threadId: "t9", title: "Key" } });
+    const agent = { kind: "notify", threadId: "t9", title: "Key", body: "Load it" };
+    const widget = { kind: "notify", threadId: null, title: "Build", body: "green", url: "/app/w/ci", tag: "ci" };
+    server.send({ type: "window_request", id: "n1", request: agent });
+    server.send({ type: "window_request", id: "n2", request: widget });
+    server.send({ type: "window_request", id: "n3", request: { kind: "notify", threadId: "t9", title: "Key" } });
+    server.send({ type: "window_request", id: "n4", request: { ...widget, url: 3 } });
     stop();
-    expect(seen).toEqual([{ type: "window_request", id: "n1", request }]);
+    expect(seen).toEqual([
+      { type: "window_request", id: "n1", request: { ...agent, url: null, tag: null } },
+      { type: "window_request", id: "n2", request: widget },
+    ]);
   });
 
   // spec: PRT-022

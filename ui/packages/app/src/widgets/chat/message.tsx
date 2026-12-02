@@ -262,18 +262,29 @@ function StreamingMarkdown({
   );
 }
 
-/** Thinking: live and settled have distinct labels; the disclosure stays collapsed unless the user chose otherwise. */
+/** Summary sections have a bold-only line. Use the latest complete title live, the first once settled (UI-694). */
+function thinkingTitle(thinking: string, live: boolean): string | undefined {
+  const sections = /^ {0,3}\*\*([^*\s](?:[^*\r\n]*[^*\s])?)\*\*[ \t]*\r?$/gm;
+  let title: string | undefined;
+  for (let section = sections.exec(thinking); section !== null; section = sections.exec(thinking)) {
+    title = section[1];
+    if (!live) break;
+  }
+  return title;
+}
+
+/** Thinking stays collapsed unless the user chose otherwise; only the expanded body renders Markdown (UI-041). */
 function ThinkingBlock({ cardKey, text: thinking, live }: { cardKey: string; text: string; live: boolean }) {
   const [expanded, setExpanded] = useExpanded(cardKey, false);
   return (
     <Thinking
       data-testid="thinking"
       data-live={live ? "true" : undefined}
-      label={live ? text.thinkingLive : text.thought}
+      label={thinkingTitle(thinking, live) ?? (live ? text.thinkingLive : text.thought)}
       expanded={expanded}
       onExpandedChange={setExpanded}
     >
-      {thinking}
+      <Markdown text={thinking} />
     </Thinking>
   );
 }

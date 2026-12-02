@@ -32,6 +32,8 @@ The version's section is also the source of the GitHub release notes.
 
 - The README opens with a one-minute video of omfp: an inbox as a deck of cards, a review room for a pull request and
   a video editor, each built by an agent on request (real views, staged data).
+- Thinking blocks show their section title without opening the block, including OpenAI's short summaries. Open a
+  block to read the full text with Markdown formatting.
 
 ### Fixed
 

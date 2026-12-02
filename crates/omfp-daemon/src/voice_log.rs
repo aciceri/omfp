@@ -39,10 +39,13 @@ pub struct Spoken {
 }
 
 impl Spoken {
-    /// The turns of a session's `lines` (`live_transcript`, PRT-052), `None` when nobody said anything.
+    /// The turns of a session's `lines` (`live_transcript`, PRT-052) from the user's first one on, `None` when the user
+    /// said nothing: what the voice said before is its own unasked talk after the context appends, never heard
+    /// (UI-533), so no part of the conversation.
     #[must_use]
     pub fn from_lines(lines: &[LiveLine]) -> Option<Self> {
-        let turns: Vec<(&'static str, String)> = lines
+        let first = lines.iter().position(|line| line.role == LiveRole::User)?;
+        let turns: Vec<(&'static str, String)> = lines[first..]
             .iter()
             .filter_map(|line| {
                 let text = line.text.trim();
@@ -180,16 +183,36 @@ mod tests {
         );
     }
 
-    // spec: DMN-113
+    // spec: DMN-113, UI-534
     #[test]
-    fn a_silent_session_records_nothing() {
+    fn a_session_the_user_said_nothing_in_records_nothing() {
         assert_eq!(Spoken::from_lines(&[]), None);
         assert_eq!(Spoken::from_lines(&[line(LiveRole::User, " ")]), None);
+        // The voice's unasked talk alone is no conversation.
+        assert_eq!(
+            Spoken::from_lines(&[line(LiveRole::Assistant, "Mm-hmm. I'm omfp's voice.")]),
+            None
+        );
         assert!(
-            Spoken::from_lines(&[line(LiveRole::Assistant, "Ciao!")])
+            Spoken::from_lines(&[line(LiveRole::User, "Ciao!")])
                 .unwrap()
                 .command()
                 .contains("Voice conversation · 1 turn\\n")
+        );
+    }
+
+    // spec: DMN-113, UI-534
+    #[test]
+    fn the_conversation_starts_at_the_users_first_line() {
+        let spoken = Spoken::from_lines(&[
+            line(LiveRole::Assistant, "Mm-hmm. I'm omfp's voice."),
+            line(LiveRole::User, "Quanto fa due più due?"),
+            line(LiveRole::Assistant, "Quattro."),
+        ])
+        .unwrap();
+        assert_eq!(
+            spoken.lines(),
+            "User: Quanto fa due più due?\nAssistant: Quattro."
         );
     }
 

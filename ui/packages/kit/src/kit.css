@@ -121,7 +121,6 @@
   .omfp-option__meta,
   .omfp-menu__label,
   .omfp-option__label,
-  .omfp-live__line,
   .omfp-web-frame__url,
   .omfp-tool__arg,
   .omfp-resolved__question,
@@ -1453,9 +1452,16 @@
     gap: var(--omfp-s1);
   }
 
+  /* Wrapped; past 5 lines its start is cut, so the latest words stay in view (UI-534). */
   .omfp-live__line {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    max-block-size: 5lh;
+    overflow: hidden;
     margin: 0;
     color: var(--omfp-on-surface);
+    overflow-wrap: break-word;
   }
 
   .omfp-live__line[data-role="user"] {

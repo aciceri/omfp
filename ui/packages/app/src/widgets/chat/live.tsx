@@ -155,6 +155,16 @@ export function LiveVoicePanel({ threadId, state }: { threadId: string; state: T
 }
 
 /**
+ * `:live` (`live.toggle`, UI-108) while the live panel replaces the composer and its mic (UI-537): it ends this
+ * window's session on `threadId`.
+ */
+export function LiveToggleCommand({ threadId }: { threadId: string }) {
+  const [live] = useLive();
+  useCommand({ id: "live.toggle", title: text.toggle, aliases: ["live"], run: () => live.endThread(threadId) });
+  return null;
+}
+
+/**
  * The composer's mic button (UI-180): starts a live session, ends the running one, or says why it cannot start. It
  * registers `:live` (`live.toggle`, UI-108), which does the same from the keyboard, the Commands sheet and `/live`.
  */

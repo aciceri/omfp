@@ -95,7 +95,7 @@ import { Attachments } from "./attachments.tsx";
 import { useCompletions } from "./completion.tsx";
 import { usePromptHistory } from "./history.ts";
 import { useLineKeys } from "./line-keys.ts";
-import { DraftMicButton, LiveVoicePanel, MicButton } from "./live.tsx";
+import { DraftMicButton, LiveToggleCommand, LiveVoicePanel, MicButton } from "./live.tsx";
 import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
@@ -108,6 +108,7 @@ const text = strings.chat.composer;
 export function ComposerWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
   const [draft] = useWindowState(DRAFT_THREAD);
+  const [, live] = useLive();
   if (threadId === undefined && draft !== undefined) {
     return (
       <div className="omfp-composer-area">
@@ -128,22 +129,60 @@ export function ComposerWidget(_props: WidgetProps) {
         : activity?.kind === "working"
           ? text.activity.working
           : undefined;
+  // While this window talks on the thread the panel replaces the composer (UI-537); the draft stays in the window, and
+  // `:live` and `thread.abort` (UI-368: Ctrl-C, e.g. on work the voice delegated) stay registered.
+  const talking = (live.local.kind === "starting" || live.local.kind === "running") && live.local.threadId === threadId;
   return (
     <div className="omfp-composer-area">
       <LiveVoicePanel threadId={threadId} state={state} />
       <QueueChips threadId={threadId} state={state} />
-      <Composer
-        key={threadId}
-        threadId={threadId}
-        busy={isBusy(state)}
-        abortable={canAbort(state)}
-        commands={state.commands}
-        {...(activity === undefined || activityLabel === undefined
-          ? {}
-          : { activityKey: activity.key, activityKind: activity.kind, activityLabel })}
-      />
+      {talking ? (
+        <>
+          <LiveToggleCommand threadId={threadId} />
+          <ThreadAbortCommand threadId={threadId} abortable={canAbort(state)} />
+        </>
+      ) : (
+        <Composer
+          key={threadId}
+          threadId={threadId}
+          busy={isBusy(state)}
+          abortable={canAbort(state)}
+          commands={state.commands}
+          {...(activity === undefined || activityLabel === undefined
+            ? {}
+            : { activityKey: activity.key, activityKind: activity.kind, activityLabel })}
+        />
+      )}
     </div>
   );
+}
+
+/** `thread.abort` while the composer is hidden (UI-537). */
+function ThreadAbortCommand({ threadId, abortable }: { threadId: string; abortable: boolean }) {
+  useThreadAbort(threadId, abortable);
+  return null;
+}
+
+/**
+ * Registers `thread.abort` (UI-368) on `threadId`, enabled while `abortable`, and returns it: `thread.abort`, then the
+ * steering and follow-up messages omp gives back go into the thread's draft.
+ */
+function useThreadAbort(threadId: string, abortable: boolean): () => void {
+  const call = useCall();
+  const announce = useAnnounce();
+  const [, setDraft] = useWindowState(draftKey(threadId));
+  const abort = useCallback(() => {
+    call("thread.abort", { threadId }).then(
+      (result) => {
+        const { steering, followUp } = restoredTexts(result);
+        setDraft((previous) => ({ ...previous, text: restoreDraft(previous.text, steering, followUp) }));
+        announce(strings.chat.announce.aborted);
+      },
+      () => announce(strings.chat.announce.abortFailed),
+    );
+  }, [call, threadId, setDraft, announce]);
+  useCommand({ id: "thread.abort", title: text.abortCommand, enabled: () => abortable, run: abort });
+  return abort;
 }
 
 /**
@@ -847,16 +886,7 @@ export const Composer = memo(function Composer({
       },
     );
   };
-  const abort = useCallback(() => {
-    call("thread.abort", { threadId }).then(
-      (result) => {
-        const { steering, followUp } = restoredTexts(result);
-        setDraft((previous) => ({ ...previous, text: restoreDraft(previous.text, steering, followUp) }));
-        announce(strings.chat.announce.aborted);
-      },
-      () => announce(strings.chat.announce.abortFailed),
-    );
-  }, [call, threadId, setDraft, announce]);
+  const abort = useThreadAbort(threadId, abortable);
   // The action bar gets one stable function that sends the latest draft.
   const latestSend = useRef(send);
   latestSend.current = send;
@@ -908,7 +938,6 @@ export const Composer = memo(function Composer({
   }, [clock, interruptHint]);
 
   useFocusCommands(inputRef, leave);
-  useCommand({ id: "thread.abort", title: text.abortCommand, enabled: () => abortable, run: abort });
   useCommand({ id: "composer.interrupt", title: text.interruptCommand, scope: "composer", run: interrupt });
   useCommand({
     id: "composer.restore",

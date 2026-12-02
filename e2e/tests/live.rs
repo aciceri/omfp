@@ -7,8 +7,10 @@
 //! starts omp's own session (`live_start`).
 
 use e2e::Journey;
+use omfp_core::wire::{LiveRole, RpcNotification};
 use omfp_daemon::agent::{
     FakeCall, FakeLauncher, FakeLive, FakeProcess, OmpCall, live_levels, live_phase,
+    live_transcript,
 };
 use omfp_protocol::LiveConnectParams;
 use omfp_protocol::method::ThreadLiveConnect;
@@ -64,11 +66,29 @@ async fn until_panel(journey: &Journey, view: &str, status: &str) -> anyhow::Res
         .await
 }
 
-// spec: E2E-14
+// spec: E2E-14, UI-534, UI-537
 #[tokio::test(flavor = "multi_thread")]
 async fn live_voice_from_the_mic_button_mute_end_and_the_login_message() -> anyhow::Result<()> {
     let launcher = FakeLauncher::new();
-    launcher.script_live(FakeLive::connect(FakeLive::call_frames()));
+    // The voice talks unasked before the user speaks: the panel never shows it (UI-534).
+    let mut frames = vec![live_transcript(
+        LiveRole::Assistant,
+        1,
+        "Mm-hmm. I'm omfp's voice,",
+        true,
+    )];
+    frames.extend(
+        FakeLive::call_frames()
+            .into_iter()
+            .map(|frame| match frame {
+                RpcNotification::LiveTranscript(mut line) if line.role == LiveRole::Assistant => {
+                    line.turn = 2;
+                    RpcNotification::LiveTranscript(line)
+                }
+                other => other,
+            }),
+    );
+    launcher.script_live(FakeLive::connect(frames));
     let journey = Journey::start_fake(launcher.clone()).await?;
     journey.connected().await?;
     let thread = journey.create_thread("voice").await?;
@@ -84,13 +104,8 @@ async fn live_voice_from_the_mic_button_mute_end_and_the_login_message() -> anyh
         .await?;
     // omp listens, but the canned answer never connects the peer: the panel keeps `connecting` (UI-181).
     until_panel(&journey, "own", "connecting").await?;
-    assert_eq!(
-        journey
-            .attr("[data-testid=live-mic]", "aria-pressed")
-            .await?
-            .as_deref(),
-        Some("true")
-    );
+    // The panel took the composer's place (UI-537).
+    assert_eq!(journey.count("[data-testid=composer]").await?, 0);
     journey.until_focused("live-panel").await?;
     journey.screenshot("live-connecting").await?;
 

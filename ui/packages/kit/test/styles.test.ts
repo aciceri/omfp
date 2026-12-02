@@ -382,7 +382,8 @@ describe("kit styles", () => {
       ["font-family", "font-size", "font-style", "font-weight", "color"].map((name) => thinking.get(name)),
     ).toEqual(["var(--omfp-font-ui)", "var(--omfp-fs-sm)", "normal", "400", "var(--omfp-on-surface-variant)"]);
     expect(thinking.get("border-inline-start")).toContain("var(--omfp-rule)");
-    expect(kitRules.filter((rule) => rule.selector.includes("omfp-reasoning__label")).length).toBe(0);
+    const markdown = findRule(kitRules, [LAYER], ".omfp-reasoning__text > .omfp-markdown").declarations;
+    expect([markdown.get("font"), markdown.get("color")]).toEqual(["inherit", "inherit"]);
   });
 
   // spec: UI-138

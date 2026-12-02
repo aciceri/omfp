@@ -3762,6 +3762,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--omfp-s1);
+    max-inline-size: 100%;
     block-size: var(--omfp-row-h);
     padding: 0 var(--omfp-s2) 0 var(--omfp-s1);
     border-radius: var(--omfp-r-row);
@@ -3772,6 +3773,12 @@
 
   .omfp-reasoning__glyph {
     color: var(--omfp-tertiary);
+  }
+
+  .omfp-reasoning__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .omfp-reasoning__meta {
@@ -3790,6 +3797,11 @@
     font-weight: 400;
     line-height: 1.55;
     color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-reasoning__text > .omfp-markdown {
+    font: inherit;
+    color: inherit;
   }
 
   /* Composer (UI-172): a card-radius box; insert mode draws the gradient border. */

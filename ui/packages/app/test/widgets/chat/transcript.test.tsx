@@ -526,22 +526,22 @@ describe("transcript", () => {
     const thinking: ThreadEvent = {
       kind: "history",
       session: { session_id: "s", resumed: true },
-      messages: [{ role: "assistant", content: [{ type: "thinking", thinking: "secret plan" }] }],
+      messages: [{ role: "assistant", content: [{ type: "thinking", thinking: "A **secret** plan" }] }],
     };
     renderThread(<TranscriptWidget />, [thinking]);
     const block = screen.getByTestId("thinking");
     expect(block.dataset.expanded).toBe("false");
-    expect(within(block).queryByText("secret plan")).toBeNull();
+    expect(within(block).queryByText("secret")).toBeNull();
     const head = within(block).getByTestId("thinking-head");
     expect([head.textContent, head.getAttribute("aria-expanded")]).toEqual(["Thought", "false"]);
     await userEvent.click(head);
     expect(block.dataset.expanded).toBe("true");
     expect([head.textContent, head.getAttribute("aria-expanded")]).toEqual(["Thought", "true"]);
-    expect(within(block).getByText("secret plan").closest("[hidden]")).toBeNull();
+    expect(within(block).getByText("secret", { selector: "strong" }).closest("[hidden]")).toBeNull();
   });
 
   // spec: UI-694
-  test("live thinking has a distinct state and an explicit expansion survives settling", async () => {
+  test("thinking titles follow completed sections live, then settle on the first without closing the body", async () => {
     const update = (assistantMessageEvent: JsonObject): ThreadEvent => ({
       kind: "omp",
       frame: { type: "message_update", messageId: "live", message: { role: "assistant" }, assistantMessageEvent },
@@ -549,34 +549,54 @@ describe("transcript", () => {
     const { client, flush } = renderThread(<TranscriptWidget />, [
       { kind: "omp", frame: { type: "message_start", messageId: "live", message: { role: "assistant", content: [] } } },
       update({ type: "thinking_start", contentIndex: 0, block: { type: "thinking", thinking: "" } }),
-      update({ type: "thinking_delta", contentIndex: 0, delta: "secret plan" }),
+      update({ type: "thinking_delta", contentIndex: 0, delta: "**Checking logs" }),
     ]);
     const live = screen.getByTestId("thinking");
     expect([live.dataset.live, live.dataset.expanded]).toEqual(["true", "false"]);
     const liveHead = within(live).getByTestId("thinking-head");
     expect(liveHead.textContent).toBe("Thinking…");
+    const append = (delta: string) => {
+      client.threadEvents(THREAD, update({ type: "thinking_delta", contentIndex: 0, delta }));
+      flush();
+    };
+    const detail = "**\n\nLook at `stderr`.\n\n**Inspecting tests";
+    append(detail);
+    expect(liveHead.textContent).toBe("Checking logs");
+    expect(within(live).queryByText("stderr")).toBeNull();
+    append("**");
+    expect(liveHead.textContent).toBe("Inspecting tests");
     await userEvent.click(liveHead);
+    expect(within(live).getByText("stderr", { selector: "code" }).textContent).toBe("stderr");
+    const thinking = `**Checking logs${detail}**`;
     client.threadEvents(
       THREAD,
       update({
         type: "thinking_end",
         contentIndex: 0,
-        content: "secret plan",
-        block: { type: "thinking", thinking: "secret plan" },
+        content: thinking,
+        block: { type: "thinking", thinking },
       }),
       {
         kind: "omp",
         frame: {
           type: "message_end",
           messageId: "live",
-          message: { role: "assistant", content: [{ type: "thinking", thinking: "secret plan" }] },
+          message: { role: "assistant", content: [{ type: "thinking", thinking }] },
         },
       },
     );
     flush();
     const settled = screen.getByTestId("thinking");
     expect([settled.dataset.live, settled.dataset.expanded]).toEqual([undefined, "true"]);
-    expect(within(settled).getByTestId("thinking-head").getAttribute("aria-expanded")).toBe("true");
+    const settledHead = within(settled).getByTestId("thinking-head");
+    expect([settledHead.textContent, settledHead.getAttribute("aria-expanded")]).toEqual(["Checking logs", "true"]);
+    expect([...settled.querySelectorAll("strong")].map((section) => section.textContent)).toEqual([
+      "Checking logs",
+      "Inspecting tests",
+    ]);
+    await userEvent.click(settledHead);
+    expect([settledHead.textContent, settledHead.getAttribute("aria-expanded")]).toEqual(["Checking logs", "false"]);
+    expect(within(settled).queryByText("Inspecting tests")).toBeNull();
   });
 
   // spec: UI-050

@@ -5,7 +5,7 @@ import { fixture, fixturePrefix } from "../widgets/chat/fixtures.ts";
 describe("queue chips", () => {
   // spec: UI-062
   test("chips follow the last queue_update and show pending actions", () => {
-    const queued = fixturePrefix("follow_up_then_abort", 12);
+    const queued = fixturePrefix("follow_up_then_abort", 7);
     const pending: PendingQueueOp[] = [{ threadId: "t", op: "remove", message: "later please" }];
     expect(queueChips(queued.queue, "t", pending)).toEqual([
       { queue: "follow-up", text: "later please", pending: "remove", canPromote: true },

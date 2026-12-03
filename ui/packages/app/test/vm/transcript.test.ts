@@ -20,7 +20,7 @@ import {
   streamingView,
   turnOf,
 } from "../../src/vm/transcript.ts";
-import { fixture, fixtureUntil, isFrame } from "../widgets/chat/fixtures.ts";
+import { fixture, fixtureUntil, isEvent } from "../widgets/chat/fixtures.ts";
 
 function kinds(state: ThreadState): string[] {
   return items(state).map((item) =>
@@ -52,7 +52,7 @@ describe("transcript items", () => {
 
   // spec: UI-042
   test("the streaming reply is the last item with its text so far", () => {
-    const state = fixtureUntil("text_reply", isFrame("message_update", "text_end"));
+    const state = fixtureUntil("text_reply", isEvent("message_update", "text_end"));
     expect(kinds(state).at(-1)).toBe("streaming");
     const blocks = streamingView(state)?.blocks ?? [];
     expect(blocks.length).toBe(1);
@@ -74,90 +74,25 @@ describe("transcript items", () => {
     expect(items(state).map((item) => item.key)).toEqual(["m0", "n0", "m1", "n1", "n2"]);
   });
 
-  // spec: UI-911, UI-913
-  test("omp's `/compact` output repeating the skipped compaction before it is left out; other outputs stay", () => {
-    const skipped: NoticeFrame = {
-      type: "manual_compaction_end",
-      data: { aborted: false, skipped: true, errorMessage: "Already compacted" },
-    };
-    const repeat: NoticeFrame = { type: "command_output", data: { text: "Compaction failed: Already compacted" } };
-    const failed: NoticeFrame = {
-      type: "manual_compaction_end",
-      data: { aborted: false, errorMessage: "No model available" },
-    };
-    const other: NoticeFrame = { type: "command_output", data: { text: "Compaction failed: No model available" } };
-    const state: ThreadState = {
-      ...fixture("text_reply"),
-      notices: [skipped, repeat, failed, other, repeat, skipped, repeat].map((frame) => ({ position: 2, frame })),
-    };
-    // The first and last repeats follow a skipped end; the middle one follows another command output.
-    expect(items(state).map((item) => item.key)).toEqual(["m0", "m1", "n0", "n2", "n3", "n4", "n5"]);
-  });
-
   // spec: UI-043
-  test("new and retained tool command (and 18.x xdev) info notices stay in state but only appear while opted in", () => {
-    const mounted: ThreadEvent = {
-      kind: "omp",
-      frame: { type: "notice", level: "info", source: "toolCommands", message: "Tool commands: added mcp__test" },
-    };
-    const unmounted: ThreadEvent = {
-      kind: "omp",
-      frame: { type: "notice", level: "info", source: "xdev", message: "xd://: unmounted mcp__test\nNo devices." },
-    };
-    const fresh = reduce(emptyThreadState(), mounted);
-    const retained = reduce(fixture("text_reply"), mounted);
-    const mountRow = { summary: "Tool commands: added mcp__test", text: undefined };
-    const unmountRow = { summary: "xd://: unmounted mcp__test", text: "xd://: unmounted mcp__test\nNo devices." };
-    for (const [state, expected] of [
-      [fresh, [mountRow]],
-      [retained, [mountRow]],
-      [reduce(retained, unmounted), [mountRow, unmountRow]],
-    ] as const) {
-      const before = structuredClone(state);
-      const visible = (show?: boolean) =>
-        items(state, show).flatMap((item) => {
-          const content = rowContent(state, item);
-          return content?.type === "system" ? [content.row] : [];
-        });
-      expect(items(state).filter((item) => item.kind.type === "notice")).toEqual([]);
-      expect(visible(false)).toEqual([]);
-      expect(visible(true)).toEqual([...expected]);
-      expect(visible(false)).toEqual([]);
-      expect(state).toEqual(before);
-    }
-  });
-
-  // spec: UI-043
-  test("filtering leaves warnings, errors, other sources, generic notices and custom system records untouched", () => {
+  test("notices and custom system records each get their own row", () => {
     const frames: NoticeFrame[] = [
-      { type: "notice", data: { level: "warning", source: "xdev", message: "mount warning" } },
-      { type: "notice", data: { level: "error", source: "xdev", message: "mount failed" } },
-      { type: "notice", data: { level: "info", source: "collab", message: "joined" } },
-      { type: "notice", data: { level: "info", message: "ordinary notice" } },
-      { type: "unknown", data: { type: "mystery", source: "xdev", level: "info" } },
-      { type: "manual_compaction_start", data: {} },
+      { type: "extension_error", data: { extensionPath: "/x.ts", event: "session_start", error: "boom" } },
+      { type: "unknown", data: { type: "mystery", level: "info" } },
+      { type: "compaction_start", data: { reason: "manual" } },
     ];
     const state: ThreadState = {
       ...withMessage({
         role: "custom",
         display: false,
-        customType: "xdev-mount-notice",
+        customType: "mount-notice",
         content: "<system-notice>\nDevice inventory\n</system-notice>",
       }),
       notices: frames.map((frame) => ({ position: 1, frame })),
     };
     const rows = items(state).map((item) => rowContent(state, item));
-    expect(rows.map((row) => row?.type)).toEqual([
-      "system",
-      "notice",
-      "notice",
-      "notice",
-      "notice",
-      "notice",
-      "notice",
-    ]);
+    expect(rows.map((row) => row?.type)).toEqual(["system", "notice", "notice", "notice"]);
     expect(rows[0]).toEqual({ type: "system", row: { summary: "Device inventory", text: undefined } });
-    expect(items(state, true).map((item) => rowContent(state, item))).toEqual(rows);
   });
 
   // spec: UI-041
@@ -179,11 +114,27 @@ describe("transcript items", () => {
 
   // spec: UI-043
   test("other message kinds render as records with their JSON", () => {
-    const view = messageView(withMessage({ role: "bashExecution", command: "ls", output: "a\nb", exitCode: 0 }), 0);
+    const view = messageView(withMessage({ role: "pythonExecution", code: "1 + 1", output: "2", exitCode: 0 }), 0);
+    expect([view.role, view.label]).toEqual(["record", "python"]);
+    const [block] = view.blocks;
+    expect(block?.type === "record" && block.summary).toBe("1 + 1");
+    expect(block?.type === "record" && block.json.includes('"exitCode": 0')).toBe(true);
+  });
+
+  // spec: DMN-1066
+  test("the user's shell command renders as the card of a bash call, failed on a non-zero exit", () => {
+    const view = messageView(
+      withMessage({ role: "bashExecution", command: "ls", output: "a\nb", exitCode: 0, timestamp: 5 }),
+      0,
+    );
     expect([view.role, view.label]).toEqual(["record", "bash"]);
     const [block] = view.blocks;
-    expect(block?.type === "record" && block.summary).toBe("ls");
-    expect(block?.type === "record" && block.json.includes('"exitCode": 0')).toBe(true);
+    const card = block?.type === "tool" ? block.card : undefined;
+    expect(card).toMatchObject({ name: "bash", status: "succeeded", result: "a\nb" });
+    expect(card?.args).toContain('"command": "ls"');
+    const failed = messageView(withMessage({ role: "bashExecution", command: "false", output: "", exitCode: 1 }), 0);
+    const failedBlock = failed.blocks[0];
+    expect(failedBlock?.type === "tool" && failedBlock.card.status).toBe("failed");
   });
 
   // spec: UI-043
@@ -340,24 +291,21 @@ describe("turn of a row", () => {
   });
 });
 
-/** omp's `message_update` frame for the reply being streamed. */
+/** pi's `message_update` for the reply being streamed. */
 function update(assistantMessageEvent: JsonObject): ThreadEvent {
-  return {
-    kind: "omp",
-    frame: { type: "message_update", messageId: "live", message: { role: "assistant" }, assistantMessageEvent },
-  };
+  return { kind: "pi", event: { type: "message_update", assistantMessageEvent } } as ThreadEvent;
 }
 
 /** The finished tool-call fixture, then a reply streaming a finished text block and a second one growing. */
 function streamingStates(): [ThreadState, ThreadState] {
   const opened = [
-    { kind: "omp", frame: { type: "message_start", messageId: "live", message: { role: "assistant", content: [] } } },
+    { kind: "pi", event: { type: "message_start", message: { role: "assistant", content: [] } } } as ThreadEvent,
     update({ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } }),
     update({ type: "text_delta", contentIndex: 0, delta: "First block." }),
-    update({ type: "text_end", contentIndex: 0, content: "First block.", block: { type: "text" } }),
+    update({ type: "text_end", contentIndex: 0, content: "First block." }),
     update({ type: "text_start", contentIndex: 1, block: { type: "text", text: "" } }),
     update({ type: "text_delta", contentIndex: 1, delta: "Second" }),
-  ] satisfies ThreadEvent[];
+  ];
   const before = opened.reduce(reduce, fixture("bash_tool_call"));
   return [before, reduce(before, update({ type: "text_delta", contentIndex: 1, delta: " half" }))];
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AvailableSlashCommand } from "@omfp/core";
+import { type AvailableSlashCommand, replay } from "@omfp/core";
 import {
   acceptGhost,
   activityOf,
@@ -31,13 +31,13 @@ import {
   wordAt,
   wordGhost,
 } from "../../src/vm/composer.ts";
-import { fixture, fixtureUntil, isFrame } from "../widgets/chat/fixtures.ts";
+import { fixture, fixtureUntil, isEvent } from "../widgets/chat/fixtures.ts";
 
 const COMMANDS: AvailableSlashCommand[] = [
-  { name: "compact", source: "builtin", description: "Compact the context" },
-  { name: "model", source: "builtin", aliases: ["m"], input: { hint: "<model>" } },
-  { name: "mcp", source: "builtin" },
-  { name: "copy", source: "builtin", aliases: ["cp"] },
+  { name: "commit", source: "prompt", description: "Commit the change" },
+  { name: "mermaid", source: "extension", aliases: ["m"], input: { hint: "<diagram>" } },
+  { name: "skill:mcp", source: "skill" },
+  { name: "cleanup", source: "prompt", aliases: ["cu"] },
 ];
 
 const PLAIN: Modifiers = { shift: false, alt: false, ctrl: false, meta: false };
@@ -135,7 +135,7 @@ describe("composer", () => {
 
   // spec: UI-061
   test("busy threads steer unless the modifier (or ctrl+q) queues a follow-up", () => {
-    const busy = fixtureUntil("follow_up_then_abort", isFrame("queue_update"));
+    const busy = fixtureUntil("follow_up_then_abort", isEvent("queue_update"));
     expect(isBusy(busy)).toBe(true);
     expect(isBusy(fixture("text_reply"))).toBe(false);
     const shift = { ...PLAIN, shift: true };
@@ -187,7 +187,7 @@ describe("composer", () => {
   test("escape leaves the composer, busy or not; abortable means busy or queued", () => {
     expect(keyAction("Escape", PLAIN, BUSY)).toEqual({ type: "leave" });
     expect(keyAction("Escape", PLAIN, IDLE)).toEqual({ type: "leave" });
-    const queued = fixtureUntil("follow_up_then_abort", isFrame("message_start"));
+    const queued = fixtureUntil("follow_up_then_abort", isEvent("message_start"));
     expect(canAbort(fixture("text_reply"))).toBe(false);
     expect(canAbort({ ...fixture("text_reply"), queue: { steering: [], follow_up: ["x"], live_steered: 0 } })).toBe(
       true,
@@ -290,23 +290,21 @@ describe("composer", () => {
 
   // spec: UI-060, UI-978
   test("slash completion matches names then aliases until a space", () => {
-    // omp's TUI-only `collab`, `clear` and `cleanse` follow, disabled.
-    expect(names("/c")).toEqual(["compact", "copy", "collab", "clear", "cleanse"]);
-    expect(names("/m")).toEqual(["model", "mcp"]);
-    expect(names("/cp")).toEqual(["copy"]);
-    expect(names("/model gpt")).toEqual([]);
+    // The announced commands first, then pi's builtins: the routed `copy` and `compact`, then the disabled ones.
+    expect(names("/c")).toEqual(["commit", "cleanup", "copy", "compact", "changelog", "clone"]);
+    expect(names("/m")).toEqual(["mermaid", "model"]);
+    expect(names("/cu")).toEqual(["cleanup"]);
+    expect(names("/mermaid flow")).toEqual([]);
     expect(names("hello /m")).toEqual([]);
-    const [model] = slashSuggestions("/mo", COMMANDS);
-    expect(model?.hint).toBe("<model>");
-    expect(model === undefined ? "" : complete(model)).toBe("/model ");
+    const [mermaid] = slashSuggestions("/me", COMMANDS);
+    expect(mermaid?.hint).toBe("<diagram>");
+    expect(mermaid === undefined ? "" : complete(mermaid)).toBe("/mermaid ");
   });
 
   // spec: UI-060
-  test("suggestions come from the thread's available commands", () => {
-    const state = fixture("text_reply");
-    const first = state.commands[0]?.name;
-    expect(first).toBeDefined();
-    expect(slashSuggestions(`/${first}`, state.commands)[0]?.name).toBe(first);
+  test("suggestions come from the thread's announced commands", () => {
+    const state = replay([{ kind: "commands", commands: COMMANDS }]);
+    expect(slashSuggestions("/skill:", state.commands).map((suggestion) => suggestion.name)).toEqual(["skill:mcp"]);
   });
 
   // spec: UI-060

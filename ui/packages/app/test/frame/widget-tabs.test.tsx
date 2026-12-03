@@ -21,7 +21,7 @@ import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { BackgroundWidget } from "../../src/widgets/background/index.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
-import { fixtureEvents, isFrame } from "../widgets/chat/fixtures.ts";
+import { fixtureEvents, isEvent } from "../widgets/chat/fixtures.ts";
 
 afterEach(() => {
   cleanup();
@@ -207,7 +207,7 @@ describe("revealed widgets as tabs of the main slot", () => {
   // spec: UI-490, UI-373
   test("a subagent of omfp:background opens under its row: no tab, no panel", async () => {
     const task = fixtureEvents("task_tool_call");
-    const started = task.slice(0, task.findIndex(isFrame("subagent_progress")) + 1);
+    const started = task.slice(0, task.findIndex(isEvent("subagent_progress")) + 1);
     const registry: WidgetRegistry = new Map<string, WidgetComponent>([
       ...STUBS,
       ["omfp:background", BackgroundWidget],

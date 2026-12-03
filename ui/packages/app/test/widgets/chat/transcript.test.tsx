@@ -11,7 +11,7 @@ import { findRule, parseCss } from "../../../../kit/test/support/css.ts";
 import { ERRORS, SELECTED_THREAD, SUCCESSES, scopesAt } from "../../../src/sdk/index.ts";
 import { TranscriptWidget } from "../../../src/widgets/chat/index.ts";
 import { renderWithHost } from "../../support/host.tsx";
-import { fixtureEvents, isFrame } from "./fixtures.ts";
+import { fixtureEvents, isEvent } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
 import { fakeLayout, LIST_TOP, pagedLayout } from "./layout.ts";
 import "../../../../kit/test/support/mermaid.ts";
@@ -473,12 +473,12 @@ describe("transcript", () => {
   // spec: UI-040, UI-042, UI-147
   test("streaming deltas update the reply in place while it is marked streaming", () => {
     const events = fixtureEvents("text_reply");
-    const start = events.findIndex(isFrame("message_update", "text_delta"));
+    const start = events.findIndex(isEvent("message_update", "text_delta"));
     const { client, flush } = renderThread(<TranscriptWidget />, events.slice(0, start + 1));
     const streaming = () => screen.getAllByTestId("message").find((message) => message.dataset.streaming === "true");
     const first = streaming()?.textContent ?? "";
     expect(streaming()?.getAttribute("aria-busy")).toBe("true");
-    const end = events.findIndex(isFrame("message_update", "text_end"));
+    const end = events.findIndex(isEvent("message_update", "text_end"));
     client.threadEvents(THREAD, ...events.slice(start + 1, end));
     flush();
     expect((streaming()?.textContent ?? "").length).toBeGreaterThan(first.length);
@@ -489,12 +489,10 @@ describe("transcript", () => {
 
   // spec: UI-147, UI-191
   test("a streaming reply's Markdown is rendered in chunks that stay in place as it grows; the finished one whole", () => {
-    const update = (assistantMessageEvent: JsonObject): ThreadEvent => ({
-      kind: "omp",
-      frame: { type: "message_update", messageId: "live", message: { role: "assistant" }, assistantMessageEvent },
-    });
+    const update = (assistantMessageEvent: JsonObject): ThreadEvent =>
+      ({ kind: "pi", event: { type: "message_update", assistantMessageEvent } }) as ThreadEvent;
     const { client, flush } = renderThread(<TranscriptWidget />, [
-      { kind: "omp", frame: { type: "message_start", messageId: "live", message: { role: "assistant", content: [] } } },
+      { kind: "pi", event: { type: "message_start", message: { role: "assistant", content: [] } } } as ThreadEvent,
       update({ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } }),
       update({ type: "text_delta", contentIndex: 0, delta: "First paragraph.\n\nSecond" }),
     ]);
@@ -508,14 +506,10 @@ describe("transcript", () => {
     expect(chunks()[0]).toBe(first);
     expect(chunks()[1]?.textContent).toBe("Second half.");
     const text = "First paragraph.\n\nSecond half.";
-    client.threadEvents(THREAD, update({ type: "text_end", contentIndex: 0, content: text, block: { type: "text" } }), {
-      kind: "omp",
-      frame: {
-        type: "message_end",
-        messageId: "live",
-        message: { role: "assistant", content: [{ type: "text", text }] },
-      },
-    });
+    client.threadEvents(THREAD, update({ type: "text_end", contentIndex: 0, content: text }), {
+      kind: "pi",
+      event: { type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } },
+    } as ThreadEvent);
     flush();
     const markdown = screen.getByTestId("markdown");
     expect([markdown.classList.contains("omfp-markdown"), markdown.querySelectorAll("p").length]).toEqual([true, 2]);
@@ -542,12 +536,13 @@ describe("transcript", () => {
 
   // spec: UI-694
   test("thinking titles follow completed sections live, then settle on the first without closing the body", async () => {
-    const update = (assistantMessageEvent: JsonObject): ThreadEvent => ({
-      kind: "omp",
-      frame: { type: "message_update", messageId: "live", message: { role: "assistant" }, assistantMessageEvent },
-    });
+    const update = (assistantMessageEvent: JsonObject): ThreadEvent =>
+      ({ kind: "pi", event: { type: "message_update", assistantMessageEvent } }) as ThreadEvent;
     const { client, flush } = renderThread(<TranscriptWidget />, [
-      { kind: "omp", frame: { type: "message_start", messageId: "live", message: { role: "assistant", content: [] } } },
+      {
+        kind: "pi",
+        event: { type: "message_start", message: { role: "assistant", content: [], timestamp: 5 } },
+      } as ThreadEvent,
       update({ type: "thinking_start", contentIndex: 0, block: { type: "thinking", thinking: "" } }),
       update({ type: "thinking_delta", contentIndex: 0, delta: "**Checking logs" }),
     ]);
@@ -568,23 +563,13 @@ describe("transcript", () => {
     await userEvent.click(liveHead);
     expect(within(live).getByText("stderr", { selector: "code" }).textContent).toBe("stderr");
     const thinking = `**Checking logs${detail}**`;
-    client.threadEvents(
-      THREAD,
-      update({
-        type: "thinking_end",
-        contentIndex: 0,
-        content: thinking,
-        block: { type: "thinking", thinking },
-      }),
-      {
-        kind: "omp",
-        frame: {
-          type: "message_end",
-          messageId: "live",
-          message: { role: "assistant", content: [{ type: "thinking", thinking }] },
-        },
+    client.threadEvents(THREAD, update({ type: "thinking_end", contentIndex: 0, content: thinking }), {
+      kind: "pi",
+      event: {
+        type: "message_end",
+        message: { role: "assistant", content: [{ type: "thinking", thinking }], timestamp: 5 },
       },
-    );
+    } as ThreadEvent);
     flush();
     const settled = screen.getByTestId("thinking");
     expect([settled.dataset.live, settled.dataset.expanded]).toEqual([undefined, "true"]);
@@ -699,17 +684,14 @@ describe("transcript", () => {
   });
 
   // spec: UI-345, UI-347
-  test("a command's output is a monospace card; a URL omp opened has Open, Copy and the loopback note", async () => {
+  test("a command's output is a monospace card; an opened URL has Open, Copy and the loopback note", async () => {
     const url = "https://auth.example.com/authorize?state=s1";
     const events: ThreadEvent[] = [
       ...fixtureEvents("text_reply"),
-      { kind: "omp", frame: { type: "command_output", text: "Workspace roots:\n  /w/app" } },
+      { kind: "command_output", text: "Workspace roots:\n  /w/app" },
       {
-        kind: "omp",
-        frame: {
-          type: "command_output",
-          text: `━━━ OAuth Authorization Required ━━━\nOpening your browser to authorize. If it did not open:\n${url}`,
-        },
+        kind: "command_output",
+        text: `━━━ OAuth Authorization Required ━━━\nOpening your browser to authorize. If it did not open:\n${url}`,
       },
     ];
     const opened: unknown[][] = [];
@@ -765,10 +747,7 @@ describe("transcript", () => {
     const pasted = "http://localhost:1455/callback?code=c0de&state=s1";
     const events: ThreadEvent[] = [
       ...fixtureEvents("text_reply"),
-      {
-        kind: "omp",
-        frame: { type: "command_output", text: `Opening your browser to authorize. If it did not open:\n${url}` },
-      },
+      { kind: "command_output", text: `Opening your browser to authorize. If it did not open:\n${url}` },
     ];
     const test = renderThread(<TranscriptWidget />, events);
     const card = screen.getByTestId("command-output");
@@ -799,7 +778,7 @@ describe("transcript", () => {
   });
 
   // spec: UI-043
-  test("omp's startup records are collapsed system rows; a record with nothing to summarize has no disclosure", async () => {
+  test("hidden records are collapsed system rows; a record with nothing to summarize has no disclosure", async () => {
     const startup: ThreadEvent[] = [
       {
         kind: "history",
@@ -816,29 +795,15 @@ describe("transcript", () => {
           { role: "custom", customType: "marker", content: "", display: true, timestamp: 2 },
         ],
       },
-      {
-        kind: "omp",
-        frame: { type: "notice", level: "info", message: "Tool commands: added ast_edit", source: "toolCommands" },
-      },
     ];
-    const { client, flush } = renderThread(<TranscriptWidget />, startup);
-    expect(screen.getAllByTestId("system-summary").map((row) => row.textContent)).toEqual([
-      "xd:// device inventory changed.",
-    ]);
-    expect(screen.queryAllByTestId("notice").length).toBe(0);
-    client.indexEvents({
-      kind: "settings_changed",
-      settings: { ui: { showXdevNotices: true }, keymap: [], error: null },
-    });
-    flush();
+    renderThread(<TranscriptWidget />, startup);
     const rows = screen.getAllByTestId("system-record");
     expect(rows.map((row) => within(row).getByTestId("system-summary").textContent)).toEqual([
       "xd:// device inventory changed.",
-      "Tool commands: added ast_edit",
     ]);
-    const [inventory, mounted] = rows;
-    if (inventory === undefined || mounted === undefined) {
-      throw new Error("two system rows expected");
+    const [inventory] = rows;
+    if (inventory === undefined) {
+      throw new Error("a system row expected");
     }
     expect(screen.queryAllByTestId("notice").length).toBe(0);
     const full = within(inventory).getByTestId("system-text");
@@ -846,19 +811,9 @@ describe("transcript", () => {
     await userEvent.click(within(inventory).getByTestId("toggle"));
     expect(full.closest("[hidden]")).toBeNull();
     expect(full.textContent).toBe("xd:// device inventory changed.\n- xd://ast_edit — Structural edits");
-    expect(within(mounted).queryByTestId("toggle")).toBeNull();
     const [record, ...others] = screen.getAllByTestId("message");
     expect([record?.dataset.role, others.length]).toEqual(["record", 0]);
     expect(record && within(record).queryByTestId("toggle")).toBeNull();
-    client.indexEvents({
-      kind: "settings_changed",
-      settings: { ui: { showXdevNotices: false }, keymap: [], error: null },
-    });
-    flush();
-    expect(screen.getAllByTestId("system-summary").map((row) => row.textContent)).toEqual([
-      "xd:// device inventory changed.",
-    ]);
-    expect(screen.queryAllByTestId("notice").length).toBe(0);
   });
 
   // spec: UI-042
@@ -1279,7 +1234,7 @@ describe("transcript", () => {
   // spec: UI-092
   test("the agent starting and finishing is announced", () => {
     const events = fixtureEvents("text_reply");
-    const busyAt = events.findIndex(isFrame("agent_start"));
+    const busyAt = events.findIndex(isEvent("agent_start"));
     const { client, flush, host } = renderThread(<TranscriptWidget />, events.slice(0, busyAt));
     client.threadEvents(THREAD, ...events.slice(busyAt, busyAt + 1));
     flush();
@@ -1340,7 +1295,7 @@ describe("read groups", () => {
   test("a read being streamed joins the group above it, which streams, instead of a row of its own", () => {
     const events = fixtureEvents("read_tool_calls");
     const second = events.findIndex(
-      (event, index) => index > events.findIndex(isFrame("tool_execution_end")) && isFrame("message_update")(event),
+      (event, index) => index > events.findIndex(isEvent("tool_execution_end")) && isEvent("message_update")(event),
     );
     renderThread(<TranscriptWidget />, events.slice(0, second + 2));
     expect(screen.getAllByTestId("transcript-item").length).toBe(2);

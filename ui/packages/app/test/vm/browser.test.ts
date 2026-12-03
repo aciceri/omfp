@@ -113,10 +113,7 @@ describe("browserView", () => {
         0,
         events.findIndex((event) => JSON.stringify(event).includes("call_eval_2")),
       )
-      .flatMap((event) => {
-        const frame = event.kind === "omp" ? (event.frame as { type?: unknown; message?: unknown } | null) : null;
-        return frame?.type === "message_end" ? [frame.message] : [];
-      });
+      .flatMap((event) => (event.kind === "pi" && event.event.type === "message_end" ? [event.event.message] : []));
     const history = {
       kind: "history",
       messages: branch,

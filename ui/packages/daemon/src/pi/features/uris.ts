@@ -1,0 +1,122 @@
+/**
+ * Internal URLs of a thread's file tools (DMN-1020): pi's `read`, `write` and `edit`, registered again under their own
+ * names around pi's own definitions (an extension tool replaces the built-in of the same name), so they also take
+ *
+ * - `local://<name>`: the thread's shared artifacts folder, `<sessionDir>/local/` (plans, notes, reports the agent and
+ *   its subagents hand each other), read and written like files (`local://` alone lists it);
+ * - `omfp://…` (read only): omfp's docs, the method catalogue and the built-in widgets' sources, which the kernel
+ *   serves (`agents.read`, `features/agents/uris.ts`); `offset` (1-based line) and `limit` (lines) page through them.
+ *
+ * Every other path is pi's built-in behavior.
+ */
+
+import { type Dirent, mkdirSync, readdirSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import {
+  type AgentToolResult,
+  createEditToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
+  type ReadToolDetails,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import type { TSchema } from "typebox";
+import { AgentMethods, type UriContent } from "../../features/agents/contract.ts";
+import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { errorText, textResult } from "./tools/common.ts";
+
+export const LOCAL_SCHEME = "local://";
+export const OMFP_SCHEME = "omfp://";
+
+/** Lines an `omfp://` read returns without `limit`. */
+const PAGE_LINES = 2000;
+
+/** The thread's shared artifacts folder. */
+export function localDir(host: ThreadHostContext): string {
+  return join(host.init.sessionDir, "local");
+}
+
+/** `definition` with its `path` argument's `local://` URLs mapped into the thread's folder (made on first use). */
+function withLocal<P extends TSchema, D>(
+  host: ThreadHostContext,
+  definition: ToolDefinition<P, D>,
+  note: string,
+): ToolDefinition<P, D> {
+  return {
+    ...definition,
+    description: `${definition.description}\n\n${note}`,
+    execute(toolCallId, params, signal, onUpdate, ctx) {
+      const path = typeof params === "object" && params !== null && "path" in params ? params.path : undefined;
+      if (typeof path !== "string" || !path.startsWith(LOCAL_SCHEME)) {
+        return definition.execute(toolCallId, params, signal, onUpdate, ctx);
+      }
+      const root = localDir(host);
+      const file = resolve(root, path.slice(LOCAL_SCHEME.length));
+      if (file !== root && !file.startsWith(root + sep)) {
+        return Promise.reject(new Error(`${path} leaves the thread's local:// folder`));
+      }
+      mkdirSync(root, { recursive: true });
+      return definition.execute(toolCallId, { ...params, path: file }, signal, onUpdate, ctx);
+    },
+  };
+}
+
+/** Reads `omfp://…` from the kernel, `offset`/`limit` applied by lines. */
+async function readOmfp(
+  host: ThreadHostContext,
+  uri: string,
+  offset: number | undefined,
+  limit: number | undefined,
+): Promise<AgentToolResult<ReadToolDetails | undefined>> {
+  let content: UriContent;
+  try {
+    content = (await host.callKernel(AgentMethods.read, { uri })) as UriContent;
+  } catch (error) {
+    throw new Error(errorText(error));
+  }
+  const lines = content.text.split("\n");
+  const start = Math.max(1, offset ?? 1);
+  const end = Math.min(lines.length, start - 1 + (limit ?? PAGE_LINES));
+  const page = lines.slice(start - 1, end).join("\n");
+  const more =
+    end < lines.length ? `\n\n[lines ${start}-${end} of ${lines.length}; read on with offset ${end + 1}]` : "";
+  return textResult(page + more, undefined);
+}
+
+/** Lists the thread's `local://` folder. */
+function listLocal(host: ThreadHostContext): AgentToolResult<ReadToolDetails | undefined> {
+  const root = localDir(host);
+  mkdirSync(root, { recursive: true });
+  const entries: Dirent[] = readdirSync(root, { recursive: true, withFileTypes: true });
+  const names = entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => `${LOCAL_SCHEME}${relative(root, join(entry.parentPath, entry.name))}`)
+    .sort();
+  return textResult(names.length === 0 ? "local:// is empty." : names.join("\n"), undefined);
+}
+
+const LOCAL_NOTE =
+  "`local://<name>` is this thread's shared artifacts folder (plans, notes, reports to hand subagents or keep for " +
+  "later), kept with the thread's session.";
+
+export const uris: ThreadFeature = {
+  name: "uris",
+  extension(pi, host) {
+    const cwd = host.init.cwd;
+    const read = withLocal(
+      host,
+      createReadToolDefinition(cwd),
+      `${LOCAL_NOTE} \`local://\` alone lists it. \`omfp://…\` reads omfp's docs and references: start at omfp://docs.`,
+    );
+    pi.registerTool({
+      ...read,
+      execute(toolCallId, params, signal, onUpdate, ctx) {
+        if (params.path.startsWith(OMFP_SCHEME)) return readOmfp(host, params.path, params.offset, params.limit);
+        if (params.path === LOCAL_SCHEME) return Promise.resolve(listLocal(host));
+        return read.execute(toolCallId, params, signal, onUpdate, ctx);
+      },
+    });
+    pi.registerTool(withLocal(host, createWriteToolDefinition(cwd), LOCAL_NOTE));
+    pi.registerTool(withLocal(host, createEditToolDefinition(cwd), LOCAL_NOTE));
+  },
+};

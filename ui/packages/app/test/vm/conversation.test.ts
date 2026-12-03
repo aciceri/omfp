@@ -61,11 +61,11 @@ describe("the conversation as Markdown", () => {
     const state: ThreadState = {
       ...conversation([
         { role: "user", content: "run it" },
-        { role: "bashExecution", command: "ls -a", output: ".\n..", exitCode: 0 } as AgentMessage,
+        { role: "pythonExecution", code: "print(1)", output: "1", exitCode: 0 } as AgentMessage,
       ]),
       notices: [{ position: 1, frame }],
     };
-    expect(conversationMarkdown(state, "")).toBe("# \n\n## You\n\nrun it\n\n## bash\n\nls -a\n");
+    expect(conversationMarkdown(state, "")).toBe("# \n\n## You\n\nrun it\n\n## python\n\nprint(1)\n");
   });
 
   // spec: UI-792

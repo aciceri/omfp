@@ -17,6 +17,7 @@ import {
   SELECTED_THREAD,
   strings,
   useBackground,
+  useSupports,
   useWindowState,
   type WidgetProps,
 } from "omfp/sdk";
@@ -150,6 +151,7 @@ interface RowProps {
 
 function Row({ threadId, row, open, onPress, stop, cancel }: RowProps): ReactNode {
   const detailId = useId();
+  const canCancel = useSupports("thread.subagent_cancel");
   const subagent = row.subagent;
   return (
     <li className="omfp-background__item">
@@ -194,7 +196,7 @@ function Row({ threadId, row, open, onPress, stop, cancel }: RowProps): ReactNod
             {text.stop}
           </Button>
         )}
-        {row.state === "running" && row.kind === "subagent" && (
+        {row.state === "running" && row.kind === "subagent" && canCancel && (
           <Button size="sm" onPress={() => cancel(row.id)} data-testid="background-cancel">
             {text.cancel}
           </Button>

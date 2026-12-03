@@ -1,8 +1,13 @@
-/** Recorded thread fixtures (TST-012) for the conversation view models and widgets. */
+/**
+ * Thread fixtures (TST-012) for the conversation view models and widgets: `ui/test/fixtures/threads/<name>.jsonl`,
+ * recorded from omp 19.4.0 and converted to the reducer's pi events (`@omfp/core` `ThreadEvent`): omp's frames became
+ * the pi events of the same meaning, its dialogs `interaction`s, its presentation requests `presentation`s; frames
+ * with no pi counterpart (goal, live voice, prompt results, tool stream previews) were dropped.
+ */
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { OMP_VERSION, replay, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { replay, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { FileCandidates, ThreadSummary } from "@omfp/protocol";
 import { isObject } from "../../../src/sdk/json.ts";
 
@@ -24,11 +29,11 @@ export type FixtureName =
   | "todo_tool_calls"
   | "web_tool_calls"
   | "task_tool_call"
-  | "live_no_credential";
+  | "local_command_output";
 
-/** The `ThreadEvent`s of `fixtures/threads/<omp>/<name>.jsonl`. */
+/** The `ThreadEvent`s of `ui/test/fixtures/threads/<name>.jsonl`. */
 export function fixtureEvents(name: FixtureName): ThreadEvent[] {
-  const path = join(import.meta.dir, "../../../../../../fixtures/threads", OMP_VERSION, `${name}.jsonl`);
+  const path = join(import.meta.dir, "../../../../../test/fixtures/threads", `${name}.jsonl`);
   return readFileSync(path, "utf8")
     .split("\n")
     .filter((line) => line.trim() !== "")
@@ -57,28 +62,25 @@ export function fixturePrefix(name: FixtureName, count: number): ThreadState {
   return replay(fixtureEvents(name).slice(0, count));
 }
 
-/** An omp frame of type `type` (and, for `message_update`, assistant event `delta`). */
-export function isFrame(type: string, delta?: string): (event: ThreadEvent) => boolean {
+/** A pi event of type `type` (and, for `message_update`, assistant event `delta`), or a daemon event of kind `type`. */
+export function isEvent(type: string, delta?: string): (event: ThreadEvent) => boolean {
   return (event) => {
-    if (event.kind !== "omp") {
+    if (event.kind !== "pi") {
+      return event.kind === type;
+    }
+    if (event.event.type !== type) {
       return false;
     }
-    const frame = event.frame;
-    if (!isObject(frame) || frame.type !== type) {
-      return false;
-    }
-    const update = frame.assistantMessageEvent;
-    return delta === undefined || (isObject(update) && update.type === delta);
+    return (
+      delta === undefined || (event.event.type === "message_update" && event.event.assistantMessageEvent.type === delta)
+    );
   };
 }
 
-/** The `tool_execution_end` frame of call `toolCallId`. */
+/** The `tool_execution_end` event of call `toolCallId`. */
 export function isToolEnd(toolCallId: string): (event: ThreadEvent) => boolean {
   return (event) =>
-    isFrame("tool_execution_end")(event) &&
-    event.kind === "omp" &&
-    isObject(event.frame) &&
-    event.frame.toolCallId === toolCallId;
+    event.kind === "pi" && event.event.type === "tool_execution_end" && event.event.toolCallId === toolCallId;
 }
 
 /** A thread summary for the index. */

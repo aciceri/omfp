@@ -42,6 +42,7 @@ import {
   type Area,
   chatCell,
   childKeys,
+  containsProvider,
   containsWidget,
   FILE_WIDGET,
   fileProps,
@@ -521,9 +522,9 @@ function TabsNode({
   );
 }
 
-/** Whether `tree` holds the conversation (the `main` slot or `omfp:chat`). */
+/** Whether `tree` holds the conversation (the `main` slot or a widget providing `chat`, UI-906). */
 function holdsChat(tree: LayoutTree): boolean {
-  return hasMainSlot(tree) || containsWidget(tree, ["omfp:chat"]);
+  return hasMainSlot(tree) || containsProvider(tree, "chat");
 }
 
 /** Widgets as tall as their content in a `col` (styles.css), which a splitter cannot resize. */

@@ -14,6 +14,7 @@ import {
   subagentLines,
   useCall,
   useReportError,
+  useSupports,
 } from "omfp/sdk";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -28,6 +29,8 @@ export interface SubagentDetailProps {
 
 export function SubagentDetail({ threadId, row, id }: SubagentDetailProps): ReactNode {
   const call = useCall();
+  const canRead = useSupports("thread.subagent_messages");
+  const canSteer = useSupports("thread.subagent_steer");
   const reportError = useReportError();
   const [transcript, setTranscript] = useState<SubagentTranscript | undefined>(undefined);
   const [requested, setRequested] = useState(0);
@@ -43,6 +46,9 @@ export function SubagentDetail({ threadId, row, id }: SubagentDetailProps): Reac
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` and `requested` trigger a read of what is new.
   useEffect(() => {
+    if (!canRead) {
+      return;
+    }
     let current = true;
     call("thread.subagent_messages", { threadId, subagentId, fromByte: nextByte.current }).then((page) => {
       if (current) {
@@ -52,7 +58,7 @@ export function SubagentDetail({ threadId, row, id }: SubagentDetailProps): Reac
     return () => {
       current = false;
     };
-  }, [call, reportError, threadId, subagentId, version, requested]);
+  }, [call, reportError, threadId, subagentId, version, requested, canRead]);
 
   const lines = useMemo(() => (transcript === undefined ? [] : subagentLines(transcript.messages)), [transcript]);
   return (
@@ -66,7 +72,7 @@ export function SubagentDetail({ threadId, row, id }: SubagentDetailProps): Reac
       <p className="omfp-background__use" data-testid="background-subagent-use">
         {row.meta === "" ? row.agent : `${row.agent} · ${row.meta}`}
       </p>
-      {transcript === undefined ? (
+      {transcript === undefined && canRead ? (
         <p className="omfp-subagents__empty">{text.loading}</p>
       ) : lines.length === 0 ? (
         <p className="omfp-subagents__empty">{text.empty}</p>
@@ -94,16 +100,18 @@ export function SubagentDetail({ threadId, row, id }: SubagentDetailProps): Reac
         </div>
       )}
       <div className="omfp-subagents__actions">
-        <Button
-          size="sm"
-          variant="quiet"
-          icon={<Icon name="refresh-cw" />}
-          onPress={() => setRequested((count) => count + 1)}
-          data-testid="subagent-more"
-        >
-          {text.more}
-        </Button>
-        {row.live && <Steer threadId={threadId} row={row} />}
+        {canRead && (
+          <Button
+            size="sm"
+            variant="quiet"
+            icon={<Icon name="refresh-cw" />}
+            onPress={() => setRequested((count) => count + 1)}
+            data-testid="subagent-more"
+          >
+            {text.more}
+          </Button>
+        )}
+        {row.live && canSteer && <Steer threadId={threadId} row={row} />}
       </div>
     </BorderBox>
   );

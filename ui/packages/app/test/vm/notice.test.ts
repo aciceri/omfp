@@ -15,45 +15,37 @@ describe("notice rows", () => {
       json: undefined,
       urls: [],
     });
-    const notice = noticeRow({
-      type: "notice",
-      data: { level: "error", message: "model switched", source: "advisor" },
-    });
-    expect([notice.level, notice.text]).toEqual(["error", "advisor: model switched"]);
     const compaction = noticeRow({
-      type: "manual_compaction_end",
-      data: { aborted: false, errorMessage: "too small" },
+      type: "compaction_end",
+      data: { reason: "manual", aborted: false, willRetry: false, errorMessage: "too small" },
     });
     expect([compaction.level, compaction.text]).toEqual(["error", "Compaction failed: too small"]);
-    const skipped = noticeRow({ type: "manual_compaction_end", data: { aborted: false, skipped: true } });
-    expect(skipped.text).toBe("Compaction skipped");
+    const aborted = noticeRow({
+      type: "compaction_end",
+      data: { reason: "overflow", aborted: true, willRetry: false },
+    });
+    expect([aborted.level, aborted.text]).toEqual(["warning", "Compaction aborted"]);
   });
 
-  // spec: UI-043, UI-911
-  test("a manual compaction omp skipped is an info row with its reason, not a failure", () => {
-    const start = noticeRow({ type: "manual_compaction_start", data: {} });
-    expect([start.kind, start.level, start.text]).toEqual(["compaction", "info", "Compacting the context"]);
-    const skipped = noticeRow({
-      type: "manual_compaction_end",
-      data: { aborted: false, skipped: true, errorMessage: "Nothing to compact (session too small)" },
-    });
-    expect([skipped.level, skipped.text]).toEqual([
-      "info",
-      "Compaction skipped: Nothing to compact (session too small)",
-    ]);
-    const done = noticeRow({ type: "manual_compaction_end", data: { aborted: false } });
+  // spec: UI-043
+  test("a compaction's start names its reason unless asked for, its end says it is done", () => {
+    const manual = noticeRow({ type: "compaction_start", data: { reason: "manual" } });
+    expect([manual.kind, manual.level, manual.text]).toEqual(["compaction", "info", "Compacting the context"]);
+    const automatic = noticeRow({ type: "compaction_start", data: { reason: "threshold" } });
+    expect(automatic.text).toBe("Compacting the context (threshold)");
+    const done = noticeRow({ type: "compaction_end", data: { reason: "threshold", aborted: false, willRetry: false } });
     expect([done.level, done.text]).toEqual(["info", "Context compacted"]);
   });
 
   // spec: UI-043
-  test("unknown frames get a generic row with their JSON", () => {
+  test("unknown events get a generic row with their JSON", () => {
     const row = noticeRow({ type: "unknown", data: { type: "irc_card", from: "advisor" } });
-    expect([row.kind, row.text]).toEqual(["unknown", "Unrecognized irc_card frame"]);
+    expect([row.kind, row.text]).toEqual(["unknown", "Unrecognized irc_card event"]);
     expect(row.json).toBe('{\n  "type": "irc_card",\n  "from": "advisor"\n}');
   });
 
   // spec: UI-345, UI-347
-  test("a command's output and an open_url request are command cards with the URLs omp opened", () => {
+  test("a command's output and an open_url request are command cards with the URLs opened", () => {
     const dirs = noticeRow({ type: "command_output", data: { text: "Workspace roots:\n  /w/app" } });
     expect(dirs).toEqual({
       kind: "command",
@@ -71,7 +63,7 @@ describe("notice rows", () => {
     });
     expect([open.kind, open.text, open.urls]).toEqual(["open-url", "Code: 42", ["https://a.example/y"]]);
     expect(noticeRow({ type: "open_url", data: { id: "2", url: "https://a.example/z" } }).text).toBe(
-      "oh-my-pi asks to open this page in a browser",
+      "The agent asks to open this page in a browser",
     );
   });
 });

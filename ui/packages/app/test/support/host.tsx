@@ -17,6 +17,7 @@ import {
   type JobsState,
   jobsTopic,
   jobTopic,
+  METHODS,
   type ParamsOf,
   type ResultOf,
   type TerminalEvent,
@@ -141,8 +142,8 @@ export class FakeClient implements SdkClient {
     return this.calls.filter((call) => call.method === method);
   }
 
-  /** Marks the connection ready (`system.hello` answered). */
-  connected(): void {
+  /** Marks the connection ready (`system.hello` answered), the daemon offering `methods` (every method by default). */
+  connected(methods: readonly string[] = METHODS): void {
     this.model.setConnection({
       kind: "connected",
       hello: {
@@ -152,6 +153,7 @@ export class FakeClient implements SdkClient {
         warnings: [],
         widgetBase: "/widgets/test",
         fileBase: "/files/test",
+        methods: [...methods],
         connection: 1,
       },
     });

@@ -20,7 +20,7 @@ import { type Clock, ClockContext } from "../../../src/widgets/chat/state.ts";
 import { card, cards, composingCard, lspCard, streaming } from "../../support/cards.ts";
 import { folder, thread, workspace } from "../../support/fixtures.ts";
 import { renderWithHost, type TestHost, testHost } from "../../support/host.tsx";
-import { fixtureEvents, isFrame } from "./fixtures.ts";
+import { fixtureEvents, isEvent } from "./fixtures.ts";
 import { ManualClock } from "./harness.tsx";
 
 const text = strings.chat.tool;
@@ -96,9 +96,9 @@ function jobCard(count: number): ToolCard {
 
 describe("background bash card", () => {
   const events = fixtureEvents("async_bash_tool_call");
-  const ended = events.findIndex(isFrame("tool_execution_end")) + 1;
+  const ended = events.findIndex(isEvent("tool_execution_end")) + 1;
   /** Up to the job's completed frame: its last running frame has output. */
-  const output = events.findLastIndex(isFrame("tool_execution_update"));
+  const output = events.findLastIndex(isEvent("tool_execution_update"));
 
   // spec: UI-270
   test("while the job runs: running, marked background, its last output line, no exit code", async () => {
@@ -276,17 +276,11 @@ describe("fetch card", () => {
 
 describe("edit card", () => {
   // spec: UI-050, UI-051, UI-055, UI-695
-  test("streaming: the file and omp's preview of the diff are open without another click", () => {
+  test("streaming: the file and the edit as written are open without another click", () => {
     const element = show(streaming("edit_tool_calls", "call_edit_1"));
     expect(byTestId(element, "toggle").getAttribute("aria-expanded")).toBe("true");
     expect(byTestId(element, "tool-path").textContent).toBe("src/lib.rs");
-    const diff = byTestId(element, "tool-diff");
-    // As much of the edit as omp's preview worker had parsed (omp 19.4): the added line or a prefix of it.
-    const added = [...diff.querySelectorAll("[data-kind=add]")].map((row) => row.textContent ?? "");
-    expect(added.map((row) => "4+    left.saturating_add(right)".startsWith(row) && row.startsWith("4+"))).toEqual(
-      added.map(() => true),
-    );
-    expect(within(element).queryByTestId("tool-input")).toBeNull();
+    expect(byTestId(element, "tool-input").textContent).toContain("+    left.saturating_add(right)");
   });
 
   // spec: UI-054, UI-055, UI-056, UI-116
@@ -329,9 +323,9 @@ describe("edit card", () => {
   // spec: UI-695, UI-055
   test("an explicit collapse of a live edit wins when the card settles", async () => {
     renderWithHost(<EditLifecycleCard />, threadHost());
-    expect(screen.getAllByTestId("tool-diff").length).toBe(1);
+    expect(screen.getAllByTestId("tool-input").length).toBe(1);
     await userEvent.click(screen.getByTestId("toggle"));
-    expect(screen.queryByTestId("tool-diff")).toBeNull();
+    expect(screen.queryByTestId("tool-input")).toBeNull();
     await userEvent.click(screen.getByTestId("settle-card"));
     expect(screen.getByTestId("toggle").getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByTestId("tool-diff")).toBeNull();

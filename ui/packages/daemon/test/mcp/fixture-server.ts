@@ -1,0 +1,77 @@
+/**
+ * A tiny MCP server over stdio for the tests (newline-delimited JSON-RPC): it offers `echo` (answers `echo: <text>`,
+ * with `structuredContent`) and `fail` (a tool failure, `isError: true`); any other tool is a JSON-RPC error -32602.
+ * Run with `bun fixture-server.ts`.
+ */
+
+const TOOLS = [
+  {
+    name: "echo",
+    title: "Echo",
+    description: "Says the text back.",
+    inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+    annotations: { readOnlyHint: true },
+  },
+  { name: "fail", description: "Always fails.", inputSchema: { type: "object", properties: {} } },
+];
+
+function answer(id: unknown, result: unknown): void {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+}
+
+function refuse(id: unknown, code: number, message: string): void {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } })}\n`);
+}
+
+interface RpcRequest {
+  id?: unknown;
+  method?: string;
+  params?: { protocolVersion?: string; name?: string; arguments?: { text?: string } };
+}
+
+function handle(request: RpcRequest): void {
+  if (request.id === undefined) return;
+  switch (request.method) {
+    case "initialize":
+      answer(request.id, {
+        protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
+        capabilities: { tools: {} },
+        serverInfo: { name: "fixture", version: "1.0.0" },
+      });
+      return;
+    case "ping":
+      answer(request.id, {});
+      return;
+    case "tools/list":
+      answer(request.id, { tools: TOOLS });
+      return;
+    case "tools/call": {
+      const name = request.params?.name;
+      if (name === "echo") {
+        const text = `echo: ${request.params?.arguments?.text ?? ""}`;
+        answer(request.id, { content: [{ type: "text", text }], structuredContent: { text } });
+      } else if (name === "fail") {
+        answer(request.id, { content: [{ type: "text", text: "it failed" }], isError: true });
+      } else {
+        refuse(request.id, -32602, `unknown tool: ${name}`);
+      }
+      return;
+    }
+    default:
+      refuse(request.id, -32601, `method not found: ${request.method}`);
+  }
+}
+
+let buffered = "";
+for await (const chunk of Bun.stdin.stream()) {
+  buffered += new TextDecoder().decode(chunk);
+  let newline = buffered.indexOf("\n");
+  while (newline >= 0) {
+    const line = buffered.slice(0, newline).trim();
+    buffered = buffered.slice(newline + 1);
+    if (line !== "") handle(JSON.parse(line) as RpcRequest);
+    newline = buffered.indexOf("\n");
+  }
+}
+
+export {};

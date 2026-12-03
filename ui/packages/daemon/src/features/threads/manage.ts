@@ -1,0 +1,217 @@
+/**
+ * The methods managing threads as a whole: `threads.list`, `threads.update` (title, approval mode), `threads.archive`
+ * / `threads.unarchive` (an archived thread stops, keeps its place and shows `archivedAt`; archived longer than
+ * `[daemon] delete_archived_after` it is deleted, DMN-1061), `threads.delete` (its sessions go too),
+ * `threads.reorder` (within its workspace, DMN-282, or into another one while its agent is idle, DMN-1069: its host
+ * stops and starts there next time; places are 0, 1, … in every workspace) and `threads.fork` (DMN-1072).
+ */
+
+import { rmSync } from "node:fs";
+import { dirname } from "node:path";
+import type { ApprovalMode, Empty, ThreadList, ThreadSummary } from "@omfp/protocol";
+import type { CallContext, KernelContext } from "../../kernel/context.ts";
+import { Params, ProtocolError } from "../../kernel/errors.ts";
+import type { ThreadRuntime } from "../../kernel/threads.ts";
+import { RpcFailure } from "../../rpc.ts";
+import { approvalMode, isApprovalMode, rememberApprovalMode } from "../approvals.ts";
+import { agentJobsOf } from "../jobs.ts";
+import { messageEntry, newestSessionFile } from "../search.ts";
+import { deleteArchivedAfterMs } from "../settings.ts";
+import { writeFork } from "./fork.ts";
+
+/** How often archived threads are checked for deletion. */
+const CLEANUP_EVERY_MS = 60 * 60_000;
+
+export function installManagement(k: KernelContext): void {
+  k.methods.define("threads.list", (raw): ThreadList => {
+    const params = new Params("threads.list", raw);
+    const archived = params.optionalBoolean("includeArchived") ?? false;
+    const workspaceId = params.optionalString("workspaceId");
+    const threads = k.index.state.threads.filter(
+      (thread) =>
+        (archived || thread.archivedAt === undefined || thread.archivedAt === null) &&
+        (workspaceId === undefined || thread.workspaceId === workspaceId),
+    );
+    return { threads };
+  });
+  k.methods.define("threads.update", (raw): ThreadSummary => {
+    const params = new Params("threads.update", raw);
+    const thread = k.threads.require(params.string("threadId"));
+    const title = params.optionalString("title");
+    const mode = optionalApprovalMode(params);
+    if (title !== undefined) k.threads.update(thread.id, { title: title.trim(), titleSource: "set" });
+    if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
+    return thread.summary();
+  });
+  k.methods.define("threads.archive", (raw): Empty => {
+    const params = new Params("threads.archive", raw);
+    const thread = k.threads.require(params.string("threadId"));
+    closeJobs(k, thread, params, false);
+    thread.stop();
+    if (thread.row.archivedAt === null) k.threads.update(thread.id, { archivedAt: Date.now() });
+    return {};
+  });
+  k.methods.define("threads.unarchive", (raw): Empty => {
+    const thread = k.threads.require(new Params("threads.unarchive", raw).string("threadId"));
+    if (thread.row.archivedAt !== null) k.threads.update(thread.id, { archivedAt: null });
+    return {};
+  });
+  k.methods.define("threads.delete", (raw): Empty => {
+    const params = new Params("threads.delete", raw);
+    const thread = k.threads.require(params.string("threadId"));
+    closeJobs(k, thread, params, true);
+    deleteThread(k, thread);
+    return {};
+  });
+  k.methods.define("threads.reorder", (raw): Empty => {
+    const params = new Params("threads.reorder", raw);
+    reorder(k, params.string("threadId"), params.optionalString("workspaceId"), params.optionalString("beforeId"));
+    return {};
+  });
+  k.methods.define("threads.fork", (raw, call) => fork(k, raw, call));
+
+  const cleanup = () => deleteExpired(k, Date.now());
+  cleanup();
+  const timer = setInterval(cleanup, CLEANUP_EVERY_MS);
+  k.onStop(() => clearInterval(timer));
+}
+
+/** `approvalMode` of `threads.create` / `threads.update`, checked; `undefined` when absent. */
+export function optionalApprovalMode(params: Params): ApprovalMode | undefined {
+  const mode = params.optionalString("approvalMode");
+  if (mode !== undefined && !isApprovalMode(mode)) throw params.invalid(`unknown approval mode \`${mode}\``);
+  return mode;
+}
+
+/**
+ * Before `threads.archive` or `threads.delete` (PRT-208, DMN-333): the background jobs the thread's agent started that
+ * still run. Without `jobs` they make the call a `conflict` listing them (`details.runs`); `kill` kills them without
+ * waiting for their end; `keep` leaves them running, also when the thread is deleted (`removing`).
+ */
+function closeJobs(k: KernelContext, thread: ThreadRuntime, params: Params, removing: boolean): void {
+  const jobs = params.optionalString("jobs");
+  if (jobs !== undefined && jobs !== "kill" && jobs !== "keep") throw params.invalid("`jobs` must be `kill` or `keep`");
+  const agent = agentJobsOf(k);
+  const runs = agent?.running(thread.id) ?? [];
+  if (agent === undefined || runs.length === 0) return;
+  if (jobs === undefined) {
+    throw new ProtocolError({
+      code: "conflict",
+      message: 'runs the thread\'s agent started still run: pass jobs "kill" or "keep"',
+      details: { runs },
+    });
+  }
+  if (jobs === "kill") agent.kill(thread.id);
+  else if (removing) agent.keep(thread.id);
+}
+
+/** Stops and deletes `thread` with its session files, and closes the gap it leaves among its workspace's threads. */
+export function deleteThread(k: KernelContext, thread: ThreadRuntime): void {
+  const workspaceId = thread.row.workspaceId;
+  k.threads.remove(thread.id);
+  // `<data>/threads/<id>`: its session directory's parent, the thread's own folder.
+  rmSync(dirname(thread.sessionDir), { recursive: true, force: true });
+  renumber(k, siblings(k, workspaceId));
+}
+
+/** Deletes the threads archived for longer than `[daemon] delete_archived_after` (DMN-395). */
+export function deleteExpired(k: KernelContext, now: number): void {
+  const keep = deleteArchivedAfterMs(k);
+  if (keep === undefined) return;
+  for (const thread of k.threads.list()) {
+    const archived = thread.row.archivedAt;
+    if (archived === null || now - archived < keep) continue;
+    // A thread whose agent's jobs still run waits for a later check (DMN-395).
+    if ((agentJobsOf(k)?.running(thread.id).length ?? 0) > 0) continue;
+    k.log(`thread ${thread.id}: archived for longer than delete_archived_after, deleted`);
+    deleteThread(k, thread);
+  }
+}
+
+/** The threads of `workspaceId` in their order. */
+function siblings(k: KernelContext, workspaceId: string): ThreadRuntime[] {
+  return k.threads
+    .list()
+    .filter((thread) => thread.row.workspaceId === workspaceId)
+    .sort((a, b) => a.row.position - b.row.position);
+}
+
+/** Gives `threads` the places 0, 1, … in this order, publishing those that change. */
+function renumber(k: KernelContext, threads: readonly ThreadRuntime[]): void {
+  threads.forEach((thread, position) => {
+    if (thread.row.position !== position) k.threads.update(thread.id, { position });
+  });
+}
+
+/** Moves `threadId` just before `beforeId` (last without it), into `workspaceId` when given (DMN-282, DMN-283). */
+function reorder(k: KernelContext, threadId: string, workspaceId?: string, beforeId?: string): void {
+  if (beforeId === threadId) throw new RpcFailure("bad_request", "a thread cannot go before itself");
+  const thread = k.threads.require(threadId);
+  const from = thread.row.workspaceId;
+  const to = workspaceId ?? from;
+  k.workspaces.require(to);
+  const order = siblings(k, to).filter((sibling) => sibling.id !== threadId);
+  let at = order.length;
+  if (beforeId !== undefined) {
+    at = order.findIndex((sibling) => sibling.id === beforeId);
+    if (at < 0) throw new RpcFailure("not_found", `no thread \`${beforeId}\` in workspace \`${to}\``);
+  }
+  order.splice(at, 0, thread);
+  if (to !== from) {
+    // Its agent must not lose a turn or a dialog to the move (DMN-1069).
+    if (!thread.state.settled || thread.state.interactions.length > 0) {
+      throw new RpcFailure("conflict", `thread ${threadId} is working or waiting on a dialog: it cannot move now`);
+    }
+    k.threads.move(threadId, to, at);
+    renumber(k, siblings(k, from));
+  }
+  renumber(k, order);
+}
+
+/** The title a fork starts with (DMN-300): its source's, marked as a fork. */
+export function forkTitle(source: string): string {
+  const title = source.trim();
+  return title === "" ? "Fork" : `${title} (fork)`;
+}
+
+/**
+ * `threads.fork` (DMN-300..DMN-304): a new thread in the source's workspace, last in it, whose session is a copy of
+ * the source's newest session, cut after `entryId` when given; its lineage is the summary's `forkedFrom`. Fails before
+ * anything is created when the source has no conversation yet or `entryId` is no message of it.
+ */
+async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
+  const params = new Params("threads.fork", raw);
+  const source = k.threads.require(params.string("threadId"));
+  const entryId = params.optionalString("entryId");
+  const file = await newestSessionFile(source.sessionDir);
+  if (file === undefined) throw new RpcFailure("bad_request", `thread ${source.id} has no conversation to fork yet`);
+  let message: string | undefined;
+  if (entryId !== undefined) {
+    message = await messageEntry(file, entryId);
+    if (message === undefined) {
+      throw new RpcFailure("not_found", `no message entry \`${entryId}\` in the session of thread ${source.id}`);
+    }
+  }
+  const thread = k.threads.create({
+    workspaceId: source.row.workspaceId,
+    client: call.client,
+    createdBy:
+      call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" },
+    forkedFrom: {
+      threadId: source.id,
+      title: source.row.title,
+      ...(entryId === undefined ? {} : { entryId }),
+      ...(message === undefined || message === "" ? {} : { message }),
+    },
+  });
+  try {
+    writeFork(file, thread.sessionDir, thread.workspace.path, entryId);
+  } catch (error) {
+    deleteThread(k, thread);
+    throw new RpcFailure("internal", `cannot fork thread ${source.id}: ${String(error)}`);
+  }
+  rememberApprovalMode(k, thread.id, approvalMode(k, source.id));
+  // A placeholder: a title generated from the fork's conversation may replace it.
+  k.threads.update(thread.id, { title: forkTitle(source.row.title), titleSource: "placeholder" });
+  return thread.summary();
+}

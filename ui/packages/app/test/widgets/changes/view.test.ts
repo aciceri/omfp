@@ -14,7 +14,7 @@ import {
   workspacePath,
 } from "../../../src/widgets/changes/view.ts";
 import { folder, workspace } from "../../support/fixtures.ts";
-import { fixture, fixtureUntil, isFrame } from "../chat/fixtures.ts";
+import { fixture, fixtureUntil, isEvent } from "../chat/fixtures.ts";
 
 const FE: RepoCandidate = { folder: "fe", name: "fe", isWorkspace: false };
 
@@ -164,7 +164,7 @@ describe("changes", () => {
 
   // spec: UI-080
   test("the refresh key changes when an edit, write or bash run ends, not while it runs", () => {
-    const running = fixtureUntil("bash_tool_call", isFrame("tool_execution_end"));
+    const running = fixtureUntil("bash_tool_call", isEvent("tool_execution_end"));
     expect(running.tools.map((tool) => tool.status)).toEqual(["running"]);
     expect(changeRunsKey(running.tools)).toBe("");
     expect(changeRunsKey(fixture("bash_tool_call").tools)).toBe("call_bash_1");

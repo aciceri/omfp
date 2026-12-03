@@ -26,7 +26,7 @@ import { captureDownloads } from "../support/downloads.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
 import { type FakeClient, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
-import { fixtureEvents, isFrame, priced } from "./chat/fixtures.ts";
+import { fixtureEvents, isEvent, priced } from "./chat/fixtures.ts";
 
 afterEach(cleanup);
 
@@ -90,7 +90,7 @@ describe("omfp:header", () => {
     const test = setup();
     expect(screen.queryByTestId("background-badge")).toBeNull();
     const events = fixtureEvents("async_bash_tool_call");
-    const ended = events.findIndex(isFrame("tool_execution_end")) + 1;
+    const ended = events.findIndex(isEvent("tool_execution_end")) + 1;
     test.client.thread("t1", events.slice(0, ended));
     test.flush();
     const badge = within(screen.getByTestId("thread-header")).getByTestId("background-badge");
@@ -111,8 +111,8 @@ describe("omfp:header", () => {
     // omp's `get_session_stats` also counts its calls outside the transcript (titles, judgments).
     test.client.answers.set("thread.session", () => ({ usage: { cost: 2 } }));
     const events = priced(fixtureEvents("task_tool_call"), { assistant: 0.125, task: 1.25, progress: 0.5 });
-    const started = events.findIndex(isFrame("subagent_lifecycle"));
-    const ended = events.findIndex((event, index) => index > started && isFrame("subagent_lifecycle")(event));
+    const started = events.findIndex(isEvent("subagent_lifecycle"));
+    const ended = events.findIndex((event, index) => index > started && isEvent("subagent_lifecycle")(event));
     test.client.thread("t1", events.slice(0, started));
     test.flush();
     expect(screen.queryAllByTestId("session-cost").length).toBe(0);
@@ -253,15 +253,15 @@ describe("omfp:header", () => {
     contextAt(10);
     test.client.threadEvents(
       "t1",
-      { kind: "omp", frame: { type: "manual_compaction_start" } },
-      { kind: "omp", frame: { type: "manual_compaction_end", aborted: false } },
+      { kind: "pi", event: { type: "compaction_start", reason: "manual" } },
+      { kind: "pi", event: { type: "compaction_end", reason: "manual", aborted: false, willRetry: false } },
     );
     test.flush();
     await waitFor(() => expect(usage()).toBe("20k/200k"));
     contextAt(30);
     test.client.threadEvents("t1", {
-      kind: "omp",
-      frame: { type: "auto_compaction_end", action: "context-full", aborted: false, willRetry: false },
+      kind: "pi",
+      event: { type: "compaction_end", reason: "threshold", aborted: false, willRetry: false },
     });
     test.flush();
     await waitFor(() => expect(usage()).toBe("60k/200k"));
@@ -798,7 +798,7 @@ describe("one meaning of job in the header", () => {
   test("the background badge's tooltip names background commands, not jobs", async () => {
     const test = setup();
     const events = fixtureEvents("async_bash_tool_call");
-    test.client.thread("t1", events.slice(0, events.findIndex(isFrame("tool_execution_end")) + 1));
+    test.client.thread("t1", events.slice(0, events.findIndex(isEvent("tool_execution_end")) + 1));
     test.flush();
     const badge = within(screen.getByTestId("thread-header")).getByTestId("background-badge");
     const tip = badge.querySelector("[title]")?.getAttribute("title");

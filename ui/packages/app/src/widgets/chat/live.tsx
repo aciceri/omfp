@@ -17,6 +17,7 @@ import {
   useCommand,
   useLive,
   useSnapshot,
+  useSupports,
   useThreadActions,
 } from "omfp/sdk";
 import { type KeyboardEvent, useEffect, useId, useRef } from "react";
@@ -30,8 +31,10 @@ function useConnectionNumber(): number | undefined {
   );
 }
 
-/** The live panel of thread `threadId`; nothing while no session runs and no failure shows. */
+/** The live panel of thread `threadId`; nothing while no session runs and no failure shows, or when the daemon has no
+ * live voice (`thread.live_start`). */
 export function LiveVoicePanel({ threadId, state }: { threadId: string; state: ThreadState }) {
+  const supported = useSupports("thread.live_start");
   const [live, snapshot] = useLive();
   const view = livePanelView(threadId, state, snapshot.local, useConnectionNumber(), snapshot.dismissed[threadId]);
   const panelRef = useRef<HTMLElement>(null);
@@ -42,7 +45,7 @@ export function LiveVoicePanel({ threadId, state }: { threadId: string; state: T
       panelRef.current?.focus();
     }
   }, [own]);
-  if (view.kind === "none") {
+  if (view.kind === "none" || !supported) {
     return null;
   }
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -167,9 +170,14 @@ export function LiveToggleCommand({ threadId }: { threadId: string }) {
 /**
  * The composer's mic button (UI-180): starts a live session, ends the running one, or says why it cannot start. It
  * registers `:live` (`live.toggle`, UI-108), which does the same from the keyboard, the Commands sheet and `/live`.
+ * Nothing when the daemon has no live voice (`thread.live_start`).
  */
 export function MicButton({ threadId, state }: { threadId: string; state: ThreadState }) {
+  const supported = useSupports("thread.live_start");
   const [live, snapshot] = useLive();
+  if (!supported) {
+    return null;
+  }
   return (
     <MicIconButton
       button={micButton(threadId, state, snapshot.local, live.support())}
@@ -182,11 +190,15 @@ export function MicButton({ threadId, state }: { threadId: string; state: Thread
 /**
  * The draft thread's mic button (UI-023, UI-180): makes the thread and starts its live session at once; pressed while
  * that runs, it gives up. `disabled` while the draft's message is being sent; `ready` resolves once the message is
- * complete (the images being read are in).
+ * complete (the images being read are in). Nothing when the daemon has no live voice (`thread.live_start`).
  */
 export function DraftMicButton({ disabled, ready }: { disabled: boolean; ready: () => Promise<unknown> }) {
+  const supported = useSupports("thread.live_start");
   const [live, snapshot] = useLive();
   const actions = useThreadActions();
+  if (!supported) {
+    return null;
+  }
   return (
     <MicIconButton
       button={draftMicButton(snapshot.local, live.support())}

@@ -15,6 +15,7 @@ import {
   useConnection,
   useHost,
   useSnapshot,
+  useSupports,
   useWindowState,
   windowKey,
 } from "../sdk/index.ts";
@@ -64,10 +65,11 @@ const IMPORTABLE = windowKey<Importable | undefined>("importable", undefined);
 function useImportable(): readonly OmpLogin[] {
   const host = useHost();
   const connection = useConnection();
+  const supported = useSupports("auth.importable");
   const hello = connection.kind === "connected" ? connection.hello : undefined;
   const [importable] = useWindowState(IMPORTABLE);
   useEffect(() => {
-    if (hello === undefined || host.window.get(IMPORTABLE)?.hello === hello) {
+    if (hello === undefined || !supported || host.window.get(IMPORTABLE)?.hello === hello) {
       return;
     }
     host.window.set(IMPORTABLE, { hello, providers: [] });
@@ -78,7 +80,7 @@ function useImportable(): readonly OmpLogin[] {
         // Standalone omp could not tell (e.g. its export failed): the welcome offers the login only.
       },
     );
-  }, [host, hello]);
+  }, [host, hello, supported]);
   return importable !== undefined && importable.hello === hello ? importable.providers : [];
 }
 
@@ -145,6 +147,7 @@ function useKeys(): { file: string | undefined; checking: boolean; none: boolean
 export function Welcome(): ReactNode {
   const host = useHost();
   const [run] = useWindowState(LOGIN_RUN);
+  const canLogIn = useSupports("auth.login");
   const importable = useImportable();
   const keys = useKeys();
   return (
@@ -156,14 +159,16 @@ export function Welcome(): ReactNode {
       <p className="omfp-welcome__why" data-testid="welcome-why">
         {text.why}
       </p>
-      <Button
-        variant="primary"
-        isPending={run !== undefined}
-        onPress={() => requestLogin(host)}
-        data-testid="welcome-login"
-      >
-        {text.logIn}
-      </Button>
+      {canLogIn && (
+        <Button
+          variant="primary"
+          isPending={run !== undefined}
+          onPress={() => requestLogin(host)}
+          data-testid="welcome-login"
+        >
+          {text.logIn}
+        </Button>
+      )}
       {importable.length > 0 && <ImportOffer logins={importable} />}
       {keys.file !== undefined && (
         <div className="omfp-welcome__keys" data-testid="welcome-keys">

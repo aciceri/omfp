@@ -31,8 +31,11 @@ const USER_URL = initUrl("/widgets/test", "user", "u1");
 const WORKSPACE_URL = initUrl("/widgets/test", "w1", "v1");
 
 let log: string[] = [];
+/** The API each file's last run got. */
+const apis: Partial<Record<"user" | "workspace", InitApi>> = {};
 
 const userInit = (omfp: InitApi) => {
+  apis.user = omfp;
   omfp.command({
     id: "my.hello",
     title: "Say hello",
@@ -49,6 +52,7 @@ const userInit = (omfp: InitApi) => {
 };
 
 const workspaceInit = (omfp: InitApi) => {
+  apis.workspace = omfp;
   // The workspace's file wins over the user's for the same keys.
   omfp.bind({ keys: "g h", command: "my.hello", args: ["workspace"] });
   omfp.views.transform((views) => views.add("solo", { title: "Solo", layout: "omfp:chat" }));
@@ -200,5 +204,17 @@ describe("init files in the window", () => {
       test.host.commands.run("describe-command", ["nothing.here"]);
     });
     expect(fields()).toEqual([["unknown", "command", "No command answers to nothing.here"]]);
+  });
+
+  // spec: UI-900
+  test("callWorkspace calls a workspace method through workspace.call: the file's workspace, else the current one", async () => {
+    const test = setup();
+    await settled(test);
+    void apis.workspace?.callWorkspace("hello", { name: "ada" });
+    void apis.user?.callWorkspace("folder");
+    expect(test.client.callsTo("workspace.call").map((call) => call.params)).toEqual([
+      { workspaceId: "w1", method: "hello", params: { name: "ada" } },
+      { workspaceId: "w1", method: "folder", params: null },
+    ]);
   });
 });

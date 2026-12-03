@@ -1,0 +1,137 @@
+/**
+ * A scripted model for the subagent tests, shared by a thread's session and its subagents (one faux provider per
+ * host): every turn answers from its transcript, by the session's first user message (a thread's prompt, or a
+ * subagent's task). Delivered subagent results reach the model as user messages starting with "Subagent `".
+ */
+
+import {
+  type AssistantMessage,
+  type Context,
+  type FauxResponseFactory,
+  fauxAssistantMessage,
+  fauxToolCall,
+  type ToolCall,
+} from "@earendil-works/pi-ai";
+import type { FauxScript } from "../../src/pi/faux.ts";
+
+/** The `omfp_eval` call a `block` subagent makes: the test answers it when it wants the subagent to go on. */
+export const GATE_CALL = { code: "gate" };
+
+type Message = Context["messages"][number];
+
+function text(message: Message | undefined): string {
+  if (message === undefined) return "";
+  const content: unknown = message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((block: { type: string; text?: string }) => (block.type === "text" ? (block.text ?? "") : ""))
+    .join("");
+}
+
+function call(name: string, args: ToolCall["arguments"], id: string): AssistantMessage {
+  return fauxAssistantMessage([fauxToolCall(name, args, { id })], { stopReason: "toolUse" });
+}
+
+/** A thread prompt that starts subagents: its task call, then a note, then what it saw of their results. */
+function parent(context: Context, tasks: ToolCall["arguments"]): AssistantMessage {
+  const last = context.messages.at(-1);
+  const results = deliveredResults(context);
+  if (last?.role === "toolResult") {
+    return fauxAssistantMessage(last.isError ? `refused: ${text(last)}` : "spawned");
+  }
+  if (results.length === 0) return call("task", tasks, "call_spawn");
+  return fauxAssistantMessage(`parent saw ${results.length}: ${results.join(" | ")}`);
+}
+
+/** The subagent results delivered to the session so far. */
+function deliveredResults(context: Context): string[] {
+  return context.messages
+    .filter((message) => message.role === "user" && text(message).startsWith("Subagent `"))
+    .map(text);
+}
+
+/** The system prompt and the tools (name → description) of the request: its `system` messages replayed in order. */
+function system(context: Context): { prompt: string; tools: Map<string, string> } {
+  const tools = new Map((context.tools ?? []).map((tool) => [tool.name, tool.description]));
+  let prompt = context.systemPrompt ?? "";
+  for (const message of context.messages) {
+    if (message.role !== "system") continue;
+    prompt += `\n${text(message)}\n${Object.values(message.sections ?? {}).join("\n")}`;
+    for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool.description);
+    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
+  }
+  return { prompt, tools };
+}
+
+function toolNames(context: Context): string[] {
+  return [...system(context).tools.keys()].sort();
+}
+
+const reply: FauxResponseFactory = (context) => {
+  const first = text(context.messages.find((message) => message.role === "user"));
+  const last = context.messages.at(-1);
+  switch (first) {
+    case "spawn two":
+      return parent(context, {
+        context: "SHARED-CONTEXT",
+        tasks: [
+          { name: "Alpha", task: "say alpha" },
+          { agent: "scout", task: "say beta" },
+        ],
+      });
+    case "say alpha":
+      return fauxAssistantMessage(`alpha (shared context: ${system(context).prompt.includes("SHARED-CONTEXT")})`);
+    case "say beta":
+      return fauxAssistantMessage(`beta tools ${toolNames(context).join(",")}`);
+    case "spawn deeper":
+      return parent(context, { tasks: [{ name: "Middle", task: "go deeper" }] });
+    case "go deeper": {
+      if (last?.role === "toolResult") return fauxAssistantMessage("middle spawned");
+      const results = deliveredResults(context);
+      if (results.length === 0) return call("task", { tasks: [{ name: "Leaf", task: "leaf" }] }, "call_middle");
+      return fauxAssistantMessage(`middle got: ${results.join(" | ")}`);
+    }
+    case "leaf":
+      return fauxAssistantMessage(`leaf has task: ${toolNames(context).includes("task")}`);
+    case "spawn blocked":
+      return parent(context, { tasks: [{ name: "Blocked", task: "block" }] });
+    case "block": {
+      const toolResult = context.messages.findIndex((message) => message.role === "toolResult");
+      if (toolResult < 0) return call("omfp_eval", GATE_CALL, "call_gate");
+      const steered = context.messages
+        .slice(toolResult)
+        .filter((message) => message.role === "user")
+        .map(text);
+      return fauxAssistantMessage(`unblocked; steered: ${steered.length === 0 ? "no" : steered.join(", ")}`);
+    }
+    case "wait for blocked": {
+      if (last?.role === "toolResult" && last.toolName === "task") return call("task_wait", {}, "call_wait");
+      if (last?.role === "toolResult" && last.toolName === "task_wait")
+        return fauxAssistantMessage(`waited: ${text(last)}`);
+      return parent(context, { tasks: [{ name: "Blocked", task: "block" }] });
+    }
+    case "spawn poet": {
+      const { prompt } = system(context);
+      if (!prompt.includes("`poet` (project): Writes poems.") || !prompt.includes("`critic` (user): Criticizes.")) {
+        return fauxAssistantMessage(`unlisted: ${prompt}`);
+      }
+      return parent(context, { tasks: [{ agent: "poet", task: "write a poem" }] });
+    }
+    case "write a poem":
+      return fauxAssistantMessage(
+        `poem: marker ${system(context).prompt.includes("POET-MARKER")} tools ${toolNames(context).join(",")}`,
+      );
+    case "spawn hung":
+      return parent(context, { tasks: [{ name: "Hung", task: "hang" }] });
+    case "hang":
+      // An eval that never ends: the subagent runs until its host goes away.
+      return call("omfp_eval", { code: "await new Promise(() => {})" }, "call_hang");
+    case "spawn ghost":
+      return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
+    default:
+      return fauxAssistantMessage(`unscripted: ${first}`);
+  }
+};
+
+export default { responses: Array.from({ length: 400 }, () => reply) } satisfies FauxScript;

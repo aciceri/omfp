@@ -45,6 +45,21 @@ export function useConnection(): ConnectionStatus {
   return useSnapshot((snapshot) => snapshot.connection);
 }
 
+/**
+ * Whether the daemon offers `method` (the `methods` of its latest `system.hello`, kept while reconnecting); `true`
+ * before the first hello, as nothing is known yet and a call waits for it. UI that calls a method the daemon lacks is
+ * hidden: the client would not send it anyway.
+ */
+export function supports(host: OmfpHost, method: string): boolean {
+  const methods = host.frames.getSnapshot().methods;
+  return methods === undefined || methods.has(method);
+}
+
+/** {@link supports} for a component: re-renders when the daemon's methods change. */
+export function useSupports(method: string): boolean {
+  return useSnapshot((snapshot) => snapshot.methods === undefined || snapshot.methods.has(method));
+}
+
 /** The `index` topic (the frame follows it for the whole window). */
 export function useIndex(): Index {
   return useSnapshot((snapshot) => snapshot.index);

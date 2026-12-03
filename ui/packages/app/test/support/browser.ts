@@ -17,8 +17,8 @@ export function screenshot(tag: string): JsonObject {
   return { type: "image", data: btoa(tag), mimeType: "image/png", detail: "original" };
 }
 
-function omp(frame: JsonObject): ThreadEvent {
-  return { kind: "omp", frame } as ThreadEvent;
+function pi(event: JsonObject): ThreadEvent {
+  return { kind: "pi", event } as ThreadEvent;
 }
 
 function details(events: readonly StatusEvent[], images?: readonly JsonObject[]): JsonObject {
@@ -32,8 +32,8 @@ function details(events: readonly StatusEvent[], images?: readonly JsonObject[])
 function started(id: string): ThreadEvent[] {
   const call = { type: "toolCall", id, name: "eval", arguments: { language: "js", code: "await browser.open()" } };
   return [
-    omp({ type: "message_end", messageId: `msg-${id}`, message: { role: "assistant", content: [call] } }),
-    omp({ type: "tool_execution_start", toolCallId: id, toolName: "eval", args: call.arguments }),
+    pi({ type: "message_end", messageId: `msg-${id}`, message: { role: "assistant", content: [call] } }),
+    pi({ type: "tool_execution_start", toolCallId: id, toolName: "eval", args: call.arguments }),
   ];
 }
 
@@ -46,8 +46,8 @@ export function evalCall(
   const result = { content: [{ type: "text", text: "(output)" }, ...images], details: details(events) };
   return [
     ...started(id),
-    omp({ type: "tool_execution_end", toolCallId: id, toolName: "eval", result, isError: false }),
-    omp({
+    pi({ type: "tool_execution_end", toolCallId: id, toolName: "eval", result, isError: false }),
+    pi({
       type: "message_end",
       messageId: `msg-${id}-result`,
       message: { role: "toolResult", toolCallId: id, toolName: "eval", isError: false, ...result },
@@ -64,7 +64,7 @@ export function runningEvalCall(
   const partialResult = { content: [{ type: "text", text: "(output so far)" }], details: details(events, images) };
   return [
     ...started(id),
-    omp({ type: "tool_execution_update", toolCallId: id, toolName: "eval", args: {}, partialResult }),
+    pi({ type: "tool_execution_update", toolCallId: id, toolName: "eval", args: {}, partialResult }),
   ];
 }
 
@@ -98,7 +98,7 @@ export function browserSession(): ThreadEvent[] {
       ],
       [screenshot("main-2"), screenshot("docs-1")],
     ),
-    omp({
+    pi({
       type: "message_end",
       messageId: "msg-bash",
       message: { role: "assistant", content: [{ type: "toolCall", id: "call_bash", name: "bash", arguments: {} }] },

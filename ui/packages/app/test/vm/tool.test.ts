@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { ThreadState, ToolRun } from "@omfp/core";
+import { replay, type ThreadState, type ToolRun } from "@omfp/core";
 import { expandedByDefault, formatDuration, oneLine, type ToolCard, toolCard } from "../../src/vm/tool.ts";
 import { items, messageView } from "../../src/vm/transcript.ts";
-import { fixture, fixtureUntil, isFrame } from "../widgets/chat/fixtures.ts";
+import { fixture, fixtureUntil, isEvent } from "../widgets/chat/fixtures.ts";
 
 function cards(state: ThreadState): ToolCard[] {
   return items(state).flatMap((item) =>
@@ -26,7 +26,7 @@ describe("tool cards", () => {
 
   // spec: UI-050
   test("a running call shows its status", () => {
-    const state = fixtureUntil("bash_tool_call", isFrame("tool_execution_end"));
+    const state = fixtureUntil("bash_tool_call", isEvent("tool_execution_end"));
     const run = state.tools[0];
     expect(run).toBeDefined();
     if (run !== undefined) {
@@ -235,5 +235,154 @@ describe("tool cards", () => {
   test("oneLine flattens whitespace and cuts with an ellipsis", () => {
     expect(oneLine("a\n  b\tc", 10)).toBe("a b c");
     expect(oneLine("abcdefghij", 5)).toBe("abcd…");
+  });
+
+  // spec: AGT-388
+  test("a task card follows its background subagents: running, never failed, until their results come", () => {
+    const tasks = [
+      { name: "Alpha", task: "say alpha" },
+      { agent: "scout", task: "say beta" },
+    ];
+    const details = (state: string, statuses: string[], results: { id: string; output: string }[]) => ({
+      progress: statuses.map((status, index) => ({ id: index === 0 ? "Alpha" : "2", status, toolCount: 1 })),
+      results: results.map((entry) => ({ ...entry, exitCode: 0, aborted: false })),
+      async: { state, jobId: "call_spawn", type: "task" },
+    });
+    const pi = (event: Record<string, unknown>) => ({ kind: "pi" as const, event: event as never });
+    const start = [
+      pi({ type: "tool_execution_start", toolCallId: "call_spawn", toolName: "task", args: { tasks } }),
+      pi({
+        type: "tool_execution_end",
+        toolCallId: "call_spawn",
+        toolName: "task",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "Started 2 subagents" }],
+          details: details("running", ["running", "running"], []),
+        },
+      }),
+    ];
+    const view = (state: ThreadState) => {
+      const card = toolCard("call_spawn", undefined, state.tools[0], undefined, undefined);
+      return card.view.kind === "task"
+        ? [card.status, card.view.agents.map((agent) => [agent.status, agent.output])]
+        : [];
+    };
+    expect(view(replay(start))).toEqual([
+      "running",
+      [
+        ["running", undefined],
+        ["running", undefined],
+      ],
+    ]);
+    const ended = replay([
+      ...start,
+      pi({
+        type: "tool_execution_update",
+        toolCallId: "call_spawn",
+        toolName: "task",
+        partialResult: {
+          content: [{ type: "text", text: "done" }],
+          details: details(
+            "completed",
+            ["completed", "completed"],
+            [
+              { id: "Alpha", output: "alpha" },
+              { id: "2", output: "beta" },
+            ],
+          ),
+        },
+      }),
+    ]);
+    expect(view(ended)).toEqual([
+      "succeeded",
+      [
+        ["completed", "alpha"],
+        ["completed", "beta"],
+      ],
+    ]);
+  });
+
+  // spec: AGT-389
+  test("after a reload, background cards end with what later messages report, else cancelled", () => {
+    const call = (id: string, name: string, args: Record<string, unknown>) => ({
+      role: "assistant",
+      content: [{ type: "toolCall", id, name, arguments: args }],
+      stopReason: "toolUse",
+    });
+    const started = (id: string, name: string, details: Record<string, unknown>) => ({
+      role: "toolResult",
+      toolCallId: id,
+      toolName: name,
+      content: [{ type: "text", text: "started in the background" }],
+      details,
+      isError: false,
+    });
+    const subagentResult = (key: string, output: string) => ({
+      role: "custom",
+      customType: "subagent_result",
+      display: true,
+      content: `Subagent \`${key}\` (task) completed`,
+      details: {
+        id: key,
+        parentToolCallId: "call_spawn",
+        key,
+        status: "completed",
+        exitCode: 0,
+        aborted: false,
+        output,
+      },
+    });
+    const progress = (id: string) => ({ id, status: "running" });
+    const messages = [
+      { role: "user", content: "go" },
+      call("call_spawn", "task", {
+        tasks: [
+          { name: "Alpha", task: "a" },
+          { name: "Beta", task: "b" },
+        ],
+      }),
+      started("call_spawn", "task", {
+        progress: [progress("Alpha"), progress("Beta")],
+        results: [],
+        async: { state: "running", jobId: "call_spawn", type: "task" },
+      }),
+      call("call_job", "job_start", { command: "make" }),
+      started("call_job", "job_start", { async: { state: "running", jobId: "j1" } }),
+      subagentResult("Alpha", "alpha"),
+      {
+        role: "custom",
+        customType: "omfp_job",
+        display: true,
+        content: "Background job j1 (make) completed, exit 0",
+        details: { jobId: "j1", command: "make", state: "completed", exitCode: 0, output: "built" },
+      },
+      // A job whose end `job_wait` returned, and one that never reported.
+      call("call_waited", "job_start", { command: "test" }),
+      started("call_waited", "job_start", { async: { state: "running", jobId: "j2" } }),
+      call("call_wait", "job_wait", {}),
+      started("call_wait", "job_wait", { jobs: [{ jobId: "j2", state: "failed", exitCode: 2, output: "1 failed" }] }),
+      call("call_lost", "job_start", { command: "serve" }),
+      started("call_lost", "job_start", { async: { state: "running", jobId: "j3" } }),
+    ];
+    // A reload: the daemon reads the transcript back from the session file, with no run of these calls.
+    const state = replay([
+      {
+        kind: "history",
+        session: { session_id: "s", session_file: "/s.jsonl", resumed: true },
+        messages: messages as never,
+      },
+    ]);
+    const [task, job, waited, , lost] = cards(state);
+    expect(task?.status).not.toBe("running");
+    expect(
+      task?.view.kind === "task" ? task.view.agents.map((agent) => [agent.name, agent.status, agent.output]) : [],
+    ).toEqual([
+      ["Alpha", "completed", "alpha"],
+      ["Beta", "aborted", undefined],
+    ]);
+    expect([job?.name, job?.status, job?.result]).toEqual(["job_start", "succeeded", "built"]);
+    expect([waited?.status, waited?.result]).toEqual(["failed", "1 failed"]);
+    expect(lost?.status).not.toBe("running");
   });
 });

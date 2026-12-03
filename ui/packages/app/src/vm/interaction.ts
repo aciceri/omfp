@@ -400,8 +400,8 @@ export interface ClosedRow {
 }
 
 /**
- * Rows for requests closed by someone else: another client (with its name) or omp. Requests answered from this window
- * (`answeredHere`) or dismissed need no row.
+ * Rows for requests closed by someone else: another client (with its name) or the agent. Requests answered from this
+ * window (`answeredHere`) or dismissed need no row.
  */
 export function closedRows(
   closed: readonly ClosedInteraction[],
@@ -414,7 +414,7 @@ export function closedRows(
     }
     const text =
       resolution === undefined
-        ? strings.chat.interactions.closedByOmp
+        ? strings.chat.interactions.closedByAgent
         : strings.chat.interactions.answeredElsewhere(resolution.client);
     return [{ id: request.id, title: title(request), text }];
   });

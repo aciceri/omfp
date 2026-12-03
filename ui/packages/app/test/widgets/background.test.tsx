@@ -9,17 +9,17 @@ import { BACKGROUND_MEMORY } from "../../src/sdk/background.ts";
 import { OPEN_SUBAGENT, REVEAL_WIDGET, SELECTED_THREAD } from "../../src/sdk/index.ts";
 import { BackgroundWidget } from "../../src/widgets/background/index.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
-import { fixtureEvents, isFrame, summary } from "./chat/fixtures.ts";
+import { fixtureEvents, isEvent, summary } from "./chat/fixtures.ts";
 
 afterEach(cleanup);
 
 const THREAD = "01T";
 const bash = fixtureEvents("async_bash_tool_call");
 /** Up to the call's end: the job runs. */
-const running = bash.slice(0, bash.findIndex(isFrame("tool_execution_end")) + 1);
+const running = bash.slice(0, bash.findIndex(isEvent("tool_execution_end")) + 1);
 const task = fixtureEvents("task_tool_call");
 /** Up to the subagent's first progress: it runs. */
-const started = task.slice(0, task.findIndex(isFrame("subagent_progress")) + 1);
+const started = task.slice(0, task.findIndex(isEvent("subagent_progress")) + 1);
 
 const TASK = { role: "user", content: [{ type: "text", text: "Count the functions in src/lib.rs" }], timestamp: 0 };
 const CALL = {
@@ -79,7 +79,7 @@ describe("omfp:background", () => {
   // spec: UI-271
   test("a running job's output: its last line", () => {
     // Up to the job's completed frame: its last running frame has output.
-    setup(bash.slice(0, bash.findLastIndex(isFrame("tool_execution_update"))));
+    setup(bash.slice(0, bash.findLastIndex(isEvent("tool_execution_update"))));
     expect(screen.getByTestId("background-last-line").textContent).toBe("bg-output-42");
   });
 
@@ -231,8 +231,10 @@ describe("omfp:background", () => {
           .replaceAll('"bg_1"', `"bg_${n}"`)
           .replaceAll('"state":"completed"', `"state":"${state}"`),
       );
-    const finished = [2, 3, 4, 5, 6, 7, 8].flatMap((n) => job(bash, n));
-    const test = setup([...job(bash, 1, "failed"), ...finished, ...job(running, 9)]);
+    // One session: a `history` event would replace the transcript, dropping the runs of the calls before it.
+    const later = (events: ThreadEvent[]) => events.filter((event) => event.kind !== "history");
+    const finished = [2, 3, 4, 5, 6, 7, 8].flatMap((n) => later(job(bash, n)));
+    const test = setup([...job(bash, 1, "failed"), ...finished, ...later(job(running, 9))]);
     const section = (testId: string) =>
       screen.queryAllByTestId(testId).flatMap((list) =>
         within(list)

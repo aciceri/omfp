@@ -49,7 +49,6 @@ const FORM_HTML = `<form>
 
 function formRequest(html: string, timeout?: number): InteractionRequest & FormUiRequest {
   return {
-    type: "extension_ui_request",
     method: "form",
     id: "f-1",
     html,
@@ -72,7 +71,7 @@ const ASK: AskUiRequest = {
 };
 
 function confirm(id: string): InteractionRequest {
-  return { type: "extension_ui_request", method: "confirm", id, title: "Proceed?", message: "m" };
+  return { method: "confirm", id, title: "Proceed?", message: "m" };
 }
 
 describe("ask form", () => {
@@ -119,13 +118,13 @@ describe("ask form", () => {
 describe("interactions", () => {
   // spec: UI-073
   test("the countdown counts down from when the request was shown", () => {
-    const request: InteractionRequest = { type: "extension_ui_request", method: "ask", ...ASK };
+    const request: InteractionRequest = { method: "ask", ...ASK };
     const timeout = timeoutMs(request) ?? 0;
     expect(formatCountdown(remainingMs(timeout, 1_000, 1_000))).toBe("0:30");
     expect(formatCountdown(remainingMs(timeout, 1_000, 2_500))).toBe("0:29");
     expect(formatCountdown(remainingMs(timeout, 1_000, 40_000))).toBe("0:00");
     expect(formatCountdown(remainingMs(90_000, 0, 0))).toBe("1:30");
-    expect(timeoutMs({ type: "extension_ui_request", method: "editor", id: "e", title: "Edit" })).toBeUndefined();
+    expect(timeoutMs({ method: "editor", id: "e", title: "Edit" })).toBeUndefined();
     expect(title(request)).toBe("Which color?");
   });
 
@@ -143,7 +142,7 @@ describe("interactions", () => {
     );
     expect(rows.map((row) => [row.id, row.text])).toEqual([
       ["a", "Answered elsewhere by omfp/web"],
-      ["b", "Closed by oh-my-pi (timed out or cancelled)"],
+      ["b", "Closed by the agent (timed out or cancelled)"],
     ]);
     expect(rows[0]?.title).toBe("Proceed?");
     expect(
@@ -156,9 +155,8 @@ describe("interactions", () => {
   });
 
   // spec: UI-070
-  test("cards are keyed by request id and by position only without one", () => {
+  test("cards are keyed by request id", () => {
     expect([cardKey(confirm("c-7"), 0), cardKey(confirm("c-7"), 3)]).toEqual(["id-c-7", "id-c-7"]);
-    expect(cardKey({ type: "extension_ui_request", method: "notify", id: "n", message: "hi" }, 2)).toBe("at-2");
   });
 });
 

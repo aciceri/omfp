@@ -36,8 +36,8 @@ const ASK: AskUiRequest = {
   ],
 };
 
-function request(frame: Record<string, unknown>): ThreadEvent {
-  return { kind: "omp", frame: { type: "extension_ui_request", ...frame } } as ThreadEvent;
+function request(request: Record<string, unknown>): ThreadEvent {
+  return { kind: "interaction", request } as unknown as ThreadEvent;
 }
 
 const base = () => fixtureEvents("text_reply");

@@ -271,9 +271,7 @@ export function compactionsEnded(notices: ThreadState["notices"]): number {
   if (known !== undefined) {
     return known;
   }
-  const count = notices.filter(
-    ({ frame }) => frame.type === "auto_compaction_end" || frame.type === "manual_compaction_end",
-  ).length;
+  const count = notices.filter(({ frame }) => frame.type === "compaction_end").length;
   COMPACTIONS.set(notices, count);
   return count;
 }

@@ -62,6 +62,7 @@ import {
   useReportError,
   useRunningInBackground,
   useSnapshot,
+  useSupports,
   useThreadActions,
   useThreadCost,
   useThreadSummary,
@@ -867,8 +868,9 @@ function ProcessAction({ threadId, view, onDone }: { threadId: string; view: Hea
 function PendingRestart({ threadId, view }: { threadId: string; view: HeaderView }): ReactNode {
   const call = useCall();
   const report = useReportError();
+  const supported = useSupports("thread.mcp_reconnect");
   const [pending, setPending] = useState(false);
-  if (view.restart === undefined) {
+  if (view.restart === undefined || !supported) {
     return null;
   }
   return (
@@ -922,11 +924,16 @@ function ConversationActions({ threadId, onDone }: { threadId: string; onDone: (
   );
 }
 
-/** Compact the context, with the summary's focus when the field has one (UI-912), as `:compact` does (UI-910). */
+/** Compact the context, with the summary's focus when the field has one (UI-912), as `:compact` does (UI-910); nothing
+ * when the daemon has no `thread.compact`. */
 function Compaction({ threadId, onDone }: { threadId: string; onDone: () => void }): ReactNode {
   const actions = useThreadActions();
+  const supported = useSupports("thread.compact");
   const [focus, setFocus] = useState("");
   const labels = strings.shell.compaction;
+  if (!supported) {
+    return null;
+  }
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onDone();

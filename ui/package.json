@@ -9,7 +9,7 @@
   "scripts": {
     "check": "tsc --noEmit -p .",
     "test": "bun run test:plain && bun run test:dom",
-    "test:plain": "bun test packages/protocol packages/core packages/client packages/daemon",
+    "test:plain": "bun test packages/protocol packages/core packages/client packages/daemon packages/devtools",
     "test:dom": "bun test --preload ./test/dom.ts packages/kit packages/app packages/site",
     "build": "bun run --cwd packages/app build",
     "build:site": "bun run --cwd packages/site build"

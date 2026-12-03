@@ -12,6 +12,7 @@ import {
   useCall,
   useHost,
   useReportError,
+  useSupports,
   useThreadActions,
   useThreads,
   useWindowState,
@@ -23,7 +24,19 @@ import { type ActivityLog, activityRows, withNewer, withOlder } from "./rows.ts"
 
 const text = strings.shell.activity;
 
-export function ActivityWidget({ threadId: fixed }: WidgetProps): ReactNode {
+/** The activity log (`activity.list`); says it is not available when the daemon lacks it. */
+export function ActivityWidget(props: WidgetProps): ReactNode {
+  if (!useSupports("activity.list")) {
+    return (
+      <EmptyState icon="inbox" title={strings.shell.unavailable.title} data-testid="activity-unavailable">
+        {strings.shell.unavailable.hint(text.label)}
+      </EmptyState>
+    );
+  }
+  return <Activity {...props} />;
+}
+
+function Activity({ threadId: fixed }: WidgetProps): ReactNode {
   const call = useCall();
   const host = useHost();
   const report = useReportError();

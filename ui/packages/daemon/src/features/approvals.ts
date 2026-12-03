@@ -1,0 +1,81 @@
+/**
+ * Approvals, kernel side (decision 7, DMN-952..DMN-955): each thread has an approval mode (`ApprovalMode`, default
+ * `yolo`), kept in the table `thread_approvals`; before every tool call the thread's host asks `approvals.decide`
+ * (its own thread only), which answers the mode and the decision of the workspace's `tool/before` hooks
+ * (`workspace.tool_before`; `allow` without hooks, without asking the workspace host). A hook that fails denies the
+ * call: a broken guard never lets a call through. The host applies both (`pi/features/approvals.ts`).
+ *
+ * The mode is set with `rememberApprovalMode`, which the owners of `threads.create` and `threads.update`
+ * (`approvalMode`) call, and read with `approvalMode` (`thread.session`'s `approvalMode`).
+ */
+
+import type { ApprovalMode } from "@omfp/protocol";
+import { type ToolCall, type ToolDecision, WorkspaceMethods } from "../contracts.ts";
+import type { KernelContext } from "../kernel/context.ts";
+import { Params } from "../kernel/errors.ts";
+import { RpcFailure } from "../rpc.ts";
+
+/** Thread host → kernel: `{ threadId, tool, args }` → `ApprovalDecision`. */
+export const DECIDE_METHOD = "approvals.decide";
+
+/** What the host applies to one tool call. */
+export interface ApprovalDecision {
+  mode: ApprovalMode;
+  /** The workspace's hooks: run it, refuse it (`reason` says why), or ask the user this question first. */
+  decision: ToolDecision;
+  reason?: string;
+}
+
+export const APPROVAL_MODES: readonly ApprovalMode[] = ["yolo", "write", "always-ask", "always-ask-cached"];
+
+const MIGRATIONS = [`CREATE TABLE IF NOT EXISTS thread_approvals (thread_id TEXT PRIMARY KEY, mode TEXT NOT NULL)`];
+
+/** Whether `value` is an approval mode. */
+export function isApprovalMode(value: unknown): value is ApprovalMode {
+  return typeof value === "string" && (APPROVAL_MODES as readonly string[]).includes(value);
+}
+
+/** Stores the approval mode of a thread (`threads.create`, `threads.update`); a running host applies it at its next call. */
+export function rememberApprovalMode(k: KernelContext, threadId: string, mode: ApprovalMode): void {
+  k.store.db
+    .query(
+      "INSERT INTO thread_approvals (thread_id, mode) VALUES (?1, ?2) ON CONFLICT (thread_id) DO UPDATE SET mode = ?2",
+    )
+    .run(threadId, mode);
+}
+
+/** The approval mode of a thread: its stored one, else `yolo`. */
+export function approvalMode(k: KernelContext, threadId: string): ApprovalMode {
+  const row = k.store.db
+    .query<{ mode: string }, [string]>("SELECT mode FROM thread_approvals WHERE thread_id = ?")
+    .get(threadId);
+  return isApprovalMode(row?.mode) ? row.mode : "yolo";
+}
+
+export function install(k: KernelContext): void {
+  k.store.migrate("approvals", MIGRATIONS);
+  k.methods.define(DECIDE_METHOD, async (raw, call): Promise<ApprovalDecision> => {
+    const params = new Params(DECIDE_METHOD, raw);
+    const threadId = params.string("threadId");
+    if (call.principal.kind !== "agent" || call.principal.threadId !== threadId) {
+      throw new RpcFailure("unauthorized", `${DECIDE_METHOD} is for the thread's own host`);
+    }
+    const thread = k.threads.require(threadId);
+    const mode = approvalMode(k, threadId);
+    if (thread.workspace.registry.toolHooks.length === 0) return { mode, decision: "allow" };
+    const toolCall: ToolCall = { threadId, tool: params.string("tool"), args: params.raw("args") ?? null };
+    try {
+      const decision = (await k.workspaces.call(
+        thread.workspace.id,
+        WorkspaceMethods.toolBefore,
+        toolCall,
+      )) as ToolDecision;
+      return decision === "deny"
+        ? { mode, decision, reason: "the workspace's tool/before hook refused it" }
+        : { mode, decision };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { mode, decision: "deny", reason: `the workspace's tool/before hook failed: ${message}` };
+    }
+  });
+}

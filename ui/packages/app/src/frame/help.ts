@@ -97,6 +97,7 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "thread.new": commandTitles.new,
   "workspace.new": commandTitles.newWorkspace,
   "workspace.rescan": commandTitles.rescan,
+  "workspace.reloadInit": commandTitles.reloadInit,
   "thread.rename": commandTitles.rename,
   "thread.archive": commandTitles.archive,
   "thread.unarchive": commandTitles.unarchive,

@@ -1,10 +1,11 @@
 /**
  * `omfp:terminal`: a copyable xterm.js view over the daemon's reusable PTY session (`useTerminal`).
  * It runs `command` when given; otherwise it execs the `shell` prop or the daemon's `$SHELL`, `sh` when unset (TRM-107).
+ * Without `terminals.start` on the daemon it says the terminal is not available.
  */
 
-import { TerminalEmulator } from "omfp/kit";
-import { useTerminal, type WidgetProps } from "omfp/sdk";
+import { EmptyState, TerminalEmulator } from "omfp/kit";
+import { strings, useSupports, useTerminal, type WidgetProps } from "omfp/sdk";
 import { type ReactNode, useRef } from "react";
 
 function stringProp(props: WidgetProps, name: string): string | undefined {
@@ -42,6 +43,18 @@ export function terminalCommand(props: WidgetProps): string {
 }
 
 export function TerminalWidget(props: WidgetProps): ReactNode {
+  if (!useSupports("terminals.start")) {
+    const what = strings.shell.frame.widgetTitles["omfp:terminal"] ?? "";
+    return (
+      <EmptyState icon="inbox" title={strings.shell.unavailable.title} data-testid="terminal-unavailable">
+        {strings.shell.unavailable.hint(what)}
+      </EmptyState>
+    );
+  }
+  return <Terminal {...props} />;
+}
+
+function Terminal(props: WidgetProps): ReactNode {
   const command = terminalCommand(props);
   const cwd = stringProp(props, "cwd");
   const key = stringProp(props, "key");

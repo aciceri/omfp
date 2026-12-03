@@ -23,6 +23,7 @@ import {
   reportSuccess,
   reportTaken,
   requestLogin,
+  supports,
   urlHost,
   useAnnounce,
   useHost,
@@ -238,6 +239,7 @@ export function Login(): ReactNode {
       id: "auth.login",
       title: strings.shell.commands.login,
       aliases: ["login"],
+      enabled: () => supports(host, "auth.login"),
       args: (before) => {
         asked();
         return loginCompletions(known, before);
@@ -248,6 +250,7 @@ export function Login(): ReactNode {
       id: "auth.logout",
       title: strings.shell.commands.logout,
       aliases: ["logout"],
+      enabled: () => supports(host, "auth.logout"),
       args: (before) => {
         asked();
         return logoutCompletions(known, before);
@@ -265,6 +268,7 @@ export function Login(): ReactNode {
       title: strings.shell.commands.importLogins,
       description: strings.shell.commands.importLoginsDescription,
       aliases: ["import-logins"],
+      enabled: () => supports(host, "auth.import"),
       run: () => importLogins(host),
     });
     return () => {

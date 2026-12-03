@@ -23,7 +23,7 @@ function debugMessages(id: string, args: Obj, details: Obj): Obj[] {
 
 /** The `message_end` frames of `messages`. */
 function ends(messages: Obj[]): ThreadEvent[] {
-  return messages.map((message) => ({ kind: "omp", frame: { type: "message_end", message } }) as ThreadEvent);
+  return messages.map((message) => ({ kind: "pi", event: { type: "message_end", message } }) as ThreadEvent);
 }
 
 function debugCall(id: string, args: Obj, details: Obj): ThreadEvent[] {
@@ -124,12 +124,12 @@ describe("omfp:debug", () => {
       "t1",
       ...ends(launch),
       {
-        kind: "omp",
-        frame: { type: "tool_execution_start", toolCallId: "c2", toolName: "debug", args: {} },
+        kind: "pi",
+        event: { type: "tool_execution_start", toolCallId: "c2", toolName: "debug", args: {} },
       } as ThreadEvent,
       {
-        kind: "omp",
-        frame: { type: "tool_execution_end", toolCallId: "c2", toolName: "debug", result, isError: false },
+        kind: "pi",
+        event: { type: "tool_execution_end", toolCallId: "c2", toolName: "debug", result, isError: false },
       } as ThreadEvent,
       ...ends(step),
     );

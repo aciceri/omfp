@@ -2,10 +2,11 @@
  * omp's word completion in the composer (UI-175..UI-179), shared by the thread's composer and the draft thread's: after
  * each edit leaving the caret at the end of a word, `prompts.predict_word` gives the rest of the word, drawn dimmed
  * after the caret by a copy of the text area's text laid over it; Tab or ArrowRight insert it, typing past it refuses
- * it (`prompts.predict_word_feedback`). Neither call ever shows an error.
+ * it (`prompts.predict_word_feedback`). Neither call ever shows an error; neither is made when the daemon lacks
+ * `prompts.predict_word`.
  */
 
-import { acceptGhost, followGhost, useCall, type WordGhost, wordAt, wordGhost } from "omfp/sdk";
+import { acceptGhost, followGhost, useCall, useSupports, type WordGhost, wordAt, wordGhost } from "omfp/sdk";
 import { type RefObject, type SyntheticEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { replace } from "./line-keys.ts";
 
@@ -40,12 +41,14 @@ export interface WordCompletion {
 export function useWordCompletion({
   inputRef,
   value,
-  enabled,
+  enabled: wanted,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
   enabled: boolean;
 }): WordCompletion {
+  const supported = useSupports("prompts.predict_word");
+  const enabled = wanted && supported;
   const call = useCall();
   /** The text and caret of the last edit: asked about while it is current. */
   const [asked, setAsked] = useState<Cursor>();

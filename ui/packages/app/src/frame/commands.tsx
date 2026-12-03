@@ -26,6 +26,7 @@ import {
   reportError,
   reportSuccess,
   SELECTED_THREAD,
+  supports,
   useCommand,
   useConversationActions,
   useHost,
@@ -176,6 +177,36 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
       if (workspaceId !== undefined) {
         host.client.call("workspaces.rescan", { workspaceId }).catch((error: unknown) => reportError(host, error));
       }
+    },
+  });
+  // UI-904: `:reload-init` evaluates the init files again (Emacs' `load-file`): the current workspace's, or with `all`
+  // every workspace's (after an edit of the user's init file). Bound to no key by default.
+  useCommand({
+    id: "workspace.reloadInit",
+    title: titles.reloadInit,
+    aliases: ["reload-init"],
+    args: (before = []) => (before.length === 0 ? ["all"] : []),
+    run: ([scope] = []) => {
+      const workspaceId = scope === "all" ? undefined : currentWorkspaceId(host);
+      if (scope !== "all" && workspaceId === undefined) {
+        reportError(host, strings.shell.layout.noWorkspace);
+        return;
+      }
+      return host.client.call("workspaces.reload_init", workspaceId === undefined ? {} : { workspaceId }).then(
+        ({ workspaces }) => {
+          const failed = workspaces.flatMap((workspace) => workspace.errors);
+          const [first] = failed;
+          if (first === undefined) {
+            reportSuccess(
+              host,
+              strings.shell.reloadInit.done(workspaces.flatMap((workspace) => workspace.loaded).length),
+            );
+          } else {
+            reportError(host, strings.shell.reloadInit.failed(first.file, first.message, failed.length - 1));
+          }
+        },
+        (error: unknown) => reportError(host, error),
+      );
     },
   });
   const hasWorkspace = () => currentWorkspaceId(host) !== undefined;
@@ -343,7 +374,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.compact,
     description: titles.compactDescription,
     aliases: ["compact"],
-    enabled: live,
+    enabled: () => live() && supports(host, "thread.compact"),
     args: (before) => (before.length === 0 ? [...COMPACT_MODES] : []),
     run: (args) =>
       onSelected((threadId) => {

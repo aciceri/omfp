@@ -1,7 +1,7 @@
 /**
- * Background work of a thread (UI-271..UI-274): its omp background jobs — `bash` calls that became jobs (`details.async`,
- * kept by the reducer as `ToolRun.background`, PRT-100) — and its subagents (`vm/subagents.ts`), as the rows of the
- * `omfp:background` widget and the count of the header's badge.
+ * Background work of a thread (UI-271..UI-274): its background jobs — `job_start` calls, and `bash` calls that became
+ * jobs (`details.async`, kept by the reducer as `ToolRun.background`, PRT-100) — and its subagents (`vm/subagents.ts`),
+ * as the rows of the `omfp:background` widget and the count of the header's badge.
  */
 
 import type { JobState, ToolRun } from "@omfp/core";
@@ -40,9 +40,12 @@ export function lastOutputLine(output: string): string {
   return "";
 }
 
-/** The `bash` runs of a thread that became background jobs, in call order. */
+/** Tool names whose runs become background jobs (`details.async`). */
+const JOB_TOOLS: readonly string[] = ["job_start", "bash"];
+
+/** The runs of a thread that became background jobs, in call order. */
 export function backgroundJobs(tools: readonly ToolRun[]): ToolRun[] {
-  return tools.filter((run) => run.tool_name === "bash" && run.background !== null);
+  return tools.filter((run) => JOB_TOOLS.includes(run.tool_name) && run.background !== null);
 }
 
 /** The job state of a subagent status: `aborted` is cancelled; a status omp may add later counts as running. */

@@ -1,0 +1,124 @@
+// An agent's background jobs, through the whole daemon with the real thread host on a scripted model: `job_start`
+// returns at once and its tool run shows the job until it ends; `job_wait` blocks until the job ends; a job that ends
+// while the agent is idle wakes it with the job's result.
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { isObject, type ThreadState } from "@omfp/core";
+import { threadTopic } from "@omfp/protocol";
+import type { Client } from "../../../client/src/index.ts";
+import { until, client as wsClient } from "../kernel/support.ts";
+import { jobsDaemon, stopDaemons } from "./support.ts";
+
+const MODEL = { faux: new URL("./faux-background.ts", import.meta.url).pathname };
+const PI_ENV = ["PI_CODING_AGENT_DIR", "PI_OFFLINE"] as const;
+const saved = new Map<string, string | undefined>();
+const clients: Client[] = [];
+
+beforeEach(() => {
+  for (const name of PI_ENV) saved.set(name, process.env[name]);
+  process.env.PI_OFFLINE = "1";
+});
+
+afterEach(async () => {
+  for (const client of clients.splice(0)) client.close();
+  await stopDaemons();
+  for (const name of PI_ENV) {
+    const value = saved.get(name);
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+});
+
+async function setup() {
+  const daemon = await jobsDaemon({
+    threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+    model: MODEL,
+    // A pi session's first start imports pi in its worker: slower than the fake hosts.
+    timing: { deadlineMs: 15_000, heartbeatMs: 1_000, maxRestarts: 3, restartWindowMs: 60_000 },
+  });
+  process.env.PI_CODING_AGENT_DIR = join(daemon.test.dataDir, "pi-agent");
+  const c = wsClient(daemon.test.daemon, { name: "background-test" });
+  clients.push(c);
+  return { c, folder: daemon.test.workspaces[0] ?? "", workspaceId: daemon.workspaceIds[0] ?? "" };
+}
+
+/** The text of the thread's last assistant message once it settled; `undefined` before. */
+function lastAnswer(state: ThreadState | undefined): string | undefined {
+  const last = state?.transcript.at(-1)?.message;
+  if (state?.settled !== true || last?.role !== "assistant") return undefined;
+  return (last.content ?? [])
+    .map((block) => ("text" in block && typeof block.text === "string" ? block.text : ""))
+    .join("");
+}
+
+// spec: AGT-320
+// spec: AGT-321
+// spec: PRT-351
+// spec: AGT-389
+test("an agent starts a background job and job_wait returns its result once it ends", async () => {
+  const { c, folder, workspaceId } = await setup();
+  const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "wait" });
+  c.subscribe(threadTopic(thread.id));
+  const state = () => c.model.thread(thread.id)?.state;
+  await until(c, "the agent to wait", () => state()?.tools.some((run) => run.tool_name === "job_wait") === true);
+  const started = state()?.tools.find((run) => run.tool_name === "job_start");
+  expect(started?.background).toMatchObject({ state: "running" });
+
+  writeFileSync(join(folder, "go-wait"), "");
+  await until(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
+  const answer = lastAnswer(state()) ?? "";
+  expect(answer).toContain(`exited with code 0: `);
+  expect(answer).toContain("waited-out");
+  // Its result names the job's end, which a card rebuilt after a reload reads (AGT-389).
+  const waited = state()?.tools.find((run) => run.tool_name === "job_wait")?.result;
+  const details = isObject(waited) && isObject(waited.details) ? waited.details : {};
+  expect(details.jobs).toEqual([expect.objectContaining({ state: "completed", exitCode: 0, output: "waited-out" })]);
+  // The job's end shows on the tool run that started it.
+  await until(
+    c,
+    "the job's end on its tool run",
+    () => state()?.tools.find((run) => run.tool_name === "job_start")?.background?.state === "completed",
+  );
+  expect(state()?.tools.find((run) => run.tool_name === "job_start")?.background).toMatchObject({
+    exit_code: 0,
+    output: "waited-out",
+  });
+}, 20_000);
+
+// spec: AGT-324
+test("a job ending while its agent is idle wakes the agent with the job's result", async () => {
+  const { c, folder, workspaceId } = await setup();
+  const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "wake" });
+  c.subscribe(threadTopic(thread.id));
+  const state = () => c.model.thread(thread.id)?.state;
+  await until(c, "the agent to settle after starting the job", () => lastAnswer(state()) === "started");
+  const jobId = state()?.tools.find((run) => run.tool_name === "job_start")?.background?.job_id ?? "";
+  expect(jobId).not.toBe("");
+
+  writeFileSync(join(folder, "go-wake"), "");
+  await until(c, "the agent to be woken", () => lastAnswer(state())?.startsWith("woken:") === true);
+  expect(lastAnswer(state())).toBe(
+    `woken: Background job ${jobId} (wake) exited with code 0: ${"while [ ! -e go-wake ]; do sleep 0.02; done; echo late"}`,
+  );
+}, 20_000);
+
+// spec: AGT-322
+// spec: AGT-323
+// spec: PRT-353
+test("an agent reads a running job's output and kills it, and hears it was killed", async () => {
+  const { c, workspaceId } = await setup();
+  const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "inspect" });
+  c.subscribe(threadTopic(thread.id));
+  const state = () => c.model.thread(thread.id)?.state;
+  await until(c, "the agent to hear the job was killed", () => lastAnswer(state())?.startsWith("woken:") === true);
+  const jobId = state()?.tools.find((run) => run.tool_name === "job_start")?.background?.job_id ?? "";
+  expect(lastAnswer(state())).toStartWith(`woken: Background job ${jobId} (inspect) was killed: `);
+  const said = state()?.transcript.map((entry) => entry.message);
+  const inspected = said?.find(
+    (message) => message.role === "assistant" && JSON.stringify(message.content).includes("inspected:"),
+  );
+  expect(JSON.stringify(inspected?.content)).toContain(`Background job ${jobId} (inspect) is running`);
+  expect(state()?.tools.find((run) => run.tool_name === "job_start")?.background?.state).toBe("cancelled");
+}, 20_000);

@@ -524,31 +524,31 @@ describe("useTerminal", () => {
   });
 });
 
-function omp(frame: { [key: string]: JsonValue }): ThreadEvent {
-  return { kind: "omp", frame };
+function pi(event: { [key: string]: JsonValue }): ThreadEvent {
+  return { kind: "pi", event } as ThreadEvent;
 }
 
-const START = omp({
+const START = pi({
   type: "tool_execution_start",
   toolCallId: "c1",
   toolName: "bash",
   args: { command: "cargo nextest run" },
 });
-const UPDATE = omp({
+const UPDATE = pi({
   type: "tool_execution_update",
   toolCallId: "c1",
   toolName: "bash",
   args: { command: "cargo nextest run" },
   partialResult: { content: [{ type: "text", text: "Starting 3 tests\nPASS a\n" }] },
 });
-const END = omp({
+const END = pi({
   type: "tool_execution_end",
   toolCallId: "c1",
   toolName: "bash",
   result: { content: [{ type: "text", text: "Starting 3 tests\nPASS a\nFAIL b" }] },
   isError: true,
 });
-const OTHER = omp({ type: "tool_execution_start", toolCallId: "c2", toolName: "read", args: { path: "nextest.toml" } });
+const OTHER = pi({ type: "tool_execution_start", toolCallId: "c2", toolName: "read", args: { path: "nextest.toml" } });
 
 function ToolProbe({ target }: { target: ToolRunTarget }) {
   const run = useToolRun(target);

@@ -28,7 +28,7 @@ import { ToolCardView } from "../../../src/widgets/chat/message.tsx";
 import { composingCard, omfpCard } from "../../support/cards.ts";
 import { thread, workspace } from "../../support/fixtures.ts";
 import { FakeClient, renderWithHost, type TestHost, testHost } from "../../support/host.tsx";
-import { fixtureEvents, isFrame } from "./fixtures.ts";
+import { fixtureEvents, isEvent } from "./fixtures.ts";
 import { renderThread } from "./harness.tsx";
 import { fakeLayout } from "./layout.ts";
 import "../../../../kit/test/support/mermaid.ts";
@@ -332,11 +332,11 @@ describe("cards make way", () => {
   /** The bash fixture's call as an `omfp_card` call: the transcript's last turn, the thread working or not. */
   function cardTurn(settled: boolean, userAfter = false): ThreadEvent[] {
     const events = replaced(fixtureEvents("bash_tool_call"), "bash", "omfp_card");
-    const end = events.findIndex(isFrame("session_settled"));
+    const end = events.findIndex(isEvent("agent_settled"));
     // The user's message of the fixture's turn (its first `message_start`/`message_end`), sent again after the card.
     const first = events.slice(
-      events.findIndex(isFrame("message_start")),
-      events.findIndex(isFrame("message_end")) + 1,
+      events.findIndex(isEvent("message_start")),
+      events.findIndex(isEvent("message_end")) + 1,
     );
     const user = userAfter ? replaced(first, "msg-1", "msg-again") : [];
     return [...events.slice(0, end), ...user, ...(settled ? events.slice(end) : [])];

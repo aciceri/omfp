@@ -18,6 +18,7 @@ import { TodosWidget } from "../widgets/todos/index.ts";
 import { TreeWidget } from "../widgets/tree/index.ts";
 import { WebWidget } from "../widgets/web/index.ts";
 import { WorkspaceWidget } from "../widgets/workspace/index.ts";
+import { BUILTIN_PROVISIONS } from "./layout.ts";
 import type { WidgetRegistry } from "./resolve.ts";
 
 export const BUILTIN_WIDGETS: WidgetRegistry = new Map<string, WidgetComponent>([
@@ -42,6 +43,9 @@ export const BUILTIN_WIDGETS: WidgetRegistry = new Map<string, WidgetComponent>(
   ["omfp:browser", BrowserWidget],
 ]);
 
-/** The built-ins that render the selected thread's pending interactions; without one of them in the view (a workspace
- * override does not count), the frame's safety net does (AGT-015). */
-export const INTERACTION_WIDGETS: readonly string[] = ["omfp:chat", "omfp:interactions"];
+/** The built-ins that render the selected thread's pending interactions (those providing `interactions`, UI-906);
+ * without one of them in the view (a workspace override, or a widget only declaring it, does not count), the frame's
+ * safety net does (AGT-015). */
+export const INTERACTION_WIDGETS: readonly string[] = Object.entries(BUILTIN_PROVISIONS)
+  .filter(([, provisions]) => provisions.includes("interactions"))
+  .map(([reference]) => reference);

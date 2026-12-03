@@ -23,7 +23,7 @@ import { FileWidget } from "../../src/widgets/file/index.ts";
 import { mediaKind } from "../../src/widgets/file/media.tsx";
 import { folder, thread, workspace } from "../support/fixtures.ts";
 import { FakeClient, renderWithHost, testHost } from "../support/host.tsx";
-import { eventsUntil, fixtureEvents, isFrame } from "./chat/fixtures.ts";
+import { eventsUntil, fixtureEvents, isEvent } from "./chat/fixtures.ts";
 
 afterEach(cleanup);
 
@@ -160,13 +160,13 @@ describe("omfp:file", () => {
   test("the end of a bash run of the selected thread reads the file again, HEAD text included", async () => {
     const test = setup();
     await editorText();
-    test.client.thread("t1", eventsUntil("bash_tool_call", isFrame("tool_execution_end")));
+    test.client.thread("t1", eventsUntil("bash_tool_call", isEvent("tool_execution_end")));
     test.flush();
     // A run still going is no change.
     expect(test.client.callsTo("workspaces.read_file")).toHaveLength(1);
     test.setDisk(text("fn committed() {}\n"));
     const events = fixtureEvents("bash_tool_call");
-    test.client.threadEvents("t1", ...events.slice(events.findIndex(isFrame("tool_execution_end"))));
+    test.client.threadEvents("t1", ...events.slice(events.findIndex(isEvent("tool_execution_end"))));
     test.flush();
     // No known hash: the answer carries the new `HEAD` text too.
     expect(test.client.callsTo("workspaces.read_file").map((call) => call.params)).toEqual([

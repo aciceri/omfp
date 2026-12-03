@@ -3,14 +3,14 @@
 import { describe, expect, test } from "bun:test";
 import { type AgentMessage, replay } from "@omfp/core";
 import { appendTranscriptPage, EMPTY_TRANSCRIPT, subagentRows, transcriptLines } from "../../src/vm/subagents.ts";
-import { fixtureEvents, isFrame } from "../widgets/chat/fixtures.ts";
+import { fixtureEvents, isEvent } from "../widgets/chat/fixtures.ts";
 
 const events = fixtureEvents("task_tool_call");
 
 describe("subagentRows", () => {
   // spec: UI-081, PRT-055
   test("from the thread state: running while omp reports progress, then its lifecycle's end", () => {
-    const firstProgress = events.findIndex(isFrame("subagent_progress"));
+    const firstProgress = events.findIndex(isEvent("subagent_progress"));
     const running = subagentRows(replay(events.slice(0, firstProgress + 1)).subagents, undefined);
     expect(running.map((row) => [row.id, row.agent, row.status, row.live])).toEqual([
       ["Counter", "task", "running", true],

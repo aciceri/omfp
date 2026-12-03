@@ -18,7 +18,7 @@ import {
   untrackedCost,
 } from "../../src/vm/header.ts";
 import { thread } from "../support/fixtures.ts";
-import { fixture, fixtureEvents, isFrame, priced } from "../widgets/chat/fixtures.ts";
+import { fixture, fixtureEvents, isEvent, priced } from "../widgets/chat/fixtures.ts";
 
 const opus = {
   id: "opus",
@@ -178,8 +178,8 @@ describe("header", () => {
   // spec: UI-692
   test("subagents cost what their task results report, or more while their progress says so", () => {
     const events = fixtureEvents("task_tool_call");
-    const started = events.findIndex(isFrame("subagent_lifecycle"));
-    const ended = events.findIndex((event, index) => index > started && isFrame("subagent_lifecycle")(event));
+    const started = events.findIndex(isEvent("subagent_lifecycle"));
+    const ended = events.findIndex((event, index) => index > started && isEvent("subagent_lifecycle")(event));
     const prices = { assistant: 0.125, task: 1.25, progress: 0.5 };
     // While the subagent runs, its progress is all there is.
     expect(threadCost(replay(priced(events.slice(0, ended), prices)))).toEqual({ session: 0.125, subagents: 0.5 });
@@ -229,13 +229,13 @@ describe("header", () => {
   // spec: UI-030
   test("the compactions that ended, automatic or manual and whatever their outcome, count; their starts do not", () => {
     const events: ThreadEvent[] = [
-      { kind: "omp", frame: { type: "manual_compaction_start" } },
-      { kind: "omp", frame: { type: "manual_compaction_end", aborted: false, skipped: true, errorMessage: "x" } },
-      { kind: "omp", frame: { type: "auto_compaction_start", reason: "threshold", action: "context-full" } },
+      { kind: "pi", event: { type: "compaction_start", reason: "manual" } },
       {
-        kind: "omp",
-        frame: { type: "auto_compaction_end", action: "context-full", aborted: false, willRetry: false },
+        kind: "pi",
+        event: { type: "compaction_end", reason: "manual", aborted: false, willRetry: false, errorMessage: "x" },
       },
+      { kind: "pi", event: { type: "compaction_start", reason: "threshold" } },
+      { kind: "pi", event: { type: "compaction_end", reason: "threshold", aborted: false, willRetry: false } },
     ];
     expect(compactionsEnded(emptyThreadState().notices)).toBe(0);
     const { notices } = replay(events);

@@ -13,7 +13,7 @@ import { DIFF_MARK, diffCommand, REPO_MARK, statusCommand, UNTRACKED_MARK } from
 import { ChangesWidget } from "../../../src/widgets/changes/index.ts";
 import { folder, thread, workspace } from "../../support/fixtures.ts";
 import { renderWithHost, type TestHost, testHost } from "../../support/host.tsx";
-import { eventsUntil, fixtureEvents, isFrame } from "../chat/fixtures.ts";
+import { eventsUntil, fixtureEvents, isEvent } from "../chat/fixtures.ts";
 
 afterEach(() => {
   cleanup();
@@ -426,11 +426,11 @@ describe("omfp:changes", () => {
   test("the end of an edit, write or bash run of the selected thread runs the status jobs again", async () => {
     const test = await setup();
     statuses(test, { ".": [], fe: CHANGED, be: clean("main") });
-    test.client.thread("t1", eventsUntil("bash_tool_call", isFrame("tool_execution_end")));
+    test.client.thread("t1", eventsUntil("bash_tool_call", isEvent("tool_execution_end")));
     test.flush();
     expect(startsFrom(test, 3)).toEqual([]);
     const events = fixtureEvents("bash_tool_call");
-    const end = events.findIndex(isFrame("tool_execution_end"));
+    const end = events.findIndex(isEvent("tool_execution_end"));
     test.client.threadEvents("t1", ...events.slice(end));
     test.flush();
     // Each replaces its finished job under its key.

@@ -436,6 +436,7 @@ export type { FrameScheduler, ModelSource, Snapshot } from "./frame-store.ts";
 export {
   type CallState,
   registerCommand,
+  supports,
   useAnnounce,
   useCall,
   useCommand,
@@ -444,6 +445,7 @@ export {
   useIndex,
   useLive,
   useSnapshot,
+  useSupports,
   useThread,
   useThreadSummary,
   useThreads,
@@ -526,6 +528,7 @@ export {
   type NewLiveThread,
 } from "./live.ts";
 export { type Mcp, type McpOptions, mcpText, useMcp, useMcpTool } from "./mcp.ts";
+export { callWorkspace, useMethod } from "./methods.ts";
 export type { Importer, LoadedWidget, WidgetLoadError } from "./modules.ts";
 export {
   MESSAGES,

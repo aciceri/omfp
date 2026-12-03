@@ -146,26 +146,21 @@ export const chat = {
     minutes: (minutes: number, seconds: number) => `${minutes.toFixed(0)} min ${seconds.toFixed(0)} s`,
   },
   notice: {
-    compacting: (reason: string, action: string) => `Compacting the context (${reason}, ${action})`,
+    compacting: (reason: string) => `Compacting the context (${reason})`,
     compactingManual: "Compacting the context",
     compactionFailed: (error: string) => `Compaction failed: ${error}`,
     compactionAborted: "Compaction aborted",
-    compactionSkipped: "Compaction skipped",
-    compactionSkippedBecause: (reason: string) => `Compaction skipped: ${reason}`,
     compacted: "Context compacted",
     retrying: (attempt: number, max: number, seconds: number, error: string) =>
       `Retrying (${attempt}/${max}) in ${seconds.toFixed(1)} s: ${error}`,
     retrySucceeded: (attempt: number) => `Retry succeeded (attempt ${attempt})`,
     retryFailed: (attempt: number, error: string) => `Retry failed after ${attempt} attempts: ${error}`,
     unknownError: "unknown error",
-    sourced: (source: string, message: string) => `${source}: ${message}`,
     extensionError: (path: string, event: string, error: string) => `Extension ${path} failed on ${event}: ${error}`,
-    frameErrorOf: (kind: string, error: string) => `oh-my-pi rejected a ${kind} frame: ${error}`,
-    frameError: (error: string) => `oh-my-pi rejected a frame: ${error}`,
-    unrecognizedOf: (kind: string) => `Unrecognized ${kind} frame`,
-    unrecognized: "Unrecognized frame",
+    unrecognizedOf: (kind: string) => `Unrecognized ${kind} event`,
+    unrecognized: "Unrecognized event",
     /** An `open_url` request without instructions (UI-345). */
-    openUrl: "oh-my-pi asks to open this page in a browser",
+    openUrl: "The agent asks to open this page in a browser",
     /** The command-output card (UI-345) and its opened URLs (UI-347). */
     commandOutput: "Command output",
     openedUrl: "Opened in the browser",
@@ -248,41 +243,39 @@ export const chat = {
     },
     /** After the `ctrl+c` key chip. */
     interruptHint: "again to abort",
-    /** `/` commands over omp's RPC (UI-975..UI-980). */
+    /** `/` commands of a pi thread (UI-975..UI-980). */
     slash: {
-      /** A routed command's description in the suggestions, by omp's name (UI-976, UI-978). */
+      /** A routed builtin's description in the suggestions, by pi's name (UI-976, UI-978). */
       routed: {
         login: "Log in to a provider (:login)",
         logout: "Log out of a provider (:logout)",
         model: "Pick the thread's model in the header (:model)",
-        compact:
-          "Compact the conversation (:compact), focused on what follows; first soft, remote or snapcompact for that method",
+        compact: "Compact the conversation (:compact), focused on what follows",
         fork: "Fork this conversation into a new thread",
         copy: "Copy the conversation as Markdown (:copy)",
-        export: "Export the conversation as a Markdown file (:export); with a path, oh-my-pi writes HTML on its host",
+        export: "Export the conversation as a Markdown file (:export)",
+        name: "Rename the thread (:rename), to what follows",
         new: "New thread in the current workspace (:new)",
         hotkeys: "Show every key and command (:help)",
         resume: "Pick another thread (:threads)",
-        live: "Start or end live voice on this thread (:live)",
       } as Readonly<Record<string, string>>,
-      /** The argument hints of the routed commands omp does not announce. */
-      routedHints: { login: "[<provider>]", logout: "[<provider>]" } as Readonly<Record<string, string>>,
-      tuiOnly: "Needs oh-my-pi's terminal UI",
-      /** The omfp way, after `tuiOnly`, by omp's name. */
+      /** The argument hints of the routed builtins. */
+      routedHints: { login: "[<provider>]", logout: "[<provider>]", name: "[<title>]" } as Readonly<
+        Record<string, string>
+      >,
+      tuiOnly: "Needs pi's terminal UI",
+      /** The omfp way, after `tuiOnly`, by pi's name. */
       hints: {
-        setup: ":login logs in to a provider",
-        branch: "omfp:tree navigates the session tree",
         tree: "omfp:tree navigates the session tree",
-        delete: ":delete deletes the thread",
-        exit: ":stop stops the thread's process",
-        quit: ":stop stops the thread's process",
-        restart: ":stop then :restart restarts the thread's process",
+        thinking: "the header's menu sets the thinking level",
+        clone: "omfp:tree forks from any message",
+        quit: ":stop stops the thread",
       } as Readonly<Record<string, string>>,
       refused: (name: string, reason: string) => `/${name} was not sent: ${reason}`,
       noArguments: (name: string) => `/${name} was not sent: omfp runs it without arguments`,
       /** A routed command whose window command nothing registered or enabled (no header in the view). */
       unavailable: (name: string) => `/${name}: nothing in this window runs it now`,
-      /** omp answered a `/` prompt with an error (UI-979). */
+      /** pi refused a `/` prompt (UI-979). */
       failed: (name: string, error: string) => `/${name} failed: ${error}`,
     },
   },
@@ -357,7 +350,7 @@ export const chat = {
     recommended: "recommended",
     answerRequired: (question: string) => `Answer \u201c${question}\u201d`,
     answeredElsewhere: (client: string) => `Answered elsewhere by ${client}`,
-    closedByOmp: "Closed by oh-my-pi (timed out or cancelled)",
+    closedByAgent: "Closed by the agent (timed out or cancelled)",
     timeLeft: "Time left",
     dismissClosed: "Dismiss",
   },

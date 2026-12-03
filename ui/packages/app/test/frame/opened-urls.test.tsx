@@ -29,7 +29,7 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>([
 const LOGIN = "https://login.example.com/device?code=1";
 
 const openUrl = (id: string, url: string): ThreadEvent =>
-  ({ kind: "omp", frame: { type: "extension_ui_request", method: "open_url", id, url } }) as ThreadEvent;
+  ({ kind: "presentation", request: { method: "open_url", id, url } }) as ThreadEvent;
 
 /** A frame following `t1` (selected) and `t2`; `t1` already has an opened URL when the window first sees it. */
 function setup() {

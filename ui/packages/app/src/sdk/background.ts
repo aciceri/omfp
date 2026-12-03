@@ -24,7 +24,7 @@ import {
 } from "../vm/background.ts";
 import { type SubagentRow, subagentRows } from "../vm/subagents.ts";
 import { useReportError } from "./actions.ts";
-import { useCall, useThread, useWindowState } from "./hooks.ts";
+import { useCall, useSupports, useThread, useWindowState } from "./hooks.ts";
 import { isObject } from "./json.ts";
 import { windowKey } from "./window-store.ts";
 
@@ -33,14 +33,16 @@ const NO_TOOLS: readonly ToolRun[] = [];
 
 /**
  * The subagents of thread `threadId` (UI-081): every one its state knows, plus running ones only `thread.subagents`
- * reports, read again when a subagent starts or ends and on `refresh`. Only a running omp has a roster.
+ * reports, read again when a subagent starts or ends and on `refresh`. Only a running agent has a roster, and only a
+ * daemon with `thread.subagents` is asked for it.
  */
 export function useSubagentRows(threadId: string): { rows: SubagentRow[]; refresh: () => void } {
   const state = useThread(threadId)?.state;
   const call = useCall();
   const reportError = useReportError();
   const subagents = state?.subagents ?? NO_SUBAGENTS;
-  const running = state?.process.state === "running";
+  const listable = useSupports("thread.subagents");
+  const running = state?.process.state === "running" && listable;
   const [listed, setListed] = useState<unknown>(undefined);
   const [requested, setRequested] = useState(0);
   const known = Object.keys(subagents).join("\n");

@@ -1,12 +1,10 @@
 /**
  * `:set <key>=<value>` (UI-097): one setting of the daemon's `[ui]` or `[keymap]`, sent with `settings.set`. Keys:
- * `density`, `font_size` (px, 10..=28), `motion`, `notifications`, `show_xdev_notices` (tool command mount notices: MCP and extension tools mounted or
- * unmounted as commands), `theme` (UI-510), `skin`
- * (UI-794), `recent_threads` (0..=100 or `all`, UI-996), `live_voice` (UI-999), `fonts.prose|ui|code`,
- * `keymap.<keys>` (normal mode) and
- * `keymap.<mode>.<keys>`; a keymap value is a command id, `""`
- * removes the binding. `delete_archived_after` (UI-099) is the daemon's `[daemon]` value: how long a thread stays
- * archived before the daemon deletes it (`<n>m`, `<n>h`, `<n>d`, `<n>w`, `never` or `0`).
+ * `density`, `font_size` (px, 10..=28), `motion`, `notifications`, `theme` (UI-510), `skin` (UI-794), `recent_threads`
+ * (0..=100 or `all`, UI-996), `live_voice` (UI-999), `fonts.prose|ui|code`, `keymap.<keys>` (normal mode) and
+ * `keymap.<mode>.<keys>`; a keymap value is a command id, `""` removes the binding. `delete_archived_after` (UI-099) is
+ * the daemon's `[daemon]` value: how long a thread stays archived before the daemon deletes it (`<n>m`, `<n>h`, `<n>d`,
+ * `<n>w`, `never` or `0`). The daemon still accepts the old `show_xdev_notices` key in its config; nothing reads it.
  */
 
 import type {
@@ -90,8 +88,6 @@ export const SET_KEYS: readonly string[] = [
   "font_size=",
   ...MOTIONS.map((motion) => `motion=${motion}`),
   ...NOTIFICATIONS.map((mode) => `notifications=${mode}`),
-  "show_xdev_notices=false",
-  "show_xdev_notices=true",
   ...THEMES.map((theme) => `theme=${theme}`),
   ...SKINS.map((skin) => `skin=${skin}`),
   "recent_threads=",
@@ -161,11 +157,6 @@ export function parseSet(line: string): ParsedSet {
   if (key === "notifications") {
     const notifications = NOTIFICATIONS.find((candidate) => candidate === value);
     return notifications === undefined ? invalid(key, value) : { ok: true, patch: { ui: { notifications } } };
-  }
-  if (key === "show_xdev_notices") {
-    return value === "true" || value === "false"
-      ? { ok: true, patch: { ui: { showXdevNotices: value === "true" } } }
-      : invalid(key, value);
   }
   if (key === "theme") {
     const theme = THEMES.find((candidate) => candidate === value);

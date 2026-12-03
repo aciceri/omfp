@@ -681,6 +681,18 @@ describe("frame", () => {
     expect(client.callsTo("workspaces.rescan").map((call) => call.params)).toEqual([{ workspaceId: "w1" }]);
   });
 
+  // spec: UI-904
+  test("`:reload-init` evaluates the current workspace's init files again, `:reload-init all` every workspace's", async () => {
+    const { client, host, user } = setup();
+    client.answers.set("workspaces.reload_init", () => ({ workspaces: [] }));
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    press(":");
+    await user.type(screen.getByTestId("command-line-input"), "reload-init{Enter}");
+    press(":");
+    await user.type(screen.getByTestId("command-line-input"), "reload-init all{Enter}");
+    expect(client.callsTo("workspaces.reload_init").map((call) => call.params)).toEqual([{ workspaceId: "w1" }, {}]);
+  });
+
   // spec: UI-026
   test("`:delete` immediately deletes the thread and clears the selection", async () => {
     const { client, host, user } = setup();
@@ -1203,6 +1215,35 @@ describe("daemon settings", () => {
 });
 
 describe("views of the current workspace", () => {
+  // spec: UI-905
+  test("a workspace's left slot replaces the threads column with its widget; omfp:threads keeps the default", () => {
+    const { client, flush, host } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    client.views("w1", { manifest: { ...MANIFEST, shell: { left: "omfp:header" } } });
+    flush();
+    const left = screen.getByTestId("left-column");
+    expect(within(left).getByTestId("stub-header")).toBeDefined();
+    expect(within(left).queryAllByTestId("workspace-section")).toEqual([]);
+    client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, shell: { left: "omfp:threads" } } });
+    flush();
+    expect(within(screen.getByTestId("left-column")).queryByTestId("stub-header")).toBeNull();
+    expect(within(screen.getByTestId("left-column")).queryAllByTestId("workspace-section").length).toBeGreaterThan(0);
+  });
+
+  // spec: UI-905
+  test("the main and modeLine slots replace the view and the view switcher; the command line stays", () => {
+    const { client, flush, host } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    client.views("w1", { manifest: { ...MANIFEST, shell: { main: "omfp:header", modeLine: "omfp:transcript" } } });
+    flush();
+    expect(within(screen.getByTestId("shell-main")).getByTestId("stub-header")).toBeDefined();
+    expect(screen.queryAllByTestId("view")).toEqual([]);
+    expect(within(screen.getByTestId("shell-modeLine")).getByTestId("stub-transcript")).toBeDefined();
+    expect(screen.queryAllByTestId("mode-views")).toEqual([]);
+    press(":");
+    expect(screen.getByTestId("command-line-input")).toBeDefined();
+  });
+
   // spec: UI-100
   test("the frame follows the current workspace's views topic; the default view until it answers", async () => {
     const { client, flush, host } = setup();
@@ -1735,6 +1776,35 @@ describe("responsive frame", () => {
     restore = installResizeObserver();
   });
   afterEach(() => restore());
+
+  // spec: UI-905, UI-204
+  test("on a phone a main slot is the chat area and a phoneBar slot sits over the area bar, which stays", () => {
+    const { client, flush, host } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    client.views("w1", { manifest: { ...MANIFEST, shell: { main: "omfp:header", phoneBar: "omfp:workspace" } } });
+    flush();
+    // Wide: no phone bar.
+    expect(screen.queryAllByTestId("shell-phoneBar")).toEqual([]);
+    const app = screen.getByTestId("app");
+    resize(app, 390);
+    expect(app.dataset.layout).toBe("mobile");
+    expect(within(screen.getByTestId("shell-phoneBar")).getByTestId("stub-workspace")).toBeDefined();
+    expect(screen.getAllByTestId("area-button").map((button) => button.dataset.area)).toEqual(["threads", "chat"]);
+    expect(within(screen.getByTestId("shell-main")).getByTestId("stub-header")).toBeDefined();
+  });
+
+  // spec: UI-906, UI-204
+  test('a widget declaring `provides: ["chat"]` is the chat area on a phone, as omfp:chat is', () => {
+    const { client, flush, host } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    const layout = ["row", {}, "omfp:workspace", ["omfp:header", { provides: ["chat"] }]];
+    client.views("w1", { manifest: { views: { mine: { title: "Mine", layout } } } });
+    flush();
+    resize(screen.getByTestId("app"), 390);
+    // The chat area is the widget providing `chat`; the other cell is hidden (the side area).
+    expect(screen.getByTestId("stub-header").closest("[hidden]")).toBeNull();
+    expect(screen.getByTestId("stub-workspace").closest("[hidden]")).not.toBeNull();
+  });
 
   // spec: UI-200, UI-201, UI-207
   test("a narrow frame folds the left column into a strip that opens over the view; Escape, a press outside or a pick closes it", async () => {

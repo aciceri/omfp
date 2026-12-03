@@ -1,0 +1,134 @@
+/**
+ * What the daemon tells a thread's agent about omfp (AGT-340, AGT-341): before every run (pi's `before_agent_start`),
+ * the thread host asks the kernel for the workspace's facts (`agents.context`) and adds
+ *
+ * - a system prompt section `omfp`: the workspace conventions (its folder, its top-level folders' `AGENTS.md`, the
+ *   thread's `local://` folder), the widgets note (init files, views, widgets, mounts, cards, the check loop, jobs,
+ *   notifications) and the control note (the thread's id, `omfp_call` and its catalogue, `omfp_thread_wait`, thread
+ *   links), then the prompt the workspace's `ctx.agents.context({ prompt })` adds;
+ * - project context files: the `AGENTS.md` (pi's candidates) of every folder the registry's `ctx.agents.context`
+ *   names (`top-level`, the default: each visible top-level folder of the workspace; `self`: none beyond pi's own,
+ *   the workspace folder and its ancestors; a list: those files), after pi's own and without duplicates.
+ *
+ * `before_agent_start` rather than the resource loader: the registry changes whenever the init files reload, and the
+ * next run sees it without restarting the session. pi persists the resulting system prompt in the session as a
+ * `system` message (the UI does not show it).
+ */
+
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { type AgentContext, AgentMethods } from "../../features/agents/contract.ts";
+import type { ThreadFeature } from "../feature.ts";
+
+/** pi's context file names, in its order of preference (one per folder). */
+const CONTEXT_FILES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
+
+/** Name of the system prompt section the conventions fill. */
+export const SECTION = "omfp";
+
+/** The workspace conventions (part of AGT-340): where the agent works and what it shares. */
+function workspaceNote(context: AgentContext): string {
+  const { name, id, path } = context.workspace;
+  return [
+    "# omfp workspace",
+    "",
+    `You work in the omfp workspace "${name}" (ID: ${id}), the folder ${path} (your working directory). Its top-level`,
+    "folders are its roots: each one's `AGENTS.md` applies.",
+    "",
+    "- `local://<name>` (with read, write and edit) is this thread's shared artifacts folder: plans, notes, reports to",
+    "  hand subagents or keep for later.",
+    "- `omfp://docs` indexes omfp's docs for agents (read it with read).",
+  ].join("\n");
+}
+
+/** The widgets note (part of AGT-340): init files, views, widgets, mounts, cards, the check loop. */
+function widgetsNote(context: AgentContext): string {
+  const init = `${context.workspace.path}/.omfp/init.ts`;
+  return [
+    "# omfp widgets",
+    "",
+    "The user's omfp window shows this workspace through views of React widgets that you can write and arrange too.",
+    `- Declarations live in code: ${init} (and the user's init file) default-exports \`apply(ctx)\`, which declares`,
+    "  views (`ctx.views.define(id, { title, layout })`), widgets (`ctx.widgets.define(name, path)`), keys",
+    "  (`ctx.keys.bind(keys, command, ...args)`), jobs (`ctx.jobs.define`), methods (`ctx.methods.define`) and the",
+    "  agents' context (`ctx.agents.context`). Editing it does nothing until it reloads: call `workspaces.reload_init`",
+    "  with omfp_call. omfp_eval runs code in the same live host for experiments that vanish on restart.",
+    '- Keep the main slot, `["tabs", {"id": "main"}, …"omfp:chat"]`, in every view: the files the user opens become',
+    "  its tabs (without it they float in a panel).",
+    "- Widgets: a module with a default-exported React component; it imports only react, react/jsx-runtime,",
+    "  react-dom, omfp/sdk, omfp/kit and files of its folder. Controls come from omfp/kit, never native <select>,",
+    "  <input type=checkbox|radio|range|date|color> or <datalist>. Built-in sources: omfp://widgets/builtin.",
+    "- Show a widget now with omfp_ui_mount { id, widget | code, props?, view?, place?, panel? }; omfp_ui_update",
+    "  { id, props } drives it, omfp_ui_remove { id } removes it. A mount lasts until the init files reload: declare",
+    "  in init.ts what should stay.",
+    "- Verify in the user's window: omfp_workspace_check (type-check and dry run of the init files, every widget",
+    '  rendered out of sight) → omfp_windows (views, commands, errors) → omfp_window_run { command: "view.switch",',
+    '  args: ["<view>"] } to show a view → omfp_windows again.',
+    "- Cards: content of one moment of the conversation (a chart, a question with its own controls) goes in a card,",
+    "  omfp_card { widget | code, props?, title?, wait? }, drawn in your tool call in the chat. A question with a few",
+    "  answers goes in ask (an HTML form).",
+    "- Phones too: views and widgets must also work in the narrow (under 1100 px) and mobile (under 700 px) layouts.",
+    "- Notify the user with omfp_notify { title, body } when a long task finished or you need them; once per occasion,",
+    "  never for progress.",
+    "- When something would read better as a visualization or controls, propose a widget in one sentence and build it",
+    "  only after the user agrees. Read omfp://docs/widgets before writing one.",
+  ].join("\n");
+}
+
+/** The control note (part of AGT-340): driving omfp through its protocol. */
+function controlNote(context: AgentContext): string {
+  return [
+    "# omfp control",
+    "",
+    `You can drive omfp as the user's windows do, through every protocol method; your thread id is ${context.threadId}.`,
+    "- omfp_call { method, params } calls one, e.g. threads.list, threads.create { workspace: { id }, title, prompt },",
+    "  thread.prompt; omfp://protocol/methods lists them all, omfp://protocol/methods/<name> gives one's types.",
+    "- omfp_thread_wait { threadId } waits until another thread is done or needs the user and answers its last",
+    "  reply: use it instead of polling.",
+    "- When you mention another thread, link it as [<title>](omfp://thread/<id>): a click in the user's window selects",
+    "  it.",
+  ].join("\n");
+}
+
+/** The conventions text of `context` (the system prompt section). */
+export function conventions(context: AgentContext): string {
+  const parts = [workspaceNote(context), widgetsNote(context), controlNote(context)];
+  if (context.prompt !== undefined && context.prompt.trim() !== "") parts.push(context.prompt.trim());
+  return parts.join("\n\n");
+}
+
+/** The context file of `dir` as pi picks it; `undefined` without one. */
+function contextFileOf(dir: string): { path: string; content: string } | undefined {
+  for (const name of CONTEXT_FILES) {
+    const path = join(dir, name);
+    if (existsSync(path) && statSync(path).isFile()) return { path, content: readFileSync(path, "utf8") };
+  }
+  return undefined;
+}
+
+/** The context files `context` adds: each folder's, then each listed file, those unreadable left out. */
+export function contextFiles(context: AgentContext): { path: string; content: string }[] {
+  const files = context.agentsDirs.flatMap((dir) => contextFileOf(dir) ?? []);
+  for (const path of context.agentsFiles) {
+    if (existsSync(path) && statSync(path).isFile()) files.push({ path, content: readFileSync(path, "utf8") });
+  }
+  return files;
+}
+
+export const conventionsFeature: ThreadFeature = {
+  name: "conventions",
+  extension(pi, host) {
+    pi.on("before_agent_start", async (event) => {
+      const context = (await host.callKernel(AgentMethods.context, {})) as AgentContext;
+      const options = event.systemPromptOptions;
+      options.sections[SECTION] = conventions(context);
+      const known = new Set(options.contextFiles.map((file) => file.path));
+      for (const file of contextFiles(context)) {
+        if (!known.has(file.path)) {
+          known.add(file.path);
+          options.contextFiles.push(file);
+        }
+      }
+    });
+  },
+};

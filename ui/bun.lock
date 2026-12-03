@@ -57,6 +57,18 @@
         "typebox": "1.3.27",
       },
     },
+    "packages/devtools": {
+      "name": "@omfp/devtools",
+      "version": "0.1.0",
+    },
+    "packages/e2e": {
+      "name": "@omfp/e2e",
+      "version": "0.1.0",
+      "dependencies": {
+        "@earendil-works/pi-ai": "1.7.0",
+        "@omfp/protocol": "workspace:*",
+      },
+    },
     "packages/kit": {
       "name": "@omfp/kit",
       "version": "0.1.0",
@@ -282,6 +294,10 @@
     "@omfp/core": ["@omfp/core@workspace:packages/core"],
 
     "@omfp/daemon": ["@omfp/daemon@workspace:packages/daemon"],
+
+    "@omfp/devtools": ["@omfp/devtools@workspace:packages/devtools"],
+
+    "@omfp/e2e": ["@omfp/e2e@workspace:packages/e2e"],
 
     "@omfp/kit": ["@omfp/kit@workspace:packages/kit"],
 

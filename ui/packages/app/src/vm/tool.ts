@@ -124,13 +124,14 @@ export function toolCard(
   const intent =
     call?.intent ?? run?.intent ?? streamed?.intent ?? (typeof intentField === "string" ? intentField : undefined);
   const finishedAt = result?.timestamp;
-  const value = run?.result ?? run?.partial_result ?? null;
+  const job = run?.background ?? null;
+  // A background job's updates come after the call's own result and are newer (a `task` card's subagents, AGT-388).
+  const value = (job === null ? null : run?.partial_result) ?? run?.result ?? run?.partial_result ?? null;
   const returned = toolOutput(value ?? result);
   const device = deviceCall(called, written, returned);
   const name = device?.name ?? called;
   const args: unknown = device === undefined ? written : device.args;
   const output = device === undefined ? returned : device.output;
-  const job = run?.background ?? null;
   // A background job's state is the card's (UI-270): the call itself ended when the job started.
   const status = job === null ? statusOf(composing, run, result) : JOB_STATUS[job.state];
   const summary = summaryOf(name, intent, args);

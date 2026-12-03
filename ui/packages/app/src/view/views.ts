@@ -88,6 +88,16 @@ export function resolveViews(manifest: unknown): Views {
 }
 
 /**
+ * The widget reference filling the shell's slot `slot` (`left`, …) as the workspace declares it (`ctx.shell.slot`,
+ * the manifest's `shell`, UI-905); `undefined` when the shell keeps its own.
+ */
+export function shellSlot(manifest: unknown, slot: string): string | undefined {
+  const shell = isObject(manifest) ? manifest.shell : undefined;
+  const reference = isObject(shell) ? shell[slot] : undefined;
+  return typeof reference === "string" && reference.trim() !== "" ? reference : undefined;
+}
+
+/**
  * `views` with the floating panels the init files add (UI-261): one with the id of a manifest panel replaces it in
  * place, the others follow in the order given.
  */

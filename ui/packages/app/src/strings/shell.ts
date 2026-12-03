@@ -5,6 +5,11 @@ const scopedCommand = (name: string, scope: string) => `${name} runs only with t
 
 export const shell = {
   untitled: "New thread",
+  /** A widget whose methods the daemon does not offer (`HelloResult.methods`). */
+  unavailable: {
+    title: "Not available",
+    hint: (what: string) => `${what}: this daemon does not offer it.`,
+  },
   status: {
     awaiting: "awaiting input",
     failed: "failed",
@@ -790,9 +795,16 @@ export const shell = {
     added: (reference: string, view: string) => `Added ${reference} to view ${view}`,
     copied: (name: string) => `Copied to ./widgets/${name}`,
   },
+  reloadInit: {
+    /** Every init file loaded again (UI-904). */
+    done: (files: number) => `Evaluated ${files} init file${files === 1 ? "" : "s"} again`,
+    /** The first init file that failed, and how many did. */
+    failed: (file: string, message: string, more: number) =>
+      `${file} failed to load: ${message}${more > 0 ? ` (and ${more} more)` : ""}`,
+  },
   settings: {
     setUsage:
-      "Usage: :set <key>=<value> (density, font_size, motion, notifications, show_xdev_notices, theme, skin, recent_threads, live_voice, fonts.prose|ui|code, delete_archived_after, keymap[.<mode>].<keys>)",
+      "Usage: :set <key>=<value> (density, font_size, motion, notifications, theme, skin, recent_threads, live_voice, fonts.prose|ui|code, delete_archived_after, keymap[.<mode>].<keys>)",
     unknownKey: (key: string) => `Unknown setting: ${key}`,
     themeUsage:
       "Usage: :theme [system|light|dark] [<theme>] (synth, catppuccin, gruvbox, tokyo-night, nord, solarized, rose-pine, graphite, paper, clay, primer, accent, matugen: the user theme file, Synth without one)",
@@ -894,6 +906,7 @@ export const shell = {
     new: "New thread in the current workspace",
     newWorkspace: "New workspace",
     rescan: "Rescan the current workspace",
+    reloadInit: "Evaluate the init files again (the current workspace; `all`: every workspace)",
     archive: "Archive the thread",
     unarchive: "Unarchive the thread",
     delete: "Delete thread now",

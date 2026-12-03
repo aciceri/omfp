@@ -1,0 +1,529 @@
+/**
+ * What the `views/<workspaceId>` topics (PRT-040) and the widget base (DMN-084) serve, built from each workspace's
+ * registry (what its init files and evals declare) plus the workspace's live overlay:
+ *
+ * - `manifest`: the registry's views as a views manifest (`{ default?, views }`); without any, the default manifest
+ *   the Rust daemon wrote into new workspaces (AGT-010, DMN-088; never written now), unless a live manifest replaces
+ *   it. UI and agent changes (`views.set`, `views.mount`, `views.mount_update`, `views.unmount`) only ever change the
+ *   live manifest, never a file: decision 5 of #396, declarations are owned by code. The live manifest is dropped by
+ *   `workspaces.reload_init` and as soon as the registry's views change (a reload, an eval, a restarted host): code
+ *   wins. To keep a change, declare it in `init.ts`. The shell's slots (`ctx.shell.slot`) ride in it as `shell`:
+ *   `{ <slot>: <widget reference> }`, a module path being the widget `shell.<slot>`.
+ * - `widgets`: the registry's widgets (`ctx.widgets.define(name, path)`, a path anywhere), the slots' modules, plus
+ *   the live ones (`widgets.copy`, `views.mount` with code, kept until `workspaces.reload_init`), each with the
+ *   version of its import graph (`graph.ts`); `entry` is the entry file's absolute path without its leading `/`.
+ * - `keymap`: the registry's key bindings (`ctx.keys.bind`).
+ * - `init`: the version of the workspace's window-side module (below); `null` when it has none.
+ * - `stored`: what widgets stored with `useStored` (`widgets.state_set`, DMN-086), in the kernel's store.
+ *
+ * Window-side code (`ctx.window.load(path)`) reaches the window through the app's init loader: per scope (`user` for
+ * what the user's init file declares, in the `index` topic's `init`; the workspace id for the rest, in `views/<id>`'s
+ * `init`) the daemon serves `<widgetBase>/init/<scope>/<version>/init.ts`, a module importing each declared module and
+ * calling each default export with the window's init API. When an init file of the scope failed to load in the
+ * workspace host, that module is a compile stand-in carrying the error, which the window shows as the file's banner.
+ *
+ * Files are served at `<widgetBase>/<scope>/<name>/<version>/<absolute path>` (the scope's folders only: the workspace
+ * folder, the user init file's folder and the folders of the declared modules), TypeScript and JSX compiled
+ * (`compile.ts`), so relative imports resolve in the browser like on disk, anywhere in those folders. The topics and
+ * the user scope's version follow the files: every folder holding a file of a module graph is watched, and a change
+ * publishes the new versions.
+ */
+
+import { type FSWatcher, watch } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import type { ViewsEvent, ViewsState, WidgetInfo, WorkspaceBinding } from "@omfp/protocol";
+import { type InitError, type Registry, WorkspaceNotices } from "../../contracts.ts";
+import type { KernelContext } from "../../kernel/context.ts";
+import type { EventLog } from "../../kernel/event-log.ts";
+import type { WorkspaceRuntime } from "../../kernel/workspaces.ts";
+import {
+  type CompileError,
+  type Exports,
+  isCompiled,
+  readExports,
+  resolveRelative,
+  standIn,
+} from "../widgets/compile.ts";
+import { ModuleFiles } from "../widgets/graph.ts";
+
+import { defaultManifest } from "./manifest.ts";
+/** The scope of what the user's init file declares for windows. */
+export const USER_SCOPE = "user";
+/** The URL name of window-side modules. */
+const WINDOW_NAME = ".window";
+
+/** A live change of one workspace, until `workspaces.reload_init`. */
+interface Overlay {
+  /** The live manifest, and the registry manifest it replaced (as JSON); `undefined` without one. */
+  manifest: { value: unknown; base: string } | undefined;
+  /** Live widgets, by name: their entry file. */
+  widgets: Map<string, string>;
+}
+
+/** A served module: a widget or a window-side module. */
+interface Entry {
+  name: string;
+  file: string;
+}
+
+/** What a scope's window-side module is made of. */
+interface WindowScope {
+  modules: string[];
+  errors: InitError[];
+  /** Folders whose files the scope serves. */
+  roots: string[];
+}
+
+const VIEWS_CAPACITY = 64;
+
+const STORE_MIGRATIONS = [
+  `CREATE TABLE widget_state (
+     workspace_id TEXT NOT NULL,
+     instance TEXT NOT NULL,
+     key TEXT NOT NULL,
+     value TEXT NOT NULL,
+     PRIMARY KEY (workspace_id, instance, key)
+   )`,
+];
+
+const HUBS = new WeakMap<KernelContext, ViewsHub>();
+
+/** The kernel's hub, made at its first use (the `views` and `widgets` features share it). */
+export function hubOf(k: KernelContext): ViewsHub {
+  let hub = HUBS.get(k);
+  if (hub === undefined) {
+    hub = new ViewsHub(k);
+    HUBS.set(k, hub);
+  }
+  return hub;
+}
+
+/** The views and widgets of every workspace. */
+export class ViewsHub {
+  readonly files: ModuleFiles;
+  readonly #logs = new Map<string, EventLog<ViewsEvent, ViewsState>>();
+  readonly #overlays = new Map<string, Overlay>();
+  readonly #watchers = new Map<string, Map<string, FSWatcher>>();
+  readonly #scheduled = new Set<string>();
+  #exports: Exports | undefined | null = null;
+  #stopped = false;
+
+  constructor(private readonly k: KernelContext) {
+    this.files = new ModuleFiles(() => this.exports());
+    k.store.migrate("views", STORE_MIGRATIONS);
+    k.workspaces.onNotice((workspace, name) => {
+      if (name === WorkspaceNotices.registry) this.refresh(workspace.id);
+    });
+    // A removed workspace's widget state, live changes, topic and watchers go with it (DMN-086).
+    k.workspaces.onRemoved((workspace) => {
+      k.store.db.query("DELETE FROM widget_state WHERE workspace_id = ?").run(workspace.id);
+      this.#overlays.delete(workspace.id);
+      this.#logs.delete(workspace.id);
+      for (const watcher of this.#watchers.get(workspace.id)?.values() ?? []) watcher.close();
+      this.#watchers.delete(workspace.id);
+    });
+    k.onStop(() => {
+      this.#stopped = true;
+      for (const watchers of this.#watchers.values()) for (const watcher of watchers.values()) watcher.close();
+      this.#watchers.clear();
+    });
+  }
+
+  /** The export names of the bundle's import-map modules (`<webDir>/widget-exports.json`), read once. */
+  exports(): Exports | undefined {
+    if (this.#exports === null) this.#exports = readExports(this.k.options.webDir);
+    return this.#exports;
+  }
+
+  /** The log of `views/<workspaceId>`, made with the workspace's state now. */
+  log(workspaceId: string): EventLog<ViewsEvent, ViewsState> {
+    const existing = this.#logs.get(workspaceId);
+    if (existing !== undefined) return existing;
+    const workspace = this.k.workspaces.require(workspaceId);
+    const state: ViewsState = { ...this.#compute(workspace), stored: this.#stored(workspaceId) };
+    const log = this.k.topics.log<ViewsEvent, ViewsState>(`views/${workspaceId}`, state, applyViews, VIEWS_CAPACITY);
+    this.#logs.set(workspaceId, log);
+    this.#watch(workspace);
+    return log;
+  }
+
+  /** The state of `views/<workspaceId>` now. */
+  state(workspaceId: string): ViewsState {
+    return this.log(workspaceId).state;
+  }
+
+  /** Reads the workspace's declarations and files again and publishes what changed (its topic, the user scope). */
+  refresh(workspaceId: string): void {
+    const workspace = this.k.workspaces.get(workspaceId);
+    if (workspace === undefined || this.#stopped) return;
+    const overlay = this.#overlays.get(workspaceId);
+    if (
+      overlay?.manifest !== undefined &&
+      overlay.manifest.base !== JSON.stringify(registryManifest(workspace.registry))
+    ) {
+      overlay.manifest = undefined;
+    }
+    const log = this.#logs.get(workspaceId);
+    if (log !== undefined) for (const event of changes(log.state, this.#compute(workspace))) log.push(event);
+    this.#watch(workspace);
+    const init = this.scopeVersion(USER_SCOPE);
+    if ((this.k.index.state.init ?? null) !== init) this.k.index.push({ kind: "init_changed", init });
+  }
+
+  /** The manifest windows show now: the live one, else the registry's (the default one without views). */
+  manifest(workspaceId: string): unknown {
+    const overlay = this.#overlays.get(workspaceId)?.manifest;
+    return overlay !== undefined ? overlay.value : registryManifest(this.k.workspaces.require(workspaceId).registry);
+  }
+
+  /** Replaces the live manifest of the workspace, until its next reload or change of its declared views. */
+  setManifest(workspaceId: string, manifest: unknown): void {
+    const workspace = this.k.workspaces.require(workspaceId);
+    this.#overlay(workspaceId).manifest = {
+      value: manifest,
+      base: JSON.stringify(registryManifest(workspace.registry)),
+    };
+    this.refresh(workspaceId);
+  }
+
+  /** Adds or replaces the live widget `name`, until the workspace's next reload. */
+  setLiveWidget(workspaceId: string, name: string, file: string): void {
+    this.#overlay(workspaceId).widgets.set(name, file);
+    this.refresh(workspaceId);
+  }
+
+  /** The live widget `name`'s entry file, if any. */
+  liveWidget(workspaceId: string, name: string): string | undefined {
+    return this.#overlays.get(workspaceId)?.widgets.get(name);
+  }
+
+  /** Forgets the workspace's live changes (`workspaces.reload_init`). */
+  clearOverlay(workspaceId: string): void {
+    this.#overlays.delete(workspaceId);
+    this.refresh(workspaceId);
+  }
+
+  /** The workspace's widgets: the registry's, then the live ones over them, by name. */
+  widgets(workspace: WorkspaceRuntime): Entry[] {
+    const byName = new Map(workspace.registry.widgets.map(({ name, path }) => [name, path]));
+    // A shell slot filled by a module path is the widget `shell.<slot>` (DMN-986).
+    for (const { name, ref } of workspace.registry.slots)
+      if (isAbsolute(ref)) byName.set(`${SHELL_WIDGET}${name}`, ref);
+    for (const [name, file] of this.#overlays.get(workspace.id)?.widgets ?? []) byName.set(name, file);
+    return [...byName].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, file]) => ({ name, file }));
+  }
+
+  /** The widget `name` of the workspace with its version, as the topic lists it. */
+  widgetInfo(workspace: WorkspaceRuntime, name: string): WidgetInfo | undefined {
+    const entry = this.widgets(workspace).find((widget) => widget.name === name);
+    return entry === undefined ? undefined : this.#info(entry);
+  }
+
+  /** Stores one key of a widget instance (`null` deletes it) and publishes `widget_stored` (DMN-086). */
+  setStored(workspaceId: string, instance: string, key: string, value: unknown): void {
+    if (value === null) {
+      this.k.store.db
+        .query("DELETE FROM widget_state WHERE workspace_id = ? AND instance = ? AND key = ?")
+        .run(workspaceId, instance, key);
+    } else {
+      this.k.store.db
+        .query(
+          "INSERT INTO widget_state (workspace_id, instance, key, value) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT (workspace_id, instance, key) DO UPDATE SET value = excluded.value",
+        )
+        .run(workspaceId, instance, key, JSON.stringify(value));
+    }
+    this.#logs.get(workspaceId)?.push({ kind: "widget_stored", instance, key, value });
+  }
+
+  /** The window-side modules of `scope` (`user` or a workspace id) and the load errors of its init files. */
+  windowScope(scope: string): WindowScope {
+    const userInit = this.k.paths.userInit;
+    const userRoots = userInit === undefined ? [] : [dirname(userInit)];
+    if (scope === USER_SCOPE) {
+      const modules = new Set<string>();
+      let errors: InitError[] = [];
+      for (const workspace of this.k.workspaces.list()) {
+        for (const { path, origin } of workspace.registry.windowModules) if (origin === userInit) modules.add(path);
+        const own = workspace.registry.errors.filter((error) => error.file === userInit);
+        if (errors.length === 0) errors = own;
+      }
+      const sorted = [...modules].sort();
+      return { modules: sorted, errors, roots: [...userRoots, ...sorted.map((file) => dirname(file))] };
+    }
+    const workspace = this.k.workspaces.get(scope);
+    if (workspace === undefined) return { modules: [], errors: [], roots: [] };
+    const { windowModules, errors } = workspace.registry;
+    const modules = windowModules.filter(({ origin }) => origin !== userInit).map(({ path }) => path);
+    return {
+      modules,
+      errors: errors.filter((error) => error.file !== userInit),
+      roots: [
+        workspace.path,
+        ...userRoots,
+        ...modules.map((file) => dirname(file)),
+        ...this.widgets(workspace).map(({ file }) => dirname(file)),
+      ],
+    };
+  }
+
+  /** The version of the window-side module of `scope`; `null` when it has no module and no error. */
+  scopeVersion(scope: string): string | null {
+    const { modules, errors } = this.windowScope(scope);
+    if (modules.length === 0 && errors.length === 0) return null;
+    const files = modules.flatMap((file) => this.files.graph(file));
+    return this.files.version(files, JSON.stringify({ modules, errors }));
+  }
+
+  /** Answers a request under the widget base; `rest` is the path after it. */
+  async serve(rest: string): Promise<Response> {
+    const segments = rest.split("/");
+    const decoded = segments.map((segment) => safeDecode(segment));
+    if (decoded.some((segment) => segment === undefined)) return notFound();
+    const [first, second, third, ...path] = decoded as string[];
+    if (first === "init" && second !== undefined && third !== undefined && path.join("/") === "init.ts") {
+      return this.#serveInit(second);
+    }
+    if (first === undefined || second === undefined || third === undefined || path.length === 0) return notFound();
+    return this.#serveFile(first, second, `/${path.join("/")}`);
+  }
+
+  #overlay(workspaceId: string): Overlay {
+    let overlay = this.#overlays.get(workspaceId);
+    if (overlay === undefined) {
+      overlay = { manifest: undefined, widgets: new Map() };
+      this.#overlays.set(workspaceId, overlay);
+    }
+    return overlay;
+  }
+
+  #info({ name, file }: Entry): WidgetInfo {
+    const files = this.files.graph(file);
+    return { name, source: "workspace", version: this.files.version(files), entry: file.slice(1) };
+  }
+
+  #compute(workspace: WorkspaceRuntime): Omit<ViewsState, "stored"> {
+    const keymap: WorkspaceBinding[] = workspace.registry.keys.map(({ origin: _origin, ...binding }) => binding);
+    return {
+      manifest: this.manifest(workspace.id),
+      error: null,
+      widgets: this.widgets(workspace).map((entry) => this.#info(entry)),
+      keymap,
+      keymapError: null,
+      init: this.scopeVersion(workspace.id),
+    };
+  }
+
+  #stored(workspaceId: string): Record<string, Record<string, unknown>> {
+    const rows = this.k.store.db
+      .query<{ instance: string; key: string; value: string }, [string]>(
+        "SELECT instance, key, value FROM widget_state WHERE workspace_id = ? ORDER BY instance, key",
+      )
+      .all(workspaceId);
+    const stored: Record<string, Record<string, unknown>> = {};
+    for (const { instance, key, value } of rows) {
+      stored[instance] = { ...stored[instance], [key]: JSON.parse(value) as unknown };
+    }
+    return stored;
+  }
+
+  /** Watches the folders of every file the workspace's modules (and the user scope's) load. */
+  #watch(workspace: WorkspaceRuntime): void {
+    const entries = [
+      ...this.widgets(workspace).map(({ file }) => file),
+      ...this.windowScope(workspace.id).modules,
+      ...this.windowScope(USER_SCOPE).modules,
+    ];
+    const dirs = new Set(entries.flatMap((entry) => this.files.graph(entry)).map((file) => dirname(file)));
+    const watchers = this.#watchers.get(workspace.id) ?? new Map<string, FSWatcher>();
+    this.#watchers.set(workspace.id, watchers);
+    for (const [dir, watcher] of watchers) {
+      if (dirs.has(dir)) continue;
+      watcher.close();
+      watchers.delete(dir);
+    }
+    for (const dir of dirs) {
+      if (watchers.has(dir)) continue;
+      try {
+        watchers.set(
+          dir,
+          watch(dir, () => this.#schedule(workspace.id)),
+        );
+      } catch {
+        // A folder that went: the next refresh forgets it.
+      }
+    }
+  }
+
+  /** Refreshes the workspace once the current burst of file events is over (one macrotask later). */
+  #schedule(workspaceId: string): void {
+    if (this.#scheduled.has(workspaceId)) return;
+    this.#scheduled.add(workspaceId);
+    setTimeout(() => {
+      this.#scheduled.delete(workspaceId);
+      this.refresh(workspaceId);
+    }, 0);
+  }
+
+  #serveInit(scope: string): Response {
+    const { modules, errors } = this.windowScope(scope);
+    const version = this.scopeVersion(scope);
+    if (version === null) return notFound();
+    const base = this.k.http.widgetBase;
+    const lines = modules.map(
+      (file, index) =>
+        `import * as m${index} from ${JSON.stringify(fileUrl(base, scope, WINDOW_NAME, version, file))};`,
+    );
+    const error = errors[0] === undefined ? undefined : initCompileError(errors[0], this.#display(scope));
+    lines.push(
+      `const modules = [${modules.map((_, index) => `m${index}`).join(", ")}];`,
+      `export const compileError = modules.map((m) => m.compileError).find((e) => e !== undefined) ?? ${JSON.stringify(error ?? null)} ?? undefined;`,
+      "export default function init(omfp) {",
+      '  const cleanups = modules.map((m) => (typeof m.default === "function" ? m.default(omfp) : undefined));',
+      "  return () => {",
+      '    for (const cleanup of cleanups.reverse()) if (typeof cleanup === "function") cleanup();',
+      "  };",
+      "}",
+      "",
+    );
+    return javascript(lines.join("\n"));
+  }
+
+  async #serveFile(scope: string, name: string, requested: string): Promise<Response> {
+    const path = resolve("/", requested);
+    const { roots, modules } = this.windowScope(scope);
+    if (!roots.some((root) => path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`))) {
+      return notFound();
+    }
+    const file = resolveRelative(path, `./${path.split(sep).at(-1) ?? ""}`);
+    if (file === undefined) return notFound();
+    if (!isCompiled(file)) return new Response(Bun.file(file), { headers: { "cache-control": "no-cache" } });
+    const display = this.#display(scope);
+    const workspace = this.k.workspaces.get(scope);
+    const entries =
+      name === WINDOW_NAME
+        ? modules
+        : workspace === undefined
+          ? []
+          : this.widgets(workspace)
+              .filter((widget) => widget.name === name)
+              .map((widget) => widget.file);
+    // An entry stands for its whole graph: the first file that does not compile replaces it (DMN-085).
+    const error = entries.includes(file) ? await this.files.firstError(this.files.graph(file), display) : undefined;
+    if (error !== undefined) return javascript(standIn(error));
+    const compiled = await this.files.compile(file, display(file));
+    return javascript(compiled.ok ? compiled.module : standIn(compiled.error));
+  }
+
+  /** How errors of `scope` name a file: relative to the workspace folder when inside it, else absolute. */
+  #display(scope: string): (file: string) => string {
+    const folder = this.k.workspaces.get(scope)?.path;
+    return (file) => {
+      if (folder === undefined) return file;
+      const inside = relative(folder, file);
+      return inside.startsWith("..") || isAbsolute(inside) ? file : inside;
+    };
+  }
+}
+
+/** The registry's views as a manifest, the default one without views; `default` when a view has that id. */
+export function registryManifest(registry: Registry): unknown {
+  const declared = Object.fromEntries(registry.views.map(({ id, title, layout }) => [id, { title, layout }]));
+  const views =
+    registry.views.length === 0
+      ? defaultManifest()
+      : { ...("default" in declared ? { default: "default" } : {}), views: declared };
+  if (registry.slots.length === 0) return views;
+  // The shell's slots: a widget reference each, a module path as its widget `shell.<slot>` (DMN-986).
+  const shell = Object.fromEntries(
+    registry.slots.map(({ name, ref }) => [name, isAbsolute(ref) ? `./widgets/${SHELL_WIDGET}${name}` : ref]),
+  );
+  return { ...views, shell };
+}
+
+/** The name prefix of the widgets made of shell slots' module paths. */
+const SHELL_WIDGET = "shell.";
+
+/** The URL of a module file: `<base>/<scope>/<name>/<version>/<absolute path, segment by segment>`. */
+function fileUrl(base: string, scope: string, name: string, version: string, file: string): string {
+  const path = file
+    .split(sep)
+    .filter((part) => part !== "")
+    .map(encodeURIComponent)
+    .join("/");
+  return `${base}/${encodeURIComponent(scope)}/${encodeURIComponent(name)}/${version}/${path}`;
+}
+
+/** An init file's load error as the compile error the window shows: its position when the message starts with one. */
+function initCompileError({ file, message }: InitError, display: (file: string) => string): CompileError {
+  const match = /^(.*?):(\d+):(\d+): ([\s\S]*)$/.exec(message);
+  if (match !== null && match[1] === file) {
+    return { file: display(file), line: Number(match[2]), column: Number(match[3]), message: match[4] ?? "" };
+  }
+  return {
+    file: display(file),
+    line: null,
+    column: null,
+    message: message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message,
+  };
+}
+
+function safeDecode(segment: string): string | undefined {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return undefined;
+  }
+}
+
+function javascript(text: string): Response {
+  return new Response(text, {
+    headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" },
+  });
+}
+
+function notFound(): Response {
+  return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+}
+
+/** Folds a `views/<id>` event into its state (PRT-040). */
+export function applyViews(state: ViewsState, event: ViewsEvent): ViewsState {
+  switch (event.kind) {
+    case "views_manifest":
+      return { ...state, manifest: event.manifest ?? null, error: event.error ?? null };
+    case "views_widgets":
+      return { ...state, widgets: event.widgets };
+    case "views_keymap":
+      return { ...state, keymap: event.keymap, keymapError: event.error ?? null };
+    case "views_init":
+      return { ...state, init: event.init ?? null };
+    case "widget_stored": {
+      const keys = { ...state.stored[event.instance] };
+      if (event.value === null) delete keys[event.key];
+      else keys[event.key] = event.value;
+      const stored = { ...state.stored, [event.instance]: keys };
+      if (Object.keys(keys).length === 0) delete stored[event.instance];
+      return { ...state, stored };
+    }
+  }
+}
+
+/** The events turning `state` into `fresh` (without the stored values). */
+function changes(state: ViewsState, fresh: Omit<ViewsState, "stored">): ViewsEvent[] {
+  const events: ViewsEvent[] = [];
+  if (
+    !Bun.deepEquals(state.manifest ?? null, fresh.manifest ?? null) ||
+    (state.error ?? null) !== (fresh.error ?? null)
+  ) {
+    events.push({ kind: "views_manifest", manifest: fresh.manifest ?? null, error: fresh.error ?? null });
+  }
+  if (
+    !Bun.deepEquals(state.keymap ?? [], fresh.keymap ?? []) ||
+    (state.keymapError ?? null) !== (fresh.keymapError ?? null)
+  ) {
+    events.push({ kind: "views_keymap", keymap: fresh.keymap ?? [], error: fresh.keymapError ?? null });
+  }
+  if ((state.init ?? null) !== (fresh.init ?? null)) events.push({ kind: "views_init", init: fresh.init ?? null });
+  if (!Bun.deepEquals(state.widgets, fresh.widgets)) events.push({ kind: "views_widgets", widgets: fresh.widgets });
+  return events;
+}

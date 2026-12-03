@@ -27,6 +27,7 @@ import type { ContextMenu } from "./context-menu.ts";
 import type { OmfpHost, SdkClient } from "./host.tsx";
 import { type InitFile, InitViews } from "./init-views.ts";
 import { type JobActions, jobActions } from "./jobs.ts";
+import { callWorkspace } from "./methods.ts";
 import { classifyModule, type Importer } from "./modules.ts";
 import { type NotifyRequest, sendNotify } from "./notify.ts";
 
@@ -111,6 +112,11 @@ export interface InitApi {
   readonly host: OmfpHost;
   /** Every protocol method, typed: `call("thread.prompt", { threadId, text })`. */
   readonly call: SdkClient["call"];
+  /**
+   * Calls `method`, a method the workspace's `init.ts` or an eval defines (`workspace.call`, UI-901): of this file's
+   * workspace, else (the user's file) the window's current one.
+   */
+  callWorkspace<R = unknown>(method: string, params?: unknown): Promise<R>;
   /** Registers a command for the keymap and the `:` line; returns its removal. */
   command(command: InitCommand): () => void;
   /** Binds keys over the defaults, `[keymap]` and `.omfp/keymap.json`; returns the removal of these bindings. */
@@ -436,6 +442,8 @@ export class InitFiles {
       workspaceId: run.workspaceId,
       host,
       call: host.client.call.bind(host.client),
+      callWorkspace: <R>(method: string, params?: unknown) =>
+        callWorkspace<R>(host, run.workspaceId ?? this.#context.workspaceId, method, params),
       command: (command) =>
         this.#own(
           run,

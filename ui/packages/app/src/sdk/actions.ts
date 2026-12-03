@@ -113,6 +113,10 @@ let lastErrorKey = 0;
 
 /** Adds `error` to the window's error list, as its own entry even when the message repeats, and its messages (UI-521). */
 export function reportError(host: OmfpHost, error: unknown): void {
+  // A call the daemon does not offer was never sent: nothing went wrong that the user could act on.
+  if (error instanceof CallError && error.failure.kind === "unsupported") {
+    return;
+  }
   const text = errorMessage(error);
   lastErrorKey += 1;
   const key = lastErrorKey;

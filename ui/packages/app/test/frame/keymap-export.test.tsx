@@ -1,5 +1,5 @@
 /**
- * L4: `crates/omfp-daemon/src/widgets/keymap-defaults.json`, which the daemon serves to agents as `omfp://keymap`
+ * L4: `ui/packages/daemon/docs/keymap-defaults.json`, which the daemon serves to agents as `omfp://keymap`
  * (UI-305), is the default keymap and the commands a window showing the default view with a thread registers. Run
  * with `OMFP_UPDATE_KEYMAP=1` to write it again after changing a binding or a command.
  */
@@ -17,7 +17,7 @@ import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
 
-const FILE = join(import.meta.dir, "../../../../../crates/omfp-daemon/src/widgets/keymap-defaults.json");
+const FILE = join(import.meta.dir, "../../../daemon/docs/keymap-defaults.json");
 
 /** The keymap and commands as the daemon's file holds them. */
 function exported(): string {

@@ -24,6 +24,7 @@ const connected: ConnectionStatus = {
     warnings: [],
     widgetBase: "/widgets/test",
     fileBase: "/files/test",
+    methods: [],
     connection: 1,
   },
 };

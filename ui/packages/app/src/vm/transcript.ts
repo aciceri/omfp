@@ -23,8 +23,9 @@ import type {
 } from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
-import { type NoticeRow, noticeRow, repeatsSkippedCompaction } from "./notice.ts";
-import { type SystemRow, systemMessage, systemNotice } from "./system.ts";
+import { type NoticeRow, noticeRow } from "./notice.ts";
+import { restoredRun } from "./restored.ts";
+import { type SystemRow, systemMessage } from "./system.ts";
 import { type CardStatus, oneLine, prettyJson, type ToolCard, type Turn, toolCard } from "./tool.ts";
 
 /**
@@ -108,9 +109,10 @@ function runsById(tools: readonly ToolRun[]): ReadonlyMap<string, ToolRun> {
   });
 }
 
-/** The run and the result of the tool call `id`. */
+/** The run and the result of the tool call `id`; a background call of an earlier process gets a rebuilt run (AGT-389). */
 function callInputs(state: ThreadState, id: string): [ToolRun | undefined, ToolResultMessage | undefined] {
-  return [runsById(state.tools).get(id), transcriptIndex(state.transcript).results.get(id)];
+  const run = runsById(state.tools).get(id) ?? restoredRun(state.transcript, id);
+  return [run, transcriptIndex(state.transcript).results.get(id)];
 }
 
 /** The last item list built for a transcript array, with the notices and streaming flags it was built for. */
@@ -118,7 +120,6 @@ interface ItemList {
   readonly notices: readonly Notice[];
   readonly streaming: boolean;
   readonly liveReads: boolean;
-  readonly showXdevNotices: boolean;
   readonly items: readonly Item[];
 }
 
@@ -163,13 +164,12 @@ function endsWithRead(message: AssistantMessage): boolean {
 /**
  * The transcript's rows in order: each notice goes after the messages that preceded it, tool results shown inside
  * their call's card are left out, and the streaming reply comes last; each message and the streaming reply say
- * whether they continue their turn (UI-470). Informational tool command mount notices are hidden unless opted in (UI-043); omp's
- * `/compact` output repeating the skipped compaction before it always is (UI-911).
+ * whether they continue their turn (UI-470).
  * An assistant message showing only reads joins the row before it when that row ends with reads and nothing came
  * between them (a notice, a record, a day separator), and so does the streaming reply (UI-765).
- * The same array while the transcript, notices, streaming flags and visibility setting stay the same.
+ * The same array while the transcript, notices and streaming flags stay the same.
  */
-export function items(state: ThreadState, showXdevNotices = false): readonly Item[] {
+export function items(state: ThreadState): readonly Item[] {
   const streaming = state.streaming !== null;
   const liveReads = state.streaming !== null && onlyReads(state.streaming.message);
   const known = ITEM_LISTS.get(state.transcript);
@@ -177,8 +177,7 @@ export function items(state: ThreadState, showXdevNotices = false): readonly Ite
     known !== undefined &&
     known.notices === state.notices &&
     known.streaming === streaming &&
-    known.liveReads === liveReads &&
-    known.showXdevNotices === showXdevNotices
+    known.liveReads === liveReads
   ) {
     return known.items;
   }
@@ -187,13 +186,6 @@ export function items(state: ThreadState, showXdevNotices = false): readonly Ite
   let notice = 0;
   const noticesUpTo = (position: number) => {
     for (; notice < state.notices.length && (state.notices[notice]?.position ?? 0) <= position; notice++) {
-      const entry = state.notices[notice];
-      if (!showXdevNotices && entry !== undefined && systemNotice(entry.frame) !== undefined) {
-        continue;
-      }
-      if (repeatsSkippedCompaction(state.notices, notice)) {
-        continue;
-      }
       result.push({ key: `n${notice}`, kind: { type: "notice", index: notice } });
     }
   };
@@ -245,7 +237,7 @@ export function items(state: ThreadState, showXdevNotices = false): readonly Ite
       kind: { type: "streaming", continues: answered },
     });
   }
-  ITEM_LISTS.set(state.transcript, { notices: state.notices, streaming, liveReads, showXdevNotices, items: result });
+  ITEM_LISTS.set(state.transcript, { notices: state.notices, streaming, liveReads, items: result });
   return result;
 }
 
@@ -405,10 +397,49 @@ export function messageView(state: ThreadState, index: number): MessageView {
         };
       case "assistant":
         return assistantView(state, message, entry.message_id);
+      case "bashExecution":
+        return bashView(message);
       default:
         return recordView(message);
     }
   });
+}
+
+/**
+ * The user's own shell command (`!command` in the composer, pi's `bashExecution` message) as the card of a `bash` call:
+ * its command and output, failed on a non-zero exit or a cancel; a record row, so it starts no turn.
+ */
+function bashView(message: AgentMessage): MessageView {
+  const fields: Readonly<Record<string, unknown>> = message;
+  const command = typeof fields.command === "string" ? fields.command : "";
+  const output = typeof fields.output === "string" ? fields.output : "";
+  const exitCode = typeof fields.exitCode === "number" ? fields.exitCode : undefined;
+  const timestamp = typeof fields.timestamp === "number" ? fields.timestamp : undefined;
+  const id = `bash-${timestamp ?? command}`;
+  const result: ToolResultMessage = {
+    role: "toolResult",
+    toolCallId: id,
+    toolName: "bash",
+    content: [
+      { type: "text", text: exitCode === undefined || exitCode === 0 ? output : `${output}\n[exit ${exitCode}]` },
+    ],
+    isError: fields.cancelled === true || (exitCode !== undefined && exitCode !== 0),
+    ...(timestamp === undefined ? {} : { timestamp }),
+  };
+  const card = toolCard(
+    id,
+    { type: "toolCall", id, name: "bash", arguments: { command } },
+    undefined,
+    result,
+    undefined,
+  );
+  return {
+    role: "record",
+    label: strings.chat.records.bashExecution ?? "bash",
+    blocks: [{ type: "tool", card }],
+    error: undefined,
+    steering: false,
+  };
 }
 
 /** The view of the reply being streamed, if any; unchanged blocks keep their identity from one delta to the next. */
@@ -630,11 +661,7 @@ export function rowContent(state: ThreadState, item: Item): RowContent | undefin
       if (known !== undefined) {
         return known;
       }
-      const system = systemNotice(notice.frame);
-      return rowFor(
-        notice,
-        system === undefined ? { type: "notice", row: noticeRow(notice.frame) } : { type: "system", row: system },
-      );
+      return rowFor(notice, { type: "notice", row: noticeRow(notice.frame) });
     }
     case "streaming": {
       const view = streamingView(state);

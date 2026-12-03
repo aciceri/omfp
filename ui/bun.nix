@@ -357,6 +357,8 @@
   "@omfp/client" = copyPathToStore ./packages/client;
   "@omfp/core" = copyPathToStore ./packages/core;
   "@omfp/daemon" = copyPathToStore ./packages/daemon;
+  "@omfp/devtools" = copyPathToStore ./packages/devtools;
+  "@omfp/e2e" = copyPathToStore ./packages/e2e;
   "@omfp/kit" = copyPathToStore ./packages/kit;
   "@omfp/protocol" = copyPathToStore ./packages/protocol;
   "@omfp/site" = copyPathToStore ./packages/site;

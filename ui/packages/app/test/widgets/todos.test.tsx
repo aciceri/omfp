@@ -25,16 +25,6 @@ function setup(events: readonly ThreadEvent[], select = true) {
   return test;
 }
 
-const goal = {
-  id: "g1",
-  objective: "Ship the tree widget",
-  status: "active",
-  tokensUsed: 1200,
-  timeUsedSeconds: 4,
-  createdAt: 0,
-  updatedAt: 0,
-};
-
 describe("omfp:todos", () => {
   // spec: UI-082, UI-187, PRT-057
   test("each phase of the thread's todo list is a box titled on its border with its progress", () => {
@@ -51,21 +41,6 @@ describe("omfp:todos", () => {
       ["Read the code", "completed"],
       ["Fix the bug", "completed"],
     ]);
-    expect(screen.queryByTestId("todos-goal")).toBeNull();
-  });
-
-  // spec: UI-082, PRT-056
-  test("the session's goal above the list, following goal updates", () => {
-    const test = setup(fixtureEvents("text_reply"));
-    expect(screen.getByTestId("todos-none").textContent).toContain("No todo list");
-    test.client.threadEvents(THREAD, { kind: "omp", frame: { type: "goal_updated", goal } } as ThreadEvent);
-    test.flush();
-    const box = screen.getByTestId("todos-goal");
-    expect(box.textContent).toContain("Ship the tree widget");
-    expect(box.textContent).toContain("1.2k tokens");
-    expect(box.querySelector(".omfp-bbox__end")?.textContent).toBe("active");
-    test.client.threadEvents(THREAD, { kind: "omp", frame: { type: "goal_updated", goal: null } } as ThreadEvent);
-    test.flush();
     expect(screen.queryByTestId("todos-goal")).toBeNull();
   });
 

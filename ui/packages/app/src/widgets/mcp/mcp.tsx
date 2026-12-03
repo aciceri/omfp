@@ -24,6 +24,7 @@ import {
   useCurrentWorkspaceId,
   useOpenFile,
   useReportError,
+  useSupports,
   useThreadSummary,
   useWindowState,
   type WidgetProps,
@@ -35,10 +36,18 @@ const text = strings.shell.mcp;
 export function McpWidget(_props: WidgetProps): ReactNode {
   const [threadId] = useWindowState(SELECTED_THREAD);
   const workspaceId = useCurrentWorkspaceId();
+  const supported = useSupports(threadId === undefined ? "workspaces.mcp_servers" : "thread.mcp_servers");
   if (workspaceId === undefined) {
     return (
       <EmptyState icon="inbox" title={text.noWorkspace} data-testid="mcp-no-workspace">
         {text.noWorkspaceHint}
+      </EmptyState>
+    );
+  }
+  if (!supported) {
+    return (
+      <EmptyState icon="inbox" title={strings.shell.unavailable.title} data-testid="mcp-unavailable">
+        {strings.shell.unavailable.hint(text.label)}
       </EmptyState>
     );
   }
@@ -47,6 +56,8 @@ export function McpWidget(_props: WidgetProps): ReactNode {
 
 function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string | undefined }): ReactNode {
   const call = useCall();
+  // Reconnecting restarts the thread's agent through the daemon: offered only when it has `thread.mcp_reconnect`.
+  const canReconnect = useSupports("thread.mcp_reconnect");
   const openFile = useOpenFile();
   const report = useReportError();
   const summary = useThreadSummary(threadId);
@@ -137,19 +148,21 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
             >
               {text.checkAgain}
             </Button>
-            <Button
-              size="sm"
-              isDisabled={busy}
-              onPress={() => reconnect(undefined)}
-              aria-description={text.reloadAllHint}
-              data-testid="mcp-reload-all"
-            >
-              {text.reloadAll}
-            </Button>
+            {canReconnect && (
+              <Button
+                size="sm"
+                isDisabled={busy}
+                onPress={() => reconnect(undefined)}
+                aria-description={text.reloadAllHint}
+                data-testid="mcp-reload-all"
+              >
+                {text.reloadAll}
+              </Button>
+            )}
           </>
         )}
       </div>
-      {threadId !== undefined && restart?.mcp === true && (
+      {threadId !== undefined && canReconnect && restart?.mcp === true && (
         <div className="omfp-mcp__reload" data-testid="mcp-reload-pending">
           <Button
             size="sm"
@@ -221,7 +234,7 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
                 </button>
               )}
               <span className="omfp-mcp__origin">{row.origin}</span>
-              {threadId !== undefined && !row.disabled && (
+              {threadId !== undefined && canReconnect && !row.disabled && (
                 <Button
                   size="sm"
                   isDisabled={busy}

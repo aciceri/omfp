@@ -1,0 +1,116 @@
+// Word completion (`features/predict.ts`): learned from the user's messages to the fake thread host, no model call.
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { ServerFrame } from "@omfp/protocol";
+import { wordQueryAt } from "../../src/features/predict/ngram.ts";
+import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
+
+let daemon: TestDaemon;
+let socket: RawSocket;
+let threadId: string;
+
+async function connect(): Promise<void> {
+  socket = await RawSocket.ready(daemon.daemon);
+  const index = resultOf(await socket.request("subscribe", { topic: "index" })) as {
+    state: { workspaces: { id: string }[]; threads: { id: string }[] };
+  };
+  threadId =
+    index.state.threads[0]?.id ??
+    (
+      resultOf(await socket.request("threads.create", { workspace: { id: index.state.workspaces[0]?.id } })) as {
+        id: string;
+      }
+    ).id;
+  resultOf(await socket.request("subscribe", { topic: `thread/${threadId}` }));
+}
+
+beforeEach(async () => {
+  daemon = await testDaemon();
+  await connect();
+});
+
+afterEach(async () => {
+  socket.close();
+  await daemon.stop();
+  removeDir(daemon);
+});
+
+/** Sends `text` and waits until the fake agent answered it. */
+async function say(text: string): Promise<void> {
+  const settled = socket.frames.length;
+  resultOf(await socket.request("thread.prompt", { threadId, text }));
+  await socket.next(`the answer to ${text}`, (frame: ServerFrame) => {
+    if (frame.type !== "event" || socket.frames.indexOf(frame) < settled) return false;
+    const event = frame.event as { kind: string; event?: { type: string } };
+    return event.kind === "pi" && event.event?.type === "agent_settled";
+  });
+}
+
+const predict = async (text: string, cursor = text.length) =>
+  resultOf(await socket.request("prompts.predict_word", { text, cursor })) as { suffix: string | null };
+
+// spec: DMN-949, PRT-226
+test("a word the user wrote completes, preferring the word that followed the previous one", async () => {
+  expect(await predict("please refa")).toEqual({ suffix: null });
+  await say("please refactor the parser module");
+  await say("refactor the parser again, then refresh the docs");
+  expect(await predict("please refa")).toEqual({ suffix: "ctor" });
+  expect(await predict("the pa")).toEqual({ suffix: "rser" });
+  // "refactor" is the more frequent, but "refresh" followed "then".
+  expect(await predict("then ref")).toEqual({ suffix: "resh" });
+  expect(await predict("please REF")).toEqual({ suffix: "ACTOR" });
+  expect(await predict("unknownwor")).toEqual({ suffix: null });
+  expect(await predict("please refa", 3)).toEqual({ suffix: null });
+  expect(await socket.request("prompts.predict_word", { text: "re", cursor: 9 })).toMatchObject({
+    ok: false,
+    error: { code: "bad_request" },
+  });
+});
+
+// spec: DMN-950
+test("no completion in code, commands, paths or mid-word", () => {
+  expect(wordQueryAt("please refa", 11)).toEqual({ prefix: "refa", previous: "please" });
+  expect(wordQueryAt("Done. refa", 10)).toEqual({ prefix: "refa", previous: undefined });
+  expect(wordQueryAt("look at `refa", 13)).toBeUndefined();
+  expect(wordQueryAt("```\nrefa", 8)).toBeUndefined();
+  expect(wordQueryAt("/refa", 5)).toBeUndefined();
+  expect(wordQueryAt("open src/refa", 13)).toBeUndefined();
+  expect(wordQueryAt("refactor", 3)).toBeUndefined();
+  expect(wordQueryAt("r", 1)).toBeUndefined();
+  expect(wordQueryAt("refa\nmore", 4)).toEqual({ prefix: "refa", previous: undefined });
+});
+
+// spec: DMN-951, PRT-227
+test("feedback weighs later answers and is kept across restarts", async () => {
+  await say("deploy the service, then check the deployment logs");
+  await say("deploy it again and watch the deployment");
+  expect(await predict("we dep")).toEqual({ suffix: "loy" });
+  for (let i = 0; i < 3; i += 1) {
+    resultOf(
+      await socket.request("prompts.predict_word_feedback", {
+        text: "we dep",
+        cursor: 6,
+        suggestion: "loy",
+        accepted: false,
+      }),
+    );
+    resultOf(
+      await socket.request("prompts.predict_word_feedback", {
+        text: "we dep",
+        cursor: 6,
+        suggestion: "loyment",
+        accepted: true,
+      }),
+    );
+  }
+  expect(await predict("we dep")).toEqual({ suffix: "loyment" });
+  expect(
+    await socket.request("prompts.predict_word_feedback", { text: "x", cursor: 1, suggestion: "", accepted: true }),
+  ).toMatchObject({ ok: false, error: { code: "bad_request" } });
+
+  socket.close();
+  await daemon.stop();
+  daemon = await testDaemon({}, daemon);
+  await connect();
+  expect(await predict("we dep")).toEqual({ suffix: "loyment" });
+});

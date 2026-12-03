@@ -5,7 +5,8 @@
  * (`threads.fork`, UI-662; `:fork` on the focused row, UI-663) or label it (`thread.label`). A navigation to a user
  * message gives its text back: it goes into the composer (the thread's draft). The tree is read again after each
  * settled turn and each change of session; a stopped thread's tree is read on request, since reading it starts omp
- * (DMN-070).
+ * (DMN-070). Without `thread.tree` on the daemon the widget says it is not available; an action whose method the
+ * daemon lacks is not offered.
  */
 
 import { BorderBox, Button, EmptyState, Icon, IconButton, TextField } from "omfp/kit";
@@ -21,6 +22,7 @@ import {
   useCommand,
   useReportError,
   useReportSuccess,
+  useSupports,
   useThread,
   useThreadActions,
   useWindowState,
@@ -33,8 +35,16 @@ const text = strings.shell.tree;
 
 export function TreeWidget(_props: WidgetProps): ReactNode {
   const [threadId] = useWindowState(SELECTED_THREAD);
+  const supported = useSupports("thread.tree");
   if (threadId === undefined) {
     return <EmptyState icon="git-branch" title={text.noThread} data-testid="tree-no-thread" />;
+  }
+  if (!supported) {
+    return (
+      <EmptyState icon="git-branch" title={strings.shell.unavailable.title} data-testid="tree-unavailable">
+        {strings.shell.unavailable.hint(text.label)}
+      </EmptyState>
+    );
   }
   return <SessionTree key={threadId} threadId={threadId} />;
 }
@@ -48,6 +58,9 @@ const GLYPH: Readonly<Record<TreeRow["kind"], string>> = {
 function SessionTree({ threadId }: { threadId: string }): ReactNode {
   const state = useThread(threadId)?.state;
   const call = useCall();
+  const canNavigate = useSupports("thread.navigate");
+  const canFork = useSupports("threads.fork");
+  const canLabel = useSupports("thread.label");
   const reportError = useReportError();
   const announce = useAnnounce();
   const reportSuccess = useReportSuccess();
@@ -107,6 +120,7 @@ function SessionTree({ threadId }: { threadId: string }): ReactNode {
     description: strings.shell.commands.forkDescription,
     aliases: ["fork"],
     scope: "tree",
+    enabled: () => canFork,
     run: () => {
       const focused = document.activeElement?.closest<HTMLElement>("[data-entry]");
       const row = view.rows.find((candidate) => candidate.id === focused?.dataset.entry);
@@ -192,7 +206,7 @@ function SessionTree({ threadId }: { threadId: string }): ReactNode {
                 <LabelField row={row} onSave={label} onCancel={() => setLabelling(undefined)} />
               ) : (
                 <span className="omfp-tree__actions omfp-focus-item__target">
-                  {!row.leaf && (
+                  {!row.leaf && canNavigate && (
                     <Button
                       size="sm"
                       variant="quiet"
@@ -204,7 +218,7 @@ function SessionTree({ threadId }: { threadId: string }): ReactNode {
                       {text.navigate}
                     </Button>
                   )}
-                  {!row.active && (
+                  {!row.active && canNavigate && (
                     <Button
                       size="sm"
                       variant="quiet"
@@ -216,7 +230,7 @@ function SessionTree({ threadId }: { threadId: string }): ReactNode {
                       {text.summarize}
                     </Button>
                   )}
-                  {row.forkable && (
+                  {row.forkable && canFork && (
                     <Button
                       size="sm"
                       variant="quiet"
@@ -229,16 +243,18 @@ function SessionTree({ threadId }: { threadId: string }): ReactNode {
                       {text.fork}
                     </Button>
                   )}
-                  <Button
-                    size="sm"
-                    variant="quiet"
-                    icon={<Icon name="pencil" />}
-                    aria-label={text.labelLabel(row.text)}
-                    onPress={() => setLabelling(row.id)}
-                    data-testid="tree-label-edit"
-                  >
-                    {text.labelAction}
-                  </Button>
+                  {canLabel && (
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      icon={<Icon name="pencil" />}
+                      aria-label={text.labelLabel(row.text)}
+                      onPress={() => setLabelling(row.id)}
+                      data-testid="tree-label-edit"
+                    >
+                      {text.labelAction}
+                    </Button>
+                  )}
                 </span>
               )}
             </li>

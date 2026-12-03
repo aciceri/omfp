@@ -486,7 +486,9 @@ export function toolView(
   const input = isRecord(args) ? args : {};
   const details = output?.details ?? {};
   switch (name) {
+    // `job_start` runs its `command` as a background job from the start: a `bash` card with its job.
     case "bash":
+    case "job_start":
       return {
         kind: "bash",
         command: str(input.command) ?? "",

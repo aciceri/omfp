@@ -19,7 +19,7 @@ import { ChatWidget, ComposerWidget } from "../../../src/widgets/chat/index.ts";
 import type { FakeClient } from "../../support/host.tsx";
 import { PointerMedia } from "../../support/pointer.ts";
 import { installResizeObserver, resize } from "../../support/resize.ts";
-import { candidates, eventsUntil, fixtureEvents, isFrame } from "./fixtures.ts";
+import { candidates, eventsUntil, fixtureEvents, isEvent } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
 
 let removeKeymap: (() => void) | undefined;
@@ -49,20 +49,34 @@ const input = () => screen.getByTestId("composer-input") as HTMLTextAreaElement;
 /** The `workspaces.find_file` params of a `@query` in {@link THREAD}'s composer (UI-732). */
 const findFile = (query: string) => ({ workspaceId: "01W", query, fuzzy: true, threadId: THREAD });
 
+/** The commands a pi thread announces: a prompt template and an extension's command. */
+const COMMANDS: ThreadEvent = {
+  kind: "commands",
+  commands: [
+    { name: "security", source: "prompt", description: "Review the change for security issues" },
+    { name: "dirs", source: "extension", description: "List the workspace folders" },
+  ],
+};
+
+/** The text reply fixture with {@link COMMANDS} announced. */
+function withCommands(): ThreadEvent[] {
+  return [...fixtureEvents("text_reply"), COMMANDS];
+}
+
 /** The thread right after the follow-up was queued: busy, one chip. */
 function queuedEvents(): ThreadEvent[] {
-  return fixtureEvents("follow_up_then_abort").slice(0, 12);
+  return fixtureEvents("follow_up_then_abort").slice(0, 7);
 }
 
 function busyEvents(): ThreadEvent[] {
-  return eventsUntil("text_reply", isFrame("message_update", "text_end"));
+  return eventsUntil("text_reply", isEvent("message_update", "text_end"));
 }
 /** The edit fixture while its first edit is running (the preceding read has settled). */
 function activeEditEvents(): ThreadEvent[] {
   let starts = 0;
   const events = fixtureEvents("edit_tool_calls");
   const editStart = events.findIndex((event) => {
-    if (!isFrame("tool_execution_start")(event)) {
+    if (!isEvent("tool_execution_start")(event)) {
       return false;
     }
     starts += 1;
@@ -97,8 +111,8 @@ describe("composer", () => {
   });
 
   // spec: UI-060
-  test("`/` completes from the thread's commands, kept fresh by available_commands_update", async () => {
-    const { client, flush } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+  test("`/` completes from the thread's commands, kept fresh by commands events", async () => {
+    const { client, flush } = renderThread(<ComposerWidget />, withCommands());
     await userEvent.click(input());
     await userEvent.keyboard("/secu");
     const menu = await screen.findByTestId("slash-suggestions");
@@ -108,11 +122,8 @@ describe("composer", () => {
     expect(screen.queryByTestId("slash-suggestions")).toBeNull();
 
     client.threadEvents(THREAD, {
-      kind: "omp",
-      frame: {
-        type: "available_commands_update",
-        commands: [{ name: "zebra", source: "custom", description: "Stripes" }],
-      },
+      kind: "commands",
+      commands: [{ name: "zebra", source: "custom", description: "Stripes" }],
     });
     flush();
     await userEvent.clear(input());
@@ -146,15 +157,15 @@ describe("composer", () => {
       within(menu)
         .getAllByTestId("slash-suggestion")
         .map((item) => item.textContent),
-    ).toEqual(["/compost"]);
+    ).toEqual(["/compost", "/compact Compact the conversation (:compact), focused on what follows"]);
     await userEvent.clear(input());
     await userEvent.keyboard("/");
     expect(client.callsTo("thread.commands").length).toBe(1);
   });
 
   // spec: UI-978
-  test("`/` lists omp's TUI-only builtins: the routed ones like any command, the others disabled with the reason", async () => {
-    renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+  test("`/` lists pi's builtins: the routed ones like any command, the others disabled with the reason", async () => {
+    renderThread(<ComposerWidget />, withCommands());
     await userEvent.click(input());
     await userEvent.keyboard("/set");
     const menu = await screen.findByTestId("slash-suggestions");
@@ -162,10 +173,7 @@ describe("composer", () => {
       within(menu)
         .getAllByTestId("slash-suggestion")
         .map((item) => [item.textContent, item.getAttribute("aria-disabled")]),
-    ).toEqual([
-      ["/settings Needs oh-my-pi's terminal UI", "true"],
-      ["/setup Needs oh-my-pi's terminal UI; :login logs in to a provider", "true"],
-    ]);
+    ).toEqual([["/settings Needs pi's terminal UI", "true"]]);
     // Tab picks no disabled command.
     await userEvent.keyboard("{Tab}");
     expect(input().value).toBe("/set");
@@ -217,20 +225,18 @@ describe("composer", () => {
   });
 
   // spec: UI-977
-  test("a TUI-only builtin is not sent: the reason is an error and the draft stays", async () => {
+  test("a builtin of pi's terminal UI is not sent: the reason is an error and the draft stays", async () => {
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     await userEvent.click(input());
     await userEvent.keyboard("/settings{Enter}");
     expect(client.callsTo("thread.prompt")).toEqual([]);
-    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "/settings was not sent: Needs oh-my-pi's terminal UI",
-    ]);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["/settings was not sent: Needs pi's terminal UI"]);
     expect(input().value).toBe("/settings");
   });
 
   // spec: UI-979
-  test("a command omp answers with an error says why and comes back into the draft; a failed message stays quiet", async () => {
-    const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+  test("a command pi answers with an error says why and comes back into the draft; a failed message stays quiet", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, withCommands());
     await userEvent.click(input());
     await userEvent.keyboard("/dirs{Tab}{Enter}");
     await act(async () => client.callsTo("thread.prompt")[0]?.reject(new Error("Cannot list the directories")));
@@ -304,7 +310,7 @@ describe("composer", () => {
   // spec: UI-732, UI-060
   test("`/` commands keep their menu, `@` inside a word asks for nothing, `@` after a command's space completes files", async () => {
     const clock = new ManualClock(1_000);
-    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
+    const { client } = renderThread(<ComposerWidget />, withCommands(), clock);
     await userEvent.click(input());
     await userEvent.keyboard("/secu");
     act(() => clock.advance(FILE_QUERY_DELAY_MS));
@@ -330,7 +336,7 @@ describe("composer", () => {
     const activity = screen.getByTestId("composer-activity");
     expect([activity.dataset.kind, within(activity).getByTestId("activity-label").textContent]).toEqual([
       "tool",
-      "Saturating the addition",
+      "Running edit",
     ]);
     expect(within(activity).getByTestId("activity-duration").textContent).toBe("0 ms");
     act(() => clock.advance(1_250));
@@ -342,13 +348,11 @@ describe("composer", () => {
 
   // spec: UI-693
   test("streamed reasoning previews its latest line as plain text above the composer until a tool or settling", () => {
-    const update = (assistantMessageEvent: JsonObject): ThreadEvent => ({
-      kind: "omp",
-      frame: { type: "message_update", messageId: "live", message: { role: "assistant" }, assistantMessageEvent },
-    });
+    const update = (assistantMessageEvent: JsonObject): ThreadEvent =>
+      ({ kind: "pi", event: { type: "message_update", assistantMessageEvent } }) as ThreadEvent;
     const { client, flush, host } = renderThread(<ComposerWidget />, [
-      { kind: "omp", frame: { type: "agent_start" } },
-      { kind: "omp", frame: { type: "message_start", messageId: "live", message: { role: "assistant", content: [] } } },
+      { kind: "pi", event: { type: "agent_start" } },
+      { kind: "pi", event: { type: "message_start", message: { role: "assistant", content: [] } } } as ThreadEvent,
       update({ type: "thinking_start", contentIndex: 0, block: { type: "thinking", thinking: "" } }),
     ]);
     const label = () => screen.getByTestId("activity-label").textContent;
@@ -370,12 +374,12 @@ describe("composer", () => {
     // The row is no live region: deltas are not announced.
     expect(screen.getByTestId("composer-activity").closest("[aria-live], [role='status'], [role='log']")).toBeNull();
     client.threadEvents(THREAD, {
-      kind: "omp",
-      frame: { type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: {}, intent: "Reading notes" },
+      kind: "pi",
+      event: { type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: {} },
     });
     flush();
-    expect([kind(), label()]).toEqual(["tool", "Reading notes"]);
-    client.threadEvents(THREAD, { kind: "omp", frame: { type: "session_settled" } });
+    expect([kind(), label()]).toEqual(["tool", "Running read"]);
+    client.threadEvents(THREAD, { kind: "pi", event: { type: "agent_settled", aborted: false } });
     flush();
     expect(screen.queryByTestId("composer-activity")).toBeNull();
     expect(host.announcer.getSnapshot().message).not.toContain("Assessing");
@@ -671,7 +675,7 @@ describe("queue chips", () => {
     await act(async () => remove?.resolve({ removed: true }));
     // Still shown until the next queue_update says otherwise.
     expect(screen.getByTestId("queue-chip").getAttribute("aria-busy")).toBe("false");
-    client.threadEvents(THREAD, ...fixtureEvents("follow_up_then_abort").slice(12, 13));
+    client.threadEvents(THREAD, ...fixtureEvents("follow_up_then_abort").slice(7, 8));
     flush();
     expect(screen.queryByTestId("queue-chip")).toBeNull();
   });
@@ -1009,7 +1013,7 @@ describe("readline keys", () => {
 
   async function typed(text: string) {
     const clock = new ManualClock(0);
-    const rendered = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
+    const rendered = renderThread(<ComposerWidget />, withCommands(), clock);
     installKeymap(rendered.host, clock);
     await userEvent.click(input());
     await userEvent.keyboard(text);
@@ -1364,7 +1368,7 @@ describe("word completion", () => {
 
   // spec: UI-176, UI-060
   test("an open `/` list keeps Tab and asks nothing", async () => {
-    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const { client } = renderThread(<ComposerWidget />, withCommands());
     await userEvent.click(input());
     await userEvent.keyboard("/secu");
     await screen.findByTestId("slash-suggestions");

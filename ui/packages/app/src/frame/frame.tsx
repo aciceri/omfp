@@ -42,8 +42,8 @@ import { BUILTIN_WIDGETS, INTERACTION_WIDGETS } from "../view/registry.ts";
 import { ViewRenderer } from "../view/render.tsx";
 import { resolveWidget, type WidgetRegistry } from "../view/resolve.ts";
 import { hasSideSlot, sideKey } from "../view/side.ts";
-import { WidgetBoundary } from "../view/slot.tsx";
-import { type ResolvedView, resolveViews, type Views, withInitPanels } from "../view/views.ts";
+import { WidgetBoundary, WidgetSlot } from "../view/slot.tsx";
+import { type ResolvedView, resolveViews, shellSlot, type Views, withInitPanels } from "../view/views.ts";
 import { InteractionsWidget } from "../widgets/chat/index.ts";
 import { ThreadsWidget } from "../widgets/threads/index.ts";
 import { AgentFiles } from "./agent-files.tsx";
@@ -95,6 +95,11 @@ import { WindowRequests } from "./window-requests.tsx";
 import { useWindowFocus, useWindowStateReport } from "./window-state.ts";
 import { WorkspaceFilePicker } from "./workspace-file-picker.tsx";
 
+/** The default left column's widget. */
+const THREADS_REFERENCE = "omfp:threads";
+/** A shell slot's widget takes no props. */
+const NO_PROPS = {};
+
 export interface FrameProps {
   /** Built-in widgets by reference; {@link BUILTIN_WIDGETS} by default. */
   readonly registry?: WidgetRegistry;
@@ -134,6 +139,11 @@ export function Frame({
   useWindowReports(workspaceId);
   const manifest = state?.manifest;
   const manifestError = state?.error;
+  // The workspace's own left column (`ctx.shell.slot("left", …)`, UI-905); `omfp:threads` is the default one.
+  const leftSlot = shellSlot(manifest, "left");
+  const mainSlot = shellSlot(manifest, "main");
+  const modeLineSlot = shellSlot(manifest, "modeLine");
+  const phoneBarSlot = shellSlot(manifest, "phoneBar");
   // What the init files add to this window: the views they use or transform (for the manifest they read), panels,
   // bindings over every keymap (UI-261, UI-267).
   const init = useInit();
@@ -206,7 +216,8 @@ export function Frame({
   const leftCollapsed = useLeftCollapsed();
   const collapsed = breakpoint === "wide" && leftCollapsed && !app;
   const [area] = useWindowState(MOBILE_AREA);
-  const side = view !== undefined && chatCell(view.tree) !== undefined;
+  // A `main` slot (UI-905) replaces the view: its widget is the whole chat area, with no side area on a phone.
+  const side = mainSlot === undefined && view !== undefined && chatCell(view.tree) !== undefined;
   // The view's side panel toggle (UI-1001); a phone shows the panel as its side area.
   const sidePanel =
     breakpoint !== "mobile" && view !== undefined && hasSideSlot(view.tree) ? sideKey(workspaceId, view.id) : undefined;
@@ -258,9 +269,20 @@ export function Frame({
                 hidden={collapsed}
               >
                 <div className="omfp-frame__threads">
-                  <WidgetBoundary reference="omfp:threads">
-                    <ThreadsWidget reveal={revealColumn} />
-                  </WidgetBoundary>
+                  {leftSlot === undefined || leftSlot === THREADS_REFERENCE ? (
+                    <WidgetBoundary reference={THREADS_REFERENCE}>
+                      <ThreadsWidget reveal={revealColumn} />
+                    </WidgetBoundary>
+                  ) : (
+                    <WidgetSlot
+                      reference={leftSlot}
+                      props={NO_PROPS}
+                      path="shell.left"
+                      workspaceId={workspaceId}
+                      views={state}
+                      registry={registry}
+                    />
+                  )}
                 </div>
                 {breakpoint === "wide" && (
                   <div className="omfp-frame__left-foot">
@@ -272,23 +294,33 @@ export function Frame({
             )}
             {breakpoint === "wide" && !collapsed && !app && <LeftSplitter aside={asideRef} />}
             <div className="omfp-frame__main">
-              {keeping.views.map((entry) => {
-                const shown = !welcome && view !== undefined && entry.id === view.id;
-                return (
-                  <Activity key={entry.key} mode={shown ? "visible" : "hidden"}>
-                    <ViewRenderer
-                      view={entry.view}
-                      registry={registry}
-                      workspaceId={workspaceId}
-                      views={state}
-                      area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
-                      shown={shown}
-                    />
-                  </Activity>
-                );
-              })}
+              {mainSlot === undefined ? (
+                keeping.views.map((entry) => {
+                  const shown = !welcome && view !== undefined && entry.id === view.id;
+                  return (
+                    <Activity key={entry.key} mode={shown ? "visible" : "hidden"}>
+                      <ViewRenderer
+                        view={entry.view}
+                        registry={registry}
+                        workspaceId={workspaceId}
+                        views={state}
+                        area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
+                        shown={shown}
+                      />
+                    </Activity>
+                  );
+                })
+              ) : (
+                <ShellSlot
+                  slot="main"
+                  reference={mainSlot}
+                  workspaceId={workspaceId}
+                  views={state}
+                  registry={registry}
+                />
+              )}
               {welcome && <Welcome />}
-              {view !== undefined && !hasMainSlot(view.tree) && (
+              {(mainSlot !== undefined || (view !== undefined && !hasMainSlot(view.tree))) && (
                 <FloatingFile workspaceId={workspaceId} views={state} registry={registry} />
               )}
               <FloatingWidgets panels={views.panels} workspaceId={workspaceId} views={state} registry={registry} />
@@ -308,9 +340,29 @@ export function Frame({
                 trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
                 phone={breakpoint === "mobile"}
                 app={app}
+                slot={
+                  modeLineSlot === undefined ? undefined : (
+                    <ShellSlot
+                      slot="modeLine"
+                      reference={modeLineSlot}
+                      workspaceId={workspaceId}
+                      views={state}
+                      registry={registry}
+                    />
+                  )
+                }
               />
             </div>
           </main>
+          {breakpoint === "mobile" && phoneBarSlot !== undefined && (
+            <ShellSlot
+              slot="phoneBar"
+              reference={phoneBarSlot}
+              workspaceId={workspaceId}
+              views={state}
+              registry={registry}
+            />
+          )}
           {breakpoint === "mobile" && <Areas side={side} threads={!app} />}
           {!app && <LeftColumnCommands breakpoint={breakpoint} />}
           {view !== undefined && <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />}
@@ -345,9 +397,38 @@ export function Frame({
   );
 }
 
+/** A shell slot a workspace fills (UI-905): its widget in a widget slot, with its error boundary and report. */
+function ShellSlot({
+  slot,
+  reference,
+  workspaceId,
+  views,
+  registry,
+}: {
+  slot: string;
+  reference: string;
+  workspaceId: string | undefined;
+  views: ViewsState | undefined;
+  registry: WidgetRegistry;
+}): ReactNode {
+  return (
+    <div className="omfp-frame__slot" data-testid={`shell-${slot}`} data-slot={slot}>
+      <WidgetSlot
+        reference={reference}
+        props={NO_PROPS}
+        path={`shell.${slot}`}
+        workspaceId={workspaceId}
+        views={views}
+        registry={registry}
+      />
+    </div>
+  );
+}
+
 /**
  * The mode line and the frame's `data-mode`: a mode change (focusing the composer) renders them, not the frame. While
- * the wide column is collapsed the line starts with Show threads (UI-986).
+ * the wide column is collapsed the line starts with Show threads (UI-986). A workspace's `modeLine` slot (UI-905)
+ * takes the place of the view switcher; the command line, which-key and the pickers stay.
  */
 function FrameModeLine({
   appRef,
@@ -358,6 +439,7 @@ function FrameModeLine({
   trail,
   phone,
   app,
+  slot,
 }: {
   appRef: RefObject<HTMLDivElement | null>;
   bindings: readonly Binding[];
@@ -367,6 +449,7 @@ function FrameModeLine({
   trail: ReactNode;
   phone: boolean;
   app: boolean;
+  slot: ReactNode;
 }): ReactNode {
   const mode = useMode();
   const [editorMode] = useWindowState(EDITOR_MODE);
@@ -379,8 +462,15 @@ function FrameModeLine({
       mode={mode}
       vim={mode === "insert" ? editorMode : undefined}
       bindings={bindings}
-      views={app ? undefined : views}
-      lead={threadsCollapsed ? <ShowThreadsButton /> : undefined}
+      views={app || slot !== undefined ? undefined : views}
+      lead={
+        threadsCollapsed || slot !== undefined ? (
+          <>
+            {threadsCollapsed && <ShowThreadsButton />}
+            {slot}
+          </>
+        ) : undefined
+      }
       trail={trail}
       phone={phone}
       app={app}

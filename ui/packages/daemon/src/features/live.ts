@@ -3,8 +3,9 @@
  * window's WebRTC offer to the realtime endpoint (Codex with omfp's `openai-codex` login, or `OMFP_LIVE_ENDPOINT`) and
  * answers its SDP answer with the context the window appends (`live/context.ts`); the daemon then holds the call's
  * sideband (`live/call.ts`). One call per thread, owned by the window that opened it: `thread.live_stop`, the window
- * closing or the daemon stopping end it; `thread.live_mute` sets its `muted` phase. `thread.live_start` (the
- * daemon's own microphone and speakers) needs native audio this daemon does not have, and is refused.
+ * closing, the thread stopping (`thread.stop`, archive, delete) or the daemon stopping end it; `thread.live_mute` sets
+ * its `muted` phase. `thread.live_start` (the daemon's own microphone and speakers) needs native audio this daemon
+ * does not have, and is refused.
  */
 
 import { join } from "node:path";
@@ -94,6 +95,8 @@ export function install(k: KernelContext): void {
   k.windows.onClosed((connection) => {
     for (const live of [...calls.values()]) if (live.owner.connection === connection) live.stop();
   });
+  // Stopping, archiving or deleting the thread ends its call, whether or not its agent host ever ran.
+  k.threads.onStopped((thread) => calls.get(thread.id)?.stop());
   k.onStop(() => {
     for (const live of [...calls.values()]) live.stop();
   });

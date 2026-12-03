@@ -224,6 +224,19 @@ test("two windows connecting at once: one gets the call, the other a conflict", 
 });
 
 // spec: DMN-103
+test("stopping or deleting the thread ends its call, though its agent host never ran", async () => {
+  resultOf(await socket.request("thread.live_connect", { threadId, sdpOffer: "offer" }));
+  resultOf(await socket.request("thread.stop", { threadId }));
+  await within("the sideband to close", realtime.closed.promise);
+  await liveEvent("live_end");
+
+  realtime.closed = Promise.withResolvers<void>();
+  resultOf(await socket.request("thread.live_connect", { threadId, sdpOffer: "again" }));
+  resultOf(await socket.request("threads.delete", { threadId }));
+  await within("the second sideband to close", realtime.closed.promise);
+});
+
+// spec: DMN-103
 test("closing the window that opened the call ends it", async () => {
   const other = await RawSocket.ready(daemon.daemon);
   resultOf(await other.request("thread.live_connect", { threadId, sdpOffer: "offer" }));

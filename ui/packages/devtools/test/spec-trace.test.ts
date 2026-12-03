@@ -1,0 +1,250 @@
+/** The TypeScript `spec-trace`: definitions, citations, the justfile's recipes and the cross-check. */
+
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  type Citations,
+  citedIds,
+  citingFiles,
+  definedIds,
+  justfileCitations,
+  parseJustfile,
+  retiredIds,
+  run,
+  runByCi,
+  sourceCitations,
+  trace,
+} from "../src/spec-trace.ts";
+
+/** `text` with `@` standing for the citation marker, so this file does not itself cite the IDs in it. */
+const marked = (text: string) => text.replaceAll("@", "spec:");
+
+function cited(pairs: [string, string][]): Citations {
+  const citations: Citations = new Map();
+  for (const [id, file] of pairs) citations.set(id, new Set([...(citations.get(id) ?? []), file]));
+  return citations;
+}
+
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+/** A temporary repository holding `files` (path → content). */
+function repository(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "omfp-spec-trace-"));
+  roots.push(root);
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
+  }
+  return root;
+}
+
+// spec: TST-040
+test("defined IDs come from the first cell of table rows only", () => {
+  const markdown = [
+    "| ID | Requirement |",
+    "| --- | --- |",
+    "| DMN-012 | Transcripts are not stored; see DMN-013. |",
+    "| E2E-04 | Reload mid-stream. |",
+    "| UI-1000 | A row past 999. |",
+    "| D-01 | A decision. |",
+    "| S-10 | A spike. |",
+    "| M9 | A milestone. |",
+    "Text mentioning ARC-001 is not a definition.",
+  ].join("\n");
+
+  expect(definedIds(markdown)).toEqual(["DMN-012", "E2E-04", "UI-1000"]);
+});
+
+// spec: TST-040
+test("cited IDs accept single and comma-separated citations", () => {
+  const source = marked('// @ TST-020\ntest();\n// @ ENV-010, ENV-011\n# @ ARC-010\nconst s = "spec";');
+
+  expect(citedIds(source)).toEqual(["TST-020", "ENV-010", "ENV-011", "ARC-010"]);
+});
+
+// spec: TST-040
+test("a citation counts only in a comment, never inside a string or template literal", () => {
+  const source = marked(
+    [
+      "const a = '// @ UI-001';",
+      'const b = "@ UI-002";',
+      "const c = `",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text of a template literal
+      "// @ UI-003 ${x /* @ UI-004 */}",
+      "`;",
+      "const r = /['\"`]/; // @ UI-005",
+      "/* @ UI-006 */",
+      "test('x', () => {});",
+    ].join("\n"),
+  );
+
+  expect(sourceCitations(source)).toEqual({ run: ["UI-004", "UI-005", "UI-006"], ignored: [] });
+});
+
+// spec: TST-114
+test("citations of skipped and todo tests are apart", () => {
+  const source = marked(
+    [
+      "  // @ UI-001",
+      '  test("runs", () => {});',
+      "  // @ UI-002",
+      "  // a note",
+      '  test.skip("skipped", () => {});',
+      "// @ UI-003",
+      'it.todo("later");',
+    ].join("\n"),
+  );
+
+  expect(sourceCitations(source)).toEqual({ run: ["UI-001"], ignored: ["UI-002", "UI-003"] });
+});
+
+// spec: TST-114
+test("justfile citations count only in recipes `just ci` runs", () => {
+  const justfile = parseJustfile(
+    marked(
+      [
+        "# Development tasks.",
+        "",
+        'ci_recipes := "check test-e2e"',
+        "",
+        '# @ TST-001 — the checks\ncheck: lint (spec-trace "x y")',
+        "",
+        "# Formatting\n# @ TST-002\nlint:\n    cargo fmt --check  # @ TST-003",
+        "",
+        "spec-trace:\n    bun spec-trace.ts",
+        "",
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell parameter expansion in a recipe
+        "# @ TST-004\ntest-e2e: (with-web-bundle 'run ${A:-$(b)}; c')",
+        "",
+        "# @ TST-005\n[private]\nwith-web-bundle command:\n    {{ command }}",
+        "",
+        '# @ ENV-062 — release only\npackage-linux out="dist": build-web\n    sh {{ out }}',
+        "",
+        'build-web out="":\n    bun run build',
+        "",
+        'ci: (with-web-bundle just + " " + ci_recipes)',
+        "",
+        '# @ TST-006, a note about nothing\n\nexport X := "1"',
+        "",
+      ].join("\n"),
+    ),
+  );
+
+  expect(justfile.recipes.get("check")?.dependencies).toEqual(["lint", "spec-trace"]);
+  expect([...runByCi(justfile)].sort()).toEqual(["check", "ci", "lint", "spec-trace", "test-e2e", "with-web-bundle"]);
+  expect(justfileCitations(justfile)).toEqual({
+    run: ["TST-001", "TST-002", "TST-003", "TST-004", "TST-005"],
+    notRun: [
+      ["ENV-062", "recipe package-linux, not run by `just ci`"],
+      ["TST-006", "no recipe"],
+    ],
+  });
+});
+
+// spec: TST-040
+test("citing an undefined requirement is an error", () => {
+  const report = trace(new Set(), cited([["DMN-999", "a.ts"]]), cited([["DMN-998", "b.ts (a test that never runs)"]]));
+
+  expect(report.errors).toEqual([
+    "DMN-998 is cited in b.ts (a test that never runs) but defined in no spec",
+    "DMN-999 is cited in a.ts but defined in no spec",
+  ]);
+});
+
+// spec: TST-040
+test("every defined requirement needs a citation", () => {
+  const report = trace(new Set(["ENV-010", "TST-020"]), cited([["ENV-010", "versions.ts"]]), new Map());
+
+  expect(report.errors).toEqual(["TST-020 has no test"]);
+});
+
+// spec: TST-114
+test("a requirement cited only where nothing runs has no test", () => {
+  const notRun = cited([["TST-100", "e2e/perf.test.ts (a test that never runs)"]]);
+
+  const report = trace(new Set(["TST-100"]), new Map(), notRun);
+
+  expect(report.errors).toEqual([
+    "TST-100 has no test (cited only where nothing runs: e2e/perf.test.ts (a test that never runs))",
+  ]);
+  expect(report.notRun).toEqual(notRun);
+});
+
+// spec: TST-040
+test("retired IDs are listed with their ranges and may be neither defined nor cited", () => {
+  const readme = [
+    "- A requirement whose behavior goes is deleted. Retired IDs: ARC-002, AGT-008..AGT-010 and",
+    "  DMN-024 (gone with D-05/D-11), E2E-07.",
+    "- One observable behavior per row (UI-001).",
+  ].join("\n");
+
+  const retired = retiredIds(readme);
+
+  expect(retired).toEqual(["ARC-002", "AGT-008", "AGT-009", "AGT-010", "DMN-024", "E2E-07"]);
+  expect(trace(new Set(["ARC-002"]), cited([["AGT-009", "a.ts"]]), new Map(), new Set(retired)).errors).toEqual([
+    "AGT-009 is retired but cited in a.ts",
+    "ARC-002 is retired but defined in a spec",
+  ]);
+});
+
+// spec: TST-040
+test("citations are read from TypeScript and the justfile outside dependency, build and hidden directories", () => {
+  const root = repository(
+    Object.fromEntries(
+      [
+        "justfile",
+        "crates/a/src/lib.rs",
+        "ui/packages/core/src/reducer.ts",
+        "ui/packages/core/test/reducer.test.ts",
+        "ui/packages/app/test/widgets/threads.test.tsx",
+        "ui/packages/app/dist/app.ts",
+        "ui/node_modules/typescript/lib/lib.d.ts",
+        "ui/packages/core/node_modules/dep/index.ts",
+        "ui/.cache/x.ts",
+        ".github/check-workflow.test.ts",
+        "ui/package.json",
+      ].map((file) => [file, ""]),
+    ),
+  );
+
+  expect(citingFiles(root, ["ui", ".github", "justfile", "missing"])).toEqual([
+    ".github/check-workflow.test.ts",
+    "justfile",
+    "ui/packages/app/test/widgets/threads.test.tsx",
+    "ui/packages/core/src/reducer.ts",
+    "ui/packages/core/test/reducer.test.ts",
+  ]);
+});
+
+// spec: TST-040, TST-114
+test("a repository is traced against the specs of one folder", () => {
+  const root = repository({
+    "docs/next/README.md": "- Retired IDs: UI-009.\n",
+    "docs/next/04-ui.md": "| ID | Requirement |\n| --- | --- |\n| UI-001 | A. |\n| UI-002 | B. |\n",
+    "docs/old/04-ui.md": "| UI-003 | Old. |\n",
+    "ui/a.test.ts": marked('// @ UI-001\ntest("a", () => {});\n// @ UI-002\ntest.skip("b", () => {});\n'),
+    "ui/b.test.ts": marked('// @ UI-003\ntest("c", () => {});\n'),
+    justfile: marked('ci_recipes := "x"\n\n# @ UI-009\nx:\n    true\n'),
+  });
+
+  const report = run(root, "docs/next", ["ui", "justfile"]);
+
+  expect(report.citations).toEqual(
+    cited([
+      ["UI-001", "ui/a.test.ts"],
+      ["UI-003", "ui/b.test.ts"],
+      ["UI-009", "justfile"],
+    ]),
+  );
+  expect(report.errors).toEqual([
+    "UI-003 is cited in ui/b.test.ts but defined in no spec",
+    "UI-009 is retired but cited in justfile",
+    "UI-002 has no test (cited only where nothing runs: ui/a.test.ts (a test that never runs))",
+  ]);
+});

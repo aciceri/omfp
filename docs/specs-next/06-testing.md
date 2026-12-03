@@ -1,0 +1,96 @@
+# 06 — Testing strategy (TDD)
+
+Test-driven development stays the default way of working (D-38): every requirement has an ID, and code exists because
+a test citing that ID asked for it. All tests are `bun test` files; no Rust is involved.
+
+## Process
+
+The process of [`docs/specs/06`](../specs/06-testing.md#process) holds: pick a requirement, red, green, refactor.
+Its rules, which no test can check, hold too: behavior changes come with tests written first (TST-001); tests assert
+observable behavior (TST-002); tests are deterministic and isolated: no sleeps (wait on conditions with timeouts), no
+network beyond loopback, no real model calls, temporary directories only, port 0 for servers (TST-003); mutation
+testing measures test strength and line coverage is only a floor (TST-005).
+
+## Layers
+
+| Layer | What | Tools |
+| --- | --- | --- |
+| L0 | Pure modules: the reducer on pi events, view models, protocol decoding, the dev tools | `bun test` |
+| L1 | Kernel and hosts with fake hosts and pi's faux provider (pi-ai `fauxProvider`, in process, no network) | `bun test` |
+| L2 | The real daemon: WebSocket, SQLite file, workers | `bun test` |
+| L3 | Contract tests of the pinned pi: a real pi session against the fake LLM over loopback HTTP | `bun test` |
+| L4 | The TypeScript UI in happy-dom | `bun test` with `ui/test/dom.ts` |
+| L5 | Journeys in headless Chromium through chromedriver (`ui/packages/e2e`) | `bun test` |
+| — | The desktop shell (Rust): unit tests and window tests under `xvfb-run` | `cargo nextest` |
+
+| ID | Requirement |
+| --- | --- |
+| TST-030 | Transport suite: the client's WebSocket transport MUST pass hello, auth failure, subscribe/snapshot, replay and reconnect tests under `bun test` against a real daemon: the TypeScript daemon with fake hosts (`ui/packages/daemon/examples/test-daemon.ts`, which prints `<websocket url> <token>`), started by `just test-ts`. |
+| TST-033 | The desktop shell has window tests: `omfp desktop` with `OMFP_SMOKE=1` under `xvfb-run` (never the user's display) starts a daemon of its own as a child on a random port, which stops with the window, waits until the shell is connected and shows its view (or the welcome), prints `OMFP_SMOKE_READY <state>`, closes the window and exits 0, or exits 1 after 60 s; `OMFP_SMOKE=local` uses the local daemon, found on its address or started in the background, and a second window reuses it. |
+| TST-090 | On macOS the window tests of TST-033 run without a virtual display, on the logged-in user's GUI session, with a 180 s deadline; a macOS-only run checks `RTCPeerConnection`, `navigator.mediaDevices`, the window's `Notification` permission `granted` and the data directory's `webview/store-id`; the settings portal tests are Linux only. |
+| TST-113 | `just ci` MUST do each expensive step once: it runs the recipes of `ci_recipes` in one `just` run (each dependency once), so `test-e2e` and `test-desktop` serve one release bundle built into a temporary directory (TST-074); every TypeScript test runs once, with coverage, in `test-ts`. Journeys take screenshots only into `OMFP_SCREENSHOT_DIR`, which `just test-e2e` sets to a new `/tmp/omfp-shots-XXXXXX` per run unless given. |
+| TST-074 | `just test-e2e` and `just test-desktop` MUST serve a web bundle no other process writes: `OMFP_WEB_BUNDLE` when set, else a release bundle built into a temporary directory (`build-web <out>`), never `ui/packages/app/dist`. |
+
+## Fake LLM
+
+An OpenAI-compatible server for contract tests (`ui/packages/daemon/test/fake-llm/server.ts`), bound to 127.0.0.1 on
+port 0. A test registers it on pi's model runtime as an `openai-completions` provider, so pi's real provider code
+streams from it.
+
+- `GET /v1/models` lists the scripted model; `POST /v1/chat/completions` answers the next step of the script, as SSE
+  chunks when the request streams (text in small deltas, tool-call arguments in fragments, finish reason, usage,
+  `[DONE]`) or as one `chat.completion`.
+- A step may match the last user message (`when.lastUserContains`); `anyOrder` steps may answer a matching request
+  while earlier steps wait; a `gated` step holds its reply until the test releases it, optionally with another reply,
+  which keeps the agent busy deterministically.
+- Every request is recorded (also at `GET /__requests`); an unexpected request answers 500 and is listed in
+  `failures()`.
+
+The contract tests (`ui/packages/daemon/test/contract/`) pin pi's event shapes for the pinned SDK the way omp's
+contract tests pinned omp's frames: a pi upgrade that changes the order or shape of the events a prompt with a tool
+call produces fails there first.
+
+| ID | Requirement |
+| --- | --- |
+| TST-020 | The fake LLM itself is developed test-first: its own tests check SSE framing, tool-call chunking and request recording. |
+
+## Traceability
+
+| ID | Requirement |
+| --- | --- |
+| TST-040 | The spec-trace (`bun packages/devtools/src/spec-trace.ts` in `ui/`) MUST list every requirement ID defined in the documents of `docs/specs-next` (the first cell of a table row, with a requirement prefix: `ARC`, `ENV`, `DMN`, `PRT`, `UI`, `TRM`, `TST`, `AGT` or `E2E`; decisions `D-`, spikes `S-` and milestones are no requirements) and the sources citing it (`spec: <ID>` in a comment of a TypeScript source, never in a string literal, or in the justfile; `node_modules/`, `dist/` and hidden directories but `.github/` are skipped), and fail on every requirement nothing cites, on every ID cited but defined in no spec and on a retired ID defined or cited. |
+| TST-114 | A citation counts as a test of its requirement only where something runs it: the spec-trace MUST list apart (`not run:`) the citations of TypeScript tests right under it that are `.skip`/`.todo`, of justfile recipes `just ci` does not run (`ci`, the recipes of `ci_recipes` and their dependencies run) and of justfile comments outside any recipe, and MUST count none of them as coverage: a requirement cited only there fails with those places named. |
+
+## Gates
+
+Line coverage: `bun test --coverage --coverage-reporter=lcov --coverage-dir=<dir> <tests>`, then
+`bun packages/devtools/src/coverage-gate.ts <dir>/lcov.info <folder>=<min%>…` prints the share of lines covered under
+each folder and fails under its floor. Bun reports only the files the tests load, so a module no test imports is not
+counted.
+
+Mutation testing: `bun packages/devtools/src/mutate.ts --file <source> --test <test file>…` (`just mutants`) mutates
+the operators of one source (equality, comparison, logical, arithmetic, `!`, `true`/`false`, `++`/`--`), runs
+`bun test` once per mutant in a throwaway copy of `ui/` where the mutant replaces the file (the repository is never
+written, and workers the tests start load the mutant too), and fails on a mutant the tests let survive.
+
+| ID | Requirement |
+| --- | --- |
+| TST-120 | `just test-ts` MUST run every TypeScript test once with coverage and gate the lines covered (`just cov`, summary in `target/bun-coverage/gate.txt`): ≥ 90% for the reducer (`packages/core/src`) and the view models (`packages/app/src/vm`), ≥ 85% for the dev tools (`packages/devtools/src`), ≥ 75% for the daemon (`packages/daemon/src`) and the client (`packages/client/src`); a folder no covered file lies under fails. |
+| TST-121 | `just mutants-gate` MUST mutate the reducer, the kernel–host RPC, the event log and the method registry against their tests and fail when a module's share of killed mutants (a timeout counts as killed) falls under its floor (`packages/devtools/src/mutate-gate.ts`, report in `target/mutants.txt`); floors only go up, to 100% (no surviving mutant). |
+
+## Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs each recipe of `just ci` as its own job through `nix develop -c just
+<recipe>`, so a job fails exactly where the same recipe fails locally.
+
+| ID | Requirement |
+| --- | --- |
+| TST-070 | CI MUST run on pushes to `master` and on pull requests; each recipe job sets up the dev shell and runs only `nix develop -c just <recipe>`; together the jobs run every recipe `just ci` depends on and none it does not. `just check-workflow` (`.github/check-workflow.ts`) checks this against `just --dump`. |
+| TST-071 | The workflow and its local action MUST pass `actionlint` (in the dev shell, run by `just check-workflow`), and every action MUST be pinned by a major tag or a commit SHA, on a maintained release. |
+| TST-072 | Caches: the Nix store comes from the `omfp` Cachix cache (ENV-034), filled by pushes to `master` and, on pull requests from this repository, by the `dev-shell` job alone; `Swatinem/rust-cache` keeps the cargo registry and `target/` of exactly the jobs building the desktop shell (`check`, `test-desktop`), saved on `master` only, and reports its hit and sizes in the job summary. `just check-workflow` checks these rules. |
+| TST-073 | The e2e and desktop jobs MUST build their own web bundle (`with-web-bundle`, TST-074) and wait for no job but `dev-shell`: no `OMFP_WEB_BUNDLE`, no artifact. |
+| TST-075 | Disk: every recipe job on a Linux runner MUST pool the runner's disk into a Btrfs `/nix` with `wimpysworld/nothing-but-nix` before installing Nix, build in `/nix/build`, and keep `target/` and `CARGO_HOME` on that volume; the e2e browsers read only the dev shell's fonts (`OMFP_E2E_FONTCONFIG_FILE`). Cachix pushes each path as soon as it is built, and a failed download falls back to building (`fallback = true`). |
+| TST-076 | The `dev-shell` job MUST only set up the dev shell (no recipe), and every other Linux recipe job MUST `needs:` it, so a cold Cachix cache builds the Linux dev shell once per run instead of in every job; the aggregate `required CI` job runs directly on the runner after its dependencies. The dev-shell action MUST put `CARGO_HOME` on the Nix volume (`/var/tmp/nothing-but-nix`, TST-075). `just check-workflow` checks both. |
+| TST-092 | One advisory job (`macos`) MUST run `just test-desktop` and `just package` on GitHub's arm64 macOS runner on a web bundle of its own (TST-073), on pushes to `master`, on runs by hand and on pull requests labeled `ci/macos` only; `required CI` (TST-118) does not wait for it. Adding the label MUST start it (`ci-macos-label.yml` runs `ci.yml` by hand on the branch), and that run reports itself as the commit status `macOS (ci/macos)`, `pending` first and its result last. `just check-workflow` checks the job's condition, the run by hand, the status and the label workflow. |
+| TST-112 | `just check-workflow` MUST know every job that runs a recipe, not only the last one: each recipe `just ci` runs needs a job without `if:`, and TST-073's rules hold for every job running `test-e2e` or `test-desktop`. Its tests (`.github/check-workflow.test.ts`) check that the repository's workflows pass and that a copy of `ci.yml` without the Linux `test-desktop` job, without the `package` job, with a job running a recipe `just ci` does not, with a desktop job waiting for another job's web bundle, or with a job other than `dev-shell` pushing to Cachix on pull requests fails. |
+| TST-118 | Pull requests MUST expose one aggregate job named `required CI`, the only status required by `master` branch protection. It MUST run with `always()` after `check`, `test-ts`, `test-contract`, `test-e2e`, Linux `test-desktop` and `package`, and MUST fail unless every one succeeded. The `mutants` job MUST still run and report its result but MUST NOT block this aggregate gate. `just check-workflow` MUST reject a missing or weakened aggregate job. |

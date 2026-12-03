@@ -1,0 +1,11 @@
+{
+  "name": "@omfp/e2e",
+  "license": "GPL-3.0-or-later",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.7.0",
+    "@omfp/protocol": "workspace:*"
+  }
+}

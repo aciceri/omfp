@@ -195,7 +195,11 @@ export class WorkspaceRuntime {
   }
 }
 
-/** The visible top-level directories of `path`, symlinks to directories included, by name (D-11). */
+/**
+ * The visible top-level directories of `path`, symlinks to directories included, by name (D-11, DMN-022). A link whose
+ * target cannot be inspected (dangling, a cycle, no permission) is skipped, as Rust's `Path::is_dir` skips it: one
+ * broken entry never hides the others.
+ */
 export function topLevelFolders(path: string): WorkspaceFolder[] {
   const folders: WorkspaceFolder[] = [];
   for (const entry of readdirSync(path, { withFileTypes: true })) {
@@ -203,11 +207,21 @@ export function topLevelFolders(path: string): WorkspaceFolder[] {
     const full = join(path, entry.name);
     if (entry.isDirectory()) {
       folders.push({ name: entry.name, path: full });
-    } else if (entry.isSymbolicLink() && statSync(full, { throwIfNoEntry: false })?.isDirectory()) {
-      folders.push({ name: entry.name, path: full, target: readlinkSync(full) });
+    } else if (entry.isSymbolicLink()) {
+      const target = linkedDirectory(full);
+      if (target !== undefined) folders.push({ name: entry.name, path: full, target });
     }
   }
   return folders.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The target of the link at `path`, as written, when it leads to a directory; `undefined` when it cannot be followed. */
+function linkedDirectory(path: string): string | undefined {
+  try {
+    return statSync(path).isDirectory() ? readlinkSync(path) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** `base`, or `base<separator>2`, `base<separator>3`, … : the first that `taken` does not hold (Rust's `names::unique`). */

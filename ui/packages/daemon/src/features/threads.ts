@@ -153,9 +153,11 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     try {
       await thread.start();
     } catch (error) {
-      // The thread's host never ran for it: the call leaves nothing behind (DMN-211), the folder it made included.
+      // The thread's host never ran for it: the call leaves nothing behind (DMN-211), the folder it made included —
+      // unless someone adopted that workspace meanwhile (another thread there): it is theirs now, and stays.
       k.threads.remove(thread.id);
-      if (created !== undefined) {
+      const adopted = created !== undefined && k.threads.list().some((other) => other.row.workspaceId === created.id);
+      if (created !== undefined && !adopted) {
         k.workspaces.remove(created.id);
         await rm(created.path, { recursive: true, force: true });
       }

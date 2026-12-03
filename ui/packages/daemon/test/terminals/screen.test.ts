@@ -2,7 +2,7 @@
 // the visible text and cursor xterm.js would show.
 
 import { expect, test } from "bun:test";
-import { MAX_PENDING, Screen } from "../../src/features/terminals/screen.ts";
+import { MAX_CELL, MAX_PENDING, Screen } from "../../src/features/terminals/screen.ts";
 import { SCREEN_BUDGET } from "../../src/features/terminals.ts";
 
 function screen(cols: number, rows: number, ...writes: string[]): Screen {
@@ -116,4 +116,17 @@ test("output the emulator has not caught up with is bounded: the oldest is dropp
   expect(shown.run()).toBe(true);
   expect(shown.lastWork).toBeLessThanOrEqual(MAX_PENDING + 20);
   expect(shown.contents()).toBe("still works");
+});
+
+// spec: TRM-202
+test("combining marks repeated forever keep one cell bounded", () => {
+  const shown = new Screen(80, 24);
+  shown.process(new TextEncoder().encode("a"));
+  const marks = new TextEncoder().encode("\u0301".repeat(8_192));
+  for (let n = 0; n < 256; n++) shown.process(marks);
+  expect(shown.contents().length).toBeLessThanOrEqual(MAX_CELL);
+  expect(shown.contents().startsWith("a\u0301\u0301")).toBe(true);
+  expect(shown.cursor.column).toBe(1);
+  // A few marks still join their character.
+  expect(screen(10, 1, "e\u0301x").contents()).toBe("e\u0301x");
 });

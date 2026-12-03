@@ -3,7 +3,7 @@
 // and what of it a restart keeps.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { INDEX_TOPIC } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
@@ -182,4 +182,23 @@ test("removing a workspace forgets it for good and leaves its folder; one with t
   expect(lstatSync(idle.path).isDirectory()).toBe(true);
   const again = client(await restarted(test));
   expect(await names(again)).toEqual(["alpha", "beta", "busy"]);
+});
+
+// spec: DMN-022
+test("a link that cannot be followed is skipped, in the workspaces root and in a workspace, without stopping the rest", async () => {
+  const first = await testDaemon();
+  await first.stop();
+  const home = join(first.dir, "home");
+  mkdirSync(join(home, "real"), { recursive: true });
+  symlinkSync("loop", join(home, "loop"));
+  symlinkSync(join(first.dir, "missing"), join(home, "dangling"));
+  const test = await started({}, first);
+  const user = client(test);
+  expect(await names(user)).toEqual(["alpha", "beta", "real"]);
+  const real = join(home, "real");
+  mkdirSync(join(real, "repo"));
+  symlinkSync("cycle", join(real, "cycle"));
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces.filter(({ name }) => name === "real");
+  const rescanned = await user.call("workspaces.rescan", { workspaceId: workspace?.id ?? "" });
+  expect(rescanned.folders).toEqual([{ name: "repo", path: join(real, "repo") }]);
 });

@@ -12,7 +12,8 @@
  * - `call <method> <JSON params>`: the host calls the protocol method through `kernel.call` and says its result as
  *   JSON, or `error <code>: <message>`.
  *
- * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start.
+ * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start; `fail-init-released`
+ * fails it once a file `.release-init` exists in its folder (a test does what it must while the start is pending).
  */
 
 import type { PiEvent, ThreadEvent } from "@omfp/core";
@@ -32,8 +33,13 @@ import { serveHost } from "../../src/supervisor.ts";
 
 let prompts = 0;
 
-const endpoint = serveHost<ThreadInit>((endpoint, init): ThreadReady => {
+const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   if ("id" in init.model && init.model.id === "fail-init") throw new Error("the fake cannot start this model");
+  if ("id" in init.model && init.model.id === "fail-init-released") {
+    const release = `${init.cwd}/.release-init`;
+    while (!(await Bun.file(release).exists())) await Bun.sleep(10);
+    throw new Error("the fake cannot start this model");
+  }
   const ready: ThreadReady = {
     sessionId: `fake-${init.threadId}`,
     sessionFile: `${init.sessionDir}/fake.jsonl`,

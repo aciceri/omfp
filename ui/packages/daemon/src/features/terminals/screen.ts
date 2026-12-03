@@ -19,6 +19,8 @@ const TAB_WIDTH = 8;
 const MAX_PARAM = 65_535;
 /** The longest CSI sequence kept; characters past it are dropped, so no sequence grows without bound. */
 const MAX_CSI = 256;
+/** The longest text one cell keeps (its character and the combining marks joining it); further marks are dropped. */
+export const MAX_CELL = 32;
 /**
  * The most output kept waiting for the emulator, in characters: past it the oldest waiting output is dropped (the
  * screen is then only approximate until the program redraws it), so a program writing faster than the emulator's
@@ -290,12 +292,14 @@ export class Screen {
   #print(char: string): void {
     const width = Bun.stringWidth(char);
     if (width === 0) {
-      // A combining mark joins the character before it.
+      // A combining mark joins the character before it, up to a cell's bound: a program repeating marks forever
+      // cannot grow one cell without limit.
       const col = this.#wrapPending ? this.#col : this.#col - 1;
       if (col >= 0) {
         const row = this.#grid[this.#row] as string[];
         const at = row[col] === WIDE_TAIL && col > 0 ? col - 1 : col;
-        row[at] += char;
+        const cell = row[at] as string;
+        if (cell.length + char.length <= MAX_CELL) row[at] = cell + char;
       }
       return;
     }

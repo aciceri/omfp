@@ -295,9 +295,14 @@ test("names an import-map module lacks are refused only in real imports, comment
   await compile(
     '// import { nope } from "react"\nconst s = \'import { nope } from "react"\';\nexport default () => s;\n',
   );
+  const docs = await compile('const docs = `\nimport { imaginary } from "react";\n`;\nexport default () => docs;\n');
+  expect(docs.module).toContain("imaginary");
   await expect(
     compile('// import { nope } from "react"\nimport { /* a */ nope } from "react";\nexport default () => nope;\n'),
   ).rejects.toThrow(/^card\.tsx:2:18: react has no export named nope \(/);
+  await expect(compile('import D from "react";\nexport default () => D;\n')).rejects.toThrow(
+    /^card\.tsx:1:8: react has no default export \(/,
+  );
 });
 
 // spec: DMN-981

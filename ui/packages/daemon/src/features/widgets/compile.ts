@@ -116,33 +116,29 @@ export class CompileFailure extends Error {
   }
 }
 
+/** What every build of a module shares: a browser ES module importing every module as written. */
+const BUILD = {
+  external: ["*"],
+  format: "esm",
+  target: "browser",
+  minify: false,
+  throw: false,
+  jsx: { runtime: "automatic", importSource: "react", development: false },
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+} satisfies Partial<Bun.BuildConfig>;
+
 async function compile(source: Source, exports: Exports | undefined): Promise<string> {
   const { path, display, text } = source;
   const loader = extname(path) === ".jsx" ? "jsx" : extname(path) === ".tsx" ? "tsx" : "ts";
-  const transpiler = new Bun.Transpiler({ loader, trimUnusedImports: false });
-  let scanned: { path: string; kind: string }[] = [];
-  // The module as Bun prints it: every statement on its own lines, no comment, no type-only import.
-  let transpiled: string | undefined;
+  let scanned: { path: string; kind: string }[] | undefined;
   try {
-    scanned = transpiler.scanImports(text);
-    transpiled = transpiler.transformSync(text);
+    scanned = new Bun.Transpiler({ loader }).scanImports(text);
   } catch {
     // A file the scanner cannot parse: the build below says where.
   }
-  const importError = checkImports(source, scanned, transpiled, exports);
+  const importError = scanned === undefined ? undefined : await checkImports(source, scanned, exports);
   if (importError !== undefined) throw new CompileFailure(importError);
-  const result = await Bun.build({
-    entrypoints: [path],
-    files: { [path]: text },
-    external: ["*"],
-    format: "esm",
-    target: "browser",
-    sourcemap: "inline",
-    minify: false,
-    throw: false,
-    jsx: { runtime: "automatic", importSource: "react", development: false },
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-  });
+  const result = await Bun.build({ ...BUILD, entrypoints: [path], files: { [path]: text }, sourcemap: "inline" });
   const output = result.outputs[0];
   if (!result.success || output === undefined) {
     const log = result.logs.find((entry) => entry.level === "error") ?? result.logs[0];
@@ -166,12 +162,11 @@ function messageOf(error: unknown): string {
 }
 
 /** The first import breaking AGT-012, by position. */
-function checkImports(
+async function checkImports(
   source: Source,
   scanned: readonly { path: string; kind: string }[],
-  transpiled: string | undefined,
   exports: Exports | undefined,
-): CompileError | undefined {
+): Promise<CompileError | undefined> {
   const errors: { offset: number; message: string }[] = [];
   for (const { path: specifier, kind } of scanned) {
     // The JSX runtime the scanner reports for JSX itself (the dev runtime under NODE_ENV=development or test).
@@ -179,7 +174,7 @@ function checkImports(
     const reason = specifierError(source, specifier);
     if (reason !== undefined) errors.push({ offset: offsetOf(source.text, specifier), message: reason });
   }
-  if (exports !== undefined && transpiled !== undefined) errors.push(...nameErrors(source.text, transpiled, exports));
+  if (exports !== undefined) errors.push(...(await nameErrors(source, exports)));
   const first = errors.sort((a, b) => a.offset - b.offset)[0];
   if (first === undefined) return undefined;
   const { line, column } = lineColumn(source.text, first.offset);
@@ -200,88 +195,47 @@ function specifierError(source: Source, specifier: string): string | undefined {
   return `cannot import "${specifier}": a widget imports files by relative path (./…, ../…) and ${allowed}`;
 }
 
-/** `import { a, b as c } from "x"`, `import d, { e } from "x"`, `import d from "x"`, `export { f } from "x"`. */
-const NAMED_IMPORT =
-  /\b(import|export)\s+(?!type\b)((?:[A-Za-z_$][\w$]*\s*,?\s*)?(?:\{[^}]*\})?)\s*from\s*(["'])([^"'\n]+)\3/g;
+/** The namespace of the stand-ins a name check loads for the import-map modules. */
+const STAND_INS = "omfp-exports";
 
-/** {@link NAMED_IMPORT} where a transpiled module's statements start: at the start of a line. */
-const STATEMENT_IMPORT = new RegExp(`^${NAMED_IMPORT.source.slice(2)}`, "gm");
-
-/** A clause's default binding (`""` without one) and the names it takes from the braces (type-only ones left out). */
-function clauseNames(clause: string): { head: string; named: string[] } {
-  const braces = clause.indexOf("{");
-  const head = (braces < 0 ? clause : clause.slice(0, braces)).replace(/,\s*$/, "").trim();
-  if (braces < 0) return { head, named: [] };
-  const named = clause
-    .slice(braces + 1, clause.lastIndexOf("}"))
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((item) => item !== "" && !item.startsWith("type "))
-    .map((item) => item.split(/\s+as\s+/)[0]?.trim() ?? "")
-    .filter((name) => name !== "");
-  return { head, named };
-}
+/** Bun's error for a name a stand-in does not export. */
+const NO_EXPORT = /^No matching export in "omfp-exports:\/(.+)\.js" for import "(.+)"$/;
 
 /**
- * Names imported from import-map modules that the module does not export, read from the `transpiled` module (so
- * comments, strings and type-only imports of `text` are no imports); placed where `text` imports them.
+ * Names the module imports or re-exports from import-map modules that they do not export: what Bun reports building
+ * it against stand-ins exporting exactly `exports`. Its parser decides what an import is: none in comments, strings or
+ * template literals, no type-only one, and no unused one, which the compiled module does not import either.
  */
-function nameErrors(text: string, transpiled: string, exports: Exports): { offset: number; message: string }[] {
-  const missing: { specifier: string; name: string }[] = [];
-  for (const [, keyword, clause = "", , specifier = ""] of transpiled.matchAll(STATEMENT_IMPORT)) {
-    const names = exports.get(specifier);
-    if (names === undefined) continue;
-    const { head, named } = clauseNames(clause);
-    if (keyword === "import" && head !== "" && !names.has("default")) missing.push({ specifier, name: "default" });
-    for (const name of named) if (!names.has(name)) missing.push({ specifier, name });
-  }
-  if (missing.length === 0) return [];
-  const code = withoutComments(text);
-  return missing.map(({ specifier, name }) => ({
-    offset: nameOffset(code, specifier, name) ?? offsetOf(text, specifier),
-    message: name === "default" ? `${specifier} has no default export` : `${specifier} has no export named ${name}`,
-  }));
-}
-
-/** Where `code` (comments blanked) first imports `name` (`default`: a default binding too) from `specifier`. */
-function nameOffset(code: string, specifier: string, name: string): number | undefined {
-  const word = new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}(?![\\w$])`);
-  for (const match of code.matchAll(NAMED_IMPORT)) {
-    if (match[4] !== specifier) continue;
-    const start = match.index ?? 0;
-    const { head, named } = clauseNames(match[2] ?? "");
-    if (name === "default" && match[1] === "import" && head !== "") return start;
-    if (!named.includes(name)) continue;
-    const braces = match[0].indexOf("{");
-    return start + braces + Math.max(0, match[0].slice(braces).search(word));
-  }
-  return undefined;
-}
-
-/** `text` with its comments blanked (line breaks kept), so offsets stay; string and template literals kept whole. */
-function withoutComments(text: string): string {
-  const parts: string[] = [];
-  let kept = 0;
-  let i = 0;
-  while (i < text.length) {
-    const char = text[i];
-    if (char === '"' || char === "'" || char === "`") {
-      let end = i + 1;
-      while (end < text.length && text[end] !== char && (char === "`" || text[end] !== "\n")) {
-        end += text[end] === "\\" ? 2 : 1;
-      }
-      i = end + 1;
-    } else if (char === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
-      const close = text[i + 1] === "/" ? text.indexOf("\n", i) : text.indexOf("*/", i + 2);
-      const end = close < 0 ? text.length : text[i + 1] === "/" ? close : close + 2;
-      parts.push(text.slice(kept, i), text.slice(i, end).replace(/[^\n]/g, " "));
-      kept = i = end;
-    } else {
-      i += 1;
-    }
-  }
-  parts.push(text.slice(kept));
-  return parts.join("");
+async function nameErrors(source: Source, exports: Exports): Promise<{ offset: number; message: string }[]> {
+  const specifiers = [...exports.keys()].map((specifier) => specifier.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"));
+  const plugin: Bun.BunPlugin = {
+    name: STAND_INS,
+    setup(build) {
+      build.onResolve({ filter: new RegExp(`^(?:${specifiers.join("|")})$`) }, ({ path }) => ({
+        path: `/${path}.js`,
+        namespace: STAND_INS,
+      }));
+      build.onLoad({ filter: /.*/, namespace: STAND_INS }, ({ path }) => {
+        const names = [...(exports.get(path.slice(1, -3)) ?? [])].map((name) => `stub as ${JSON.stringify(name)}`);
+        return { loader: "js", contents: `const stub = 0;\nexport { ${names.join(", ")} };\n` };
+      });
+    },
+  };
+  const { path, text } = source;
+  const result = await Bun.build({ ...BUILD, entrypoints: [path], files: { [path]: text }, plugins: [plugin] });
+  const lines = text.split("\n");
+  return result.logs.flatMap((log) => {
+    const [, specifier, name] = NO_EXPORT.exec(log.message) ?? [];
+    const position = log.position;
+    if (specifier === undefined || name === undefined || position === null) return [];
+    const lineStart = lines.slice(0, position.line - 1).reduce((offset, line) => offset + line.length + 1, 0);
+    return [
+      {
+        offset: lineStart + Math.max(0, position.column - 1),
+        message: name === "default" ? `${specifier} has no default export` : `${specifier} has no export named ${name}`,
+      },
+    ];
+  });
 }
 
 /** Where the string literal of `specifier` first appears. */

@@ -3,7 +3,8 @@
 // of a session, the prompt history and the activity log of agents' calls.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
@@ -12,7 +13,12 @@ import { titledThreads } from "../../src/features/titles.ts";
 import { until, within } from "../kernel/support.ts";
 import { cleanup, client, messageEntry, started, workspaceIds, writeSession } from "./support.ts";
 
-afterEach(cleanup);
+const homes: string[] = [];
+
+afterEach(async () => {
+  await cleanup();
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
 
 /** The error code a call failed with. */
 async function failure(call: Promise<unknown>): Promise<string> {
@@ -114,6 +120,28 @@ test("thread.session says a thread waiting on a card needs attention, as its sum
   });
   expect(kernel.threads.require(thread.id).summary().needsAttention).toBe(true);
   expect((await user.call("thread.session", { threadId: thread.id })).needsAttention).toBe(true);
+});
+
+// spec: DMN-211
+test("a workspace another thread adopted while the first one's host was starting survives that host's failure", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "omfp-home-")));
+  homes.push(home);
+  const { test: daemon } = await started({ home, model: { provider: "fake", id: "fail-init-released" } });
+  const user = client(daemon);
+  user.subscribe(INDEX_TOPIC);
+  const first = user.call("threads.create", { workspace: { new: { name: "shared" } }, prompt: "hello" });
+  const sharedOf = () => [...user.model.index.workspaces.values()].find((workspace) => workspace.name === "shared");
+  await until(user, "the new workspace", () => sharedOf() !== undefined);
+  const shared = sharedOf();
+  if (shared === undefined) throw new Error("no new workspace");
+  const second = await user.call("threads.create", { workspace: { id: shared.id }, title: "mine" });
+  writeFileSync(join(shared.path, "notes.md"), "mine");
+  // The first thread's host fails now (`fail-init-released` waits for this file).
+  writeFileSync(join(shared.path, ".release-init"), "");
+  expect(await failure(first)).toBe("thread_failed");
+  const kept = (await user.call("workspaces.list", {})).workspaces.find(({ id }) => id === shared.id);
+  expect(kept?.threadIds).toEqual([second.id]);
+  expect(existsSync(join(shared.path, "notes.md"))).toBe(true);
 });
 
 // spec: DMN-1062

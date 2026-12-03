@@ -338,12 +338,13 @@ export class ThreadRuntime {
     if (this.#host?.state === "running") this.#host.notify(name, payload);
   }
 
-  /** Terminates the thread's host, if any runs. */
-  stop(): void {
+  /** Terminates the thread's host, if any runs, once it ended its shell commands; resolves when it is gone. */
+  stop(): Promise<void> {
     const host = this.#host;
-    if (host === undefined || host.state === "stopped") return;
-    host.stop();
+    if (host === undefined || host.state === "stopped") return Promise.resolve();
+    const stopped = host.stop();
     this.#process({ state: "stopped" });
+    return stopped;
   }
 
   /**
@@ -351,9 +352,9 @@ export class ThreadRuntime {
    * (DMN-370), or the thread was deleted and a call still waiting for it (`thread.state` hydrating) must not bring it
    * back.
    */
-  close(reason = new RpcFailure("internal", "the daemon is shutting down")): void {
+  close(reason = new RpcFailure("internal", "the daemon is shutting down")): Promise<void> {
     this.#closed ??= reason;
-    this.stop();
+    return this.stop();
   }
 
   #used(): void {

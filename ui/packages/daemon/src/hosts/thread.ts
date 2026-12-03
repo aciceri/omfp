@@ -28,7 +28,7 @@ import type { ThreadHostContext } from "../pi/feature.ts";
 import { THREAD_FEATURES } from "../pi/features/index.ts";
 import { bindThreadSession, createThreadSession } from "../pi/session.ts";
 import { RpcFailure } from "../rpc.ts";
-import { serveHost } from "../supervisor.ts";
+import { onDrain, serveHost } from "../supervisor.ts";
 
 /** Error code of a prompt pi refused (busy without `behavior`, no model, no credentials). */
 const PROMPT_REFUSED = "omp_error";
@@ -60,6 +60,11 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   endpoint.handle(ThreadMethods.abort, async () => {
     await session.abort();
     return null;
+  });
+  // A stopped thread (stop, archive, delete, restart) ends its commands first: their processes outlive the worker.
+  onDrain(endpoint, async () => {
+    session.abortBash();
+    await session.abort();
   });
   return ready;
 });

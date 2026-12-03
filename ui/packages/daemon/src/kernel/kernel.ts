@@ -197,7 +197,8 @@ export class Kernel implements KernelContext {
         failed(error);
       }
     }
-    for (const thread of this.#threads.values()) thread.close();
+    // Each thread host ends its shell commands before it goes (`onDrain`).
+    for (const thread of this.#threads.values()) pending.push(thread.close());
     this.user.stop();
     for (const workspace of this.#workspaces.values()) workspace.host.stop();
     await Promise.all(pending);

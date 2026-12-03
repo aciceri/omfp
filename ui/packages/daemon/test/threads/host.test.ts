@@ -3,7 +3,7 @@
 // given back, generated titles, and turns a daemon stop or a crashing host interrupted, resumed with a notice.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, watch } from "node:fs";
+import { existsSync, readFileSync, watch } from "node:fs";
 import { join } from "node:path";
 import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
@@ -313,6 +313,28 @@ test("a shell command outlasting the host's call deadline still answers with its
   await until(user, "the composer command's card", () =>
     transcript(user, thread.id).includes("bash sleep 2 && echo again: again"),
   );
+});
+
+// spec: DMN-1066
+test("stopping or deleting a thread ends its running shell command", async () => {
+  const { user, workspaceId } = await setup();
+  const folder = (await user.call("workspaces.list", {})).workspaces[0]?.path ?? "";
+  for (const method of ["thread.stop", "threads.delete"] as const) {
+    const thread = await answered(user, workspaceId, "hello");
+    const pidFile = join(folder, `pid-${method}`);
+    // Its shell, in its own process group, outlives the worker unless the host ends it.
+    user
+      .call("thread.bash", { threadId: thread.id, command: `echo $$ > ${pidFile}; while :; do sleep 0.05; done` })
+      .catch(() => {});
+    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8").trim() === "") await Bun.sleep(20);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    await user.call(method, { threadId: thread.id });
+    // Killed, it stays a zombie of the test's process: only a running one counts.
+    const alive = () => existsSync(`/proc/${pid}`) && !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    const deadline = Date.now() + 5_000;
+    while (alive() && Date.now() < deadline) await Bun.sleep(20);
+    expect(alive()).toBe(false);
+  }
 });
 
 // spec: DMN-1076

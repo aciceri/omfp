@@ -8,6 +8,7 @@
  * failing (`maxRestarts` within `restartWindowMs`) stays `failed` until `start` is called again.
  */
 
+import { isObject } from "@omfp/core";
 import { DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
 
 /** What the kernel needs to start a host and keep it alive. */
@@ -116,12 +117,29 @@ export class Host {
     this.endpoint?.notify(name, payload);
   }
 
-  /** Terminates the host for good; a later `start` spawns a new one. */
-  stop(): void {
+  /**
+   * Terminates the host for good; a later `start` spawns a new one. A running host first gets to drain (`onDrain`:
+   * a thread host ends its shell commands, whose processes outlive its worker), within the spec's deadline; nothing
+   * it sends meanwhile reaches the kernel. Resolves once the worker is gone.
+   */
+  stop(): Promise<void> {
     this.generation++;
     this.starting = undefined;
+    const draining = this.current === "running" ? this.endpoint : undefined;
+    const worker = this.worker;
+    if (draining !== undefined) {
+      // Before `teardown` closes it: a closed endpoint sends nothing, but still hears `DRAINED`.
+      draining.notify(DRAIN, null);
+      this.worker = undefined;
+    }
     this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name} stopped` });
     this.current = "stopped";
+    if (draining === undefined || worker === undefined) return Promise.resolve();
+    const { promise: drained, resolve } = Promise.withResolvers<void>();
+    draining.onNotice(DRAINED, () => resolve());
+    return deadline(drained, this.spec.deadlineMs, `${this.spec.name} did not drain`)
+      .catch(() => {})
+      .finally(() => worker.terminate());
   }
 
   private async spawn(): Promise<void> {
@@ -131,7 +149,12 @@ export class Host {
     const endpoint = new Endpoint(worker);
     this.worker = worker;
     this.endpoint = endpoint;
-    worker.addEventListener("message", (event) => endpoint.receive(event.data));
+    // A stopped worker drains: only its `DRAINED` reaches the endpoint, whose handlers belong to a host that is gone.
+    worker.addEventListener("message", (event) => {
+      const frame: unknown = event.data;
+      const drained = isObject(frame) && frame.rpc === "notice" && frame.name === DRAINED;
+      if (worker === this.worker || drained) endpoint.receive(frame);
+    });
     worker.addEventListener("error", (event) => {
       event.preventDefault();
       if (generation === this.generation) this.fail({ reason: "error", message: event.message });
@@ -206,6 +229,7 @@ export function serveHost<Init>(setup: (endpoint: Endpoint, init: Init) => unkno
   };
   const endpoint = new Endpoint(scope);
   endpoint.handle("ping", () => null);
+  onDrain(endpoint, () => {});
   endpoint.handle("init", (init) => setup(endpoint, init as Init));
   scope.addEventListener("message", (event) => endpoint.receive(event.data));
   endpoint.notify(READY, null);
@@ -214,6 +238,19 @@ export function serveHost<Init>(setup: (endpoint: Endpoint, init: Init) => unkno
 
 /** The notice a host sends once it listens for the kernel's messages. */
 const READY = "host.ready";
+/** The kernel's notice to a host it stops, and the host's answer once it drained. */
+const DRAIN = "host.drain";
+const DRAINED = "host.drained";
+
+/** Makes `drain` what the host does when the kernel stops it, before its worker is terminated. */
+export function onDrain(endpoint: Endpoint, drain: () => unknown): void {
+  endpoint.onNotice(DRAIN, () => {
+    void Promise.resolve()
+      .then(drain)
+      .catch(() => {})
+      .finally(() => endpoint.notify(DRAINED, null));
+  });
+}
 
 /** `promise`, or a `DEADLINE` failure after `ms`. */
 async function deadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {

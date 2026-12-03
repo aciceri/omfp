@@ -160,6 +160,8 @@ test("the built-in names cover every tool of a thread's session", async () => {
     model: { faux: new URL("./faux-tools.ts", import.meta.url).pathname },
     maxDepth: 2,
     codemode: true,
+    compaction: { enabled: true },
+    retry: { enabled: true },
     depth: 0,
     localDir: join(dir, "local"),
   };

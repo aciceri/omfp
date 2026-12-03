@@ -5,23 +5,11 @@
  */
 
 import { arrayOf, type Decoder, decodeOrUndefined, Invalid, oneOf } from "./decode.ts";
-import {
-  liveLine,
-  liveOwner,
-  livePhase,
-  notifyRequest,
-  openFileRequest,
-  processState,
-  resolution,
-  sessionInfo,
-  type ThreadEvent,
-} from "./event.ts";
+import { notifyRequest, openFileRequest, processState, resolution, sessionInfo, type ThreadEvent } from "./event.ts";
 import { isObject, type JsonValue, withKey, withoutKey } from "./json.ts";
 import type {
   BackgroundJob,
   JobState,
-  LiveLine,
-  LiveSession,
   Notice,
   NoticeFrame,
   StreamingMessage,
@@ -367,9 +355,8 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
       if (process.state === "running" || process.state === "starting") {
         return { ...state, process };
       }
-      // Nothing can answer, settle or finish streaming without a process (DMN-035); a live session ends with it
-      // (DMN-103).
-      return { ...state, process, settled: true, interactions: [], streaming: null, live: null };
+      // Nothing can answer, settle or finish streaming without a process (DMN-035).
+      return { ...state, process, settled: true, interactions: [], streaming: null };
     }
     case "interaction": {
       const request: DialogRequest | undefined = decodeOrUndefined(dialogRequest, value.request);
@@ -405,30 +392,6 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
       const request = decodeOrUndefined(notifyRequest, value);
       return request === undefined ? state : { ...state, notify: request };
     }
-    case "live_session": {
-      if (value.owner === null) return { ...state, live: null };
-      const owner = decodeOrUndefined(liveOwner, value.owner);
-      return owner === undefined
-        ? state
-        : {
-            ...state,
-            live: { owner, phase: null, transcript: [], context_end: state.transcript.length },
-            live_error: null,
-          };
-    }
-    case "live_phase": {
-      const phase = decodeOrUndefined(livePhase, value.phase);
-      return phase === undefined || state.live === null ? state : { ...state, live: { ...state.live, phase } };
-    }
-    case "live_transcript": {
-      const line = decodeOrUndefined(liveLine, value);
-      if (line === undefined || state.live === null) return state;
-      const { role, turn, text, final } = line;
-      const live = liveTranscript(state.live, { role, turn, text, final });
-      return live === state.live ? state : { ...state, live };
-    }
-    case "live_end":
-      return { ...state, live: null, live_error: typeof value.error === "string" ? value.error : null };
     case "unknown":
       return value.raw === undefined ? state : notice(state, { type: "unknown", data: value.raw as JsonValue });
     default:
@@ -455,14 +418,6 @@ function keptRuns(tools: ToolRun[], messages: readonly AgentMessage[]): ToolRun[
     return true;
   });
   return kept.length === tools.length ? tools : kept;
-}
-
-/** One line per role and turn; a later event replaces its text until the final one (PRT-052). */
-function liveTranscript(live: LiveSession, line: LiveLine): LiveSession {
-  const index = live.transcript.findIndex((known) => known.role === line.role && known.turn === line.turn);
-  if (index === -1) return { ...live, transcript: [...live.transcript, line] };
-  if (live.transcript[index]?.final === true) return live;
-  return { ...live, transcript: live.transcript.with(index, line) };
 }
 
 /** Applies `events` in order to a fresh state. */

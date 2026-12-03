@@ -608,6 +608,25 @@ describe("reducer", () => {
     expect(state.notices.slice(3).map((notice) => notice.frame)).toEqual(frames);
   });
 
+  // spec: TST-010, UI-1074
+  test("an automatic compaction's end keeps the sizes and summary of pi's result", () => {
+    const result = { summary: "## Goal", firstKeptEntryId: "e7", tokensBefore: 182_000, estimatedTokensAfter: 21_500 };
+    const state = replay([
+      pi({ type: "compaction_start", reason: "overflow" }),
+      pi({
+        type: "compaction_end",
+        reason: "overflow",
+        result: { ...result, usage: { input: 1, output: 2 } },
+        aborted: false,
+        willRetry: true,
+      }),
+    ]);
+    expect(state.notices.at(-1)?.frame).toEqual({
+      type: "compaction_end",
+      data: { reason: "overflow", result, aborted: false, willRetry: true },
+    });
+  });
+
   // spec: TST-010
   test("history drops notices placed in the previous transcript", () => {
     const state = replay([pi({ type: "compaction_start", reason: "manual" }), history([])]);

@@ -32,7 +32,7 @@ import {
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
-import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
+import { hostSettings } from "../workspace/settings.ts";
 import { hostFailure } from "./errors.ts";
 import { EventLog } from "./event-log.ts";
 import { sessionHistory } from "./history.ts";
@@ -363,8 +363,9 @@ export class ThreadRuntime {
   #createHost(model: ModelChoice): Host {
     const sessionDir = this.sessionDir;
     mkdirSync(sessionDir, { recursive: true });
-    // Read at every start of the host: a reloaded init file's `agents.maxDepth` and `agents.codemode` reach the next
-    // start (AGT-411, AGT-412).
+    // Read at every start of the host: a reloaded init file's `agents.maxDepth`, `agents.codemode`,
+    // `agents.compaction` and `agents.retry` reach the next start (AGT-411, AGT-412, AGT-434, AGT-435), which a change
+    // brings about once the thread is idle (`features/settings.ts`).
     const init = (): ThreadInit => ({
       threadId: this.id,
       workspaceId: this.row.workspaceId,
@@ -372,8 +373,7 @@ export class ThreadRuntime {
       sessionDir,
       agentDir: join(this.context.dataDir, "pi-agent"),
       model,
-      maxDepth: this.#workspace.settings().agents?.maxDepth ?? DEFAULT_MAX_DEPTH,
-      codemode: this.#workspace.settings().agents?.codemode ?? true,
+      ...hostSettings(this.#workspace.settings().agents),
       depth: this.row.depth,
       localDir: join(sessionDir, "local"),
       ...this.context.initParts(this),

@@ -1,10 +1,10 @@
 /**
  * One pi agent session for a thread host (#396), built from its `ThreadInit`: the model runtime reads the credentials
- * of the daemon's `agentDir` only (no `models.json`, no catalog refresh), settings live in memory (compaction and
- * retry off for now), and the session resumes the newest file of the thread's own session directory or starts one
- * there. An inline extension `omfp` installs the thread features (`feature.ts`, `features/index.ts`): their tools,
- * commands and hooks. A child thread `task` started (AGT-422) gets its agent kind's prompt appended to pi's system
- * prompt, and the kind's `tools` as its whole tool set when it lists them.
+ * of the daemon's `agentDir` only (no `models.json`, no catalog refresh), settings live in memory (pi's automatic
+ * compaction and retries as the init says, AGT-434, AGT-435), and the session resumes the newest file of the thread's
+ * own session directory or starts one there. An inline extension `omfp` installs the thread features (`feature.ts`,
+ * `features/index.ts`): their tools, commands and hooks. A child thread `task` started (AGT-422) gets its agent kind's
+ * prompt appended to pi's system prompt, and the kind's `tools` as its whole tool set when it lists them.
  */
 
 import { existsSync } from "node:fs";
@@ -51,7 +51,11 @@ export async function createThreadSession(
   const init = host.init;
   const modelRuntime = await createModelRuntime(init.agentDir);
   const model = await resolveModel(modelRuntime, init.model);
-  const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
+  const { maxDelayMs, ...retry } = init.retry;
+  const settingsManager = SettingsManager.inMemory({
+    compaction: init.compaction,
+    retry: maxDelayMs === undefined ? retry : { ...retry, maxAgentDelayMs: maxDelayMs },
+  });
   const resourceLoader = new DefaultResourceLoader({
     cwd: init.cwd,
     agentDir: init.agentDir,

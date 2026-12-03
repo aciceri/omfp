@@ -192,9 +192,41 @@ function endsWithRead(message: AssistantMessage): boolean {
 }
 
 /**
- * The transcript's rows in order: each notice goes after the messages that preceded it, tool results shown inside
- * their call's card are left out, and the streaming reply comes last; each message and the streaming reply say
- * whether they continue their turn (UI-470).
+ * Which notice each notice's row shows (UI-1074, UI-1075): an automatic operation's row, at its first notice, shows
+ * how it goes on. A compaction's start shows its end once it came; a retry shows its latest attempt, then its outcome.
+ * `null` for a notice an earlier one's row shows.
+ */
+function shownNotices(notices: readonly Notice[]): (number | null)[] {
+  const shown: (number | null)[] = notices.map((_, index) => index);
+  for (const [start, { frame }] of notices.entries()) {
+    if (shown[start] === null || (frame.type !== "compaction_start" && frame.type !== "auto_retry_start")) {
+      continue;
+    }
+    const retry = frame.type === "auto_retry_start";
+    for (let next = start + 1; next < notices.length; next++) {
+      const type = notices[next]?.frame.type;
+      const ends = type === (retry ? "auto_retry_end" : "compaction_end");
+      if (!ends && type !== frame.type) {
+        continue;
+      }
+      if (!ends && !retry) {
+        // Another compaction started: this one never ended.
+        break;
+      }
+      shown[start] = next;
+      shown[next] = null;
+      if (ends) {
+        break;
+      }
+    }
+  }
+  return shown;
+}
+
+/**
+ * The transcript's rows in order: each notice goes after the messages that preceded it (an operation's later notices
+ * in its first one's row, `shownNotices`), tool results shown inside their call's card are left out, and the streaming
+ * reply comes last; each message and the streaming reply say whether they continue their turn (UI-470).
  * An assistant message showing only reads joins the row before it when that row ends with reads and nothing came
  * between them (a notice, a record, a day separator), and so does the streaming reply (UI-765).
  * The same array while the transcript, notices and streaming flags stay the same.
@@ -214,9 +246,13 @@ export function items(state: ThreadState): readonly Item[] {
   const { called } = transcriptIndex(state.transcript);
   const result: Item[] = [];
   let notice = 0;
+  const shown = shownNotices(state.notices);
   const noticesUpTo = (position: number) => {
     for (; notice < state.notices.length && (state.notices[notice]?.position ?? 0) <= position; notice++) {
-      result.push({ key: `n${notice}`, kind: { type: "notice", index: notice } });
+      const index = shown[notice];
+      if (index !== null && index !== undefined) {
+        result.push({ key: `n${notice}`, kind: { type: "notice", index } });
+      }
     }
   };
   // Whether the current turn has shown an assistant message (and so its name line) yet.

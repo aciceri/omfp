@@ -1,12 +1,13 @@
 /**
  * Jobs (DMN-080, DMN-081, DMN-162, DMN-215, DMN-323..DMN-336, DMN-990..DMN-993, PRT-041, PRT-200..PRT-204, PRT-210,
- * PRT-350..PRT-354, AGT-320..AGT-325): shell commands the daemon runs for a workspace (`jobs.start`, transient runs,
- * `job/<id>`), the jobs a workspace declares in its registry (`ctx.jobs.define`: by hand, on a schedule or as a
- * service; a command, a prompt or code) with their runs in the store (`jobs/<id>`, `jobs.list`, `jobs.runs`,
+ * PRT-350..PRT-354, AGT-320..AGT-325, AGT-460..AGT-466): shell commands the daemon runs for a workspace (`jobs.start`,
+ * transient runs, `job/<id>`), the jobs a workspace declares in its registry (`ctx.jobs.define`: by hand, on a schedule
+ * or as a service; a command, a prompt or code) with their runs in the store (`jobs/<id>`, `jobs.list`, `jobs.runs`,
  * `jobs.run`, `jobs.kill`, `jobs.enable`), the counts on each workspace (PRT-210), and the jobs agents start in the
- * background (`jobs.output`, their tool runs' updates, their ends told to the thread's host, listed on their thread's
- * summary), killed when their thread is stopped with `cascade` or deleted. The scheduler follows `DaemonOptions.clock`
- * (the wall clock by default).
+ * background (named, unique by name among their thread's running jobs; their readiness, `jobs.agent_ready`; their
+ * notified lines; `jobs.output` and `jobs.kill` by id or name; `job://`; their tool runs' updates, their ends told to
+ * the thread's host, listed on their thread's summary), killed when their thread is stopped with `cascade` or deleted.
+ * The scheduler follows `DaemonOptions.clock` (the wall clock by default).
  */
 
 import type { CreatedBy, JobInfo, JobOutput, JobRuns, JobsState, JobView, RunInfo } from "@omfp/protocol";
@@ -16,11 +17,25 @@ import { Params } from "../kernel/errors.ts";
 import { RpcFailure } from "../rpc.ts";
 import { backgroundJob, followAgentJobs } from "./jobs/agents.ts";
 import { systemClock } from "./jobs/clock.ts";
-import { AGENT_JOBS, type AgentJobIds, OUTPUT_CHARS } from "./jobs/contract.ts";
+import {
+  AGENT_JOB_READY,
+  AGENT_JOBS,
+  type AgentJobIds,
+  DEFAULT_NOTIFY_MAX_LINES,
+  DEFAULT_NOTIFY_WINDOW_SECONDS,
+  DEFAULT_READY_TIMEOUT_SECONDS,
+  type JobReady,
+  OUTPUT_CHARS,
+} from "./jobs/contract.ts";
 import { DeclaredJobs } from "./jobs/declared.ts";
-import { JobEngine } from "./jobs/engine.ts";
+import { type Job, JobEngine } from "./jobs/engine.ts";
+import { serveJobUris } from "./jobs/job-uri.ts";
 import { listAgentJobs } from "./jobs/listed.ts";
 import { RunStore } from "./jobs/store.ts";
+import { JobNotices, waitReady } from "./jobs/watch.ts";
+
+/** `job_start`'s longest `ready` wait. */
+const READY_MAX_MS = 3_600_000;
 
 /**
  * The background jobs agents started, for the features that close threads (`threads.archive`, `threads.delete`) and
@@ -54,7 +69,10 @@ export function install(k: KernelContext): void {
   const interrupted = store.recover(clock.now());
   if (interrupted > 0) k.log(`jobs: ${interrupted} run(s) left running by the previous daemon are interrupted`);
   const declared = new DeclaredJobs({ k, engine, store, clock });
+  // Before the ends are followed: a job's last notified lines reach its agent before its end.
+  const notices = new JobNotices(k, engine);
   const ends = followAgentJobs(k, engine);
+  serveJobUris(k, engine, () => clock.now());
   listAgentJobs(k, engine);
   /** Threads whose next removal keeps their agent's jobs. */
   const kept = new Set<string>();
@@ -120,38 +138,81 @@ export function install(k: KernelContext): void {
     return declared.log(id);
   });
 
+  /** The job `ref` names: for an agent, an id or the name of one of its jobs; for anyone else, an id. */
+  const jobOf = (ref: string, call: CallContext): Job =>
+    call.principal.kind === "agent" ? engine.resolve(call.principal.threadId, ref) : engine.require(ref);
+
   k.methods.define("jobs.start", (raw, call): JobInfo => {
     const params = new Params("jobs.start", raw);
     const workspace = k.workspaces.require(params.string("workspaceId"));
     const replaces = params.optionalString("replaces");
-    // An agent's background tool names its call, whose run shows the job (PRT-351).
+    // An agent's background tool names its call, whose run shows the job (PRT-351), the job, and the lines that
+    // notify it.
     const toolCallId = params.optionalString("toolCallId");
     const startedBy = call.principal.kind === "agent" ? call.principal.threadId : undefined;
-    return engine.start({
+    const name = params.optionalString("name")?.trim() || undefined;
+    const notify = pattern(params, "notify");
+    const info = engine.start({
       workspaceId: workspace.id,
       folder: workspace.path,
       command: params.string("command"),
       ...(replaces === undefined ? {} : { replaces }),
       ...(startedBy === undefined ? {} : { startedBy }),
       ...(startedBy === undefined || toolCallId === undefined ? {} : { toolCallId }),
+      ...(startedBy === undefined || name === undefined ? {} : { name }),
+    });
+    const job = engine.get(info.id);
+    if (notify !== undefined && startedBy !== undefined && job !== undefined) {
+      const knobs = workspace.settings().agents?.jobs;
+      notices.watch(job, notify, {
+        maxLines: knobs?.notifyMaxLines ?? DEFAULT_NOTIFY_MAX_LINES,
+        windowMs: (knobs?.notifyWindowSeconds ?? DEFAULT_NOTIFY_WINDOW_SECONDS) * 1000,
+      });
+    }
+    return info;
+  });
+  k.methods.define(AGENT_JOB_READY, (raw, call): Promise<JobReady> => {
+    if (call.principal.kind !== "agent") {
+      throw new RpcFailure("bad_request", `\`${AGENT_JOB_READY}\` is for thread hosts`);
+    }
+    const params = new Params(AGENT_JOB_READY, raw);
+    const job = engine.resolve(call.principal.threadId, params.string("jobId"));
+    const log = pattern(params, "log");
+    const port = params.raw("port");
+    if (port !== undefined && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535)) {
+      throw params.invalid("`port` must be an integer from 1 to 65535");
+    }
+    if (log === undefined && port === undefined) throw params.invalid("give `log` or `port`");
+    const timeoutMs = params.raw("timeoutMs");
+    if (timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs < 0)) {
+      throw params.invalid("`timeoutMs` must be a non-negative number");
+    }
+    const knobs = k.workspaces.get(job.workspaceId)?.settings().agents?.jobs;
+    const seconds = knobs?.readyTimeoutSeconds ?? DEFAULT_READY_TIMEOUT_SECONDS;
+    return waitReady(engine, job, {
+      log,
+      port,
+      host: params.optionalString("host"),
+      timeoutMs: Math.min(timeoutMs ?? seconds * 1000, READY_MAX_MS),
     });
   });
   k.methods.define(AGENT_JOBS, (_raw, call): AgentJobIds => {
     if (call.principal.kind !== "agent") throw new RpcFailure("bad_request", `\`${AGENT_JOBS}\` is for thread hosts`);
     return { jobIds: engine.startedBy(call.principal.threadId).map((job) => job.id) };
   });
-  k.methods.define("jobs.kill", async (raw) => {
-    const jobId = new Params("jobs.kill", raw).string("jobId");
-    if (!(await declared.kill(jobId))) engine.kill(jobId);
+  k.methods.define("jobs.kill", async (raw, call) => {
+    const ref = new Params("jobs.kill", raw).string("jobId");
+    if (await declared.kill(ref)) return {};
+    engine.kill(jobOf(ref, call).id);
     return {};
   });
-  k.methods.define("jobs.output", (raw): JobOutput => {
+  k.methods.define("jobs.output", (raw, call): JobOutput => {
     const params = new Params("jobs.output", raw);
     const maxChars = params.raw("maxChars") ?? OUTPUT_CHARS;
     if (typeof maxChars !== "number" || !Number.isInteger(maxChars) || maxChars < 0) {
       throw params.invalid("`maxChars` must be a non-negative integer");
     }
-    return backgroundJob(engine.require(params.string("jobId")), maxChars);
+    return backgroundJob(jobOf(params.string("jobId"), call), maxChars);
   });
   k.methods.define("jobs.list", (raw): JobsState => declared.list(new Params("jobs.list", raw).string("workspaceId")));
   k.methods.define("jobs.runs", (raw): JobRuns => {
@@ -190,4 +251,15 @@ export function install(k: KernelContext): void {
 /** Who started a run by hand (PRT-201). */
 function starter(call: CallContext): CreatedBy {
   return call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" };
+}
+
+/** The regular expression of param `key`, if given; `bad_request` when it does not compile. */
+function pattern(params: Params, key: string): RegExp | undefined {
+  const source = params.optionalString(key);
+  if (source === undefined) return undefined;
+  try {
+    return new RegExp(source);
+  } catch (error) {
+    throw params.invalid(`\`${key}\` is not a regular expression: ${error instanceof Error ? error.message : error}`);
+  }
 }

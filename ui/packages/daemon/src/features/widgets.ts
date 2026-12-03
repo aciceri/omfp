@@ -2,14 +2,15 @@
  * Widgets (#396): the widget base `<widgetBase>/…` (DMN-084), serving the modules the workspaces declare
  * (`ctx.widgets.define`, `ctx.window.load`) and the files they import, compiled (`features/views/hub.ts`); the built-in
  * `omfp:<name>` widgets come with the app bundle. Methods: `widgets.compile` (a card's one-file widget, PRT-225),
- * `widgets.copy` (a built-in into `.omfp/widgets/<name>/`, a live widget until the next reload, DMN-087),
+ * `widgets.copy` (a built-in, or the folder of the widget the workspace declares under that name, e.g. a flavor's,
+ * into `.omfp/widgets/<name>/`, a live widget until the next reload, DMN-087),
  * `widgets.state_set` (`useStored`, DMN-086), and the windows' reports with what agents read and ask of them:
  * `widgets.report` (PRT-043), `views.errors` (PRT-116), `windows.list`, `windows.state`, `windows.run` and
  * `windows.check_widget` (PRT-123, PRT-124).
  */
 
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { CompiledWidget, WidgetCopied } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
@@ -83,17 +84,26 @@ export function install(k: KernelContext): void {
         );
       }
     }
-    const webDir = k.options.webDir;
-    if (webDir === undefined) {
-      throw new RpcFailure("not_found", "no built-in widgets: the daemon serves no web bundle");
+    // A widget the workspace declares under the name (a flavor's `omfp:<name>`, AGT-022) is copied from its folder.
+    const declared = workspace.registry.widgets.find((candidate) => candidate.name === source);
+    let from: string;
+    if (declared !== undefined) {
+      from = dirname(declared.path);
+    } else {
+      const webDir = k.options.webDir;
+      if (webDir === undefined) {
+        throw new RpcFailure("not_found", "no built-in widgets: the daemon serves no web bundle");
+      }
+      from = join(webDir, "builtin-widgets", source);
     }
-    const from = join(webDir, "builtin-widgets", source);
     if (!statSync(from, { throwIfNoEntry: false })?.isDirectory()) {
       throw new RpcFailure("not_found", `no widget ${widget}`);
     }
     const widgets = join(workspace.path, ".omfp", "widgets");
     const to = join(widgets, target);
-    if (existsSync(to) || workspace.registry.widgets.some((declared) => declared.name === target)) {
+    // A copy of a declared widget under its own name replaces it until the next reload.
+    const taken = workspace.registry.widgets.some((other) => other.name === target && other !== declared);
+    if (existsSync(to) || taken) {
       throw new RpcFailure("conflict", `the workspace already has a widget ${target}`);
     }
     // Copied under a hidden name, then renamed: nobody sees half a widget.

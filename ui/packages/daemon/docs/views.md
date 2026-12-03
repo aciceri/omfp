@@ -1,7 +1,13 @@
 # Views and layouts
 
 The window shows one **view** at a time: a layout of widgets declared with `ctx.views.define(id, { title, layout })`
-(omfp://docs/init). Without a declared view the window shows the default one:
+(omfp://docs/init). Without a declared view the window shows the core's, the header over the chat:
+
+```json
+["col", {}, "omfp:header", ["tabs", { "id": "main" }, "omfp:chat"]]
+```
+
+The default flavor (omfp://docs/flavor) declares a `default` view with `side` tabs holding the empty canvas:
 
 ```json
 ["row", { "sizes": [3, 1] }, ["col", {}, "omfp:header", ["tabs", { "id": "main" }, "omfp:chat"]], ["tabs", { "id": "side" }, "omfp:canvas"]]
@@ -15,7 +21,8 @@ positive flex weight per child. omfp://schemas/views.json is the manifest's JSON
 
 - **Keep the main slot**, `["tabs", { "id": "main" }, …, "omfp:chat"]`, in every view: the files the user opens and
   the widgets something reveals become its tabs, after its children. Without it they float in a panel.
-- `["tabs", { "id": "side" }, …]` is where `:widget add` and `views.mount` put side tabs.
+- `["tabs", { "id": "side" }, …]` is where `:widget add` and `views.mount` put side tabs; a view without it gets
+  them at the end of its root container.
 
 ## Props every node takes
 
@@ -54,8 +61,8 @@ views.unmount { id: "preview" }
 
 - `widget` is a reference; `code` is a component's source instead (it becomes the widget `<id>`).
 - `view` picks the view (default: the default view; a new id creates a view showing only the mount — a dashboard).
-- `place`: `side_tab` (default, last tab of `side`), `main_tab` (last tab of `main`) or `end` (end of the root
-  container); `panel: true` floats it over every view instead.
+- `place`: `side_tab` (last tab of `side`), `main_tab` (last tab of `main`) or `end` (end of the root container);
+  without one, `side_tab` when the view has `side` tabs, else `end`. `panel: true` floats it over every view instead.
 - Mounting an id again replaces it. `views.mount_update` merges `props` (`null` deletes one) or replaces `code`; the
   widget re-renders in place with its state, so drive a progress or a status this way.
 - The node gets `instance: <id>`. A mount is a live change: declare in `.omfp/init.ts` what should stay; content of one

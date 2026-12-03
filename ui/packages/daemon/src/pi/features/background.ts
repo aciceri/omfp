@@ -1,23 +1,31 @@
 /**
- * Background jobs of an agent (AGT-320..AGT-327): `job_start` runs a shell command as a kernel job owned by the
- * thread (`jobs.start`) and returns at once, its tool run showing the job (PRT-351); `job_wait` blocks until one of
- * the awaited jobs ends. The agent reads or kills one with `jobs.output` / `jobs.kill` through `omfp_call`. A job
- * that ends while nothing waits for it wakes the session that started it: its result comes as a custom message
- * (`omfp_job`) that starts a turn (AGT-324). While that session's run streams, the result is held until the run
- * settled (the ends held then come as one message), so a `job_wait` of the run takes it instead and the session never
- * reads it twice (AGT-327).
+ * Background jobs of an agent (AGT-320..AGT-327, AGT-460..AGT-463): `job_start` runs a shell command as a kernel job
+ * owned by the thread (`jobs.start`) and returns at once, its tool run showing the job (PRT-351) — or, with `ready`,
+ * once the job is ready (`jobs.agent_ready`): a matching line or a port accepting; one that ends or times out first is
+ * a failed call carrying its end (killed, on a timeout). `job_wait` blocks until one of the awaited jobs ends. The agent
+ * reads or kills one by id or name with `jobs.output` / `jobs.kill` through `omfp_call`, or reads it with
+ * `read job://<id-or-name>`. A job that ends while nothing waits for it wakes the session that started it: its result
+ * comes as a custom message (`omfp_job`) that starts a turn (AGT-324). While that session's run streams, the result is
+ * held until the run settled (the ends held then come as one message), so a `job_wait` of the run takes it instead and
+ * the session never reads it twice (AGT-327). Lines matching a job's `notify` come as `omfp_job` messages too, at once:
+ * they steer a run that streams and start a turn otherwise.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { JobOutput, JobOutputParams } from "@omfp/protocol";
 import { Type } from "typebox";
 import {
+  AGENT_JOB_READY,
   AGENT_JOBS,
   type AgentJobIds,
   BACKGROUND_ENDED,
+  BACKGROUND_NOTICE,
   type BackgroundEnded,
+  type BackgroundNotice,
   JOB_MESSAGE,
   JOB_WAIT_TOOL,
+  type JobReady,
+  type JobReadyParams,
   RESULT_CHARS,
 } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
@@ -25,14 +33,14 @@ import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 /** `job_wait`'s default and longest wait. */
 const WAIT_DEFAULT_MS = 300_000;
 const WAIT_MAX_MS = 3_600_000;
+/** How long `job_start` waits for the end of a job it killed because it was not ready. */
+const KILLED_WAIT_MS = 5_000;
 
 /** A job this host's agent started, as far as the host knows. */
 interface Tracked {
-  command: string;
-  name: string | undefined;
   /** Its end, once heard. */
   ended: JobOutput | undefined;
-  /** Its end reached the agent (a `job_wait` result or a wake-up message). */
+  /** Its end reached the agent (a `job_wait` or `job_start` result, or a wake-up message). */
   reported: boolean;
 }
 
@@ -41,7 +49,7 @@ class Background {
   /** The thread's session, which the ends of its jobs wake. */
   pi: ExtensionAPI | undefined;
   readonly jobs = new Map<string, Tracked>();
-  /** The pending `job_wait` calls: the ids each waits for, and how to wake it. */
+  /** The pending waits: the ids each waits for, and how to wake it. */
   readonly waiters = new Set<{ ids: ReadonlySet<string>; wake: () => void }>();
   /** The session's run streams: an end waits until it settled. */
   busy = false;
@@ -51,7 +59,7 @@ class Background {
   /** A job ended: the waiters for it hear it, else the session gets it as a message (once its run settled). */
   ended(job: BackgroundEnded): void {
     // A job this host did not start (an earlier host of the thread did) is tracked from its end on.
-    const tracked = this.track(job.jobId, job.command);
+    const tracked = this.track(job.jobId);
     tracked.ended = job;
     const waiters = [...this.waiters].filter((waiter) => waiter.ids.has(job.jobId));
     if (waiters.length > 0) {
@@ -61,11 +69,28 @@ class Background {
     if (!tracked.reported && !this.busy) this.flush();
   }
 
+  /** Lines of a running job matched its `notify`: they reach the session at once, steering a run that streams. */
+  notice(notice: BackgroundNotice): void {
+    const label = notice.name === undefined ? notice.jobId : `${notice.jobId} (${notice.name})`;
+    const stopped = notice.stopped
+      ? `\n[Too many lines matched: no more notices for this job. Read it with read job://${notice.jobId}.]`
+      : "";
+    this.pi?.sendMessage(
+      {
+        customType: JOB_MESSAGE,
+        content: [{ type: "text", text: `Background job ${label} printed:\n${notice.lines.join("\n")}${stopped}` }],
+        display: true,
+        details: { notice },
+      },
+      { triggerTurn: true, deliverAs: "steer" },
+    );
+  }
+
   /** The tracking of job `jobId`, a new one when this host did not track it. */
-  track(jobId: string, command: string, name?: string): Tracked {
+  track(jobId: string): Tracked {
     const known = this.jobs.get(jobId);
     if (known !== undefined) return known;
-    const tracked: Tracked = { command, name, ended: undefined, reported: false };
+    const tracked: Tracked = { ended: undefined, reported: false };
     this.jobs.set(jobId, tracked);
     return tracked;
   }
@@ -81,7 +106,7 @@ class Background {
     const ends = [...this.jobs.values()].flatMap((tracked) => {
       if (tracked.reported || tracked.ended === undefined) return [];
       tracked.reported = true;
-      return [{ job: tracked.ended, name: tracked.name }];
+      return [tracked.ended];
     });
     const [first] = ends;
     if (first === undefined) return;
@@ -89,16 +114,17 @@ class Background {
     this.pi?.sendMessage(
       {
         customType: JOB_MESSAGE,
-        content: [{ type: "text", text: ends.map(({ job, name }) => describe(job, name)).join("\n\n") }],
+        content: [{ type: "text", text: ends.map(describe).join("\n\n") }],
         display: true,
-        details: ends.length === 1 ? first.job : { jobs: ends.map(({ job }) => job) },
+        details: ends.length === 1 ? first : { jobs: ends },
       },
       { triggerTurn: true, deliverAs: "followUp" },
     );
   }
 
-  async read(jobId: string, maxChars?: number): Promise<JobOutput> {
-    const params: JobOutputParams = maxChars === undefined ? { jobId } : { jobId, maxChars };
+  /** Job `ref` (an id or a name of the thread's jobs) as it is now. */
+  async read(ref: string, maxChars?: number): Promise<JobOutput> {
+    const params: JobOutputParams = maxChars === undefined ? { jobId: ref } : { jobId: ref, maxChars };
     return (await this.host.callKernel("jobs.output", params)) as JobOutput;
   }
 
@@ -115,6 +141,34 @@ class Background {
     const others = ((known as AgentJobIds | null)?.jobIds ?? []).filter((id) => !this.jobs.has(id));
     return [...own, ...others];
   }
+
+  /**
+   * Waits until one of jobs `ids` ended, `timeoutMs` passed or `signal` aborted, and answers each job as it is then;
+   * the ended ones count as reported.
+   */
+  async waitFor(ids: readonly string[], timeoutMs: number, signal: AbortSignal | undefined): Promise<JobOutput[]> {
+    const { promise: woken, resolve: wake } = Promise.withResolvers<void>();
+    const waiter = { ids: new Set(ids), wake };
+    this.waiters.add(waiter);
+    const timer = setTimeout(wake, timeoutMs);
+    const abort = () => wake();
+    // An abort that came while the kernel was asked for the jobs fired before this listener: it ends the wait too.
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted === true) wake();
+    try {
+      // Ends heard before this call, or missed (a restarted host), are the kernel's to tell.
+      const now = await Promise.all(ids.map((id) => this.read(id, RESULT_CHARS)));
+      if (now.every((job) => job.state === "running")) await woken;
+    } finally {
+      clearTimeout(timer);
+      this.waiters.delete(waiter);
+      signal?.removeEventListener("abort", abort);
+    }
+    const jobs = await Promise.all(ids.map((id) => this.read(id, RESULT_CHARS)));
+    // Tracked from now on if it was not, so a notice of its end coming later does not report it again.
+    for (const job of jobs) if (job.state !== "running") this.track(job.jobId).reported = true;
+    return jobs;
+  }
 }
 
 const hosts = new WeakMap<ThreadHostContext, Background>();
@@ -128,9 +182,13 @@ function backgroundOf(host: ThreadHostContext): Background {
   return background;
 }
 
+/** A job's id, with its name when it has one. */
+function label(job: JobOutput): string {
+  return job.name == null ? job.jobId : `${job.jobId} (${job.name})`;
+}
+
 /** The text an agent reads of a job. */
-function describe(job: JobOutput, name: string | undefined): string {
-  const label = name === undefined ? job.jobId : `${job.jobId} (${name})`;
+function describe(job: JobOutput): string {
   const how =
     job.state === "running"
       ? "is running"
@@ -139,11 +197,9 @@ function describe(job: JobOutput, name: string | undefined): string {
         : job.signal !== null
           ? `ended by signal ${job.signal}`
           : `exited with code ${job.exitCode ?? "?"}`;
-  const head = `Background job ${label} ${how}: ${job.command}`;
+  const head = `Background job ${label(job)} ${how}: ${job.command}`;
   const omitted =
-    job.omittedLines > 0
-      ? `\n[${job.omittedLines} earlier line(s) omitted; jobs.output through omfp_call reads more]`
-      : "";
+    job.omittedLines > 0 ? `\n[${job.omittedLines} earlier line(s) omitted; read job://${job.jobId} for more]` : "";
   const output = job.output === "" ? "\n(no output)" : `${omitted}\n${job.output}`;
   return head + output;
 }
@@ -156,13 +212,55 @@ function failure(error: unknown) {
   return { ...text(error instanceof Error ? error.message : String(error)), isError: true };
 }
 
+/** `undefined` when `source` is not a regular expression, else why. */
+function badPattern(key: string, source: string | undefined): string | undefined {
+  if (source === undefined) return undefined;
+  try {
+    new RegExp(source);
+    return undefined;
+  } catch (error) {
+    return `\`${key}\` is not a regular expression: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 const startParameters = Type.Object({
   command: Type.String({ description: "Shell command, run as `sh -c` in the workspace folder." }),
-  name: Type.Optional(Type.String({ description: "Short label for the job." })),
+  name: Type.Optional(
+    Type.String({
+      description: "Short label, unique among your running jobs: job_wait, jobs.kill, jobs.output and job:// take it.",
+    }),
+  ),
+  notify: Type.Optional(
+    Type.String({
+      description:
+        "Regex: each output line matching it reaches you as a message while the job runs (a flood stops them).",
+    }),
+  ),
+  ready: Type.Optional(
+    Type.Object(
+      {
+        log: Type.Optional(Type.String({ description: "Regex an output line matches once the job is ready." })),
+        port: Type.Optional(
+          Type.Integer({ minimum: 1, maximum: 65_535, description: "TCP port it accepts on once ready." }),
+        ),
+        host: Type.Optional(Type.String({ description: "Host of `port`; default 127.0.0.1 and ::1." })),
+        timeout: Type.Optional(
+          Type.Number({ minimum: 0, description: "Seconds to wait; default 30 (agents.jobs.readyTimeoutSeconds)." }),
+        ),
+      },
+      {
+        description:
+          "Return once the job is ready (`log` or `port`, or both: the first wins). Not ready in time: it is killed " +
+          "and the call fails with its output; ended before: the call fails with its output.",
+      },
+    ),
+  ),
 });
 
 const waitParameters = Type.Object({
-  ids: Type.Optional(Type.Array(Type.String(), { description: "Job ids; default: every job of yours still running." })),
+  ids: Type.Optional(
+    Type.Array(Type.String(), { description: "Job ids or names; default: every job of yours still running." }),
+  ),
   timeoutMs: Type.Optional(Type.Integer({ minimum: 0, description: `Default ${WAIT_DEFAULT_MS}.` })),
 });
 
@@ -172,20 +270,81 @@ function installTools(pi: ExtensionAPI, background: Background): void {
     name: "job_start",
     label: "Background job",
     description:
-      "Starts a shell command in the background (`sh -c`, workspace folder) and returns its job id at once. When it " +
-      "ends you get its result as a message, even if idle. Use for long builds, tests, servers.",
+      "Starts a shell command in the background (`sh -c`, workspace folder) and returns its job id at once (with " +
+      "`ready`, once it is ready). When it ends you get its result as a message, even if idle. Use for long builds, " +
+      "tests, servers. Read one with `read job://<id-or-name>`.",
     parameters: startParameters,
-    async execute(toolCallId, params) {
+    async execute(toolCallId, params, signal) {
+      const ready = params.ready;
+      const invalid =
+        badPattern("notify", params.notify) ??
+        badPattern("ready.log", ready?.log) ??
+        (ready !== undefined && ready.log === undefined && ready.port === undefined
+          ? "`ready` needs `log` or `port`"
+          : undefined);
+      if (invalid !== undefined) return failure(invalid);
       try {
+        const name = params.name?.trim() || undefined;
         const job = (await host.callKernel("jobs.start", {
           workspaceId: host.init.workspaceId,
           command: params.command,
           toolCallId,
+          ...(name === undefined ? {} : { name }),
+          ...(params.notify === undefined ? {} : { notify: params.notify }),
         })) as { id: string };
-        background.track(job.id, params.command, params.name);
+        background.track(job.id);
+        const running = { async: { state: "running", jobId: job.id } };
+        if (ready === undefined) {
+          return {
+            content: [{ type: "text", text: `Started background job ${job.id}. Its result will arrive as a message.` }],
+            details: running,
+          };
+        }
+        const asked: JobReadyParams = {
+          jobId: job.id,
+          ...(ready.log === undefined ? {} : { log: ready.log }),
+          ...(ready.port === undefined ? {} : { port: ready.port }),
+          ...(ready.host === undefined ? {} : { host: ready.host }),
+          ...(ready.timeout === undefined ? {} : { timeoutMs: ready.timeout * 1000 }),
+        };
+        const { promise: aborted, resolve: abort } = Promise.withResolvers<undefined>();
+        signal?.addEventListener("abort", () => abort(undefined), { once: true });
+        if (signal?.aborted === true) abort(undefined);
+        const answer = await Promise.race([host.callKernel(AGENT_JOB_READY, asked) as Promise<JobReady>, aborted]);
+        const named = name === undefined ? job.id : `${job.id} (${name})`;
+        if (answer === undefined) {
+          return {
+            content: [{ type: "text", text: `Started background job ${named}; stopped waiting for it to be ready.` }],
+            details: running,
+          };
+        }
+        if (answer.ready) {
+          const how = answer.line === undefined ? `port ${answer.port} accepts` : `its output matched: ${answer.line}`;
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Background job ${named} is ready (${how}). It keeps running; its end will arrive as a message.`,
+              },
+            ],
+            details: running,
+          };
+        }
+        const seconds = (answer.waitedMs / 1000).toFixed(1);
+        let end = answer.job;
+        if (answer.reason === "timeout") {
+          await host.callKernel("jobs.kill", { jobId: job.id });
+          [end = answer.job] = await background.waitFor([job.id], KILLED_WAIT_MS, undefined);
+        } else {
+          background.track(job.id).reported = true;
+        }
+        const why =
+          answer.reason === "timeout" ? `was not ready after ${seconds}s and was killed` : "ended before it was ready";
         return {
-          content: [{ type: "text", text: `Started background job ${job.id}. Its result will arrive as a message.` }],
-          details: { async: { state: "running", jobId: job.id } },
+          content: [{ type: "text", text: `Background job ${named} ${why}.\n\n${describe(end)}` }],
+          // The end, when it came, so it is not reported again (AGT-327) nor counted as unread.
+          details: { async: { state: end.state, jobId: job.id }, jobs: end.state === "running" ? [] : [end] },
+          isError: true,
         };
       } catch (error) {
         return failure(error);
@@ -201,35 +360,18 @@ function installTools(pi: ExtensionAPI, background: Background): void {
     parameters: waitParameters,
     async execute(_toolCallId, params, signal) {
       try {
-        const ids = params.ids ?? (await background.awaited());
+        // Names become ids: the ends the host hears name their jobs by id.
+        const ids =
+          params.ids === undefined
+            ? await background.awaited()
+            : (await Promise.all(params.ids.map((ref) => background.read(ref, 0)))).map((job) => job.jobId);
         if (ids.length === 0) return text("No background job of yours is running.");
         const timeoutMs = Math.min(params.timeoutMs ?? WAIT_DEFAULT_MS, WAIT_MAX_MS);
-        const { promise: woken, resolve: wake } = Promise.withResolvers<void>();
-        const waiter = { ids: new Set(ids), wake };
-        background.waiters.add(waiter);
-        const timer = setTimeout(wake, timeoutMs);
-        // An abort that came while the kernel was asked for the jobs fired before this listener: it ends the wait too.
-        const abort = () => wake();
-        signal?.addEventListener("abort", abort, { once: true });
-        if (signal?.aborted === true) wake();
-        try {
-          // Ends heard before this call, or missed (a restarted host), are the kernel's to tell.
-          const now = await Promise.all(ids.map((id) => background.read(id, RESULT_CHARS)));
-          if (now.every((job) => job.state === "running")) await woken;
-        } finally {
-          clearTimeout(timer);
-          background.waiters.delete(waiter);
-          signal?.removeEventListener("abort", abort);
-        }
-        const jobs = await Promise.all(ids.map((id) => background.read(id, RESULT_CHARS)));
+        const jobs = await background.waitFor(ids, timeoutMs, signal);
         const ended = jobs.filter((job) => job.state !== "running");
         const running = jobs.filter((job) => job.state === "running");
-        for (const job of ended) {
-          // Tracked from now on if it was not, so a notice of its end coming later does not report it again.
-          background.track(job.jobId, job.command).reported = true;
-        }
-        const parts = ended.map((job) => describe(job, background.jobs.get(job.jobId)?.name));
-        if (running.length > 0) parts.push(`Still running: ${running.map((job) => job.jobId).join(", ")}.`);
+        const parts = ended.map(describe);
+        if (running.length > 0) parts.push(`Still running: ${running.map(label).join(", ")}.`);
         if (signal?.aborted === true) parts.unshift("Wait aborted.");
         else if (ended.length === 0) parts.unshift(`Timed out after ${timeoutMs} ms.`);
         // The ended jobs' ends, also for a `job_start` card rebuilt from the transcript after a reload (AGT-389).
@@ -256,6 +398,10 @@ export const backgroundFeature: ThreadFeature = {
     const background = backgroundOf(host);
     host.endpoint.handle(BACKGROUND_ENDED, (payload) => {
       background.ended(payload as BackgroundEnded);
+      return null;
+    });
+    host.endpoint.handle(BACKGROUND_NOTICE, (payload) => {
+      background.notice(payload as BackgroundNotice);
       return null;
     });
   },

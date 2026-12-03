@@ -86,4 +86,3 @@ Props are typed; the table names the main ones.
 | `ConfirmDialog` | A confirmation step: `isOpen`, `onOpenChange`, `title`, `message`, `confirmLabel`, `onConfirm`, `tone: "danger"`, `busy`, `error`. Use it for every confirmation. |
 | `Popover`, `PopoverDialog` | A non-modal overlay anchored to a trigger; a non-modal dialog in one, inside a `DialogTrigger`. |
 | `Tooltip` | `<TooltipTrigger><Button …/><Tooltip>hint</Tooltip></TooltipTrigger>`. |
-| `Spectrum`, `LivePanel` | The live voice spectrum and panel. |

@@ -180,7 +180,17 @@ describe("init files in the window", () => {
       test.host.commands.run("describe-key");
     });
     keys("Space", "n");
-    expect(fields()).toContainEqual(["normal:Space n", "bound in", "default keymap"]);
+    // The flavor's keys come from the user's init file; the core's few are the default keymap.
+    expect(fields()).toContainEqual([
+      "normal:Space n",
+      "bound in",
+      "the daemon's settings: the user's init.ts (ctx.keys.bind) or :set",
+    ]);
+    act(() => {
+      test.host.commands.run("describe-key");
+    });
+    keys("?");
+    expect(fields()).toContainEqual(["normal:?", "bound in", "default keymap"]);
     keys("Escape");
   });
 

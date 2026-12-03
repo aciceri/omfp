@@ -2,18 +2,43 @@
  * Settings declared in code (DMN-1203): what `ctx.settings` takes — the protocol's `Settings` values without the key
  * bindings, which `ctx.keys.bind` declares — checked where it is declared, and how declarations merge. Shared by the
  * hosts (a declaration is checked before it reaches the kernel) and the kernel (`settings.set`, the effective
- * settings). `ui` and `daemon` are daemon-wide: only the user's init file declares them, and the kernel reads them from
- * the user host (DMN-1205); `agents` is per workspace (DMN-1204).
+ * settings). `ui`, `daemon` and `threads` are daemon-wide: only the user's init file declares them, and the kernel reads
+ * them from the user host (DMN-1205); `agents` is per workspace (DMN-1204).
  */
 
-import type { AgentsSettings, DaemonSettings, UiSettings } from "@omfp/protocol";
+import type {
+  AgentCompactionSettings,
+  AgentJobsSettings,
+  AgentRetrySettings,
+  AgentSubagentsSettings,
+  AgentsSettings,
+  DaemonSettings,
+  ThreadsSettings,
+  UiSettings,
+} from "@omfp/protocol";
+import type { ThreadInit } from "../contracts.ts";
 
 /** What `ctx.settings` declares; an absent value leaves the earlier declaration (or the default), `null` the default. */
 export interface DeclaredSettings {
   ui?: UiSettings;
   daemon?: DaemonSettings;
   agents?: AgentsSettings;
+  threads?: ThreadsSettings;
 }
+
+/** `agents.compaction`, `agents.retry`, `agents.jobs` or `agents.subagents` as checked: the keys of any. */
+type Knobs = AgentCompactionSettings & AgentRetrySettings & AgentJobsSettings & AgentSubagentsSettings;
+
+/**
+ * What `ctx.settings` takes: `DeclaredSettings`, where `agents.compaction` and `agents.retry` may also be `true` or
+ * `false`, short for `{ enabled }` (AGT-434, AGT-435).
+ */
+export type SettingsDeclaration = Omit<DeclaredSettings, "agents"> & {
+  agents?: Omit<AgentsSettings, "compaction" | "retry"> & {
+    compaction?: boolean | AgentCompactionSettings | null;
+    retry?: boolean | AgentRetrySettings | null;
+  };
+};
 
 /**
  * How deep child threads nest without `agents.maxDepth` (AGT-384, AGT-411, AGT-420): a thread at a depth below it may
@@ -24,6 +49,10 @@ export const DEFAULT_MAX_DEPTH = 2;
 export const MAX_DEPTH_LIMIT = 8;
 /** How long archived threads stay without `daemon.deleteArchivedAfter` (DMN-395). */
 export const DEFAULT_DELETE_ARCHIVED_AFTER = "7d";
+/** Resumes after crashes of one thread's host allowed within the window, without `threads.autoResumeCrashLimit`. */
+export const DEFAULT_AUTO_RESUME_CRASH_LIMIT = 3;
+/** That window in minutes, without `threads.autoResumeCrashWindowMinutes`. */
+export const DEFAULT_AUTO_RESUME_CRASH_WINDOW_MINUTES = 10;
 
 /** Accepted `ui.fontSize` values in px. */
 const FONT_SIZE = { min: 10, max: 28 };
@@ -53,34 +82,6 @@ const UI_ENUMS: Partial<Record<keyof UiSettings, readonly string[]>> = {
     "accent",
     "matugen",
   ],
-  liveVoice: [
-    "arbor",
-    "aube",
-    "breeze",
-    "bubbie",
-    "cove",
-    "ember",
-    "haetsal",
-    "hanul",
-    "himari",
-    "juniper",
-    "leher",
-    "maple",
-    "marin",
-    "miko",
-    "neer",
-    "porto",
-    "rindo",
-    "rio",
-    "rivage",
-    "selva",
-    "sol",
-    "sonna",
-    "spruce",
-    "tinta",
-    "vale",
-    "viola",
-  ],
 };
 const UI_KEYS: readonly (keyof UiSettings)[] = [
   "density",
@@ -91,7 +92,6 @@ const UI_KEYS: readonly (keyof UiSettings)[] = [
   "showXdevNotices",
   "skin",
   "recentThreads",
-  "liveVoice",
   "fonts",
 ];
 
@@ -107,13 +107,17 @@ export function checkSettings(value: unknown): DeclaredSettings {
     if (key === "ui") settings.ui = checkUi(part);
     else if (key === "daemon") settings.daemon = checkDaemon(part);
     else if (key === "agents") settings.agents = checkAgents(part);
+    else if (key === "threads") settings.threads = checkThreads(part);
     else if (key === "keymap") throw new TypeError("`keymap` is no setting: bind keys with ctx.keys.bind");
-    else throw new TypeError(`unknown key \`${key}\`: settings are \`ui\`, \`daemon\` and \`agents\``);
+    else throw new TypeError(`unknown key \`${key}\`: settings are \`ui\`, \`daemon\`, \`agents\` and \`threads\``);
   }
   return settings;
 }
 
-/** `patch` over `base`: its absent values keep `base`'s, its `null` ones remove them; `ui.fonts` merges by font. */
+/**
+ * `patch` over `base`: its absent values keep `base`'s, its `null` ones remove them; `ui.fonts`, `agents.compaction`
+ * and `agents.retry` merge by key.
+ */
 export function mergeSettings(base: DeclaredSettings, patch: DeclaredSettings): DeclaredSettings {
   const ui = merged(base.ui, patch.ui);
   if (ui !== undefined && patch.ui?.fonts != null) {
@@ -123,10 +127,19 @@ export function mergeSettings(base: DeclaredSettings, patch: DeclaredSettings): 
   }
   const daemon = merged(base.daemon, patch.daemon);
   const agents = merged(base.agents, patch.agents);
+  const threads = merged(base.threads, patch.threads);
+  for (const key of ["compaction", "retry", "jobs", "subagents"] as const) {
+    const patched = patch.agents?.[key] as Knobs | null | undefined;
+    if (agents === undefined || patched == null) continue;
+    const knobs = merged<Knobs>((base.agents?.[key] ?? undefined) as Knobs | undefined, patched);
+    if (knobs === undefined) delete agents[key];
+    else agents[key] = knobs;
+  }
   return {
     ...(ui === undefined ? {} : { ui }),
     ...(daemon === undefined ? {} : { daemon }),
     ...(agents === undefined ? {} : { agents }),
+    ...(threads === undefined ? {} : { threads }),
   };
 }
 
@@ -202,14 +215,60 @@ function checkDaemon(value: unknown): DaemonSettings {
   return daemon;
 }
 
+/**
+ * `threads` (DMN-1228, DMN-1229): `autoResume` true or false, `autoResumeCrashLimit` a whole number from 0,
+ * `autoResumeCrashWindowMinutes` one from 1; each `null` restores the default.
+ */
+function checkThreads(value: unknown): ThreadsSettings {
+  const threads: Record<string, boolean | number | null> = {};
+  for (const [key, field] of Object.entries(table(value, "`threads`"))) {
+    if (field === undefined) continue;
+    if (key === "autoResume") {
+      if (field !== null && typeof field !== "boolean")
+        throw new TypeError("`threads.autoResume` must be true or false");
+    } else if (key === "autoResumeCrashLimit" || key === "autoResumeCrashWindowMinutes") {
+      const least = key === "autoResumeCrashLimit" ? 0 : 1;
+      const whole = typeof field === "number" && Number.isSafeInteger(field) && field >= least;
+      if (field !== null && !whole) throw new TypeError(`\`threads.${key}\` must be a whole number from ${least}`);
+    } else {
+      throw new TypeError(
+        `unknown key \`threads.${key}\`: it takes autoResume, autoResumeCrashLimit, autoResumeCrashWindowMinutes`,
+      );
+    }
+    threads[key] = field as boolean | number | null;
+  }
+  // Each key was checked above.
+  return threads as ThreadsSettings;
+}
+
+/**
+ * The knobs of `agents.compaction` and `agents.retry` (AGT-434, AGT-435): pi's own, by the key omfp declares them; of
+ * `agents.jobs` (AGT-461, AGT-462) and `agents.subagents` (AGT-467): omfp's.
+ */
+const KNOBS = {
+  compaction: ["reserveTokens", "keepRecentTokens"],
+  retry: ["maxRetries", "baseDelayMs", "maxDelayMs"],
+  jobs: ["readyTimeoutSeconds", "notifyMaxLines", "notifyWindowSeconds"],
+  subagents: ["budgetNoticePercent", "budgetStopPercent"],
+} as const;
+
+/** The knob tables that also take `enabled`, and `true` or `false` for `{ enabled }`. */
+const SWITCHED: readonly string[] = ["compaction", "retry"];
+
 function checkAgents(value: unknown): AgentsSettings {
   const agents: AgentsSettings = {};
   for (const [key, field] of Object.entries(table(value, "`agents`"))) {
-    if (key !== "maxDepth" && key !== "codemode") throw new TypeError(`unknown key \`agents.${key}\``);
+    if (key !== "maxDepth" && key !== "codemode" && !Object.hasOwn(KNOBS, key)) {
+      throw new TypeError(`unknown key \`agents.${key}\``);
+    }
     if (field === undefined) continue;
     if (key === "codemode") {
       if (field !== null && typeof field !== "boolean") throw new TypeError("`agents.codemode` must be true or false");
       agents.codemode = field;
+      continue;
+    }
+    if (key !== "maxDepth") {
+      agents[key as keyof typeof KNOBS] = field === null ? null : checkKnobs(key as keyof typeof KNOBS, field);
       continue;
     }
     const depth = typeof field === "number" && Number.isInteger(field) && field >= 1 && field <= MAX_DEPTH_LIMIT;
@@ -218,6 +277,58 @@ function checkAgents(value: unknown): AgentsSettings {
     agents.maxDepth = field as number | null;
   }
   return agents;
+}
+
+/**
+ * A knob table: an object of its knobs (and `enabled`, for `compaction` and `retry`, which also take `true`/`false`
+ * for `{ enabled }`).
+ */
+function checkKnobs(key: keyof typeof KNOBS, value: unknown): Knobs {
+  const switched = SWITCHED.includes(key);
+  if (switched && typeof value === "boolean") return { enabled: value };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError(`\`agents.${key}\` must be ${switched ? "true, false or " : ""}an object`);
+  }
+  const out: Record<string, number | boolean | null> = {};
+  for (const [knob, field] of Object.entries(value)) {
+    if (field === undefined) continue;
+    if (switched && knob === "enabled") {
+      if (field !== null && typeof field !== "boolean") {
+        throw new TypeError(`\`agents.${key}.enabled\` must be true or false`);
+      }
+    } else if ((KNOBS[key] as readonly string[]).includes(knob)) {
+      const whole = typeof field === "number" && Number.isSafeInteger(field) && field >= 0;
+      if (field !== null && !whole) throw new TypeError(`\`agents.${key}.${knob}\` must be a whole number from 0`);
+    } else {
+      const keys = [...(switched ? ["enabled"] : []), ...KNOBS[key]].join(", ");
+      throw new TypeError(`unknown key \`agents.${key}.${knob}\`: it takes ${keys}`);
+    }
+    out[knob] = field as number | boolean | null;
+  }
+  // Each key was checked against its kind above.
+  return out as Knobs;
+}
+
+/**
+ * What a thread's host takes from its workspace's `agents` when it starts (AGT-411, AGT-412, AGT-434, AGT-435): the
+ * depth limit, `codemode`, and pi's automatic compaction and retries, on unless `enabled` is `false`, with the knobs
+ * set (pi's defaults for the others). A change restarts the workspace's idle threads (`features/settings.ts`).
+ */
+export function hostSettings(
+  agents: AgentsSettings | undefined,
+): Pick<ThreadInit, "maxDepth" | "codemode" | "compaction" | "retry"> {
+  return {
+    maxDepth: agents?.maxDepth ?? DEFAULT_MAX_DEPTH,
+    codemode: agents?.codemode ?? true,
+    compaction: { ...withoutNulls(agents?.compaction), enabled: agents?.compaction?.enabled ?? true },
+    retry: { ...withoutNulls(agents?.retry), enabled: agents?.retry?.enabled ?? true },
+  };
+}
+
+function withoutNulls<T extends object>(value: T | null | undefined): { [K in keyof T]?: Exclude<T[K], null> } {
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, field]) => field != null)) as {
+    [K in keyof T]?: Exclude<T[K], null>;
+  };
 }
 
 /** `deleteArchivedAfter` normalized (`7d`, `never`); throws on a wrong one (DMN-395). */

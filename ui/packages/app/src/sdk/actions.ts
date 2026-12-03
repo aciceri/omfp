@@ -49,13 +49,12 @@ export interface ThreadActions {
    * for retry. */
   sendDraft(): Promise<boolean>;
   /**
-   * The draft thread's mic (UI-023, UI-180): opens the microphone at once, then, once `ready` resolves (the images
-   * being read are in), creates the daemon thread as {@link ThreadActions.sendDraft} does — the draft's message, if
-   * any, its first one — and starts a live session on it (`useLive`'s `start`). A draft left or replaced by another
-   * workspace's meanwhile creates nothing. A failure before the thread exists is reported and keeps the draft; once it
-   * exists, the thread's live panel shows it (UI-186).
+   * Creates the daemon thread as {@link ThreadActions.sendDraft} does — the draft's message, if any, its first one,
+   * an empty draft too — then selects it; resolves to its id, `undefined` when that failed (reported, the draft kept).
+   * `created` hears of the thread before it is selected. A window module's draft button uses it (the live voice's mic
+   * makes the thread to talk to, UI-023).
    */
-  startDraftLive(ready?: Promise<unknown>): Promise<void>;
+  createDraft(created?: (threadId: string) => void): Promise<string | undefined>;
   archive(threadId: string): Promise<void>;
   unarchive(threadId: string): Promise<void>;
   /** Immediately deletes the thread and its history, keeping its workspace (UI-026). */
@@ -93,6 +92,14 @@ export function errorMessage(error: unknown): string {
   }
   const tail = error instanceof CallError ? stderrTail(error) : undefined;
   return tail === undefined ? error.message : `${error.message}\n${tail}`;
+}
+
+/** The daemon's own message of a failed call, without its code; any other error's message. */
+export function daemonMessage(error: unknown): string {
+  if (error instanceof CallError && error.failure.kind === "daemon") {
+    return error.failure.error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** The `stderrTail` of a daemon error's details, trimmed; `undefined` when it has none. */
@@ -260,10 +267,10 @@ function openDraft(host: OmfpHost, workspaceId: string): void {
 
 /**
  * Creates the daemon thread of the draft with its message (text, images or both) as the first one, then selects it;
- * resolves to its id. Without a message nothing is created, unless `empty` (the draft's mic). A failed creation keeps
- * the draft; a failed first prompt carrying a surviving thread ID transfers the unsent draft there for retry. Failures
- * are reported. {@link DRAFT_CREATING} holds the draft read-only meanwhile, also once the mic's live start ended.
- * `created` hears of the thread before it is selected (the mic's start keeps its session for it).
+ * resolves to its id. Without a message nothing is created, unless `empty` ({@link ThreadActions.createDraft}). A
+ * failed creation keeps the draft; a failed first prompt carrying a surviving thread ID transfers the unsent draft
+ * there for retry. Failures are reported. {@link DRAFT_CREATING} holds the draft read-only meanwhile. `created` hears
+ * of the thread before it is selected.
  */
 async function createFromDraft(
   host: OmfpHost,
@@ -427,19 +434,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
     openDraft: (workspaceId) => openDraft(host, workspaceId),
     discardDraft: () => discardDraft(host),
     sendDraft: async () => (await createFromDraft(host, false)) !== undefined,
-    startDraftLive: (ready) => {
-      const workspaceId = window.get(DRAFT_THREAD)?.workspaceId;
-      return host.live.start({
-        create: async ({ running, created }) => {
-          await ready;
-          // A start ended meanwhile (the mic pressed again, another thread or draft shown, the page left) creates nothing.
-          return running() ? createFromDraft(host, true, created) : undefined;
-        },
-        fail: (message) => reportError(host, message),
-        // The draft the mic was pressed in: not another workspace's opened since, nor dismissed.
-        shown: () => workspaceId !== undefined && window.get(DRAFT_THREAD)?.workspaceId === workspaceId,
-      });
-    },
+    createDraft: (created) => createFromDraft(host, true, created),
     archive: (threadId) => closeThread(host, "threads.archive", threadId),
     unarchive: (threadId) => attempt(() => client.call("threads.unarchive", { threadId })),
     remove: (threadId) => closeThread(host, "threads.delete", threadId),

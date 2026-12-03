@@ -218,6 +218,8 @@ export interface CompactionResult {
   summary: string;
   firstKeptEntryId: string;
   tokensBefore: number;
+  /** pi's estimate of the context once compacted. */
+  estimatedTokensAfter?: number;
   details?: JsonValue;
 }
 
@@ -278,6 +280,7 @@ const compactionResult = record<CompactionResult>({
   summary: str,
   firstKeptEntryId: str,
   tokensBefore: int,
+  estimatedTokensAfter: optional(int),
   details: optional(json),
 });
 

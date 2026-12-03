@@ -336,6 +336,8 @@ function applyViewsEvent(views: ViewsState, event: ViewsEvent): ViewsState {
       return { ...views, manifest: event.manifest ?? null, error: event.error ?? null };
     case "views_widgets":
       return { ...views, widgets: event.widgets };
+    case "views_methods":
+      return { ...views, methods: event.methods };
     case "views_keymap":
       return { ...views, keymap: event.keymap, keymapError: event.error ?? null };
     case "views_init":
@@ -762,6 +764,7 @@ export class Model implements ModelView {
         break;
       case "views_manifest":
       case "views_widgets":
+      case "views_methods":
       case "views_keymap":
       case "views_init":
       case "widget_stored":

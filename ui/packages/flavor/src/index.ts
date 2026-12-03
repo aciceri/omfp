@@ -1,0 +1,110 @@
+/**
+ * `@omfp/flavor`: omfp's default flavor, everything opinionated over the minimal core, as one cordis plugin the starter
+ * `init.ts` loads:
+ *
+ * ```ts
+ * import flavor from "@omfp/flavor";
+ * export default (ctx) => {
+ *   ctx.plugin(flavor, { web: { private: false } });
+ * };
+ * ```
+ *
+ * Its parts, each an option (`false` leaves it out, an object configures it) and each exported as its own plugin for a
+ * fork to pick from:
+ *
+ * - `layout` (`layout.ts`): the default view and the shell's slots (threads column, view tabs, phone bar);
+ * - `keys` (`keys.ts`): vim-style moves, the `Space` leader, the composer's readline keys;
+ * - `settings` (`settings.ts`): omfp's own look, Crush and Synth;
+ * - `widgets` (`widgets.ts`): the ready widgets (terminal, jobs, todos, changes, …), as `omfp:<name>`;
+ * - `web` (`web.ts`): `https://` and `http://` pages for agents' `read`, as Markdown;
+ * - `github` (`github.ts`): `pr://` and `issue://` through `gh`;
+ * - `activity` (`activity.ts`): each workspace's log of what its agents did through omfp (`activity.list`, shown by
+ *   `omfp:activity`), `{ keep }` entries in the plugin's data folder;
+ * - `predict` (`predict.ts`): the composer's word completion (`prompts.predict_word`), learned from the prompts the
+ *   user sent;
+ * - `live` (`live/`): live voice with Codex realtime, `{ voice, endpoint }`: the composer's mic and live panel, and the
+ *   call that hands the voice's requests to the thread's agent.
+ *
+ * Load it from the user's init file: the layout, keys and look then reach every window daemon-wide, and the URI
+ * schemes, the activity log and word completion every workspace (they load in workspace hosts only,
+ * `inject: ["omfp"]`); live voice runs daemon-wide in the user host (`inject: ["auth"]`).
+ */
+
+import type { Context } from "../../daemon/src/workspace/api.ts";
+import { type ActivityOptions, activity } from "./activity.ts";
+import { type GithubOptions, github } from "./github.ts";
+import { keys } from "./keys.ts";
+import { type LayoutOptions, layout } from "./layout.ts";
+import { type LiveOptions, live } from "./live/index.ts";
+import { type PredictOptions, predict } from "./predict.ts";
+import { settings } from "./settings.ts";
+import { type WebOptions, web } from "./web.ts";
+import { type WidgetsOptions, widgets } from "./widgets.ts";
+
+export { BINDINGS, type FlavorBinding } from "./keys.ts";
+export { DEFAULT_LAYOUT, type LayoutOptions, SLOTS, type SlotName } from "./layout.ts";
+export type { LiveThread, LiveVoice } from "./live/types.ts";
+export { THREADS, UI } from "./settings.ts";
+export type { ActivityEntry, ActivityPage, ListActivityParams } from "./widgets/activity/types.ts";
+export { WIDGETS, type WidgetsOptions, widgetEntry } from "./widgets.ts";
+export type { ActivityOptions, GithubOptions, LiveOptions, PredictOptions, WebOptions };
+
+/** The flavor's options: one per part; `false` leaves it out. */
+export interface FlavorOptions {
+  layout?: boolean | LayoutOptions;
+  keys?: boolean;
+  settings?: boolean;
+  widgets?: boolean | WidgetsOptions;
+  web?: boolean | WebOptions;
+  github?: boolean | GithubOptions;
+  activity?: boolean | ActivityOptions;
+  predict?: boolean | PredictOptions;
+  live?: boolean | LiveOptions;
+}
+
+/** A part's options: `undefined` (default on) and `true` its defaults, an object those, `false` off. */
+function optionsOf<T extends object>(value: boolean | T | undefined): T | undefined {
+  if (value === false) return undefined;
+  return value === true || value === undefined ? ({} as T) : value;
+}
+
+/** The layout part. */
+export const layoutPlugin = { name: "flavor-layout", apply: layout };
+/** The keys part. */
+export const keysPlugin = { name: "flavor-keys", apply: keys };
+/** The settings part. */
+export const settingsPlugin = { name: "flavor-settings", apply: settings };
+/** The widgets part. */
+export const widgetsPlugin = { name: "flavor-widgets", apply: widgets };
+/** The `https://` and `http://` part; workspace hosts only. */
+export const webPlugin = { name: "flavor-web", inject: ["omfp"], apply: web };
+/** The `pr://` and `issue://` part; workspace hosts only. */
+export const githubPlugin = { name: "flavor-github", inject: ["omfp"], apply: github };
+/** The activity log part; workspace hosts only. */
+export const activityPlugin = { name: "flavor-activity", inject: ["omfp"], apply: activity };
+/** The word completion part; workspace hosts only. */
+export const predictPlugin = { name: "flavor-predict", inject: ["omfp"], apply: predict };
+/** The live voice part; the user host only. */
+export const livePlugin = { name: "flavor-live", inject: ["auth"], apply: live };
+
+function apply(ctx: Context, options: FlavorOptions = {}): void {
+  const layoutOptions = optionsOf(options.layout);
+  if (layoutOptions !== undefined) ctx.plugin(layoutPlugin, layoutOptions);
+  if (options.keys !== false) ctx.plugin(keysPlugin);
+  if (options.settings !== false) ctx.plugin(settingsPlugin);
+  const widgetsOptions = optionsOf(options.widgets);
+  if (widgetsOptions !== undefined) ctx.plugin(widgetsPlugin, widgetsOptions);
+  const webOptions = optionsOf(options.web);
+  if (webOptions !== undefined) ctx.plugin(webPlugin, webOptions);
+  const githubOptions = optionsOf(options.github);
+  if (githubOptions !== undefined) ctx.plugin(githubPlugin, githubOptions);
+  const activityOptions = optionsOf(options.activity);
+  if (activityOptions !== undefined) ctx.plugin(activityPlugin, activityOptions);
+  const predictOptions = optionsOf(options.predict);
+  if (predictOptions !== undefined) ctx.plugin(predictPlugin, predictOptions);
+  const liveOptions = optionsOf(options.live);
+  if (liveOptions !== undefined) ctx.plugin(livePlugin, liveOptions);
+}
+
+/** The flavor: `ctx.plugin(flavor, options)`. */
+export default { name: "flavor", apply };

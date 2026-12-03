@@ -51,10 +51,13 @@ export function install(k: KernelContext): void {
     k.workspaces.remove(workspace.id);
     return {};
   });
-  k.methods.define("workspace.call", (raw) => {
+  k.methods.define("workspace.call", (raw, call) => {
     const params = new Params("workspace.call", raw);
     const workspace = k.workspaces.require(params.string("workspaceId"));
-    return workspace.call(params.string("method"), params.raw("params") ?? null);
+    return workspace.call(params.string("method"), params.raw("params") ?? null, {
+      client: call.client,
+      window: call.connection,
+    });
   });
 }
 

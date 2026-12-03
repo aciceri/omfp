@@ -4,10 +4,11 @@
  *
  * - the workspace's `deny` blocks the call, its `{ ask }` asks the user that question (a confirm card);
  * - otherwise the mode decides. Only the tools known to change nothing ({@link READ_ONLY_TOOLS}, the workspace's
- *   declared tools marked `readOnly`, and `omfp_call` of a method that only reads, or only tells or shows the user
- *   something about the thread) run without asking; every other tool (the shell, jobs, evals, window code,
- *   `omfp_call` of any other method, MCP tools, extension tools, tools added later) may write or execute, so: `yolo`
- *   runs everything; `write` runs file edits (`edit`, `write`) and asks before the rest;
+ *   declared tools marked `readOnly` or whose `readOnly` function says so of this call, and `omfp_call` of a method
+ *   that only reads, or only tells or shows the user something about the thread) run without asking; every other
+ *   tool (the shell, jobs, evals, window code, `omfp_call` of any other method, MCP tools, extension tools, tools
+ *   added later) may write or execute, so: `yolo` runs everything; `write` runs file edits (`edit`, `write`) and asks
+ *   before the rest;
  *   `always-ask` asks before edits too; `always-ask-cached` asks like `always-ask` but the user may allow a tool (an
  *   `omfp_call` method) for the rest of the session.
  *
@@ -94,7 +95,7 @@ export const approvals: ThreadFeature = {
     const allowed = new Set<string>();
     let allowedIn: ApprovalDecision["mode"] | undefined;
     pi.on("tool_call", async (event, ctx: ExtensionContext) => {
-      const { mode, decision, reason } = (await host.callKernel(DECIDE_METHOD, {
+      const { mode, decision, reason, readOnly } = (await host.callKernel(DECIDE_METHOD, {
         threadId: host.init.threadId,
         tool: event.toolName,
         args: event.input,
@@ -110,7 +111,9 @@ export const approvals: ThreadFeature = {
         const confirmed = await ctx.ui.confirm("Allow this tool call?", `${decision.ask}\n\n${what}`, dialog);
         return confirmed ? undefined : { block: true, reason: "Denied: the user did not allow this tool call." };
       }
-      if (!modeAsks(mode, event.toolName, event.input) || readOnlyTool(host, event.toolName)) return undefined;
+      if (readOnly || !modeAsks(mode, event.toolName, event.input) || readOnlyTool(host, event.toolName)) {
+        return undefined;
+      }
       // An `omfp_call` is allowed per method: allowing `threads.list` must not allow `terminals.start`.
       const key = calledMethod(event.toolName, event.input) ?? event.toolName;
       if (mode === "always-ask-cached" && allowed.has(key)) return undefined;

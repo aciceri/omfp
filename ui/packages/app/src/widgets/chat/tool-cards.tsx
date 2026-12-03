@@ -1119,6 +1119,16 @@ function Subagent({ agent }: { agent: SubagentRun }): ReactNode {
           {agent.status}
         </Badge>
         {agent.tools > 0 && <span className="omfp-tool-card__meta">{text.tools(agent.tools)}</span>}
+        {agent.budget !== undefined && (
+          <span className="omfp-tool-card__meta" data-testid="subagent-budget">
+            {text.budget(agent.budget.requests, agent.budget.budget)}
+          </span>
+        )}
+        {agent.effort !== undefined && (
+          <span className="omfp-tool-card__meta" data-testid="subagent-effort">
+            {text.effort(agent.effort)}
+          </span>
+        )}
       </div>
       <p className="omfp-tool-card__task">{agent.task}</p>
       {agent.activity !== undefined && (

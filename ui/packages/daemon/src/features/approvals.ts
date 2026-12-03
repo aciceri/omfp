@@ -5,7 +5,9 @@
  * workspace host itself (`workspace.tool_before`, the host started first when it is down): the kernel's copy of the
  * registry is empty while the host is down, so it cannot tell a workspace without hooks from one it cannot reach. A
  * hook that fails, or a host that cannot answer, denies the call: a broken guard never lets a call through. The host
- * applies both (`pi/features/approvals.ts`).
+ * applies both (`pi/features/approvals.ts`). For a declared tool whose `readOnly` is a function (DMN-1214), the
+ * kernel asks the workspace host whether the call changes nothing (`workspace.tool_read_only`) unless the mode is
+ * `yolo`, and says so in the decision.
  *
  * The mode is set with `rememberApprovalMode`, which the owners of `threads.create` and `threads.update`
  * (`approvalMode`) call, and read with `approvalMode` (`thread.session`'s `approvalMode`); every thread summary
@@ -27,6 +29,8 @@ export interface ApprovalDecision {
   /** The workspace's hooks: run it, refuse it (`reason` says why), or ask the user this question first. */
   decision: ToolDecision;
   reason?: string;
+  /** The call changes nothing by its declared tool's `readOnly` function (DMN-1214): it runs without asking. */
+  readOnly?: true;
 }
 
 export const APPROVAL_MODES: readonly ApprovalMode[] = ["yolo", "write", "always-ask", "always-ask-cached"];
@@ -82,9 +86,16 @@ export function install(k: KernelContext): void {
         WorkspaceMethods.toolBefore,
         toolCall,
       )) as ToolDecision;
-      return decision === "deny"
-        ? { mode, decision, reason: "the workspace's tool/before hook refused it" }
-        : { mode, decision };
+      if (decision === "deny") return { mode, decision, reason: "the workspace's tool/before hook refused it" };
+      const perCall = thread.workspace.registry.tools.some(
+        (tool) => tool.name === toolCall.tool && tool.readOnly === "per-call",
+      );
+      // Only a mode that may ask needs to know; a function that cannot answer leaves the call to the mode.
+      const readOnly =
+        perCall &&
+        mode !== "yolo" &&
+        (await k.workspaces.call(thread.workspace.id, WorkspaceMethods.toolReadOnly, toolCall).catch(() => false));
+      return readOnly === true ? { mode, decision, readOnly } : { mode, decision };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { mode, decision: "deny", reason: `the workspace's tool/before hooks could not decide: ${message}` };

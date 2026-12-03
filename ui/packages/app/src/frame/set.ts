@@ -1,21 +1,13 @@
 /**
  * `:set <key>=<value>` (UI-097): one setting of the daemon's `ui` or keymap, sent with `settings.set`: it lasts until
  * the daemon restarts or the init files reload (DMN-1206). Keys: `density`, `font_size` (px, 10..=28), `motion`,
- * `notifications`, `theme` (UI-510), `skin` (UI-794), `recent_threads` (0..=100 or `all`, UI-996), `live_voice`
- * (UI-999), `fonts.prose|ui|code`, `keymap.<keys>` (normal mode) and `keymap.<mode>.<keys>`; a keymap value is a
+ * `notifications`, `theme` (UI-510), `skin` (UI-794), `recent_threads` (0..=100 or `all`, UI-996),
+ * `fonts.prose|ui|code`, `keymap.<keys>` (normal mode) and `keymap.<mode>.<keys>`; a keymap value is a
  * command id, `""` removes the binding. `delete_archived_after` (UI-099) is the daemon's `daemon.deleteArchivedAfter`:
  * how long a thread stays archived before the daemon deletes it (`<n>m`, `<n>h`, `<n>d`, `<n>w`, `never` or `0`).
  */
 
-import type {
-  BuiltinTheme,
-  Density,
-  LiveVoice,
-  Motion,
-  NotificationMode,
-  SetSettingsParams,
-  Skin,
-} from "@omfp/protocol";
+import type { BuiltinTheme, Density, Motion, NotificationMode, SetSettingsParams, Skin } from "@omfp/protocol";
 import { type Mode, normalizeKeys } from "../keymap/keymap.ts";
 import { type ColorScheme, FONT_SIZE_MAX, FONT_SIZE_MIN, RECENT_THREADS_MAX } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
@@ -48,35 +40,6 @@ export const THEMES: readonly BuiltinTheme[] = [
 ];
 /** The skins (UI-794): Crush (the default) and the opt-in boring one. */
 export const SKINS: readonly Skin[] = ["crush", "boring"];
-/** omp's realtime voices (UI-999, PRT-228), in omp's order; `sol` is omp's default. */
-export const VOICES: readonly LiveVoice[] = [
-  "arbor",
-  "aube",
-  "breeze",
-  "bubbie",
-  "cove",
-  "ember",
-  "haetsal",
-  "hanul",
-  "himari",
-  "juniper",
-  "leher",
-  "maple",
-  "marin",
-  "miko",
-  "neer",
-  "porto",
-  "rindo",
-  "rio",
-  "rivage",
-  "selva",
-  "sol",
-  "sonna",
-  "spruce",
-  "tinta",
-  "vale",
-  "viola",
-];
 const FONT_ROLES: readonly FontRole[] = ["prose", "ui", "code"];
 const MODES: readonly Mode[] = ["normal", "threads", "view", "insert", "cmdline"];
 /** `delete_archived_after`'s values (DMN-395): minutes, hours, days or weeks, or `never` (also `0`). */
@@ -92,7 +55,6 @@ export const SET_KEYS: readonly string[] = [
   ...SKINS.map((skin) => `skin=${skin}`),
   "recent_threads=",
   "recent_threads=all",
-  ...VOICES.map((voice) => `live_voice=${voice}`),
   ...FONT_ROLES.map((role) => `fonts.${role}=`),
   "delete_archived_after=",
   "delete_archived_after=never",
@@ -165,10 +127,6 @@ export function parseSet(line: string): ParsedSet {
   if (key === "skin") {
     const skin = SKINS.find((candidate) => candidate === value);
     return skin === undefined ? invalid(key, value) : { ok: true, patch: { ui: { skin } } };
-  }
-  if (key === "live_voice") {
-    const liveVoice = VOICES.find((candidate) => candidate === value);
-    return liveVoice === undefined ? invalid(key, value) : { ok: true, patch: { ui: { liveVoice } } };
   }
   if (key === "recent_threads") {
     if (value === "all") {

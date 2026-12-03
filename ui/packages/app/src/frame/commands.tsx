@@ -7,7 +7,7 @@
  * density and `:set` (daemon settings, UI-094, UI-097), the
  * view switch (UI-101), the next and previous view (UI-302) and `:view-reset` (UI-107, UI-430), adding a widget to the view
  * (UI-300), copying a widget into the workspace (UI-106) and
- * the current workspace's declared jobs (UI-745); muting this window's live voice session (UI-530); the selected
+ * the current workspace's declared jobs (UI-745); the selected
  * thread's approval mode (UI-1050).
  */
 
@@ -39,7 +39,7 @@ import {
 import { strings } from "../strings/index.ts";
 import { applyUserTheme, effectiveTheme, THEME_ATTRIBUTE, userTheme } from "../theme/theme.ts";
 import { displayTitle, isArchived, nextNeedingAttention, spawnerOf } from "../vm/threads.ts";
-import { DENSITIES, parseSet, parseTheme, SET_KEYS, themeArgs, VOICES } from "./set.ts";
+import { DENSITIES, parseSet, parseTheme, SET_KEYS, themeArgs } from "./set.ts";
 
 /** The path the focused element or its nearest ancestor carries for `:open` (`data-omfp-path`, UI-116). */
 function focusedPath(element: Element | null): { path: string; options: OpenFileOptions } | undefined {
@@ -412,16 +412,6 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     enabled: () => live() && supports(host, "thread.compact"),
     run: (args) => onSelected((threadId) => actions.compact(threadId, args.join(" ")))(),
   });
-  // `:mute` (UI-530): Space and the Mute button of the live panel (UI-183), for the `:` line, the phone's commands
-  // sheet (UI-462) and keymap.json.
-  useCommand({
-    id: "live.mute",
-    title: titles.liveMute,
-    description: titles.liveMuteDescription,
-    aliases: ["mute"],
-    enabled: () => host.live.getSnapshot().local.kind === "running",
-    run: () => host.live.toggleMute(),
-  });
   useCommand({
     id: "thread.nextAttention",
     title: titles.nextAttention,
@@ -501,21 +491,6 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
       const chosen = DENSITIES.find((candidate) => candidate === density);
       if (chosen !== undefined) {
         void setSettings({ ui: { density: chosen } });
-      }
-    },
-  });
-  useCommand({
-    // UI-999: the voice of the next live sessions, every window's (`[ui] live_voice`).
-    id: "live.voice",
-    title: titles.voice,
-    aliases: ["voice"],
-    args: () => VOICES,
-    run: ([voice = ""]) => {
-      const parsed = parseSet(`live_voice=${voice}`);
-      if (parsed.ok) {
-        void setSettings(parsed.patch);
-      } else {
-        reportError(host, new Error(parsed.error));
       }
     },
   });

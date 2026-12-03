@@ -5,7 +5,8 @@
  *
  * - TST-070: CI runs on pushes to master and on pull requests; each recipe job sets up the dev shell and runs only `nix
  *   develop -c just <recipe>`; every recipe `just ci` runs has a job that runs it on pull requests too (no `if:`), and
- *   no job runs a recipe `just ci` does not.
+ *   no job runs a recipe `just ci` does not. A job may run `mutants-gate` as its shards instead (TST-121): one job per
+ *   shard 1 to n of its matrix, each run to its end.
  * - TST-071: actionlint passes; every action of every workflow (ENV-051 too) is pinned by a major tag or a commit SHA.
  *   The other rules are about `ci.yml` only.
  * - TST-072: the Nix store comes from the `omfp` Cachix cache, which pushes to master fill, and on pull requests from
@@ -18,8 +19,8 @@
  *   `wimpysworld/nothing-but-nix` (Linux runners), Nix builds in /nix/build, and the cachix daemon pushes every path as
  *   it is built.
  * - TST-076: the `dev-shell` job runs no recipe and every other Linux recipe job needs it; CARGO_HOME lives on the Nix volume.
- * - TST-118: one aggregate `required CI` job waits for every blocking job even after failures or skips, while the
- *   full mutation gate remains visible but non-blocking.
+ * - TST-118: one aggregate `required CI` job waits for every job of `just ci`, the mutation gate's shards included, even
+ *   after failures or skips.
  * - TST-092: one job on a macOS runner runs `just test-desktop` and `just package` on pushes to master, by hand and on
  *   pull requests labeled `ci/macos` only; `ci.yml` runs by hand, and `ci-macos-label.yml` runs it on the branch of a
  *   pull request that gets that label (and only that one). In a run by hand that job reports itself as the commit
@@ -43,6 +44,7 @@ export interface Job {
   "runs-on"?: string;
   if?: string;
   needs?: string | string[];
+  strategy?: { "fail-fast"?: boolean; matrix?: Record<string, unknown> };
   env?: Record<string, string>;
   permissions?: Record<string, string>;
   steps?: Step[];
@@ -90,7 +92,7 @@ const SHELL_JOB = "dev-shell";
 /** The recipes that compile the desktop shell (Rust), whose jobs restore the cargo cache (TST-072). */
 const RUST_RECIPES = ["check", "test-desktop"];
 const REQUIRED_GATE = "required";
-const REQUIRED_JOBS = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package"];
+const REQUIRED_JOBS = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package", "mutants"];
 const REQUIRED_RUN = `jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"`;
 
 /** TST-092: the step of the macOS job reporting a run by hand as a commit status of its commit, the state in `STATE`. */
@@ -99,8 +101,26 @@ const MACOS_STATUS_RUN =
 const BY_HAND = "github.event_name == 'workflow_dispatch'";
 const isMacosStatus = (step: Step) => step.run?.trim() === MACOS_STATUS_RUN;
 
-/** The recipe a step runs (`nix develop -c just <recipe>`), if it is one. */
-const recipeOf = (step: Step) => RUN.exec(step.run?.trim() ?? "")?.[1];
+/** TST-121: the step running the matrix's shard of the mutation gate, which together run `just mutants-gate`. */
+const SHARD_RUN = `nix develop -c just mutants-gate-shard ${expression("matrix.shard")} ${expression("strategy.job-total")}`;
+const SHARDED = "mutants-gate";
+const SHARD_RECIPE = "mutants-gate-shard";
+
+/** The recipe a step runs (`nix develop -c just <recipe>`, or a shard of the mutation gate), if it is one. */
+const recipeOf = (step: Step) => (step.run?.trim() === SHARD_RUN ? SHARDED : RUN.exec(step.run?.trim() ?? "")?.[1]);
+
+/** TST-121: a job of shards 1 to n alone, each run to its end (no other shard cancelled when one fails). */
+function runsEveryShard({ strategy }: Job): boolean {
+  const matrix = strategy?.matrix ?? {};
+  const shards = matrix.shard;
+  return (
+    strategy?.["fail-fast"] === false &&
+    Object.keys(matrix).join() === "shard" &&
+    Array.isArray(shards) &&
+    shards.length > 0 &&
+    shards.every((shard, index) => shard === index + 1)
+  );
+}
 
 /** The jobs running each recipe, in workflow order. */
 function jobsByRecipe(workflow: Workflow): Map<string, string[]> {
@@ -133,6 +153,14 @@ function checkRecipes({ workflow, recipes, ci }: Inputs, ranBy: Map<string, stri
       } else if (!(recipe in recipes)) {
         problems.push(`job ${id} runs \`just ${recipe}\`, which the justfile does not define`);
       }
+      if (step.run.trim() === SHARD_RUN && !(SHARD_RECIPE in recipes)) {
+        problems.push(`job ${id} runs \`just ${SHARD_RECIPE}\`, which the justfile does not define`);
+      }
+      if (step.run.trim() === SHARD_RUN && !runsEveryShard(job)) {
+        problems.push(
+          `job ${id} must run every shard of ${SHARDED} to its end: matrix shard 1 to n alone, fail-fast false`,
+        );
+      }
     }
   }
   for (const recipe of ci) {
@@ -147,7 +175,7 @@ function checkRecipes({ workflow, recipes, ci }: Inputs, ranBy: Map<string, stri
   }
 }
 
-/** TST-118: the one status branch protection requires; mutation testing deliberately stays outside it. */
+/** TST-118: the one status branch protection requires, which every job of `just ci` blocks. */
 function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
   const gate = workflow.jobs[REQUIRED_GATE];
   if (gate === undefined) {

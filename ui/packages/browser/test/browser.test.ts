@@ -12,6 +12,7 @@ import { agents, callTool, newThread, stateOf } from "../../daemon/test/agents/s
 import { within } from "../../daemon/test/kernel/support.ts";
 import browser, { type BrowserOptions, NO_CHROMIUM } from "../src/index.ts";
 import { findChromium } from "../src/launch.ts";
+import { ACTIONS } from "../src/tool.ts";
 import type { TabInfo } from "../src/widget/tab.ts";
 
 const chromium = findChromium();
@@ -116,6 +117,18 @@ async function gone(pids: number[]): Promise<void> {
     10_000,
   );
 }
+
+// spec: AGT-426
+test("only tabs, screenshot, wait and scroll run unasked by default; readOnlyActions changes the list", () => {
+  // Attaching starts nothing until the first call, so the declarations need no Chromium.
+  const readOnly = (options: BrowserOptions) => {
+    const check = applied({ connect: "http://127.0.0.1:9", ...options }).tool?.readOnly;
+    if (typeof check !== "function") throw new Error("no per-call readOnly");
+    return ACTIONS.filter((action) => check({ action } as never));
+  };
+  expect(readOnly({})).toEqual(["tabs", "scroll", "screenshot", "wait"]);
+  expect(readOnly({ readOnlyActions: ["evaluate", "tabs"] })).toEqual(["tabs", "evaluate"]);
+});
 
 // spec: AGT-417
 test("without a Chromium the plugin declares nothing and logs one warning", () => {

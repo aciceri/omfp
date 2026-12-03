@@ -17,11 +17,11 @@ import {
 import { createContext, type ReactNode, useContext } from "react";
 import { strings } from "../strings/index.ts";
 import { CommandRegistry } from "./commands.ts";
+import { ComposerParts } from "./composer-parts.ts";
 import { ContextMenus } from "./context-menu.ts";
 import { type FilePoll, intervalPoll } from "./files.ts";
 import { type FrameScheduler, FrameStore, type ModelSource, type Snapshot } from "./frame-store.ts";
 import { InitFiles } from "./init.ts";
-import { browserLiveMedia, LiveClient, type LiveMedia } from "./live.ts";
 import { browserImporter, type Importer, WidgetModules } from "./modules.ts";
 import { type Navigate, Notices, type NoticeTimers } from "./notify.ts";
 import { type ReportTimers, WidgetReporter } from "./reports.ts";
@@ -195,8 +195,8 @@ export interface OmfpHost {
   readonly reports: WidgetReporter;
   /** How open files are checked for changes (`useFile`, UI-110). */
   readonly filePoll: FilePoll;
-  /** This window's live voice session (UI-180..UI-186). */
-  readonly live: LiveClient;
+  /** What window modules add to the chat composer (`omfp.composer`): panels, buttons (the flavor's live voice). */
+  readonly composer: ComposerParts;
   /** Notices to the user: the mode line or a system notification (UI-192, UI-194). */
   readonly notices: Notices;
   /** The user's and the current workspace's init files (UI-260..UI-263). */
@@ -218,12 +218,8 @@ export interface HostOptions {
   readonly noticeTimers?: NoticeTimers;
   /** How open files are checked for changes; default: every 2 s (tests pass a manual one). */
   readonly filePoll?: FilePoll;
-  /** The browser APIs of live voice; default: the browser's (tests pass a fake peer and microphone). */
-  readonly liveMedia?: LiveMedia;
   /** How opening a notice goes to its `url` (UI-1019); default: `location.assign`, unless the window is on its path. */
   readonly navigate?: Navigate;
-  /** The window runs on the daemon's machine (`#local=1`, UI-188): without WebRTC it starts omp's own live session. */
-  readonly local?: boolean;
 }
 
 /** A host over `client`; call `host.frames.start()` to follow the model. */
@@ -243,13 +239,7 @@ export function createHost(client: SdkClient, options: HostOptions = {}): OmfpHo
     modules: new WidgetModules(importer, strings.widgets.noDefaultExport),
     reports: new WidgetReporter({ report: (params) => client.call("widgets.report", params) }, options.reportTimers),
     filePoll: options.filePoll ?? intervalPoll,
-    live: new LiveClient({
-      client,
-      frames,
-      topics,
-      window,
-      media: options.liveMedia ?? browserLiveMedia(options.local ?? false),
-    }),
+    composer: new ComposerParts(),
     notices: new Notices(window, options.noticeTimers, options.navigate),
     init: new InitFiles(() => host, importer),
     results: new ResultCache(),

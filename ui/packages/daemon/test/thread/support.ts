@@ -103,6 +103,8 @@ export class PiSandbox {
       depth: 0,
       localDir: join(this.root, "sessions", "local"),
       codemode: true,
+      compaction: { enabled: true },
+      retry: { enabled: true },
     };
   }
 

@@ -74,7 +74,7 @@ export function install(k: KernelContext): void {
     if (panel && (view !== undefined || placeName !== undefined)) {
       throw new RpcFailure("bad_request", "a panel floats over every view: `view` and `place` do not apply");
     }
-    const place = placeName === undefined ? "side_tab" : PLACES[placeName];
+    const place = placeName === undefined ? "default" : PLACES[placeName];
     if (place === undefined) throw params.invalid("`place` must be side_tab, main_tab or end");
     const props = params.optionalObject("props");
     const target: Mount["target"] = panel ? { panel: true } : { panel: false, view, place };

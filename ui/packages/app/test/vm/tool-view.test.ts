@@ -971,6 +971,8 @@ describe("task card", () => {
         activity: undefined,
         tools: 0,
         output: undefined,
+        budget: undefined,
+        effort: undefined,
       },
     ]);
     // While its first tool runs, then once it wrote its output.
@@ -981,6 +983,27 @@ describe("task card", () => {
       tools: 1,
       output: "src/lib.rs defines 2 functions: add and greet.",
     });
+  });
+
+  // spec: UI-1077
+  test("a subagent's budget and effort: the item's until the daemon's progress counts its requests", () => {
+    const args = {
+      tasks: [
+        { name: "A", agent: "task", task: "a", budget: 20, effort: "high" },
+        { name: "B", agent: "task", task: "b" },
+      ],
+    };
+    const given = toolView("task", args, undefined, false);
+    if (given.kind !== "task") throw new Error(given.kind);
+    expect(given.agents.map((agent) => [agent.budget, agent.effort])).toEqual([
+      [{ requests: 0, budget: 20 }, "high"],
+      [undefined, undefined],
+    ]);
+    const progress = [{ id: "A", status: "running", budget: 20, requests: 7, effort: "high" }, { id: "B" }];
+    const output = { text: undefined, images: [], details: { progress } };
+    const live = toolView("task", args, output, false);
+    if (live.kind !== "task") throw new Error(live.kind);
+    expect(live.agents[0]).toMatchObject({ budget: { requests: 7, budget: 20 }, effort: "high" });
   });
 
   // spec: UI-050, UI-051

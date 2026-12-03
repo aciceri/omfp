@@ -276,14 +276,26 @@ test("with agents.maxDepth 1 a child has no task tool, and no agent makes a chil
 });
 
 // spec: AGT-424
+// spec: AGT-431
 test("archiving a parent while its child runs is a conflict; with kill the child stops and is archived with it", async () => {
-  const { user, workspaceId } = await daemon();
+  const { kernel, user, workspaceId } = await daemon();
   const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "spawn blocked" });
   user.subscribe(threadTopic(parent.id));
   await until(user, "the child", (model) => children(model, parent.id).length === 1);
   const child = children(user.model, parent.id)[0]?.id ?? "";
   user.subscribe(threadTopic(child));
   await until(user, "the child's gate", (model) => gated(model.thread(child)?.state));
+  // Its parent's list shows it running, how long, its one request, its cost and its context, without starting anything.
+  const listed = (await kernel.methods.call(
+    "agents.read",
+    { uri: "thread://" },
+    { client: `thread/${parent.id}`, connection: null, principal: { kind: "agent" as const, threadId: parent.id } },
+  )) as { text: string };
+  expect(listed.text).toMatch(
+    new RegExp(
+      `^thread://${child}  Blocked — running \\d+s · 1 req · \\$0\\.00 · ctx [\\d.]+[KM]?/[\\d.]+[KM]? · read-only$`,
+    ),
+  );
   const conflict = await user.call("threads.archive", { threadId: parent.id }).catch((error: unknown) => error);
   expect(
     conflict instanceof CallError && conflict.failure.kind === "daemon" ? conflict.failure.error : conflict,
@@ -343,11 +355,14 @@ test("read thread:// lists the children and reads a child's transcript, paged, w
 
   const list = toolResult(state, "call_list");
   expect(list.isError).toBe(false);
-  expect(list.text).toMatch(new RegExp(`^thread://${child}  Lister \\((idle|archived), read-only\\)$`));
+  // Ended: how long ago and how long it ran, its three requests and cost; its context while its host still runs.
+  const ended = "(idle|archived), ended \\d+s ago after \\d+s";
+  const spent = "3 req · \\$0\\.00( · ctx [\\d.]+[KM]?/[\\d.]+[KM]?)?";
+  expect(list.text).toMatch(new RegExp(`^thread://${child}  Lister — ${ended} · ${spent} · read-only$`));
 
   const read = toolResult(state, "call_read").text.split("\n\n");
   expect(read[0]).toMatch(
-    new RegExp(`^thread://${child}  Lister \\((idle|archived), child of thread://${parent.id}, read-only\\)$`),
+    new RegExp(`^thread://${child}  Lister — ${ended} · child of thread://${parent.id} · ${spent} · read-only$`),
   );
   expect(read[1]).toBe("[user] read two files");
   expect(read[2]).toStartWith("[tool] read missing.txt → error: ");
@@ -379,7 +394,12 @@ test("read thread:// lists the children and reads a child's transcript, paged, w
   };
   const again = (await kernel.methods.call("agents.read", { uri: `thread://${child}` }, asParent)) as { text: string };
   expect(again.text).toContain("[assistant] listed");
-  expect(again.text).toContain("(archived, child of");
+  // A stopped host is not asked: its context is left out, the rest comes from the kernel and the session file.
+  expect(again.text.split("\n\n")[0]).toMatch(
+    new RegExp(
+      `^thread://${child}  Lister — archived, ended \\d+s ago after \\d+s · child of thread://${parent.id} · 3 req · \\$0\\.00 · read-only$`,
+    ),
+  );
   expect(runtime.hostState).toBe("stopped");
   expect(user.model.index.threads.get(child)?.process.state).toBe("stopped");
   expect(await failure(kernel.methods.call("agents.read", { uri: "thread://01NOSUCHTHREAD" }, asParent))).toBe(

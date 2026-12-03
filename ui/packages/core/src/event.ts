@@ -6,13 +6,11 @@
  *   UI reads ({@link PiEvent}). The daemon strips the duplicated payloads of `message_update` (see
  *   {@link AssistantMessageEvent}); the reducer also accepts them unstripped.
  * - Daemon events: the process lifecycle, the transcript on start (`history`), dialogs and presentation requests of
- *   pi's extension UI (`ctx.ui`), the slash commands, the host tools' requests (`open_file`, `notify`), and
- *   the thread's live voice session (`live_*`, PRT-052).
+ *   pi's extension UI (`ctx.ui`), the slash commands and the host tools' requests (`open_file`, `notify`).
  */
 
 import { bool, type Decoder, fail, i32, int, oneOf, optional, record, str } from "./decode.ts";
 import { isObject, type JsonValue } from "./json.ts";
-import type { LiveLine, LiveOwner, LivePhase } from "./state.ts";
 import type {
   AgentMessage,
   AssistantMessageEvent,
@@ -138,14 +136,6 @@ export type ThreadEvent =
   | ({ kind: "open_file" } & OpenFileRequest)
   /** The daemon asks one window to notify the user for the agent (DMN-125). */
   | ({ kind: "notify" } & NotifyRequest)
-  /** A live voice session opened for `owner`, or closed (`null`) (PRT-052, DMN-100). */
-  | { kind: "live_session"; owner: LiveOwner | null }
-  /** The live voice's phase changed. */
-  | { kind: "live_phase"; phase: LivePhase }
-  /** The latest text of one realtime turn (`final` once the turn ended). */
-  | ({ kind: "live_transcript" } & LiveLine)
-  /** The live session ended, on `error` (readable, DMN-104) when it failed. */
-  | { kind: "live_end"; error?: string }
   /** Something the daemon could not interpret (DMN-042), as received. */
   | { kind: "unknown"; raw: JsonValue };
 
@@ -196,9 +186,3 @@ export const openFileRequest: Decoder<OpenFileRequest> = (value) => {
 
 /** A `notify` event's request (PRT-065). */
 export const notifyRequest = record<NotifyRequest>({ id: str, connection: u64, title: str, body: str });
-
-export const liveOwner = record<LiveOwner>({ client: str, connection: u64 });
-
-export const livePhase = oneOf<LivePhase>(["connecting", "listening", "working", "speaking", "muted", "error"]);
-
-export const liveLine = record<LiveLine>({ role: oneOf(["user", "assistant"]), turn: u64, text: str, final: bool });

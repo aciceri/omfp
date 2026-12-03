@@ -4,7 +4,10 @@
  * parent's workspace, one level deeper (`agents.maxDepth`), with the parent's approval mode, the item's or its agent
  * kind's model (else the parent's), its agent kind's prompt and tools (`ThreadInit.agent`, stored here, so a restarted
  * host runs the same), the topmost parent's `local://` folder, read-only for windows unless the item asks for an
- * interactive one. Its task is its first prompt.
+ * interactive one. Its task is its first prompt. An item's `effort` is its thinking level (AGT-468); its `budget` caps
+ * its model requests softly (AGT-467): at the workspace's `agents.subagents.budgetNoticePercent` of it (100) a request
+ * that goes on gets one wrap-up notice (a steer), at `budgetStopPercent` (150) the child's run is aborted and it ends
+ * `aborted`, its result saying why.
  *
  * The kernel follows each child until it ends: its host failed (`failed`), it was stopped or deleted (`aborted`), or
  * the run of its task settled with nothing left on its way (no prompt in flight, no question waiting, no child of its
@@ -30,7 +33,8 @@ import { isObject, type JsonObject, type ThreadEvent, type ThreadState } from "@
 import type { ChildAgent } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
-import type { ThreadRuntime } from "../kernel/threads.ts";
+import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../kernel/threads.ts";
+import { SessionOps } from "../pi/features/session-ops/api.ts";
 import {
   type Delivery,
   type StartAnswer,
@@ -43,7 +47,7 @@ import {
 import { RpcFailure } from "../rpc.ts";
 import { lastAssistantText, SettledTimes, WaitCancels } from "./agents/wait.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
-import { copyStoredChoice, rememberCreatedChoice } from "./auth/models.ts";
+import { copyStoredChoice, rememberCreatedChoice, rememberCreatedThinking } from "./auth/models.ts";
 import { agentJobsOf } from "./jobs.ts";
 import { checkChildDepth, onWindowMessage, promptThread } from "./threads.ts";
 
@@ -62,7 +66,14 @@ const MIGRATIONS = [
     delivered INTEGER NOT NULL DEFAULT 0,
     user_messaged INTEGER NOT NULL DEFAULT 0
   )`,
+  "ALTER TABLE subagents ADD COLUMN budget INTEGER",
+  "ALTER TABLE subagents ADD COLUMN effort TEXT",
 ];
+
+/** Without the workspace's `agents.subagents`: the share of a `budget` (%) at which a child is told to wrap up… */
+const DEFAULT_BUDGET_NOTICE_PERCENT = 100;
+/** …and at which it is stopped. */
+const DEFAULT_BUDGET_STOP_PERCENT = 150;
 
 /** Characters of a tool call's argument its activity line shows. */
 const INTENT_CHARS = 80;
@@ -94,6 +105,14 @@ interface Child {
   toolCount: number;
   currentToolIntent: string | undefined;
   lastIntent: string | undefined;
+  /** Soft cap on its model requests (AGT-467). */
+  readonly budget: number | undefined;
+  /** Its thinking level, when its `task` item chose one (AGT-468). */
+  readonly effort: string | undefined;
+  /** Its model requests so far; `undefined` until this daemon counted one (then counted from its transcript). */
+  requests: number | undefined;
+  /** It got its wrap-up notice. */
+  noticed: boolean;
 }
 
 /** A child as stored. */
@@ -109,6 +128,8 @@ interface StoredChild {
   result: string | null;
   delivered: number;
   userMessaged: number;
+  budget: number | null;
+  effort: string | null;
 }
 
 /** A `subagents.wait` call waiting for the next result of some children. */
@@ -131,6 +152,27 @@ export function runningChildren(k: KernelContext, threadId: string): ThreadRunti
     if (child !== undefined) return child.status === null;
     return thread.state.process.state === "running" && !thread.state.settled;
   });
+}
+
+/** What the kernel knows of the run of a child a `task` started: when it began, when it ended, its model requests. */
+export interface ChildRun {
+  startedAt: number;
+  /** `undefined` while it runs. */
+  endedAt: number | undefined;
+  /** `undefined` until this daemon counted one. */
+  requests: number | undefined;
+}
+
+/** The run of child thread `threadId`, when a `task` started it. */
+export function childRun(k: KernelContext, threadId: string): ChildRun | undefined {
+  const child = registries.get(k)?.children.get(threadId);
+  if (child === undefined) return undefined;
+  const duration = child.result?.durationMs;
+  return {
+    startedAt: child.startedAt,
+    endedAt: typeof duration === "number" ? child.startedAt + duration : undefined,
+    requests: child.requests,
+  };
 }
 
 export function install(k: KernelContext): void {
@@ -219,6 +261,7 @@ class Subagents {
       rememberApprovalMode(this.k, thread.id, mode);
       if (item.model === undefined) copyStoredChoice(this.k, parent.id, thread.id);
       else rememberCreatedChoice(this.k, thread.id, item.model);
+      if (item.effort !== undefined) rememberCreatedThinking(this.k, thread.id, item.effort);
       const child: Child = {
         threadId: thread.id,
         parentId: parent.id,
@@ -236,11 +279,15 @@ class Subagents {
         toolCount: 0,
         currentToolIntent: undefined,
         lastIntent: undefined,
+        budget: item.budget,
+        effort: item.effort,
+        requests: undefined,
+        noticed: false,
       };
       this.k.store.db
         .query(
-          `INSERT INTO subagents (thread_id, parent_id, tool_call_id, key, agent, task, started_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO subagents (thread_id, parent_id, tool_call_id, key, agent, task, started_at, budget, effort)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           child.threadId,
@@ -250,6 +297,8 @@ class Subagents {
           JSON.stringify(child.agent),
           child.task,
           child.startedAt,
+          child.budget ?? null,
+          child.effort ?? null,
         );
       this.children.set(thread.id, child);
       return { thread, child };
@@ -316,7 +365,7 @@ class Subagents {
     const rows = this.k.store.db
       .query<StoredChild, []>(
         `SELECT thread_id AS threadId, parent_id AS parentId, tool_call_id AS toolCallId, key, agent, task,
-           started_at AS startedAt, status, result, delivered, user_messaged AS userMessaged
+           started_at AS startedAt, status, result, delivered, user_messaged AS userMessaged, budget, effort
          FROM subagents ORDER BY started_at, rowid`,
       )
       .all();
@@ -342,6 +391,10 @@ class Subagents {
         toolCount: 0,
         currentToolIntent: undefined,
         lastIntent: undefined,
+        budget: row.budget ?? undefined,
+        effort: row.effort ?? undefined,
+        requests: undefined,
+        noticed: false,
       });
     }
   }
@@ -371,8 +424,43 @@ class Subagents {
       child.lastIntent = child.currentToolIntent ?? child.lastIntent;
       child.currentToolIntent = undefined;
       this.#updateCard(child.parentId, child.toolCallId);
+    } else if (pi?.type === "message_end" && pi.message.role === "assistant") {
+      this.#spent(child, thread, pi.message.stopReason === "toolUse");
+      if (child.status !== null) return;
     }
     this.#check(child, thread);
+  }
+
+  /**
+   * `child` made one more model request, its run going on after it when `more`: past its budget's notice share it is
+   * told once to wrap up; at its stop share it is stopped (AGT-467).
+   */
+  #spent(child: Child, thread: ThreadRuntime, more: boolean): void {
+    child.requests =
+      child.requests === undefined
+        ? thread.state.transcript.filter((entry) => entry.message.role === "assistant").length
+        : child.requests + 1;
+    const budget = child.budget;
+    // A reply that ends the run is its result, whatever it cost.
+    if (budget === undefined || !more) return;
+    const knobs = thread.workspace.settings().agents?.subagents;
+    const stopAt = Math.ceil((budget * (knobs?.budgetStopPercent ?? DEFAULT_BUDGET_STOP_PERCENT)) / 100);
+    const noticeAt = Math.ceil((budget * (knobs?.budgetNoticePercent ?? DEFAULT_BUDGET_NOTICE_PERCENT)) / 100);
+    if (child.requests >= stopAt) {
+      const why = `stopped after ${child.requests} model requests: its budget was ${budget}`;
+      this.#end(child, thread, "aborted", why);
+      thread.call(SessionOps.abort, null, LONG_CALL_DEADLINE_MS).catch((error: unknown) => {
+        this.k.log(`thread ${thread.id}: cannot abort the run past its budget: ${String(error)}`);
+      });
+    } else if (!child.noticed && child.requests >= noticeAt) {
+      child.noticed = true;
+      const text =
+        `You have made ${child.requests} model requests; your budget is ${budget}. Wrap up now: finish in as few ` +
+        "steps as you can and give your final answer.";
+      thread.prompt({ text, behavior: "steer" }).catch((error: unknown) => {
+        this.k.log(`thread ${thread.id}: cannot tell it to wrap up: ${String(error)}`);
+      });
+    }
   }
 
   /** Ends `child` once its task's run is done with nothing left on its way, or its host failed. */
@@ -530,7 +618,7 @@ function outcome(state: ThreadState): [EndStatus, string | undefined] {
 }
 
 /** What the child's model calls cost and used, from its transcript. */
-function usage(state: ThreadState): { totalTokens: number; cost: number } {
+export function usage(state: ThreadState): { totalTokens: number; cost: number } {
   let totalTokens = 0;
   let cost = 0;
   for (const { message } of state.transcript) {
@@ -574,8 +662,10 @@ function resultText(child: Child): string {
   switch (child.status) {
     case "completed":
       return `${head} completed in ${seconds}s:\n\n${output}`;
-    case "aborted":
-      return `${head} was stopped after ${seconds}s. Its output so far:\n\n${output}`;
+    case "aborted": {
+      const why = typeof record.error === "string" ? ` (${record.error})` : "";
+      return `${head} was stopped after ${seconds}s${why}. Its output so far:\n\n${output}`;
+    }
     default:
       return `${head} failed after ${seconds}s: ${String(record.error ?? "unknown error")}\n\nIts output so far:\n\n${output}`;
   }
@@ -622,6 +712,8 @@ function cardDetails(members: readonly Child[]): JsonObject {
       toolCount: child.toolCount,
       ...(child.currentToolIntent === undefined ? {} : { currentToolIntent: child.currentToolIntent }),
       ...(child.lastIntent === undefined ? {} : { lastIntent: child.lastIntent }),
+      ...(child.budget === undefined ? {} : { budget: child.budget, requests: child.requests ?? 0 }),
+      ...(child.effort === undefined ? {} : { effort: child.effort }),
     })),
     results,
     async: { state, jobId: members[0]?.toolCallId ?? "", type: "task" },

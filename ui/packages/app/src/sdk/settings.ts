@@ -31,10 +31,11 @@ export const FONT_SIZE_MAX = 28;
 export const DEFAULT_MOTION: Motion = "full";
 /** Without a `[ui]` notifications mode: only while the window has no focus (UI-096). */
 export const DEFAULT_NOTIFICATIONS: NotificationMode = "background";
-/** Without a `[ui]` theme: Synth, omfp's own palette (UI-139, UI-510). */
-export const DEFAULT_THEME: BuiltinTheme = "synth";
-/** Without a `[ui]` skin: Crush, omfp's own look (UI-120, UI-794). */
-export const DEFAULT_SKIN: Skin = "crush";
+/** Without a `[ui]` theme: Graphite, calm and neutral; `@omfp/flavor` declares Synth, omfp's own palette (UI-139,
+ * UI-510). */
+export const DEFAULT_THEME: BuiltinTheme = "graphite";
+/** Without a `[ui]` skin: Boring; `@omfp/flavor` declares Crush, omfp's own look (UI-120, UI-794). */
+export const DEFAULT_SKIN: Skin = "boring";
 /** The accepted `[ui]` recent_threads values, 0..=this, as the daemon checks them (UI-996). */
 export const RECENT_THREADS_MAX = 100;
 

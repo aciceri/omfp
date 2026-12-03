@@ -58,7 +58,15 @@ export interface JourneyOptions {
   model?: false;
   /** The window's size; default 1400 × 1000. */
   size?: { width: number; height: number };
+  /**
+   * `false`: no user init file, so the window is omfp's core alone. Default: a user init file loading the default
+   * flavor (`@omfp/flavor`), as the starter one does.
+   */
+  flavor?: false;
 }
+
+/** The user init file of a journey with the default flavor. */
+const FLAVOR_INIT = `import flavor from "@omfp/flavor";\nexport default (ctx) => {\n  ctx.plugin(flavor);\n};\n`;
 
 /**
  * Waits in the page until a rendered element (one with a box) matches `css` and, when given, contains `text`; calls
@@ -111,10 +119,17 @@ export class Journey {
       mkdirSync(join(home, path, ".."), { recursive: true });
       writeFileSync(join(home, path), content);
     }
+    let userInit: string | undefined;
+    if (options.flavor !== false) {
+      userInit = join(dir, "config", "init.ts");
+      mkdirSync(join(dir, "config"));
+      writeFileSync(userInit, FLAVOR_INIT);
+    }
     const daemon = await startDaemon({
       dataDir: join(dir, "data"),
       home,
       webDir: web,
+      ...(userInit === undefined ? {} : { userInit }),
       ...(options.model === false ? {} : { model: { faux: FAUX } }),
       log: (line) => console.error(`[${name}] ${line}`),
     });

@@ -4,7 +4,7 @@
  */
 
 import type { Feature } from "../kernel/context.ts";
-import * as activity from "./activity.ts";
+import * as agentCalls from "./agent-calls.ts";
 import * as agents from "./agents.ts";
 import * as approvals from "./approvals.ts";
 import * as auth from "./auth.ts";
@@ -14,9 +14,8 @@ import * as history from "./history.ts";
 import * as interactions from "./interactions.ts";
 import * as jobs from "./jobs.ts";
 import * as lifecycle from "./lifecycle.ts";
-import * as live from "./live.ts";
 import * as mcp from "./mcp.ts";
-import * as predict from "./predict.ts";
+import * as pluginHosts from "./plugin-hosts.ts";
 import * as push from "./push.ts";
 import * as search from "./search.ts";
 import * as settings from "./settings.ts";
@@ -34,8 +33,6 @@ export const FEATURES: readonly Feature[] = [
   threads,
   files,
   auth,
-  live,
-  predict,
   approvals,
   terminals,
   push,
@@ -48,7 +45,8 @@ export const FEATURES: readonly Feature[] = [
   history,
   titles,
   search,
-  activity,
+  agentCalls,
+  pluginHosts,
   agents,
   interactions,
   lifecycle,

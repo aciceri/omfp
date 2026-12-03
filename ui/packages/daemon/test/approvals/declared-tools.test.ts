@@ -22,6 +22,13 @@ export default (ctx) => {
     parameters: { type: "object", properties: { deny: { type: "boolean" } } },
     run: () => ({ content: [{ type: "text", text: "touched" }] }),
   });
+  ctx.agents.tool({
+    name: "pick",
+    description: "Peeks or pokes.",
+    parameters: { type: "object", properties: { mode: { type: "string" } } },
+    readOnly: ({ mode }) => mode === "peek",
+    run: ({ mode }) => ({ content: [{ type: "text", text: mode }] }),
+  });
   ctx.on("tool/before", (call) => (call.tool === "touch" && call.args.deny ? "deny" : undefined));
 };
 `;
@@ -64,6 +71,15 @@ test("in always-ask a read-only declared tool runs unasked, another asks; tool/b
   expect(await callTool(a, thread, "look", {})).toEqual({ name: "look", isError: false, text: "looked" });
   expect(stateOf(a, thread).interactions).toEqual([]);
   expect(await deniedQuestion(thread, "touch", {})).toContain("touch");
+});
+
+// spec: DMN-1214, AGT-416
+test("in always-ask a call its tool's readOnly function calls read-only runs unasked; another call asks", async () => {
+  const thread = await newThread(a);
+  await a.client.call("threads.update", { threadId: thread, approvalMode: "always-ask" });
+  expect(await callTool(a, thread, "pick", { mode: "peek" })).toEqual({ name: "pick", isError: false, text: "peek" });
+  expect(stateOf(a, thread).interactions).toEqual([]);
+  expect(await deniedQuestion(thread, "pick", { mode: "poke" })).toContain("pick");
 });
 
 // spec: DMN-953

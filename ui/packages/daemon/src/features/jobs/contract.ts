@@ -1,7 +1,9 @@
 /**
  * What the kernel's jobs and a thread host's background tools (`pi/features/background.ts`) say to each other
- * (AGT-320..AGT-325): the agent starts jobs with `jobs.start` (its thread is their owner), reads them with
- * `jobs.output` (PRT-353), and its host hears each one end through `thread.background_ended`.
+ * (AGT-320..AGT-325, AGT-450..AGT-453): the agent starts jobs with `jobs.start` (its thread is their owner; its `name`
+ * and `notify` too), waits for one to be ready with {@link AGENT_JOB_READY}, reads them with `jobs.output` (PRT-353),
+ * and its host hears each one end through `thread.background_ended` and each notified line through
+ * `thread.background_notice`.
  */
 
 import type { JobOutput } from "@omfp/protocol";
@@ -20,6 +22,56 @@ export interface AgentJobIds {
 
 /** Payload of {@link BACKGROUND_ENDED}: the ended job, its output cut to {@link RESULT_CHARS}. */
 export type BackgroundEnded = JobOutput;
+
+/** Kernel → thread host: lines of a job the thread's agent started matched its `notify` (`BackgroundNotice` → `null`). */
+export const BACKGROUND_NOTICE = "thread.background_notice";
+
+/** Payload of {@link BACKGROUND_NOTICE}. */
+export interface BackgroundNotice {
+  jobId: string;
+  name?: string;
+  command: string;
+  /** The matching lines since the last notice, each cut to {@link NOTICE_LINE_CHARS}. */
+  lines: string[];
+  /** Too many lines matched: this is the job's last notice. */
+  stopped: boolean;
+}
+
+/** Characters of a notified line kept. */
+export const NOTICE_LINE_CHARS = 500;
+/**
+ * Without the workspace's `agents.jobs`: more than this many lines matching `notify` within this many seconds stop the
+ * job's notices (`notifyMaxLines`, `notifyWindowSeconds`), and `ready` waits this many seconds (`readyTimeoutSeconds`).
+ */
+export const DEFAULT_NOTIFY_MAX_LINES = 10;
+export const DEFAULT_NOTIFY_WINDOW_SECONDS = 5;
+export const DEFAULT_READY_TIMEOUT_SECONDS = 30;
+
+/**
+ * Thread host → kernel (`kernel.call`, as the thread's agent): `JobReadyParams` → {@link JobReady}, once the job is
+ * ready (a line matching `log`, or `port` accepting a TCP connection), ended, or `timeoutMs` passed.
+ */
+export const AGENT_JOB_READY = "jobs.agent_ready";
+
+/** Params of {@link AGENT_JOB_READY}. */
+export interface JobReadyParams {
+  /** The job's id or name. */
+  jobId: string;
+  log?: string;
+  port?: number;
+  /** Where `port` is probed; `127.0.0.1` and `::1` without. */
+  host?: string;
+  /** Default: the workspace's `agents.jobs.readyTimeoutSeconds` (30 s). */
+  timeoutMs?: number;
+}
+
+/**
+ * Result of {@link AGENT_JOB_READY}: ready (the matching line, or the port), else why not, how long it waited and the
+ * job as it is.
+ */
+export type JobReady =
+  | { ready: true; line?: string; port?: number }
+  | { ready: false; reason: "timeout" | "ended"; waitedMs: number; job: JobOutput };
 
 /** The custom message type of the ends of jobs that wake the agent (AGT-324). */
 export const JOB_MESSAGE = "omfp_job";

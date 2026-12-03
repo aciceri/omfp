@@ -25,7 +25,7 @@ ctx.agents.tool({
 | `name` | What the model calls: letters, digits, `_`, `-`, at most 64. A built-in tool's name (`bash`, `read`, `omfp_call`, `task`, …) or an MCP tool's (`mcp__…`) fails the declaration. |
 | `label` | How the windows name its calls (default: `name`). |
 | `description`, `parameters` | What the model reads; `parameters` is a JSON Schema (a TypeBox `Type.Object(…)` is one). |
-| `readOnly` | `true` when it changes nothing: it then runs without asking in every approval mode; other tools ask outside `yolo`. |
+| `readOnly` | `true` when it changes nothing: it then runs without asking in every approval mode; other tools ask outside `yolo`. A function `(args) => boolean` decides per call, run in the workspace's host before each call outside `yolo` (a throw counts as `false`), e.g. `readOnly: ({ action }) => action === "status"`. |
 | `run(args, call)` | `call` = `{ threadId, toolCallId, signal, update(partial) }`. Returns `{ content: [{ type: "text", text } \| { type: "image", data, mimeType }], details? }` (`data` base64), or throws: the model reads the message. `signal` aborts when the user stops the turn or the declaration goes. |
 
 A thread reads its workspace's tools when its pi session starts: a tool declared or removed later reaches a running
@@ -47,7 +47,10 @@ It declares the tool `browser` with actions `open { url }`, `navigate { url }`, 
 text }`, `type { selector, text }`, `press { key }`, `scroll { dy | selector }`, `evaluate { js }`, `screenshot` and
 `wait { selector | ms }`, on the current tab or `tab`. Results give the page's URL, title, headings, links, controls and
 text, so a screenshot is rarely needed. The widget `browser` shows the tabs live
-(`views.mount { id: "browser", widget: "browser" }`); the method `browser.tabs` lists them.
+(`views.mount { id: "browser", widget: "browser" }`); the method `browser.tabs` lists them. `tabs`, `screenshot`,
+`wait` and `scroll` run without asking in every approval mode; the other actions (`evaluate` included: a script can
+change the page, and `open`/`navigate` can act or carry data out) ask outside `yolo`. `readOnlyActions` changes that
+list, e.g. `ctx.plugin(browser, { readOnlyActions: ["tabs", "screenshot", "wait", "scroll", "open", "navigate"] })`.
 
 One Chromium per workspace starts at the first call, shared by its agents, and ends with the plugin (reload, host
 stop, daemon stop). Options: `executable` (default: `chromium`, `chromium-browser` or `google-chrome` from `PATH`;
@@ -77,3 +80,12 @@ A hook answers `"allow"`, `"deny"`, `{ ask: question }` or `undefined` (no decis
 `ctx.agents.context({ agentsFiles, prompt? })`: `agentsFiles` is `"top-level"` (the default: each top-level folder's
 `AGENTS.md`), `"self"` (the workspace folder's only) or a list of files; `prompt` is added to the agents' system prompt.
 Both apply from the agents' next turn.
+
+## Subagents: budget, effort, steering
+
+`task { tasks: [{ task, name?, agent?, model?, interactive?, budget?, effort? }] }`. `budget` softly caps a
+subagent's model requests: at the cap it is told once to wrap up, at 1.5× it is stopped and its result says so (the
+shares are the workspace's `agents.subagents`, omfp://docs/settings). `effort` (`off`, `low`, `medium`, `high`) is its
+thinking level, over the one it would inherit. The `task` card shows both. Steer a running subagent with
+`omfp_call thread.steer { threadId, text }`; read its transcript with `read thread://<id>` and any background job by
+id (yours by name too) with `read job://<id-or-name>` (omfp://docs/jobs).

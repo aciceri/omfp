@@ -1092,6 +1092,12 @@
     font-family: var(--omfp-font-code);
   }
 
+  /* A named job: its name first, its command after it as secondary text (UI-1076). */
+  .omfp-threads__job-name + .omfp-threads__job-command {
+    margin-inline-start: var(--omfp-s2);
+    color: var(--omfp-on-surface-variant);
+  }
+
   .omfp-threads__spawned-filter[aria-pressed="true"] {
     color: var(--omfp-primary);
   }

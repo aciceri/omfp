@@ -11,12 +11,15 @@ import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
-import type { ModelChoice, ThreadInit } from "../contracts.ts";
+import { type KernelCall, KernelMethodsForHosts, type ModelChoice, type ThreadInit } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import type {
   CallContext,
   Feature,
   FeatureStore,
+  HostHandler,
+  HostHandlers,
+  HostOrigin,
   IndexTopic,
   KernelContext,
   KernelPaths,
@@ -39,6 +42,36 @@ import { type HostTiming, topLevelFolders, uniqueName, WorkspaceRuntime } from "
 
 /** Index events kept for replay. */
 const INDEX_CAPACITY = 512;
+
+/** How long a stopping daemon waits for its plugin hosts' `daemon/stopping` listeners. */
+const STOPPING_MS = 3_000;
+
+/** The plugin hosts' calls to the kernel, by method. */
+class HostHandlerTable implements HostHandlers {
+  readonly #handlers = new Map<string, HostHandler>();
+
+  handle(method: string, handler: HostHandler): void {
+    if (this.#handlers.has(method)) throw new Error(`the hosts' \`${method}\` is answered already`);
+    this.#handlers.set(method, handler);
+  }
+
+  answer(method: string, from: HostOrigin, params: unknown): unknown {
+    const handler = this.#handlers.get(method);
+    if (handler === undefined) throw new RpcFailure("not_found", `no method ${method}`);
+    return handler(from, params);
+  }
+}
+
+/** Who a plugin host's `kernel.call` runs as. */
+function hostCall(from: HostOrigin): CallContext {
+  return from.kind === "user"
+    ? { client: "user", connection: null, principal: { kind: "user" } }
+    : {
+        client: `workspace/${from.workspace.id}`,
+        connection: null,
+        principal: { kind: "workspace", workspaceId: from.workspace.id },
+      };
+}
 
 /** How the kernel runs. */
 export interface KernelOptions {
@@ -68,6 +101,7 @@ export class Kernel implements KernelContext {
   readonly threads: ThreadRegistry;
   readonly workspaces: WorkspaceRegistry;
   readonly user: UserHostRuntime;
+  readonly hosts = new HostHandlerTable();
   readonly paths: KernelPaths;
   readonly options: Readonly<DaemonOptions>;
   readonly #store: Store;
@@ -97,10 +131,16 @@ export class Kernel implements KernelContext {
     this.index = this.#indexTopic();
     this.threads = this.#threadRegistry();
     this.workspaces = this.#workspaceRegistry();
+    this.hosts.handle(KernelMethodsForHosts.call, (from, params) => {
+      const { method, params: callParams } = params as KernelCall;
+      checkWorkspaceCall(method);
+      return this.methods.call(method, callParams, hostCall(from));
+    });
     this.user = new UserHostRuntime(config.paths.userInit, {
       entry: config.userHost,
       timing: config.timing,
       dataDir: config.paths.dataDir,
+      handlers: this.hosts,
       log: config.log,
     });
     this.#loadWorkspaces(Date.now());
@@ -137,11 +177,16 @@ export class Kernel implements KernelContext {
   }
 
   /**
-   * Tells features (one that fails is only logged), then terminates every host, threads refusing to start again,
-   * waits for what the features' stops returned (their processes ending) and closes the store.
+   * Tells the plugin hosts (`daemon/stopping`, waited for {@link STOPPING_MS} at most) and the features (one that
+   * fails is only logged), then terminates every host, threads refusing to start again, waits for what the features'
+   * stops returned (their processes ending) and closes the store.
    */
   async stop(): Promise<void> {
     this.#started = false;
+    await Promise.all([
+      this.user.stopping(STOPPING_MS),
+      ...[...this.#workspaces.values()].map((workspace) => workspace.stopping(STOPPING_MS)),
+    ]);
     const failed = (error: unknown) => this.log(`stopping: ${error instanceof Error ? error.message : String(error)}`);
     const pending: Promise<void>[] = [];
     for (const listener of this.#stopListeners) {
@@ -197,14 +242,7 @@ export class Kernel implements KernelContext {
       dataDir: this.paths.dataDir,
       userInit: this.paths.userInit,
       log: this.config.log,
-      callKernel: async (from, method, params) => {
-        checkWorkspaceCall(method);
-        return this.methods.call(method, params, {
-          client: `workspace/${from.id}`,
-          connection: null,
-          principal: { kind: "workspace", workspaceId: from.id },
-        });
-      },
+      handlers: this.hosts,
       notice: (from, name, payload) => {
         for (const listener of [...this.#noticeListeners]) listener(from, name, payload);
       },

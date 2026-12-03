@@ -155,16 +155,37 @@ describe("check-workflow", () => {
   });
 
   // spec: TST-118
-  test("the required gate waits for every blocking job except mutation testing", () => {
+  test("the required gate waits for every job of `just ci`, mutation testing included", () => {
     const problems = check(
       withWorkflow((workflow) => {
         const required = workflow.jobs.required;
-        if (required !== undefined) required.needs = ["check", "mutants"];
+        if (required !== undefined)
+          required.needs = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package"];
       }),
     );
     expect(problems).toContain(
-      "job required must need exactly check, test-ts, test-contract, test-e2e, test-desktop, package",
+      "job required must need exactly check, test-ts, test-contract, test-e2e, test-desktop, package, mutants",
     );
+  });
+
+  // spec: TST-121
+  test("a mutation gate skipping a shard, or cancelling the others when one fails, fails", () => {
+    const problem =
+      "job mutants must run every shard of mutants-gate to its end: matrix shard 1 to n alone, fail-fast false";
+    const skipped = check(
+      withWorkflow((workflow) => {
+        const matrix = workflow.jobs.mutants?.strategy?.matrix;
+        if (matrix !== undefined) matrix.shard = [1, 3];
+      }),
+    );
+    const cancelling = check(
+      withWorkflow((workflow) => {
+        const strategy = workflow.jobs.mutants?.strategy;
+        if (strategy !== undefined) delete strategy["fail-fast"];
+      }),
+    );
+    expect(skipped).toContain(problem);
+    expect(cancelling).toContain(problem);
   });
 
   // spec: TST-118

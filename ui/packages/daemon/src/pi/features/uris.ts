@@ -11,7 +11,14 @@
  *   The other tools refuse it;
  * - `thread://<id>` (`read` only, AGT-430): a thread's transcript as text, which the kernel renders without starting
  *   the thread's host (`features/agents/thread-uri.ts`), paged like `omfp://`; `thread://` alone lists the thread's
- *   child threads. The other tools refuse it.
+ *   child threads. The other tools refuse it;
+ * - `job://<id-or-name>` (`read` only): a background job of the thread's agent, its status then its output
+ *   (`features/jobs/job-uri.ts`), paged like `omfp://`; `job://` alone lists the thread's jobs. Reading it leaves its
+ *   end on its way to the agent. The other tools (`grep` included) refuse it;
+ * - `<scheme>://…` (`read` only) of a scheme the workspace's init files declare (`ctx.agents.uri`: `https://`,
+ *   `pr://`, …), read when the session starts (`tools.declared`, with the declared tools) and listed in `read`'s
+ *   description: the kernel reads it in the workspace's host (`agents.read`), paged like `omfp://`; an aborted call
+ *   cancels it there (`agents.read_cancel`). The other tools refuse it.
  *
  * Every other path is pi's built-in behavior.
  */
@@ -30,14 +37,15 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
-import { AgentMethods, THREAD_SCHEME, type UriContent } from "../../features/agents/contract.ts";
+import { AgentMethods, JOB_SCHEME, THREAD_SCHEME, type UriContent } from "../../features/agents/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { declaredOfWorkspace } from "./declared-tools.ts";
 import { errorText, textResult } from "./tools/common.ts";
 
 export const LOCAL_SCHEME = "local://";
 export const OMFP_SCHEME = "omfp://";
 
-/** Lines an `omfp://` or `thread://` read returns without `limit`. */
+/** Lines an `omfp://`, `thread://` or `job://` read returns without `limit`. */
 const PAGE_LINES = 2000;
 
 /** The thread's shared artifacts folder (its topmost parent's for a child). */
@@ -45,14 +53,19 @@ export function localDir(host: ThreadHostContext): string {
   return host.init.localDir;
 }
 
+/** `<scheme>://…`: the scheme. */
+const SCHEME = /^([a-z][a-z0-9+.-]*):\/\//;
+
 /**
  * `definition` with its `path` argument's `local://` URLs mapped into the thread's folder (made on first use) and
- * `omfp://` and `thread://` URLs refused (`read` answers them before this).
+ * `omfp://`, `thread://` and `job://` URLs and those of declared schemes (`declared`) refused (`read` answers them
+ * before this).
  */
 function withLocal<P extends TSchema, D>(
   host: ThreadHostContext,
   definition: ToolDefinition<P, D>,
   note: string,
+  declared: (path: string) => boolean,
 ): ToolDefinition<P, D> {
   return {
     ...definition,
@@ -64,6 +77,12 @@ function withLocal<P extends TSchema, D>(
       }
       if (typeof path === "string" && path.startsWith(THREAD_SCHEME)) {
         return Promise.reject(new Error(`${path} is a thread's read-only transcript: read it with read`));
+      }
+      if (typeof path === "string" && path.startsWith(JOB_SCHEME)) {
+        return Promise.reject(new Error(`${path} is a background job's read-only output: read it with read`));
+      }
+      if (typeof path === "string" && declared(path)) {
+        return Promise.reject(new Error(`${path} is read-only: read it with read`));
       }
       if (typeof path !== "string" || !path.startsWith(LOCAL_SCHEME)) {
         return definition.execute(toolCallId, params, signal, onUpdate, ctx);
@@ -79,18 +98,29 @@ function withLocal<P extends TSchema, D>(
   };
 }
 
-/** Reads `omfp://…` or `thread://…` from the kernel, `offset`/`limit` applied by lines. */
+/**
+ * Reads `omfp://…`, `thread://…`, `job://…` or a declared scheme's URI from the kernel, `offset`/`limit` applied by
+ * lines; `signal` aborted cancels a declared scheme's read.
+ */
 async function readKernel(
   host: ThreadHostContext,
   uri: string,
   offset: number | undefined,
   limit: number | undefined,
+  toolCallId: string,
+  signal: AbortSignal | undefined,
 ): Promise<AgentToolResult<ReadToolDetails | undefined>> {
+  const cancel = () => {
+    host.callKernel(AgentMethods.readCancel, { toolCallId }).catch(() => {});
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
   let content: UriContent;
   try {
-    content = (await host.callKernel(AgentMethods.read, { uri })) as UriContent;
+    content = (await host.callKernel(AgentMethods.read, { uri, toolCallId })) as UriContent;
   } catch (error) {
     throw new Error(errorText(error));
+  } finally {
+    signal?.removeEventListener("abort", cancel);
   }
   const lines = content.text.split("\n");
   const start = Math.max(1, offset ?? 1);
@@ -120,30 +150,59 @@ const LOCAL_NOTE =
 /** What the search tools add to pi's descriptions: their `path` may be `local://`. */
 const SEARCH_NOTE = "`path` may be `local://`, this thread's shared artifacts folder.";
 
+/** The schemes `read` takes besides pi's paths, as its description tells them. */
+const READ_NOTE =
+  `${LOCAL_NOTE} \`local://\` alone lists it. \`omfp://…\` reads omfp's docs and references: start at omfp://docs. ` +
+  "`thread://<id>` reads a thread's transcript (`thread://` alone lists this thread's child threads). " +
+  "`job://<id-or-name>` reads one of your background jobs, status and output (`job://` alone lists them).";
+
+/** `READ_NOTE` with the workspace's declared schemes. */
+function readNote(schemes: ReadonlyMap<string, string>): string {
+  if (schemes.size === 0) return READ_NOTE;
+  const lines = [...schemes].map(([scheme, description]) => `- \`${scheme}://\`: ${description}`);
+  return `${READ_NOTE}\n\nThis workspace's URI schemes, read-only and paged like omfp://:\n${lines.join("\n")}`;
+}
+
 export const uris: ThreadFeature = {
   name: "uris",
   extension(pi, host) {
     const cwd = host.init.cwd;
-    const read = withLocal(
-      host,
-      createReadToolDefinition(cwd),
-      `${LOCAL_NOTE} \`local://\` alone lists it. \`omfp://…\` reads omfp's docs and references: start at omfp://docs. ` +
-        "`thread://<id>` reads a thread's transcript (`thread://` alone lists this thread's child threads).",
-    );
-    pi.registerTool({
-      ...read,
-      execute(toolCallId, params, signal, onUpdate, ctx) {
-        if (params.path.startsWith(OMFP_SCHEME) || params.path.startsWith(THREAD_SCHEME)) {
-          return readKernel(host, params.path, params.offset, params.limit);
-        }
-        if (params.path === LOCAL_SCHEME) return Promise.resolve(listLocal(host));
-        return read.execute(toolCallId, params, signal, onUpdate, ctx);
-      },
+    /** The workspace's declared schemes and their descriptions, read when the session starts. */
+    const schemes = new Map<string, string>();
+    const declared = (path: string) => {
+      const scheme = SCHEME.exec(path)?.[1];
+      return scheme !== undefined && schemes.has(scheme);
+    };
+    const registerRead = () => {
+      const read = withLocal(host, createReadToolDefinition(cwd), readNote(schemes), declared);
+      pi.registerTool({
+        ...read,
+        execute(toolCallId, params, signal, onUpdate, ctx) {
+          const path = params.path;
+          if (
+            path.startsWith(OMFP_SCHEME) ||
+            path.startsWith(THREAD_SCHEME) ||
+            path.startsWith(JOB_SCHEME) ||
+            declared(path)
+          ) {
+            return readKernel(host, path, params.offset, params.limit, toolCallId, signal);
+          }
+          if (params.path === LOCAL_SCHEME) return Promise.resolve(listLocal(host));
+          return read.execute(toolCallId, params, signal, onUpdate, ctx);
+        },
+      });
+    };
+    registerRead();
+    pi.on("session_start", async () => {
+      const { uris: declaredUris } = await declaredOfWorkspace(host);
+      schemes.clear();
+      for (const { scheme, description } of declaredUris) schemes.set(scheme, description);
+      if (schemes.size > 0) registerRead();
     });
-    pi.registerTool(withLocal(host, createWriteToolDefinition(cwd), LOCAL_NOTE));
-    pi.registerTool(withLocal(host, createEditToolDefinition(cwd), LOCAL_NOTE));
-    pi.registerTool(withLocal(host, createGrepToolDefinition(cwd), SEARCH_NOTE));
-    pi.registerTool(withLocal(host, createFindToolDefinition(cwd), SEARCH_NOTE));
-    pi.registerTool(withLocal(host, createLsToolDefinition(cwd), SEARCH_NOTE));
+    pi.registerTool(withLocal(host, createWriteToolDefinition(cwd), LOCAL_NOTE, declared));
+    pi.registerTool(withLocal(host, createEditToolDefinition(cwd), LOCAL_NOTE, declared));
+    pi.registerTool(withLocal(host, createGrepToolDefinition(cwd), SEARCH_NOTE, declared));
+    pi.registerTool(withLocal(host, createFindToolDefinition(cwd), SEARCH_NOTE, declared));
+    pi.registerTool(withLocal(host, createLsToolDefinition(cwd), SEARCH_NOTE, declared));
   },
 };

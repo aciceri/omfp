@@ -322,6 +322,7 @@ describe("model", () => {
       keymap: [],
       keymapError: null,
       init: null,
+      methods: [],
     };
     expect(model.applySubscribed(topic, snapshot("v1", 0, state))).toEqual({ ok: true, mode: "snapshot" });
     expect(model.views.get("01W")).toEqual(state);
@@ -347,6 +348,7 @@ describe("model", () => {
       keymap: [],
       keymapError: null,
       init: null,
+      methods: [],
     });
     expect([...model.takeDirty().views]).toEqual(["01W"]);
 
@@ -370,7 +372,7 @@ describe("model", () => {
     model.track(topic);
     const older = { manifest: null, error: null, widgets: [], stored: {} };
     expect(model.applySubscribed(topic, snapshot("v1", 0, older))).toEqual({ ok: true, mode: "snapshot" });
-    expect(model.views.get("01W")).toEqual({ ...older, keymap: [], keymapError: null, init: null });
+    expect(model.views.get("01W")).toEqual({ ...older, keymap: [], keymapError: null, init: null, methods: [] });
 
     const keymap: WorkspaceBinding[] = [
       { mode: "normal", keys: "g t", command: "tests.run", args: ["unit"] },

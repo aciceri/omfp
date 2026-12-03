@@ -72,6 +72,16 @@ export function copyStoredChoice(k: KernelContext, from: string, to: string): vo
     .run(from, to);
 }
 
+/** Gives thread `threadId`, just created, thinking level `level` over the choice it got, which its host applies. */
+export function rememberCreatedThinking(k: KernelContext, threadId: string, level: string): void {
+  k.store.db
+    .query(
+      `INSERT INTO thread_models (thread_id, thinking_level) VALUES (?1, ?2)
+       ON CONFLICT (thread_id) DO UPDATE SET thinking_level = ?2`,
+    )
+    .run(threadId, level);
+}
+
 export function installThreadModels(k: KernelContext): void {
   k.store.migrate("models", MIGRATIONS);
   const db = k.store.db;

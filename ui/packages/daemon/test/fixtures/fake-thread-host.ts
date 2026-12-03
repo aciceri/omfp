@@ -11,7 +11,9 @@
  * - `eval <code>`: the host runs `<code>` through the kernel's `kernel.workspace_eval` and says its output;
  * - `call <method> <JSON params>`: the host calls the protocol method through `kernel.call` and says its result as
  *   JSON, or `error <code>: <message>` followed by ` <details as JSON>` when the failure has details;
- * - `max depth`: the host says `max depth: <n>`, the `maxDepth` of its init (AGT-411).
+ * - `max depth`: the host says `max depth: <n>`, the `maxDepth` of its init (AGT-411);
+ * - `host settings`: the host says `host settings: <JSON>`, the `maxDepth`, `codemode`, `compaction` and `retry` of its
+ *   init (AGT-411, AGT-412, AGT-434, AGT-435).
  *
  * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start; `fail-init-released`
  * fails it once a file `.release-init` exists in its folder (a test does what it must while the start is pending).
@@ -35,9 +37,12 @@ import { serveHost } from "../../src/supervisor.ts";
 let prompts = 0;
 /** `ThreadInit.maxDepth` of this start. */
 let maxDepth = 0;
+/** The `agents` settings of this start's init. */
+let hostSettings: Pick<ThreadInit, "maxDepth" | "codemode" | "compaction" | "retry"> | undefined;
 
 const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   maxDepth = init.maxDepth;
+  hostSettings = { maxDepth: init.maxDepth, codemode: init.codemode, compaction: init.compaction, retry: init.retry };
   if ("id" in init.model && init.model.id === "fail-init") throw new Error("the fake cannot start this model");
   if ("id" in init.model && init.model.id === "fail-init-released") {
     const release = `${init.cwd}/.release-init`;
@@ -81,6 +86,7 @@ async function reply(text: string): Promise<string> {
     }
   }
   if (text === "max depth") return `max depth: ${maxDepth}`;
+  if (text === "host settings") return `host settings: ${JSON.stringify(hostSettings)}`;
   return `echo: ${text}`;
 }
 

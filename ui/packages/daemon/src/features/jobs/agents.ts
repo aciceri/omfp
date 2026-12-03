@@ -37,6 +37,7 @@ export function backgroundJob(job: Job, maxChars: number): JobOutput {
   return {
     jobId: job.id,
     command: topic.job.command,
+    ...(job.name === undefined ? {} : { name: job.name }),
     state: backgroundState(job),
     exitCode: status.state === "exited" ? (status.code ?? null) : null,
     signal: status.state === "exited" ? (status.signal ?? null) : null,
@@ -114,7 +115,12 @@ export function followAgentJobs(k: KernelContext, engine: JobEngine): UnreadEnds
     const pi = event.event;
     if (pi.type === "message_end" && pi.message.role === "custom" && pi.message.customType === JOB_MESSAGE) {
       read(thread.id, endedIds(pi.message.details));
-    } else if (pi.type === "tool_execution_end" && pi.toolName === JOB_WAIT_TOOL && isObject(pi.result)) {
+    } else if (
+      pi.type === "tool_execution_end" &&
+      (pi.toolName === JOB_WAIT_TOOL || pi.toolName === JOB_START_TOOL) &&
+      isObject(pi.result)
+    ) {
+      // `job_start` carries the end of a job that never got ready (AGT-461).
       read(thread.id, endedIds(pi.result.details));
     }
   });

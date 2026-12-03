@@ -1212,8 +1212,7 @@
     padding-block-start: var(--omfp-s1);
   }
 
-  /* The live voice panel (UI-182) over the queue, and the kit's queue list (UI-445), over the composer. */
-  .omfp-composer-area > .omfp-live,
+  /* The kit's queue list (UI-445) over the composer. */
   .omfp-composer-area > .omfp-queue {
     margin-block-end: var(--omfp-s2);
   }

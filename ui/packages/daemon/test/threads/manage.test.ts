@@ -412,44 +412,6 @@ test("the prompt history keeps the user's admitted messages, ranked for a thread
   expect(again[0]?.threadId).toBe(there.id);
 });
 
-// spec: DMN-160
-// spec: DMN-161
-// spec: PRT-086
-test("the activity log keeps agents' calls beyond reading, with cut params and errors", async () => {
-  const { test: daemon } = await started();
-  const user = client(daemon);
-  const [workspaceId] = await workspaceIds(user);
-  if (workspaceId === undefined) throw new Error("no workspace");
-  const target = await user.call("threads.create", { workspace: { id: workspaceId }, title: "target" });
-  const agent = await user.call("threads.create", { workspace: { id: workspaceId }, title: "agent" });
-  user.subscribe(threadTopic(agent.id));
-  const long = "t".repeat(300);
-  const calls = [
-    `call threads.update ${JSON.stringify({ threadId: target.id, title: long })}`,
-    `call threads.list {}`,
-    `call threads.archive ${JSON.stringify({ threadId: "missing" })}`,
-  ];
-  for (const [index, text] of calls.entries()) {
-    await user.call("thread.prompt", { threadId: agent.id, text });
-    await until(user, `reply ${index}`, (model) => model.thread(agent.id)?.state.transcript.length === 2 * (index + 1));
-  }
-
-  const page = await user.call("activity.list", {});
-  expect(page.more).toBe(false);
-  expect(page.entries.map((entry) => entry.method)).toEqual(["threads.archive", "threads.update"]);
-  const [archive, update] = page.entries;
-  expect(archive).toMatchObject({ threadId: agent.id, client: `thread/${agent.id}`, error: "no thread `missing`" });
-  expect(update?.params).toEqual({ threadId: target.id, title: `${"t".repeat(200)}…` });
-  expect(update?.error ?? null).toBeNull();
-  expect((archive?.seq ?? 0) > (update?.seq ?? 0)).toBe(true);
-  const older = await user.call("activity.list", { before: archive?.seq ?? 0, limit: 1 });
-  expect(older.entries.map((entry) => entry.method)).toEqual(["threads.update"]);
-  expect((await user.call("activity.list", { threadId: target.id })).entries).toEqual([]);
-  // A user's own calls are not logged.
-  await user.call("threads.update", { threadId: target.id, title: "by the user" });
-  expect((await user.call("activity.list", { after: archive?.seq ?? 0 })).entries).toEqual([]);
-});
-
 /** Has the agent of `threadId` start `sleep 30` as a background job (through the fake host's `call`); its id. */
 async function agentJob(user: Client, threadId: string, workspaceId: string, turn: number): Promise<string> {
   const params = { workspaceId, command: "sleep 30", toolCallId: `call_${turn}` };

@@ -2,7 +2,8 @@
 # installed with their dependencies from the same Bun install cache as the dev shell (`bunDeps`, built from
 # ui/bun.nix), and serving the release web bundle (`--web`, which a later `--web` replaces). pi's `find` and `grep`
 # tools run fd and ripgrep from PATH (never downloading them, PI_OFFLINE), omfp's `ast_grep`/`ast_edit` run ast-grep,
-# and its tools and the daemon run git: fd, ripgrep and ast-grep first on PATH, git last, so the user's own git wins.
+# and its tools and the daemon run git: fd, ripgrep and ast-grep first on PATH, git and gh (`@omfp/flavor`'s `pr://`
+# and `issue://`) last, so the user's own win.
 # `bin/omfp` runs the same daemon as `omfp daemon` does
 # in the desktop package, so the systemd unit and the home-manager module work with either package (ENV-066, ENV-067).
 #
@@ -19,6 +20,7 @@
   ripgrep,
   ast-grep,
   gitMinimal,
+  gh,
   web,
   version,
 }:
@@ -55,13 +57,14 @@ stdenvNoCC.mkDerivation {
     runHook postBuild
   '';
 
-  # What the daemon runs: its package and the packages it imports, with their links into ui/node_modules, and the
-  # sources `workspaces.check` resolves a workspace's `@omfp/…` imports to (kit, app).
+  # What the daemon runs: its package and the packages it imports (the default flavor the starter init.ts loads among
+  # them), with their links into ui/node_modules, and the sources `workspaces.check` resolves a workspace's `@omfp/…`
+  # imports to (kit, app).
   installPhase = ''
     runHook preInstall
     mkdir -p "$out/lib/omfp/ui/packages" "$out/bin"
     cp -a ui/package.json ui/node_modules "$out/lib/omfp/ui/"
-    for package in daemon browser core protocol client kit app; do
+    for package in daemon browser flavor core protocol client kit app; do
       cp -a "ui/packages/$package" "$out/lib/omfp/ui/packages/"
     done
     rm -rf "$out/lib/omfp/ui/packages/"*/test "$out/lib/omfp/ui/packages/app/dist"
@@ -74,7 +77,12 @@ stdenvNoCC.mkDerivation {
           ast-grep
         ]
       } \
-      --suffix PATH : ${lib.makeBinPath [ gitMinimal ]}
+      --suffix PATH : ${
+        lib.makeBinPath [
+          gitMinimal
+          gh
+        ]
+      }
     cat > "$out/bin/omfp" <<EOF
     #!${stdenvNoCC.shell}
     # \`omfp daemon <args>\`, as the desktop package's omfp runs it.

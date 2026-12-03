@@ -2,13 +2,24 @@
  * The kernel's side of the user host (DMN-1205, `hosts/user.ts`): one supervised host loading the user's init file
  * alone, started with the workspace hosts and stopped with them. Its last `workspace.registry` notice is kept (empty
  * while the host is down, or without a user init file) and heard by `onChange` listeners: the settings feature makes
- * the daemon-wide settings and keymap of it.
+ * the daemon-wide settings and keymap of it. Windows call the methods it defines (`call`, `user.call`); its calls to
+ * the kernel (`KernelMethodsForHosts`) go to the handlers `hosts.handle` registered, with the user as origin.
  */
 
 import { join } from "node:path";
-import { type Registry, type UserInit, WorkspaceMethods, WorkspaceNotices, type WorkspaceReady } from "../contracts.ts";
+import {
+  KernelMethodsForHosts,
+  type MethodCall,
+  type MethodCaller,
+  type Registry,
+  type UserInit,
+  WorkspaceMethods,
+  WorkspaceNotices,
+  type WorkspaceReady,
+} from "../contracts.ts";
+import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
-import type { UserHost } from "./context.ts";
+import type { HostHandlers, UserHost } from "./context.ts";
 import { hostFailure } from "./errors.ts";
 import { EMPTY_REGISTRY, type HostTiming } from "./workspaces.ts";
 
@@ -16,8 +27,10 @@ import { EMPTY_REGISTRY, type HostTiming } from "./workspaces.ts";
 export interface UserHosting {
   entry: URL | string;
   timing: HostTiming;
-  /** The daemon's data directory: the host's cache is `<dataDir>/cache/user`. */
+  /** The daemon's data directory: the host's cache is `<dataDir>/cache/user`, its plugins' data `<dataDir>/plugins`. */
   dataDir: string;
+  /** What answers the host's calls to the kernel. */
+  handlers: HostHandlers;
   log(line: string): void;
 }
 
@@ -25,18 +38,29 @@ export interface UserHosting {
 export class UserHostRuntime implements UserHost {
   readonly #host: Host | undefined;
   #registry: Registry = EMPTY_REGISTRY;
+  #methods = new Set<string>();
   readonly #listeners = new Set<(registry: Registry) => void>();
+  readonly #exited = new Set<() => void>();
   /** The kernel stopped it: nothing starts it again. */
   #stopped = false;
 
-  constructor(file: string | undefined, { entry, timing, dataDir, log }: UserHosting) {
+  constructor(file: string | undefined, { entry, timing, dataDir, handlers, log }: UserHosting) {
     if (file === undefined) return;
-    const init: UserInit = { userInit: file, cacheDir: join(dataDir, "cache", "user") };
+    const init: UserInit = {
+      userInit: file,
+      cacheDir: join(dataDir, "cache", "user"),
+      pluginsDir: join(dataDir, "plugins"),
+    };
     this.#host = new Host(
       { name: "user", entry, init, ...timing },
       {
         attach: (endpoint) => {
           endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.#set(payload as Registry));
+          // Looked up at each call: a feature may answer a method after the host started (a feature's install can
+          // start it).
+          for (const method of Object.values(KernelMethodsForHosts)) {
+            endpoint.handle(method, (params) => handlers.answer(method, { kind: "user" }, params));
+          }
         },
         started: (value) => {
           for (const { file, message } of (value as WorkspaceReady).errors) {
@@ -45,6 +69,7 @@ export class UserHostRuntime implements UserHost {
         },
         exited: (exit, willRestart) => {
           this.#set(EMPTY_REGISTRY);
+          for (const listener of [...this.#exited]) listener();
           log(`user host ${exit.reason}: ${exit.message}${willRestart ? ", restarting" : ""}`);
         },
       },
@@ -68,8 +93,10 @@ export class UserHostRuntime implements UserHost {
 
   async ready(): Promise<void> {
     const host = this.#host;
-    if (host === undefined || this.#stopped || host.state === "running" || host.state === "failed") return;
-    await host.start().catch(() => {});
+    if (host === undefined) return;
+    // A failed start its supervisor retries (`starting` again) is no outcome yet: before the retry ends, the registry
+    // is empty and the user's settings would read as the defaults.
+    while (!this.#stopped && host.state !== "running" && host.state !== "failed") await host.start().catch(() => {});
   }
 
   async reload(): Promise<WorkspaceReady | undefined> {
@@ -81,13 +108,46 @@ export class UserHostRuntime implements UserHost {
     }
   }
 
+  async call(method: string, params: unknown, caller: MethodCaller): Promise<unknown> {
+    await this.ready();
+    const host = this.#host;
+    if (host === undefined || this.#stopped || !this.#methods.has(method)) {
+      throw new RpcFailure("not_found", `the user's init file defines no method \`${method}\``);
+    }
+    try {
+      return await host.call(WorkspaceMethods.call, { method, params, caller } satisfies MethodCall);
+    } catch (error) {
+      throw hostFailure(error, "internal");
+    }
+  }
+
+  /** Tells the host the daemon stops and waits for its `daemon/stopping` listeners, at most `ms`. */
+  async stopping(ms: number): Promise<void> {
+    const host = this.#host;
+    if (host === undefined || this.#stopped || host.state !== "running") return;
+    await Promise.race([host.call(WorkspaceMethods.stopping, null).catch(() => {}), Bun.sleep(ms)]);
+  }
+
   onChange(listener: (registry: Registry) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
+  onExited(listener: () => void): () => void {
+    this.#exited.add(listener);
+    return () => this.#exited.delete(listener);
+  }
+
+  notify(name: string, payload: unknown): void {
+    const host = this.#host;
+    if (host === undefined || this.#stopped) return;
+    if (host.state === "running") host.notify(name, payload);
+    else void this.ready().then(() => host.notify(name, payload));
+  }
+
   #set(registry: Registry): void {
     this.#registry = registry;
+    this.#methods = new Set(registry.methods.map((method) => method.name));
     for (const listener of [...this.#listeners]) listener(registry);
   }
 }

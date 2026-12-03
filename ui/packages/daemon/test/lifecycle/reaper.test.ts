@@ -142,10 +142,6 @@ test("a running turn, a dialog or a live session keeps an unwatched host", async
       }),
     () => thread.push({ kind: "interaction_cancelled", id: "dialog" }),
   );
-  holds(
-    () => thread.push({ kind: "live_session", owner: { client: "test", connection: 1 } }),
-    () => thread.push({ kind: "live_session", owner: null }),
-  );
   now += IDLE_MS;
   life.clock.set(now);
   expect(thread.hostState).toBe("stopped");

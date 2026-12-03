@@ -18,6 +18,7 @@ function listed(job: Job): AgentJob {
   return {
     jobId: job.id,
     command,
+    ...(job.name === undefined ? {} : { name: job.name }),
     state: backgroundState(job),
     exitCode: status.state === "exited" ? (status.code ?? null) : null,
   };

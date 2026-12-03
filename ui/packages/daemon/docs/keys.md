@@ -1,6 +1,10 @@
 # Keys, commands and context menus
 
-Every key runs a **command**: a built-in (omfp://keymap lists the default keys and commands), one a widget registers
+The core binds few keys: `:` (the command line), `?` (help), `i` (the composer), `Esc` and `Ctrl-c`. The rest —
+vim-style moves, the `Space` leader, readline keys — are the default flavor's (omfp://docs/flavor), bound from the
+user's init file; omfp://keymap lists both and the commands.
+
+Every key runs a **command**: a built-in (omfp://keymap), one a widget registers
 with `useCommand` (while it is shown) or one a window module registers with `omfp.command` (omfp://docs/window-modules).
 So a widget can ship a command and the init file the key that runs it.
 
@@ -18,7 +22,7 @@ ctx.keys.bind("spc x", "");                         // "" removes a binding
   or `view` binding wins over a `normal` one with the same keys.
 - **Keys** are tokens separated by spaces: a printable key is its character (`j`, `G`, `:`), other keys their name
   (`Space`/`spc`, `Esc`, `Enter`, `Tab`), with `Ctrl-`, `Alt-`, `Meta-` prefixes (`g g`, `Space t`, `Ctrl-k`).
-- **Order**: the defaults, then the user's init file (daemon-wide), `:set keymap.<keys>=<command>` (until restart),
+- **Order**: the core's keys, then the user's init file (daemon-wide; the flavor's keys come from there), `:set keymap.<keys>=<command>` (until restart),
   the workspace's init file, then window modules' `bind`, each layer winning over the ones before it. A later binding
   of the same mode and keys replaces the earlier one.
 - **Leader**: `Space` alone opens the which-key menu; a started sequence shows it after 300 ms with each completing

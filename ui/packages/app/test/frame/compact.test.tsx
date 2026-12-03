@@ -6,9 +6,8 @@ import type { ThreadSummary } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { GlobalCommands } from "../../src/frame/commands.tsx";
 import { Toasts } from "../../src/frame/status.tsx";
-import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { ERRORS, type OmfpHost, SELECTED_THREAD, SUCCESSES } from "../../src/sdk/index.ts";
-import { thread, workspace } from "../support/fixtures.ts";
+import { DEFAULT_BINDINGS, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);

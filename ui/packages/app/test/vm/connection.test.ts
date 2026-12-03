@@ -6,7 +6,6 @@ import type { ConnectionStatus } from "@omfp/client";
 import { announcement, banner } from "../../src/vm/connection.ts";
 import {
   chooseToken,
-  fragmentLocal,
   fragmentToken,
   fragmentWithoutToken,
   TOKEN_KEY,
@@ -94,13 +93,8 @@ describe("token", () => {
     expect(replaced).toHaveLength(1);
   });
 
-  // spec: UI-188
-  test("`local=1` marks a window on the daemon's machine; it stays in the address bar and is never stored", () => {
-    expect(fragmentLocal("#token=abc&local=1")).toBe(true);
-    expect(fragmentLocal("#local=1")).toBe(true);
-    expect(fragmentLocal("#token=abc")).toBe(false);
-    expect(fragmentLocal("#local=0")).toBe(false);
-    expect(fragmentLocal("#local=10")).toBe(false);
+  // spec: UI-002
+  test("other fragment parameters stay in the address bar and are never stored", () => {
     const stored = new Map<string, string>();
     const replaced: string[] = [];
     const page: TokenPage = {

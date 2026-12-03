@@ -1,0 +1,22 @@
+{
+  "name": "@omfp/flavor",
+  "license": "GPL-3.0-or-later",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mozilla/readability": "0.6.0",
+    "linkedom": "0.18.15",
+    "turndown": "7.2.5"
+  },
+  "devDependencies": {
+    "@omfp/client": "workspace:*",
+    "@omfp/core": "workspace:*",
+    "@omfp/protocol": "workspace:*",
+    "@types/turndown": "5.0.6",
+    "react": "19.3.1"
+  }
+}

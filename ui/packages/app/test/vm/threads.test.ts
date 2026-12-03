@@ -548,6 +548,7 @@ describe("background commands in the left column", () => {
   const job = (threadId: string, jobId: string): AgentJobRow => ({
     threadId,
     jobId,
+    name: undefined,
     command: `run ${jobId}`,
     state: "running",
     exitCode: null,

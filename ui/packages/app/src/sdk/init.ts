@@ -23,11 +23,12 @@ import type { ResolvedPanel, Views } from "../view/views.ts";
 import type { JobEventKind } from "../vm/jobs.ts";
 import { errorMessage } from "./actions.ts";
 import { type Command, scopesAt } from "./commands.ts";
+import type { ComposerPart } from "./composer-parts.ts";
 import type { ContextMenu } from "./context-menu.ts";
 import type { OmfpHost, SdkClient } from "./host.tsx";
 import { type InitFile, InitViews } from "./init-views.ts";
 import { type JobActions, jobActions } from "./jobs.ts";
-import { callWorkspace } from "./methods.ts";
+import { callUser, callWorkspace } from "./methods.ts";
 import { classifyModule, type Importer } from "./modules.ts";
 import { type NotifyRequest, sendNotify } from "./notify.ts";
 
@@ -117,6 +118,16 @@ export interface InitApi {
    * workspace, else (the user's file) the window's current one.
    */
   callWorkspace<R = unknown>(method: string, params?: unknown): Promise<R>;
+  /**
+   * Calls `method`, a daemon-wide method the user's `init.ts` defines in the user host (`user.call`, PRT-456); the
+   * plugin learns this window as the caller.
+   */
+  callUser<R = unknown>(method: string, params?: unknown): Promise<R>;
+  /**
+   * Adds a part to the chat composer (a panel, buttons, whether it holds the composer; the flavor's live voice is
+   * one); returns its removal.
+   */
+  composer(part: ComposerPart): () => void;
   /** Registers a command for the keymap and the `:` line; returns its removal. */
   command(command: InitCommand): () => void;
   /** Binds keys over the defaults, `[keymap]` and `.omfp/keymap.json`; returns the removal of these bindings. */
@@ -444,6 +455,8 @@ export class InitFiles {
       call: host.client.call.bind(host.client),
       callWorkspace: <R>(method: string, params?: unknown) =>
         callWorkspace<R>(host, run.workspaceId ?? this.#context.workspaceId, method, params),
+      callUser: <R>(method: string, params?: unknown) => callUser<R>(host, method, params),
+      composer: (part) => this.#own(run, host.composer.add(part)),
       command: (command) =>
         this.#own(
           run,

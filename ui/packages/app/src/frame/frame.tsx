@@ -1,18 +1,20 @@
 /**
- * The thin frame around the view (docs/specs/08-agent-control.md): connection banner (UI-003), the left column of
- * workspaces and threads (UI-100), the view of the current workspace with its error banner (UI-100..102, AGT-011)
- * or, while omp has no usable model, the first run's welcome (UI-500)
- * and its view tabs in the mode line (UI-301), the keymap, `:` command line (UI-095), which-key panel (UI-320) and
- * help panel (UI-198), the runtime errors of init files reported to the daemon (UI-304), the window's
- * state for agents and their requests to it (UI-350..UI-353), the safety net for pending interactions (AGT-015),
- * floating panels (UI-230), notices and notifications (UI-096, UI-192), the live region (UI-092), dialogs, the files
- * the agent opens (DMN-060), and theme/density on `<html>` (UI-091, UI-094). Everything else is a widget of the view.
+ * The thin frame around the view (docs/specs/08-agent-control.md): connection banner (UI-003), the shell's slots a
+ * flavor or workspace fills (UI-905: the left column of workspaces and threads, UI-100, the view tabs of the mode line,
+ * UI-301, the phone's area bar, UI-204), the view of the current workspace with its error banner (UI-100..102,
+ * AGT-011) or, while omp has no usable model, the first run's welcome (UI-500), the keymap, `:` command line (UI-095),
+ * which-key panel (UI-320) and help panel (UI-198), the runtime errors of init files reported to the daemon (UI-304),
+ * the window's state for agents and their requests to it (UI-350..UI-353), the safety net for pending interactions
+ * (AGT-015), floating panels (UI-230), notices and notifications (UI-096, UI-192), the live region (UI-092), dialogs,
+ * the files the agent opens (DMN-060), and theme/density on `<html>` (UI-091, UI-094). Everything else is a widget of
+ * the view. With no slot filled (no flavor loaded) the window is the view, the mode line and the `:` line.
  */
 
-import { type FileErrorReport, type ViewsState, viewsTopic } from "@omfp/protocol";
+import { Button } from "@omfp/kit";
+import { type FileErrorReport, type Settings, type ViewsState, viewsTopic } from "@omfp/protocol";
 import { Activity, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createKeyHandler, THREADS_ATTRIBUTE } from "../keymap/handler.ts";
-import { type Binding, DEFAULT_BINDINGS } from "../keymap/keymap.ts";
+import { type Binding, CORE_BINDINGS } from "../keymap/keymap.ts";
 import { globalKeyTimers, type KeyTimers, WhichKeyState } from "../keymap/which-key.ts";
 import { KeymapError, useBindings } from "../keymap/workspace.tsx";
 import { useShownView } from "../sdk/active-view.ts";
@@ -95,15 +97,19 @@ import { WindowRequests } from "./window-requests.tsx";
 import { useWindowFocus, useWindowStateReport } from "./window-state.ts";
 import { WorkspaceFilePicker } from "./workspace-file-picker.tsx";
 
-/** The default left column's widget. */
+/** The threads column's widget, for the `left` slot. */
 const THREADS_REFERENCE = "omfp:threads";
+/** The mode line's view tabs, for the `modeLine` slot. */
+const VIEWS_REFERENCE = "omfp:views";
+/** The phone's bar of areas, for the `phoneBar` slot. */
+const AREAS_REFERENCE = "omfp:areas";
 /** A shell slot's widget takes no props. */
 const NO_PROPS = {};
 
 export interface FrameProps {
   /** Built-in widgets by reference; {@link BUILTIN_WIDGETS} by default. */
   readonly registry?: WidgetRegistry;
-  /** The defaults the daemon's keymap entries (`Settings.keymap`) apply to; {@link DEFAULT_BINDINGS} by default. */
+  /** The defaults the daemon's keymap entries (`Settings.keymap`) apply to; {@link CORE_BINDINGS} by default. */
   readonly bindings?: readonly Binding[];
   /** Clock of key sequences; `performance.now` by default. */
   readonly now?: () => number;
@@ -125,7 +131,7 @@ const focusThisWindow = () => window.focus();
 
 export function Frame({
   registry = BUILTIN_WIDGETS,
-  bindings: defaults = DEFAULT_BINDINGS,
+  bindings: defaults = CORE_BINDINGS,
   now = performanceNow,
   keyTimers = globalKeyTimers,
   notifications,
@@ -139,11 +145,14 @@ export function Frame({
   useWindowReports(workspaceId);
   const manifest = state?.manifest;
   const manifestError = state?.error;
-  // The workspace's own left column (`ctx.shell.slot("left", …)`, UI-905); `omfp:threads` is the default one.
-  const leftSlot = shellSlot(manifest, "left");
-  const mainSlot = shellSlot(manifest, "main");
-  const modeLineSlot = shellSlot(manifest, "modeLine");
-  const phoneBarSlot = shellSlot(manifest, "phoneBar");
+  // The shell's slots (UI-905): the workspace's (`ctx.shell.slot`), else the user's init file's (a flavor's,
+  // `Settings.shell`), so they show before any workspace exists; an empty slot leaves its part out.
+  const settings = useSettings();
+  const slotOf = (slot: string) => shellSlot(manifest, slot) ?? settings.shell?.[slot] ?? undefined;
+  const leftSlot = slotOf("left");
+  const mainSlot = slotOf("main");
+  const modeLineSlot = slotOf("modeLine");
+  const phoneBarSlot = slotOf("phoneBar");
   // What the init files add to this window: the views they use or transform (for the manifest they read), panels,
   // bindings over every keymap (UI-261, UI-267).
   const init = useInit();
@@ -184,7 +193,6 @@ export function Frame({
     [init.errors],
   );
   useFileErrorReports(fileErrors);
-  const settings = useSettings();
   // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `.omfp/keymap.json` < the
   // init files', live (UI-097, UI-210, UI-262).
   const bindings = useBindings(defaults, settings.keymap, state, init.bindings);
@@ -214,7 +222,9 @@ export function Frame({
   // A wide frame's column collapsed to nothing, as chosen on the view shown (UI-985, UI-224); narrow and phone frames
   // keep their strip and drawer.
   const leftCollapsed = useLeftCollapsed();
-  const collapsed = breakpoint === "wide" && leftCollapsed && !app;
+  // The left column, unless a view's app shows its view alone or no slot fills it.
+  const left = !app && leftSlot !== undefined;
+  const collapsed = breakpoint === "wide" && leftCollapsed && left;
   const [area] = useWindowState(MOBILE_AREA);
   // A `main` slot (UI-905) replaces the view: its widget is the whole chat area, with no side area on a phone.
   const side = mainSlot === undefined && view !== undefined && chatCell(view.tree) !== undefined;
@@ -250,14 +260,15 @@ export function Frame({
           )}
           <KeymapError views={state} />
           <InitErrors errors={init.errors} />
+          <NoFlavorHint settings={settings} />
           {settings.error !== null && settings.error !== undefined && (
             <div className="omfp-banner" data-tone="error" role="alert" data-testid="settings-error">
               {strings.shell.settings.error(settings.error)}
             </div>
           )}
           <main className="omfp-shell" data-testid="shell">
-            {breakpoint === "narrow" && !app && <LeftStrip />}
-            {!app && (
+            {breakpoint === "narrow" && left && <LeftStrip />}
+            {left && (
               <aside
                 ref={asideRef}
                 id={LEFT_COLUMN_ID}
@@ -269,7 +280,7 @@ export function Frame({
                 hidden={collapsed}
               >
                 <div className="omfp-frame__threads">
-                  {leftSlot === undefined || leftSlot === THREADS_REFERENCE ? (
+                  {leftSlot === THREADS_REFERENCE ? (
                     <WidgetBoundary reference={THREADS_REFERENCE}>
                       <ThreadsWidget reveal={revealColumn} />
                     </WidgetBoundary>
@@ -292,7 +303,7 @@ export function Frame({
                 )}
               </aside>
             )}
-            {breakpoint === "wide" && !collapsed && !app && <LeftSplitter aside={asideRef} />}
+            {breakpoint === "wide" && !collapsed && left && <LeftSplitter aside={asideRef} />}
             <div className="omfp-frame__main">
               {mainSlot === undefined ? (
                 keeping.views.map((entry) => {
@@ -340,8 +351,9 @@ export function Frame({
                 trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
                 phone={breakpoint === "mobile"}
                 app={app}
+                viewTabs={modeLineSlot === VIEWS_REFERENCE}
                 slot={
-                  modeLineSlot === undefined ? undefined : (
+                  modeLineSlot === undefined || modeLineSlot === VIEWS_REFERENCE ? undefined : (
                     <ShellSlot
                       slot="modeLine"
                       reference={modeLineSlot}
@@ -354,17 +366,20 @@ export function Frame({
               />
             </div>
           </main>
-          {breakpoint === "mobile" && phoneBarSlot !== undefined && (
-            <ShellSlot
-              slot="phoneBar"
-              reference={phoneBarSlot}
-              workspaceId={workspaceId}
-              views={state}
-              registry={registry}
-            />
-          )}
-          {breakpoint === "mobile" && <Areas side={side} threads={!app} />}
-          {!app && <LeftColumnCommands breakpoint={breakpoint} />}
+          {breakpoint === "mobile" &&
+            phoneBarSlot !== undefined &&
+            (phoneBarSlot === AREAS_REFERENCE ? (
+              <Areas side={side} threads={left} />
+            ) : (
+              <ShellSlot
+                slot="phoneBar"
+                reference={phoneBarSlot}
+                workspaceId={workspaceId}
+                views={state}
+                registry={registry}
+              />
+            ))}
+          {left && <LeftColumnCommands breakpoint={breakpoint} />}
           {view !== undefined && <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />}
           <Toasts />
           <Login />
@@ -426,9 +441,36 @@ function ShellSlot({
 }
 
 /**
+ * The one-line hint of a window whose user init file declares nothing daemon-wide (no flavor loaded, no setting, no
+ * key, no slot): only the core shows, and how to get the default flavor back. Shown once the daemon told the window
+ * how many models omp has (the index and settings arrived before that); closed for this window with its button.
+ */
+function NoFlavorHint({ settings }: { settings: Settings }): ReactNode {
+  const models = useSnapshot((snapshot) => snapshot.index.models);
+  const [closed, setClosed] = useState(false);
+  const declared =
+    settings.keymap.length > 0 ||
+    settings.shell != null ||
+    Object.keys(settings.ui).length > 0 ||
+    settings.daemon != null ||
+    settings.agents != null;
+  if (closed || declared || models === null || settings.error !== null) {
+    return null;
+  }
+  return (
+    <div className="omfp-banner" data-tone="info" role="note" data-testid="no-flavor">
+      {strings.shell.frame.noFlavor}
+      <Button variant="quiet" size="sm" onPress={() => setClosed(true)} data-testid="no-flavor-close">
+        {strings.shell.frame.noFlavorClose}
+      </Button>
+    </div>
+  );
+}
+
+/**
  * The mode line and the frame's `data-mode`: a mode change (focusing the composer) renders them, not the frame. While
- * the wide column is collapsed the line starts with Show threads (UI-986). A workspace's `modeLine` slot (UI-905)
- * takes the place of the view switcher; the command line, which-key and the pickers stay.
+ * the wide column is collapsed the line starts with Show threads (UI-986). The view tabs show when the `modeLine` slot
+ * holds `omfp:views`; another widget there (UI-905) takes their place; the command line, which-key and the pickers stay.
  */
 function FrameModeLine({
   appRef,
@@ -439,6 +481,7 @@ function FrameModeLine({
   trail,
   phone,
   app,
+  viewTabs,
   slot,
 }: {
   appRef: RefObject<HTMLDivElement | null>;
@@ -449,6 +492,7 @@ function FrameModeLine({
   trail: ReactNode;
   phone: boolean;
   app: boolean;
+  viewTabs: boolean;
   slot: ReactNode;
 }): ReactNode {
   const mode = useMode();
@@ -462,7 +506,7 @@ function FrameModeLine({
       mode={mode}
       vim={mode === "insert" ? editorMode : undefined}
       bindings={bindings}
-      views={app || slot !== undefined ? undefined : views}
+      views={app || !viewTabs ? undefined : views}
       lead={
         threadsCollapsed || slot !== undefined ? (
           <>

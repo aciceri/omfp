@@ -532,8 +532,8 @@ function ToolMeta({ card, exitCode }: { card: Card; exitCode: number | undefined
   );
 }
 
-/** An inline notice row (UI-043); unknown frames expand to their JSON. A command's output and an `open_url` request
- * are cards (UI-345) of thread `threadId`. */
+/** An inline notice row (UI-043); unknown frames expand to their JSON, a compaction to its summary (UI-1074). A
+ * command's output and an `open_url` request are cards (UI-345) of thread `threadId`. */
 export function NoticeRowView({ threadId, cardKey, row }: { threadId: string; cardKey: string; row: NoticeRow }) {
   const [expanded, setExpanded] = useExpanded(cardKey, false);
   if (row.kind === "command" || row.kind === "open-url") {
@@ -545,6 +545,13 @@ export function NoticeRowView({ threadId, cardKey, row }: { threadId: string; ca
       {row.json !== undefined && (
         <Disclosure title={text.details} expanded={expanded} onExpandedChange={setExpanded} level={2}>
           <Code code={row.json} block data-testid="notice-json" />
+        </Disclosure>
+      )}
+      {row.summary !== undefined && (
+        <Disclosure title={text.notice.compactionSummary} expanded={expanded} onExpandedChange={setExpanded} level={2}>
+          <div data-testid="notice-summary">
+            <Markdown text={row.summary} />
+          </div>
         </Disclosure>
       )}
     </div>

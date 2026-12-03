@@ -13,6 +13,7 @@
  *   the live ones (`widgets.copy`, `views.mount` with code, kept until `workspaces.reload_init`), each with the
  *   version of its import graph (`graph.ts`); `entry` is the entry file's absolute path without its leading `/`.
  * - `keymap`: the registry's key bindings (`ctx.keys.bind`).
+ * - `methods`: the names of the registry's methods (`ctx.methods.define`), what `workspace.call` reaches.
  * - `init`: the version of the workspace's window-side module (below); `null` when it has none.
  * - `stored`: what widgets stored with `useStored` (`widgets.state_set`, DMN-086), in the kernel's store.
  *
@@ -323,6 +324,7 @@ export class ViewsHub {
       keymap,
       keymapError: null,
       init: this.scopeVersion(workspace.id),
+      methods: workspace.registry.methods.map(({ name }) => name),
     };
   }
 
@@ -518,6 +520,8 @@ export function applyViews(state: ViewsState, event: ViewsEvent): ViewsState {
       return { ...state, manifest: event.manifest ?? null, error: event.error ?? null };
     case "views_widgets":
       return { ...state, widgets: event.widgets };
+    case "views_methods":
+      return { ...state, methods: event.methods };
     case "views_keymap":
       return { ...state, keymap: event.keymap, keymapError: event.error ?? null };
     case "views_init":
@@ -550,5 +554,8 @@ function changes(state: ViewsState, fresh: Omit<ViewsState, "stored">): ViewsEve
   }
   if ((state.init ?? null) !== (fresh.init ?? null)) events.push({ kind: "views_init", init: fresh.init ?? null });
   if (!Bun.deepEquals(state.widgets, fresh.widgets)) events.push({ kind: "views_widgets", widgets: fresh.widgets });
+  if (!Bun.deepEquals(state.methods ?? [], fresh.methods ?? [])) {
+    events.push({ kind: "views_methods", methods: fresh.methods ?? [] });
+  }
   return events;
 }

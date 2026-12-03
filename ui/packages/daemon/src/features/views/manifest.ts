@@ -12,7 +12,10 @@ const CONTAINERS: readonly string[] = ["row", "col", "tabs", "stack"];
 type Json = unknown;
 type JsonObject = Record<string, Json>;
 
-/** The default manifest (AGT-010, the Rust daemon's `default-views.json`): what a workspace without views shows. */
+/**
+ * The default manifest (AGT-010): what a workspace without views shows, the core's view (the header over the chat);
+ * a flavor declares its own (`@omfp/flavor`'s adds the side canvas).
+ */
 export function defaultManifest(): JsonObject {
   return {
     $schema: "omfp://schemas/views.json",
@@ -20,12 +23,7 @@ export function defaultManifest(): JsonObject {
     views: {
       default: {
         title: "Default",
-        layout: [
-          "row",
-          { sizes: [3, 1] },
-          ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]],
-          ["tabs", { id: "side" }, "omfp:canvas"],
-        ],
+        layout: ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]],
       },
     },
   };
@@ -97,8 +95,11 @@ export function sameManifest(a: Json, b: Json): boolean {
   return Bun.deepEquals(a, b, true);
 }
 
-/** Where `views.mount` puts a widget in a view (PRT-080). */
-export type Place = "side_tab" | "main_tab" | "end";
+/**
+ * Where `views.mount` puts a widget in a view (PRT-080); `default` (no `place` given): the `side` tabs when the view
+ * has them, else the end (the core's view has none, a flavor's may).
+ */
+export type Place = "side_tab" | "main_tab" | "end" | "default";
 
 /** Why a mount edit failed: `invalid` is a `bad_request`, `not_found` a `not_found` (PRT-080..082). */
 export class MountError extends Error {
@@ -279,16 +280,15 @@ function add(manifest: JsonObject, node: Json, viewId: string, place: Place): vo
       `view "${viewId}" already shows ${instance}; give the new one another \`instance\` prop to add a second one`,
     );
   }
-  const slot = place === "side_tab" ? "side" : place === "main_tab" ? "main" : undefined;
-  if (slot !== undefined) {
-    const container = findSlot(view.layout, slot);
-    if (container === undefined) {
-      throw new MountError(
-        "invalid",
-        `view "${viewId}" has no \`tabs\` container with "id": "${slot}"; use place: "end", or another view`,
-      );
-    }
+  const slot = place === "side_tab" || place === "default" ? "side" : place === "main_tab" ? "main" : undefined;
+  const container = slot === undefined ? undefined : findSlot(view.layout, slot);
+  if (container !== undefined) {
     append(container, node);
+  } else if (slot !== undefined && place !== "default") {
+    throw new MountError(
+      "invalid",
+      `view "${viewId}" has no \`tabs\` container with "id": "${slot}"; use place: "end", or another view`,
+    );
   } else if (isContainer(view.layout)) {
     append(view.layout, node);
   } else {

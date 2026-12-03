@@ -14,7 +14,7 @@ import {
   type JobRun,
   type JobStop,
   type KernelCall,
-  KernelMethodsForWorkspaces,
+  KernelMethodsForHosts,
   type Registry,
   type ToolCall,
   type ToolCancel,
@@ -129,6 +129,7 @@ export class Workspace {
       workspaceId: "ws-1",
       path: this.path,
       cacheDir: join(this.root, "cache"),
+      pluginsDir: join(this.root, "plugins"),
       evalTimeoutMs: 200,
       ...(options.userInit ? { userInit: this.userInit } : {}),
     };
@@ -148,7 +149,7 @@ export class Workspace {
           endpoint.onNotice(WorkspaceNotices.jobOutput, (payload) => this.jobs.push({ output: payload as JobOutput }));
           endpoint.onNotice(WorkspaceNotices.jobEnded, (payload) => this.jobs.push({ ended: payload as JobEnded }));
           endpoint.onNotice(WorkspaceNotices.toolUpdate, (payload) => this.toolUpdates.push(payload as ToolUpdate));
-          endpoint.handle(KernelMethodsForWorkspaces.call, (params) => {
+          endpoint.handle(KernelMethodsForHosts.call, (params) => {
             const { promise, resolve, reject } = Promise.withResolvers<unknown>();
             this.kernelCalls.push({
               ...(params as KernelCall),
@@ -198,6 +199,10 @@ export class Workspace {
 
   toolCancel(runId: string): Promise<unknown> {
     return this.running().call(WorkspaceMethods.toolCancel, { runId } satisfies ToolCancel);
+  }
+
+  toolReadOnly(tool: string, args: unknown): Promise<unknown> {
+    return this.running().call(WorkspaceMethods.toolReadOnly, { threadId: "t-1", tool, args } satisfies ToolCall);
   }
 
   stop(): void {

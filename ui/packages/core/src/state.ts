@@ -51,52 +51,12 @@ export interface ThreadState {
   todo_phases: TodoPhase[];
   /** Noteworthy events outside the transcript, shown as inline rows (UI-043). */
   notices: Notice[];
-  /** The live voice session (PRT-052): opened by `live_session`, closed by `live_end` or the host stopping. */
-  live: LiveSession | null;
-  /** Readable message of the failure the last live session ended on (DMN-104). */
-  live_error: string | null;
   /** The last file the agent asked a window to open (`open_file` event, DMN-060); the window it names opens each
    * request once. */
   open_file: OpenFileRequest | null;
   /** The last notification the agent asked a window to show (`notify` event, DMN-125, PRT-065); the window it names
    * shows each request once. */
   notify: NotifyRequest | null;
-}
-
-/**
- * Who started a live voice session (DMN-100): the daemon's number of the connection (the `connection` of its
- * `system.hello` result, PRT-051) and that connection's `system.hello` client name.
- */
-export interface LiveOwner {
-  client: string;
-  connection: number;
-}
-
-export type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
-export type LiveRole = "user" | "assistant";
-
-/** A live voice session (PRT-052). */
-export interface LiveSession {
-  /** The connection that started it. */
-  owner: LiveOwner;
-  /** The voice's phase; `null` until it reports one. */
-  phase: LivePhase | null;
-  /** One line per role and turn, in order of first appearance. */
-  transcript: LiveLine[];
-  /**
-   * The transcript's length when the session started: the voice's context holds the messages before it (DMN-105),
-   * so a prompt typed from there on is unknown to it.
-   */
-  context_end: number;
-}
-
-/** The text of one realtime turn of one speaker. */
-export interface LiveLine {
-  role: LiveRole;
-  turn: number;
-  text: string;
-  /** The turn ended; later text of the turn is ignored. */
-  final: boolean;
 }
 
 /** One finished transcript message. */
@@ -231,8 +191,6 @@ export function emptyThreadState(): ThreadState {
     goal: null,
     todo_phases: [],
     notices: [],
-    live: null,
-    live_error: null,
     open_file: null,
     notify: null,
   };

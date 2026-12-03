@@ -1,7 +1,10 @@
 # The omfp window
 
-What the user sees around the widgets, so you can point at it ("press `Space v`", "pick Review in the mode line").
-omfp://keymap lists every default key and command; `:help` shows them in the window.
+What the user sees around the widgets, so you can point at it ("press `Space v`", "pick Review in the mode line"),
+with the default flavor loaded (omfp://docs/flavor): its slots hold the left column (`omfp:threads`), the mode line's
+view tabs (`omfp:views`) and the phone's bar (`omfp:areas`), and most keys below are its. Without it the window is the
+core: the view, the `:` line and a "No flavor loaded" hint. omfp://keymap lists the keys and commands; `:help` shows
+them in the window.
 
 ## Left column
 

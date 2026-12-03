@@ -9,7 +9,7 @@ import { type Binding, NO_INIT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { useBindings } from "../../src/keymap/workspace.tsx";
 import { type HostOptions, SELECTED_THREAD, useCommand, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
-import { thread, workspace } from "../support/fixtures.ts";
+import { FLAVOR_SETTINGS, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(() => {
@@ -62,7 +62,8 @@ function setup(keymap: WorkspaceBinding[], global: Settings["keymap"] = [], impo
   test.client.index({
     workspaces: [workspace("w1"), workspace("w2")],
     threads,
-    settings: { ui: {}, keymap: global, error: null },
+    // The user's init file loads the flavor, then binds `global`.
+    settings: { ...FLAVOR_SETTINGS, keymap: [...FLAVOR_SETTINGS.keymap, ...global] },
   });
   act(() => test.host.window.set(SELECTED_THREAD, "t1"));
   test.client.views("w1", { keymap });

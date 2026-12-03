@@ -7,7 +7,6 @@ import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { Frame } from "../../src/frame/frame.tsx";
 import { initUrl } from "../../src/frame/init.tsx";
-import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import {
   DRAFT_THREAD,
   ERRORS,
@@ -21,7 +20,7 @@ import {
 } from "../../src/sdk/index.ts";
 import { strings } from "../../src/strings/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
-import { jobView, runInfo, thread, workspace } from "../support/fixtures.ts";
+import { DEFAULT_BINDINGS, jobView, runInfo, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);

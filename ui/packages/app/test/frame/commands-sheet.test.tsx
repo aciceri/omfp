@@ -6,7 +6,7 @@ import type { ThreadSummary } from "@omfp/protocol";
 import { act, cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Frame } from "../../src/frame/frame.tsx";
-import { SCOPE_ATTRIBUTE, useCommand, type WidgetComponent } from "../../src/sdk/index.ts";
+import { SCOPE_ATTRIBUTE, SELECTED_THREAD, useCommand, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
@@ -65,7 +65,7 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>([
 
 const threads: ThreadSummary[] = [thread("t1", "checkout", "w1")];
 
-/** The frame on a phone (390 px). */
+/** The frame on a phone (390 px), on thread t1. */
 function setup() {
   ran = [];
   const base = testHost(undefined, { importer: () => new Promise<unknown>(() => {}) });
@@ -75,6 +75,9 @@ function setup() {
   const test = renderWithHost(<Frame registry={registry} now={() => 0} />, base);
   test.client.connected();
   test.client.index({ workspaces: [workspace("w1")], threads });
+  // The flavor's view: the chat and the side tabs.
+  act(() => test.host.window.set(SELECTED_THREAD, "t1"));
+  test.client.views("w1");
   test.flush();
   const app = screen.getByTestId("app");
   resize(app, 390);

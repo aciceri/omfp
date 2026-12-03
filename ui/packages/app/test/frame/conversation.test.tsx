@@ -5,10 +5,9 @@ import type { ThreadEvent } from "@omfp/core";
 import { threadTopic } from "@omfp/protocol";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { GlobalCommands } from "../../src/frame/commands.tsx";
-import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { ERRORS, SELECTED_THREAD, SUCCESSES } from "../../src/sdk/index.ts";
 import { captureDownloads } from "../support/downloads.ts";
-import { thread, workspace } from "../support/fixtures.ts";
+import { DEFAULT_BINDINGS, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);

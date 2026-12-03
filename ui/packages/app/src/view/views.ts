@@ -7,18 +7,13 @@ import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { type LayoutNode, type LayoutTree, type Parsed, parseLayout, type View } from "./layout.ts";
 
-/** Header over the `main` tabs with the conversation (the slot reserved for opened files), and the `side` tabs on the
- * right holding only the empty canvas, for the agent to fill (UI-1000); the frame renders the threads column itself
- * (UI-100). */
+/** The core's view: the header over the `main` tabs with the conversation (the slot reserved for opened files). A
+ * flavor declares its own (`@omfp/flavor` adds the `side` tabs with the canvas, UI-1000) and fills the shell's slots
+ * (the threads column, UI-100). */
 export const DEFAULT_VIEW: View = {
   id: "default",
   title: strings.shell.frame.defaultView,
-  layout: [
-    "row",
-    { sizes: [3, 1] },
-    ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]],
-    ["tabs", { id: "side" }, "omfp:canvas"],
-  ],
+  layout: ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]],
 };
 
 /**

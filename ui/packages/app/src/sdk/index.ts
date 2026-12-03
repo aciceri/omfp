@@ -204,15 +204,6 @@ export {
   lineEdit,
 } from "../vm/line-edit.ts";
 export {
-  draftMicButton,
-  type LivePanelView,
-  type LiveSupport,
-  type LocalLive,
-  livePanelView,
-  type MicButton,
-  micButton,
-} from "../vm/live.ts";
-export {
   loginCompletions,
   logoutCompletions,
   logoutSummary,
@@ -360,6 +351,7 @@ export { type FolderRow, type WorkspaceRow, workspaceRow } from "../vm/workspace
 export {
   closeThread,
   currentWorkspaceId,
+  daemonMessage,
   errorMessage,
   removeWorkspace,
   reportError,
@@ -381,6 +373,14 @@ export { type Background, useBackground, useRunningInBackground } from "./backgr
 export { CardWidget, type CardWidgetProps, CardWidgetScope } from "./card.tsx";
 export { changeRunsKey, useChangeRuns } from "./change-runs.ts";
 export { type Command, CommandRegistry, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
+export {
+  type ComposerPart,
+  type ComposerPartProps,
+  ComposerParts,
+  type DraftPartProps,
+  useComposerHeld,
+  useComposerParts,
+} from "./composer-parts.ts";
 export {
   CONTEXT_TARGET_KINDS,
   type ContextMenu,
@@ -434,7 +434,6 @@ export {
   useConnection,
   useContextMenu,
   useIndex,
-  useLive,
   useSnapshot,
   useSupports,
   useThread,
@@ -509,18 +508,8 @@ export {
   SUCCESSES,
   type Success,
 } from "./keys.ts";
-export {
-  LiveClient,
-  type LiveClientOptions,
-  type LiveCreation,
-  type LiveLink,
-  type LiveMedia,
-  type LiveSnapshot,
-  type LiveTarget,
-  type NewLiveThread,
-} from "./live.ts";
 export { type Mcp, type McpOptions, mcpText, useMcp, useMcpTool } from "./mcp.ts";
-export { callWorkspace, useMethod } from "./methods.ts";
+export { callUser, callWorkspace, onThreadSignal, useDeclaresMethod, useMethod } from "./methods.ts";
 export type { Importer, LoadedWidget, WidgetLoadError } from "./modules.ts";
 export {
   MESSAGES,

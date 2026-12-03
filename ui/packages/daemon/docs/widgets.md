@@ -65,4 +65,5 @@ Long-running commands: `useJob` (omfp://docs/jobs); a real terminal: `useTermina
 the workspace's MCP servers: `useMcp` / `useMcpTool`. Methods the init file defines: `useMethod`.
 
 The SDK also exports the view models and strings the built-in widgets use; read a built-in's source
-(omfp://widgets/builtin) to see them.
+(omfp://widgets/builtin) to see them, or copy a default flavor widget's folder (`:widget copy omfp:<name>`,
+omfp://docs/flavor).

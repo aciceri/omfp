@@ -197,7 +197,10 @@ function isSettings(value: unknown): value is Settings {
     isObject(value) &&
     isObject(value.ui) &&
     isWorkspaceKeymap(value.keymap) &&
-    (value.error === null || typeof value.error === "string")
+    (value.error === null || typeof value.error === "string") &&
+    (value.shell === undefined ||
+      value.shell === null ||
+      (isObject(value.shell) && Object.values(value.shell).every((reference) => typeof reference === "string")))
   );
 }
 
@@ -220,10 +223,6 @@ const THREAD_EVENTS: Record<ThreadEvent["kind"], (event: Record<string, unknown>
     typeof event.connection === "number" &&
     typeof event.title === "string" &&
     typeof event.body === "string",
-  live_session: (event) => event.owner === null || isObject(event.owner),
-  live_phase: (event) => typeof event.phase === "string",
-  live_transcript: (event) => typeof event.role === "string" && typeof event.text === "string",
-  live_end: (event) => event.error === undefined || typeof event.error === "string",
   unknown: (event) => "raw" in event,
 };
 
@@ -251,6 +250,7 @@ function isWidgetList(value: unknown): value is WidgetInfo[] {
 const VIEWS_EVENTS: Record<ViewsEvent["kind"], (event: Record<string, unknown>) => boolean> = {
   views_manifest: (event) => isOptionalString(event.error),
   views_widgets: (event) => isWidgetList(event.widgets),
+  views_methods: (event) => isStringArray(event.methods),
   views_keymap: (event) => isWorkspaceKeymap(event.keymap) && isOptionalString(event.error),
   views_init: (event) => isOptionalString(event.init),
   widget_stored: (event) => typeof event.instance === "string" && typeof event.key === "string" && "value" in event,
@@ -294,21 +294,15 @@ function decodeTopicEvent(topic: ParsedTopic, event: unknown): Decoded<TopicEven
   return checkKind(table, event) ? valid(event as TopicEvent) : invalid(`not a ${topic.kind} event`);
 }
 
-/** A level in [0, 1]. */
-function isLevel(value: unknown): value is number {
-  return typeof value === "number" && value >= 0 && value <= 1;
-}
-
-/** Decodes the `event` of a transient frame (PRT-054): `live_levels` only on a thread topic (DMN-110). */
+/** Decodes the `event` of a transient frame (PRT-054): a plugin's `signal`, only on a thread topic. */
 function decodeTransientEvent(topic: ParsedTopic, event: unknown): Decoded<TransientEvent> {
-  if (!isObject(event) || event.kind !== "live_levels" || topic.kind !== "thread") {
+  if (!isObject(event) || event.kind !== "signal" || topic.kind !== "thread") {
     return invalid(`not a transient event of ${topic.kind}`);
   }
-  const { input, output } = event;
-  if (!isLevel(input) || !isLevel(output)) {
-    return invalid("`live_levels` needs `input` and `output` in [0, 1]");
+  if (typeof event.name !== "string") {
+    return invalid("a `signal` needs a `name`");
   }
-  return valid({ kind: "live_levels", input, output });
+  return valid({ kind: "signal", name: event.name, data: event.data ?? null });
 }
 
 /** Decodes the `request` of a window request frame (PRT-124, PRT-131, DMN-375): `run_command`, `check_widget`, a
@@ -537,8 +531,6 @@ const THREAD_STATE_FIELDS: Record<keyof ThreadState, (field: unknown) => boolean
   goal: isNullableObject,
   todo_phases: Array.isArray,
   notices: Array.isArray,
-  live: isNullableObject,
-  live_error: (field) => field === null || typeof field === "string",
   open_file: isNullableObject,
   notify: isNullableObject,
 };
@@ -563,7 +555,7 @@ function isStoredMap(value: unknown): value is Record<string, Record<string, unk
 }
 
 /** Decodes the state of a `views/<workspaceId>` snapshot (PRT-040, PRT-060, PRT-095); `manifest`, `error`,
- * `keymapError` and `init` default to `null`, `keymap` to no bindings. */
+ * `keymapError` and `init` default to `null`, `keymap` to no bindings, `methods` to none. */
 export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   if (
     !isObject(value) ||
@@ -572,7 +564,8 @@ export function decodeViewsState(value: unknown): Decoded<ViewsState> {
     !isStoredMap(value.stored) ||
     !(value.keymap === undefined || isWorkspaceKeymap(value.keymap)) ||
     !isOptionalString(value.keymapError) ||
-    !isOptionalString(value.init)
+    !isOptionalString(value.init) ||
+    !(value.methods === undefined || isStringArray(value.methods))
   ) {
     return invalid("expected `{ manifest, error, widgets: { source, name, version, entry }[], stored, keymap? }`");
   }
@@ -584,6 +577,7 @@ export function decodeViewsState(value: unknown): Decoded<ViewsState> {
     keymap: value.keymap ?? [],
     keymapError: value.keymapError ?? null,
     init: value.init ?? null,
+    methods: value.methods ?? [],
   });
 }
 

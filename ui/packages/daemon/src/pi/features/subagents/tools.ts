@@ -53,6 +53,19 @@ const taskParameters = Type.Object({
             "only you steer it; it can still ask them).",
         }),
       ),
+      budget: Type.Optional(
+        Type.Integer({
+          minimum: 1,
+          description:
+            "Soft cap on its model requests: at the cap it is told to wrap up; well past it, it is stopped and its " +
+            "result says so.",
+        }),
+      ),
+      effort: Type.Optional(
+        Type.Union([Type.Literal("off"), Type.Literal("low"), Type.Literal("medium"), Type.Literal("high")], {
+          description: "Its thinking level; default: yours.",
+        }),
+      ),
     }),
     { description: "One subagent per item, all running in parallel." },
   ),
@@ -74,6 +87,8 @@ interface TaskItem {
   name?: string;
   model?: string;
   interactive?: boolean;
+  budget?: number;
+  effort?: StartItem["effort"];
 }
 
 /** Why a `task` call was refused before any subagent started. */
@@ -202,6 +217,8 @@ function plan(
         tools: definition.tools ?? null,
       },
       ...(model === undefined ? {} : { model: { provider: model.provider, modelId: model.id } }),
+      ...(item.budget === undefined ? {} : { budget: item.budget }),
+      ...(item.effort === undefined ? {} : { effort: item.effort }),
     };
   });
 }

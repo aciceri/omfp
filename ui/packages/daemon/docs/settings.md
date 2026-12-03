@@ -7,7 +7,8 @@ restarts or the next `:reload-init`.
 ctx.settings({
   ui: { theme: "nord", skin: "boring", density: "compact" },   // the user's init file only
   daemon: { deleteArchivedAfter: "30d" },                       // the user's init file only
-  agents: { maxDepth: 3, codemode: false },                     // per workspace
+  threads: { autoResume: true },                                // the user's init file only
+  agents: { maxDepth: 3, codemode: false, retry: { maxRetries: 5 } }, // per workspace
 });
 ```
 
@@ -16,24 +17,31 @@ value fails the file.
 
 | Key | Values |
 | --- | --- |
-| `ui.theme` | `synth` (default), `catppuccin`, `gruvbox`, `tokyo-night`, `nord`, `solarized`, `rose-pine`; calm ones for the boring skin: `graphite`, `paper`, `clay`, `primer`; `accent` (the macOS system accent); `matugen` (the user's `theme.css`). |
-| `ui.skin` | `crush` (default: monospace chrome, box-drawing glyphs, motion) or `boring` (system sans-serif, neutral gray). Kit components follow it; a widget's own styles do not. |
+| `ui.theme` | `graphite` (the core's default; the default flavor's is `synth`), `synth`, `catppuccin`, `gruvbox`, `tokyo-night`, `nord`, `solarized`, `rose-pine`; calm ones for the boring skin: `graphite`, `paper`, `clay`, `primer`; `accent` (the macOS system accent; elsewhere the default theme); `matugen` (the user's `theme.css`). |
+| `ui.skin` | `boring` (the core's default: system sans-serif, neutral gray) or `crush` (the default flavor's: monospace chrome, box-drawing glyphs, motion). Kit components follow it; a widget's own styles do not. |
 | `ui.density`, `ui.fontSize`, `ui.fonts` | `compact`/`normal`; 10–28 px; `{ prose?, ui?, code? }` font families. |
 | `ui.motion`, `ui.notifications` | `full`/`reduced`/`none`; `always`/`never`/`background`. |
 | `ui.recentThreads` | Hidden threads each window keeps followed for instant switching: 0–100 or `all` (default 20). |
-| `ui.liveVoice` | The voice of live sessions (`sol` is pi's default; `:voice` completes the names). |
 | `ui.showXdevNotices` | Whether MCP tool mount/unmount notices show in transcripts (default `false`). |
 | `daemon.deleteArchivedAfter` | How long an archived thread stays before the daemon deletes it: `<n>m`/`h`/`d`/`w` (default `7d`), `never` or `0`. |
-| `agents.maxDepth` | How deep subagents nest, 1–8 (default 2). Read when a thread's host starts. |
-| `agents.codemode` | Whether agents get pi's `codemode` tool (default `true`). Read when a thread's host starts. |
+| `agents.maxDepth` | How deep subagents nest, 1–8 (default 2). Read when a thread's host starts; a change restarts idle threads. |
+| `agents.codemode` | Whether agents get pi's `codemode` tool (default `true`). Read when a thread's host starts; a change restarts idle threads. |
+| `agents.compaction` | pi's automatic compaction (default on): when the context fills up or the provider says the prompt overflowed, pi summarizes the older part with the thread's model and goes on. `false`/`true`, or `{ enabled?, reserveTokens?, keepRecentTokens? }`: tokens kept free for the prompt and reply (pi's default 16384), recent tokens kept verbatim (20000). The transcript shows one row: `Compacting context…`, then `Context compacted (N → M tokens)` with the summary to expand. |
+| `agents.retry` | pi's automatic retries of transient provider errors — overloaded, rate limited, 5xx, dropped connections (default on). `false`/`true`, or `{ enabled?, maxRetries?, baseDelayMs?, maxDelayMs? }`: attempts (3), first delay doubled each time (2000 ms), longest delay. The transcript shows one row: `Provider error, retrying in Xs (attempt n/m)`, then how it ended. |
+| `agents.jobs` | Your background jobs: `{ readyTimeoutSeconds?, notifyMaxLines?, notifyWindowSeconds? }`: how long `job_start`'s `ready` waits without its own `timeout` (30), and how many lines matching a job's `notify` may come within how many seconds (10 in 5) before its notices stop. Read when a job starts. |
+| `agents.subagents` | The `budget` of a `task` item: `{ budgetNoticePercent?, budgetStopPercent? }`: the share of the budget (%) at which the subagent is told to wrap up (100) and at which it is stopped (150). |
+| `threads.autoResume` | Whether the daemon resumes interrupted turns itself, as the chat's Resume does (default `false`; the default flavor's is `true`): every turn a daemon stop or a crash interrupted, children included, once the daemon starts again, and a turn whose agent process crashed once it is restarted. |
+| `threads.autoResumeCrashLimit`, `threads.autoResumeCrashWindowMinutes` | How many times one thread is resumed after crashes within how many minutes (3 in 10); past that its turn stays interrupted for you, so a crash loop stops. |
 
-`agents` is per workspace (the workspace's file overrides the user's); `ui` and `daemon` are daemon-wide and only the
-user's init file declares them.
+`agents` is per workspace (the workspace's file overrides the user's; `compaction`, `retry`, `jobs` and `subagents`
+merge key by key, so a workspace can change one knob); `ui`, `daemon` and `threads` are daemon-wide and only the
+user's init file declares them. A change of `agents.maxDepth`, `agents.codemode`, `agents.compaction` or
+`agents.retry` restarts each idle thread of the workspace on its session.
 
 ## From the window
 
 `:theme [light|dark|system] [<theme>]` (the scheme is this window's, the theme every window's; arrows preview),
-`:density compact|normal`, `:voice <voice>`, and `:set <key>=<value>` with `density`, `font_size`, `motion`,
-`notifications`, `theme`, `skin`, `recent_threads`, `live_voice`, `fonts.prose|ui|code`, `delete_archived_after`,
+`:density compact|normal`, and `:set <key>=<value>` with `density`, `font_size`, `motion`,
+`notifications`, `theme`, `skin`, `recent_threads`, `fonts.prose|ui|code`, `delete_archived_after`,
 `keymap.<keys>` or `keymap.<mode>.<keys>` (a command id, `""` removes the binding). Nothing is written: to keep one,
 declare it in the user's `init.ts`. Over the protocol: `settings.set`; in a widget `useSettings()` / `useSetSettings()`.

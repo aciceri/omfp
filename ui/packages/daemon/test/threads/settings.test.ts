@@ -11,7 +11,7 @@ import { INDEX_TOPIC, type Settings } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
 import { deleteArchivedAfterMs } from "../../src/features/settings.ts";
 import type { KernelContext } from "../../src/kernel/context.ts";
-import { checkSettings, mergeSettings } from "../../src/workspace/settings.ts";
+import { checkSettings, hostSettings, mergeSettings } from "../../src/workspace/settings.ts";
 import { until, within } from "../kernel/support.ts";
 import { cleanup, client, started, workspaceIds } from "./support.ts";
 
@@ -168,6 +168,18 @@ async function depthOf(kernel: KernelContext, user: Client, workspaceId: string)
   return { id, replies: await depthReplies(kernel, id, (replies) => replies.length > 0) };
 }
 
+/** Resolves once the thread `threadId` stopped and runs again, as a restart of its host. */
+function restartOf(kernel: KernelContext, threadId: string): Promise<void> {
+  const restarted = Promise.withResolvers<void>();
+  let stopped = false;
+  const stop = kernel.threads.onThreadEvent(threadId, (event) => {
+    if (event.kind !== "process") return;
+    if (event.state.state === "stopped") stopped = true;
+    else if (stopped && event.state.state === "running") restarted.resolve();
+  });
+  return within("the thread's restart", restarted.promise).finally(stop);
+}
+
 // spec: DMN-1204
 // spec: AGT-411
 test("agents.maxDepth: a workspace's init file overrides the user's; a thread host reads it when it starts", async () => {
@@ -187,15 +199,11 @@ test("agents.maxDepth: a workspace's init file overrides the user's; a thread ho
   // The user's own value counts daemon-wide too.
   expect((await user.call("settings.get", {})).agents).toEqual({ maxDepth: 1 });
 
+  const restarted = restartOf(kernel, inAlpha.id);
   rmSync(alphaInit);
   await user.call("workspaces.reload_init", { workspaceId: alpha });
-  // The running host keeps the depth it started with; its next start reads the new one.
-  await user.call("thread.prompt", { threadId: inAlpha.id, text: "max depth" });
-  expect(await depthReplies(kernel, inAlpha.id, (replies) => replies.length === 2)).toEqual([
-    "max depth: 3",
-    "max depth: 3",
-  ]);
-  kernel.threads.stop(inAlpha.id, false);
+  // Nobody stops the idle thread: the daemon restarts its host, which reads the new depth.
+  await restarted;
   await user.call("thread.prompt", { threadId: inAlpha.id, text: "max depth" });
   const after = await depthReplies(kernel, inAlpha.id, (replies) => replies.at(-1) === "max depth: 1");
   expect(after.at(-1)).toBe("max depth: 1");
@@ -248,6 +256,111 @@ test("agents.codemode takes true, false or null; a false one survives a merge, n
     agents: { codemode: false, maxDepth: 1 },
   });
   expect(mergeSettings(user, checkSettings({ agents: { codemode: null } }))).toEqual({ agents: { maxDepth: 3 } });
+});
+
+// spec: DMN-1208
+test("agents.compaction and agents.retry take a switch or pi's knobs, merged key by key", () => {
+  expect(() => checkSettings({ agents: { retry: "no" } })).toThrow("`agents.retry` must be true, false or an object");
+  expect(() => checkSettings({ agents: { compaction: { enabled: 1 } } })).toThrow("`agents.compaction.enabled`");
+  expect(() => checkSettings({ agents: { retry: { maxRetries: -1 } } })).toThrow("`agents.retry.maxRetries`");
+  expect(() => checkSettings({ agents: { retry: { delay: 5 } } })).toThrow("unknown key `agents.retry.delay`");
+  expect(hostSettings(undefined)).toEqual({
+    maxDepth: 2,
+    codemode: true,
+    compaction: { enabled: true },
+    retry: { enabled: true },
+  });
+  const user = checkSettings({ agents: { retry: false, compaction: { reserveTokens: 8000, keepRecentTokens: 9000 } } });
+  expect(user).toEqual({
+    agents: { retry: { enabled: false }, compaction: { reserveTokens: 8000, keepRecentTokens: 9000 } },
+  });
+  const workspace = checkSettings({ agents: { retry: { maxRetries: 5 }, compaction: { keepRecentTokens: null } } });
+  const merged = mergeSettings(user, workspace);
+  expect(hostSettings(merged.agents)).toMatchObject({
+    compaction: { enabled: true, reserveTokens: 8000 },
+    retry: { enabled: false, maxRetries: 5 },
+  });
+  expect(mergeSettings(merged, checkSettings({ agents: { retry: null } })).agents?.retry).toBeUndefined();
+});
+
+// spec: DMN-1209
+test("agents.jobs and agents.subagents take whole-number knobs, no switch, merged key by key", () => {
+  expect(() => checkSettings({ agents: { jobs: true } })).toThrow("`agents.jobs` must be an object");
+  expect(() => checkSettings({ agents: { subagents: { enabled: false } } })).toThrow(
+    "unknown key `agents.subagents.enabled`: it takes budgetNoticePercent, budgetStopPercent",
+  );
+  expect(() => checkSettings({ agents: { jobs: { notifyMaxLines: 1.5 } } })).toThrow("`agents.jobs.notifyMaxLines`");
+  const user = checkSettings({ agents: { jobs: { readyTimeoutSeconds: 60, notifyMaxLines: 3 } } });
+  const workspace = checkSettings({
+    agents: { jobs: { notifyMaxLines: null, notifyWindowSeconds: 2 }, subagents: { budgetStopPercent: 200 } },
+  });
+  expect(mergeSettings(user, workspace).agents).toEqual({
+    jobs: { readyTimeoutSeconds: 60, notifyWindowSeconds: 2 },
+    subagents: { budgetStopPercent: 200 },
+  });
+});
+
+/** The `host settings` replies of the fake thread `threadId`, parsed, once `done` holds for them. */
+async function hostReplies(
+  kernel: KernelContext,
+  threadId: string,
+  done: (replies: unknown[]) => boolean,
+): Promise<unknown[]> {
+  const thread = kernel.threads.require(threadId);
+  const prefix = "host settings: ";
+  const replies = () =>
+    thread.state.transcript.flatMap(({ message }) =>
+      message.role !== "assistant"
+        ? []
+        : (message.content ?? []).flatMap((block) =>
+            block.type === "text" && block.text?.startsWith(prefix)
+              ? [JSON.parse(block.text.slice(prefix.length))]
+              : [],
+          ),
+    );
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const check = () => {
+    if (done(replies())) resolve();
+  };
+  const stop = kernel.threads.onThreadEvent(threadId, check);
+  check();
+  await within("the host settings replies", promise).finally(stop);
+  return replies();
+}
+
+// spec: DMN-1208, AGT-411, AGT-412, AGT-434, AGT-435
+test("a change of the agents settings a host starts with restarts the idle thread with the new values", async () => {
+  const { dir, userInit } = configDir(`export default (ctx) => { ctx.settings({ agents: { retry: false } }); };`);
+  const { test: daemon, kernel } = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
+  const user = client(daemon);
+  const [alpha] = await workspaceIds(user);
+  if (alpha === undefined) throw new Error("no workspace");
+  // The workspace's host has loaded the init files: the thread starts with their settings.
+  await user.call("workspaces.reload_init", { workspaceId: alpha });
+  const { id } = await user.call("threads.create", { workspace: { id: alpha }, prompt: "host settings" });
+  const defaults = { maxDepth: 2, codemode: true, compaction: { enabled: true }, retry: { enabled: false } };
+  expect((await hostReplies(kernel, id, (replies) => replies.length > 0)).at(-1)).toEqual(defaults);
+
+  // Nobody stops the thread: the daemon restarts it once it sees each change of the workspace's init file.
+  const init = join(daemon.workspaces[0] ?? "", ".omfp", "init.ts");
+  mkdirSync(join(daemon.workspaces[0] ?? "", ".omfp"));
+  const changes: [string, object][] = [
+    [
+      "{ retry: { maxRetries: 5 }, compaction: false }",
+      { ...defaults, compaction: { enabled: false }, retry: { enabled: false, maxRetries: 5 } },
+    ],
+    ["{ codemode: false }", { ...defaults, codemode: false }],
+    ["{ maxDepth: 4 }", { ...defaults, maxDepth: 4 }],
+  ];
+  for (const [agents, expected] of changes) {
+    const restarted = restartOf(kernel, id);
+    writeFileSync(init, `export default (ctx) => { ctx.settings({ agents: ${agents} }); };`);
+    await user.call("workspaces.reload_init", { workspaceId: alpha });
+    await restarted;
+    await user.call("thread.prompt", { threadId: id, text: "host settings" });
+    const replies = await hostReplies(kernel, id, (replies) => Bun.deepEquals(replies.at(-1), expected));
+    expect(replies.at(-1)).toEqual(expected);
+  }
 });
 
 // spec: DMN-1073

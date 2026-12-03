@@ -5,7 +5,6 @@ import type { JsonObject, ThreadEvent } from "@omfp/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createKeyHandler } from "../../../src/keymap/handler.ts";
-import { DEFAULT_BINDINGS } from "../../../src/keymap/keymap.ts";
 import {
   draftKey,
   ERRORS,
@@ -16,6 +15,7 @@ import {
 } from "../../../src/sdk/index.ts";
 import { FILE_QUERY_DELAY_MS } from "../../../src/widgets/chat/completion.tsx";
 import { ChatWidget, ComposerWidget } from "../../../src/widgets/chat/index.ts";
+import { DEFAULT_BINDINGS } from "../../support/fixtures.ts";
 import type { FakeClient } from "../../support/host.tsx";
 import { PointerMedia } from "../../support/pointer.ts";
 import { installResizeObserver, resize } from "../../support/resize.ts";
@@ -154,9 +154,7 @@ describe("composer", () => {
     await userEvent.click(input());
     await userEvent.keyboard("hi");
     // Only the word completion asks while plain words are typed (UI-175).
-    expect(client.calls.filter((call) => call.method !== "prompts.predict_word").map((call) => call.method)).toEqual(
-      [],
-    );
+    expect(client.calls.filter((call) => call.method !== "workspace.call").map((call) => call.method)).toEqual([]);
 
     await userEvent.clear(input());
     await userEvent.keyboard("/");
@@ -808,14 +806,13 @@ describe("the composer's bar by pointer and width", () => {
     renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const idle = bar();
     expect(idle.hints).toEqual(["alt+enter newline", "esc view"]);
-    expect(idle.actions.filter((id) => id !== "live-mic")).toEqual(["send"]);
+    expect(idle.actions).toEqual(["send"]);
     cleanup();
     renderThread(<ComposerWidget />, queuedEvents());
     const busy = bar();
     // The ctrl+c hint remains; the live activity row owns the one Abort action.
     expect(busy.hints).toEqual(["ctrl+c interrupt", "alt+enter newline", "esc view"]);
-    expect(busy.actions.filter((id) => id !== "live-mic")).toEqual(["send-alternative", "send"]);
-    expect(busy.actions.indexOf("live-mic")).toBe(idle.actions.indexOf("live-mic"));
+    expect(busy.actions).toEqual(["send-alternative", "send"]);
   });
 
   // spec: UI-481
@@ -1185,8 +1182,9 @@ describe("word completion", () => {
   });
 
   const ghost = () => screen.queryByTestId("composer-ghost")?.textContent ?? null;
-  const asked = (client: FakeClient) => client.callsTo("prompts.predict_word");
-  const feedback = (client: FakeClient) => client.callsTo("prompts.predict_word_feedback").map((call) => call.params);
+  const asked = (client: FakeClient) => client.methodCalls("prompts.predict_word");
+  const feedback = (client: FakeClient) =>
+    client.methodCalls("prompts.predict_word_feedback").map((call) => call.params);
 
   /** The thread's composer with `text` typed and the answer `suffix` for it shown. */
   async function showing(text: string, suffix: string) {
@@ -1398,5 +1396,24 @@ describe("word completion", () => {
     await userEvent.keyboard("hel");
     expect(asked(client)).toHaveLength(0);
     expect(ghost()).toBeNull();
+  });
+
+  // spec: UI-175, PRT-455
+  test("a workspace that declares no prompts.predict_word (no flavor) is asked nothing, and no ghost shows", async () => {
+    const { client, flush } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    act(() => client.viewsEvents("01W", { kind: "views_methods", methods: [] }));
+    flush();
+    await userEvent.click(input());
+    await userEvent.keyboard("hel");
+    expect(client.callsTo("workspace.call")).toHaveLength(0);
+    expect(ghost()).toBeNull();
+    act(() => client.viewsEvents("01W", { kind: "views_methods", methods: ["prompts.predict_word"] }));
+    flush();
+    // Declared now: the word at the caret is asked at once, then each edit's.
+    await userEvent.keyboard("p");
+    expect(client.callsTo("workspace.call").map((call) => call.params)).toEqual([
+      { workspaceId: "01W", method: "prompts.predict_word", params: { text: "hel", cursor: 3 } },
+      { workspaceId: "01W", method: "prompts.predict_word", params: { text: "help", cursor: 4 } },
+    ]);
   });
 });

@@ -71,8 +71,9 @@ import {
   useAnnounce,
   useCall,
   useCommand,
+  useComposerHeld,
+  useComposerParts,
   useHost,
-  useLive,
   useReportError,
   useThread,
   useThreadActions,
@@ -96,7 +97,6 @@ import { Attachments } from "./attachments.tsx";
 import { useCompletions } from "./completion.tsx";
 import { usePromptHistory } from "./history.ts";
 import { useLineKeys } from "./line-keys.ts";
-import { DraftMicButton, LiveToggleCommand, LiveVoicePanel, MicButton } from "./live.tsx";
 import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
@@ -109,7 +109,9 @@ const text = strings.chat.composer;
 export function ComposerWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
   const [draft] = useWindowState(DRAFT_THREAD);
-  const [, live] = useLive();
+  const host = useHost();
+  const parts = useComposerParts(host.composer);
+  const held = useComposerHeld(host.composer, threadId);
   const summary = useThreadSummary(threadId);
   if (threadId === undefined && draft !== undefined) {
     return (
@@ -133,20 +135,19 @@ export function ComposerWidget(_props: WidgetProps) {
           : activity?.kind === "working"
             ? text.activity.working
             : undefined;
-  // While this window talks on the thread the panel replaces the composer (UI-537); the draft stays in the window, and
-  // `:live` and `thread.abort` (UI-368: Ctrl-C, e.g. on work the voice delegated) stay registered.
-  const talking = (live.local.kind === "starting" || live.local.kind === "running") && live.local.threadId === threadId;
+  // While a composer part holds the thread (the flavor's live voice talking on it) its panel replaces the composer
+  // (UI-537); the draft stays in the window, and `thread.abort` (UI-368: Ctrl-C, e.g. on work the voice delegated)
+  // stays registered.
   return (
     <div className="omfp-composer-area">
-      <LiveVoicePanel threadId={threadId} state={state} />
+      {parts.map((part) =>
+        part.Panel === undefined ? null : <part.Panel key={part.id} threadId={threadId} state={state} />,
+      )}
       <QueueChips threadId={threadId} state={state} />
       {summary?.readOnly === true ? (
         <ReadOnlyNote threadId={threadId} parentId={summary.parentThreadId} abortable={canAbort(state)} />
-      ) : talking ? (
-        <>
-          <LiveToggleCommand threadId={threadId} />
-          <ThreadAbortCommand threadId={threadId} abortable={canAbort(state)} />
-        </>
+      ) : held ? (
+        <ThreadAbortCommand threadId={threadId} abortable={canAbort(state)} />
       ) : (
         <Composer
           key={threadId}
@@ -230,20 +231,21 @@ function useThreadAbort(threadId: string, abortable: boolean): () => void {
  * The draft thread's composer (UI-023): Enter (or the button) creates the thread with the text and the pasted or
  * dropped images (UI-060) as first message; they stay when that fails. It takes the focus whenever the draft is
  * opened; Esc leaves it, discarding an empty draft. `@` completes the draft workspace's files (UI-732); with no
- * thread yet there are no `/` commands. Its mic (UI-180) creates the thread and starts a live session on it at once,
- * with the draft's message, if any, as first message; nothing is sent while that starts.
+ * thread yet there are no `/` commands. The composer parts' draft buttons (the flavor's mic, UI-180) may create the
+ * thread themselves; nothing is sent while a part holds the draft.
  */
 function DraftComposer({ draft }: { draft: DraftThread }) {
   const actions = useThreadActions();
   const [message, setMessage] = useWindowState(DRAFT_MESSAGE);
   const [sending, setSending] = useState(false);
-  const [, live] = useLive();
-  const [creating] = useWindowState(DRAFT_CREATING);
-  /** The message is on its way: sent, taken by the mic making the thread, or in a `threads.create` still pending
-   * after the mic gave up. It is read-only and takes no images meanwhile. */
-  const locked = sending || creating || (live.local.kind === "starting" && live.local.threadId === undefined);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   const host = useHost();
+  const parts = useComposerParts(host.composer);
+  const held = useComposerHeld(host.composer, undefined);
+  const [creating] = useWindowState(DRAFT_CREATING);
+  /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
+   * after the part gave up. It is read-only and takes no images meanwhile. */
+  const locked = sending || creating || held;
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const reads = draftReads(host);
   const touch = useCoarsePointer();
   // A phone's composer shows no keys, even with a keyboard (UI-423); Enter still follows the pointer (UI-421).
@@ -344,7 +346,11 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
           onPaste: images.onPaste,
         })}
         <ComposerBar hints={keyless ? undefined : <KeyHints abortable={false} interruptHint={false} />}>
-          <DraftMicButton disabled={sending || creating} ready={() => Promise.all(reads)} />
+          {parts.map((part) =>
+            part.DraftButton === undefined ? null : (
+              <part.DraftButton key={part.id} disabled={sending || creating} ready={() => Promise.all(reads)} />
+            ),
+          )}
           <Button
             type="submit"
             variant="primary"
@@ -664,7 +670,12 @@ function useComposerInput({
     onChange: pastes.onChange,
     ...(onCommand === undefined ? {} : { onCommand }),
   });
-  const word = useWordCompletion({ inputRef, value: draft.text, enabled: !touch && !completions.open });
+  const word = useWordCompletion({
+    inputRef,
+    value: draft.text,
+    workspaceId,
+    enabled: !touch && !completions.open,
+  });
   const typed = (value: string) => {
     pastes.onChange(value);
     completions.typed();
@@ -1159,7 +1170,7 @@ const ComposerActions = memo(function ComposerActions({
         keyless ? undefined : <KeyHints abortable={abortable} interruptHint={interruptHint} canRestore={canRestore} />
       }
     >
-      <ThreadMicButton threadId={threadId} />
+      <PartButtons threadId={threadId} />
       {showAbort && abortable && <AbortButton short={short} onPress={onAbort} />}
       {other !== undefined && (
         <Button
@@ -1189,8 +1200,13 @@ const ComposerActions = memo(function ComposerActions({
   );
 });
 
-/** The mic button follows the thread's state itself, so thread events render it alone. */
-function ThreadMicButton({ threadId }: { threadId: string }) {
+/** The composer parts' buttons follow the thread's state themselves, so thread events render them alone. */
+function PartButtons({ threadId }: { threadId: string }) {
   const view = useThread(threadId);
-  return view === undefined ? null : <MicButton threadId={threadId} state={view.state} />;
+  const parts = useComposerParts(useHost().composer);
+  return view === undefined
+    ? null
+    : parts.map((part) =>
+        part.Button === undefined ? null : <part.Button key={part.id} threadId={threadId} state={view.state} />,
+      );
 }

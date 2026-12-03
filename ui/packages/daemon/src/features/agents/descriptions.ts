@@ -60,11 +60,6 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "thread.resume":
     "Continues a turn a daemon restart interrupted (`interruptedAt`, PRT-230): starts the thread host and sends a notice asking the agent to check what was in progress and continue; `conflict` when the thread has no interrupted turn.",
   "thread.stop": "Stops the thread host; with `cascade`, those of every thread it spawned too (PRT-085, AGT-071).",
-  "thread.live_connect": "Starts a live voice session on the client's WebRTC peer (DMN-100).",
-  "thread.live_start":
-    "Starts a live voice session on the daemon machine's microphone and speakers (DMN-109): the desktop webview has no WebRTC (S-09).",
-  "thread.live_stop": "Stops the thread's live voice session, if any (DMN-102).",
-  "thread.live_mute": "Mutes or unmutes the live voice session (DMN-102).",
   "interaction.respond": "Answers an interactive request; `already_resolved` if another client answered first.",
   "card.answer":
     "Ends the wait of a thread's `omfp_card` call with a submitted value or a cancel; `already_resolved` when the call does not wait (PRT-224).",
@@ -119,13 +114,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Mounts a widget (a reference or inline code) into a view or as a floating panel; replaces an earlier mount of the same id (PRT-080, AGT-061).",
   "views.mount_update": "Merges props into a mounted widget, or rewrites its inline code (PRT-081, AGT-062).",
   "views.unmount": "Removes a mounted widget or floating panel from the views (PRT-082, AGT-063).",
-  "activity.list": "The activity log of agent-originated actions, newest first (PRT-086, AGT-072).",
   "prompts.history":
     "The prompts the user sent from omfp: the thread's first, then its workspace's, then the rest, newest first within each (PRT-127, DMN-216).",
-  "prompts.predict_word":
-    "Completes the word ending at the composer's caret with the daemon's local word predictor, learned from the prompts the user sent (PRT-226).",
-  "prompts.predict_word_feedback":
-    "Tells the daemon's word predictor that a shown completion was accepted or typed past (PRT-227).",
   "threads.list": "Thread summaries as on the `index` topic, without archived threads unless asked (PRT-090).",
   "workspaces.list": "Every workspace as on the `index` topic (PRT-091).",
   "workspaces.mcp_servers": "The MCP servers configured for a workspace, where each comes from, unchecked (PRT-110).",
@@ -134,6 +124,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Reconnects a thread's MCP servers by restarting its idle thread host, then checks them again (PRT-112).",
   "workspace.call":
     "Calls a method the workspace's init files or evals define (`ctx.methods.define`) with `params` (PRT-331).",
+  "user.call":
+    "Calls a method the user's init file defines in the user host (`ctx.methods.define`, daemon-wide) with `params`; windows only (PRT-456).",
   "workspaces.reload_init":
     "Evaluates the init files of the workspace (every workspace without `workspaceId`) again, and the user's init file in the user host (dropping the runtime changes of `settings.set`), and answers what loaded and what failed (PRT-330, DMN-1206).",
   "workspaces.check":

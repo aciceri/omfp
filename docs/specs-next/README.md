@@ -43,14 +43,17 @@ keeps its old ID when the behavior is the same and gets a new ID when it changes
   DMN-024..DMN-026 and DMN-382..DMN-384 (repository management and git status, gone with D-05/D-11), DMN-064,
   DMN-088 (`.omfp/views.json` written into every workspace, gone with D-28),
   DMN-186, DMN-385, DMN-913, DMN-941, DMN-942, DMN-1140..DMN-1146, PRT-136, PRT-137, UI-505, UI-506, UI-1040,
-  UI-1041 (importing logins, workspaces and settings from standalone pi or the old omfp), E2E-07, ENV-012, PRT-083,
+  UI-1041 (importing logins, workspaces and settings from standalone pi or the old omfp), AGT-053 and PRT-094 (MCP
+  clients' calls in the activity log: the log moved to `@omfp/flavor` and hears thread agents only), E2E-07, ENV-012, PRT-083,
   PRT-084, PRT-096, TRM-001..TRM-007, TRM-010..TRM-012, TRM-020..TRM-022, UI-103, UI-104, UI-213, UI-233, UI-268,
   UI-269, UI-318, UI-340, UI-484, UI-493, UI-527, UI-528, UI-913 (omp's `/compact` modes; pi compacts one way),
   AGT-082, AGT-322, AGT-323, AGT-348, AGT-349 and PRT-371 (agent tools and agent-only methods merged into the
   protocol methods agents call with `omfp_call`), DMN-1063 (the `config.toml` file, gone with D-39), AGT-381,
   AGT-386, AGT-390..AGT-394, PRT-055, PRT-390, PRT-392..PRT-394, DMN-1040, DMN-1189, UI-081, UI-490..UI-492 (subagents
   as child pi sessions in their thread's worker, gone with child threads), UI-870..UI-873 (the built-in
-  `omfp:browser` widget reading omp's browser calls, replaced by the `@omfp/browser` plugin).
+  `omfp:browser` widget reading omp's browser calls, replaced by the `@omfp/browser` plugin), DMN-110, DMN-948,
+  PRT-050, PRT-052, PRT-053 and UI-189 (live voice's protocol methods, thread events, levels and daemon-side audio,
+  gone with live voice moving to the flavor's `live` part).
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,

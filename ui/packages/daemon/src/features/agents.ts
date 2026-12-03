@@ -14,11 +14,13 @@ import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { RpcFailure } from "../rpc.ts";
 import { checkWorkspace } from "./agents/check.ts";
-import { type AgentContext, AgentMethods, type ReadUri, THREAD_SCHEME } from "./agents/contract.ts";
+import { type AgentContext, AgentMethods, JOB_SCHEME, type ReadUri, THREAD_SCHEME } from "./agents/contract.ts";
+import { DeclaredUriReads, schemeOf } from "./agents/declared-uris.ts";
 import { agentNotify, agentOpenFile, notifySend } from "./agents/notify.ts";
 import { readThread } from "./agents/thread-uri.ts";
 import { readUri } from "./agents/uris.ts";
 import { SettledTimes, threadWait, WaitCancels } from "./agents/wait.ts";
+import { readJob } from "./jobs/job-uri.ts";
 
 /** Longest title `agents.set_title` accepts, in characters (DMN-1024). */
 export const MAX_TITLE_CHARS = 200;
@@ -34,11 +36,22 @@ export function install(k: KernelContext): void {
 
   k.methods.define("notify.send", (params) => notifySend(k, params));
 
-  k.methods.define(AgentMethods.read, (raw, call) => {
+  const declaredUris = new DeclaredUriReads(k);
+  k.methods.define(AgentMethods.read, async (raw, call) => {
     const caller = agent(call, AgentMethods.read);
-    const { uri } = raw as ReadUri;
+    const { uri, toolCallId } = raw as ReadUri;
     if (uri.startsWith(THREAD_SCHEME)) return readThread(k, caller, uri.slice(THREAD_SCHEME.length));
+    if (uri.startsWith(JOB_SCHEME)) return readJob(k, caller, uri.slice(JOB_SCHEME.length));
+    if (schemeOf(uri) !== "omfp") {
+      const declared = await declaredUris.read(caller, uri, toolCallId);
+      if (declared !== undefined) return declared;
+    }
     return readUri(uri, { defined: (method) => k.methods.has(method), webDir: k.options.webDir });
+  });
+  k.methods.define(AgentMethods.readCancel, async (raw, call) => {
+    const caller = agent(call, AgentMethods.readCancel);
+    await declaredUris.cancel(caller, new Params(AgentMethods.readCancel, raw).string("toolCallId"));
+    return {};
   });
 
   k.methods.define(AgentMethods.context, (_raw, call): AgentContext => {

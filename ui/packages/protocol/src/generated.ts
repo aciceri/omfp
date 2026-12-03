@@ -10,32 +10,6 @@ export const PROTOCOL_VERSION = 1;
 /** Largest text frame either side may send (PRT-013). */
 export const MAX_FRAME_BYTES = 16777216;
 
-/** One agent-originated action (AGT-072, DMN-160). */
-export type ActivityEntry = {
-  /** Unix milliseconds. */
-  at: number;
-  /** The `client` of the calling principal (PRT-033): the MCP client's name when `thread_id` is `null`. */
-  client: string;
-  /** `null` when the call succeeded, else the error's message. */
-  error?: string | null;
-  /** The protocol method called. */
-  method: string;
-  /** Its params, long strings cut to 200 characters (DMN-161). */
-  params: unknown;
-  /** Increasing with every entry. */
-  seq: number;
-  /** The thread whose agent made the call; `null` for a call of an MCP client outside omfp (PRT-094). */
-  threadId?: string | null;
-};
-
-/** `activity.list` result (PRT-086). */
-export type ActivityPage = {
-  /** Newest first. */
-  entries: ActivityEntry[];
-  /** Entries matching the query were left out by the limit. */
-  more: boolean;
-};
-
 /**
  * A background job a thread's agent started (`job_start`, AGT-320), as its summary lists it (PRT-354): its id, its
  * command, its state as `jobs.output` reports it (PRT-351) and its exit code once it exited.
@@ -45,8 +19,22 @@ export type AgentJob = {
   /** `null` while it runs or when a signal ended it. */
   exitCode: number | null;
   jobId: string;
+  /** The label its agent gave it (`job_start`'s `name`). */
+  name?: string | null;
   /** `completed` on exit 0, `failed` on another exit or a signal, `cancelled` when killed (PRT-351). */
   state: "running" | "completed" | "failed" | "cancelled";
+};
+
+/**
+ * `agents.jobs` (AGT-461, AGT-462): how long `job_start`'s `ready` waits without its own `timeout`
+ * (`readyTimeoutSeconds`, default 30), and how many lines matching a job's `notify` may come within how long
+ * (`notifyMaxLines`, default 10, within `notifyWindowSeconds`, default 5) before its notices stop. Read when a job
+ * starts.
+ */
+export type AgentJobsSettings = {
+  notifyMaxLines?: number | null;
+  notifyWindowSeconds?: number | null;
+  readyTimeoutSeconds?: number | null;
 };
 
 /**
@@ -82,20 +70,67 @@ export type AgentSetTitleParams = {
 };
 
 /**
+ * `agents.compaction` (AGT-434): whether pi compacts a thread's context when it fills up or overflows, then goes on
+ * (`enabled`, default `true`), and pi's knobs: the tokens kept free for the prompt and the reply (`reserveTokens`,
+ * pi's default 16384) and the recent tokens kept as they are (`keepRecentTokens`, default 20000). A declaration may
+ * give `true` or `false` for `{ enabled }`.
+ */
+export type AgentCompactionSettings = {
+  enabled?: boolean | null;
+  keepRecentTokens?: number | null;
+  reserveTokens?: number | null;
+};
+
+/**
+ * `agents.retry` (AGT-435): whether pi retries a model call failing with a transient provider error (overloaded, rate
+ * limited, 5xx) after a growing delay (`enabled`, default `true`), and pi's knobs: how many times (`maxRetries`,
+ * default 3), the first delay, doubled at each attempt (`baseDelayMs`, default 2000), and the longest delay
+ * (`maxDelayMs`, pi's default). A declaration may give `true` or `false` for `{ enabled }`.
+ */
+export type AgentRetrySettings = {
+  baseDelayMs?: number | null;
+  enabled?: boolean | null;
+  maxDelayMs?: number | null;
+  maxRetries?: number | null;
+};
+
+/**
+ * `agents.subagents` (AGT-467): what a `task` item's `budget` (model requests) does: at `budgetNoticePercent` of it
+ * (default 100) the subagent is told once to wrap up; at `budgetStopPercent` of it (default 150) it is stopped. Read
+ * at each model request of a subagent with a budget.
+ */
+export type AgentSubagentsSettings = {
+  budgetNoticePercent?: number | null;
+  budgetStopPercent?: number | null;
+};
+
+/**
  * Per-workspace settings of the agents (DMN-1204, AGT-411): the user's init file declares them for every workspace, a
  * workspace's `.omfp/init.ts` overrides them there; an absent value is the default.
  */
 export type AgentsSettings = {
   /**
    * Whether threads get pi's `codemode` tool, which runs a JavaScript script calling the other tools (default `true`,
-   * AGT-412). Read when a thread's host starts.
+   * AGT-412). Read when a thread's host starts; a change restarts idle threads.
    */
   codemode?: boolean | null;
   /**
+   * pi's automatic compaction (AGT-434). Read when a thread's host starts; a change restarts idle threads.
+   */
+  compaction?: AgentCompactionSettings | null;
+  /** The background jobs agents start (AGT-461, AGT-462). */
+  jobs?: AgentJobsSettings | null;
+  /**
    * How deep child threads nest (1..=8, default 2): threads above this depth (a thread without a parent is 0, its
-   * children 1) have the `task` tool, and `threads.create` refuses a child deeper. Read when a thread's host starts.
+   * children 1) have the `task` tool, and `threads.create` refuses a child deeper. Read when a thread's host starts; a change restarts idle threads.
    */
   maxDepth?: number | null;
+  /**
+   * pi's automatic retries (AGT-435). Read when a thread's host starts; a change restarts idle threads.
+   */
+  retry?: AgentRetrySettings | null;
+  /** The subagents' `budget` (AGT-467). */
+  subagents?: AgentSubagentsSettings | null;
 };
 
 /** `"all"`: no bound on the threads a window keeps (UI-996). */
@@ -589,8 +624,8 @@ export type HelloParams = {
 /** `system.hello` result (PRT-005). */
 export type HelloResult = {
   /**
-   * Number of this connection, unique while the daemon runs: the `owner.connection` of the live sessions it
-   * starts (PRT-051).
+   * Number of this connection, unique while the daemon runs: the `caller.window` plugin methods see for its calls
+   * (PRT-051).
    */
   connection: number;
   /** Daemon version. */
@@ -771,6 +806,8 @@ export type JobOutput = {
   /** `null` while it runs or when a signal ended it. */
   exitCode: number | null;
   jobId: string;
+  /** The label its agent gave it (`job_start`'s `name`). */
+  name?: string | null;
   /** Older lines left out of `output`. */
   omittedLines: number;
   /** Its newest lines (both streams, in order) joined by line breaks, at most `maxChars` characters. */
@@ -944,18 +981,6 @@ export type LabelParams = {
   threadId: string;
 };
 
-/** `activity.list` params (PRT-086). */
-export type ListActivityParams = {
-  /** Only entries with a greater `seq` (newer ones). */
-  after?: number | null;
-  /** Only entries with a smaller `seq` (older ones). */
-  before?: number | null;
-  /** At most this many entries; default 50, capped at 500. */
-  limit?: number | null;
-  /** Only the actions of this calling thread. */
-  threadId?: string | null;
-};
-
 /** `threads.list` params (PRT-090). */
 export type ListThreadsParams = {
   /** Archived threads too (default `false`). */
@@ -969,60 +994,6 @@ export type ListWindowsParams = {
   /** Only the windows showing this workspace; every window when absent. */
   workspaceId?: string | null;
 };
-
-/** `thread.live_connect` params (PRT-050, DMN-100). */
-export type LiveConnectParams = {
-  /** SDP offer of the client's WebRTC peer: one sendrecv Opus audio track plus an `oai-events` data channel. */
-  sdpOffer: string;
-  threadId: string;
-  /** The voice omp speaks with (PRT-228); absent leaves it to omp. */
-  voice?: LiveVoice | null;
-};
-
-/** `thread.live_connect` result: omp's answer once the call is signaled (PRT-050). */
-export type LiveConnected = {
-  /**
-   * omfp's live prompt and `<about>` section as the voice reads them, in appends of at most 500 bytes, which the
-   * window sends to the session as silent context once the peer's data channel opens (DMN-118): the realtime
-   * endpoint ignores the instructions omp passes at the start.
-   */
-  context?: string[];
-  /** SDP answer to apply to the peer right away. */
-  sdpAnswer: string;
-  /** The realtime voice omp uses. */
-  voice: string;
-};
-
-/** `thread.live_mute` params (PRT-050, DMN-102). */
-export type LiveMuteParams = {
-  muted: boolean;
-  threadId: string;
-};
-
-/** `thread.live_mute` result: the mute state omp applied. */
-export type LiveMuted = {
-  muted: boolean;
-};
-
-/** `thread.live_start` params (PRT-053, PRT-228, DMN-109). */
-export type LiveStartParams = {
-  threadId: string;
-  /** The voice omp speaks with (PRT-228); absent leaves it to omp. */
-  voice?: LiveVoice | null;
-};
-
-/** `thread.live_start` result: the voice omp uses once the host's session records (PRT-053, DMN-109). */
-export type LiveStarted = {
-  /** The realtime voice omp uses. */
-  voice: string;
-};
-
-/**
- * A realtime voice of omp's live sessions (PRT-228, UI-999): the voices omp 19.4.0's Codex-backed realtime sessions
- * accept (`packages/coding-agent/src/live/voices.ts`; omp's `live.voice` takes any name for other endpoints), named as
- * omp names them; `sol` is omp's default. Any other name does not decode.
- */
-export type LiveVoice = "arbor" | "aube" | "breeze" | "bubbie" | "cove" | "ember" | "haetsal" | "hanul" | "himari" | "juniper" | "leher" | "maple" | "marin" | "miko" | "neer" | "porto" | "rindo" | "rio" | "rivage" | "selva" | "sol" | "sonna" | "spruce" | "tinta" | "vale" | "viola";
 
 /** `auth.login` result (PRT-130): omp stored the provider's credential. */
 export type LoggedIn = {
@@ -1203,7 +1174,7 @@ export type MountParams = {
   id: string;
   /** Mount as a floating panel over every view (`panels.<id>`) instead. */
   panel?: boolean;
-  /** Where in the view (default: `side_tab`). */
+  /** Where in the view (default: the `side` tabs when the view has them, else the end). */
   place?: MountPlace | null;
   /** The widget's props; `instance` is always the mount id. */
   props?: Record<string, unknown> | null;
@@ -1328,24 +1299,32 @@ export type Position = {
   seq: number;
 };
 
-/** `prompts.predict_word_feedback` params (PRT-227): a shown completion the user accepted or typed past. */
+/**
+ * Params of the workspace method `prompts.predict_word_feedback` (UI-177): a shown completion the user accepted or
+ * typed past. Not a protocol method: a plugin declares it (`ctx.methods`, `@omfp/flavor`'s `predict`), the composer
+ * calls it through `workspace.call`.
+ */
 export type PredictWordFeedbackParams = {
   accepted: boolean;
   cursor: number;
-  /** The completion shown (a [`PredictedWord::suffix`]). */
+  /** The completion shown (a `PredictedWord.suffix`). */
   suggestion: string;
   /** The text and caret the completion was predicted for. */
   text: string;
 };
 
-/** `prompts.predict_word` params (PRT-226): the composer's text and its caret. */
+/**
+ * Params of the workspace method `prompts.predict_word` (UI-175): the composer's text and its caret. Not a protocol
+ * method: a plugin declares it (`ctx.methods`), the composer calls it through `workspace.call` when its workspace
+ * declares it (`ViewsState.methods`).
+ */
 export type PredictWordParams = {
   /** The caret, in UTF-16 code units of `text` (a JavaScript string index). */
   cursor: number;
   text: string;
 };
 
-/** `prompts.predict_word` result (PRT-226). */
+/** Result of the workspace method `prompts.predict_word` (UI-175). */
 export type PredictedWord = {
   /** The characters completing the word that ends at the caret; `null` when no completion applies. */
   suffix?: string | null;
@@ -1717,6 +1696,13 @@ export type Settings = {
    * `command: ""` removes a default binding.
    */
   keymap: KeymapEntry[];
+  /**
+   * The shell's slots the user's init file fills (`ctx.shell.slot(name, "omfp:…")`, e.g. a flavor's `left`), by slot:
+   * every window shows them, before any workspace and under a workspace's own slots; absent when it fills none.
+   */
+  shell?: Record<string, string> | null;
+  /** How the daemon resumes interrupted turns by itself (DMN-1228, DMN-1229); absent when nothing declares it. */
+  threads?: ThreadsSettings | null;
   ui: UiSettings;
 };
 
@@ -2058,6 +2044,19 @@ export type ThreadsStopped = {
   threadIds: string[];
 };
 
+/**
+ * Resuming interrupted turns without the user (DMN-1228, DMN-1229), declared in the user's init file; an absent
+ * value is the default.
+ */
+export type ThreadsSettings = {
+  /** Whether the daemon resumes interrupted turns itself, as `thread.resume` does (default `false`). */
+  autoResume?: boolean | null;
+  /** How many times a thread whose host keeps crashing is resumed within the window (default 3). */
+  autoResumeCrashLimit?: number | null;
+  /** The window of `autoResumeCrashLimit`, in minutes (default 10). */
+  autoResumeCrashWindowMinutes?: number | null;
+};
+
 /** Where a thread's title comes from (DMN-073). */
 export type TitleSource =
   /** The first words of the first message (or `""` before it), until a title is generated or set. */
@@ -2078,13 +2077,13 @@ export type TopicParams = {
 /** The `event` of a transient frame (PRT-054). */
 export type TransientEvent =
   /**
-   * omp's `live_levels` of a `live_start` session on `thread/<id>` (DMN-110): microphone (`input`) and speaker
-   * (`output`) RMS in [0, 1], at most ten a second.
+   * A plugin's signal on `thread/<id>` (`ctx.threads.signal(threadId, name, data)`, PRT-054): `data` is the
+   * plugin's, plain JSON; windows following the thread hear it, nobody else, and nothing keeps it.
    */
   | {
-    input: number;
-    kind: "live_levels";
-    output: number;
+    data: unknown;
+    kind: "signal";
+    name: string;
   };
 
 /** The UI's settings; an absent value is the default (UI-097). */
@@ -2093,11 +2092,6 @@ export type UiSettings = {
   /** Root font size in px (10..=28, default 17); every rem-based size token scales with it. */
   fontSize?: number | null;
   fonts?: FontSettings | null;
-  /**
-   * The voice of live sessions (UI-999, PRT-228): one of omp's realtime voices; absent leaves it to omp (`sol`, or
-   * omp's own `live.voice` setting).
-   */
-  liveVoice?: LiveVoice | null;
   motion?: Motion | null;
   notifications?: NotificationMode | null;
   /**
@@ -2154,6 +2148,15 @@ export type UpdateWorkspaceParams = {
 export type Urgency = "normal" | "high";
 
 /**
+ * `user.call` params (PRT-456): calls `method`, a method the user's init file defines in the user host
+ * (`ctx.methods.define`, daemon-wide), with `params`; the result is the method's. Windows only.
+ */
+export type UserCallParams = {
+  method: string;
+  params?: unknown;
+};
+
+/**
  * `views.errors` result (PRT-116): the latest init file errors of every window whose
  * report is about the workspace, by connection.
  */
@@ -2180,6 +2183,11 @@ export type ViewsEvent =
     error?: string | null;
     kind: "views_manifest";
     manifest?: unknown;
+  }
+  /** The methods the workspace declares changed (`ctx.methods.define`): replaces `methods`. */
+  | {
+    kind: "views_methods";
+    methods: string[];
   }
   /** A widget folder appeared, changed or went away: replaces `widgets`. */
   | {
@@ -2232,6 +2240,11 @@ export type ViewsState = {
   keymapError?: string | null;
   /** The workspace's `.omfp/views.json` when it is a valid manifest (AGT-010); `null` without a file or when invalid. */
   manifest?: unknown;
+  /**
+   * The methods the workspace's init files and evals declare (`ctx.methods.define`), sorted: what `workspace.call`
+   * reaches; empty while its host is down.
+   */
+  methods?: string[];
   /** What widgets stored with `useStored` (DMN-086): instance → key → value. */
   stored: Record<string, Record<string, unknown>>;
   /** Widget folders of the workspace, by name. */
@@ -2625,10 +2638,6 @@ export interface Methods {
   "thread.restart": { params: ThreadRef; result: Empty };
   "thread.resume": { params: ThreadRef; result: PromptResult };
   "thread.stop": { params: StopThreadParams; result: ThreadsStopped };
-  "thread.live_connect": { params: LiveConnectParams; result: LiveConnected };
-  "thread.live_start": { params: LiveStartParams; result: LiveStarted };
-  "thread.live_stop": { params: ThreadRef; result: Empty };
-  "thread.live_mute": { params: LiveMuteParams; result: LiveMuted };
   "interaction.respond": { params: RespondParams; result: Empty };
   "card.answer": { params: CardAnswerParams; result: Empty };
   "theme.get": { params: Empty; result: Theme };
@@ -2671,14 +2680,12 @@ export interface Methods {
   "views.mount": { params: MountParams; result: Mounted };
   "views.mount_update": { params: MountUpdateParams; result: Mounted };
   "views.unmount": { params: UnmountParams; result: Unmounted };
-  "activity.list": { params: ListActivityParams; result: ActivityPage };
   "prompts.history": { params: PromptHistoryParams; result: PromptHistory };
-  "prompts.predict_word": { params: PredictWordParams; result: PredictedWord };
-  "prompts.predict_word_feedback": { params: PredictWordFeedbackParams; result: Empty };
   "threads.list": { params: ListThreadsParams; result: ThreadList };
   "workspaces.list": { params: Empty; result: WorkspaceList };
   "workspaces.mcp_servers": { params: WorkspaceRef; result: McpServers };
   "workspace.call": { params: WorkspaceCallParams; result: unknown };
+  "user.call": { params: UserCallParams; result: unknown };
   "workspaces.reload_init": { params: ReloadInitParams; result: ReloadedInit };
   "workspaces.check": { params: WorkspaceRef; result: WorkspaceChecked };
   "thread.mcp_servers": { params: ThreadRef; result: McpServers };
@@ -2745,10 +2752,6 @@ export const METHODS: readonly MethodName[] = [
   "thread.restart",
   "thread.resume",
   "thread.stop",
-  "thread.live_connect",
-  "thread.live_start",
-  "thread.live_stop",
-  "thread.live_mute",
   "interaction.respond",
   "card.answer",
   "theme.get",
@@ -2791,14 +2794,12 @@ export const METHODS: readonly MethodName[] = [
   "views.mount",
   "views.mount_update",
   "views.unmount",
-  "activity.list",
   "prompts.history",
-  "prompts.predict_word",
-  "prompts.predict_word_feedback",
   "threads.list",
   "workspaces.list",
   "workspaces.mcp_servers",
   "workspace.call",
+  "user.call",
   "workspaces.reload_init",
   "workspaces.check",
   "thread.mcp_servers",

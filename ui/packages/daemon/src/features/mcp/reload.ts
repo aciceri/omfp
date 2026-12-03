@@ -11,20 +11,21 @@ import type { KernelContext } from "../../kernel/context.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../../kernel/workspaces.ts";
 import { hasPendingWork } from "../lifecycle.ts";
+import { isFollowed } from "../plugin-hosts.ts";
 
 /** How often running threads are checked. */
 const CHECK_MS = 1_000;
 
 /**
  * Whether a restart loses nothing: the host runs with no call of it in flight (`thread.bash`, a composer `!command`),
- * the agent is settled with no background job running, no live voice call runs (a stopped process ends
- * it), and nothing waits for the user (a dialog or a waiting card).
+ * the agent is settled with no background job running, no plugin follows the thread (a live voice call: a stopped
+ * process ends it), and nothing waits for the user (a dialog or a waiting card).
  */
 export function reloadable(k: KernelContext, thread: ThreadRuntime): boolean {
   return (
     thread.hostState === "running" &&
     thread.calls === 0 &&
-    thread.state.live === null &&
+    !isFollowed(k, thread.id) &&
     !thread.needsAttention &&
     !hasPendingWork(k, thread)
   );

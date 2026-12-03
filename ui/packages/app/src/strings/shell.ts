@@ -549,14 +549,14 @@ export const shell = {
   activity: {
     label: "Activity",
     empty: "No agent activity yet",
-    emptyHint: "What agents do through omfp (threads, workspaces, files, jobs) shows here.",
+    emptyHint: "What this workspace's agents do through omfp (threads, workspaces, files, jobs) shows here.",
+    /** The workspace declares no `activity.list` (no flavor, or its `activity` off). */
+    off: "This workspace keeps no activity log: load @omfp/flavor with its activity part.",
     thisThread: "This thread",
     older: "Load older",
     loading: "Reading the activity log…",
     failed: (message: string) => `failed: ${message}`,
     selectThread: (title: string) => `Select ${title}`,
-    /** Who made an entry of an MCP client outside omfp (AGT-053). */
-    mcpClient: (client: string) => `mcp: ${client}`,
   },
   /** The file viewer and editor (`omfp:file`, UI-110..114). */
   file: {
@@ -711,6 +711,11 @@ export const shell = {
     unknownCommand: (name: string) => `Unknown command: ${name}`,
     scopedCommand,
     defaultView: "Default",
+    /** A window whose user init file declares nothing: no flavor loaded. */
+    noFlavor:
+      'No flavor loaded: this is omfp\'s core. Add `ctx.plugin(flavor)` (`import flavor from "@omfp/flavor"`) to ' +
+      "~/.config/omfp-next/init.ts for the threads column, the keys and the widgets, then run :reload-init. ",
+    noFlavorClose: "Hide",
     /** Tab labels of the built-in widgets without a `title` prop (AGT-010). */
     widgetTitles: {
       "omfp:header": "Header",
@@ -805,7 +810,7 @@ export const shell = {
   },
   settings: {
     setUsage:
-      "Usage: :set <key>=<value> (density, font_size, motion, notifications, theme, skin, recent_threads, live_voice, fonts.prose|ui|code, delete_archived_after, keymap[.<mode>].<keys>)",
+      "Usage: :set <key>=<value> (density, font_size, motion, notifications, theme, skin, recent_threads, fonts.prose|ui|code, delete_archived_after, keymap[.<mode>].<keys>)",
     unknownKey: (key: string) => `Unknown setting: ${key}`,
     themeUsage:
       "Usage: :theme [system|light|dark] [<theme>] (synth, catppuccin, gruvbox, tokyo-night, nord, solarized, rose-pine, graphite, paper, clay, primer, accent, matugen: the user theme file, Synth without one)",
@@ -955,10 +960,6 @@ export const shell = {
     paneRight: "Focus the pane on the right",
     nextTab: "Next tab of the focused tabs",
     prevTab: "Previous tab of the focused tabs",
-    /** `:mute` (UI-530): this window's live voice session. */
-    liveMute: "Mute or unmute live voice",
-    liveMuteDescription:
-      "Mutes the microphone of this window's live voice session, or unmutes it, like Space on the live panel and its Mute button. Offered only while this window runs a session.",
     /** The job commands (UI-745). */
     jobRun: "Run a job of the current workspace (:job-run <name>)",
     jobKill: "Stop the running run of a job of the current workspace (:job-kill <name>)",
@@ -968,8 +969,6 @@ export const shell = {
     theme:
       "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one); the theme lasts until the daemon restarts",
     density: "Density (compact, normal), until the daemon restarts",
-    voice:
-      "Voice of live sessions (:voice <voice>: one of the realtime model's voices, sol by default), until the daemon restarts",
     set: "Change a setting until the daemon restarts (:set key=value; to keep it, declare it with ctx.settings in init.ts)",
     cmdline: "Open the command line",
     search: "Search the current conversation",

@@ -695,6 +695,8 @@ describe("bounded bodies", () => {
     activity: undefined,
     tools: 0,
     output,
+    budget: undefined,
+    effort: undefined,
   });
 
   // spec: UI-935
@@ -720,6 +722,18 @@ describe("bounded bodies", () => {
     expect(links.map((link) => [link.dataset.threadId, link.textContent])).toEqual([["t2", "A"]]);
     await userEvent.click(links[0] ?? element);
     expect(shownHost?.window.get(SELECTED_THREAD)).toBe("t2");
+  });
+
+  // spec: UI-1077
+  test("a task's subagent shows its requests against its budget and its effort, when its item gave them", async () => {
+    const element = await open(
+      taskCard([
+        { ...subagent("A", "running", "working"), budget: { requests: 7, budget: 20 }, effort: "high" },
+        subagent("B", "running", "working"),
+      ]),
+    );
+    expect(texts(element, "subagent-budget")).toEqual([text.budget(7, 20)]);
+    expect(texts(element, "subagent-effort")).toEqual([text.effort("high")]);
   });
 
   // spec: UI-935, UI-163

@@ -74,25 +74,40 @@ export function readUri(uri: string, host: UriHost): UriContent {
   );
 }
 
-/** One default binding or built-in command of `docs/keymap-defaults.json`. */
+type KeymapBinding = { mode: string; keys: string; command: string; args?: string[] };
+
+/** The core's and the default flavor's bindings and the built-in commands, as `docs/keymap-defaults.json` holds them. */
 interface KeymapDefaults {
-  bindings: { mode: string; keys: string; command: string; args?: string[] }[];
+  bindings: { core: KeymapBinding[]; flavor: KeymapBinding[] };
   commands: { id: string; title: string; aliases?: string[]; description?: string }[];
 }
 
-/** `omfp://keymap`: the window's default bindings by mode, then its built-in commands. */
+/**
+ * `omfp://keymap`: the core's bindings (every window's), then the default flavor's (bound from the user's init file
+ * when it loads `@omfp/flavor`), each by mode, then the built-in commands.
+ */
 function keymap(): string {
   const defaults = JSON.parse(
     readFileSync(new URL("../../../docs/keymap-defaults.json", import.meta.url), "utf8"),
   ) as KeymapDefaults;
-  const lines = ["# omfp keys and commands", "", "## Default bindings"];
-  for (const mode of [...new Set(defaults.bindings.map((binding) => binding.mode))]) {
-    lines.push("", `### ${mode}`, "");
-    for (const binding of defaults.bindings.filter((candidate) => candidate.mode === mode)) {
-      const args = binding.args?.length ? ` ${JSON.stringify(binding.args)}` : "";
-      lines.push(`- \`${binding.keys}\` → \`${binding.command}\`${args}`);
+  const lines = ["# omfp keys and commands"];
+  const section = (title: string, intro: string, bindings: KeymapBinding[]) => {
+    lines.push("", `## ${title}`, "", intro);
+    for (const mode of [...new Set(bindings.map((binding) => binding.mode))]) {
+      lines.push("", `### ${mode}`, "");
+      for (const binding of bindings.filter((candidate) => candidate.mode === mode)) {
+        const args = binding.args?.length ? ` ${JSON.stringify(binding.args)}` : "";
+        lines.push(`- \`${binding.keys}\` → \`${binding.command}\`${args}`);
+      }
     }
-  }
+  };
+  section("Core bindings", "Every window has these, whatever the init files declare.", defaults.bindings.core);
+  section(
+    "Flavor bindings",
+    "`@omfp/flavor`'s keys (`keys` part): bound from the user's init file when it loads the flavor " +
+      "(the starter init.ts does). `ctx.keys.bind` and `:set` bindings of the same keys win.",
+    defaults.bindings.flavor,
+  );
   lines.push("", "## Commands", "");
   for (const command of defaults.commands) {
     const aliases = command.aliases?.length ? ` (${command.aliases.map((alias) => `:${alias}`).join(", ")})` : "";

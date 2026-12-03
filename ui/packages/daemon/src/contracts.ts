@@ -4,8 +4,8 @@
  * supervised `Worker` (`supervisor.ts`). The protocol windows speak is `@omfp/protocol`; nothing here reaches a window.
  */
 
-import type { ThreadEvent } from "@omfp/core";
-import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";
+import type { ThreadEvent, ThreadState } from "@omfp/core";
+import type { JobDefinition, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
 import type { DeclaredSettings } from "./workspace/settings.ts";
 
 // ── Thread host: one pi session ──────────────────────────────────────────────────────────────────────────────────
@@ -38,12 +38,32 @@ export interface ThreadInit {
   maxDepth: number;
   /** The session gets pi's `codemode` tool: the workspace's `agents.codemode` when the host starts (AGT-412). */
   codemode: boolean;
+  /** pi's automatic compaction: the workspace's `agents.compaction` when the host starts (AGT-434). */
+  compaction: SessionCompaction;
+  /** pi's automatic retries: the workspace's `agents.retry` when the host starts (AGT-435). */
+  retry: SessionRetry;
   /** The thread's depth: 0 without a parent, 1 for a child (AGT-420). */
   depth: number;
   /** The `local://` folder (DMN-1020): its own, or for a child its topmost parent's, which it shares (AGT-422). */
   localDir: string;
   /** The agent kind of a child `task` started (AGT-422); absent for any other thread. */
   agent?: ChildAgent;
+}
+
+/** pi's compaction settings of a thread session (AGT-434): `agents.compaction` with its default `enabled`. */
+export interface SessionCompaction {
+  enabled: boolean;
+  reserveTokens?: number;
+  keepRecentTokens?: number;
+}
+
+/** pi's retry settings of a thread session (AGT-435): `agents.retry` with its default `enabled`. */
+export interface SessionRetry {
+  enabled: boolean;
+  maxRetries?: number;
+  baseDelayMs?: number;
+  /** pi's `maxAgentDelayMs`: the longest delay before an attempt. */
+  maxDelayMs?: number;
 }
 
 /** The agent kind a child thread runs (AGT-385, AGT-422), fixed when `task` created it. */
@@ -124,6 +144,11 @@ export interface WorkspaceInit {
    */
   cacheDir: string;
   /**
+   * Where its plugins keep their data (`<dataDir>/workspaces/<workspaceId>/plugins`): `ctx.dataDir` is
+   * `<pluginsDir>/<plugin name>`, made on first use and never emptied.
+   */
+  pluginsDir: string;
+  /**
    * Deadline of an eval's synchronous part (ms), under `node:vm`: a loop that never yields fails the eval instead of
    * the host. The kernel keeps it below its own call and heartbeat deadline. Default 1000.
    */
@@ -132,14 +157,17 @@ export interface WorkspaceInit {
 
 /**
  * Init data of the user host (DMN-1205): the workspace host's machinery without a workspace, loading the user's init
- * file alone so the kernel has its daemon-wide declarations (`ctx.settings`, `ctx.keys.bind`). It answers `init` and
- * `workspace.reload` with a `WorkspaceReady` and sends `workspace.registry` notices; nothing else.
+ * file alone so the kernel has its daemon-wide declarations (`ctx.settings`, `ctx.keys.bind`) and windows its methods
+ * (`user.call`). It answers `init` and `workspace.reload` with a `WorkspaceReady`, `workspace.call` and
+ * `workspace.stopping`, and sends `workspace.registry` notices.
  */
 export interface UserInit {
   /** The user's init file (`~/.config/omfp-next/init.ts` by default); an absent file declares nothing. */
   userInit: string;
   /** The host's own cache folder (`<dataDir>/cache/user`), emptied at every start, as `WorkspaceInit.cacheDir`. */
   cacheDir: string;
+  /** Where its plugins keep their data (`<dataDir>/plugins`), as `WorkspaceInit.pluginsDir`. */
+  pluginsDir: string;
 }
 
 /** An init file that failed to load, and why (`<file>:<line>:<column>: …` when the error has a position). */
@@ -156,7 +184,7 @@ export interface WorkspaceReady {
   errors: InitError[];
 }
 
-/** Kernel → workspace host: calls. */
+/** Kernel → workspace host (and, for `call`, `reload` and `stopping`, the user host): calls. */
 export const WorkspaceMethods = {
   /** `MethodCall` → the method's result: a method `init.ts` or an eval defined. */
   call: "workspace.call",
@@ -184,12 +212,36 @@ export const WorkspaceMethods = {
   toolRun: "workspace.tool_run",
   /** `ToolCancel` → `null`: aborts the run's signal; a cancel that comes before its run keeps it from running. */
   toolCancel: "workspace.tool_cancel",
+  /**
+   * `ToolCall` → `boolean`: whether this call of a declared tool whose `readOnly` is a function changes nothing (the
+   * function's answer; `false` when it throws or the tool has none).
+   */
+  toolReadOnly: "workspace.tool_read_only",
+  /**
+   * `UriRead` → `UriText` once the URI scheme `ctx.agents.uri` declared answered `uri` (`not_found` without one): its
+   * `list` for the bare `<scheme>://` when it has one, else its `read`. A cancelled read fails with `aborted` at once.
+   */
+  uriRead: "workspace.uri_read",
+  /** `UriCancel` → `null`: aborts the read's signal; a cancel that comes before its read keeps it from running. */
+  uriCancel: "workspace.uri_cancel",
+  /**
+   * `null` → `null` once the plugins' `daemon/stopping` listeners settled: the daemon is stopping and terminates the
+   * host next (the kernel waits a bounded time).
+   */
+  stopping: "workspace.stopping",
 } as const;
+
+/** Who called a plugin method: a window's client name and connection number, else `window: null`. */
+export interface MethodCaller {
+  client: string;
+  window: number | null;
+}
 
 /** Params of `workspace.call`. */
 export interface MethodCall {
   method: string;
   params: unknown;
+  caller: MethodCaller;
 }
 
 /** Params of an eval: TypeScript run as a cordis plugin body with `ctx` in scope. */
@@ -239,8 +291,11 @@ export interface DeclaredTool {
   description: string;
   /** JSON Schema of the arguments (a TypeBox schema is one). */
   parameters: Record<string, unknown>;
-  /** The tool changes nothing: it runs without asking in every approval mode. */
-  readOnly: boolean;
+  /**
+   * The tool changes nothing: it runs without asking in every approval mode. `"per-call"`: its `readOnly` function
+   * tells for each call (`workspace.tool_read_only`).
+   */
+  readOnly: boolean | "per-call";
 }
 
 /** One block of a tool result: pi's text and image content. */
@@ -264,6 +319,34 @@ export interface ToolRun {
 /** Params of `workspace.tool_cancel`. */
 export interface ToolCancel {
   runId: string;
+}
+
+/** A URI scheme agents read with `read`, as the workspace's init files declare it (`ctx.agents.uri`), without its code. */
+export interface DeclaredUri {
+  /** The scheme without `://` (`https`, `pr`). */
+  scheme: string;
+  /** What its URIs are, as `read`'s description tells the model. */
+  description: string;
+}
+
+/** Params of `workspace.uri_read`; the kernel picks `readId`. */
+export interface UriRead {
+  readId: string;
+  uri: string;
+  threadId: string;
+  /** The workspace's top-level folders (absolute paths). */
+  folders: string[];
+}
+
+/** Params of `workspace.uri_cancel`. */
+export interface UriCancel {
+  readId: string;
+}
+
+/** What a declared scheme's read answers. */
+export interface UriText {
+  text: string;
+  contentType: "text/markdown" | "application/json" | "text/plain";
 }
 
 /** Payload of `workspace.tool_update`: a partial result of a running tool. */
@@ -297,11 +380,100 @@ export interface JobEnded {
   result?: string;
 }
 
-/** Workspace host → kernel: calls. */
-export const KernelMethodsForWorkspaces = {
-  /** `KernelCall` → the method's result: any protocol method, run with the workspace as principal. */
+/** Workspace host and user host → kernel: calls. */
+export const KernelMethodsForHosts = {
+  /**
+   * `KernelCall` → the method's result: any protocol method, run with the workspace (a workspace host) or the user
+   * (the user host) as principal.
+   */
   call: "kernel.call",
+  /** `AuthToken` → `string | null`: the provider's current access token (OAuth refreshed as pi does); user host only. */
+  authToken: "kernel.auth_token",
+  /**
+   * `ThreadFollow` → `FollowedThread`: the thread's state now, then each of its events as a `host.thread_event`
+   * notice until `kernel.thread_unfollow` or the host exits. A workspace host follows its own workspace's threads.
+   */
+  follow: "kernel.thread_follow",
+  /** `ThreadUnfollow` → `null`. */
+  unfollow: "kernel.thread_unfollow",
+  /** `ThreadSignal` → `null`: a `signal` transient frame on `thread/<id>` to the windows following it. */
+  signal: "kernel.thread_signal",
 } as const;
+
+/** Params of `kernel.auth_token`. */
+export interface AuthToken {
+  providerId: string;
+}
+
+/** Params of `kernel.thread_follow`; `followId` is the host's own, unique among its follows. */
+export interface ThreadFollow {
+  followId: string;
+  threadId: string;
+}
+
+/** What `kernel.thread_follow` answers. */
+export interface FollowedThread {
+  state: ThreadState;
+  summary: ThreadSummary;
+}
+
+/** Params of `kernel.thread_unfollow`. */
+export interface ThreadUnfollow {
+  followId: string;
+}
+
+/** Params of `kernel.thread_signal`. */
+export interface ThreadSignal {
+  threadId: string;
+  name: string;
+  data: unknown;
+}
+
+/** Kernel → workspace host and user host: notices. */
+export const HostNotices = {
+  /**
+   * `AgentCall`: an agent's call of a protocol method settled, sent to the user host and to the host of the agent's
+   * workspace, which emit it to their plugins as `agent/call`.
+   */
+  agentCall: "host.agent_call",
+  /**
+   * `HostLifecycle`: a window closed (to the user host and every running workspace host) or a thread was stopped,
+   * archived or deleted (to the user host and its workspace's host when running); emitted as `window/closed` and
+   * `thread/stopped`.
+   */
+  lifecycle: "host.lifecycle",
+  /** `ThreadEventOf`: one event of a thread the host follows (`kernel.thread_follow`). */
+  threadEvent: "host.thread_event",
+} as const;
+
+/** Payload of `host.lifecycle`. */
+export type HostLifecycle =
+  | { event: "window/closed"; windowId: number }
+  | { event: "thread/stopped"; threadId: string };
+
+/** Payload of `host.thread_event`. */
+export interface ThreadEventOf {
+  followId: string;
+  event: ThreadEvent;
+}
+
+/**
+ * Payload of `host.agent_call` and of the `agent/call` event (`ctx.on("agent/call", (call) => …)`): one call a
+ * thread's agent made of a protocol method, once it settled. `params` is a copy whose strings over 200 characters are
+ * cut to 200 and `…`, and whose `terminals.input` `data` reads `[redacted]`.
+ */
+export interface AgentCall {
+  /** When it settled (Unix ms). */
+  at: number;
+  /** The thread whose agent made it. */
+  threadId: string;
+  /** The caller's client name (`thread/<threadId>`). */
+  client: string;
+  method: string;
+  params: unknown;
+  /** The error's message when it failed; `null` when it answered. */
+  error: string | null;
+}
 
 /** A view's layout as `views.json` writes it: a widget name, `[widget, props]` or `[container, props, ...children]`. */
 export type LayoutNode = string | readonly [string, Readonly<Record<string, unknown>>, ...LayoutNode[]];
@@ -354,6 +526,8 @@ export interface Registry {
   mcp: { name: string; config: Record<string, unknown>; origin: string }[];
   /** Agent tools declared with `ctx.agents.tool`, by name. */
   tools: (DeclaredTool & { origin: string })[];
+  /** URI schemes declared with `ctx.agents.uri`, by scheme. */
+  uris: (DeclaredUri & { origin: string })[];
   /**
    * Every `ctx.settings` declaration, in declaration order (the user's init file before the workspace's): merged in
    * that order, later values win (DMN-1203).

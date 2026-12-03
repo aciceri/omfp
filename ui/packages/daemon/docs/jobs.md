@@ -10,6 +10,27 @@ Three ways to run a command, by who owns it:
   you when it ends; `omfp:background` shows it; stopping the thread stops it.
 - **A widget's command** (`useJob`, `jobs.start`): a transient run a widget follows, for what it shows.
 
+## Your background commands
+
+```text
+job_start { command: "npm run dev", name: "web", ready: { log: "ready on \\d+" } }   # or ready: { port: 5173 }
+job_start { command: "cargo watch -x test", name: "tests", notify: "^(error|FAILED)" }
+job_wait { ids: ["tests"] }
+read job://web            # status, then its output; offset/limit page it; job:// lists your jobs
+omfp_call jobs.kill { jobId: "web" }
+```
+
+- `name`: a label unique among your running jobs; `job_wait`, `jobs.output`, `jobs.kill` and `job://` take it for the
+  id.
+- `ready { log?, port?, host?, timeout? }`: the call returns once a line matches `log` or `port` accepts (`host`
+  default `127.0.0.1`/`::1`), and the job keeps running. Not ready in `timeout` seconds (default 30,
+  `agents.jobs.readyTimeoutSeconds`): it is killed and the call fails with its output; ended first: the call fails
+  with its output. Use it for servers instead of sleeping.
+- `notify`: each output line matching it reaches you as a message while the job runs (it steers your run, or wakes
+  you). More than 10 matches within 5 s (`agents.jobs`) stop the notices, the last one saying so: then read
+  `job://<name>`.
+- `read job://…` never takes the end away: it still reaches you as a message (or through `job_wait`).
+
 ## Declared jobs
 
 ```ts

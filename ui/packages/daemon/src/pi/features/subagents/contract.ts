@@ -46,6 +46,10 @@ export interface StartItem {
   agent: ChildAgent;
   /** Its model, when the item or its agent kind chose one; else it runs its parent's. */
   model?: { provider: string; modelId: string };
+  /** Soft cap on its model requests (AGT-467). */
+  budget?: number;
+  /** Its thinking level, over the one it would inherit (AGT-468). */
+  effort?: "off" | "low" | "medium" | "high";
 }
 
 /** Params of `subagents.start`. */

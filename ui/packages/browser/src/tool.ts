@@ -21,9 +21,19 @@ export const ACTIONS = [
   "wait",
 ] as const;
 
+/**
+ * The actions that change nothing a user cares about, run without asking in every approval mode: listing the tabs,
+ * a screenshot, waiting, scrolling. Opening or navigating (a GET can act, and can carry data out), clicking, typing,
+ * pressing keys, closing a tab and `evaluate` (any script) ask outside `yolo`.
+ */
+export const READ_ONLY_ACTIONS: readonly BrowserAction[] = ["tabs", "screenshot", "wait", "scroll"];
+
+/** One of the tool's actions. */
+export type BrowserAction = (typeof ACTIONS)[number];
+
 /** A call's arguments. */
 export interface BrowserArgs {
-  action: (typeof ACTIONS)[number];
+  action: BrowserAction;
   tab?: string;
   url?: string;
   selector?: string;
@@ -162,13 +172,17 @@ async function page(browser: Browser, tab: Tab, note: string): Promise<ToolResul
   };
 }
 
-/** The `browser` tool over `session`. */
-export function browserTool(session: BrowserSession): AgentToolDefinition {
+/** The `browser` tool over `session`; a call whose action is one of `readOnlyActions` runs without asking. */
+export function browserTool(
+  session: BrowserSession,
+  readOnlyActions: readonly string[] = READ_ONLY_ACTIONS,
+): AgentToolDefinition {
   return {
     name: "browser",
     label: "Browser",
     description: DESCRIPTION,
     parameters: PARAMETERS,
+    readOnly: (args) => readOnlyActions.includes((args as unknown as BrowserArgs).action),
     async run(args, { signal }) {
       const { promise: aborted, reject } = Promise.withResolvers<never>();
       const abort = () => reject(new Error("the browser action was cancelled"));

@@ -56,7 +56,7 @@ omfp://protocol/methods.
 
 | Export | What it does |
 | --- | --- |
-| `useThreadActions()` | `select`, `rename`, `archive`, `stop`, `restart`, `sendDraft()`, `startDraftLive()`, `compact(threadId, instructions?)`, … |
+| `useThreadActions()` | `select`, `rename`, `archive`, `stop`, `restart`, `sendDraft()`, `createDraft(created?)` (the draft's thread, its message, if any, the first one), `compact(threadId, instructions?)`, … |
 | `useOpenFile()` | `openFile(path, { line?, diff? })`: opens a file in a tab of the `main` slot (else a panel); a bare or partial name finds the file. |
 | `useMissingFile(path, missing, { line?, diff? })` | While `missing`, finds the file `path` names and opens it or lets the user pick. |
 | `useFileTabs(workspaceId)` | `{ tabs, widgets, active, select(id), close(path), closeTab(id) }`: this window's tabs of the `main` slot. |
@@ -67,7 +67,8 @@ omfp://protocol/methods.
 | `useConversationActions()` | `{ copy(threadId), copyMessage(view), export(threadId) }`: a conversation as Markdown. |
 | `useUrlActions()` | `{ open(url), copy(url), relay(threadId, pasted) }`. |
 | `useSettings()`, `useSetSettings()` | The daemon's effective settings, live; `set(patch)` changes them until restart (omfp://docs/settings). |
-| `useLive()` | `[live, snapshot]`: this window's live voice session (`live.start(threadId)`, `live.end()`, `live.toggleMute()`, …). |
+| `callUser(host, method, params?)` | Calls a daemon-wide method of the user's `init.ts` (`user.call`); the method learns this window as its `caller`. |
+| `onThreadSignal(host, threadId, name, listener)` | Hears a plugin's `ctx.threads.signal(threadId, name, data)`: `listener(data)` while this window follows the thread; returns its removal. |
 | `usePathSources()` | `{ complete(path) }` for the kit's `PathField`: directories on the daemon's machine. |
 | `ThreadLink` | `<Markdown text={…} threadLink={ThreadLink} />`: renders `omfp://thread/<id>` links as the chat does. |
 | `OAuthCallbackField` | The "paste the address your browser ended on" field for a loopback OAuth sign-in. |

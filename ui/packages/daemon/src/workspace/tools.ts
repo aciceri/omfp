@@ -7,7 +7,7 @@
  */
 
 import type { Static, TSchema } from "typebox";
-import type { DeclaredTool, ToolCancel, ToolContent, ToolResult, ToolRun, ToolUpdate } from "../contracts.ts";
+import type { DeclaredTool, ToolCall, ToolCancel, ToolContent, ToolResult, ToolRun, ToolUpdate } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { describeError } from "./errors.ts";
 import type { Declarations } from "./registry.ts";
@@ -36,7 +36,7 @@ export interface AgentToolDefinition<T extends TSchema = TSchema> {
   label?: string;
   description: string;
   parameters: T;
-  readOnly?: boolean;
+  readOnly?: boolean | ((args: Static<T>) => boolean);
   run(args: Static<T>, call: ToolRunCall): ToolResult | Promise<ToolResult>;
 }
 
@@ -44,6 +44,8 @@ export interface AgentToolDefinition<T extends TSchema = TSchema> {
 export interface AgentTool {
   declared: DeclaredTool;
   run: (args: never, call: ToolRunCall) => ToolResult | Promise<ToolResult>;
+  /** Tells for each call whether it changes nothing (`readOnly` given as a function). */
+  readOnly: ((args: never) => boolean) | undefined;
   runs: Set<AbortController>;
 }
 
@@ -95,8 +97,9 @@ export function checkTool(definition: AgentToolDefinition): DeclaredTool {
   if (definition.label !== undefined && typeof definition.label !== "string") {
     throw new TypeError(`${label}: the label is not a string`);
   }
-  if (definition.readOnly !== undefined && typeof definition.readOnly !== "boolean") {
-    throw new TypeError(`${label}: readOnly is not a boolean`);
+  const readOnly = definition.readOnly;
+  if (readOnly !== undefined && typeof readOnly !== "boolean" && typeof readOnly !== "function") {
+    throw new TypeError(`${label}: readOnly is neither a boolean nor a function`);
   }
   if (typeof definition.run !== "function") throw new TypeError(`${label}: run is not a function`);
   let parameters: unknown;
@@ -113,8 +116,21 @@ export function checkTool(definition: AgentToolDefinition): DeclaredTool {
     label: definition.label ?? name,
     description: definition.description,
     parameters: parameters as Record<string, unknown>,
-    readOnly: definition.readOnly ?? false,
+    readOnly: typeof readOnly === "function" ? "per-call" : (readOnly ?? false),
   };
+}
+
+/**
+ * Whether `call` of a declared tool changes nothing, by its `readOnly` function; `false` without one, or when it
+ * throws or answers anything but `true` (the call then asks as any other).
+ */
+export function readOnlyCall(declarations: Declarations, { tool, args }: ToolCall): boolean {
+  const readOnly = declarations.tools.get(tool)?.value.readOnly;
+  try {
+    return readOnly?.(args as never) === true;
+  } catch {
+    return false;
+  }
 }
 
 /** `value` as a tool result, or why it is none. */

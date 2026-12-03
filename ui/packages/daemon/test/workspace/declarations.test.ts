@@ -107,6 +107,7 @@ test("every declaration reaches the registry with its origin and absolute paths"
       },
     ],
     tools: [],
+    uris: [],
     errors: [],
     settings: [
       { declared: { ui: { skin: "boring" }, agents: { maxDepth: 1 } }, origin: ws.userInit },
@@ -179,7 +180,7 @@ test("a wrong setting, or a daemon-wide one outside the user's init file, fails 
   const ready = await ws.start({ userInit: true });
   expect(ready.errors.map(({ file, message }) => [file, message.split("\n")[0]])).toEqual([
     [ws.userInit, expect.stringContaining("settings: `ui.fontSize` must be between 10 and 28 (px)")],
-    [ws.initFile, expect.stringContaining("settings: `ui` and `daemon` apply to the whole daemon")],
+    [ws.initFile, expect.stringContaining("settings: `ui`, `daemon` and `threads` apply to the whole daemon")],
   ]);
   ws.write(ws.initFile, `export default (ctx) => { ctx.settings({ agents: { maxDepth: 9 } }); };`);
   expect((await ws.reload()).errors[1]?.message).toContain("`agents.maxDepth` must be a whole number from 1 to 8");

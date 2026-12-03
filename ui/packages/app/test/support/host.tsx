@@ -34,6 +34,22 @@ import {
 import { act, type RenderResult, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { createHost, type HostOptions, type OmfpHost, OmfpProvider, type SdkClient } from "../../src/sdk/index.ts";
+import { FLAVOR_MANIFEST, FLAVOR_SETTINGS } from "./fixtures.ts";
+
+/** The workspace methods the default flavor declares in every workspace (its `activity` and `predict`). */
+export const FLAVOR_METHODS: readonly string[] = [
+  "activity.list",
+  "prompts.predict_word",
+  "prompts.predict_word_feedback",
+];
+
+/** The `method` and `params` of `workspace.call` params; `undefined` for anything else. */
+function workspaceCallOf(params: unknown): { method: string; params: unknown } | undefined {
+  if (typeof params !== "object" || params === null || !("method" in params) || typeof params.method !== "string") {
+    return undefined;
+  }
+  return { method: params.method, params: "params" in params ? params.params : undefined };
+}
 
 /** One `call` the code under test made; answer it with {@link CallRecord.resolve} or {@link CallRecord.reject}. */
 export interface CallRecord {
@@ -53,6 +69,8 @@ export class FakeClient implements SdkClient {
   readonly watches: Array<[Topic, boolean]> = [];
   /** Answers for calls by method, applied as soon as the call is made (else the call stays pending). */
   readonly answers = new Map<CallMethod, (params: unknown) => unknown>();
+  /** Answers for workspace methods (`workspace.call`) by method name, with the method's own params, as `answers`. */
+  readonly methodAnswers = new Map<string, (params: unknown) => unknown>();
   #waiters: Array<() => void> = [];
   #positions = new Map<Topic, number>();
 
@@ -77,11 +95,17 @@ export class FakeClient implements SdkClient {
   call<M extends CallMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
     const { promise, resolve, reject } = Promise.withResolvers<ResultOf<M>>();
     this.calls.push({ method, params, resolve: resolve as (result: unknown) => void, reject });
-    const answer = this.answers.get(method);
+    const answer = this.answers.get(method) ?? (method === "workspace.call" ? this.#methodAnswer(params) : undefined);
     if (answer !== undefined) {
       resolve(answer(params) as ResultOf<M>);
     }
     return promise;
+  }
+
+  #methodAnswer(params: unknown): ((params: unknown) => unknown) | undefined {
+    const call = workspaceCallOf(params);
+    const answer = call === undefined ? undefined : this.methodAnswers.get(call.method);
+    return answer === undefined ? undefined : () => answer(call?.params);
   }
 
   /** Like the session: a subscribe request (recorded in {@link FakeClient.subscribed}) only for a topic not followed
@@ -142,6 +166,17 @@ export class FakeClient implements SdkClient {
     return this.calls.filter((call) => call.method === method);
   }
 
+  /**
+   * Calls of the workspace method `method` (`workspace.call`) so far, each with the method's own params; resolving one
+   * answers its `workspace.call`.
+   */
+  methodCalls(method: string): CallRecord[] {
+    return this.callsTo("workspace.call").flatMap((call) => {
+      const inner = workspaceCallOf(call.params);
+      return inner?.method === method ? [{ ...call, params: inner.params }] : [];
+    });
+  }
+
   /** Marks the connection ready (`system.hello` answered), the daemon offering `methods` (every method by default). */
   connected(methods: readonly string[] = METHODS): void {
     this.model.setConnection({
@@ -160,6 +195,12 @@ export class FakeClient implements SdkClient {
     this.notify();
   }
 
+  /**
+   * Whether the daemon's user init file loads the default flavor (`@omfp/flavor`): the index's settings and the views
+   * default to its keys, slots, look and view. Set `false` before answering them for the core alone.
+   */
+  flavor = true;
+
   /** Answers the index subscription with `snapshot`. */
   index(snapshot: Partial<IndexSnapshot>): void {
     this.model.track(INDEX_TOPIC);
@@ -171,7 +212,7 @@ export class FakeClient implements SdkClient {
         workspaces: [],
         threads: [],
         theme: { css: null },
-        settings: { ui: {}, keymap: [], error: null },
+        settings: this.flavor ? FLAVOR_SETTINGS : { ui: {}, keymap: [], error: null },
         ...snapshot,
       },
     });
@@ -204,9 +245,19 @@ export class FakeClient implements SdkClient {
     this.notify();
   }
 
-  /** Answers `views/<workspaceId>` with `state` (empty manifest, widgets and stored values by default). */
+  /**
+   * Answers `views/<workspaceId>` with `state` (the default flavor's manifest, or none without it, and empty widgets
+   * and stored values by default).
+   */
   views(workspaceId: string, state: Partial<ViewsState> = {}): void {
-    this.#snapshot(viewsTopic(workspaceId), { manifest: null, error: null, widgets: [], stored: {}, ...state });
+    this.#snapshot(viewsTopic(workspaceId), {
+      manifest: this.flavor ? FLAVOR_MANIFEST : null,
+      error: null,
+      widgets: [],
+      stored: {},
+      methods: this.flavor ? [...FLAVOR_METHODS] : [],
+      ...state,
+    });
   }
 
   /** Applies live views events after {@link FakeClient.views}. */

@@ -40,6 +40,8 @@ export default function init(omfp: InitApi) {
 | `notify(request)` | Like `useNotify()`. Every open window runs the file, so give a listener's notification a `tag` (the thread id) so the copies replace each other. |
 | `run(name, args?)` | Runs any command by id or alias: `run("view.switch", ["logs"])`. |
 | `call(method, params)`, `callWorkspace(method, params?)` | Any protocol method; a method the init file defines. |
+| `callUser(method, params?)` | A daemon-wide method the user's `init.ts` defines in the user's own host (`user.call`); the method learns this window as its `caller`. |
+| `composer(part)` | Adds to the chat composer: `{ id, Panel?, Button?, DraftButton?, holds?(threadId), subscribe?(listener) }`. `Panel` shows above a thread's composer and `Button` among its buttons (both get `{ threadId, state }`), `DraftButton` among the draft composer's (`{ disabled, ready() }`); while `holds(threadId)` is true the thread's composer gives way to the part (`holds(undefined)`: the draft is read-only). `subscribe` tells when `holds` may answer otherwise. The default flavor's live voice is one. |
 | `jobs` | The workspace's declared jobs: `list()`, `get(name)`, `error`, `run(name)`, `kill(name)`, `enable(name, enabled)`. |
 | `onCleanup(fn)` | Called before the file runs again or goes away. |
 | `host` | The window's SDK host, for anything else. |

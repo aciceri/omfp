@@ -141,26 +141,6 @@ export {
   useMediaQuery,
   useWidthClass,
 } from "./layout.tsx";
-export {
-  AnalyserSource,
-  bandEdges,
-  type Levels,
-  LevelsSource,
-  type LiveHint,
-  type LiveLineView,
-  LivePanel,
-  type LivePanelProps,
-  type LiveStatus,
-  meterValue,
-  SILENT_SOURCE,
-  SPECTRUM_BARS,
-  Spectrum,
-  type SpectrumProps,
-  type SpectrumSource,
-  spectrumFrame,
-  Tap,
-  VoiceMeter,
-} from "./live.tsx";
 export { type LogoGradient, LogoIcon, LogoMark, type LogoProps, Wordmark } from "./logo.tsx";
 export {
   Code,

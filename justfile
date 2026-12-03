@@ -102,11 +102,19 @@ mutants file *tests: ui-install
 # spec: TST-121 — mutation gate (ui/packages/devtools/src/mutate-gate.ts): the reducer, rpc, the event log, the
 # registry, the supervisor, approvals, files and the job scheduler; every mutant of each listed source runs its tests, a
 # source fails under its minimum score (killed or timed out over all), the report goes to target/mutants.txt
-mutants-gate: ui-install
+mutants-gate: (mutants-gate-run "1/1" "target/mutants.txt")
+
+# The `i`-th of `n` disjoint shares of the mutation gate's sources (TST-121), balanced by their run times (CI runs each
+# in a job of its own), the report in target/mutants-<i>-of-<n>.txt
+mutants-gate-shard i n: (mutants-gate-run (i + "/" + n) ("target/mutants-" + i + "-of-" + n + ".txt"))
+
+# The shard `shard` (`i/n`) of the mutation gate, its report into `report`
+[private]
+mutants-gate-run shard report: ui-install
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p target
-    cd ui && bun packages/devtools/src/mutate-gate.ts | tee ../target/mutants.txt
+    cd ui && bun packages/devtools/src/mutate-gate.ts --shard {{ quote(shard) }} | tee ../{{ quote(report) }}
     exit "${PIPESTATUS[0]}"
 
 # Release web bundle of the TypeScript UI (`bun run build` in ui/packages/app, see its build.ts) into

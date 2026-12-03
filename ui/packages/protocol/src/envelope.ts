@@ -44,7 +44,7 @@ export type ResyncRequired = { type: "resync_required"; topic: Topic };
 
 /**
  * A momentary value of a topic outside its event stream (PRT-054): no `seq`, not replayed, not part of the topic's
- * state, dropped when the client falls behind. A thread's `live_levels` (DMN-110).
+ * state, dropped when the client falls behind. A plugin's `signal` on a thread (`ctx.threads.signal`).
  */
 export type TransientFrame = { type: "transient"; topic: Topic; event: TransientEvent };
 

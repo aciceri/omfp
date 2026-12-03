@@ -33,7 +33,10 @@
  * - `http`: `route(prefix, handler)` serves `prefix` and the paths under `prefix/` (longest prefix wins, before the
  *   kernel's own answers); `widgetBase` and `fileBase` are the per-start secret bases `system.hello` reports.
  * - `user`: the user host (DMN-1205): the user's init file loaded alone, its last `Registry` (what it declares
- *   daemon-wide: `ctx.settings`, `ctx.keys.bind`), `ready`, `reload` and `onChange`.
+ *   daemon-wide: `ctx.settings`, `ctx.keys.bind`, the methods windows reach with `user.call`), `ready`, `reload`,
+ *   `call`, `onChange` and `onExited`.
+ * - `hosts`: `handle(method, handler)` answers a call of the plugin hosts (the user host and the workspace hosts) to
+ *   the kernel (`KernelMethodsForHosts`); `handler(from, params)` learns which host called.
  * - `paths`, `options`, `log`, `onStop`.
  */
 
@@ -52,7 +55,7 @@ import type {
   WindowRequest,
   Workspace,
 } from "@omfp/protocol";
-import type { Registry, ThreadInit, WorkspaceReady } from "../contracts.ts";
+import type { MethodCaller, Registry, ThreadInit, WorkspaceReady } from "../contracts.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
 import type { ThreadRow } from "./store.ts";
@@ -66,11 +69,16 @@ export type Principal =
   /** The agent of a thread, through its thread host's `kernel.call`. */
   | { kind: "agent"; threadId: string }
   /** A workspace's `init.ts` code or evals, through its workspace host's `kernel.call`. */
-  | { kind: "workspace"; workspaceId: string };
+  | { kind: "workspace"; workspaceId: string }
+  /** The user's init file's code in the user host, through its `kernel.call`. */
+  | { kind: "user" };
 
 /** One call of a method. */
 export interface CallContext {
-  /** A window's `system.hello` client name; `thread/<id>` for an agent, `workspace/<id>` for a workspace host. */
+  /**
+   * A window's `system.hello` client name; `thread/<id>` for an agent, `workspace/<id>` for a workspace host, `user`
+   * for the user host.
+   */
   client: string;
   /** The window's connection number; `null` for agents and workspaces. */
   connection: number | null;
@@ -281,12 +289,38 @@ export interface WorkspaceRegistry {
 export interface UserHost {
   /** What the user's init file declares now (its host's last `workspace.registry`); empty while it is down or absent. */
   readonly registry: Registry;
-  /** Resolves once its host started (or failed to): before, `registry` may still be empty. */
+  /**
+   * Resolves once its host started, or failed to for good (its supervisor gave up) or was stopped: before, `registry`
+   * may still be empty. A failed start the supervisor retries is waited through.
+   */
   ready(): Promise<void>;
   /** Loads the user's init file again (`workspaces.reload_init`); `undefined` without one. */
   reload(): Promise<WorkspaceReady | undefined>;
   /** Calls `listener` after every change of `registry`; returns the function that stops it. */
   onChange(listener: (registry: Registry) => void): () => void;
+  /** Sends a notice (`HostNotices`) to its host: at once when it runs, else once it started; never without one. */
+  notify(name: string, payload: unknown): void;
+  /**
+   * Calls `method`, a method the user's init file defines (`user.call`), as `caller`, once the host runs; `not_found`
+   * when it defines none of that name (or there is no user init file), host failures `internal`.
+   */
+  call(method: string, params: unknown, caller: MethodCaller): Promise<unknown>;
+  /** Calls `listener` when the host went away (it starts again from scratch); returns the function that stops it. */
+  onExited(listener: () => void): () => void;
+}
+
+/** Which plugin host called the kernel. */
+export type HostOrigin = { kind: "user" } | { kind: "workspace"; workspace: WorkspaceRuntime };
+
+/** Answers one call of a plugin host to the kernel; what it throws is the call's error. */
+export type HostHandler = (from: HostOrigin, params: unknown) => unknown;
+
+/** What answers the plugin hosts' calls to the kernel (`KernelMethodsForHosts`). */
+export interface HostHandlers {
+  /** Answers `method` for every plugin host, the running ones included; throws when taken. */
+  handle(method: string, handler: HostHandler): void;
+  /** A plugin host's call of `method` (one of `KernelMethodsForHosts`): its handler's answer; `not_found` without one. */
+  answer(method: string, from: HostOrigin, params: unknown): unknown;
 }
 
 /** Where the daemon keeps things. */
@@ -323,6 +357,7 @@ export interface KernelContext {
   readonly threads: ThreadRegistry;
   readonly workspaces: WorkspaceRegistry;
   readonly user: UserHost;
+  readonly hosts: HostHandlers;
   readonly http: HttpRoutes;
   readonly paths: KernelPaths;
   /** The options the daemon was started with. */

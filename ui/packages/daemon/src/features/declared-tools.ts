@@ -11,6 +11,7 @@
 
 import {
   type DeclaredTool,
+  type DeclaredUri,
   type ToolResult,
   type ToolRun,
   type ToolUpdate,
@@ -26,7 +27,10 @@ import { installReload } from "./mcp/reload.ts";
 
 /** Thread host → kernel: the methods of declared tools. */
 export const DeclaredToolMethods = {
-  /** `{}` → `{ tools: DeclaredTool[] }`: the tools the thread's workspace declares now. */
+  /**
+   * `{}` → `{ tools: DeclaredTool[], uris: DeclaredUri[] }`: the tools and URI schemes (`ctx.agents.uri`) the thread's
+   * workspace declares now.
+   */
   declared: "tools.declared",
   /** `{ toolCallId, name, args }` → `ToolResult`: runs the call in the workspace host. */
   run: "tools.run",
@@ -64,12 +68,12 @@ export function install(k: KernelContext): void {
     return k.threads.require(call.principal.threadId);
   };
 
-  k.methods.define(DeclaredToolMethods.declared, async (_raw, call): Promise<{ tools: DeclaredTool[] }> => {
+  k.methods.define(DeclaredToolMethods.declared, async (_raw, call): Promise<Declared> => {
     const { workspace } = callerThread(DeclaredToolMethods.declared, call);
     // A thread starting along with its workspace's host gets the tools once its init files loaded; a host that
     // cannot start declares none.
     if (workspace.host.state === "starting") await workspace.host.start().catch(() => {});
-    return { tools: workspace.registry.tools.map(({ origin: _, ...tool }) => tool) };
+    return declaredOf(workspace);
   });
 
   k.methods.define(DeclaredToolMethods.run, async (raw, call): Promise<ToolResult> => {
@@ -124,7 +128,19 @@ export function install(k: KernelContext): void {
     run.thread.notify(TOOL_UPDATE_NOTICE, { toolCallId: run.toolCallId, partial } satisfies ToolUpdateNotice);
   });
 
-  installReload(k, "agent tools", async (workspace) =>
-    JSON.stringify(workspace.registry.tools.map(({ origin: _, ...tool }) => tool)),
-  );
+  installReload(k, "agent tools", async (workspace) => JSON.stringify(declaredOf(workspace)));
+}
+
+/** What `tools.declared` answers. */
+export interface Declared {
+  tools: DeclaredTool[];
+  uris: DeclaredUri[];
+}
+
+/** The workspace's declared tools and URI schemes, without their origins. */
+function declaredOf(workspace: WorkspaceRuntime): Declared {
+  return {
+    tools: workspace.registry.tools.map(({ origin: _, ...tool }) => tool),
+    uris: workspace.registry.uris.map(({ origin: _, ...uri }) => uri),
+  };
 }

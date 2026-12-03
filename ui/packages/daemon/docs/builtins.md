@@ -1,15 +1,29 @@
 # Built-in widgets
 
-Use them in layouts, `views.mount` and cards by reference. Their sources are at omfp://widgets/builtin: copy one as a
-starting point (`:widget copy <reference>`), or declare a widget with a built-in's name (`chat` for `omfp:chat`) to
-replace it in the workspace. Built-ins keep no stored state.
+Use them in layouts, `views.mount` and cards by reference. Declare a widget with a built-in's name (`chat` for
+`omfp:chat`) to replace it in the workspace. Built-ins keep no stored state.
+
+## The core's
+
+Every window has them. Their sources are at omfp://widgets/builtin: copy one as a starting point
+(`:widget copy <reference>`).
 
 | Reference | What it shows | Props |
 | --- | --- | --- |
 | `omfp:header` | The thread's title, state, model and cost. | |
 | `omfp:chat` | Transcript, interactions, queue and composer together. | |
 | `omfp:transcript`, `omfp:interactions`, `omfp:composer` | The chat's parts, alone. | |
-| `omfp:canvas` | The default view's empty side panel, saying what an agent can put there. | |
+| `omfp:file` | A file: viewed, edited with vim bindings, diffed against `HEAD`; media play, PDFs and images show, Markdown renders, CSV/TSV as a table, JSON/YAML as a tree. | `path`, `line?`, `diff?` |
+
+## The default flavor's
+
+`@omfp/flavor`'s `widgets` part (omfp://docs/flavor) declares these in every workspace when the user's init file loads
+it; without the flavor (or with `widgets: { exclude: [...] }`) a reference to one is unknown. `:widget copy
+omfp:<name>` copies one's folder into the workspace.
+
+| Reference | What it shows | Props |
+| --- | --- | --- |
+| `omfp:canvas` | The flavor's default view's empty side panel, saying what an agent can put there. | |
 | `omfp:workspace` | The workspace's top-level folders. | |
 | `omfp:changes` | Changed files and diffs of the workspace's git working trees (the folder's and its top-level folders'). | `repo?`: one top-level folder only |
 | `omfp:background` | The selected thread's background commands: state, duration, last line; stop one. | |
@@ -19,7 +33,6 @@ replace it in the workspace. Built-ins keep no stored state.
 | `omfp:activity` | What agents did through omfp (`activity.list`). | `threadId?` |
 | `omfp:mcp` | The MCP servers of the thread or the workspace: state, tools, errors; reconnect, reauthorize. | |
 | `omfp:jobs` | The workspace's declared jobs and their runs; Run, Stop, Enable, Disable. | |
-| `omfp:file` | A file: viewed, edited with vim bindings, diffed against `HEAD`; media play, PDFs and images show, Markdown renders, CSV/TSV as a table, JSON/YAML as a tree. | `path`, `line?`, `diff?` |
 | `omfp:web` | A web page filling its slot, with no browser chrome. | `url`, `title?` |
 | `omfp:terminal` | An interactive CLI on a daemon-owned PTY. | `command?`, `shell?`, `cwd?`, `cols?`, `rows?`, `key?` |
 

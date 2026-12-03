@@ -8,11 +8,11 @@ import { CallError } from "@omfp/client";
 import { METHODS } from "@omfp/protocol";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { McpWidget } from "../../../flavor/src/widgets/mcp/index.ts";
+import { TerminalWidget } from "../../../flavor/src/widgets/terminal/index.tsx";
+import { TreeWidget } from "../../../flavor/src/widgets/tree/index.ts";
 import { ERRORS, reportError, SELECTED_THREAD, WidgetScope } from "../../src/sdk/index.ts";
 import { ComposerWidget } from "../../src/widgets/chat/index.ts";
-import { McpWidget } from "../../src/widgets/mcp/index.ts";
-import { TerminalWidget } from "../../src/widgets/terminal/index.tsx";
-import { TreeWidget } from "../../src/widgets/tree/index.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 import { fixtureEvents, summary } from "../widgets/chat/fixtures.ts";
@@ -26,15 +26,6 @@ function without(...missing: string[]): string[] {
 }
 
 describe("methods the daemon lacks", () => {
-  // spec: UI-180
-  test("the composer has a mic only when the daemon has live voice", () => {
-    const rendered = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
-    expect(screen.queryByTestId("live-mic")).not.toBeNull();
-    rendered.client.connected(without("thread.live_start"));
-    rendered.flush();
-    expect(screen.queryByTestId("live-mic")).toBeNull();
-  });
-
   // spec: UI-361
   test("without prompts.history, Up in the composer moves the caret and asks nothing", async () => {
     const rendered = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));

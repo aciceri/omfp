@@ -52,3 +52,5 @@ smaller tool set.
 | `local://<name>` | The thread's shared artifacts folder (plans, notes, reports), common to a thread and its subagents; `local://` lists it. |
 | `omfp://docs` | omfp's reference for agents, the [For agents](../../agents/) section of this site; also `omfp://keymap`, `omfp://protocol/methods`, `omfp://widgets/builtin`. Read-only. |
 | `thread://<id>` | A thread's transcript as text, read without starting it; `thread://` lists the caller's child threads. Read-only. |
+| `job://<id-or-name>` | A background job's output; `job://` lists the caller's jobs. Read-only. |
+| declared schemes | Schemes the init files declare with `ctx.agents.uri`, read in the workspace host: the [flavor](../flavor/)'s `https://`, `http://`, `pr://` and `issue://`. Read-only. |

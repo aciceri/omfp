@@ -1,12 +1,23 @@
 /**
  * omp's word completion in the composer (UI-175..UI-179), shared by the thread's composer and the draft thread's: after
- * each edit leaving the caret at the end of a word, `prompts.predict_word` gives the rest of the word, drawn dimmed
- * after the caret by a copy of the text area's text laid over it; Tab or ArrowRight insert it, typing past it refuses
- * it (`prompts.predict_word_feedback`). Neither call ever shows an error; neither is made when the daemon lacks
- * `prompts.predict_word`.
+ * each edit leaving the caret at the end of a word, the workspace method `prompts.predict_word` gives the rest of the
+ * word, drawn dimmed after the caret by a copy of the text area's text laid over it; Tab or ArrowRight insert it,
+ * typing past it refuses it (`prompts.predict_word_feedback`). Both are a plugin's methods (`@omfp/flavor`'s
+ * `predict`), called through `workspace.call`: neither call ever shows an error, and neither is made while the
+ * composer's workspace does not declare `prompts.predict_word` (no flavor, no completion).
  */
 
-import { acceptGhost, followGhost, useCall, useSupports, type WordGhost, wordAt, wordGhost } from "omfp/sdk";
+import type { PredictedWord, PredictWordFeedbackParams, PredictWordParams } from "@omfp/protocol";
+import {
+  acceptGhost,
+  callWorkspace,
+  followGhost,
+  useDeclaresMethod,
+  useHost,
+  type WordGhost,
+  wordAt,
+  wordGhost,
+} from "omfp/sdk";
 import { type RefObject, type SyntheticEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { replace } from "./line-keys.ts";
 
@@ -35,21 +46,24 @@ export interface WordCompletion {
 }
 
 /**
- * The word completion of the composer whose field is `inputRef` and whose text is `value` (UI-175..UI-178); `enabled`
- * is false on a touch screen and while a `/` or `@` suggestion list is open: nothing is asked and no ghost shows.
+ * The word completion of the composer whose field is `inputRef`, whose text is `value` and whose workspace is
+ * `workspaceId` (UI-175..UI-178); `enabled` is false on a touch screen and while a `/` or `@` suggestion list is open:
+ * nothing is asked and no ghost shows.
  */
 export function useWordCompletion({
   inputRef,
   value,
+  workspaceId,
   enabled: wanted,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
+  workspaceId: string | undefined;
   enabled: boolean;
 }): WordCompletion {
-  const supported = useSupports("prompts.predict_word");
-  const enabled = wanted && supported;
-  const call = useCall();
+  const declared = useDeclaresMethod("prompts.predict_word", workspaceId);
+  const enabled = wanted && workspaceId !== undefined && declared;
+  const host = useHost();
   /** The text and caret of the last edit: asked about while it is current. */
   const [asked, setAsked] = useState<Cursor>();
   const [answer, setAnswer] = useState<WordGhost>();
@@ -66,7 +80,10 @@ export function useWordCompletion({
     }
     // An answer for an older text or caret is dropped: this effect is cleaned up once they change.
     let live = true;
-    call("prompts.predict_word", { text: asked.text, cursor: asked.caret }).then(
+    callWorkspace<PredictedWord>(host, workspaceId, "prompts.predict_word", {
+      text: asked.text,
+      cursor: asked.caret,
+    } satisfies PredictWordParams).then(
       (result) => {
         if (live) {
           setAnswer(wordGhost(asked.text, asked.caret, result.suffix));
@@ -77,15 +94,15 @@ export function useWordCompletion({
     return () => {
       live = false;
     };
-  }, [call, enabled, asked]);
+  }, [host, workspaceId, enabled, asked]);
 
   const feedback = (shownGhost: WordGhost, accepted: boolean) => {
-    call("prompts.predict_word_feedback", {
+    callWorkspace(host, workspaceId, "prompts.predict_word_feedback", {
       text: shownGhost.text,
       cursor: shownGhost.cursor,
       suggestion: shownGhost.suffix,
       accepted,
-    }).catch(() => undefined);
+    } satisfies PredictWordFeedbackParams).catch(() => undefined);
   };
   const clear = () => {
     last.current = undefined;

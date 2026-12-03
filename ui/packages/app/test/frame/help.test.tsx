@@ -7,10 +7,9 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { Frame } from "../../src/frame/frame.tsx";
 import { builtinDescription } from "../../src/frame/help.ts";
-import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { useCommand, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
-import { thread, workspace } from "../support/fixtures.ts";
+import { DEFAULT_BINDINGS, FLAVOR_SETTINGS, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(() => {
@@ -52,8 +51,12 @@ function setup() {
   test.client.connected();
   test.client.index({ workspaces: [workspace("w1")], threads });
   test.flush();
+  /** The daemon's settings with the flavor's keys, then `entries` (the user's init file's bindings after it). */
   const keymap = (entries: Settings["keymap"]) => {
-    test.client.indexEvents({ kind: "settings_changed", settings: { ui: {}, keymap: entries, error: null } });
+    test.client.indexEvents({
+      kind: "settings_changed",
+      settings: { ...FLAVOR_SETTINGS, keymap: [...FLAVOR_SETTINGS.keymap, ...entries] },
+    });
     test.flush();
   };
   return { ...test, keymap, user: userEvent.setup() };

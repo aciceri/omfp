@@ -18,7 +18,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { WidgetChecked } from "@omfp/protocol";
 import {
-  KernelMethodsForWorkspaces,
+  KernelMethodsForHosts,
   type Registry,
   type WorkspaceInit,
   WorkspaceNotices,
@@ -149,13 +149,15 @@ async function typecheck(files: string[], folder: string): Promise<string> {
 
 /** Loads the init files in a throwaway workspace host; what failed and what they declare. */
 async function dryRun(k: KernelContext, workspace: WorkspaceRuntime): Promise<string> {
-  const cacheDir = mkdtempSync(join(k.paths.dataDir, "check-"));
+  // Throwaway: its plugins' data goes with it.
+  const dir = mkdtempSync(join(k.paths.dataDir, "check-"));
   const deadlineMs = k.options.timing?.deadlineMs ?? 30_000;
   const init: WorkspaceInit = {
     workspaceId: workspace.id,
     path: workspace.path,
     ...(k.paths.userInit === undefined ? {} : { userInit: k.paths.userInit }),
-    cacheDir,
+    cacheDir: join(dir, "cache"),
+    pluginsDir: join(dir, "plugins"),
     evalTimeoutMs: Math.max(1, Math.floor(deadlineMs / 2)),
   };
   let registry: Registry | undefined;
@@ -175,7 +177,7 @@ async function dryRun(k: KernelContext, workspace: WorkspaceRuntime): Promise<st
         endpoint.onNotice(WorkspaceNotices.registry, (payload) => {
           registry = payload as Registry;
         });
-        endpoint.handle(KernelMethodsForWorkspaces.call, () => {
+        endpoint.handle(KernelMethodsForHosts.call, () => {
           throw new RpcFailure("bad_request", "a dry run of the init files cannot call omfp's methods");
         });
       },
@@ -190,7 +192,7 @@ async function dryRun(k: KernelContext, workspace: WorkspaceRuntime): Promise<st
     return `The init files did not load: ${error instanceof Error ? error.message : String(error)}`;
   } finally {
     host.stop();
-    rmSync(cacheDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
   const lines: string[] = [];
   for (const file of ready?.loaded ?? []) lines.push(`- loaded ${file}`);

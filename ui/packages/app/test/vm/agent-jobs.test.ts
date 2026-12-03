@@ -30,6 +30,20 @@ const shown = (seen: SeenAgentJobs) =>
   ]);
 
 describe("background commands of the column", () => {
+  // spec: UI-1076
+  test("a row carries the job's name when its agent gave one", () => {
+    const named: AgentJob = { ...running("j1"), name: "dev server" };
+    const seen = observeAgentJobs(NO_AGENT_JOBS, [withJobs("a", named, running("j2"))], undefined, 0);
+    expect(
+      agentJobRows(seen)
+        .get("a")
+        ?.map((row) => [row.name, row.command]),
+    ).toEqual([
+      ["dev server", "make j1"],
+      [undefined, "make j2"],
+    ]);
+  });
+
   // spec: UI-1070
   test("running jobs get a row each, in the order the window saw them start, timed from then", () => {
     let seen = observeAgentJobs(NO_AGENT_JOBS, [withJobs("a", running("j1")), withJobs("b")], undefined, 100);

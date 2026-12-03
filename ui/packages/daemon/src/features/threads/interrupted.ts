@@ -5,12 +5,19 @@
  * it with the exit time. The mark is the summary's `interruptedAt`, kept in the store through restarts until
  * `thread.resume` takes it (sending the agent a notice of what happened) or any message to the thread clears it.
  * Stopping a thread (`thread.stop`, a restart, the idle reaper) never marks it.
+ *
+ * With `threads.autoResume` (DMN-1228, DMN-1229) the daemon resumes marks itself, as `thread.resume` does: every
+ * marked thread once the user host's settings are loaded at start, and a thread its host's crash marked once the
+ * supervisor restarted that host, at most `autoResumeCrashLimit` times within the window (on `DaemonOptions.clock`);
+ * past it the mark stays for the user.
  */
 
 import type { KernelContext } from "../../kernel/context.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { systemClock } from "../jobs/clock.ts";
 import { hasPendingWork } from "../lifecycle.ts";
+import { autoResumeSettings } from "../settings.ts";
 
 /** What `thread.resume` sends after a daemon stop (DMN-372). */
 export const RESUME_NOTICE =
@@ -37,16 +44,59 @@ export function installInterruptions(k: KernelContext): void {
   k.store.migrate("thread_interruptions", MIGRATIONS);
   /** Whether each thread was settled after its last event. */
   const settled = new Map<string, boolean>();
+  /** Threads a crash of their host marked, resumed once it runs again when `threads.autoResume` is on. */
+  const crashed = new Set<string>();
+  /** When each thread was resumed after a crash, the times within the window. */
+  const crashResumes = new Map<string, number[]>();
+  const clock = k.options.clock ?? systemClock;
+  let stopping = false;
+
+  const autoResume = async (thread: ThreadRuntime): Promise<void> => {
+    if (stopping || thread.row.interruptedAt === null || k.threads.get(thread.id) !== thread) return;
+    await resume(k, thread).catch((error: unknown) => k.log(`thread ${thread.id}: cannot resume: ${String(error)}`));
+  };
+  const resumeAfterCrash = async (thread: ThreadRuntime): Promise<void> => {
+    const settings = await autoResumeSettings(k);
+    if (!settings.enabled || thread.row.interruptedAt === null) return;
+    const now = clock.now();
+    const recent = (crashResumes.get(thread.id) ?? []).filter((at) => now - at < settings.crashWindowMs);
+    if (recent.length >= settings.crashLimit) {
+      crashResumes.set(thread.id, recent);
+      k.log(`thread ${thread.id}: its host keeps crashing, its interrupted turn is left for the user`);
+      return;
+    }
+    crashResumes.set(thread.id, [...recent, now]);
+    await autoResume(thread);
+  };
+
   k.threads.onEvent((thread, event) => {
     const before = settled.get(thread.id) ?? true;
     settled.set(thread.id, thread.state.settled);
-    if (event.kind === "process" && event.state.state === "failed" && !before) mark(k, thread, "crash");
+    if (event.kind !== "process") return;
+    if (event.state.state === "failed" && !before) {
+      mark(k, thread, "crash");
+      crashed.add(thread.id);
+    } else if (event.state.state === "running" && crashed.delete(thread.id)) {
+      void resumeAfterCrash(thread);
+    }
+  });
+  k.threads.onStopped((thread, how) => {
+    crashed.delete(thread.id);
+    if (how === "remove") crashResumes.delete(thread.id);
   });
   k.onStop(() => {
+    stopping = true;
     for (const thread of k.threads.list()) {
       const live = thread.hostState === "running" || thread.hostState === "starting";
       if (live && hasPendingWork(k, thread)) mark(k, thread, "daemon_stop");
     }
+  });
+
+  // At start, once the user's declarations say whether: every turn the last run left interrupted (a crash marking a
+  // thread meanwhile is the crash path's, under its limit).
+  const marked = k.threads.list().filter((thread) => thread.row.interruptedAt !== null);
+  void autoResumeSettings(k).then(async ({ enabled }) => {
+    if (enabled) await Promise.all(marked.map(autoResume));
   });
 }
 

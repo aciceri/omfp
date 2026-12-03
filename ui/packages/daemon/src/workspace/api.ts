@@ -3,19 +3,40 @@
  * root context; the user's init file, the workspace's `.omfp/init.ts` (a child of the user's) and every eval are
  * cordis plugins under it, and receive a `Context` with the services of `services.ts`:
  *
- * - `ctx.methods.define(name, handler)`: a method the kernel calls through `workspace.call`;
+ * - `ctx.methods.define(name, handler)`: a method windows call, through `workspace.call` in a workspace host and
+ *   through `user.call` (daemon-wide) in the user host; `handler(params, caller)` gets the calling window
+ *   (`caller.window`, its connection number, `null` when no window called);
  * - `ctx.views.define(id, { title, layout })`, `ctx.widgets.define(name, path)`, `ctx.keys.bind(keys, command, ...args)`,
  *   `ctx.jobs.define(name, spec)`, `ctx.window.load(path)`, `ctx.agents.context({ agentsFiles, prompt? })`,
  *   `ctx.shell.slot(name, ref)`: declarations windows and agents read from the workspace's registry;
  * - `ctx.agents.tool({ name, label?, description, parameters, readOnly?, run })`: a tool the workspace's agents call,
- *   run in the workspace host (`AgentToolDefinition`);
+ *   run in the workspace host (`AgentToolDefinition`); `ctx.agents.uri(scheme, { description, read, list? })`: a URI
+ *   scheme their `read` takes, read in the workspace host (`AgentUriDefinition`, omfp://docs/uris);
  * - `ctx.on("tool/before", (call) => "allow" | "deny" | { ask } | undefined)`: approvals of agents' tool calls;
- * - `ctx.settings({ ui?, daemon?, agents? })`: settings, merged in declaration order (the user's init file first);
- *   `ui` and `daemon` only from the user's init file, which the daemon also loads alone in its user host;
+ * - `ctx.on("agent/call", (call) => …)`: told after each call an agent made of a protocol method (`AgentCall`): in
+ *   the user host every agent's, in a workspace host its own agents'; never waited for;
+ * - `ctx.on("window/closed", (windowId) => …)`, `ctx.on("thread/stopped", (threadId) => …)` (stopped, archived or
+ *   deleted; in a workspace host its own threads) and `ctx.on("daemon/stopping", () => …)` (awaited a few seconds at
+ *   most before the host is terminated): lifecycle events;
+ * - `ctx.threads.follow(threadId, (event) => …)`: the thread's state and summary now, then its events
+ *   (`ThreadEvent`), until `stop()` or the plugin's disposal; `ctx.threads.signal(threadId, name, data)`: a
+ *   momentary value for the windows showing the thread (`onThreadSignal` in a window);
+ * - `ctx.auth.token(providerId)`: the user host only: the current access token of one of pi's providers (OAuth
+ *   refreshed as pi does), `undefined` without a credential; a plugin injecting `auth` loads in the user host only;
+ * - `ctx.dataDir`: the calling plugin's own folder (`<data>/plugins/<name>` in the user host,
+ *   `<data>/workspaces/<id>/plugins/<name>` in a workspace host; `name` the nearest named plugin's), made on first
+ *   use and never emptied, for its files or its own `bun:sqlite` database;
+ * - `ctx.settings({ ui?, daemon?, agents?, threads? })`: settings, merged in declaration order (the user's init file
+ *   first); `ui`, `daemon` and `threads` only from the user's init file, which the daemon also loads alone in its user
+ *   host;
  * - `ctx.omfp`: the workspace's id and folder;
  * - `ctx.call(method, params)`: any protocol method of the daemon, typed by `@omfp/protocol`'s `Methods`, run with the
- *   workspace as principal (a window-only or agent-only method is `unauthorized`). Neither `ctx.omfp` nor `ctx.call`
- *   exists in the user host: a plugin that needs them declares `inject: ["omfp"]` and loads in workspaces only.
+ *   workspace (the user, in the user host) as principal (a window-only or agent-only method is `unauthorized`).
+ *   `ctx.omfp` does not exist in the user host: a plugin that needs it declares `inject: ["omfp"]` and loads in
+ *   workspaces only.
+ *
+ * A method handler answers an error code by throwing `RpcFailure(code, message)` (`bad_request`, `not_found`, …);
+ * anything else it throws is `internal`.
  *
  * Every declaration belongs to the calling plugin and is undone when it is disposed (its init file reloads, its eval
  * is replaced, the host restarts); declaring a key again shadows the earlier declaration until the later one goes.
@@ -30,20 +51,27 @@ import type { Context, Inject } from "cordis";
 
 export { Context, Service } from "cordis";
 export type {
+  AgentCall,
   AgentsContext,
+  FollowedThread,
   LayoutNode,
+  MethodCaller,
   ToolCall,
   ToolContent,
   ToolDecision,
   ToolResult,
+  UriText,
   ViewSpec,
 } from "../contracts.ts";
+export { RpcFailure } from "../rpc.ts";
 export type { JobRunContext, JobRunFunction, MethodHandler, ToolHook } from "./registry.ts";
 export {
   AgentsService,
+  AuthService,
   type CallFunction,
   CallService,
   DISPOSED,
+  type FollowedThreadHandle,
   type JobSpec,
   JobsService,
   KeysService,
@@ -52,12 +80,14 @@ export {
   type SettingsFunction,
   SettingsService,
   ShellService,
+  ThreadsService,
   ViewsService,
   WidgetsService,
   WindowService,
 } from "./services.ts";
 export type { DeclaredSettings } from "./settings.ts";
 export type { AgentToolDefinition, ToolRunCall } from "./tools.ts";
+export type { AgentUriDefinition, UriAnswer, UriReadCall } from "./uris.ts";
 
 /** A plugin object an init file can default-export. */
 export interface InitPluginObject {

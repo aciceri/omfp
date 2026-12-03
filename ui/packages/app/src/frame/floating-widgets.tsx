@@ -19,6 +19,7 @@ import {
   REVEAL_WIDGET,
   reportError,
   useHost,
+  useViews,
   useWindowState,
   useWorkspaces,
   widgetTabId,
@@ -73,6 +74,8 @@ export function RevealedWidget({ view, panels, workspaceId, views, registry }: R
   const workspaces = useWorkspaces();
   const other =
     request?.workspaceId !== undefined && request.workspaceId !== workspaceId ? request.workspaceId : undefined;
+  // The other workspace's views: its declared widgets (the flavor's `omfp:jobs` among them) resolve against them.
+  const otherViews = useViews(other);
   const names = request === undefined || other !== undefined ? [] : [request.reference];
   const held =
     names.length > 0 &&
@@ -122,7 +125,7 @@ export function RevealedWidget({ view, panels, workspaceId, views, registry }: R
       panel={panel}
       index={panels.length}
       workspaceId={host}
-      views={host === workspaceId ? views : undefined}
+      views={host === workspaceId ? views : otherViews}
       registry={registry}
       onClose={() => setRequest(undefined)}
     />

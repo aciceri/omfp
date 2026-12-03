@@ -15,8 +15,7 @@ export const CONNECTION_ONLY: readonly string[] = [
   "watch",
   "widgets.report",
   "windows.answer",
-  "thread.live_connect",
-  "thread.live_start",
+  "user.call",
 ];
 
 /** Throws `unauthorized` when a workspace's code may not call `method`. */

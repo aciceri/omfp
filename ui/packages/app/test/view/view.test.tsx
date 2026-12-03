@@ -58,15 +58,10 @@ const CASES = FIXTURE.cases;
 
 describe("layouts", () => {
   // spec: UI-024, AGT-010
-  test("the default view is header over the main tabs with the chat, the side tabs on the right; the threads column is the frame's", () => {
+  test("the core's default view is header over the main tabs with the chat; the threads column is the frame's", () => {
     const { views, defaultId, error } = resolveViews(undefined);
     expect([defaultId, error, views.length]).toEqual(["default", undefined, 1]);
-    expect(DEFAULT_VIEW.layout).toEqual([
-      "row",
-      { sizes: [3, 1] },
-      ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]],
-      ["tabs", { id: "side" }, "omfp:canvas"],
-    ]);
+    expect(DEFAULT_VIEW.layout).toEqual(["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]]);
     expect(DEFAULT_VIEW.title).toBe("Default");
     const tree = views[0]?.tree;
     expect(tree !== undefined && containsWidget(tree, ["omfp:chat"])).toBe(true);

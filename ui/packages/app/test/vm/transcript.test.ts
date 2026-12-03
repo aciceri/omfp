@@ -75,6 +75,44 @@ describe("transcript items", () => {
     expect(items(state).map((item) => item.key)).toEqual(["m0", "n0", "m1", "n1", "n2"]);
   });
 
+  // spec: UI-1074, UI-1075
+  test("an automatic compaction or retry is one row at its start, showing how it went on", () => {
+    const frames: NoticeFrame[] = [
+      { type: "auto_retry_start", data: { attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: "429" } },
+      { type: "unknown", data: { type: "mystery" } },
+      { type: "auto_retry_start", data: { attempt: 2, maxAttempts: 3, delayMs: 2000, errorMessage: "429" } },
+      { type: "compaction_start", data: { reason: "overflow" } },
+    ];
+    const base = fixture("text_reply");
+    const at = (position: number, frame: NoticeFrame) => ({ position, frame });
+    const live: ThreadState = { ...base, notices: frames.map((frame) => at(1, frame)) };
+    const texts = (state: ThreadState) =>
+      items(state).flatMap((item) => {
+        const row = rowContent(state, item);
+        return row?.type === "notice" ? [[item.key, row.row.text]] : [];
+      });
+    expect(texts(live)).toEqual([
+      ["n0", "Provider error, retrying in 2s (attempt 2/3): 429"],
+      ["n1", "Unrecognized mystery event"],
+      ["n3", "Context overflowed, compacting…"],
+    ]);
+    const ended: ThreadState = {
+      ...base,
+      notices: [
+        ...live.notices,
+        at(2, { type: "compaction_end", data: { reason: "overflow", aborted: false, willRetry: true } }),
+        at(2, { type: "auto_retry_end", data: { success: true, attempt: 2 } }),
+        at(2, { type: "auto_retry_start", data: { attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: "503" } }),
+      ],
+    };
+    expect(texts(ended)).toEqual([
+      ["n0", "Provider error, recovered after 2 retries"],
+      ["n1", "Unrecognized mystery event"],
+      ["n3", "Context compacted"],
+      ["n6", "Provider error, retrying in 1s (attempt 1/3): 503"],
+    ]);
+  });
+
   // spec: UI-043
   test("notices and custom system records each get their own row", () => {
     const frames: NoticeFrame[] = [

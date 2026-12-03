@@ -46,6 +46,10 @@ export interface SubagentRun {
   readonly tools: number;
   /** Its final output, else its latest output line. */
   readonly output: string | undefined;
+  /** Its model requests so far against the budget its item gave (AGT-467); `undefined` without a budget. */
+  readonly budget: { readonly requests: number; readonly budget: number } | undefined;
+  /** The thinking level its item gave (AGT-468). */
+  readonly effort: string | undefined;
 }
 
 /** What the card of one call shows besides its header. */
@@ -863,8 +867,19 @@ function subagents(
       activity: str(live?.currentToolIntent) ?? str(result?.lastIntent) ?? str(live?.lastIntent),
       tools: num(live?.toolCount) ?? list(live?.recentTools).length,
       output: str(result?.output) ?? recentOutput.at(-1),
+      budget: subagentBudget(live, task),
+      effort: str(live?.effort) ?? str(task.effort),
     };
   });
+}
+
+/** A subagent's requests against its budget: the daemon's progress, else none yet against the budget its item gave. */
+function subagentBudget(
+  live: Readonly<Record<string, unknown>> | undefined,
+  task: Readonly<Record<string, unknown>>,
+): SubagentRun["budget"] {
+  const budget = num(live?.budget) ?? num(task.budget);
+  return budget === undefined ? undefined : { requests: num(live?.requests) ?? 0, budget };
 }
 
 function resultStatus(result: Readonly<Record<string, unknown>>): string {

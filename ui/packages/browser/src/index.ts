@@ -17,7 +17,9 @@
  *   `google-chrome` from `PATH`; without one the plugin declares nothing and logs a warning;
  * - `connect`: attach to a running Chromium or CEF instead, at its DevTools address (`http://127.0.0.1:9222`) or
  *   browser endpoint (`ws://…/devtools/browser/<id>`); the plugin then closes only the tabs it opened;
- * - `headless` (default `true`) and `args` (more command-line flags) for a started Chromium.
+ * - `headless` (default `true`) and `args` (more command-line flags) for a started Chromium;
+ * - `readOnlyActions`: the actions that run without asking in every approval mode (default `READ_ONLY_ACTIONS`:
+ *   `tabs`, `screenshot`, `wait`, `scroll`); the others ask outside `yolo`.
  */
 
 import { fileURLToPath } from "node:url";
@@ -25,8 +27,9 @@ import type { Context } from "../../daemon/src/workspace/api.ts";
 import { Browser } from "./browser.ts";
 import { Cdp } from "./cdp.ts";
 import { endpointOf, findChromium, launch } from "./launch.ts";
-import { browserTool } from "./tool.ts";
+import { browserTool, READ_ONLY_ACTIONS } from "./tool.ts";
 
+export { READ_ONLY_ACTIONS } from "./tool.ts";
 export type { TabInfo } from "./widget/tab.ts";
 
 /** The plugin's options. */
@@ -39,6 +42,8 @@ export interface BrowserOptions {
   headless?: boolean;
   /** More flags for a started Chromium. */
   args?: string[];
+  /** The actions that run without asking in every approval mode (default {@link READ_ONLY_ACTIONS}). */
+  readOnlyActions?: string[];
 }
 
 /** The warning logged when there is no Chromium to start. */
@@ -126,7 +131,7 @@ function apply(ctx: Context, options: BrowserOptions = {}): void {
     },
     "browser",
   );
-  ctx.agents.tool(browserTool({ get, peek: () => running?.browser }));
+  ctx.agents.tool(browserTool({ get, peek: () => running?.browser }, options.readOnlyActions ?? READ_ONLY_ACTIONS));
   ctx.methods.define("browser.tabs", () => ({ tabs: running?.browser.tabs() ?? [] }));
   ctx.widgets.define("browser", fileURLToPath(new URL("./widget/index.tsx", import.meta.url)));
 }

@@ -10,8 +10,13 @@
 
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
-import type { DeclaredTool, ToolResult } from "../../contracts.ts";
-import { DeclaredToolMethods, TOOL_UPDATE_NOTICE, type ToolUpdateNotice } from "../../features/declared-tools.ts";
+import type { ToolResult } from "../../contracts.ts";
+import {
+  type Declared,
+  DeclaredToolMethods,
+  TOOL_UPDATE_NOTICE,
+  type ToolUpdateNotice,
+} from "../../features/declared-tools.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 
 /** How long a session's start waits for the kernel's `tools.declared`. */
@@ -25,18 +30,25 @@ export function readOnlyTool(host: ThreadHostContext, tool: string): boolean {
   return readOnly.get(host)?.has(tool) === true;
 }
 
-/** The tools the thread's workspace declares; none when the kernel does not answer in time. */
-async function declaredTools(host: ThreadHostContext): Promise<DeclaredTool[]> {
+/** None declared. */
+const NONE: Declared = { tools: [], uris: [] };
+
+/**
+ * The tools and URI schemes the thread's workspace declares (`tools.declared`); none when the kernel does not answer
+ * in time.
+ */
+export async function declaredOfWorkspace(host: ThreadHostContext): Promise<Declared> {
   const { promise: late, resolve } = Promise.withResolvers<undefined>();
   const timer = setTimeout(() => resolve(undefined), DECLARED_WAIT_MS);
   try {
     const answer = (await Promise.race([host.callKernel(DeclaredToolMethods.declared, {}), late])) as
-      | { tools: DeclaredTool[] }
+      | Declared
       | undefined;
-    return answer?.tools ?? [];
+    // An older answer (a test's kernel) may lack `uris`.
+    return { ...NONE, ...answer };
   } catch {
     // A kernel without the method (a test's) declares nothing.
-    return [];
+    return NONE;
   } finally {
     clearTimeout(timer);
   }
@@ -54,8 +66,9 @@ export const declaredToolsFeature: ThreadFeature = {
     });
     const listed = host.init.agent?.tools ?? null;
     pi.on("session_start", async () => {
-      for (const tool of await declaredTools(host)) {
-        if (tool.readOnly) readOnlyTools.add(tool.name);
+      for (const tool of (await declaredOfWorkspace(host)).tools) {
+        // A per-call answer comes with the kernel's approval decision.
+        if (tool.readOnly === true) readOnlyTools.add(tool.name);
         pi.registerTool({
           name: tool.name,
           label: tool.label,

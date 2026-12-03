@@ -1,7 +1,7 @@
 /**
  * The background commands of the threads' agents in the left column (UI-1070..UI-1072): one transient row each under
  * its thread, nested a level deeper, after its children: the kit's thread row with its state mark, a terminal icon,
- * the command (whole in its tooltip) and how long it has run, or once it ended its outcome (`exit 1`). Pressing it
+ * its name then its command (UI-1076; the command whole in its tooltip) and how long it has run, or once it ended its outcome (`exit 1`). Pressing it
  * selects the thread and reveals `omfp:background` opening the job's row (`OPEN_BACKGROUND_JOB`), which scrolls the
  * chat to its card.
  */
@@ -91,6 +91,11 @@ export function AgentJobItem({ job, depth }: { job: AgentJobRow; depth: number }
       title={
         <>
           <Icon name="terminal" className="omfp-threads__job-icon" />
+          {job.name !== undefined && (
+            <span className="omfp-threads__job-name" data-testid="agent-job-name">
+              {job.name}
+            </span>
+          )}
           <span className="omfp-threads__job-command" data-testid="agent-job-command">
             {job.command}
           </span>

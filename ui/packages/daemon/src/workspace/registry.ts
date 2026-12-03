@@ -9,12 +9,24 @@
 
 import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";
 import type { Context, Fiber } from "cordis";
-import type { AgentsContext, InitError, Registry, ToolCall, ToolDecision, ViewSpec } from "../contracts.ts";
+import type {
+  AgentsContext,
+  InitError,
+  MethodCaller,
+  Registry,
+  ToolCall,
+  ToolDecision,
+  ViewSpec,
+} from "../contracts.ts";
 import type { DeclaredSettings } from "./settings.ts";
 import type { AgentTool } from "./tools.ts";
+import type { AgentUri } from "./uris.ts";
 
-/** Answers `workspace.call` for one method; `params` comes from the wire, unchecked. */
-export type MethodHandler<P = unknown> = (params: P) => unknown;
+/**
+ * Answers `workspace.call` (a workspace host) or `user.call` (the user host) for one method; `params` comes from the
+ * wire, unchecked; `caller` names the window that called, if one did.
+ */
+export type MethodHandler<P = unknown> = (params: P, caller: MethodCaller) => unknown;
 
 /** A `tool/before` hook: a decision, or `undefined` to let the next hook decide. */
 export type ToolHook = (call: ToolCall) => ToolDecision | undefined | Promise<ToolDecision | undefined>;
@@ -101,6 +113,7 @@ export class Declarations {
   readonly toolHooks: Stacks<ToolHook>;
   readonly mcp: Stacks<Record<string, unknown>>;
   readonly tools: Stacks<AgentTool>;
+  readonly uris: Stacks<AgentUri>;
   readonly settings: Stacks<DeclaredSettings>;
   private errors: InitError[] = [];
   private scheduled = false;
@@ -119,6 +132,7 @@ export class Declarations {
     this.toolHooks = new Stacks(changed);
     this.mcp = new Stacks(changed);
     this.tools = new Stacks(changed);
+    this.uris = new Stacks(changed);
     this.settings = new Stacks(changed);
   }
 
@@ -129,9 +143,9 @@ export class Declarations {
   }
 
   /** Calls the live definition of method `name`; `undefined` when there is none. */
-  method(name: string): ((params: unknown) => unknown) | undefined {
+  method(name: string): ((params: unknown, caller: MethodCaller) => unknown) | undefined {
     const handler = this.methods.get(name)?.value;
-    return handler && ((params) => handler(params as never));
+    return handler && ((params, caller) => handler(params as never, caller));
   }
 
   registry(): Registry {
@@ -153,6 +167,7 @@ export class Declarations {
       toolHooks: this.toolHooks.live().map(([, { origin }]) => ({ origin })),
       mcp: this.mcp.sorted().map(([name, { value, origin }]) => ({ name, config: value, origin })),
       tools: this.tools.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
+      uris: this.uris.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),
       errors: this.errors,
     };
@@ -212,6 +227,22 @@ export class Origins {
       if (origin !== undefined) return origin;
       const parent = fiber.parent.fiber;
       if (parent.uid === fiber.uid) return { label: HOST_ORIGIN, dir: this.dir };
+      fiber = parent;
+    }
+  }
+
+  /**
+   * The name of the nearest named plugin at or above `ctx` below its init file or eval (`{ name, apply }`, or a named
+   * function other than `default`); `undefined` for the init file's or eval's own code and for the host's.
+   */
+  pluginName(ctx: Context): string | undefined {
+    let fiber: Fiber = ctx.fiber;
+    for (;;) {
+      if (fiber.uid !== null && this.byFiber.has(fiber.uid)) return undefined;
+      const name = fiber.runtime?.name;
+      if (name && name !== "default") return name;
+      const parent = fiber.parent.fiber;
+      if (parent.uid === fiber.uid) return undefined;
       fiber = parent;
     }
   }

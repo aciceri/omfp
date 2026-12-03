@@ -7,9 +7,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { INDEX_TOPIC, PROTOCOL_VERSION, type Topic, type TransientFrame, threadTopic } from "@omfp/protocol";
+import { INDEX_TOPIC, PROTOCOL_VERSION, type Topic, threadTopic } from "@omfp/protocol";
 import {
-  CallError,
   type Client,
   type Connector,
   connect,
@@ -343,90 +342,6 @@ describe("transport suite", () => {
         await until(follower, "the new thread", (model) => model.index.threads.has(created));
       } finally {
         follower.close();
-      }
-    },
-    TEST_MS,
-  );
-
-  // Skipped: live voice is not part of the TypeScript daemon yet (out of scope of the night plan).
-  // spec: TST-030, PRT-050, DMN-100, DMN-101, DMN-102, DMN-103, DMN-118
-  test.skip(
-    "live voice",
-    async () => {
-      const owner = client("suite/live");
-      const watcher = client("suite/live-watcher");
-      try {
-        const thread = await createThread(owner, "live");
-        const topic = threadTopic(thread);
-        watcher.subscribe(topic);
-        await until(owner, "hello", connected);
-        const status = owner.model.connection;
-        const connection = status.kind === "connected" ? status.hello.connection : -1;
-        const failure = (error: unknown) => (error instanceof CallError ? error.failure : error);
-        const offer = "v=0\r\na=setup:actpass\r\na=mid:0\r\n";
-
-        const blank = await owner.call("thread.live_connect", { threadId: thread, sdpOffer: "" }).catch(failure);
-        expect(blank).toMatchObject({ kind: "daemon", error: { code: "bad_request" } });
-        const answer = await owner.call("thread.live_connect", { threadId: thread, sdpOffer: offer });
-        expect(answer.sdpAnswer).toBe("v=0\r\na=setup:active\r\na=mid:0\r\n");
-        expect(answer.voice).toBe("sol");
-        // omfp's prompt and `<about>` section for the window to append, never the thread's conversation (DMN-118).
-        const context = (answer.context ?? []).join("");
-        expect(context.includes("You: omfp's voice")).toBe(true);
-        expect(context.includes("</about>")).toBe(true);
-        expect(context.includes("<thread-context>")).toBe(false);
-        await until(
-          watcher,
-          "the listening session",
-          (model) => model.thread(thread)?.state.live?.phase === "listening",
-        );
-        expect(watcher.model.thread(thread)?.state.live?.owner).toEqual({ client: "suite/live", connection });
-
-        const second = await watcher.call("thread.live_connect", { threadId: thread, sdpOffer: offer }).catch(failure);
-        expect(second).toMatchObject({ kind: "daemon", error: { code: "conflict" } });
-        expect(await owner.call("thread.live_mute", { threadId: thread, muted: true })).toEqual({ muted: true });
-        await until(watcher, "the muted phase", (model) => model.thread(thread)?.state.live?.phase === "muted");
-        expect(await owner.call("thread.live_stop", { threadId: thread })).toEqual({});
-        await until(watcher, "the end of the session", (model) => model.thread(thread)?.state.live === null);
-        const mute = await owner.call("thread.live_mute", { threadId: thread, muted: false }).catch(failure);
-        expect(mute).toMatchObject({ kind: "daemon", error: { code: "conflict" } });
-
-        // The owner's connection goes: the daemon stops its session.
-        await owner.call("thread.live_connect", { threadId: thread, sdpOffer: offer });
-        await until(watcher, "the second session", (model) => model.thread(thread)?.state.live?.phase === "listening");
-        owner.close();
-        await until(watcher, "the stop on disconnect", (model) => model.thread(thread)?.state.live === null);
-      } finally {
-        owner.close();
-        watcher.close();
-      }
-    },
-    TEST_MS,
-  );
-
-  // Skipped: live voice is not part of the TypeScript daemon yet (out of scope of the night plan).
-  // spec: TST-030, PRT-053, PRT-054, DMN-110
-  test.skip(
-    "live voice on the daemon's machine",
-    async () => {
-      const owner = client("suite/live-start");
-      const levels = new Promise<TransientFrame>((resolve) => owner.onTransient(resolve));
-      try {
-        const thread = await createThread(owner, "live start");
-        const topic = threadTopic(thread);
-        owner.subscribe(topic);
-        await until(owner, "the thread", (model) => live(model, topic, "snapshot"));
-
-        expect(await owner.call("thread.live_start", { threadId: thread })).toEqual({ voice: "sol" });
-        await until(owner, "the listening session", (model) => model.thread(thread)?.state.live?.phase === "listening");
-        expect(await within("the levels", () => describeModel(owner.model), levels)).toEqual({
-          type: "transient",
-          topic,
-          event: { kind: "live_levels", input: 0.25, output: 0.5 },
-        });
-        expect(await owner.call("thread.live_stop", { threadId: thread })).toEqual({});
-      } finally {
-        owner.close();
       }
     },
     TEST_MS,

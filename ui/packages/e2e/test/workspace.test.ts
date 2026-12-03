@@ -23,6 +23,8 @@ test(
     });
     await journey.openThread("alpha", "hi");
     await journey.element("[data-testid=view]");
+    // The init file's view tab says it loaded, its key with it.
+    await journey.element("[data-testid=mode-view]", "Garden");
     await journey.session.execute("document.activeElement?.blur();");
     await journey.keys("gh");
     await journey.element("[data-testid=view][data-view=garden]");

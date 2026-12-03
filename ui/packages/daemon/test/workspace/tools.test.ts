@@ -37,6 +37,16 @@ export default (ctx) => {
   });
   ctx.agents.tool({ name: "boom", description: "Throws.", parameters: { type: "object" }, run() { throw new Error("it broke"); } });
   ctx.agents.tool({ name: "odd", description: "Answers no result.", parameters: { type: "object" }, run: () => "text" });
+  ctx.agents.tool({
+    name: "pick",
+    description: "Peeks or pokes.",
+    parameters: { type: "object", properties: { mode: { type: "string" } } },
+    readOnly: ({ mode }) => {
+      if (mode === "broken") throw new Error("cannot tell");
+      return mode === "peek";
+    },
+    run: () => ({ content: [] }),
+  });
   ctx.methods.define("cancelled", () => globalThis.cancelled ?? 0);
 };
 `;
@@ -48,7 +58,7 @@ function run(name: string, runId: string, args: unknown = {}): ToolRun {
 async function declared(ws: Workspace): Promise<void> {
   ws.write(ws.initFile, INIT);
   expect((await ws.start()).errors).toEqual([]);
-  await ws.registry.when((registry) => registry.tools.length === 4);
+  await ws.registry.when((registry) => registry.tools.length === 5);
 }
 
 // spec: DMN-1210
@@ -104,6 +114,18 @@ test("a cancel aborts the run's signal and fails it at once; one before the run 
   expect(await ws.toolCancel("r2")).toBeNull();
   expect((await rejection(ws.toolRun(run("wait_abort", "r2")))).code).toBe("aborted");
   expect(await ws.call("cancelled")).toBe(1);
+});
+
+// spec: DMN-1214
+test("a readOnly function is listed as per-call and tells each call; one that throws says no", async () => {
+  const ws = workspace();
+  await declared(ws);
+  expect(ws.registry.full?.tools.find((tool) => tool.name === "pick")?.readOnly).toBe("per-call");
+  expect(await ws.toolReadOnly("pick", { mode: "peek" })).toBe(true);
+  expect(await ws.toolReadOnly("pick", { mode: "poke" })).toBe(false);
+  expect(await ws.toolReadOnly("pick", { mode: "broken" })).toBe(false);
+  expect(await ws.toolReadOnly("greet", {})).toBe(false);
+  expect(await ws.toolReadOnly("missing", {})).toBe(false);
 });
 
 // spec: DMN-1212

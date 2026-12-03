@@ -87,9 +87,9 @@ describe("the accent theme on <html>", () => {
   });
 
   // spec: UI-512, UI-510
-  test("shows only with a system accent from the host and relative colours; otherwise it is Synth", () => {
+  test("shows only with a system accent from the host and relative colours; otherwise it is the core's default, Graphite", () => {
     applyAppearance(root, { ...appearance, theme: "accent" });
-    expect(root.dataset.theme).toBe("synth");
+    expect(root.dataset.theme).toBe("graphite");
     root.style.setProperty(SYSTEM_ACCENT, "#a550a7");
     applyAppearance(root, { ...appearance, theme: "accent" });
     expect(root.dataset.theme).toBe("accent");
@@ -97,7 +97,7 @@ describe("the accent theme on <html>", () => {
     const css = Object.getOwnPropertyDescriptor(globalThis, "CSS");
     Object.defineProperty(globalThis, "CSS", { value: { supports: () => false }, configurable: true });
     try {
-      expect(effectiveTheme(root, "accent")).toBe("synth");
+      expect(effectiveTheme(root, "accent")).toBe("graphite");
       expect(effectiveTheme(root, "nord")).toBe("nord");
     } finally {
       if (css !== undefined) {

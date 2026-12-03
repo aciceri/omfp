@@ -158,6 +158,8 @@ export interface Job {
   readonly startedBy: string | undefined;
   /** The tool call that started it, when an agent's background tool did. */
   readonly toolCallId: string | undefined;
+  /** The label its agent gave it (`job_start`'s `name`), unique among its thread's running jobs. */
+  readonly name: string | undefined;
   readonly log: EventLog<JobEvent, JobTopic>;
   /** Set once the shell exited and both outputs closed (`job_exited` published). */
   readonly finished: boolean;
@@ -178,6 +180,7 @@ class Entry implements Job {
     readonly workspaceId: string,
     readonly startedBy: string | undefined,
     readonly toolCallId: string | undefined,
+    readonly name: string | undefined,
     readonly log: EventLog<JobEvent, JobTopic>,
     /** The process group (the shell's pid); `undefined` for a virtual job. */
     readonly group: number | undefined,
@@ -252,6 +255,8 @@ export interface StartSpec {
   startedBy?: string;
   /** The tool call of that agent that started it. */
   toolCallId?: string;
+  /** Its agent's label for it; `conflict` while a running job of the same thread has it. */
+  name?: string;
   /** A job of the same workspace this one takes the place of (DMN-215). */
   replaces?: string;
   /** Hears how it ended (declared runs). */
@@ -282,7 +287,7 @@ export class JobEngine {
    */
   readonly #retiring = new Set<Entry>();
   readonly #startListeners = new Set<(job: Job) => void>();
-  readonly #outputListeners = new Set<(job: Job) => void>();
+  readonly #outputListeners = new Set<(job: Job, line: JobLine) => void>();
   readonly #endListeners = new Set<(job: Job) => void>();
   #closed = false;
 
@@ -297,8 +302,8 @@ export class JobEngine {
     return () => this.#startListeners.delete(listener);
   }
 
-  /** Calls `listener` after each output line of any job. */
-  onOutput(listener: (job: Job) => void): () => void {
+  /** Calls `listener` after each output line of any job, with that line. */
+  onOutput(listener: (job: Job, line: JobLine) => void): () => void {
     this.#outputListeners.add(listener);
     return () => this.#outputListeners.delete(listener);
   }
@@ -318,6 +323,13 @@ export class JobEngine {
     if (spec.command.trim() === "") throw new RpcFailure("bad_request", "the command is empty");
     if (this.#closed) throw new RpcFailure("internal", "the daemon is shutting down");
     const old = spec.replaces === undefined ? undefined : this.#jobs.get(spec.replaces);
+    const named = spec.startedBy === undefined ? undefined : spec.name;
+    if (named !== undefined && spec.startedBy !== undefined) {
+      const same = this.startedBy(spec.startedBy).find((job) => job.name === named);
+      if (same !== undefined) {
+        throw new RpcFailure("conflict", `a job named \`${named}\` is already running (${same.id}): kill it first`);
+      }
+    }
     if (old !== undefined && old.workspaceId !== spec.workspaceId) {
       throw new RpcFailure("bad_request", `job ${old.id} belongs to another workspace`);
     }
@@ -340,7 +352,15 @@ export class JobEngine {
       startedAt: this.now(),
       status: { state: "running" },
     };
-    const entry = new Entry(info.id, spec.workspaceId, spec.startedBy, spec.toolCallId, this.#log(info), shell.pid);
+    const entry = new Entry(
+      info.id,
+      spec.workspaceId,
+      spec.startedBy,
+      spec.toolCallId,
+      named,
+      this.#log(info),
+      shell.pid,
+    );
     this.#jobs.set(info.id, entry);
     if (old !== undefined) {
       this.#forget(old.id);
@@ -355,7 +375,7 @@ export class JobEngine {
   /** A `job/<id>` topic for a run of code in the workspace host, labelled `label`. */
   virtual(workspaceId: string, id: string, label: string): VirtualJob {
     const info: JobInfo = { id, workspaceId, command: label, startedAt: this.now(), status: { state: "running" } };
-    const entry = new Entry(id, workspaceId, undefined, undefined, this.#log(info), undefined);
+    const entry = new Entry(id, workspaceId, undefined, undefined, undefined, this.#log(info), undefined);
     this.#jobs.set(id, entry);
     let exit: RunExit | undefined;
     return {
@@ -380,6 +400,19 @@ export class JobEngine {
   require(id: string): Job {
     const job = this.#jobs.get(id);
     if (job === undefined) throw new RpcFailure("not_found", `job ${id} not found`);
+    return job;
+  }
+
+  /**
+   * The job `ref` names for the agent of `threadId`: the job of that id, else the thread's running job of that name,
+   * else its newest ended one; `not_found` otherwise.
+   */
+  resolve(threadId: string, ref: string): Job {
+    const byId = this.#jobs.get(ref);
+    if (byId !== undefined) return byId;
+    const named = this.ofThread(threadId).filter((job) => job.name === ref);
+    const job = named.find((candidate) => !candidate.finished) ?? named.at(-1);
+    if (job === undefined) throw new RpcFailure("not_found", `no job ${ref} (neither an id nor a name of your jobs)`);
     return job;
   }
 
@@ -481,7 +514,7 @@ export class JobEngine {
 
   #push(entry: Entry, stream: JobStream, text: string): void {
     entry.log.push({ kind: "job_output", stream, text });
-    for (const listener of [...this.#outputListeners]) listener(entry);
+    for (const listener of [...this.#outputListeners]) listener(entry, { stream, text });
   }
 
   /**

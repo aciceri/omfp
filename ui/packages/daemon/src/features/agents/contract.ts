@@ -13,8 +13,10 @@ import type { CardAnswer, InteractionResponse } from "@omfp/protocol";
 /** Kernel methods for agents (`kernel.call` of a thread host; any other principal gets `unauthorized`, PRT-451). */
 export const AgentMethods = {
   /**
-   * `ReadUri` → `UriContent`: an `omfp://` resource (docs, the method catalogue, the built-in widgets), or a
-   * `thread://` transcript or the caller's child threads (`agents/thread-uri.ts`).
+   * `ReadUri` → `UriContent`: an `omfp://` resource (docs, the method catalogue, the built-in widgets), a
+   * `thread://` transcript or the caller's child threads (`agents/thread-uri.ts`), or a `job://` background job of the
+   * caller or the list of them (`jobs/job-uri.ts`), or a URI of a scheme the caller's workspace declares
+   * (`ctx.agents.uri`, read in its host: `agents/declared-uris.ts`).
    */
   read: "agents.read",
   /** `{}` → `AgentContext`: what the conventions say about the thread's workspace, read before every run. */
@@ -23,6 +25,8 @@ export const AgentMethods = {
   threadWait: "agents.thread_wait",
   /** `{ waitId }` → `{}`: ends the caller's `agents.thread_wait` call `waitId` now (its tool call was aborted). */
   threadWaitCancel: "agents.thread_wait_cancel",
+  /** `{ toolCallId }` → `{}`: cancels the caller's running read of a declared scheme made by that tool call. */
+  readCancel: "agents.read_cancel",
 } as const;
 
 /** Methods a thread host answers for the kernel's `interaction.respond` and `card.answer`. */
@@ -35,13 +39,17 @@ export const ThreadHostMethods = {
 
 /** A thread's transcript (`thread://<id>`) or the caller's child threads (`thread://`), read-only, for `read`. */
 export const THREAD_SCHEME = "thread://";
+/** A background job of the caller's agent (`job://<id-or-name>`) or the list of them (`job://`), read-only, for `read`. */
+export const JOB_SCHEME = "job://";
 
 /** Params of `agents.read`. */
 export interface ReadUri {
   uri: string;
+  /** The `read` call reading it: `agents.read_cancel` names it to cancel a declared scheme's read. */
+  toolCallId?: string;
 }
 
-/** What an `omfp://` or `thread://` read answers. */
+/** What an `omfp://`, `thread://` or `job://` read answers. */
 export interface UriContent {
   text: string;
   contentType: "text/markdown" | "application/json" | "text/plain";

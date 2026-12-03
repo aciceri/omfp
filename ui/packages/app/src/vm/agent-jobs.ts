@@ -15,6 +15,8 @@ export const FINISHED_SHOWN_MS = 10_000;
 export interface AgentJobRow {
   readonly threadId: string;
   readonly jobId: string;
+  /** The label its agent gave it (`job_start`'s `name`), which the row shows before its command (UI-1076). */
+  readonly name: string | undefined;
   readonly command: string;
   readonly state: AgentJob["state"];
   readonly exitCode: number | null;
@@ -105,6 +107,7 @@ export function observeAgentJobs(
     const row: AgentJobRow = {
       threadId,
       jobId,
+      name: job.name ?? undefined,
       command: job.command,
       state: "running",
       exitCode: null,

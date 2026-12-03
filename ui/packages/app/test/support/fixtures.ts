@@ -3,13 +3,39 @@
 import type {
   JobDefinition,
   JobView,
+  KeymapEntry,
   Provenance,
   RunInfo,
+  Settings,
   ThreadSummary,
   Workspace,
   WorkspaceFolder,
 } from "@omfp/protocol";
+import { BINDINGS } from "../../../flavor/src/keys.ts";
+import { DEFAULT_LAYOUT, SLOTS } from "../../../flavor/src/layout.ts";
+import { UI } from "../../../flavor/src/settings.ts";
+import { type Binding, CORE_BINDINGS } from "../../src/keymap/keymap.ts";
 import type { ThreadFilter } from "../../src/vm/threads.ts";
+
+/** The window's keys with the default flavor loaded: the core's, then `@omfp/flavor`'s over them. */
+export const DEFAULT_BINDINGS: readonly Binding[] = [...CORE_BINDINGS, ...BINDINGS];
+
+/** The daemon's settings when the user's init file loads the default flavor: its look, keys and slots. */
+export const FLAVOR_SETTINGS: Settings = {
+  ui: { ...UI },
+  keymap: BINDINGS.map(
+    ({ args, ...binding }): KeymapEntry => ({ ...binding, ...(args === undefined ? {} : { args: [...args] }) }),
+  ),
+  shell: { ...SLOTS },
+  error: null,
+};
+
+/** A workspace's views manifest with the default flavor loaded: its default view and the shell's slots. */
+export const FLAVOR_MANIFEST = {
+  default: "default",
+  views: { default: { title: "Default", layout: DEFAULT_LAYOUT } },
+  shell: { ...SLOTS },
+};
 
 export const provenance: Provenance = { createdBy: { kind: "user" }, client: "omfp/web" };
 

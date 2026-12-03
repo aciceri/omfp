@@ -885,13 +885,13 @@ describe("background commands in the column", () => {
   const root = (agentJobs: AgentJob[]) => thread("root", "build", "w1", { position: 0, agentJobs });
 
   /** The column with `root` (its agent running `j1`), its child `scout` and `other`. */
-  function column() {
+  function column(jobs: AgentJob[] = [job()]) {
     const test = renderWithHost(<ThreadsWidget />);
     test.client.connected();
     test.client.index({
       workspaces: [workspace("w1")],
       threads: [
-        root([job()]),
+        root(jobs),
         thread("child", "scout", "w1", { position: 1, parentThreadId: "root", depth: 1 }),
         thread("other", "other", "w1", { position: 2 }),
       ],
@@ -952,6 +952,14 @@ describe("background commands in the column", () => {
     flush();
     expect(listed()).toEqual(["root", "child", "other"]);
     expect(toggle().getAttribute("aria-label")).toBe("Hide the subagent of \u201cbuild\u201d");
+  });
+
+  // spec: UI-1076
+  test("a named command shows its name, then its command, whole in the tooltip", () => {
+    column([{ ...job(), name: "watch" }]);
+    expect(screen.getByTestId("agent-job-name").textContent).toBe("watch");
+    expect(screen.getByTestId("agent-job-command").textContent).toBe("bun run build --watch");
+    expect(screen.getByTestId("agent-job-open").getAttribute("title")).toBe("bun run build --watch");
   });
 
   // spec: UI-1072

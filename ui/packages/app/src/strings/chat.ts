@@ -123,6 +123,10 @@ export const chat = {
     noAnswer: "no answer",
     noLinks: "No results",
     tools: (count: number) => `${count} ${count === 1 ? "tool call" : "tool calls"}`,
+    /** A `task`'s subagent's model requests against its budget (UI-1077). */
+    budget: (requests: number, budget: number) => `${requests}/${budget} requests`,
+    /** A `task`'s subagent's thinking level (UI-1077). */
+    effort: (effort: string) => `effort ${effort}`,
     /** A `task`'s subagent opens its child thread (UI-1066). */
     openThread: (name: string) => `Open the thread of subagent ${name}`,
     context: "Context",
@@ -153,17 +157,32 @@ export const chat = {
     minutes: (minutes: number, seconds: number) => `${minutes.toFixed(0)} min ${seconds.toFixed(0)} s`,
   },
   notice: {
-    compacting: (reason: string) => `Compacting the context (${reason})`,
-    compactingManual: "Compacting the context",
+    /** A compaction under way, by why it started (UI-1074). */
+    compacting: {
+      manual: "Compacting context…",
+      threshold: "Compacting context…",
+      overflow: "Context overflowed, compacting…",
+    },
     compactionFailed: (error: string) => `Compaction failed: ${error}`,
     /** pi refused a compaction with nothing to do (UI-911). */
     compactionSkipped: (reason: string) => `Compaction skipped: ${reason}`,
     compactionAborted: "Compaction aborted",
-    compacted: "Context compacted",
-    retrying: (attempt: number, max: number, seconds: number, error: string) =>
-      `Retrying (${attempt}/${max}) in ${seconds.toFixed(1)} s: ${error}`,
-    retrySucceeded: (attempt: number) => `Retry succeeded (attempt ${attempt})`,
-    retryFailed: (attempt: number, error: string) => `Retry failed after ${attempt} attempts: ${error}`,
+    /** A compaction done, with the context's size before and, when pi estimated it, after (compact numbers). */
+    compacted: (before?: string, after?: string) =>
+      before === undefined
+        ? "Context compacted"
+        : after === undefined
+          ? `Context compacted (from ${before} tokens)`
+          : `Context compacted (${before} → ${after} tokens)`,
+    /** The disclosure of a compaction's summary. */
+    compactionSummary: "Summary",
+    /** A transient provider error pi retries (UI-1075). */
+    retrying: (seconds: number, attempt: number, max: number, error: string) =>
+      `Provider error, retrying in ${Number(seconds.toFixed(1))}s (attempt ${attempt}/${max}): ${error}`,
+    retrySucceeded: (attempt: number) =>
+      `Provider error, recovered after ${attempt} ${attempt === 1 ? "retry" : "retries"}`,
+    retryFailed: (attempt: number, error: string) =>
+      `Provider error, gave up after ${attempt} ${attempt === 1 ? "retry" : "retries"}: ${error}`,
     unknownError: "unknown error",
     extensionError: (path: string, event: string, error: string) => `Extension ${path} failed on ${event}: ${error}`,
     unrecognizedOf: (kind: string) => `Unrecognized ${kind} event`,
@@ -292,41 +311,6 @@ export const chat = {
       /** pi refused a `/` prompt (UI-979). */
       failed: (name: string, error: string) => `/${name} failed: ${error}`,
     },
-  },
-  /** Live voice (UI-180..UI-189). */
-  live: {
-    start: "Start live voice",
-    end: "End live voice",
-    /** `:live` (UI-108). */
-    toggle: "Start or end live voice (:live)",
-    panel: "Live voice",
-    level: "Voice level",
-    status: {
-      idle: "off",
-      connecting: "connecting",
-      listening: "listening",
-      working: "working",
-      speaking: "speaking",
-      muted: "muted",
-      error: "error",
-    },
-    /** Status line hints after their key chips. */
-    hint: { mute: "mute", unmute: "unmute", end: "end", dismiss: "dismiss" },
-    elsewhere: (client: string) => `in another window (${client})`,
-    /** A prompt was typed in the chat since the session started: the voice does not know it (UI-199). */
-    behind: "chat changed since start",
-    endButton: "End",
-    /** The own panel's mute toggle (UI-182, UI-183): one name, its pressed state says whether it is muted. */
-    mute: "Mute",
-    dismiss: "Dismiss",
-    /** Why the mic button cannot start a session (UI-180). */
-    insecure:
-      "live voice needs a secure page: the browser gives the microphone only to localhost, 127.0.0.1 or HTTPS; open omfp on one of those",
-    unsupported:
-      "live voice needs WebRTC and a microphone, which this window does not offer; live voice in the desktop app needs the daemon on this machine",
-    microphone: (reason: string) => `live voice could not open the microphone: ${reason}`,
-    peer: (reason: string) => `live voice could not set up the call: ${reason}`,
-    stopFailed: (reason: string) => `live voice could not end the session: ${reason}`,
   },
   queue: {
     label: "Queued messages",

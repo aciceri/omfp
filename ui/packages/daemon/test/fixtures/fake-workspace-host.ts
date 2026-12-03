@@ -10,7 +10,7 @@ import {
   type EvalParams,
   type EvalResult,
   type KernelCall,
-  KernelMethodsForWorkspaces,
+  KernelMethodsForHosts,
   type MethodCall,
   type Registry,
   type WorkspaceInit,
@@ -37,6 +37,7 @@ const endpoint = serveHost<WorkspaceInit>((endpoint, init): WorkspaceReady => {
     toolHooks: [],
     mcp: [],
     tools: [],
+    uris: [],
     settings: [],
     errors: [],
   };
@@ -48,7 +49,7 @@ const endpoint = serveHost<WorkspaceInit>((endpoint, init): WorkspaceReady => {
 endpoint.handle(WorkspaceMethods.call, (params) => {
   const call = params as MethodCall;
   if (call.method === "fail") throw new RpcFailure("conflict", "the fake refuses");
-  if (call.method === "kernel") return endpoint.call(KernelMethodsForWorkspaces.call, call.params as KernelCall);
+  if (call.method === "kernel") return endpoint.call(KernelMethodsForHosts.call, call.params as KernelCall);
   return { workspaceId, method: call.method, params: call.params };
 });
 

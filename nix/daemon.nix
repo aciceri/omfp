@@ -4,8 +4,9 @@
 # tools run fd and ripgrep from PATH (never downloading them, PI_OFFLINE), omfp's `ast_grep`/`ast_edit` run ast-grep,
 # and its tools and the daemon run git: fd, ripgrep and ast-grep first on PATH, git and gh (`@omfp/flavor`'s `pr://`
 # and `issue://`) last, so the user's own win.
-# `bin/omfp` runs the same daemon as `omfp daemon` does
-# in the desktop package, so the systemd unit and the home-manager module work with either package (ENV-066, ENV-067).
+# `bin/omfp` is the `omfp` command (ui/packages/desktop/src/cli.ts on Bun: `omfp daemon`, `omfp theme set`), the same
+# as the desktop package's, so the systemd unit and the home-manager module work with either package (ENV-066,
+# ENV-067); without Electron its `omfp desktop` and `omfp daemon --tray` fail saying so.
 #
 # Not a `bun build --compile` executable: the daemon loads workspace and user init files at run time, rewriting their
 # `@omfp/…` imports to the daemon's own source files, which a compiled executable does not have on disk.
@@ -64,10 +65,12 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     mkdir -p "$out/lib/omfp/ui/packages" "$out/bin"
     cp -a ui/package.json ui/node_modules "$out/lib/omfp/ui/"
-    for package in daemon browser flavor otel core protocol client kit app; do
+    for package in daemon browser flavor otel core protocol client kit app desktop; do
       cp -a "ui/packages/$package" "$out/lib/omfp/ui/packages/"
     done
-    rm -rf "$out/lib/omfp/ui/packages/"*/test "$out/lib/omfp/ui/packages/app/dist"
+    # The desktop package's own node_modules holds Electron's type declarations only.
+    rm -rf "$out/lib/omfp/ui/packages/"*/test "$out/lib/omfp/ui/packages/app/dist" \
+      "$out/lib/omfp/ui/packages/desktop/node_modules"
     makeWrapper ${lib.getExe bun} "$out/bin/omfp-daemon" \
       --add-flags "$out/lib/omfp/ui/packages/daemon/src/main.ts --web ${web}" \
       --prefix PATH : ${
@@ -83,13 +86,9 @@ stdenvNoCC.mkDerivation {
           gh
         ]
       }
-    cat > "$out/bin/omfp" <<EOF
-    #!${stdenvNoCC.shell}
-    # \`omfp daemon <args>\`, as the desktop package's omfp runs it.
-    [ "\''${1-}" = daemon ] && shift
-    exec "$out/bin/omfp-daemon" "\$@"
-    EOF
-    chmod +x "$out/bin/omfp"
+    makeWrapper ${lib.getExe bun} "$out/bin/omfp" \
+      --add-flags "$out/lib/omfp/ui/packages/desktop/src/cli.ts" \
+      --set OMFP_BIN "$out/bin/omfp"
     runHook postInstall
   '';
 

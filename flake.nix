@@ -1,5 +1,5 @@
 {
-  description = "omfp: web and desktop GUI for coding agents (TypeScript daemon on the pi SDK, Tauri desktop shell)";
+  description = "omfp: web and desktop GUI for coding agents (TypeScript daemon on the pi SDK, Electron desktop shell)";
 
   # ENV-034: the project's binary cache (CI pushes the dev shell and the packages); Nix asks before using it.
   nixConfig = {
@@ -14,12 +14,6 @@
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
       inputs.nixpkgs-lib.follows = "nixpkgs";
-    };
-
-    # The Rust toolchain of the desktop shell (rust-toolchain.toml).
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
     };
 
     # ENV-001: ui/bun.lock as Nix (ui/bun.nix) and the Bun install cache built from it.
@@ -59,24 +53,9 @@
           ...
         }:
         let
-          pkgs = import inputs.nixpkgs {
-            inherit system;
-            overlays = [ inputs.rust-overlay.overlays.default ];
-          };
-
-          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          # Linux WebKitGTK decodes HTML media through GStreamer. Keep the runtime codecs explicit: Nix does not
-          # discover plug-ins outside this closure, and WebKit's own dependency carries only core/base.
-          gstPlugins = lib.optionals pkgs.stdenv.hostPlatform.isLinux (
-            with pkgs.gst_all_1;
-            [
-              gstreamer
-              gst-plugins-base
-              gst-plugins-good
-              gst-plugins-bad
-              gst-libav
-            ]
-          );
+          pkgs = import inputs.nixpkgs { inherit system; };
+          # The desktop shell (D-25): nixpkgs' Electron, which runs ui/packages/desktop as it is.
+          inherit (pkgs) electron;
 
           # bun2nix with nix-community/bun2nix#110 (open, commit 0456acb): 2.1.2 refuses the `lockfileVersion: 2` of
           # Bun 1.4 although the `packages` layout is unchanged. Drop the patch once the PR is released.
@@ -108,7 +87,8 @@
             ) (lib.functionArgs uiBunNix);
           };
 
-          inherit ((lib.importTOML ./Cargo.toml).workspace.package) version;
+          # The workspace version (ENV-060): ui/package.json's.
+          inherit (lib.importJSON ./ui/package.json) version;
 
           # ENV-068: the release web bundle (nix/web.nix) and the TypeScript daemon serving it (nix/daemon.nix).
           omfpWeb = pkgs.callPackage ./nix/web.nix {
@@ -121,19 +101,9 @@
             web = omfpWeb;
           };
 
-          # ENV-069: the desktop shell (nix/package.nix) beside that daemon. The toolchain's channel without its
-          # components: with `rust-src` installed, rustc writes the real path of the std sources into the binary's
-          # panic locations, which pulls the whole toolchain into the closure.
-          packageToolchain = pkgs.rust-bin.fromRustupToolchain {
-            inherit ((lib.importTOML ./rust-toolchain.toml).toolchain) channel;
-            profile = "minimal";
-          };
-          rustPlatform = pkgs.makeRustPlatform {
-            cargo = packageToolchain;
-            rustc = packageToolchain;
-          };
+          # ENV-069: the desktop shell (nix/package.nix): the `omfp` command, the daemon and Electron.
           omfpDesktop = pkgs.callPackage ./nix/package.nix {
-            inherit rustPlatform gstPlugins version;
+            inherit electron version;
             daemon = omfpDaemon;
           };
         in
@@ -176,14 +146,6 @@
                 excludes = [ "^ui/bun\\.nix$" ];
               };
               statix.enable = true;
-              # Rust (the desktop shell)
-              rustfmt = {
-                enable = true;
-                packageOverrides = {
-                  cargo = rustToolchain;
-                  rustfmt = rustToolchain;
-                };
-              };
               # TOML, Markdown, spelling
               taplo.enable = true;
               markdownlint = {
@@ -217,16 +179,13 @@
 
           devShells.default = pkgs.mkShell {
             packages = [
-              # The desktop shell (D-25): Rust, its test runner and dependency lint
-              rustToolchain
-              pkgs.cargo-nextest
-              pkgs.cargo-deny
-
-              # TypeScript (D-10, D-25): Bun is runtime, package manager and test runner of the daemon and the UI.
-              # The JS dependencies come from Nix (ENV-001): bun2nix turns ui/bun.lock into ui/bun.nix, whose Bun
-              # cache `just ui-install` installs from offline. Biome comes from nixpkgs: the npm build is a
-              # dynamically linked glibc binary NixOS cannot run.
+              # TypeScript (D-10, D-25): Bun is runtime, package manager and test runner of the daemon, the UI and
+              # the command line; Electron runs the desktop shell (ui/packages/desktop). The JS dependencies come
+              # from Nix (ENV-001): bun2nix turns ui/bun.lock into ui/bun.nix, whose Bun cache `just ui-install`
+              # installs from offline. Biome comes from nixpkgs: the npm build is a dynamically linked glibc binary
+              # NixOS cannot run.
               pkgs.bun
+              electron
               bun2nix
               pkgs.biome
 
@@ -243,40 +202,23 @@
               pkgs.nixfmt
               # GitHub Actions workflow lint (`just check`, .github/workflows)
               pkgs.actionlint
-              # The release packages download Bun's official build (contrib/release)
-              pkgs.curl
-              pkgs.unzip
             ]
             ++ config.pre-commit.settings.enabledPackages
             ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               # Web UI E2E over WebDriver (versions aligned in nixpkgs)
               pkgs.chromium
               pkgs.chromedriver
-              # Desktop smoke tests under a virtual X server
-              pkgs.xvfb-run
-              # Desktop (M7, S-04): Tauri 2 on WebKitGTK 4.1 (GTK3, GLib, cairo come through webkitgtk's .pc files)
-              pkgs.pkg-config
-              pkgs.webkitgtk_4_1
-              pkgs.libsoup_3
-              # TLS for `omfp desktop --connect https://…`: GIO loads glib-networking from GIO_EXTRA_MODULES (env below)
-              pkgs.glib-networking
-              # A private session bus with a stub settings portal for the desktop tests (UI-195)
+              # Desktop window tests under a virtual X server, on a private session bus (UI-195, TST-061)
+              pkgs.xvfb
               pkgs.dbus
-              # The Linux release packages: `just package-flatpak` builds the Flatpak
-              pkgs.patchelf
-              pkgs.flatpak
-              pkgs.flatpak-builder
-              # flatpak-builder composes the AppStream metadata with appstreamcli
-              pkgs.appstream
-            ]
-            ++ gstPlugins;
+            ];
 
             env = {
-              RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
               OMFP_BUN_CACHE = "${uiBunDeps}/share/bun-cache";
+              # The desktop shell's Electron (`omfp desktop`, `just desktop`, `just test-desktop`).
+              OMFP_ELECTRON = lib.getExe electron;
             }
             // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-              GST_PLUGIN_SYSTEM_PATH_1_0 = lib.makeSearchPath "lib/gstreamer-1.0" gstPlugins;
               CHROME_BIN = lib.getExe pkgs.chromium;
               # The only fonts of the e2e browsers (ui/packages/e2e), never the host's: CI's purged runner has none,
               # and Chromium's renderer crashes without any. fontconfig's own rules map the generic families (and a
@@ -298,13 +240,11 @@
                   }
                 </fontconfig>
               '';
-              # Adding glib-networking to `packages` does not set it: the shell's GIO_EXTRA_MODULES holds only dconf.
-              GIO_EXTRA_MODULES = "${pkgs.glib-networking}/lib/gio/modules";
             };
 
             shellHook = ''
               ${config.pre-commit.installationScript}
-              echo "omfp dev shell — bun $(bun --version), $(rustc --version)"
+              echo "omfp dev shell — bun $(bun --version), electron ${electron.version}"
             '';
           };
         };

@@ -71,12 +71,11 @@ test-contract: ui-install
 # `OMFP_SCREENSHOT_DIR`)
 test-e2e: ui-install (with-web-bundle 'export OMFP_SCREENSHOT_DIR="${OMFP_SCREENSHOT_DIR:-$(mktemp -d /tmp/omfp-shots-XXXXXX)}"; echo "screenshots: $OMFP_SCREENSHOT_DIR"; cd ui && bun test packages/e2e')
 
-# spec: TST-033, TST-090, ENV-040, TST-061, DMN-128, DMN-129, DMN-130, UI-217, UI-219 — the desktop shell (`--features
-# desktop`): its unit tests, its window tests, on Linux (WebKitGTK) under `xvfb-run`, on macOS (WKWebView; the darwin
-# dev shell) on the logged-in user's screen, the tray of `omfp daemon --tray` on a private session bus (Linux) and
-# `omfp theme set`, all on the TypeScript daemon of the sources (`OMFP_DAEMON_BIN`); one test at a time, as parallel
-# `xvfb-run -a` can pick the same display
-test-desktop: ui-install (with-web-bundle "OMFP_DAEMON_BIN=\"$PWD/ui/packages/daemon/src/main.ts\" cargo nextest run -p omfp --features desktop --test-threads 1")
+# spec: TST-033, TST-061, TST-090, ENV-040 — the desktop shell (Electron, ui/packages/desktop): its window tests
+# (ui/packages/desktop/test/window) with Electron (`OMFP_ELECTRON`) on a virtual X server of each test file's own
+# (Xvfb, X11 forced, never the user's display or session bus), on the TypeScript daemon of the sources; one file at a
+# time
+test-desktop: ui-install (with-web-bundle "export OMFP_DAEMON_BIN=\"$PWD/ui/packages/daemon/src/main.ts\"; cd ui && for file in packages/desktop/test/window/*.test.ts; do bun test --timeout 180000 \"$file\" || exit 1; done")
 
 # spec: TST-074 — `command` with a web bundle of its own in `OMFP_WEB_BUNDLE`: the one given (`just ci` builds it once for its
 # recipes, TST-113), else a release bundle built into a temporary directory.
@@ -142,9 +141,10 @@ serve-next *args: ui-install
     (cd ui && OMFP_WEB_OUT="$web" bun run build)
     cd ui && exec bun packages/daemon/src/main.ts --web "$web" "$@"
 
-# Try the desktop app (M7): one more window on the local TypeScript daemon (~/.local/share/omfp-next, port 7414),
-# started in the background from the sources with the release web bundle when none answers; arguments go to `omfp
-# desktop`, e.g. `just desktop --connect https://host` (then no local daemon)
+# Try the desktop app (M7): one more window (Electron, ui/packages/desktop) on the local TypeScript daemon
+# (~/.local/share/omfp-next, port 7414), started in the background under the tray from the sources with the release
+# web bundle when none answers; arguments go to `omfp desktop`, e.g. `just desktop --connect https://host` (then no
+# local daemon)
 desktop *args: build-web
     #!/usr/bin/env bash
     set -euo pipefail
@@ -153,38 +153,30 @@ desktop *args: build-web
         *) daemon=(-- --web "$PWD/ui/packages/app/dist") ;;
     esac
     export OMFP_DAEMON_BIN="$PWD/ui/packages/daemon/src/main.ts"
-    cargo run --release -p omfp --features desktop -- desktop {{ args }} "${daemon[@]}"
+    bun ui/packages/desktop/src/cli.ts desktop {{ args }} "${daemon[@]}"
 
 # The logo (UI-220, UI-222) from the bundled Commit Mono Bold (docs/brand/generate.py, fontTools from nixpkgs):
 # docs/brand/*.svg, the kit's outlines and the desktop icon's HTML, then the PNG images rendered headlessly: the desktop
-# icon (512 px RGBA, which Tauri needs), the same mark at 192 px for the web app manifest (UI-425) and the web
+# icon (512 px RGBA), the same mark at 192 px for the web app manifest (UI-425) and the web
 # bundle's 32 px favicon fallback
 brand:
     nix shell --impure --expr 'with import <nixpkgs> {}; python3.withPackages (p: [p.fonttools p.brotli])' \
         -c python3 docs/brand/generate.py
     "${CHROME_BIN:?run inside the dev shell (nix develop)}" --headless=new --hide-scrollbars --window-size=512,512 \
-        --default-background-color=00000000 --screenshot=crates/omfp/icons/icon.png crates/omfp/icons/icon.html
+        --default-background-color=00000000 --screenshot=ui/packages/desktop/icons/icon.png ui/packages/desktop/icons/icon.html
     "$CHROME_BIN" --headless=new --hide-scrollbars --window-size=192,192 --default-background-color=00000000 \
-        --screenshot=docs/brand/app-icon-192.png crates/omfp/icons/icon.html
+        --screenshot=docs/brand/app-icon-192.png ui/packages/desktop/icons/icon.html
     "$CHROME_BIN" --headless=new --hide-scrollbars --window-size=32,32 --default-background-color=00000000 \
         --screenshot=docs/brand/icon-32.png docs/brand/icon.svg
 
-# Formatting and lints: TypeScript (Biome format + lint, then `tsc` in strict mode), the desktop shell (rustfmt, clippy
-# with and without its `desktop` feature)
+# Formatting and lints: TypeScript (Biome format + lint, then `tsc` in strict mode)
 lint: ui-install
     cd ui && biome ci .
     cd ui && bun run check
-    cargo fmt --all --check
-    cargo clippy -p omfp --all-targets -- -D warnings
-    cargo clippy -p omfp --features desktop --all-targets -- -D warnings
 
 # spec: TST-040 — requirement traceability of docs/specs (ui/packages/devtools/src/spec-trace.ts)
 spec-trace: ui-install
     cd ui && bun packages/devtools/src/spec-trace.ts --specs docs/specs
-
-# Dependency licenses, advisories and sources of the desktop shell
-deny:
-    cargo deny check
 
 # spec: TST-070, TST-071, TST-072, TST-073, TST-075, TST-076, TST-092, TST-112, TST-118, ENV-042, ENV-060 — the
 # GitHub workflow (.github/workflows/ci.yml) passes actionlint and runs what `just ci` runs, in the dev shell, with its
@@ -195,30 +187,16 @@ check-workflow: ui-install
     bun .github/check-workflow.ts {{ quote(just_executable()) }}
     JUST={{ quote(just_executable()) }} bun test ./.github
 
-# spec: ENV-068, ENV-069, ENV-066, ENV-067 — the Nix packages: `omfp` (the desktop shell, the TypeScript daemon
-# `omfp-daemon` and the web bundle; on macOS also `Applications/omfp.app`; on Linux the systemd user unit) and
-# `omfp-headless` (the daemon and the web bundle), and the unit the home-manager module asks for
+# spec: ENV-068, ENV-069, ENV-066, ENV-067 — the Nix packages: `omfp` (the `omfp` command, the TypeScript daemon
+# `omfp-daemon` and the web bundle, with Electron for the desktop shell; on macOS also `Applications/omfp.app`; on Linux
+# the systemd user unit) and `omfp-headless` (the command and the daemon without Electron), and the unit the
+# home-manager module asks for
 package:
     nix build --no-link .#omfp .#omfp-headless \
         ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).home-manager-module"
 
-# The Linux x86_64 download without Nix (the release workflow, ENV-060): the TypeScript daemon as a single executable,
-# the desktop shell and the web bundle as `omfp-<version>-linux-x86_64.tar.gz` in `out`
-package-linux out="dist":
-    contrib/release/package-linux.sh {{ quote(out) }}
-
-# The macOS arm64 download without Nix (ENV-060): `omfp.app` with the TypeScript daemon and the web bundle, ad-hoc or
-# Developer ID signed (and notarized), as `omfp-<version>-macos-arm64.dmg` and `.zip` in `out`
-package-macos out="dist":
-    contrib/release/package-macos.sh {{ quote(out) }}
-
-# The Linux desktop download without Nix (ENV-060): the Flatpak with the window, the TypeScript daemon and the web
-# bundle, as `omfp-<version>-linux-x86_64.flatpak` in `out`
-package-flatpak out="dist":
-    contrib/release/package-flatpak.sh {{ quote(out) }}
-
-# Static checks: formatting and lints, traceability, the shell's dependencies, the CI workflow
-check: lint spec-trace deny check-workflow
+# Static checks: formatting and lints, traceability, the CI workflow
+check: lint spec-trace check-workflow
 
 # The recipes `just ci` runs, in order; CI runs each as a job (.github/workflows/ci.yml, `just check-workflow`). The
 # coverage gates (`cov`) run inside `test-ts`, on its reports.

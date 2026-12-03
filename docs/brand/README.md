@@ -15,7 +15,7 @@
 | `screenshot-light.png`, `screenshot-dark.png` | The app, for the project site (`ui/packages/site`) |
 
 The UI draws the same outlines inline (`ui/packages/kit/src/logo.tsx`) with the theme's gradient instead of the fixed
-one. The desktop icon is `crates/omfp/icons/icon.png`; the web app manifest uses it as its 512 px icon.
+one. The desktop icon is `ui/packages/desktop/icons/icon.png`; the web app manifest uses it as its 512 px icon.
 
 ## Regenerate
 

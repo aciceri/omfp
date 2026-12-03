@@ -4,7 +4,7 @@
 ui/packages/protocol/src/generated.ts linguist-generated=true
 ui/bun.nix linguist-generated=true
 ui/packages/kit/src/logo-paths.ts linguist-generated=true
-crates/omfp/icons/icon.html linguist-generated=true
+ui/packages/desktop/icons/icon.html linguist-generated=true
 ui/packages/app/src/gallery/matugen-forest.css linguist-generated=true
 
 # `just brand`

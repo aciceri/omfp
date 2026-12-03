@@ -300,9 +300,15 @@ mod tests {
             let addr = listener.local_addr().unwrap();
             std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut request = [0; 1024];
-                let _ = stream.read(&mut request);
+                // Read the whole request first: closing a socket with unread bytes resets the connection, and the
+                // client may then lose the answer.
+                let mut request = Vec::new();
+                let mut byte = [0; 1];
+                while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                    request.push(byte[0]);
+                }
                 let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
+                let _ = stream.shutdown(std::net::Shutdown::Write);
             });
             addr
         };

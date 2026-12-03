@@ -819,6 +819,13 @@
       "aliases": []
     },
     {
+      "id": "settings.import",
+      "title": "Import the old omfp's [ui] and [keymap] settings and theme where none are set",
+      "aliases": [
+        "import-settings"
+      ]
+    },
+    {
       "id": "settings.set",
       "title": "Change a setting (:set key=value)",
       "aliases": [
@@ -1109,6 +1116,13 @@
       "title": "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one)",
       "aliases": [
         "theme"
+      ]
+    },
+    {
+      "id": "workspace.import",
+      "title": "Import a workspace of the old omfp as a new workspace (:import-workspace <folder>)",
+      "aliases": [
+        "import-workspace"
       ]
     },
     {

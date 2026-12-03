@@ -9,7 +9,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { app, Menu, type MenuItemConstructorOptions, nativeImage, shell, Tray } from "electron";
+import { app, Menu, type MenuItemConstructorOptions, nativeImage, Tray } from "electron";
 import { currentProgram, defaultDataDir, formatAddress, note, optionValue, parseReady, reachable } from "../daemon.ts";
 import { Bus } from "../dbus.ts";
 import { followIndex } from "../remote.ts";
@@ -23,6 +23,7 @@ import {
   traySummary,
   windowCommand,
 } from "../tray-model.ts";
+import { openExternal } from "./opener.ts";
 import { selfCommand } from "./self.ts";
 
 /** Runs `omfp daemon --tray <args>`; resolves with the daemon's exit status. */
@@ -156,7 +157,7 @@ function update(tray: Tray, threads: TrayThread[], dataDir: string, address: str
   const act = (action: TrayAction) => {
     if (action.kind === "new-window") openWindow(dataDir, address);
     else if (action.kind === "open-thread") openWindow(dataDir, address, action.thread);
-    else if (action.kind === "open-in-browser") void shell.openExternal(`http://${address}/#token=${token}`);
+    else if (action.kind === "open-in-browser") openExternal(`http://${address}/#token=${token}`);
     else {
       note("omfp daemon: quit from the tray");
       // Once the click is answered: removing the icon closes its bus connection, and the menu's answer with it.

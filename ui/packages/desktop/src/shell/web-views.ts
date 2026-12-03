@@ -15,11 +15,11 @@ import {
   type BrowserWindow,
   type ContextMenuParams,
   ipcMain,
-  shell,
   type WebContents,
   WebContentsView,
   type WebPreferences,
 } from "electron";
+import { openExternal } from "./opener.ts";
 import { DEFAULT_DESKTOP, type DesktopConfig, guestNavigation, navigation, type Zoom, zoomed } from "./policy.ts";
 
 /** What a placeholder asks of its view (its `data-setup`). */
@@ -455,7 +455,7 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
   ipcMain.on("omfp:open-external", (event, url: unknown) => {
     const host = hosts.get(event.sender.id);
     if (host === undefined || typeof url !== "string" || event.senderFrame !== event.sender.mainFrame) return;
-    if (navigation(url, host.origin) === "external") shell.openExternal(url).catch(() => {});
+    if (navigation(url, host.origin) === "external") openExternal(url);
   });
   ipcMain.on("omfp:zoom", (event, step: unknown) => {
     const host = hosts.get(event.sender.id);

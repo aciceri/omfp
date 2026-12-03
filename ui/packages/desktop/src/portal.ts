@@ -1,7 +1,10 @@
 /**
- * The session's colour scheme through the XDG settings portal (UI-195, Linux): Chromium follows GTK's theme, not the
- * portal's `org.freedesktop.appearance color-scheme`, so a dark desktop left the page light. The shell reads it at
- * start and follows `SettingChanged`; without a session bus or portal nothing changes.
+ * The XDG desktop portal (Linux), on the session bus:
+ *
+ * - the session's colour scheme (UI-195): Chromium follows GTK's theme, not the portal's `org.freedesktop.appearance
+ *   color-scheme`, so a dark desktop left the page light. The shell reads it at start and follows `SettingChanged`;
+ *   without a session bus or portal nothing changes;
+ * - `OpenURI` (DMN-182, UI-380): the user's handler of a URL, started by the portal in the session's own environment.
  */
 
 import { Bus, type Message, Variant } from "./dbus.ts";
@@ -9,8 +12,43 @@ import { Bus, type Message, Variant } from "./dbus.ts";
 const PORTAL = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH = "/org/freedesktop/portal/desktop";
 const SETTINGS = "org.freedesktop.portal.Settings";
+const OPEN_URI = "org.freedesktop.portal.OpenURI";
 const NAMESPACE = "org.freedesktop.appearance";
 const KEY = "color-scheme";
+
+/** The connection `OpenURI` goes through, made at the first use and kept: the portal drops the requests of a sender that
+ * left the bus (an application chooser it shows among them). */
+let opener: Promise<Bus> | undefined;
+
+function openerBus(): Promise<Bus> {
+  if (opener === undefined) {
+    const connecting = Bus.connect();
+    opener = connecting;
+    const forget = () => {
+      if (opener === connecting) opener = undefined;
+    };
+    connecting.then((bus) => bus.onClose(forget), forget);
+  }
+  return opener;
+}
+
+/** Asks the portal to open `url` with the user's handler; whether it took the request (no session bus or portal: no). */
+export async function openUri(url: string): Promise<boolean> {
+  try {
+    const bus = await openerBus();
+    await bus.call({
+      destination: PORTAL,
+      path: PORTAL_PATH,
+      interface: OPEN_URI,
+      member: "OpenURI",
+      signature: "ssa{sv}",
+      body: ["", url, []],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** The window theme of a portal value: 1 prefers dark, 2 prefers light, 0 and anything else the toolkit's. */
 export type Scheme = "dark" | "light" | "system";

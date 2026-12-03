@@ -19,7 +19,6 @@ import {
   nativeTheme,
   type Session,
   session,
-  shell,
   systemPreferences,
 } from "electron";
 import {
@@ -39,6 +38,7 @@ import { followColorScheme } from "../portal.ts";
 import { followIndex, setTheme, websocketUrl } from "../remote.ts";
 import { serveRelay } from "./cdp.ts";
 import { type Client, claim, PROTOCOL, type Request, type SmokeWait, type WindowSpec } from "./instance.ts";
+import { openExternal } from "./opener.ts";
 import { parseDesktopArgs } from "./options.ts";
 import {
   allows,
@@ -146,14 +146,14 @@ class Windows {
         return;
       }
       event.preventDefault();
-      if (sort === "external") shell.openExternal(event.url).catch(() => {});
+      if (sort === "external") openExternal(event.url);
     };
     contents.on("will-frame-navigate", leave);
     contents.on("will-redirect", leave);
     contents.setWindowOpenHandler(({ url: target }) => {
       const thread = linkedThread(target, origin);
       if (thread !== undefined) setImmediate(() => this.openBeside(window, { thread }));
-      else if (navigation(target, origin) === "external") shell.openExternal(target).catch(() => {});
+      else if (navigation(target, origin) === "external") openExternal(target);
       return { action: "deny" };
     });
     // UI-697: the keys go to the page from the start.

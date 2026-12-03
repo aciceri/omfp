@@ -126,12 +126,13 @@ export class LiveCall {
 
   /** Opens the call; resolves with the SDP answer, rejects (the call ended) when it cannot open. */
   async open(sessionId: string): Promise<string> {
+    const opened = this.#mode;
     try {
       const transport = await LiveTransport.open({
         sdpOffer: this.options.sdpOffer,
-        instructions: this.options.instructions(this.#mode),
+        instructions: this.options.instructions(opened),
         voice: this.options.voice,
-        mode: this.#mode,
+        mode: opened,
         sessionId,
         endpoint: this.options.endpoint,
         codexAccess: this.options.codexAccess,
@@ -145,6 +146,10 @@ export class LiveCall {
         throw new Error(STOPPED_WHILE_CONNECTING);
       }
       this.#transport = transport;
+      // Switched while connecting: the session takes the mode now; the window appends that mode's context itself.
+      const mode = this.#mode;
+      if (mode !== opened)
+        this.#send(liveSessionUpdate(this.options.instructions(mode), this.options.voice, mode, true));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.fail(message);
@@ -167,13 +172,16 @@ export class LiveCall {
 
   /**
    * Switches how the voice works, mid-call: the session's turn detection and instructions for `mode`
-   * (`session.update`), and its silent context. Work already sent to the agent is answered the new way.
+   * (`session.update`), and its silent context. Work already sent to the agent is answered the new way. A call still
+   * connecting takes it once its sideband opens.
    */
   setMode(mode: LiveMode): void {
     if (this.#ended || mode === this.#mode) return;
     this.#mode = mode;
-    this.#send(liveSessionUpdate(this.options.instructions(mode), this.options.voice, mode, true));
-    for (const chunk of this.options.context(mode)) this.#send(sessionContextAppend(chunk));
+    if (this.#transport !== undefined) {
+      this.#send(liveSessionUpdate(this.options.instructions(mode), this.options.voice, mode, true));
+      for (const chunk of this.options.context(mode)) this.#send(sessionContextAppend(chunk));
+    }
     this.#session = { ...this.#session, mode };
     this.options.changed();
   }

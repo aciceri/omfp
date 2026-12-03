@@ -448,3 +448,23 @@ test("`live.mode` switches a running call both ways and sets the next calls' mod
   expect(next.context.join("")).toContain("direct conversation");
   resultOf(await userCall("live.stop", { threadId }));
 });
+
+// spec: DMN-1235
+test("a switch while the call is connecting reaches the session once it opens", async () => {
+  const stalled = Promise.withResolvers<void>();
+  realtime.stall = stalled.promise;
+  const pending = userCall("live.connect", { threadId, sdpOffer: "stalled" });
+  await signal("the connecting call", phase("connecting"));
+  expect(resultOf(await userCall("live.mode", { threadId, mode: "direct" }))).toEqual({ mode: "direct" });
+  stalled.resolve();
+  realtime.stall = undefined;
+  const connected = resultOf(await pending) as { context: string[] };
+  expect(connected.context.join("")).toContain("direct conversation");
+  const updates = () => realtime.sent.filter((message) => message.type === "session.update");
+  await realtime.next(
+    "the switched update",
+    (message) => message.type === "session.update" && message !== updates()[0],
+  );
+  expect(updates().map(turnDetection)).toEqual([undefined, { type: "server_vad", create_response: false }]);
+  resultOf(await userCall("live.stop", { threadId }));
+});

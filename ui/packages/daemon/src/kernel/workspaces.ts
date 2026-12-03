@@ -23,6 +23,7 @@ import {
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host, type HostSpec } from "../supervisor.ts";
+import { type DeclaredSettings, mergeSettings } from "../workspace/settings.ts";
 import { hostFailure } from "./errors.ts";
 import type { WorkspaceRow } from "./store.ts";
 
@@ -58,6 +59,7 @@ export const EMPTY_REGISTRY: Registry = {
   slots: [],
   toolHooks: [],
   mcp: [],
+  settings: [],
   errors: [],
 };
 
@@ -140,6 +142,17 @@ export class WorkspaceRuntime {
   /** Scans its top-level directories again. */
   rescan(): void {
     this.#folders = topLevelFolders(this.row.path);
+  }
+
+  /**
+   * What its init files' `ctx.settings` declare now (the user's, then the workspace's, merged in declaration order,
+   * DMN-1204); nothing while its host is not running.
+   */
+  settings(): DeclaredSettings {
+    return this.#registry.settings.reduce<DeclaredSettings>(
+      (settings, { declared }) => mergeSettings(settings, declared),
+      {},
+    );
   }
 
   /** The methods it defines now (`init.ts`, evals), by name. */

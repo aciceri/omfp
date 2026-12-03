@@ -601,7 +601,7 @@
     },
     {
       "id": "density.set",
-      "title": "Density (compact, normal)",
+      "title": "Density (compact, normal), until the daemon restarts",
       "aliases": [
         "density"
       ]
@@ -711,7 +711,7 @@
     },
     {
       "id": "live.voice",
-      "title": "Voice of live sessions (:voice <voice>: one of the realtime model's voices, sol by default)",
+      "title": "Voice of live sessions (:voice <voice>: one of the realtime model's voices, sol by default), until the daemon restarts",
       "aliases": [
         "voice"
       ]
@@ -812,7 +812,7 @@
     },
     {
       "id": "settings.set",
-      "title": "Change a setting (:set key=value)",
+      "title": "Change a setting until the daemon restarts (:set key=value; to keep it, declare it with ctx.settings in init.ts)",
       "aliases": [
         "set"
       ]
@@ -1106,7 +1106,7 @@
     },
     {
       "id": "window.theme",
-      "title": "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one)",
+      "title": "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one); the theme lasts until the daemon restarts",
       "aliases": [
         "theme"
       ]

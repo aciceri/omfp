@@ -103,7 +103,7 @@ const NO_PROPS = {};
 export interface FrameProps {
   /** Built-in widgets by reference; {@link BUILTIN_WIDGETS} by default. */
   readonly registry?: WidgetRegistry;
-  /** The defaults the daemon's `[keymap]` entries apply to; {@link DEFAULT_BINDINGS} by default. */
+  /** The defaults the daemon's keymap entries (`Settings.keymap`) apply to; {@link DEFAULT_BINDINGS} by default. */
   readonly bindings?: readonly Binding[];
   /** Clock of key sequences; `performance.now` by default. */
   readonly now?: () => number;
@@ -185,8 +185,8 @@ export function Frame({
   );
   useFileErrorReports(fileErrors);
   const settings = useSettings();
-  // The defaults < the daemon's `[keymap]` entries < the current workspace's `.omfp/keymap.json` < the init files',
-  // live (UI-097, UI-210, UI-262).
+  // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `.omfp/keymap.json` < the
+  // init files', live (UI-097, UI-210, UI-262).
   const bindings = useBindings(defaults, settings.keymap, state, init.bindings);
   const [whichKey] = useState(() => new WhichKeyState());
   useKeymap(bindings, now, keyTimers, whichKey);

@@ -3,7 +3,7 @@
 import { Database } from "bun:sqlite";
 
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReloadedInit, ViewsState } from "@omfp/protocol";
 import { until } from "../kernel/support.ts";
@@ -131,6 +131,22 @@ test("a missing relative import stops failing once the file exists: a new versio
   const module = await (await get(t, widgetPath(t, after))).text();
   expect(module).not.toContain("compileError");
   expect(module).toContain('from "./child"');
+});
+
+// spec: DMN-985
+test("an import resolving to a renamed file follows it: saving the new file publishes a new version", async () => {
+  const parent = 'import { helper } from "./helper";\nexport default () => <p>{helper}</p>;\n';
+  const init = 'export default (ctx) => { ctx.widgets.define("parent", "../ui/parent.tsx"); };\n';
+  const t = await started({
+    ".omfp/init.ts": init,
+    "ui/parent.tsx": parent,
+    "ui/helper.ts": "export const helper = 1;\n",
+  });
+  const first = (await views(t, "the widget", (state) => state.widgets.length === 1)).widgets[0]?.version;
+  renameSync(join(t.folder, "ui", "helper.ts"), join(t.folder, "ui", "helper.tsx"));
+  const renamed = (await views(t, "the renamed import", (state) => state.widgets[0]?.version !== first)).widgets[0];
+  writeFileSync(join(t.folder, "ui", "helper.tsx"), "export const helper = 2;\n");
+  await views(t, "the saved import", (state) => state.widgets[0]?.version !== renamed?.version);
 });
 
 // spec: DMN-974, PRT-330

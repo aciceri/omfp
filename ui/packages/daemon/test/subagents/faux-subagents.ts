@@ -95,6 +95,18 @@ const reply: FauxResponseFactory = (context) => {
       if (results.length === 0) return call("task", { tasks: [{ name: "Leaf", task: "leaf" }] }, "call_middle");
       return fauxAssistantMessage(`middle got: ${results.join(" | ")}`);
     }
+    case "spawn probe":
+      return parent(context, { tasks: [{ name: "Probe", task: "probe" }] });
+    case "probe":
+      return fauxAssistantMessage(`probe has task: ${toolNames(context).includes("task")}`);
+    case "spawn three levels":
+      return parent(context, { tasks: [{ name: "Top", task: "go two deeper" }] });
+    case "go two deeper": {
+      if (last?.role === "toolResult") return fauxAssistantMessage("top spawned");
+      const results = deliveredResults(context);
+      if (results.length === 0) return call("task", { tasks: [{ name: "Middle", task: "go deeper" }] }, "call_top");
+      return fauxAssistantMessage(`top got: ${results.join(" | ")}`);
+    }
     case "leaf":
       return fauxAssistantMessage(`leaf has task: ${toolNames(context).includes("task")}`);
     case "spawn blocked":

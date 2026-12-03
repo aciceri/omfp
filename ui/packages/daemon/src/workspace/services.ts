@@ -32,6 +32,7 @@ import {
   type Origins,
   type Stacks,
 } from "./registry.ts";
+import { checkSettings, type DeclaredSettings } from "./settings.ts";
 
 declare module "cordis" {
   interface Context {
@@ -57,6 +58,8 @@ declare module "cordis" {
     omfp: OmfpService;
     /** Calls a protocol method of the daemon with the workspace as principal. */
     call: CallFunction;
+    /** Declares settings (DMN-1203). */
+    settings: SettingsFunction;
   }
 
   interface Events {
@@ -307,6 +310,45 @@ export class McpService extends DeclaringService {
   }
 }
 
+/**
+ * `ctx.settings(settings)`: declares settings (DMN-1203) — `{ ui?, daemon?, agents? }`, the protocol's `Settings`
+ * values; key bindings are `ctx.keys.bind`'s — merged with the other declarations in declaration order (the user's
+ * init file first), until the calling plugin is disposed or the returned function runs. `ui` and `daemon` are
+ * daemon-wide: the user host's declarations count (DMN-1205), and anything but the user's init file declaring them
+ * throws. A wrong key or value throws naming it.
+ */
+export type SettingsFunction = (settings: DeclaredSettings) => () => Promise<void>;
+
+/** The service behind `ctx.settings`: callable, so the declaration knows its calling plugin. */
+export class SettingsService extends DeclaringService {
+  /** Each declaration is a key of its own: they merge, none replaces another. */
+  private readonly declared = { count: 0 };
+
+  constructor(
+    ctx: Context,
+    registrar: Registrar,
+    /** Whether a declaration of `origin` (its label) may set the daemon-wide `ui` and `daemon`. */
+    private readonly daemonWide: (origin: string) => boolean,
+  ) {
+    super(ctx, "settings", registrar);
+  }
+
+  [Service.invoke](settings: DeclaredSettings): () => Promise<void> {
+    let checked: DeclaredSettings;
+    try {
+      checked = checkSettings(settings);
+    } catch (error) {
+      throw new TypeError(`settings: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const origin = this.origin();
+    if ((checked.ui !== undefined || checked.daemon !== undefined) && !this.daemonWide(origin.label)) {
+      throw new TypeError("settings: `ui` and `daemon` apply to the whole daemon: declare them in the user's init.ts");
+    }
+    const key = `#${++this.declared.count}`;
+    return this.record(this.registrar.declarations.settings, key, checked, "settings", origin);
+  }
+}
+
 /** `ctx.omfp`: the workspace this host serves. */
 export class OmfpService extends Service {
   constructor(
@@ -381,11 +423,21 @@ function disposedError(method: string): RpcFailure {
   return new RpcFailure(DISPOSED, `ctx.call(${method}): the calling plugin was disposed`);
 }
 
-/** Provides every service on `root`, and keeps `ctx.on("tool/before", …)` hooks as declarations. */
+/**
+ * Provides every service on `root`, and keeps `ctx.on("tool/before", …)` hooks as declarations. Without a `workspace`
+ * (the user host) there is no `ctx.omfp` nor `ctx.call`: a plugin that injects them waits, loading only in workspace
+ * hosts. `daemonWide` tells whether an origin may declare the daemon-wide settings.
+ */
 export function provideServices(
   root: Context,
   registrar: Registrar,
-  workspace: { workspaceId: string; path: string; callKernel: KernelCaller },
+  {
+    workspace,
+    daemonWide,
+  }: {
+    workspace?: { workspaceId: string; path: string; callKernel: KernelCaller };
+    daemonWide: (origin: string) => boolean;
+  },
 ): void {
   new MethodsService(root, registrar);
   new ViewsService(root, registrar);
@@ -396,8 +448,11 @@ export function provideServices(
   new AgentsService(root, registrar);
   new ShellService(root, registrar);
   new McpService(root, registrar);
-  new OmfpService(root, workspace.workspaceId, workspace.path);
-  new CallService(root, workspace.callKernel);
+  new SettingsService(root, registrar, daemonWide);
+  if (workspace !== undefined) {
+    new OmfpService(root, workspace.workspaceId, workspace.path);
+    new CallService(root, workspace.callKernel);
+  }
   let hooks = 0;
   root.on("internal/listener", function (name, listener) {
     if (name !== "tool/before") return;

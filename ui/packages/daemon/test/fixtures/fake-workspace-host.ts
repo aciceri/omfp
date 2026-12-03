@@ -36,6 +36,7 @@ const endpoint = serveHost<WorkspaceInit>((endpoint, init): WorkspaceReady => {
     slots: [],
     toolHooks: [],
     mcp: [],
+    settings: [],
     errors: [],
   };
   endpoint.notify(WorkspaceNotices.registry, registry);

@@ -40,10 +40,14 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
     root,
     { declarations, origins },
     {
-      workspaceId: init.workspaceId,
-      path: init.path,
-      callKernel: (method, params) =>
-        endpoint.call(KernelMethodsForWorkspaces.call, { method, params } satisfies KernelCall),
+      workspace: {
+        workspaceId: init.workspaceId,
+        path: init.path,
+        callKernel: (method, params) =>
+          endpoint.call(KernelMethodsForWorkspaces.call, { method, params } satisfies KernelCall),
+      },
+      // The user host applies the user's daemon-wide settings; in a workspace, only its file may declare them.
+      daemonWide: (origin) => origin === init.userInit,
     },
   );
   const evaluator = new Evaluator(root, origins, init.evalTimeoutMs ?? DEFAULT_EVAL_TIMEOUT_MS, init.path);

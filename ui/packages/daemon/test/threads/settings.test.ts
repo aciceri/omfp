@@ -1,17 +1,21 @@
-// Daemon-wide settings and the user theme from the user's config folder (a temporary one): `config.toml` read at start
-// and published on the index, `settings.set` merged into it keeping its comments, a broken file reported while the
-// previous settings stay, archive retention from `[daemon]`, and the theme through `theme.set` and `/theme.css`.
+// Settings declared in code: the user's init file (in a temporary config folder) loaded alone in the user host gives
+// the daemon-wide settings and keymap, `settings.set` changes them in memory until a restart or `workspaces.reload_init`,
+// no config file is read or written, the workspaces' `agents.maxDepth` reaches their thread hosts when they start, the
+// archive retention, and the user theme through `theme.css`, `theme.set` and `/theme.css`.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INDEX_TOPIC } from "@omfp/protocol";
-import { CallError } from "../../../client/src/index.ts";
-import { setKey } from "../../src/features/settings/toml.ts";
-import { deleteArchivedAfterMs, parseConfig } from "../../src/features/settings.ts";
-import { until } from "../kernel/support.ts";
+import { INDEX_TOPIC, type Settings } from "@omfp/protocol";
+import { CallError, type Client } from "../../../client/src/index.ts";
+import { deleteArchivedAfterMs } from "../../src/features/settings.ts";
+import type { KernelContext } from "../../src/kernel/context.ts";
+import { checkSettings, mergeSettings } from "../../src/workspace/settings.ts";
+import { until, within } from "../kernel/support.ts";
 import { cleanup, client, started, workspaceIds } from "./support.ts";
+
+const WORKSPACE_HOST = new URL("../../src/hosts/workspace.ts", import.meta.url);
 
 const folders: string[] = [];
 
@@ -20,111 +24,189 @@ afterEach(async () => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
-function configDir(config?: string): string {
+/** A config folder with the user's init file `init` (none without it); its path and the init file's. */
+function configDir(init?: string): { dir: string; userInit: string } {
   const dir = mkdtempSync(join(tmpdir(), "omfp-config-"));
   folders.push(dir);
   mkdirSync(dir, { recursive: true });
-  if (config !== undefined) writeFileSync(join(dir, "config.toml"), config);
-  return dir;
+  const userInit = join(dir, "init.ts");
+  if (init !== undefined) writeFileSync(userInit, init);
+  return { dir, userInit };
 }
 
-const CONFIG = `# my omfp
-[daemon]
-bind = "127.0.0.1:7420"  # the old daemon's: ignored
-delete_archived_after = "2d"
-
-[ui]
-density = "compact"   # small
-font_size = 15
-
-[keymap]
-"Space t" = "window.theme"
-"g g" = ""
-
-[keymap.threads]
-"Ctrl-j" = "thread.next"
+const INIT = `
+export default (ctx) => {
+  ctx.settings({ ui: { density: "compact", fontSize: 15 }, daemon: { deleteArchivedAfter: "2d" } });
+  ctx.keys.bind("Space t", "window.theme");
+  ctx.keys.bind("g g", "");
+  ctx.keys.bindIn("threads", "Ctrl-j", "thread.next", "1");
+  ctx.settings({ ui: { fontSize: 16 }, agents: { maxDepth: 3 } });
+};
 `;
 
-// spec: DMN-1063
+const DECLARED: Settings = {
+  ui: { density: "compact", fontSize: 16 },
+  daemon: { deleteArchivedAfter: "2d" },
+  agents: { maxDepth: 3 },
+  keymap: [
+    { mode: "normal", keys: "Space t", command: "window.theme" },
+    { mode: "normal", keys: "g g", command: "" },
+    { mode: "threads", keys: "Ctrl-j", command: "thread.next", args: ["1"] },
+  ],
+  error: null,
+};
+
+/** The `code` of a failed call. */
+async function failure(call: Promise<unknown>): Promise<string | undefined> {
+  const error = await call.catch((error: unknown) => error);
+  return error instanceof CallError && error.failure.kind === "daemon" ? error.failure.error.code : undefined;
+}
+
+// spec: DMN-1203
+// spec: DMN-1205
 // spec: PRT-231
-test("the config file's settings are served, merged back with their comments, and reloaded", async () => {
-  const dir = configDir(CONFIG);
-  const { test: daemon, kernel } = await started({ configDir: dir });
+// spec: PRT-453
+test("the user's init file, loaded alone, declares the daemon-wide settings and keymap; no config file is read", async () => {
+  const { dir, userInit } = configDir(INIT);
+  writeFileSync(join(dir, "config.toml"), '[ui]\nskin = "boring"\n');
+  const { test: daemon, kernel } = await started({ configDir: dir, userInit, workspaces: [] });
   const user = client(daemon);
-  const settings = await user.call("settings.get", {});
-  expect(settings).toEqual({
-    daemon: { deleteArchivedAfter: "2d" },
-    ui: { density: "compact", fontSize: 15 },
-    keymap: [
-      { mode: "normal", keys: "Space t", command: "window.theme" },
-      { mode: "normal", keys: "g g", command: "" },
-      { mode: "threads", keys: "Ctrl-j", command: "thread.next" },
-    ],
-    error: null,
-  });
+  expect(await user.call("settings.get", {})).toEqual(DECLARED);
   expect(await deleteArchivedAfterMs(kernel)).toBe(2 * 86_400_000);
   user.subscribe(INDEX_TOPIC);
-  await until(user, "the settings on the index", (model) => model.index.settings.ui.density === "compact");
+  await until(user, "the settings on the index", (model) => model.index.settings.ui.fontSize === 16);
+  expect(readFileSync(join(dir, "config.toml"), "utf8")).toBe('[ui]\nskin = "boring"\n');
+});
 
+// spec: DMN-1206
+// spec: DMN-1205
+test("settings.set applies at once and writes nothing; reload_init and a restart bring the declared values back", async () => {
+  const { dir, userInit } = configDir(INIT);
+  const first = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
+  const user = client(first.test);
+  user.subscribe(INDEX_TOPIC);
   const updated = await user.call("settings.set", {
-    ui: { density: "normal", theme: "nord", recentThreads: "all", fonts: { prose: "Literata, serif" } },
+    ui: { density: "normal", theme: "nord", fonts: { prose: "Literata, serif" } },
     keymap: [{ mode: "insert", keys: "Ctrl-s", command: "composer.send" }],
     daemon: { deleteArchivedAfter: "0" },
   });
-  expect(updated.ui).toEqual({
-    density: "normal",
-    fontSize: 15,
-    theme: "nord",
-    recentThreads: "all",
-    fonts: { prose: "Literata, serif" },
-  });
+  expect(updated.ui).toEqual({ density: "normal", fontSize: 16, theme: "nord", fonts: { prose: "Literata, serif" } });
   expect(updated.daemon).toEqual({ deleteArchivedAfter: "never" });
-  expect(await deleteArchivedAfterMs(kernel)).toBeUndefined();
-  const written = readFileSync(join(dir, "config.toml"), "utf8");
-  expect(written).toContain('density = "normal"   # small');
-  expect(written).toContain("# my omfp");
-  expect(written).toContain('bind = "127.0.0.1:7420"  # the old daemon\'s: ignored');
-  expect(written).toContain('[ui.fonts]\nprose = "Literata, serif"');
-  expect(written).toContain('[keymap.insert]\nCtrl-s = "composer.send"');
+  expect(updated.keymap.at(-1)).toEqual({ mode: "insert", keys: "Ctrl-s", command: "composer.send" });
+  expect(await deleteArchivedAfterMs(first.kernel)).toBeUndefined();
   await until(user, "the set settings on the index", (model) => model.index.settings.ui.theme === "nord");
+  expect(await failure(user.call("settings.set", { ui: { density: "huge" as "compact" } }))).toBe("bad_request");
+  expect(readdirSync(dir)).toEqual(["init.ts"]);
 
-  // A wrong value is refused and nothing is written.
-  const refused = await user.call("settings.set", { ui: { density: "huge" as "compact" } }).catch((error) => error);
-  expect(refused instanceof CallError && refused.failure.kind === "daemon" && refused.failure.error.code).toBe(
-    "bad_request",
-  );
-  expect(readFileSync(join(dir, "config.toml"), "utf8")).toBe(written);
+  await user.call("workspaces.reload_init", {});
+  expect(await user.call("settings.get", {})).toEqual(DECLARED);
+  await until(user, "the declared settings on the index", (model) => model.index.settings.ui.theme === undefined);
 
-  // An edit on disk is read again; a broken one keeps the previous settings and says why.
-  writeFileSync(join(dir, "config.toml"), `${written}\n[ui]\nwhat = 1\n`);
-  await until(user, "the broken file's error", (model) => model.index.settings.error !== null);
-  expect(user.model.index.settings.ui.theme).toBe("nord");
-  writeFileSync(join(dir, "config.toml"), '[ui]\nskin = "boring"\n');
-  await until(user, "the fixed file", (model) => model.index.settings.ui.skin === "boring");
-  expect(user.model.index.settings.error).toBeNull();
+  await user.call("settings.set", { ui: { theme: "nord" } });
+  user.close();
+  await first.test.stop();
+  const second = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST }, first.test);
+  expect(await client(second.test).call("settings.get", {})).toEqual(DECLARED);
+  expect(readdirSync(dir)).toEqual(["init.ts"]);
 });
 
-// spec: DMN-1077
-test("a config file or a theme over 1 MiB is not read: the config's error says so, the theme is ignored", async () => {
-  const dir = configDir('[ui]\ntheme = "matugen"\n');
-  writeFileSync(join(dir, "theme.css"), "body {}");
-  const { test: daemon } = await started({ configDir: dir });
+// spec: DMN-1205
+test("an edited user init file changes nothing until reload_init loads it again; its error is Settings.error", async () => {
+  const { dir, userInit } = configDir(`export default (ctx) => { ctx.settings({ ui: { skin: "boring" } }); };`);
+  const { test: daemon } = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
   const user = client(daemon);
-  user.subscribe(INDEX_TOPIC);
-  expect(await user.call("theme.get", {})).toEqual({ css: "body {}" });
-  writeFileSync(join(dir, "config.toml"), `# ${"x".repeat(1024 * 1024)}\n[ui]\nskin = "boring"\n`);
-  await until(user, "the size error", (model) => (model.index.settings.error ?? "").includes("at most 1048576"));
-  expect(user.model.index.settings.ui).toEqual({ theme: "matugen" });
-  writeFileSync(join(dir, "theme.css"), `/* ${"y".repeat(1024 * 1024)} */`);
-  writeFileSync(join(dir, "config.toml"), '[ui]\ntheme = "matugen"\nskin = "boring"\n');
-  await until(user, "the next valid config", (model) => model.index.settings.ui.skin === "boring");
-  expect(await user.call("theme.get", {})).toEqual({ css: "body {}" });
+  const [workspaceId] = await workspaceIds(user);
+  expect((await user.call("settings.get", {})).ui).toEqual({ skin: "boring" });
+
+  writeFileSync(userInit, `export default (ctx) => { ctx.settings({ ui: { skin: "crush", theme: "nord" } }); };`);
+  expect((await user.call("settings.get", {})).ui).toEqual({ skin: "boring" });
+  // Reloading one workspace loads the user's init file again in the user host too.
+  await user.call("workspaces.reload_init", { workspaceId: workspaceId ?? "" });
+  expect((await user.call("settings.get", {})).ui).toEqual({ skin: "crush", theme: "nord" });
+
+  writeFileSync(userInit, `export default (ctx) => { ctx.settings({ ui: { what: 1 } }); };`);
+  await user.call("workspaces.reload_init", {});
+  const broken = await user.call("settings.get", {});
+  expect(broken.ui).toEqual({});
+  expect(broken.error).toContain(`${userInit}: `);
+  expect(broken.error).toContain("unknown key `ui.what`");
+});
+
+// spec: DMN-1205
+test("a user init plugin that needs a workspace waits in the user host, without error", async () => {
+  const { dir, userInit } = configDir(`
+export default (ctx) => {
+  ctx.settings({ ui: { skin: "boring" } });
+  ctx.use({ inject: ["omfp"], apply: (inner) => inner.settings({ agents: { maxDepth: 1 } }) });
+};
+`);
+  const { test: daemon } = await started({ configDir: dir, userInit, workspaces: [] });
+  expect(await client(daemon).call("settings.get", {})).toEqual({ ui: { skin: "boring" }, keymap: [], error: null });
+});
+
+/** The `max depth: <n>` replies of the fake thread `threadId` once `done` holds for them. */
+function depthReplies(
+  kernel: KernelContext,
+  threadId: string,
+  done: (replies: string[]) => boolean,
+): Promise<string[]> {
+  const thread = kernel.threads.require(threadId);
+  const replies = () => JSON.stringify(thread.state.transcript).match(/max depth: \d+/g) ?? [];
+  const { promise, resolve } = Promise.withResolvers<string[]>();
+  const check = () => {
+    if (!done(replies())) return;
+    stop();
+    resolve(replies());
+  };
+  const stop = kernel.threads.onThreadEvent(threadId, check);
+  check();
+  return within("the max depth replies", promise);
+}
+
+async function depthOf(kernel: KernelContext, user: Client, workspaceId: string) {
+  const { id } = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "max depth" });
+  return { id, replies: await depthReplies(kernel, id, (replies) => replies.length > 0) };
+}
+
+// spec: DMN-1204
+// spec: AGT-411
+test("agents.maxDepth: a workspace's init file overrides the user's; a thread host reads it when it starts", async () => {
+  const { dir, userInit } = configDir(`export default (ctx) => { ctx.settings({ agents: { maxDepth: 1 } }); };`);
+  const { test: daemon, kernel } = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
+  const user = client(daemon);
+  const [alpha, beta] = await workspaceIds(user);
+  if (alpha === undefined || beta === undefined) throw new Error("no workspaces");
+  const alphaInit = join(daemon.workspaces[0] ?? "", ".omfp", "init.ts");
+  mkdirSync(join(daemon.workspaces[0] ?? "", ".omfp"));
+  writeFileSync(alphaInit, `export default (ctx) => { ctx.settings({ agents: { maxDepth: 3 } }); };`);
+  await user.call("workspaces.reload_init", {});
+
+  const inAlpha = await depthOf(kernel, user, alpha);
+  expect(inAlpha.replies).toEqual(["max depth: 3"]);
+  expect((await depthOf(kernel, user, beta)).replies).toEqual(["max depth: 1"]);
+  // The user's own value counts daemon-wide too.
+  expect((await user.call("settings.get", {})).agents).toEqual({ maxDepth: 1 });
+
+  rmSync(alphaInit);
+  await user.call("workspaces.reload_init", { workspaceId: alpha });
+  // The running host keeps the depth it started with; its next start reads the new one.
+  await user.call("thread.prompt", { threadId: inAlpha.id, text: "max depth" });
+  expect(await depthReplies(kernel, inAlpha.id, (replies) => replies.length === 2)).toEqual([
+    "max depth: 3",
+    "max depth: 3",
+  ]);
+  kernel.threads.stop(inAlpha.id, false);
+  await user.call("thread.prompt", { threadId: inAlpha.id, text: "max depth" });
+  const after = await depthReplies(kernel, inAlpha.id, (replies) => replies.at(-1) === "max depth: 1");
+  expect(after.at(-1)).toBe("max depth: 1");
 });
 
 // spec: DMN-1061
-test("the startup cleanup of archived threads follows the config file's retention, not the default", async () => {
-  const dir = configDir('[daemon]\ndelete_archived_after = "never"\n');
-  const first = await started({ configDir: dir });
+test("the startup cleanup of archived threads follows the declared retention, not the default", async () => {
+  const { dir, userInit } = configDir(
+    `export default (ctx) => { ctx.settings({ daemon: { deleteArchivedAfter: "never" } }); };`,
+  );
+  const first = await started({ configDir: dir, userInit });
   const user = client(first.test);
   const [workspaceId] = await workspaceIds(user);
   if (workspaceId === undefined) throw new Error("no workspace");
@@ -135,57 +217,38 @@ test("the startup cleanup of archived threads follows the config file's retentio
   user.close();
   await first.test.stop();
 
-  const second = await started({ configDir: dir }, first.test);
+  const second = await started({ configDir: dir, userInit }, first.test);
   await client(second.test).call("settings.get", {});
   expect(second.kernel.threads.get(old.id)).toBeDefined();
 });
 
-// spec: DMN-1063
-test("config values are checked like the Rust daemon's", () => {
-  expect(() => parseConfig("[ui]\nfont_size = 40\n")).toThrow("font_size");
-  expect(() => parseConfig('[ui]\nrecent_threads = "some"\n')).toThrow("recent_threads");
-  expect(() => parseConfig('[keymap.nowhere]\n"x" = "y"\n')).toThrow("keymap");
-  expect(() => parseConfig('[daemon]\ndelete_archived_after = "7 days"\n')).toThrow("no time");
-  expect(parseConfig('[daemon]\ndelete_archived_after = "3h"\n').deleteArchivedAfterMs).toBe(3 * 3_600_000);
-  expect(parseConfig("").deleteArchivedAfterMs).toBe(7 * 86_400_000);
-  expect(setKey('[ui] # look\nskin = "crush" # mine\n', "ui", "skin", '"boring"')).toBe(
-    '[ui] # look\nskin = "boring" # mine\n',
-  );
-  expect(setKey('a = "x # y"\n[ui]\n', "ui", "theme", '"nord"')).toBe('a = "x # y"\n[ui]\ntheme = "nord"\n');
-});
-
-// spec: DMN-1063
-test("a table written inline or with dotted keys is edited where it is, so the file still parses", () => {
-  const inline = '[ui]\nfonts = { prose = "Literata", code = "Commit Mono" } # mine\n';
-  const edited = setKey(inline, "ui.fonts", "prose", '"Iosevka"');
-  expect(edited).toBe('[ui]\nfonts = { prose = "Iosevka", code = "Commit Mono" } # mine\n');
-  expect(parseConfig(edited).settings.ui.fonts).toEqual({ prose: "Iosevka", code: "Commit Mono" });
-  expect(setKey(inline, "ui.fonts", "ui", '"Inter"')).toContain(
-    'fonts = { prose = "Literata", code = "Commit Mono", ui = "Inter" }',
-  );
-
-  const dotted = '[ui]\nfonts.prose = "Literata"\nskin = "boring"\n';
-  expect(setKey(dotted, "ui.fonts", "prose", '"Iosevka"')).toBe('[ui]\nfonts.prose = "Iosevka"\nskin = "boring"\n');
-  const added = setKey(dotted, "ui.fonts", "code", '"Commit Mono"');
-  expect(parseConfig(added).settings.ui).toEqual({ fonts: { prose: "Literata", code: "Commit Mono" }, skin: "boring" });
-
-  const root = 'ui.fonts.prose = "Literata"\n';
-  expect(parseConfig(setKey(root, "ui.fonts", "code", '"Mono"')).settings.ui.fonts).toEqual({
-    prose: "Literata",
-    code: "Mono",
-  });
-  const rootInline = 'ui = { skin = "boring" }\n';
-  expect(parseConfig(setKey(rootInline, "ui", "theme", '"nord"')).settings.ui).toEqual({
-    skin: "boring",
-    theme: "nord",
+// spec: DMN-1203
+test("declared values are checked, and later declarations merge over earlier ones", () => {
+  expect(() => checkSettings({ ui: { fontSize: 40 } })).toThrow("ui.fontSize");
+  expect(() => checkSettings({ ui: { recentThreads: "some" } })).toThrow("ui.recentThreads");
+  expect(() => checkSettings({ ui: { fonts: { serif: "x" } } })).toThrow("ui.fonts.serif");
+  expect(() => checkSettings({ daemon: { deleteArchivedAfter: "7 days" } })).toThrow("no time");
+  expect(() => checkSettings({ agents: { maxDepth: 0 } })).toThrow("agents.maxDepth");
+  expect(() => checkSettings({ theme: "nord" })).toThrow("unknown key `theme`");
+  expect(checkSettings({ daemon: { deleteArchivedAfter: "0" } })).toEqual({ daemon: { deleteArchivedAfter: "never" } });
+  const user = checkSettings({ ui: { skin: "boring", fonts: { prose: "Literata", code: "Mono" } } });
+  const workspace = checkSettings({ ui: { skin: null, fonts: { code: "Iosevka" } }, agents: { maxDepth: 3 } });
+  expect(mergeSettings(user, workspace)).toEqual({
+    ui: { fonts: { prose: "Literata", code: "Iosevka" } },
+    agents: { maxDepth: 3 },
   });
 });
 
 // spec: DMN-1073
+// spec: DMN-1077
 test("the user theme is read from the config folder, set with theme.set and served at /theme.css", async () => {
-  const dir = configDir('[ui]\ntheme = "matugen"\n');
+  const { dir, userInit } = configDir(`export default (ctx) => { ctx.settings({ ui: { theme: "matugen" } }); };`);
   writeFileSync(join(dir, "theme.css"), ":root { --accent: red; }");
-  const { test: daemon } = await started({ configDir: dir });
+  const ignored = Promise.withResolvers<void>();
+  const log = (line: string) => {
+    if (line.includes("theme.css: the file is")) ignored.resolve();
+  };
+  const { test: daemon } = await started({ configDir: dir, userInit, log });
   const user = client(daemon);
   expect(await user.call("theme.get", {})).toEqual({ css: ":root { --accent: red; }" });
   const origin = daemon.daemon.url.replace(/^ws/, "http").replace(/\/api\/ws$/, "");
@@ -198,8 +261,11 @@ test("the user theme is read from the config folder, set with theme.set and serv
   await until(user, "the new theme", (model) => model.index.theme.css === "body { color: blue; }");
   expect(readFileSync(join(dir, "theme.css"), "utf8")).toBe("body { color: blue; }");
   expect(await (await fetch(`${origin}/theme.css`)).text()).toBe("body { color: blue; }");
-  const tooBig = await user.call("theme.set", { css: "x".repeat(1024 * 1024 + 1) }).catch((error) => error);
-  expect(tooBig instanceof CallError).toBe(true);
+  expect(await failure(user.call("theme.set", { css: "x".repeat(1024 * 1024 + 1) }))).toBe("bad_request");
+  // A theme file over 1 MiB is not read: the previous theme stays.
+  writeFileSync(join(dir, "theme.css"), `/* ${"y".repeat(1024 * 1024)} */`);
+  await within("the theme over 1 MiB ignored", ignored.promise);
+  expect(await user.call("theme.get", {})).toEqual({ css: "body { color: blue; }" });
   // Only the `matugen` theme applies the user's CSS.
   await user.call("settings.set", { ui: { theme: "nord" } });
   expect(await (await fetch(`${origin}/theme.css`)).text()).toBe("");
@@ -207,8 +273,8 @@ test("the user theme is read from the config folder, set with theme.set and serv
   expect(await user.call("theme.get", {})).toEqual({ css: null });
 });
 
-// spec: DMN-1063
-test("without a config folder the settings live in memory", async () => {
+// spec: DMN-1206
+test("without a user init file the settings are the defaults, changed in memory", async () => {
   const { test: daemon } = await started();
   const user = client(daemon);
   expect(await user.call("settings.get", {})).toEqual({ ui: {}, keymap: [], error: null });

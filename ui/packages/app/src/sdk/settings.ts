@@ -1,8 +1,9 @@
 /**
- * UI settings kept by the daemon (DMN-009, UI-097): `[ui]` density, font size, motion, notifications, tool command mount notice
- * visibility (MCP and extension tools mounted or unmounted as commands), fonts, theme (UI-510), skin (UI-794) and kept threads (UI-996), and `[keymap]` entries, pushed on `index`
- * so windows apply changes live.
- * `settings.set` merges a patch into the config file.
+ * UI settings of the daemon (UI-097, DMN-1205): `ui` density, font size, motion, notifications, tool command mount
+ * notice visibility (MCP and extension tools mounted or unmounted as commands), fonts, theme (UI-510), skin (UI-794)
+ * and kept threads (UI-996), and the keymap entries over the defaults, pushed on `index` so windows apply changes live.
+ * The user's init.ts declares them (`ctx.settings`, `ctx.keys.bind`); `settings.set` changes them until the daemon
+ * restarts or the init files reload, writing nothing (DMN-1206).
  */
 
 import type {

@@ -10,7 +10,8 @@
  *   before any text;
  * - `eval <code>`: the host runs `<code>` through the kernel's `kernel.workspace_eval` and says its output;
  * - `call <method> <JSON params>`: the host calls the protocol method through `kernel.call` and says its result as
- *   JSON, or `error <code>: <message>`.
+ *   JSON, or `error <code>: <message>` followed by ` <details as JSON>` when the failure has details;
+ * - `max depth`: the host says `max depth: <n>`, the `maxDepth` of its init (AGT-411).
  *
  * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start; `fail-init-released`
  * fails it once a file `.release-init` exists in its folder (a test does what it must while the start is pending).
@@ -32,8 +33,11 @@ import { RpcFailure } from "../../src/rpc.ts";
 import { serveHost } from "../../src/supervisor.ts";
 
 let prompts = 0;
+/** `ThreadInit.maxDepth` of this start. */
+let maxDepth = 0;
 
 const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
+  maxDepth = init.maxDepth;
   if ("id" in init.model && init.model.id === "fail-init") throw new Error("the fake cannot start this model");
   if ("id" in init.model && init.model.id === "fail-init-released") {
     const release = `${init.cwd}/.release-init`;
@@ -71,9 +75,12 @@ async function reply(text: string): Promise<string> {
     try {
       return JSON.stringify(await endpoint.call(KernelMethodsForThreads.call, request));
     } catch (error) {
-      return error instanceof RpcFailure ? `error ${error.code}: ${error.message}` : String(error);
+      if (!(error instanceof RpcFailure)) return String(error);
+      const details = error.details === undefined ? "" : ` ${JSON.stringify(error.details)}`;
+      return `error ${error.code}: ${error.message}${details}`;
     }
   }
+  if (text === "max depth") return `max depth: ${maxDepth}`;
   return `echo: ${text}`;
 }
 

@@ -11,10 +11,10 @@ local or remote) picks it up live while the `matugen` theme is selected.
 2. Merge `config.toml` into `~/.config/matugen/config.toml` (the `[config.custom_colors]` entries are required: the
    template uses `success` and `warning`).
 3. Run matugen, e.g. `matugen image ~/wallpaper.png` or `matugen color hex "#6750a4"`.
-4. Select the `matugen` theme once: `:theme matugen` in a window (or `:set theme=matugen`, or `theme = "matugen"`
-   under `[ui]` in `~/.config/omfp-next/config.toml`). With any other theme the daemon keeps the generated theme but the
-   windows do not show it; selecting `matugen` again shows the latest one. Without a generated theme, `matugen` is
-   Synth.
+4. Select the `matugen` theme: `:theme matugen` in a window (or `:set theme=matugen`) until the daemon restarts, and
+   `ctx.settings({ ui: { theme: "matugen" } })` in `~/.config/omfp-next/init.ts` to keep it. With any other theme the
+   daemon keeps the generated theme but the windows do not show it; selecting `matugen` again shows the latest one.
+   Without a generated theme, `matugen` is Synth.
 
 Shells that run matugen for you and add your templates to theirs (DankMaterialShell and its forks, with "Run user
 templates") use absolute paths in `input_path`/`output_path` and do not pass `[config.custom_colors]` to user templates:
@@ -47,8 +47,8 @@ system's, or the forced one), which picks the side. A hand-written theme may als
 Only the roles are needed: gradients, hover, selection, focus, diff and status colors are derived from them in the
 built-in tokens (UI-135, UI-136), so they follow the theme. Fonts, sizes, spacing, radii and density are not part of the
 template; add declarations for `--omfp-font-prose`, `--omfp-font-code`, … to the generated `:root` rule (or the
-template) to change them. The overall text size is the `[ui] font_size` setting of the config file (root font size in
-px, default 17; every rem-based token scales with it).
+template) to change them. The overall text size is the `ui.fontSize` setting (`ctx.settings` in the user's init.ts;
+root font size in px, default 17; every rem-based token scales with it).
 
 ## Token mapping
 

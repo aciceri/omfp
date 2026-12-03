@@ -1,15 +1,16 @@
 /**
  * What a workspace host defines (#396): its declarations (methods, views, widgets, keys, jobs, window modules, the
- * agents' context, shell slots, `tool/before` hooks) and the origin of every plugin that can declare something (an
- * init file, an eval). Declarations of one kind and key stack up: the latest live one wins, and disposing it brings
- * the previous one back. Every change publishes the `Registry` once the current microtask settles, so the removals
- * and additions of one load reach the kernel as one notice when they run in one go, and an unchanged registry is
- * never sent twice.
+ * agents' context, shell slots, `tool/before` hooks, MCP servers, settings) and the origin of every plugin that can
+ * declare something (an init file, an eval). Declarations of one kind and key stack up: the latest live one wins, and
+ * disposing it brings the previous one back (settings are each their own key, merged in declaration order). Every
+ * change publishes the `Registry` once the current microtask settles, so the removals and additions of one load reach
+ * the kernel as one notice when they run in one go, and an unchanged registry is never sent twice.
  */
 
 import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";
 import type { Context, Fiber } from "cordis";
 import type { AgentsContext, InitError, Registry, ToolCall, ToolDecision, ViewSpec } from "../contracts.ts";
+import type { DeclaredSettings } from "./settings.ts";
 
 /** Answers `workspace.call` for one method; `params` comes from the wire, unchecked. */
 export type MethodHandler<P = unknown> = (params: P) => unknown;
@@ -98,6 +99,7 @@ export class Declarations {
   readonly slots: Stacks<string>;
   readonly toolHooks: Stacks<ToolHook>;
   readonly mcp: Stacks<Record<string, unknown>>;
+  readonly settings: Stacks<DeclaredSettings>;
   private errors: InitError[] = [];
   private scheduled = false;
   private sent: string | undefined;
@@ -114,6 +116,7 @@ export class Declarations {
     this.slots = new Stacks(changed);
     this.toolHooks = new Stacks(changed);
     this.mcp = new Stacks(changed);
+    this.settings = new Stacks(changed);
   }
 
   /** Replaces the errors of the last load of the init files. */
@@ -146,6 +149,7 @@ export class Declarations {
       slots: this.slots.sorted().map(([name, { value, origin }]) => ({ name, ref: value, origin })),
       toolHooks: this.toolHooks.live().map(([, { origin }]) => ({ origin })),
       mcp: this.mcp.sorted().map(([name, { value, origin }]) => ({ name, config: value, origin })),
+      settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),
       errors: this.errors,
     };
   }

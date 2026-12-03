@@ -29,6 +29,7 @@ import {
   toolExecutionUpdateEvent,
 } from "../../../core/src/wire.ts";
 import type { ThreadInit } from "../../src/contracts.ts";
+import { DEFAULT_MAX_DEPTH } from "../../src/workspace/settings.ts";
 
 /** The decoder of each pi event type the host forwards. */
 const PI_EVENTS: Record<string, Decoder<unknown>> = {
@@ -106,6 +107,7 @@ export class PiSandbox {
       sessionDir: join(this.root, "sessions"),
       agentDir: join(this.root, "agent"),
       model: { faux: script },
+      maxDepth: DEFAULT_MAX_DEPTH,
     };
   }
 

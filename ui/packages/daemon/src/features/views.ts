@@ -4,7 +4,8 @@
  * (PRT-080..082) — which never write a file and last until the workspace's next `workspaces.reload_init` or change of
  * its declared views (decision 5: declarations are owned by code), and `workspaces.reload_init`, which evaluates the
  * workspace's init files again (Emacs' `load-file`: editing them does nothing by itself), forgets the live changes and
- * answers what loaded and what failed.
+ * answers what loaded and what failed. Every `workspaces.reload_init` also loads the user's init file again in the
+ * user host and drops the runtime changes of `settings.set` (`settings.ts`, DMN-1206).
  */
 
 import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import { WorkspaceMethods, type WorkspaceReady } from "../contracts.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { RpcFailure } from "../rpc.ts";
+import { reloadUserInit } from "./settings.ts";
 import { hubOf } from "./views/hub.ts";
 import {
   checkManifest,
@@ -139,6 +141,12 @@ export function install(k: KernelContext): void {
     const params = new Params("workspaces.reload_init", raw ?? {});
     const workspaceId = params.optionalString("workspaceId");
     const targets = workspaceId === undefined ? k.workspaces.list() : [k.workspaces.require(workspaceId)];
+    const user = reloadUserInit(k).then(
+      (ready) => {
+        for (const { file, message } of ready?.errors ?? []) k.log(`user host: ${file} failed to load: ${message}`);
+      },
+      (error: unknown) => k.log(`user host: ${error instanceof Error ? error.message : String(error)}`),
+    );
     const workspaces = await Promise.all(
       targets.map(async (workspace): Promise<ReloadedWorkspace> => {
         const ready = (await k.workspaces.call(workspace.id, WorkspaceMethods.reload, null)) as WorkspaceReady;
@@ -149,6 +157,7 @@ export function install(k: KernelContext): void {
         return { workspaceId: workspace.id, loaded: ready.loaded, errors: ready.errors };
       }),
     );
+    await user;
     return { workspaces };
   });
 }

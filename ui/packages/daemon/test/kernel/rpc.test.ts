@@ -1,0 +1,49 @@
+// The host port's failures (rpc.ts): a protocol failure keeps its code and its details across the port, so the caller
+// on the other side (an agent's `kernel.call`, the kernel calling a host) can recover from it.
+
+import { expect, test } from "bun:test";
+import { ProtocolError, toErrorBody } from "../../src/kernel/errors.ts";
+import { Endpoint, RpcFailure } from "../../src/rpc.ts";
+
+/** Two endpoints wired to each other, as the kernel and a host are through a worker's port. */
+function connected(): { caller: Endpoint; callee: Endpoint } {
+  // Each side's `postMessage` delivers to the other side later, through a structured clone as a worker's port does.
+  const caller: Endpoint = new Endpoint({
+    postMessage: (message) => queueMicrotask(() => callee.receive(structuredClone(message))),
+  });
+  const callee: Endpoint = new Endpoint({
+    postMessage: (message) => queueMicrotask(() => caller.receive(structuredClone(message))),
+  });
+  return { caller, callee };
+}
+
+test("a protocol failure crosses the port with its code and details", async () => {
+  const { caller, callee } = connected();
+  callee.handle("threads.create", () => {
+    throw new ProtocolError({ code: "omp_error", message: "prompt refused", details: { threadId: "t1" } });
+  });
+  const failure = await caller.call("threads.create", {}).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(RpcFailure);
+  if (!(failure instanceof RpcFailure)) return;
+  expect([failure.code, failure.message, failure.details]).toEqual(["omp_error", "prompt refused", { threadId: "t1" }]);
+  // Back on the kernel's side, the window gets the same error body.
+  expect(toErrorBody(failure)).toEqual({ code: "omp_error", message: "prompt refused", details: { threadId: "t1" } });
+});
+
+test("a failure without details crosses the port without them, an unexpected error becomes internal", async () => {
+  const { caller, callee } = connected();
+  callee.handle("plain", () => {
+    throw new RpcFailure("not_found", "no such thing");
+  });
+  callee.handle("crash", () => {
+    throw new TypeError("boom");
+  });
+  const plain = await caller.call("plain", null).catch((error: unknown) => error);
+  expect(plain instanceof RpcFailure && [plain.code, plain.details]).toEqual(["not_found", undefined]);
+  expect(toErrorBody(plain)).toEqual({ code: "not_found", message: "no such thing" });
+  const crash = await caller.call("crash", null).catch((error: unknown) => error);
+  expect(crash instanceof RpcFailure && [crash.code, crash.message]).toEqual(["internal", "boom"]);
+});

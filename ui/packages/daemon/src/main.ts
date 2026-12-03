@@ -11,9 +11,10 @@
  *
  * Its places sit beside the current omfp's, never on them: data `~/.local/share/omfp-next`, workspaces root
  * `~/.omfp-next` (every visible directory in it is a workspace, plus each `--workspace`; created if missing), config
- * folder `~/.config/omfp-next` (`config.toml`, `theme.css`) with the user init file `<config>/init.ts` unless
- * `--user-init` names another, listening on `127.0.0.1:7414`. The token is `--token`, else the one kept in
- * `<data>/token` (made on the first start), so the UI's URL stays the same across restarts.
+ * folder `~/.config/omfp-next` (`theme.css`, and the user init file `init.ts` unless `--user-init` names another: the
+ * settings are declared there with `ctx.settings`, no other config file is read), listening on `127.0.0.1:7414`. The
+ * token is `--token`, else the one kept in `<data>/token` (made on the first start), so the UI's URL stays the same
+ * across restarts.
  *
  * It sets `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR=<data>/pi-agent` before any host starts (pi reads them process-wide),
  * starts the daemon, prints `ws://<host>:<port>/api/ws <token>` on one line of stdout (as the Rust `test_daemon`

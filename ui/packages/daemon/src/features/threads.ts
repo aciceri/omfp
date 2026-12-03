@@ -26,6 +26,7 @@ import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { BASH_CALL_DEADLINE_MS, SessionOps } from "../pi/features/session-ops/api.ts";
 import { RpcFailure } from "../rpc.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
+import { createdChoice, rememberCreatedChoice } from "./auth/models.ts";
 import { recordPrompt } from "./history.ts";
 import { installAgentMethods } from "./threads/agent.ts";
 import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts";
@@ -127,6 +128,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   const mode =
     optionalApprovalMode(params, call) ??
     (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
+  const choice = await createdChoice(k, params);
   const fresh = target.optionalObject("new");
   let created: WorkspaceRuntime | undefined;
   if (fresh !== undefined) {
@@ -149,6 +151,8 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" },
   });
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
+  // Before its host starts: the host applies it, so the first prompt runs on the chosen model.
+  rememberCreatedChoice(k, thread.id, choice);
   if (text !== "") {
     try {
       await thread.start();

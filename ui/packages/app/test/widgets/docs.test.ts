@@ -96,7 +96,7 @@ describe("views and init files for agents", () => {
       "### Window modules",
       '`ctx.window.load("./window.tsx")` has every window on the workspace import a module',
       "| `command(command)` |",
-      "applied after the defaults, the user's `[keymap]` and the init files' `ctx.keys`",
+      "applied after the defaults, the user's daemon-wide bindings and the init files' `ctx.keys`",
       '`on(event, listener)` | `"attention"`',
       "shows in a banner naming the",
       "`:describe-key`",

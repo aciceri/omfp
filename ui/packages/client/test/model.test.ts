@@ -230,7 +230,7 @@ describe("model", () => {
     expect(model.applySubscribed(INDEX_TOPIC, snapshot("i2", 1, broken)).ok).toBe(false);
   });
 
-  // spec: DMN-1063, UI-097
+  // spec: PRT-453, UI-097
   test("the index carries the UI settings and follows settings changes", () => {
     const model = new Model();
     expect(model.index.settings).toEqual({ ui: {}, keymap: [], error: null });
@@ -242,8 +242,9 @@ describe("model", () => {
 
     const settings = {
       ui: { density: "normal", fonts: { prose: "Literata, serif" } },
-      keymap: [{ mode: "normal", keys: "Space t", command: "theme.set" }],
-      error: "config.toml: unknown field `densty`",
+      keymap: [{ mode: "normal", keys: "Space t", command: "view.switch", args: ["review"] as string[] }],
+      agents: { maxDepth: 3 },
+      error: "/home/u/.config/omfp-next/init.ts: settings: unknown key `ui.densty`",
     } as const;
     const changed = indexFrame("i1", 2, {
       kind: "settings_changed",

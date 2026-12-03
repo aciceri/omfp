@@ -66,7 +66,7 @@ export const init = {
     /** Where a binding comes from. */
     sources: {
       default: "default keymap",
-      config: "[keymap] of the daemon's config file",
+      config: "the daemon's settings: the user's init.ts (ctx.keys.bind) or :set",
       workspace: "the workspace's .omfp/keymap.json",
       "init:user": "the user's init.ts",
       "init:workspace": "the workspace's .omfp/init.ts",

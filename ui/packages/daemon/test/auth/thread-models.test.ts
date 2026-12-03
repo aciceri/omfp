@@ -142,3 +142,46 @@ test("the daemon stores what a thread was set with, for its own host only", asyn
     removeDir(daemon);
   }
 });
+
+// spec: DMN-958
+test("threads.create's model and thinking level are the new thread's from its start", async () => {
+  const daemon = await testDaemon({
+    model: { faux: SCRIPT },
+    threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+    timing: { deadlineMs: 15_000, heartbeatMs: 500, maxRestarts: 3, restartWindowMs: 60_000 },
+  });
+  // A stored key, so the host can switch to the model; nothing here sends a prompt to it.
+  mkdirSync(join(daemon.dataDir, "pi-agent"), { recursive: true });
+  writeFileSync(
+    join(daemon.dataDir, "pi-agent", "auth.json"),
+    JSON.stringify({ anthropic: { type: "api_key", key: "sk-test" } }),
+  );
+  const socket = await RawSocket.ready(daemon.daemon);
+  try {
+    const index = resultOf(await socket.request("subscribe", { topic: "index" })) as {
+      state: { workspaces: { id: string }[]; threads: unknown[] };
+    };
+    const workspace = { id: index.state.workspaces[0]?.id };
+    expect(await socket.request("threads.create", { workspace, model: "anthropic/no-such-model" })).toMatchObject({
+      ok: false,
+      error: { code: "bad_request" },
+    });
+    expect(await socket.request("threads.create", { workspace, thinkingLevel: "loud" })).toMatchObject({
+      ok: false,
+      error: { code: "bad_request" },
+    });
+    const { id: threadId } = resultOf(
+      await socket.request("threads.create", { workspace, model: "anthropic/claude-opus-5-5", thinkingLevel: "low" }),
+    ) as { id: string };
+    const state = resultOf(await socket.request("thread.state", { threadId })) as {
+      model: { provider: string; id: string } | null;
+      thinkingLevel: string;
+    };
+    expect(state.model).toMatchObject({ provider: "anthropic", id: "claude-opus-5-5" });
+    expect(state.thinkingLevel).toBe("low");
+  } finally {
+    socket.close();
+    await daemon.stop();
+    removeDir(daemon);
+  }
+});

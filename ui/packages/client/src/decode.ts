@@ -196,8 +196,7 @@ function isSettings(value: unknown): value is Settings {
   return (
     isObject(value) &&
     isObject(value.ui) &&
-    Array.isArray(value.keymap) &&
-    value.keymap.every(isKeymapEntry) &&
+    isWorkspaceKeymap(value.keymap) &&
     (value.error === null || typeof value.error === "string")
   );
 }

@@ -1,20 +1,25 @@
 /**
  * Models of a thread, kernel side (DMN-943..DMN-945): `thread.models`, `thread.set_model`, `thread.thinking_levels` and
  * `thread.set_thinking` go to the thread's host (started when needed, `pi/features/models.ts`); a model or thinking level
- * the host applied is stored (only what was set: a thread never set keeps following the daemon's default model) in the table `thread_models`, which the host reads back when it starts
- * (`models.thread_choice`, its own thread only), so a thread keeps its choice across restarts.
+ * the host applied is stored (only what was set: a thread never set keeps following the daemon's default model) in the
+ * table `thread_models`, which the host reads back when it starts (`models.thread_choice`, its own thread only), so a
+ * thread keeps its choice across restarts. `threads.create`'s `model` and `thinkingLevel` are stored the same way
+ * before the new thread's host starts (`createdChoice`, `rememberCreatedChoice`), so its first prompt uses them.
  */
 
+import { join } from "node:path";
 import type { AvailableModels, Empty } from "@omfp/protocol";
 import type { KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import { LONG_CALL_DEADLINE_MS } from "../../kernel/threads.ts";
 import {
+  isLevel,
   type ModelChoiceState,
   ModelHostMethods,
   STORED_CHOICE_METHOD,
   type StoredModelChoice,
 } from "../../pi/features/models.ts";
+import { createModelRuntime } from "../../pi/models.ts";
 import { RpcFailure } from "../../rpc.ts";
 
 const MIGRATIONS = [
@@ -25,6 +30,37 @@ const MIGRATIONS = [
     thinking_level TEXT
   )`,
 ];
+
+/** `threads.create`'s `model` (`provider/id` of pi's catalog) and `thinkingLevel`, checked; `undefined` fields absent. */
+export async function createdChoice(k: KernelContext, params: Params): Promise<Partial<StoredModelChoice>> {
+  const choice: Partial<StoredModelChoice> = {};
+  const model = params.optionalString("model");
+  if (model !== undefined) {
+    const slash = model.indexOf("/");
+    const provider = model.slice(0, slash);
+    const modelId = model.slice(slash + 1);
+    if (slash <= 0 || modelId === "") throw params.invalid("`model` must be `provider/id`");
+    const runtime = await createModelRuntime(join(k.paths.dataDir, "pi-agent"));
+    if (runtime.getModel(provider, modelId) === undefined) throw params.invalid(`unknown model \`${model}\``);
+    choice.provider = provider;
+    choice.modelId = modelId;
+  }
+  const level = params.raw("thinkingLevel");
+  if (level !== undefined && level !== null) {
+    if (typeof level !== "string" || !isLevel(level))
+      throw params.invalid(`unknown thinking level \`${String(level)}\``);
+    choice.thinkingLevel = level;
+  }
+  return choice;
+}
+
+/** Stores the choice of a thread just created, which its host applies when it starts. */
+export function rememberCreatedChoice(k: KernelContext, threadId: string, choice: Partial<StoredModelChoice>): void {
+  if (choice.modelId === undefined && choice.thinkingLevel === undefined) return;
+  k.store.db
+    .query("INSERT OR REPLACE INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?, ?, ?, ?)")
+    .run(threadId, choice.provider ?? null, choice.modelId ?? null, choice.thinkingLevel ?? null);
+}
 
 export function installThreadModels(k: KernelContext): void {
   k.store.migrate("models", MIGRATIONS);

@@ -101,6 +101,7 @@ type ThinkingLevel = Parameters<AgentSession["setThinkingLevel"]>[0];
 
 const LEVELS: readonly string[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] satisfies ThinkingLevel[];
 
-function isLevel(level: string): level is ThinkingLevel {
+/** Whether `level` is one of pi's thinking levels. */
+export function isLevel(level: string): level is ThinkingLevel {
   return LEVELS.includes(level);
 }

@@ -1,7 +1,7 @@
 /**
  * The methods managing threads as a whole: `threads.list`, `threads.update` (title, approval mode), `threads.archive`
  * / `threads.unarchive` (an archived thread stops, keeps its place and shows `archivedAt`; archived longer than
- * `[daemon] delete_archived_after` it is deleted, DMN-1061), `threads.delete` (its sessions go too),
+ * `daemon.deleteArchivedAfter` it is deleted, DMN-1061), `threads.delete` (its sessions go too),
  * `threads.reorder` (within its workspace, DMN-282, or into another one while its agent is idle, DMN-1069: its host
  * stops and starts there next time; places are 0, 1, … in every workspace) and `threads.fork` (DMN-1072).
  */
@@ -129,7 +129,7 @@ export async function deleteThread(k: KernelContext, thread: ThreadRuntime): Pro
   await rm(dirname(thread.sessionDir), { recursive: true, force: true });
 }
 
-/** Deletes the threads archived for longer than `[daemon] delete_archived_after` (DMN-395). */
+/** Deletes the threads archived for longer than `daemon.deleteArchivedAfter` (DMN-395). */
 export async function deleteExpired(k: KernelContext, now: number): Promise<void> {
   const keep = await deleteArchivedAfterMs(k);
   if (keep === undefined) return;

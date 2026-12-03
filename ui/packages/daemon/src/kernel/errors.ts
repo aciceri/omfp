@@ -26,10 +26,13 @@ function isErrorCode(code: string): code is ErrorCode {
   return Object.hasOwn(ERROR_CODES, code);
 }
 
-/** An error answered with exactly this body, `details` included (e.g. the thread a failed first prompt created). */
-export class ProtocolError extends Error {
+/**
+ * An error answered with exactly this body, `details` included (e.g. the thread a failed first prompt created). It is
+ * an `RpcFailure`, so a host calling through `kernel.call` gets its code and details too.
+ */
+export class ProtocolError extends RpcFailure {
   constructor(readonly body: ErrorBody) {
-    super(body.message);
+    super(body.code, body.message, body.details);
     this.name = "ProtocolError";
   }
 }
@@ -38,9 +41,11 @@ export class ProtocolError extends Error {
 export function toErrorBody(error: unknown): ErrorBody {
   if (error instanceof ProtocolError) return error.body;
   if (error instanceof RpcFailure) {
-    return isErrorCode(error.code)
+    if (!isErrorCode(error.code)) return { code: "internal", message: `${error.code}: ${error.message}` };
+    // A host's failure keeps its details across the port, as the window sees the same error from the kernel.
+    return error.details === undefined
       ? { code: error.code, message: error.message }
-      : { code: "internal", message: `${error.code}: ${error.message}` };
+      : { code: error.code, message: error.message, details: error.details };
   }
   return { code: "internal", message: error instanceof Error ? error.message : String(error) };
 }

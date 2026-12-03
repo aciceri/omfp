@@ -171,8 +171,9 @@ function lifecycles(events: ThreadEvent[]) {
   );
 }
 
-async function start(prompt: string) {
-  const t = thread(sandbox.init(SCRIPT));
+async function start(prompt: string, maxDepth?: number) {
+  const init = sandbox.init(SCRIPT);
+  const t = thread(maxDepth === undefined ? init : { ...init, maxDepth });
   await t.host.start();
   await t.host.call(ThreadMethods.prompt, { text: prompt });
   return t;
@@ -257,6 +258,27 @@ test("a subagent starts its own, which cannot go deeper; it ends only after thei
   ]);
   const leaf = t.events.find((event) => event.kind === "subagent_lifecycle" && event.payload.id === "Middle.Leaf");
   expect(leaf?.kind === "subagent_lifecycle" ? leaf.payload.parentToolCallId : undefined).toBe("call_middle");
+});
+
+// spec: AGT-411
+test("with agents.maxDepth 1 the thread starts subagents, which cannot start their own", async () => {
+  const t = await start("spawn probe", 1);
+  const { text } = await answer(t, "parent saw 1");
+  expect(text).toContain("probe has task: false");
+});
+
+// spec: AGT-411
+test("with agents.maxDepth 3 a subagent's subagent starts a third level, which cannot go deeper", async () => {
+  const t = await start("spawn three levels", 3);
+  const { text } = await answer(t, "parent saw 1");
+  expect(text).toContain("Subagent `Top` (task) completed");
+  expect(text).toContain("Subagent `Top.Middle.Leaf` (task) completed");
+  expect(text).toContain("leaf has task: false");
+  expect(lifecycles(t.events).filter((entry) => entry.status !== "started")).toEqual([
+    { id: "Top.Middle.Leaf", status: "completed" },
+    { id: "Top.Middle", status: "completed" },
+    { id: "Top", status: "completed" },
+  ]);
 });
 
 // spec: AGT-386

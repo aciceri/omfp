@@ -6,7 +6,8 @@
  *   starts a turn. A result that ends while the session's run streams is held until that run settled (a `task_wait`
  *   of the run may still take it then, so the session never reads it twice); those held together come as one message.
  * - A subagent is a pi session of its own: same cwd, model runtime and thread features as the thread (so the same
- *   tools, `task` included below the depth limit), its agent's system prompt (and the call's shared `context`)
+ *   tools, `task` included below the depth limit: `ThreadInit.maxDepth`, the workspace's `agents.maxDepth` when the
+ *   host started), its agent's system prompt (and the call's shared `context`)
  *   appended to pi's, its own session files in `<sessionDir>/subagents/<id>/`. Its first prompt is its task. It ends
  *   once its run settled with no subagent of its own still running and no result of theirs still being delivered; its
  *   result is its last assistant message.
@@ -48,8 +49,6 @@ import {
   type UserAgentsDir,
 } from "./contract.ts";
 
-/** Sessions at this depth (the thread's own is 0) start no subagents: they have no `task` tool. */
-export const MAX_DEPTH = 2;
 /** `customType` of the message that delivers a subagent's result to the session that started it. */
 export const RESULT_MESSAGE = "subagent_result";
 /** Recent tool calls a subagent's progress lists. */
@@ -396,7 +395,7 @@ export class Subagents {
       name: SUBAGENTS_FEATURE,
       extension: (pi) => {
         subagent.pi = pi;
-        if (depth < MAX_DEPTH) this.installTools(pi, this, own);
+        if (depth < this.host.init.maxDepth) this.installTools(pi, this, own);
       },
     };
     // Imported here: the feature list includes this feature, so a static import would be an import cycle.

@@ -1,5 +1,6 @@
 // The declarations of init files and evals as the kernel sees them: the `workspace.registry` notice with each
-// declaration's origin, reloads that leave no duplicate behind, the `tool/before` chain and the runs of `run` jobs.
+// declaration's origin, reloads that leave no duplicate behind, the `tool/before` chain, the runs of `run` jobs and
+// the settings each file declares.
 
 import { expect, test } from "bun:test";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ export default (ctx) => {
   ctx.agents.context({ agentsFiles: "self" });
   ctx.shell.slot("main", "omfp:chat");
   ctx.on("tool/before", (call) => (call.tool === "bash" && call.args.command.startsWith("rm") ? "deny" : undefined));
+  ctx.settings({ ui: { skin: "boring" }, agents: { maxDepth: 1 } });
 };
 `;
 
@@ -38,6 +40,7 @@ export default (ctx) => {
   ctx.shell.slot("left", "./ui/left.tsx");
   ctx.mcp.define("tools", { command: "tools-server", args: ["--stdio"], cwd: "./mcp" });
   ctx.on("tool/before", (call) => (call.tool === "bash" ? { ask: "Run " + call.args.command + "?" } : undefined));
+  ctx.settings({ agents: { maxDepth: 3 } });
 };
 `;
 
@@ -48,6 +51,7 @@ async function declared(ws: Workspace): Promise<Registry> {
   return ws.registry.when((registry) => registry.toolHooks.length === 2);
 }
 
+// spec: DMN-1203
 test("every declaration reaches the registry with its origin and absolute paths", async () => {
   const ws = workspace();
   const registry = await declared(ws);
@@ -103,6 +107,10 @@ test("every declaration reaches the registry with its origin and absolute paths"
       },
     ],
     errors: [],
+    settings: [
+      { declared: { ui: { skin: "boring" }, agents: { maxDepth: 1 } }, origin: ws.userInit },
+      { declared: { agents: { maxDepth: 3 } }, origin: ws.initFile },
+    ],
   });
 });
 
@@ -159,4 +167,21 @@ test("a declaration that is not plain data fails its init file, not the host", a
   expect(ready.errors.map((error) => error.file)).toEqual([ws.initFile]);
   expect(ready.errors[0]?.message).toContain("views.define(v): not plain data");
   expect(await ws.eval("return 1;")).toEqual({ output: "1" });
+});
+
+// spec: DMN-1203
+// spec: DMN-1204
+test("a wrong setting, or a daemon-wide one outside the user's init file, fails its declaring file", async () => {
+  const ws = workspace();
+  ws.write(ws.userInit, `export default (ctx) => { ctx.settings({ ui: { fontSize: 40 } }); };`);
+  ws.write(ws.initFile, `export default (ctx) => { ctx.settings({ ui: { theme: "nord" } }); };`);
+  const ready = await ws.start({ userInit: true });
+  expect(ready.errors.map(({ file, message }) => [file, message.split("\n")[0]])).toEqual([
+    [ws.userInit, expect.stringContaining("settings: `ui.fontSize` must be between 10 and 28 (px)")],
+    [ws.initFile, expect.stringContaining("settings: `ui` and `daemon` apply to the whole daemon")],
+  ]);
+  ws.write(ws.initFile, `export default (ctx) => { ctx.settings({ agents: { maxDepth: 9 } }); };`);
+  expect((await ws.reload()).errors[1]?.message).toContain("`agents.maxDepth` must be a whole number from 1 to 8");
+  expect(await ws.eval(`ctx.settings({ agents: { maxDepth: 2 } }); return 1;`)).toEqual({ output: "1" });
+  expect((await rejection(ws.eval(`ctx.settings({ keymap: [] });`))).message).toContain("bind keys with ctx.keys.bind");
 });

@@ -28,7 +28,7 @@ interface Slot {
   error: string | undefined;
 }
 
-/** The chain of init files of one workspace host. */
+/** The chain of init files of one workspace host (or of the user host: the user's init file alone). */
 export class InitFiles {
   private readonly slots: Slot[];
   private queue: Promise<unknown> = Promise.resolve();
@@ -38,6 +38,11 @@ export class InitFiles {
     private readonly origins: Origins,
     private readonly loader: Loader,
     files: string[],
+    /**
+     * Whether a plugin waiting for services is an error (it is in a workspace host; in the user host it waits for
+     * `omfp` or `call`, which only workspaces have, DMN-1205).
+     */
+    private readonly waitingFails = true,
   ) {
     this.slots = files.map((file) => ({ file, fiber: undefined, forget: undefined, error: undefined }));
   }
@@ -98,7 +103,9 @@ export class InitFiles {
       await this.unload(slot);
       return;
     }
-    if (fiber.state === PENDING) slot.error = `waits for services: ${Object.keys(fiber.inject).join(", ")}`;
+    if (fiber.state === PENDING && this.waitingFails) {
+      slot.error = `waits for services: ${Object.keys(fiber.inject).join(", ")}`;
+    }
   }
 
   private async unload(slot: Slot): Promise<void> {

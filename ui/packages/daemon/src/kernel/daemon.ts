@@ -45,7 +45,7 @@ export interface DaemonOptions {
   workspaces?: string[];
   /** The workspaces root, created if missing: every visible directory in it is a workspace; default: none. */
   home?: string;
-  /** The user's config folder (`config.toml`, `theme.css`); default: none (settings in memory, no user theme). */
+  /** The user's config folder (`theme.css`); default: none (no user theme file: `theme.set` keeps it in memory). */
   configDir?: string;
   /** Default `127.0.0.1`. */
   hostname?: string;
@@ -60,7 +60,10 @@ export interface DaemonOptions {
    * a browser sends, e.g. `https://omfp.example.ts.net`.
    */
   allowedOrigins?: string[];
-  /** The user's init file, loaded in every workspace host before the workspace's own; default: none. */
+  /**
+   * The user's init file, loaded in every workspace host before the workspace's own, and alone in the user host
+   * (its daemon-wide settings, DMN-1205); default: none.
+   */
   userInit?: string;
   /** The model of every thread; without one, threads cannot start. */
   model?: ModelChoice;
@@ -68,6 +71,8 @@ export interface DaemonOptions {
   threadHost?: URL | string;
   /** The workspace host's module; default `src/hosts/workspace.ts`. Tests pass a fake. */
   workspaceHost?: URL | string;
+  /** The user host's module; default `src/hosts/user.ts`. */
+  userHost?: URL | string;
   /** Deadlines and restart policy of every host. */
   timing?: Partial<HostTiming>;
   /** What a client may have buffered before its topics are dropped with `resync_required`. */
@@ -123,6 +128,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       model: options.model,
       threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
       workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
+      userHost: options.userHost ?? new URL("../hosts/user.ts", import.meta.url),
       timing: { ...DEFAULT_TIMING, ...options.timing },
       log: options.log ?? (() => {}),
     });

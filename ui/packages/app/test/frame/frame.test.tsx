@@ -1178,8 +1178,8 @@ describe("daemon settings", () => {
     expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Invalid value for density: huge"]);
   });
 
-  // spec: UI-097
-  test("a config file error shows a banner until the file is valid again", () => {
+  // spec: UI-097, UI-1062
+  test("a failed user init file shows a banner until it loads again", () => {
     const { client, flush } = setup();
     client.indexEvents({ kind: "settings_changed", settings: settings({}, [], "line 3: unknown key `colour`") });
     flush();

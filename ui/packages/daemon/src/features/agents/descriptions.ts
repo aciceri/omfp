@@ -72,9 +72,12 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "card.answer":
     "Ends the wait of a thread's `omfp_card` call with a submitted value or a cancel; `already_resolved` when the call does not wait (PRT-224).",
   "theme.get": "The user's theme CSS (DMN-075).",
-  "theme.set": "Replaces the user's theme CSS; `null` restores the built-in themes (DMN-075).",
-  "settings.get": "The UI settings of the config file (DMN-009, UI-097).",
-  "settings.set": "Merges UI settings into the config file, written back with its comments (DMN-009).",
+  "theme.set":
+    "Replaces the user's theme CSS (the config folder's `theme.css`); `null` restores the built-in themes (DMN-075).",
+  "settings.get":
+    "The effective daemon-wide settings: what the user's init.ts declares (`ctx.settings`, `ctx.keys.bind`) with the runtime changes over it (DMN-1206, UI-097).",
+  "settings.set":
+    "Applies settings at once until the daemon restarts or the next `workspaces.reload_init`; nothing is written: to keep a value, declare it with `ctx.settings` in the user's init.ts (DMN-1206).",
   "views.set": "Writes the workspace's views manifest, `.omfp/views.json` (DMN-083).",
   "widgets.copy": "Copies a built-in or user widget into the workspace's `.omfp/widgets/` (DMN-087).",
   "widgets.state_set": "Stores one key of a widget instance's state (DMN-086).",
@@ -135,7 +138,7 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "workspace.call":
     "Calls a method the workspace's init files or evals define (`ctx.methods.define`) with `params` (PRT-331).",
   "workspaces.reload_init":
-    "Evaluates the init files of the workspace (every workspace without `workspaceId`) again and answers what loaded and what failed (PRT-330).",
+    "Evaluates the init files of the workspace (every workspace without `workspaceId`) again, and the user's init file in the user host (dropping the runtime changes of `settings.set`), and answers what loaded and what failed (PRT-330, DMN-1206).",
   "workspaces.check":
     "Checks the workspace's init files and widgets without touching what runs: type-check, a dry run in a throwaway host, every declared widget rendered out of sight in an open window; answers a Markdown report (AGT-342).",
   "mcp.tools": "The tools of a workspace's remote MCP server, listed by the daemon itself, no thread needed (PRT-220).",

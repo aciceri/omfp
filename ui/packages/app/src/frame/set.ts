@@ -1,10 +1,10 @@
 /**
- * `:set <key>=<value>` (UI-097): one setting of the daemon's `[ui]` or `[keymap]`, sent with `settings.set`. Keys:
- * `density`, `font_size` (px, 10..=28), `motion`, `notifications`, `theme` (UI-510), `skin` (UI-794), `recent_threads`
- * (0..=100 or `all`, UI-996), `live_voice` (UI-999), `fonts.prose|ui|code`, `keymap.<keys>` (normal mode) and
- * `keymap.<mode>.<keys>`; a keymap value is a command id, `""` removes the binding. `delete_archived_after` (UI-099) is
- * the daemon's `[daemon]` value: how long a thread stays archived before the daemon deletes it (`<n>m`, `<n>h`, `<n>d`,
- * `<n>w`, `never` or `0`). The daemon still accepts the old `show_xdev_notices` key in its config; nothing reads it.
+ * `:set <key>=<value>` (UI-097): one setting of the daemon's `ui` or keymap, sent with `settings.set`: it lasts until
+ * the daemon restarts or the init files reload (DMN-1206). Keys: `density`, `font_size` (px, 10..=28), `motion`,
+ * `notifications`, `theme` (UI-510), `skin` (UI-794), `recent_threads` (0..=100 or `all`, UI-996), `live_voice`
+ * (UI-999), `fonts.prose|ui|code`, `keymap.<keys>` (normal mode) and `keymap.<mode>.<keys>`; a keymap value is a
+ * command id, `""` removes the binding. `delete_archived_after` (UI-099) is the daemon's `daemon.deleteArchivedAfter`:
+ * how long a thread stays archived before the daemon deletes it (`<n>m`, `<n>h`, `<n>d`, `<n>w`, `never` or `0`).
  */
 
 import type {

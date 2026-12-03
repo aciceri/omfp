@@ -1,23 +1,15 @@
 /**
  * The agent's subagent tools (#396): `task` starts subagents in the background and answers with their ids at once;
  * `task_wait` blocks until the next of them ends, for an agent with nothing else to do. Both are registered in every
- * session that may start subagents (`runtime.ts`, `MAX_DEPTH`); every run of such a session lists the agent kinds
- * found when it starts in a system prompt section (`<subagent-kinds>`).
+ * session that may start subagents (`runtime.ts`, below `ThreadInit.maxDepth`); every run of such a session lists the
+ * agent kinds found when it starts in a system prompt section (`<subagent-kinds>`).
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { JsonObject } from "@omfp/core";
 import { Type } from "typebox";
 import { type AgentDefinition, DEFAULT_AGENT } from "./agents.ts";
-import {
-  MAX_DEPTH,
-  type Owner,
-  Preflight,
-  resultRecord,
-  resultText,
-  type Subagent,
-  type Subagents,
-} from "./runtime.ts";
+import { type Owner, Preflight, resultRecord, resultText, type Subagent, type Subagents } from "./runtime.ts";
 
 /** Name of the tool that starts subagents. */
 export const TASK_TOOL = "task";
@@ -65,7 +57,7 @@ export function installSubagentTools(pi: ExtensionAPI, registry: Subagents, owne
   pi.registerTool({
     name: TASK_TOOL,
     label: "task",
-    description: taskDescription(owner),
+    description: taskDescription(owner, registry.host.init.maxDepth),
     parameters: taskParameters,
     async execute(toolCallId, params) {
       try {
@@ -124,11 +116,12 @@ function endedOf(registry: Subagents, owner: Owner, id: string): Subagent[] {
   return subagent !== undefined && subagent.owner === owner && subagent.status !== "running" ? [subagent] : [];
 }
 
-function taskDescription(owner: Owner): string {
+function taskDescription(owner: Owner, maxDepth: number): string {
+  const deeper = maxDepth - owner.depth - 1;
   const nested =
-    owner.depth + 1 < MAX_DEPTH
-      ? "Subagents can start subagents of their own, one level deeper."
-      : "Subagents you start cannot start subagents of their own.";
+    deeper <= 0
+      ? "Subagents you start cannot start subagents of their own."
+      : `Subagents can start subagents of their own, ${deeper === 1 ? "one level" : `${deeper} levels`} deeper.`;
   return (
     "Delegates work to subagents: one per `tasks[]` item, all running in parallel in the background. Answers at once " +
     "with their ids; each result reaches you as a message when that subagent ends (or through " +

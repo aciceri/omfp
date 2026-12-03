@@ -33,6 +33,7 @@ import { Methods, Topics } from "./registry.ts";
 import { Routes } from "./routes.ts";
 import { Store, type ThreadRow, type WorkspaceRow } from "./store.ts";
 import { ThreadRuntime } from "./threads.ts";
+import { UserHostRuntime } from "./user-host.ts";
 import { Windows } from "./windows.ts";
 import { type HostTiming, topLevelFolders, uniqueName, WorkspaceRuntime } from "./workspaces.ts";
 
@@ -50,6 +51,8 @@ export interface KernelOptions {
   model: ModelChoice | undefined;
   threadHost: URL | string;
   workspaceHost: URL | string;
+  /** The user host's module (DMN-1205). */
+  userHost: URL | string;
   timing: HostTiming;
   log: (line: string) => void;
 }
@@ -64,6 +67,7 @@ export class Kernel implements KernelContext {
   readonly index: IndexTopic;
   readonly threads: ThreadRegistry;
   readonly workspaces: WorkspaceRegistry;
+  readonly user: UserHostRuntime;
   readonly paths: KernelPaths;
   readonly options: Readonly<DaemonOptions>;
   readonly #store: Store;
@@ -91,6 +95,12 @@ export class Kernel implements KernelContext {
     this.index = this.#indexTopic();
     this.threads = this.#threadRegistry();
     this.workspaces = this.#workspaceRegistry();
+    this.user = new UserHostRuntime(config.paths.userInit, {
+      entry: config.userHost,
+      timing: config.timing,
+      dataDir: config.paths.dataDir,
+      log: config.log,
+    });
     this.#loadWorkspaces(Date.now());
     for (const row of this.#store.threads()) {
       const workspace = this.#workspaces.get(row.workspaceId);
@@ -120,6 +130,7 @@ export class Kernel implements KernelContext {
   /** Starts every workspace host; one that fails is restarted by its supervisor, or answers calls with its error. */
   start(): void {
     this.#started = true;
+    this.user.start();
     for (const workspace of this.#workspaces.values()) workspace.host.start().catch(() => {});
   }
 
@@ -140,6 +151,7 @@ export class Kernel implements KernelContext {
       }
     }
     for (const thread of this.#threads.values()) thread.close();
+    this.user.stop();
     for (const workspace of this.#workspaces.values()) workspace.host.stop();
     await Promise.all(pending);
     this.#store.close();
@@ -274,7 +286,7 @@ export class Kernel implements KernelContext {
     return {
       workspaces: this.#ordered().map((workspace) => this.workspaces.dto(workspace)),
       threads: [...this.#threads.values()].map((thread) => thread.summary()),
-      // No user theme or config file yet: the values a daemon without them sends.
+      // Before the user host and the theme file loaded: the values a daemon without them sends.
       theme: { css: null },
       settings: { ui: {}, keymap: [], error: null },
       init: null,

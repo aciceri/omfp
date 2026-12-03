@@ -6,6 +6,7 @@
 
 import type { ThreadEvent } from "@omfp/core";
 import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";
+import type { DeclaredSettings } from "./workspace/settings.ts";
 
 // ── Thread host: one pi session ──────────────────────────────────────────────────────────────────────────────────
 
@@ -30,6 +31,11 @@ export interface ThreadInit {
   /** pi's agent directory of this daemon (credentials, settings); never the user's `~/.pi/agent`. */
   agentDir: string;
   model: ModelChoice;
+  /**
+   * Sessions at this depth (the thread's own is 0) start no subagents: the workspace's `agents.maxDepth` when the
+   * host starts (AGT-411).
+   */
+  maxDepth: number;
 }
 
 /** What a thread host's `init` answers. */
@@ -105,6 +111,18 @@ export interface WorkspaceInit {
    * the host. The kernel keeps it below its own call and heartbeat deadline. Default 1000.
    */
   evalTimeoutMs?: number;
+}
+
+/**
+ * Init data of the user host (DMN-1205): the workspace host's machinery without a workspace, loading the user's init
+ * file alone so the kernel has its daemon-wide declarations (`ctx.settings`, `ctx.keys.bind`). It answers `init` and
+ * `workspace.reload` with a `WorkspaceReady` and sends `workspace.registry` notices; nothing else.
+ */
+export interface UserInit {
+  /** The user's init file (`~/.config/omfp-next/init.ts` by default); an absent file declares nothing. */
+  userInit: string;
+  /** The host's own cache folder (`<dataDir>/cache/user`), emptied at every start, as `WorkspaceInit.cacheDir`. */
+  cacheDir: string;
 }
 
 /** An init file that failed to load, and why (`<file>:<line>:<column>: …` when the error has a position). */
@@ -266,6 +284,11 @@ export interface Registry {
    * `url`), as declared.
    */
   mcp: { name: string; config: Record<string, unknown>; origin: string }[];
+  /**
+   * Every `ctx.settings` declaration, in declaration order (the user's init file before the workspace's): merged in
+   * that order, later values win (DMN-1203).
+   */
+  settings: { declared: DeclaredSettings; origin: string }[];
   /** The init files that failed at the last load. */
   errors: InitError[];
 }

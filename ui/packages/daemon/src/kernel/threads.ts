@@ -32,6 +32,7 @@ import {
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
+import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { hostFailure } from "./errors.ts";
 import { EventLog } from "./event-log.ts";
 import { sessionHistory } from "./history.ts";
@@ -344,14 +345,16 @@ export class ThreadRuntime {
   #createHost(model: ModelChoice): Host {
     const sessionDir = this.sessionDir;
     mkdirSync(sessionDir, { recursive: true });
-    const init: ThreadInit = {
+    // Read at every start of the host: a reloaded init file's `agents.maxDepth` reaches the next start (AGT-411).
+    const init = (): ThreadInit => ({
       threadId: this.id,
       workspaceId: this.row.workspaceId,
       cwd: this.#workspace.path,
       sessionDir,
       agentDir: join(this.context.dataDir, "pi-agent"),
       model,
-    };
+      maxDepth: this.#workspace.settings().agents?.maxDepth ?? DEFAULT_MAX_DEPTH,
+    });
     return new Host(
       { name: `thread/${this.id}`, entry: this.context.entry, init, ...this.context.timing },
       {

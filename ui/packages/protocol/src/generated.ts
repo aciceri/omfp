@@ -68,6 +68,18 @@ export type AgentSetTitleParams = {
   title: string;
 };
 
+/**
+ * Per-workspace settings of the agents (DMN-1204, AGT-411): the user's init file declares them for every workspace, a
+ * workspace's `.omfp/init.ts` overrides them there; an absent value is the default.
+ */
+export type AgentsSettings = {
+  /**
+   * How deep subagents nest (1..=8, default 2): sessions above this depth (the thread's own is 0) have the `task`
+   * tool. Read when a thread's host starts.
+   */
+  maxDepth?: number | null;
+};
+
 /** `"all"`: no bound on the threads a window keeps (UI-996). */
 export type AllThreads = "all";
 
@@ -336,7 +348,7 @@ export type CreatedBy =
     kind: "job";
   };
 
-/** The `[daemon]` values of the config file that apply without a restart (DMN-396); an absent value is the default. */
+/** Daemon-wide values that apply without a restart (DMN-396); an absent value is the default. */
 export type DaemonSettings = {
   /**
    * How long a thread stays archived before the daemon deletes it (DMN-395, PRT-231): `<n>m`, `<n>h`, `<n>d` or
@@ -880,8 +892,10 @@ export type JobsState = {
   jobs: JobView[];
 };
 
-/** One key binding of the config file's `[keymap]` (UI-097). */
+/** One key binding over the defaults (UI-097): the user's `ctx.keys.bind` (DMN-1205) or a `settings.set` one. */
 export type KeymapEntry = {
+  /** Arguments passed to the command. */
+  args?: string[];
   /** Command id; `""` removes the default binding of `keys`. */
   command: string;
   /** Key sequence, e.g. `g g`, `Ctrl-d`, `Space n`. */
@@ -889,10 +903,7 @@ export type KeymapEntry = {
   mode: KeymapMode;
 };
 
-/**
- * The keymap mode a binding belongs to: `[keymap]` (`normal`, the layer Threads and View mode share),
- * `[keymap.threads]`, `[keymap.view]`, `[keymap.insert]`, `[keymap.cmdline]`.
- */
+/** The keymap mode a binding belongs to: `normal` (the layer Threads and View mode share), `threads`, `view`, `insert` or `cmdline`. */
 export type KeymapMode = "normal" | "threads" | "view" | "insert" | "cmdline";
 
 /** `thread.label` params. */
@@ -1619,13 +1630,16 @@ export type SetModelParams = {
   threadId: string;
 };
 
-/** `settings.set` params: values merged into the config file (DMN-009); absent ones are unchanged. */
+/**
+ * `settings.set` params: values applied over the declared ones until the daemon restarts or the next
+ * `workspaces.reload_init` (DMN-1206); nothing is written. Absent ones are unchanged.
+ */
 export type SetSettingsParams = {
-  /** `[daemon]` values to set that apply without a restart (DMN-396); absent fields are unchanged. */
+  /** Daemon-wide values to set (DMN-396); absent fields are unchanged. */
   daemon?: DaemonSettings | null;
   /** Bindings replacing the ones with the same mode and keys (`command: ""` unbinds the default). */
   keymap?: KeymapEntry[] | null;
-  /** `[ui]` values to set; absent fields are unchanged. */
+  /** UI values to set; absent fields are unchanged. */
   ui?: UiSettings | null;
 };
 
@@ -1658,15 +1672,20 @@ export type SetWidgetStateParams = {
 };
 
 /**
- * UI settings and key bindings the daemon keeps in its config file (DMN-009, UI-097), and the `[daemon]` values a
- * window may change live (DMN-396).
+ * The effective daemon-wide settings (DMN-1205, DMN-1206, UI-097): what the user's init file declares (`ctx.settings`,
+ * `ctx.keys.bind`), with the runtime changes of `settings.set` over it.
  */
 export type Settings = {
-  /** The `[daemon]` values of the config file a window may change live (PRT-231); absent when it sets none. */
+  /** What the user's init file declares for every workspace's agents (DMN-1204); absent when it declares none. */
+  agents?: AgentsSettings | null;
+  /** Daemon-wide values a window may change live (PRT-231); absent when nothing sets them. */
   daemon?: DaemonSettings | null;
-  /** Why the last reload of the config file failed (the previous settings stay); `null` when it is valid. */
+  /** Why the user's init file failed to load in the user host (its settings do not apply); `null` otherwise. */
   error: string | null;
-  /** Bindings over the defaults, in file order; `command: ""` removes a default binding. */
+  /**
+   * Bindings over the defaults: the user's `ctx.keys.bind` in declaration order, then the `settings.set` ones;
+   * `command: ""` removes a default binding.
+   */
   keymap: KeymapEntry[];
   ui: UiSettings;
 };
@@ -2040,7 +2059,7 @@ export type TransientEvent =
     output: number;
   };
 
-/** The `[ui]` table of the config file; an absent value is the default (UI-097). */
+/** The UI's settings; an absent value is the default (UI-097). */
 export type UiSettings = {
   density?: Density | null;
   /** Root font size in px (10..=28, default 17); every rem-based size token scales with it. */

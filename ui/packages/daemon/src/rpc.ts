@@ -5,10 +5,15 @@
  * time.
  */
 
-/** A failure carried across the port: the protocol's error code and a message. */
+/**
+ * A failure carried across the port: the protocol's error code, a message, and the error's `details` when it has some
+ * (e.g. the `threadId` of a thread `threads.create` kept after a refused first prompt), so a caller on the other side
+ * can recover rather than repeat the operation.
+ */
 export interface RpcError {
   code: string;
   message: string;
+  details?: unknown;
 }
 
 /** One frame on the port. */
@@ -23,14 +28,18 @@ export interface Port {
   postMessage(message: unknown): void;
 }
 
-/** Thrown by a handler to answer with a protocol error code instead of `internal`. */
+/** Thrown by a handler to answer with a protocol error code (and its details) instead of `internal`. */
 export class RpcFailure extends Error {
+  readonly details: unknown;
+
   constructor(
     readonly code: string,
     message: string,
+    details?: unknown,
   ) {
     super(message);
     this.name = "RpcFailure";
+    this.details = details;
   }
 }
 
@@ -108,7 +117,7 @@ export class Endpoint {
         this.pending.delete(message.id);
         clearTimeout(pending.timer);
         if (message.ok) pending.resolve(message.value);
-        else pending.reject(new RpcFailure(message.error.code, message.error.message));
+        else pending.reject(new RpcFailure(message.error.code, message.error.message, message.error.details));
         return true;
       }
       case "notice":
@@ -152,7 +161,11 @@ export class Endpoint {
 
 /** The error a thrown value becomes on the port. */
 export function toRpcError(error: unknown): RpcError {
-  if (error instanceof RpcFailure) return { code: error.code, message: error.message };
+  if (error instanceof RpcFailure) {
+    return error.details === undefined
+      ? { code: error.code, message: error.message }
+      : { code: error.code, message: error.message, details: error.details };
+  }
   if (error instanceof Error) return { code: "internal", message: error.message };
   return { code: "internal", message: String(error) };
 }

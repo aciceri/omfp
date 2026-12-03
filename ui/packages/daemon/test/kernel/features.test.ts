@@ -308,3 +308,19 @@ test("a second daemon on a data directory in use fails before its features touch
   running.push(await testDaemon({ features: [reader] }, first));
   expect(owners).toEqual(["first"]);
 });
+
+test("an agent's failed call keeps the error's details: a kept thread's id after a refused first prompt", async () => {
+  const test = await started();
+  const user = client(test);
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces;
+  const agent = await user.call("threads.create", { workspace: { id: workspace?.id ?? "" } });
+  user.subscribe(threadTopic(agent.id));
+  const request = JSON.stringify({ workspace: { id: workspace?.id ?? "" }, prompt: "refuse" });
+  await user.call("thread.prompt", { threadId: agent.id, text: `call threads.create ${request}` });
+  await until(user, "the agent's failed call", (model) => model.thread(agent.id)?.state.transcript.length === 2);
+  const said = JSON.stringify(user.model.thread(agent.id)?.state.transcript[1]?.message);
+  const kept = /error omp_error: the fake refuses this prompt \{\\"threadId\\":\\"([A-Z0-9]+)\\"\}/.exec(said);
+  expect(kept).not.toBeNull();
+  const threads = (await user.call("workspaces.list", {})).workspaces[0]?.threadIds ?? [];
+  expect(threads).toContain(kept?.[1] ?? "");
+});

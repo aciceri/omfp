@@ -32,6 +32,8 @@
  *   (`workspace.registry`, `workspace.job_output`, `workspace.job_ended`).
  * - `http`: `route(prefix, handler)` serves `prefix` and the paths under `prefix/` (longest prefix wins, before the
  *   kernel's own answers); `widgetBase` and `fileBase` are the per-start secret bases `system.hello` reports.
+ * - `user`: the user host (DMN-1205): the user's init file loaded alone, its last `Registry` (what it declares
+ *   daemon-wide: `ctx.settings`, `ctx.keys.bind`), `ready`, `reload` and `onChange`.
  * - `paths`, `options`, `log`, `onStop`.
  */
 
@@ -50,6 +52,7 @@ import type {
   WindowRequest,
   Workspace,
 } from "@omfp/protocol";
+import type { Registry, WorkspaceReady } from "../contracts.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
 import type { ThreadRow } from "./store.ts";
@@ -270,14 +273,26 @@ export interface WorkspaceRegistry {
   onHostExited(listener: (workspace: WorkspaceRuntime) => void): () => void;
 }
 
+/** The user host (DMN-1205): the user's init file loaded alone, for what it declares daemon-wide. */
+export interface UserHost {
+  /** What the user's init file declares now (its host's last `workspace.registry`); empty while it is down or absent. */
+  readonly registry: Registry;
+  /** Resolves once its host started (or failed to): before, `registry` may still be empty. */
+  ready(): Promise<void>;
+  /** Loads the user's init file again (`workspaces.reload_init`); `undefined` without one. */
+  reload(): Promise<WorkspaceReady | undefined>;
+  /** Calls `listener` after every change of `registry`; returns the function that stops it. */
+  onChange(listener: (registry: Registry) => void): () => void;
+}
+
 /** Where the daemon keeps things. */
 export interface KernelPaths {
   dataDir: string;
   /** The workspaces root: every visible directory in it is a workspace; `undefined` without one. */
   home: string | undefined;
-  /** The user's init file, loaded in every workspace host; `undefined` without one. */
+  /** The user's init file, loaded in every workspace host and alone in the user host; `undefined` without one. */
   userInit: string | undefined;
-  /** The user's config folder (`config.toml`, `theme.css`); `undefined` without one (settings live in memory). */
+  /** The user's config folder (`theme.css`, `init.ts`); `undefined` without one (the user theme lives in memory). */
   configDir: string | undefined;
 }
 
@@ -303,6 +318,7 @@ export interface KernelContext {
   readonly index: IndexTopic;
   readonly threads: ThreadRegistry;
   readonly workspaces: WorkspaceRegistry;
+  readonly user: UserHost;
   readonly http: HttpRoutes;
   readonly paths: KernelPaths;
   /** The options the daemon was started with. */

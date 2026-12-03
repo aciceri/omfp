@@ -16,8 +16,11 @@ export interface HostSpec {
   name: string;
   /** The worker's module. */
   entry: URL | string;
-  /** Sent to the host's `init` handler at every start. */
-  init: unknown;
+  /**
+   * Sent to the host's `init` handler at every start; a function is called at every start for it (data read when the
+   * host starts, e.g. a thread's settings).
+   */
+  init: unknown | (() => unknown);
   /** Deadline of calls without their own, and of the heartbeat (ms). */
   deadlineMs: number;
   /** Interval between two pings (ms). */
@@ -145,7 +148,9 @@ export class Host {
     try {
       await deadline(ready, this.spec.deadlineMs, `${this.spec.name} did not start within ${this.spec.deadlineMs} ms`);
       if (generation !== this.generation) return;
-      value = await endpoint.call("init", this.spec.init, this.spec.deadlineMs);
+      const init = typeof this.spec.init === "function" ? await this.spec.init() : this.spec.init;
+      if (generation !== this.generation) return;
+      value = await endpoint.call("init", init, this.spec.deadlineMs);
     } catch (error) {
       if (generation === this.generation) {
         this.fail({ reason: "error", message: error instanceof Error ? error.message : String(error) });

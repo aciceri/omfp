@@ -4,7 +4,7 @@
  * `push/webpush.ts`. The VAPID key is generated the first time it is needed and kept in the store.
  *
  * Pushes go out while no window reports the focus (`k.windows.connections()`, no window at all included) or for a
- * `high` urgency, never with `[ui] notifications = "never"`. The thread notices the windows show (UI-096: a thread
+ * `high` urgency, never with `ui.notifications` `never`. The thread notices the windows show (UI-096: a thread
  * starts needing the user, fails, or finishes its turn) are found here on every thread event and pushed;
  * `notify.send` and `agents.notify` push through `pushToDevices`.
  */
@@ -53,7 +53,7 @@ const pushers = new WeakMap<KernelContext, Pusher>();
 
 /**
  * Pushes `message` to every subscribed device when the policy allows it (no focused window, or `urgency` `high`; never
- * with `[ui] notifications = "never"`); resolves with how many push services took it (2xx). For `notify.send` and
+ * with `ui.notifications` `never`); resolves with how many push services took it (2xx). For `notify.send` and
  * `agents.notify`.
  */
 export function pushToDevices(k: KernelContext, message: PushMessage, urgency: Urgency = "normal"): Promise<number> {

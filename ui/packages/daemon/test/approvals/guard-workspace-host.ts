@@ -18,6 +18,7 @@ const endpoint = serveHost(() => {
     slots: [],
     toolHooks: [{ origin: "guard" }],
     mcp: [],
+    settings: [],
     errors: [],
   };
   endpoint.notify(WorkspaceNotices.registry, registry);

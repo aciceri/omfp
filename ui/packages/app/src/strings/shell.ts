@@ -821,7 +821,8 @@ export const shell = {
       "Usage: :theme [system|light|dark] [<theme>] (synth, catppuccin, gruvbox, tokyo-night, nord, solarized, rose-pine, graphite, paper, clay, primer, accent, matugen: the user theme file, Synth without one)",
     unknownTheme: (word: string) => `Unknown colour scheme or theme: ${word}`,
     invalidValue: (key: string, value: string) => `Invalid value for ${key}: ${value === "" ? "(empty)" : value}`,
-    error: (message: string) => `The config file is invalid, the previous settings stay: ${message}`,
+    /** `Settings.error` (DMN-1205): the user's init file failed to load in the daemon's user host. */
+    error: (message: string) => `Your init.ts failed to load, its settings do not apply: ${message}`,
   },
   /** Logging in to a provider (UI-380..UI-389). */
   login: {
@@ -975,10 +976,11 @@ export const shell = {
     jobDisable: "Disable a job of the current workspace in .omfp/jobs.json (:job-disable <name>)",
     jobList: "Show the jobs of the current workspace (omfp:jobs)",
     theme:
-      "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one)",
-    density: "Density (compact, normal)",
-    voice: "Voice of live sessions (:voice <voice>: one of the realtime model's voices, sol by default)",
-    set: "Change a setting (:set key=value)",
+      "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one); the theme lasts until the daemon restarts",
+    density: "Density (compact, normal), until the daemon restarts",
+    voice:
+      "Voice of live sessions (:voice <voice>: one of the realtime model's voices, sol by default), until the daemon restarts",
+    set: "Change a setting until the daemon restarts (:set key=value; to keep it, declare it with ctx.settings in init.ts)",
     cmdline: "Open the command line",
     search: "Search the current conversation",
     pickThread: "Pick a thread (live preview; Escape restores the original)",

@@ -11,7 +11,7 @@ daemon and omp: it keeps its own places and never touches the earlier one's.
 | --- | --- | --- |
 | Data (threads, store, logins, token) | `~/.local/share/omfp-next` | `--data <dir>` |
 | Workspaces root | `~/.omfp-next` | `--home <dir>` |
-| Config folder (`config.toml`, `theme.css`, `init.ts`) | `~/.config/omfp-next` | `--config <dir>` |
+| Config folder (`init.ts`, `theme.css`) | `~/.config/omfp-next` | `--config <dir>` |
 | Address | `127.0.0.1:7414` | `--listen <host:port>` |
 
 ## Run
@@ -154,41 +154,52 @@ ask before a tool call (`ctx.on("tool/before", …)`, see `omfp://docs/widgets`)
 
 ## Settings
 
-omfp reads `config.toml` in its config folder, `~/.config/omfp-next/config.toml` (`--config <dir>` picks another
-folder). The file is optional; unknown keys are errors. The daemon's other options are command-line flags
-(`omfp daemon --help`).
+Settings are code: your init file, `~/.config/omfp-next/init.ts` (`--config <dir>` picks another folder,
+`--user-init <file>` another file), declares them with `ctx.settings`, and its key bindings with `ctx.keys.bind`. There
+is no other config file. The daemon loads the file once on its own, for the settings of every window and its own, and
+again in every workspace before the workspace's `.omfp/init.ts`, which may override the per-workspace ones (`agents`).
+The daemon's other options are command-line flags (`omfp daemon --help`).
 
-```toml
-[daemon]
-# delete_archived_after = "7d" # delete threads archived this long ago (m, h, d, w), checked hourly; "never" keeps
-                               # them. Also from a window: `:set delete_archived_after=30d`
+```ts
+import type { Context } from "@omfp/daemon/workspace";
 
-[ui]                           # also set from the window: `:set font_size=15`, `:density compact`
-density = "normal"             # compact | normal
-font_size = 17                 # px, 10–28
-motion = "full"                # full | reduced | none
-notifications = "background"   # background | always | never
-theme = "synth"                # synth | catppuccin | gruvbox | tokyo-night | nord | solarized | rose-pine | graphite
-                               # | paper | clay | primer | accent | matugen (the user theme below)
-skin = "crush"                 # crush | boring: the calm, neutral look (`:set skin=boring`), with any theme
-recent_threads = 20            # hidden threads a window keeps for instant switching (window memory), 0–100
-                               # or "all" (every thread opened in the window; a long thread holds several MB)
-live_voice = "sol"             # the voice of live sessions (`:voice maple`), from the next session on
-
-[ui.fonts]                     # prose, ui, code: CSS font families
-prose = "Literata, serif"
-
-[keymap]                       # normal mode (Threads and View); [keymap.threads], .view, .insert, .cmdline the others
-"Space t" = "window.theme"     # a command id (`:describe-key`, `?` lists them)
-"g g" = ""                     # removes a default binding
+export default function apply(ctx: Context) {
+  ctx.settings({
+    ui: {
+      density: "normal", //         compact | normal
+      fontSize: 17, //              px, 10–28
+      motion: "full", //            full | reduced | none
+      notifications: "background", // background | always | never
+      theme: "synth", //            synth | catppuccin | gruvbox | tokyo-night | nord | solarized | rose-pine |
+      //                            graphite | paper | clay | primer | accent | matugen (the user theme below)
+      skin: "crush", //             crush | boring: the calm, neutral look, with any theme
+      recentThreads: 20, //         hidden threads a window keeps for instant switching (window memory), 0–100 or
+      //                            "all" (every thread opened in the window; a long thread holds several MB)
+      liveVoice: "sol", //          the voice of live sessions, from the next session on
+      fonts: { prose: "Literata, serif" }, // prose, ui, code: CSS font families
+    },
+    // Delete threads archived this long ago (m, h, d, w), checked hourly; "never" keeps them.
+    daemon: { deleteArchivedAfter: "7d" },
+    // How deep subagents nest (1–8): 2 lets the thread's subagents start their own; read when a thread starts.
+    agents: { maxDepth: 2 },
+  });
+  ctx.keys.bind("Space t", "window.theme"); // normal mode; ctx.keys.bindIn("insert", …) for the other modes
+  ctx.keys.bind("g g", ""); //                 removes a default binding
+}
 ```
 
-The file applies live, as do the windows' changes to it. A user theme is the CSS file `theme.css` next to it, followed
-live (the matugen template in `contrib/matugen` makes one); `omfp theme set <file> [--daemon <url>] [--token <t>]
-[--data-dir <dir>]` sends a theme to a running daemon instead, a remote one included, and `omfp desktop --connect <url>
---token <t>` pushes this machine's `~/.config/omfp-next/theme.css` to the daemon it connects to. The windows show it
-with the `matugen` theme (`:theme matugen`), over Synth; any other theme leaves it stored but unused. Keys a workspace
-binds in its init files apply over `[keymap]` while that workspace is current.
+Editing the file does nothing by itself: `:reload-init` evaluates it again (and the workspace's). A wrong key or value
+fails the file and the window shows why. The windows' own changes — `:set font_size=15`, `:density compact`, `:theme`,
+`:voice`, `:set delete_archived_after=30d` — apply at once and last until the daemon restarts or the next
+`:reload-init`; nothing is written, so to keep one, put it in `init.ts`. Only the user's init file sets `ui` and
+`daemon`; a workspace's `.omfp/init.ts` may set `agents` for that workspace.
+
+A user theme is the CSS file `theme.css` in the config folder, followed live (the matugen template in
+`contrib/matugen` makes one); `omfp theme set <file> [--daemon <url>] [--token <t>] [--data-dir <dir>]` sends a theme
+to a running daemon instead, a remote one included, which writes it to its `theme.css`, and `omfp desktop --connect
+<url> --token <t>` pushes this machine's `~/.config/omfp-next/theme.css` to the daemon it connects to. The windows show
+it with the `matugen` theme (`:theme matugen`), over Synth; any other theme leaves it stored but unused. Keys a
+workspace binds in its init files apply over the user's while that workspace is current.
 
 ## Status
 

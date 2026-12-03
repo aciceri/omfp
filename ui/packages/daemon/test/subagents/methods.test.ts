@@ -3,13 +3,13 @@
 // the thread's host stopped), and what steering or cancelling nothing running answers.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isObject } from "@omfp/core";
 import { threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
-import { removeDir, type TestDaemon, testDaemon, until, client as wsClient } from "../kernel/support.ts";
+import { removeDir, type TestDaemon, testDaemon, until, within, client as wsClient } from "../kernel/support.ts";
 
 const MODEL = { faux: new URL("./faux-subagents.ts", import.meta.url).pathname };
 
@@ -182,4 +182,51 @@ test("a subagent's background job ends in that subagent's session, never in its 
   expect(transcript.filter(({ message }) => message.role === "custom" && message.customType === "omfp_job")).toEqual(
     [],
   );
+});
+
+// spec: AGT-393
+test("a subagent whose turn ended with its background job still running ends only once it read the job's end", async () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "omfp-workspace-")));
+  folders.push(folder);
+  const daemon = await testDaemon({
+    workspaces: [folder],
+    threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+    workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+    model: MODEL,
+    timing: { deadlineMs: 5_000, heartbeatMs: 1_000, maxRestarts: 0, restartWindowMs: 60_000 },
+  });
+  running.push(daemon);
+  const client = wsClient(daemon.daemon);
+  clients.push(client);
+  const [workspace] = (await client.call("workspaces.list", {})).workspaces;
+  if (workspace === undefined) throw new Error("no workspace");
+  const thread = await client.call("threads.create", { workspace: { id: workspace.id }, prompt: "spawn leaver" });
+  client.subscribe(threadTopic(thread.id));
+  // The subagent's turn ended with the job running: its transcript says so, and it has not ended.
+  // Changes are kept from here on, so none between two reads is missed.
+  const changes = client.changes();
+  const left = async () => {
+    for (;;) {
+      const page = (await client
+        .call("thread.subagent_messages", {
+          threadId: thread.id,
+          subagentId: "Leaver",
+        })
+        .catch(() => undefined)) as Page | undefined;
+      if (page !== undefined && texts(page).includes("assistant: left it running")) return;
+      await changes.next();
+    }
+  };
+  await within("the subagent to leave its job running", left());
+  expect(client.model.thread(thread.id)?.state.subagents.Leaver?.lifecycle?.status).toBe("started");
+  writeFileSync(join(folder, "go-leaver"), "");
+  let answer = "";
+  await until(client, "the parent to read the subagent's result", (model) => {
+    const state = model.thread(thread.id)?.state;
+    const last = state?.transcript.at(-1)?.message;
+    answer = last?.role === "assistant" ? JSON.stringify(last.content) : "";
+    return state?.settled === true && answer.includes("parent saw 1");
+  });
+  expect(answer).toContain("job said: Background job");
+  expect(answer).toContain("leaver-out");
 });

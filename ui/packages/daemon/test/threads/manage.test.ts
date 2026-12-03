@@ -293,6 +293,43 @@ test("threads.fork copies a session, whole or cut after a message with its tool 
   await until(user, "the fork's history", (model) => model.thread(cut.id)?.state.transcript.length === 4);
 });
 
+// spec: DMN-1072
+test("a fork shows on the index only once its whole session is in place", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [workspaceId] = await workspaceIds(user);
+  if (workspaceId === undefined) throw new Error("no workspace");
+  const source = await user.call("threads.create", { workspace: { id: workspaceId }, title: "big" });
+  // Long enough that copying it takes many turns of the event loop.
+  const messages = Array.from({ length: 3_000 }, (_, index) =>
+    messageEntry(`m${index}`, index === 0 ? null : `m${index - 1}`, {
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: [{ type: "text", text: `message ${index} ${"x".repeat(200)}` }],
+    }),
+  );
+  writeSession(kernel.threads.require(source.id).sessionDir, "2026-01-01_big.jsonl", "B", messages);
+  user.subscribe(INDEX_TOPIC);
+  await until(user, "the index", (model) => model.index.threads.has(source.id));
+  // When the fork first shows, its session file is there: subscribing then shows its whole history.
+  let filesWhenShown: string[] | undefined;
+  let forkId: string | undefined;
+  const seen = until(user, "the fork on the index", (model) => {
+    const fork = [...model.index.threads.values()].find((summary) => summary.forkedFrom?.threadId === source.id);
+    if (fork !== undefined && filesWhenShown === undefined) {
+      forkId = fork.id;
+      filesWhenShown = readdirSync(kernel.threads.require(fork.id).sessionDir).filter((name) =>
+        name.endsWith(".jsonl"),
+      );
+      user.subscribe(threadTopic(fork.id));
+    }
+    return fork !== undefined;
+  });
+  await user.call("threads.fork", { threadId: source.id });
+  await seen;
+  expect(filesWhenShown).toHaveLength(1);
+  await until(user, "the fork's history", (model) => model.thread(forkId ?? "")?.state.transcript.length === 3_000);
+});
+
 // spec: DMN-216
 // spec: DMN-217
 // spec: DMN-218

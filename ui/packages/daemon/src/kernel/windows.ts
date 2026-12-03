@@ -20,6 +20,8 @@ export interface WindowLink {
   send(frame: string): void;
   /** Sends a serialized `transient` frame of `topic` if the window follows it and is not behind. */
   transient(topic: string, frame: string): void;
+  /** Whether the window is subscribed to `topic` now. */
+  follows(topic: string): boolean;
 }
 
 interface Pending {
@@ -122,6 +124,10 @@ export class Windows implements WindowRegistry {
   /** Sends a serialized `transient` frame of `topic` to every window following it. */
   transient(topic: string, frame: string): void {
     for (const { link } of this.#links.values()) link.transient(topic, frame);
+  }
+
+  follows(connection: number, topic: string): boolean {
+    return this.#links.get(connection)?.link.follows(topic) ?? false;
   }
 
   /** `windows.answer`: the answer of the window a request went to. */

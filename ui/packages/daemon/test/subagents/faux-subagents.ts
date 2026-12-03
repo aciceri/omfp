@@ -152,6 +152,18 @@ const reply: FauxResponseFactory = (context) => {
       if (last?.role === "toolResult" && last.toolName === "job_start") return call("job_wait", {}, "call_job_wait");
       return call("job_start", { command: "echo child-job" }, "call_job_start");
     }
+    case "spawn leaver":
+      return parent(context, { tasks: [{ name: "Leaver", task: "leave a job running" }] });
+    case "leave a job running": {
+      // Starts a job and ends its turn at once: the job's end comes later, as a message to this subagent.
+      const ended = context.messages.findLast(
+        (message) => message.role === "user" && text(message).startsWith("Background job"),
+      );
+      if (ended !== undefined) return fauxAssistantMessage(`job said: ${text(ended)}`);
+      if (last?.role === "toolResult" && last.toolName === "job_start") return fauxAssistantMessage("left it running");
+      const gated = "while [ ! -e go-leaver ]; do sleep 0.02; done; echo leaver-out";
+      return call("job_start", { command: gated }, "call_leave");
+    }
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     default:

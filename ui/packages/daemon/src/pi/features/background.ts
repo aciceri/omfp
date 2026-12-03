@@ -18,6 +18,7 @@ import {
   RESULT_CHARS,
 } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { holdSession } from "./subagents/contract.ts";
 
 /** The custom message type of a job's result that wakes the agent. */
 export const JOB_MESSAGE = "omfp_job";
@@ -35,6 +36,8 @@ interface Tracked {
   reported: boolean;
   /** The session that started it (the thread's own, or one of its subagents'), which its end wakes. */
   pi: ExtensionAPI;
+  /** Resolved once its end was reported and the run that read it settled: a subagent waits for it (AGT-393). */
+  read: { promise: Promise<void>; resolve(): void };
 }
 
 /** One thread host's background jobs, its subagents' included. */
@@ -67,9 +70,28 @@ class Background {
   track(jobId: string, command: string, pi: ExtensionAPI | undefined): Tracked | undefined {
     const known = this.jobs.get(jobId);
     if (known !== undefined || pi === undefined) return known;
-    const tracked: Tracked = { command, name: undefined, ended: undefined, reported: false, pi };
+    const tracked = this.#tracked(command, undefined, pi);
     this.jobs.set(jobId, tracked);
     return tracked;
+  }
+
+  /** A new tracking: until its end was read, the session of `pi` has work coming (`holdSession`). */
+  #tracked(command: string, name: string | undefined, pi: ExtensionAPI): Tracked {
+    const tracked: Tracked = { command, name, ended: undefined, reported: false, pi, read: Promise.withResolvers() };
+    holdSession(pi, tracked.read.promise);
+    return tracked;
+  }
+
+  /** Starts tracking job `jobId`, started by the session of `pi`. */
+  started(jobId: string, command: string, name: string | undefined, pi: ExtensionAPI): void {
+    this.jobs.set(jobId, this.#tracked(command, name, pi));
+  }
+
+  /** The run of `pi` settled: the ends it read are done with, then the ends held for it are delivered. */
+  settled(pi: ExtensionAPI): void {
+    this.busy.delete(pi);
+    for (const tracked of this.jobs.values()) if (tracked.pi === pi && tracked.reported) tracked.read.resolve();
+    this.flush(pi);
   }
 
   /** Sends `pi` the ends of its jobs not reported yet, as one message. */
@@ -183,13 +205,7 @@ function installTools(pi: ExtensionAPI, background: Background): void {
           command: params.command,
           toolCallId,
         })) as { id: string };
-        background.jobs.set(job.id, {
-          command: params.command,
-          name: params.name,
-          ended: undefined,
-          reported: false,
-          pi,
-        });
+        background.started(job.id, params.command, params.name, pi);
         return {
           content: [{ type: "text", text: `Started background job ${job.id}. Its result will arrive as a message.` }],
           details: { async: { state: "running", jobId: job.id } },
@@ -287,10 +303,7 @@ export const backgroundFeature: ThreadFeature = {
     pi.on("agent_start", () => {
       background.busy.add(pi);
     });
-    pi.on("agent_settled", () => {
-      background.busy.delete(pi);
-      background.flush(pi);
-    });
+    pi.on("agent_settled", () => background.settled(pi));
   },
   attach(host) {
     const background = backgroundOf(host);

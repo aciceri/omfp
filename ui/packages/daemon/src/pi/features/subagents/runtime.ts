@@ -38,7 +38,13 @@ import { extensionErrorEvent, promptFailureEvent } from "../../adapter.ts";
 import type { ThreadFeature, ThreadHostContext } from "../../feature.ts";
 import { bindThreadSession } from "../../session.ts";
 import { type AgentDefinition, DEFAULT_AGENT, discoverAgents } from "./agents.ts";
-import { SUBAGENT_SESSIONS, SUBAGENTS_FEATURE, SubagentKernelMethods, type UserAgentsDir } from "./contract.ts";
+import {
+  heldWork,
+  SUBAGENT_SESSIONS,
+  SUBAGENTS_FEATURE,
+  SubagentKernelMethods,
+  type UserAgentsDir,
+} from "./contract.ts";
 
 /** Sessions at this depth (the thread's own is 0) start no subagents: they have no `task` tool. */
 export const MAX_DEPTH = 2;
@@ -190,6 +196,8 @@ export class Subagent {
   session: AgentSession | undefined;
   /** The owner of the subagents it starts, and of the deliveries to its session. */
   own: Owner | undefined;
+  /** Its session's extension API: the key of the work it still has coming (`heldWork`). */
+  pi: object | undefined;
   output = "";
   error: string | undefined;
   cancelled = false;
@@ -381,6 +389,7 @@ export class Subagents {
     const childFeature: ThreadFeature = {
       name: SUBAGENTS_FEATURE,
       extension: (pi) => {
+        subagent.pi = pi;
         if (depth < MAX_DEPTH) this.installTools(pi, this, own);
       },
     };
@@ -587,19 +596,27 @@ export class Subagents {
 }
 
 /**
- * Waits until the subagent's session is done: its run settled, none of its own subagents runs and no result of
- * theirs is still being delivered (a delivery starts a turn that may start more). Returns at once when cancelled.
+ * Waits until the subagent's session is done: its run settled, none of its own subagents runs, no result of theirs is
+ * still being delivered (a delivery starts a turn that may start more) and no other work it has coming (its background
+ * jobs, AGT-393) is left. Returns at once when cancelled.
  */
 async function settle(subagent: Subagent, own: Owner, session: AgentSession): Promise<void> {
   for (;;) {
     if (subagent.cancelled) return;
     if (own.failure !== undefined) throw new Error(own.failure);
-    if (own.running.size > 0 || own.delivering) {
-      await own.changed();
+    const held = subagent.pi === undefined ? [] : heldWork(subagent.pi);
+    if (own.running.size > 0 || own.delivering || held.length > 0) {
+      await Promise.race([own.changed(), ...held]);
       continue;
     }
     await session.waitForIdle();
-    if (own.running.size === 0 && !own.delivering) return;
+    if (
+      own.running.size === 0 &&
+      !own.delivering &&
+      (subagent.pi === undefined || heldWork(subagent.pi).length === 0)
+    ) {
+      return;
+    }
   }
 }
 

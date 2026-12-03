@@ -47,3 +47,27 @@ export const SUBAGENT_SESSIONS = "subagents";
  * also a safe directory name.
  */
 export const SUBAGENT_ID = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+
+/**
+ * Work a session still has coming that its agent must read (a background job whose end is yet to be delivered and
+ * answered, `pi/features/background.ts`), by the session's extension API: a subagent does not end before its work is
+ * done (AGT-393). Each piece leaves once it settles.
+ */
+const sessionWork = new WeakMap<object, Set<Promise<void>>>();
+
+/** Keeps the session of `pi` from ending until `work` settled. */
+export function holdSession(pi: object, work: Promise<void>): void {
+  let pending = sessionWork.get(pi);
+  if (pending === undefined) {
+    pending = new Set();
+    sessionWork.set(pi, pending);
+  }
+  const held = pending;
+  const tracked = work.finally(() => held.delete(tracked));
+  held.add(tracked);
+}
+
+/** The work the session of `pi` still has coming. */
+export function heldWork(pi: object): Promise<void>[] {
+  return [...(sessionWork.get(pi) ?? [])];
+}

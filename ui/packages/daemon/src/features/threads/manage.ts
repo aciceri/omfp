@@ -6,8 +6,9 @@
  * stops and starts there next time; places are 0, 1, … in every workspace) and `threads.fork` (DMN-1072).
  */
 
+import { mkdirSync, renameSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ApprovalMode, Empty, ThreadList, ThreadSummary } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params, ProtocolError } from "../../kernel/errors.ts";
@@ -211,6 +212,16 @@ async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<
       throw new RpcFailure("not_found", `no message entry \`${entryId}\` in the session of thread ${source.id}`);
     }
   }
+  // The copy is made aside first, then moved into the new thread's session directory in the same turn that creates
+  // it: whoever sees the fork on the index finds its whole session (its hydration is never of a half copy).
+  const staging = join(k.paths.dataDir, "threads", ".forks", crypto.randomUUID());
+  let copy: string;
+  try {
+    copy = await writeFork(file, staging, k.workspaces.require(source.row.workspaceId).path, entryId);
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw new RpcFailure("internal", `cannot fork thread ${source.id}: ${String(error)}`);
+  }
   const thread = k.threads.create({
     workspaceId: source.row.workspaceId,
     client: call.client,
@@ -224,8 +235,10 @@ async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<
     },
   });
   try {
-    await writeFork(file, thread.sessionDir, thread.workspace.path, entryId);
+    mkdirSync(thread.sessionDir, { recursive: true });
+    renameSync(copy, join(thread.sessionDir, basename(copy)));
   } catch (error) {
+    await rm(staging, { recursive: true, force: true });
     await deleteThread(k, thread);
     throw new RpcFailure("internal", `cannot fork thread ${source.id}: ${String(error)}`);
   }
@@ -235,5 +248,6 @@ async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<
   rememberApprovalMode(k, thread.id, approvalMode(k, creator));
   // A placeholder: a title generated from the fork's conversation may replace it.
   k.threads.update(thread.id, { title: forkTitle(source.row.title), titleSource: "placeholder" });
+  await rm(staging, { recursive: true, force: true });
   return thread.summary();
 }

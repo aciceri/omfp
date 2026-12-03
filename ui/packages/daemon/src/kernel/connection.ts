@@ -165,6 +165,10 @@ export class Connection implements WindowLink {
     if (!this.#closed && this.#subscriptions.has(topic) && this.#fits(frame)) this.socket.send(frame);
   }
 
+  follows(topic: string): boolean {
+    return !this.#closed && this.#subscriptions.has(topic);
+  }
+
   /** Closes the socket with `code`, as the daemon shutting down or refusing the client does. */
   close(code: number, reason: string): void {
     this.#close(code, reason);

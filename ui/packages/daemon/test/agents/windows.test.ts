@@ -155,7 +155,7 @@ test("omfp_notify and omfp_open_file without an open window are the tool's error
     expect(notified).toMatchObject({ name: "omfp_notify", isError: true });
     expect(notified?.text).toContain("no omfp window is open and no device got the push");
     expect(opened).toMatchObject({ name: "omfp_open_file", isError: true });
-    expect(opened?.text).toContain("no omfp window is open to show the file");
+    expect(opened?.text).toContain("no omfp window shows this thread to open the file in");
   } finally {
     channel.close();
   }

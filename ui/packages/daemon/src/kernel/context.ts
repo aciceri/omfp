@@ -124,6 +124,8 @@ export interface WindowInfo {
 export interface WindowRegistry {
   /** The windows connected now, in connection order. */
   connections(): WindowInfo[];
+  /** Whether window `connection` is subscribed to topic `topic` now. */
+  follows(connection: number, topic: string): boolean;
   /**
    * Sends `request` to window `connection` and resolves with its `windows.answer`; rejects `not_found` when the window
    * is not connected or goes before answering, `internal` after `timeoutMs` when given.

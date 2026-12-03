@@ -254,7 +254,7 @@ impl Drop for Daemon {
     }
 }
 
-// spec: ARC-003, UI-004, UI-005, DMN-180, DMN-181
+// spec: ARC-003, UI-004, UI-005, DMN-180, DMN-181, DMN-128
 #[test]
 fn a_second_window_reuses_the_background_daemon_that_outlives_the_first() {
     let dir = tempfile::tempdir().unwrap();
@@ -304,6 +304,15 @@ fn a_second_window_reuses_the_background_daemon_that_outlives_the_first() {
         assert_eq!(mode(&data), 0o700);
         assert_eq!(mode(&data.join("daemon.log")), 0o600);
     }
+    // DMN-128: on Linux the background daemon runs under `omfp daemon --tray`; this test has no session bus.
+    #[cfg(target_os = "linux")]
+    {
+        let log = std::fs::read_to_string(data.join("daemon.log")).unwrap();
+        assert!(
+            log.contains("omfp daemon: no tray icon: no session bus"),
+            "{log}"
+        );
+    }
     // UI-004: the URL a browser opens on the same daemon; with the token only on a terminal, not this pipe (DMN-181).
     let url = format!(
         "omfp desktop: http://{addr}/ (add #token=<token> from {})",
@@ -323,7 +332,16 @@ fn a_second_window_reuses_the_background_daemon_that_outlives_the_first() {
     assert!(!stderr.contains("started the daemon"), "{stderr}");
     assert!(String::from_utf8_lossy(&second.stdout).contains(&url));
 
+    // The stop reaches the daemon itself (through the tray's omfp on Linux).
     drop(daemon);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while TcpStream::connect(addr).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the daemon still listens"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 #[cfg(target_os = "linux")]

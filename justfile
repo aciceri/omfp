@@ -72,10 +72,11 @@ test-contract: ui-install
 # `OMFP_SCREENSHOT_DIR`)
 test-e2e: ui-install (with-web-bundle 'export OMFP_SCREENSHOT_DIR="${OMFP_SCREENSHOT_DIR:-$(mktemp -d /tmp/omfp-shots-XXXXXX)}"; echo "screenshots: $OMFP_SCREENSHOT_DIR"; cd ui && bun test packages/e2e')
 
-# spec: TST-033, TST-090, ENV-040 — the desktop shell (`--features desktop`): its unit tests and its window tests, on
-# Linux (WebKitGTK) under `xvfb-run`, on macOS (WKWebView; the darwin dev shell) on the logged-in user's screen, the
-# window on the TypeScript daemon of the sources (`OMFP_DAEMON_BIN`); one test at a time, as parallel `xvfb-run -a` can
-# pick the same display
+# spec: TST-033, TST-090, ENV-040, TST-061, DMN-128, DMN-129, DMN-130, UI-217, UI-219 — the desktop shell (`--features
+# desktop`): its unit tests, its window tests, on Linux (WebKitGTK) under `xvfb-run`, on macOS (WKWebView; the darwin
+# dev shell) on the logged-in user's screen, the tray of `omfp daemon --tray` on a private session bus (Linux) and
+# `omfp theme set`, all on the TypeScript daemon of the sources (`OMFP_DAEMON_BIN`); one test at a time, as parallel
+# `xvfb-run -a` can pick the same display
 test-desktop: ui-install (with-web-bundle "OMFP_DAEMON_BIN=\"$PWD/ui/packages/daemon/src/main.ts\" cargo nextest run -p omfp --features desktop --test-threads 1")
 
 # spec: TST-074 — `command` with a web bundle of its own in `OMFP_WEB_BUNDLE`: the one given (`just ci` builds it once for its

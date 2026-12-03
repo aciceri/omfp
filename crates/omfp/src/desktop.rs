@@ -25,6 +25,7 @@ use tauri::{
 };
 
 use crate::daemon::{self, reachable, read_token};
+use crate::remote::{Target, websocket_url};
 
 use instance::{Claim, Client, DaemonPage, Primary, Reply, Request, SmokeWait, WindowSpec};
 
@@ -183,6 +184,17 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
                 anyhow::anyhow!("cannot determine the data directory: pass --data-dir, or set HOME")
             })?,
         };
+        match theme_push(&base, args.token.as_deref(), &env) {
+            ThemePush::Push { target, file } => {
+                std::thread::spawn(move || {
+                    crate::theme::push_theme(&target, &file, crate::theme::POLL, "omfp desktop")
+                });
+            }
+            ThemePush::NeedsToken => note!(
+                "omfp desktop: the theme file of this machine is not pushed to {base}: pass --token"
+            ),
+            ThemePush::NoThemeFile => {}
+        }
         (
             window_spec(&base, args.token.as_deref(), false, &args.launch),
             BrowserUrl {
@@ -237,6 +249,37 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
         let _ = child.wait();
     }
     code
+}
+
+/// Whether and what to push of the theme file of this machine (UI-091). A local daemon follows that file itself
+/// (DMN-1073); a daemon reached with `--connect` cannot see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThemePush {
+    /// Follow `file` and send it to `target` with `theme.set`.
+    Push { target: Target, file: PathBuf },
+    /// `theme.set` needs the daemon's token.
+    NeedsToken,
+    /// `HOME` is not set.
+    NoThemeFile,
+}
+
+/// The theme push of a window opened with `--connect` on `base`: the theme file of the local daemon's default config
+/// folder (`~/.config/omfp-next/theme.css`).
+#[must_use]
+pub fn theme_push(base: &Url, token: Option<&str>, env: &Env) -> ThemePush {
+    let Some(token) = token else {
+        return ThemePush::NeedsToken;
+    };
+    match daemon::default_config_dir(env.home.as_deref()) {
+        Some(config_dir) => ThemePush::Push {
+            target: Target {
+                url: websocket_url(base.as_str()),
+                token: token.to_owned(),
+            },
+            file: daemon::theme_file(&config_dir),
+        },
+        None => ThemePush::NoThemeFile,
+    }
 }
 
 /// The lines of the daemon's log the start-failure page shows (UI-1004).
@@ -1610,6 +1653,30 @@ mod tests {
         assert_eq!(Smoke::parse(Some("1")).unwrap(), Some(Smoke::InProcess));
         assert_eq!(Smoke::parse(Some("local")).unwrap(), Some(Smoke::Local));
         assert!(Smoke::parse(Some("yes")).is_err());
+    }
+
+    // spec: UI-091
+    #[test]
+    fn only_a_connected_window_with_a_token_pushes_the_theme_file() {
+        let base = connect_base("http://omfp.example.com:7414").unwrap();
+        let env = Env {
+            home: Some("/home/u".into()),
+        };
+        assert_eq!(
+            theme_push(&base, Some("t0k"), &env),
+            ThemePush::Push {
+                target: Target {
+                    url: "ws://omfp.example.com:7414/api/ws".into(),
+                    token: "t0k".into()
+                },
+                file: "/home/u/.config/omfp-next/theme.css".into(),
+            }
+        );
+        assert_eq!(theme_push(&base, None, &env), ThemePush::NeedsToken);
+        assert_eq!(
+            theme_push(&base, Some("t0k"), &Env::default()),
+            ThemePush::NoThemeFile
+        );
     }
 
     // spec: UI-281

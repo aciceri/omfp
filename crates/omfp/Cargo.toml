@@ -1,6 +1,6 @@
 [package]
 name = "omfp"
-description = "The `omfp` desktop shell (D-25): `omfp desktop` opens a window on the TypeScript daemon, `omfp daemon` runs that daemon."
+description = "The `omfp` desktop shell (D-25): `omfp desktop` opens a window on the TypeScript daemon, `omfp daemon` runs that daemon (`--tray`: in the system tray), `omfp theme set` sets its UI theme."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,35 +20,43 @@ doc = false
 
 [features]
 # `omfp desktop` (M7): links WebKitGTK (Linux) or WKWebView (macOS, M11) through Tauri; a build without it only runs
-# the daemon.
+# the daemon and talks to it. Also `omfp daemon --tray` (Linux).
 desktop = [
   "dep:tauri",
   "dep:tauri-build",
   "dep:gio",
   "dep:webkit2gtk",
   "dep:gtk",
+  "dep:futures-channel",
+  "dep:rustix",
+  "dep:signal-hook",
+  "dep:png",
   "dep:objc2",
   "dep:objc2-app-kit",
   "dep:objc2-foundation",
   "dep:rusqlite",
   "dep:serde",
-  "dep:serde_json",
 ]
 
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-# The exchange of `omfp desktop` with the process showing its data directory's windows (UI-225).
+# The exchange of `omfp desktop` with the process showing its data directory's windows (UI-225), the threads of the
+# tray's index.
 serde = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 tauri = { workspace = true, optional = true }
+tungstenite.workspace = true
 
-# Linux: the settings portal's colour scheme over gio's D-Bus API and the system browser through the desktop portal;
-# the page zoom of the window through its WebKitGTK web view (UI-283); web pages as native views over the window's page
-# (UI-682).
+# Linux: the settings portal's colour scheme, the system browser through the desktop portal and the status notifier
+# tray (DMN-128) over gio's D-Bus API; the page zoom of the window through its WebKitGTK web view (UI-283); web pages as
+# native views over the window's page (UI-682); the tray's daemon child, its stop signals and its bus-closed notice.
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-channel = { workspace = true, optional = true }
 gio = { workspace = true, optional = true }
 gtk = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true }
+signal-hook = { workspace = true, optional = true }
 webkit2gtk = { workspace = true, optional = true }
 
 # macOS (M11, S-15): the child webviews of the native web views through Tauri's `unstable` API (UI-686; macOS only: on
@@ -63,12 +71,12 @@ objc2-foundation = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 
 [build-dependencies]
+png = { workspace = true, optional = true }
 tauri-build = { workspace = true, optional = true }
 
 [dev-dependencies]
 rusqlite.workspace = true
 rustix.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

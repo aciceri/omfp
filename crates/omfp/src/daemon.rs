@@ -1,11 +1,13 @@
 //! The TypeScript daemon (D-25) as the shell sees it: the program that runs it, its default data directory and
 //! address (D-36), the line it prints on stdout once it listens, and the files of its data directory the shell reads.
 
-use std::ffi::OsString;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs as _};
+use std::ffi::{OsStr, OsString};
+use std::io::{Read as _, Write as _};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 
@@ -16,6 +18,8 @@ pub const PROGRAM_VARIABLE: &str = "OMFP_DAEMON_BIN";
 pub const PROGRAM_NAME: &str = "omfp-daemon";
 /// The daemon's address when its command line names none (`--listen`).
 pub const DEFAULT_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 7414);
+/// How long the probe of a running daemon waits for its answer.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The daemon's program: `OMFP_DAEMON_BIN` (`variable`), else `omfp-daemon` beside this executable (`exe`) or, in a
 /// macOS app bundle, in its `Contents/Resources`, else `omfp-daemon` on `PATH`.
@@ -120,6 +124,57 @@ pub fn parse_ready(line: &str) -> Option<(SocketAddr, String)> {
     Some((parse_address(address).ok()?, token.to_owned()))
 }
 
+/// Whether an omfp daemon answers on `addr`: its `/theme.css` (every omfp daemon serves one, empty without a theme)
+/// answers 200.
+#[must_use]
+pub fn answers(addr: SocketAddr) -> bool {
+    let probe = || -> std::io::Result<bool> {
+        let mut stream = TcpStream::connect_timeout(&addr, PROBE_TIMEOUT)?;
+        stream.set_read_timeout(Some(PROBE_TIMEOUT))?;
+        stream.set_write_timeout(Some(PROBE_TIMEOUT))?;
+        write!(
+            stream,
+            "GET /theme.css HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut head = [0; 12];
+        stream.read_exact(&mut head)?;
+        Ok(head.starts_with(b"HTTP/1.1 200") || head.starts_with(b"HTTP/1.0 200"))
+    };
+    probe().unwrap_or(false)
+}
+
+/// The daemon's default config folder (D-36), the one it takes without `--config`: `~/.config/omfp-next`.
+#[must_use]
+pub fn default_config_dir(home: Option<&Path>) -> Option<PathBuf> {
+    home.map(|home| home.join(".config/omfp-next"))
+}
+
+/// The user theme file the daemon follows in its config folder (DMN-1073).
+#[must_use]
+pub fn theme_file(config_dir: &Path) -> PathBuf {
+    config_dir.join("theme.css")
+}
+
+/// The value of the daemon's option `name` (`--data`, `--listen`) in its command line `args`, `--name value` or
+/// `--name=value`; the last one wins.
+#[must_use]
+pub fn option_value<'a>(args: &'a [OsString], name: &str) -> Option<&'a OsStr> {
+    let mut value = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let Some(arg) = arg.to_str() else { continue };
+        if arg == name {
+            value = args.next().map(OsString::as_os_str);
+        } else if let Some(rest) = arg
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            value = Some(OsStr::new(rest));
+        }
+    }
+    value
+}
+
 /// `omfp daemon <args>`: becomes the daemon's program with `args`; returns only if it cannot.
 #[must_use]
 pub fn exec(args: &[OsString]) -> anyhow::Error {
@@ -216,6 +271,62 @@ mod tests {
         assert_eq!(
             default_data_dir(Some(Path::new("/home/u"))),
             Some(PathBuf::from("/home/u/.local/share/omfp-next"))
+        );
+    }
+
+    // spec: ARC-003
+    #[test]
+    fn a_daemon_is_found_only_where_an_omfp_daemon_answers() {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = free.local_addr().unwrap();
+        drop(free);
+        assert!(!answers(addr));
+
+        let serve = |status: &'static str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                // Read the whole request first: closing a socket with unread bytes resets the connection, and the
+                // client may then lose the answer.
+                let mut request = Vec::new();
+                let mut byte = [0; 1];
+                while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                    request.push(byte[0]);
+                }
+                let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            });
+            addr
+        };
+        assert!(answers(serve("200 OK")));
+        assert!(!answers(serve("404 Not Found")));
+    }
+
+    // spec: ARC-003
+    #[test]
+    fn an_option_of_the_daemon_is_read_from_its_command_line() {
+        let args: Vec<OsString> = [
+            "--web",
+            "/w",
+            "--data",
+            "/a",
+            "--listen=127.0.0.1:1",
+            "--data=/b",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        assert_eq!(option_value(&args, "--data"), Some(OsStr::new("/b")));
+        assert_eq!(
+            option_value(&args, "--listen"),
+            Some(OsStr::new("127.0.0.1:1"))
+        );
+        assert_eq!(option_value(&args, "--config"), None);
+        assert_eq!(option_value(&args[..3], "--data"), None);
+        assert_eq!(
+            default_config_dir(Some(Path::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.config/omfp-next"))
         );
     }
 }

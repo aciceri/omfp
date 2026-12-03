@@ -4,8 +4,7 @@
 //! once it listens. The smoke test's daemon (TST-033) is a child instead, on a random port, stopped with the window.
 
 use std::ffi::OsString;
-use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -15,14 +14,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, bail};
 
 use super::Env;
-use crate::daemon::{self, DEFAULT_LISTEN};
+use crate::daemon::{self, DEFAULT_LISTEN, answers};
 
 /// How long a started daemon gets to print the line saying it listens.
 const START_DEADLINE: Duration = Duration::from_secs(60);
 /// How often a starting daemon's stdout is read.
 const POLL: Duration = Duration::from_millis(25);
-/// How long the probe of a running daemon waits for its answer.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How to find or start the daemon of the data directory (ARC-003).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +125,8 @@ impl LocalDaemon {
     }
 
     /// Starts the daemon detached (D-16): its own process group, stdin `/dev/null`, stdout in `daemon.out` and stderr
-    /// appended to `daemon.log` of the data directory, reaped by a thread of this process while it lives.
+    /// appended to `daemon.log` of the data directory, reaped by a thread of this process while it lives. On Linux it
+    /// runs under `omfp daemon --tray` (this executable), which shows it in the system tray (DMN-128).
     fn start(&self) -> anyhow::Result<Started> {
         let mut child = self.spawn(None, true)?;
         note!(
@@ -159,7 +157,22 @@ impl LocalDaemon {
         };
         let out = open(&daemon::ready_file(&self.data_dir), false)?;
         let log = open(&daemon::log_file(&self.data_dir), true)?;
-        let mut command = Command::new(&self.program);
+        // The tray (Linux): `omfp daemon --tray` runs the daemon's program as its child and passes its line on.
+        let tray = if cfg!(target_os = "linux") && detached {
+            std::env::current_exe().ok()
+        } else {
+            None
+        };
+        let mut command = match tray {
+            Some(exe) => {
+                let mut command = Command::new(exe);
+                command
+                    .args(["daemon", "--tray"])
+                    .env(daemon::PROGRAM_VARIABLE, &self.program);
+                command
+            }
+            None => Command::new(&self.program),
+        };
         command
             .args(self.command_line(listen))
             .stdin(Stdio::null())
@@ -204,28 +217,8 @@ impl LocalDaemon {
     }
 }
 
-/// Whether an omfp daemon answers on `addr`: its `/theme.css` (every omfp daemon serves one, empty without a theme)
-/// answers 200.
-fn answers(addr: SocketAddr) -> bool {
-    let probe = || -> std::io::Result<bool> {
-        let mut stream = TcpStream::connect_timeout(&addr, PROBE_TIMEOUT)?;
-        stream.set_read_timeout(Some(PROBE_TIMEOUT))?;
-        stream.set_write_timeout(Some(PROBE_TIMEOUT))?;
-        write!(
-            stream,
-            "GET /theme.css HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
-        )?;
-        let mut head = [0; 12];
-        stream.read_exact(&mut head)?;
-        Ok(head.starts_with(b"HTTP/1.1 200") || head.starts_with(b"HTTP/1.0 200"))
-    };
-    probe().unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
-
     use super::*;
 
     fn plan(data_dir: Option<&str>, args: &[&str]) -> anyhow::Result<LocalDaemon> {
@@ -285,35 +278,6 @@ mod tests {
         assert!(plan(Some("/d"), &["--data", "/e"]).is_err());
         assert!(plan(Some("/d"), &["--listen"]).is_err());
         assert!(plan(Some("/d"), &["--listen", "nowhere"]).is_err());
-    }
-
-    // spec: ARC-003
-    #[test]
-    fn a_daemon_is_found_only_where_an_omfp_daemon_answers() {
-        let free = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = free.local_addr().unwrap();
-        drop(free);
-        assert!(!answers(addr));
-
-        let serve = |status: &'static str| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            std::thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                // Read the whole request first: closing a socket with unread bytes resets the connection, and the
-                // client may then lose the answer.
-                let mut request = Vec::new();
-                let mut byte = [0; 1];
-                while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
-                    request.push(byte[0]);
-                }
-                let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
-                let _ = stream.shutdown(std::net::Shutdown::Write);
-            });
-            addr
-        };
-        assert!(answers(serve("200 OK")));
-        assert!(!answers(serve("404 Not Found")));
     }
 
     // spec: ARC-003, UI-1004

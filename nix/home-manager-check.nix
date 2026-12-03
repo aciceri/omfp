@@ -38,6 +38,14 @@ let
         "127.0.0.1:7421"
       ];
     }).systemd.user.services.omfp;
+  tray =
+    (evaluate {
+      tray = true;
+      extraArgs = [
+        "--listen"
+        "127.0.0.1:7421"
+      ];
+    }).systemd.user.services.omfp;
   omfp = lib.getExe package;
 in
 assert headless.Service.ExecStart == "${omfp} daemon";
@@ -45,4 +53,7 @@ assert headless.Service.Restart == "on-failure";
 assert headless.Service.KillMode == "mixed";
 assert headless.Install.WantedBy == [ "default.target" ];
 assert listening.Service.ExecStart == "${omfp} daemon --listen 127.0.0.1:7421";
-writeText "omfp-home-manager-unit.json" (builtins.toJSON { inherit headless listening; })
+assert tray.Service.ExecStart == "${omfp} daemon --tray --listen 127.0.0.1:7421";
+assert tray.Unit.PartOf == [ "graphical-session.target" ];
+assert tray.Install.WantedBy == [ "graphical-session.target" ];
+writeText "omfp-home-manager-unit.json" (builtins.toJSON { inherit headless listening tray; })

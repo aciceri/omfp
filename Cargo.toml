@@ -13,13 +13,25 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "string"] }
+# The bus-closed notice of the tray (DMN-128), awaited on its GLib main loop.
+futures-channel = "0.3"
+# The tray's pixmaps (UI-219): build.rs decodes the PNGs of `crates/omfp/icons`; the same png Tauri's codegen already
+# builds.
+png = "0.18"
 # The window's web storage of a data directory (UI-250, macOS): waits for WebKit's `localStorage` commit at exit.
 rusqlite = { version = "0.43", features = ["bundled"] }
-# Signals in the desktop tests without `unsafe`.
+# Signals of `omfp daemon --tray` to its daemon and of the desktop tests, without `unsafe`.
 rustix = { version = "1", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The stop signals `omfp daemon --tray` forwards to its daemon (DMN-128).
+signal-hook = "0.3"
 tempfile = "3"
+# The command line's protocol client (`omfp theme set`, the tray's index): a blocking WebSocket on `/api/ws`, plain
+# `ws://` only.
+tungstenite = { version = "0.30", default-features = false, features = [
+  "handshake",
+] }
 # Desktop window (M7, D-15, S-04): Tauri 2 on WebKitGTK 4.1, behind `omfp`'s `desktop` feature. No bundled assets,
 # no IPC: the window loads the daemon's own UI over http. `custom-protocol` is Tauri's production mode (no dev URL);
 # `webview-data-url` the `data:` page saying why the daemon did not start (UI-1004).

@@ -179,3 +179,26 @@ test("a stopped host drains before its worker goes; nothing it sends meanwhile r
   expect(took).toBeLessThan(2_500);
   expect(late).toEqual([]);
 });
+
+test("a host started again while its previous worker drains starts once that worker is gone", async () => {
+  const host = new Host(spec({ deadlineMs: 5_000 }), { attach: () => {} });
+  hosts.push(host);
+  await host.start();
+  await host.call("drainSlowly", 300);
+  let drained = false;
+  const stopped = host.stop().then(() => {
+    drained = true;
+  });
+  await host.start();
+  // The new worker answered its init only after the old one went.
+  expect(drained).toBe(true);
+  expect(host.state).toBe("running");
+  await stopped;
+  // Stopped while waiting for the drain: that start spawns nothing.
+  await host.call("drainSlowly", 300);
+  void host.stop();
+  const again = host.start();
+  await host.stop();
+  await again;
+  expect(host.state).toBe("stopped");
+});

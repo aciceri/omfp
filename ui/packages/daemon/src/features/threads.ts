@@ -21,6 +21,7 @@
  */
 
 import { rm } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { ThreadState } from "@omfp/core";
 import type { PromptBehavior, PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
 import type { PromptParams } from "../contracts.ts";
@@ -167,7 +168,26 @@ export function admitMessage(k: KernelContext, thread: ThreadRuntime, text: stri
  * {@link PLACEHOLDER_WORDS} words, at most {@link PLACEHOLDER_CHARS} characters, `…` when cut; `""` without words.
  */
 export function placeholderTitle(message: string): string {
-  const words = message.split(/\s+/).filter((word) => word !== "");
+  // Only what the title can show is read: the first words, each cut one character past the most a title keeps, and
+  // whether one more word follows. A huge first message costs no more than a short one.
+  const words: string[] = [];
+  let current = "";
+  let length = 0;
+  for (const char of message) {
+    if (/\s/.test(char)) {
+      if (current === "") continue;
+      words.push(current);
+      current = "";
+      length = 0;
+      if (words.length > PLACEHOLDER_WORDS) break;
+      continue;
+    }
+    // A word this long is cut whatever follows.
+    if (length > PLACEHOLDER_CHARS) break;
+    current += char;
+    length++;
+  }
+  if (current !== "" && words.length <= PLACEHOLDER_WORDS) words.push(current);
   let title = "";
   for (const word of words.slice(0, PLACEHOLDER_WORDS)) {
     const candidate = title === "" ? word : `${title} ${word}`;
@@ -230,7 +250,9 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     } catch (error) {
       // The thread's host never ran for it: the call leaves nothing behind (DMN-211), the folder it made included —
       // unless someone adopted that workspace meanwhile (another thread there): it is theirs now, and stays.
+      const folder = dirname(thread.sessionDir);
       k.threads.remove(thread.id);
+      await rm(folder, { recursive: true, force: true });
       const adopted = created !== undefined && k.threads.list().some((other) => other.row.workspaceId === created.id);
       if (created !== undefined && !adopted) {
         k.workspaces.remove(created.id);

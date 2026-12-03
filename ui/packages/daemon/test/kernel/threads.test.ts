@@ -4,7 +4,7 @@
 // evals reach the workspace's host, and init files that failed are logged.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INDEX_TOPIC, type ServerFrame, threadTopic } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
@@ -331,6 +331,9 @@ test("a thread whose host cannot start for its first prompt is not created", asy
   creator.subscribe(INDEX_TOPIC);
   await until(creator, "the index", (model) => model.topic(INDEX_TOPIC)?.sync.kind === "live");
   expect([...creator.model.index.threads.keys()]).toEqual([]);
+  // Nor its folder: the sessions folder its start made goes with it.
+  const threads = join(test.dataDir, "threads");
+  expect(existsSync(threads) ? readdirSync(threads) : []).toEqual([]);
 });
 
 test("the first admitted message names an untitled thread, never a titled one, and the name persists", async () => {

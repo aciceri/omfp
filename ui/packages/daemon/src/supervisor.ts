@@ -62,6 +62,8 @@ export class Host {
   private generation = 0;
   private current: HostState = "stopped";
   private starting: Promise<void> | undefined;
+  /** The previous worker's drain (`stop`): a new one starts once it is gone, never beside it. */
+  private drained: Promise<void> = Promise.resolve();
 
   constructor(
     readonly spec: HostSpec,
@@ -72,12 +74,22 @@ export class Host {
     return this.current;
   }
 
-  /** Starts the host and waits for its `init` to answer; a second call while starting waits for the same start. */
+  /**
+   * Starts the host and waits for its `init` to answer; a second call while starting waits for the same start. The
+   * worker a `stop` let drain goes first: both would otherwise work on the same state (a thread's session file).
+   */
   start(): Promise<void> {
     if (this.current === "running") return Promise.resolve();
     if (this.starting) return this.starting;
     this.restarts = [];
-    return this.track(this.spawn());
+    this.current = "starting";
+    const generation = this.generation;
+    return this.track(
+      this.drained.then(async () => {
+        // Stopped while the previous worker drained: this start is over, as one stopped while spawning.
+        if (generation === this.generation) await this.spawn();
+      }),
+    );
   }
 
   /** Makes `start` the one later calls wait for, until it settles or a newer start replaces it. */
@@ -137,9 +149,11 @@ export class Host {
     if (draining === undefined || worker === undefined) return Promise.resolve();
     const { promise: drained, resolve } = Promise.withResolvers<void>();
     draining.onNotice(DRAINED, () => resolve());
-    return deadline(drained, this.spec.deadlineMs, `${this.spec.name} did not drain`)
+    const gone = deadline(drained, this.spec.deadlineMs, `${this.spec.name} did not drain`)
       .catch(() => {})
       .finally(() => worker.terminate());
+    this.drained = gone;
+    return gone;
   }
 
   private async spawn(): Promise<void> {

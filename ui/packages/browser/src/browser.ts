@@ -5,8 +5,12 @@
  * of what it shows (the accessibility tree's headings, links, controls and text, with their accessible names).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Cdp } from "./cdp.ts";
 import type { TabInfo } from "./widget/tab.ts";
+
+/** The signal of the tool call whose action runs: once it aborts, the action sends no further command. */
+export const actionSignal = new AsyncLocalStorage<AbortSignal>();
 
 /** One tab this plugin opened. */
 export interface Tab {
@@ -123,6 +127,15 @@ export class Browser {
     this.#stop = cdp.on((method, params, sessionId) => this.#event(method, params, sessionId));
   }
 
+  /** Sends a command for the running action, none once its call was cancelled, nor goes on after one that was. */
+  async #send<T = Record<string, unknown>>(method: string, params: object = {}, sessionId?: string): Promise<T> {
+    const signal = actionSignal.getStore();
+    signal?.throwIfAborted();
+    const result = await this.#cdp.send<T>(method, params, sessionId);
+    signal?.throwIfAborted();
+    return result;
+  }
+
   /** The tabs, oldest first. */
   tabs(): TabInfo[] {
     return [...this.#tabs.values()].map((tab) => ({
@@ -145,8 +158,8 @@ export class Browser {
 
   /** Opens `url` in a new tab, which becomes the current one. */
   async open(url: string, action: string): Promise<Tab> {
-    const { targetId } = await this.#cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
-    const { sessionId } = await this.#cdp.send<{ sessionId: string }>("Target.attachToTarget", {
+    const { targetId } = await this.#send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await this.#send<{ sessionId: string }>("Target.attachToTarget", {
       targetId,
       flatten: true,
     });
@@ -163,7 +176,7 @@ export class Browser {
     };
     this.#tabs.set(tab.id, tab);
     this.#current = tab;
-    await this.#cdp.send("Page.enable", {}, sessionId);
+    await this.#send("Page.enable", {}, sessionId);
     await this.navigate(tab, url, action);
     return tab;
   }
@@ -172,7 +185,7 @@ export class Browser {
   async navigate(tab: Tab, url: string, action: string): Promise<string> {
     this.#use(tab, action);
     tab.loading = true;
-    const { errorText } = await this.#cdp.send<{ errorText?: string }>("Page.navigate", { url }, tab.sessionId);
+    const { errorText } = await this.#send<{ errorText?: string }>("Page.navigate", { url }, tab.sessionId);
     if (errorText) {
       tab.loading = false;
       throw new Error(`${url}: ${errorText}`);
@@ -185,7 +198,7 @@ export class Browser {
     this.#use(tab, action);
     const { x, y } = await this.#find(tab, target);
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
-      await this.#cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, tab.sessionId);
+      await this.#send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, tab.sessionId);
     }
     await this.#settle(tab);
   }
@@ -195,7 +208,7 @@ export class Browser {
     this.#use(tab, action);
     await this.#find(tab, { selector });
     await this.#evaluate(tab, `document.querySelector(${JSON.stringify(selector)}).focus()`);
-    await this.#cdp.send("Input.insertText", { text }, tab.sessionId);
+    await this.#send("Input.insertText", { text }, tab.sessionId);
   }
 
   /** Presses `key` (`Enter`, `a`, `Ctrl+a`, …) in the focused element. */
@@ -220,12 +233,12 @@ export class Browser {
     // A key with Ctrl, Alt or Meta types nothing.
     const text = modifiers & ~SHIFT ? undefined : (named?.text ?? (named === undefined ? name : undefined));
     const event = { key: keyName, code, windowsVirtualKeyCode: keyCode, modifiers };
-    await this.#cdp.send(
+    await this.#send(
       "Input.dispatchKeyEvent",
       text === undefined ? { type: "rawKeyDown", ...event } : { type: "keyDown", text, ...event },
       tab.sessionId,
     );
-    await this.#cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, tab.sessionId);
+    await this.#send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, tab.sessionId);
     await this.#settle(tab);
   }
 
@@ -246,7 +259,7 @@ export class Browser {
   /** A PNG screenshot of the tab's viewport, base64; also the tab's latest screenshot. */
   async screenshot(tab: Tab, action: string): Promise<string> {
     this.#use(tab, action);
-    const { data } = await this.#cdp.send<{ data: string }>("Page.captureScreenshot", { format: "png" }, tab.sessionId);
+    const { data } = await this.#send<{ data: string }>("Page.captureScreenshot", { format: "png" }, tab.sessionId);
     tab.screenshot = `data:image/png;base64,${data}`;
     return data;
   }
@@ -269,7 +282,7 @@ export class Browser {
   /** Closes `tab`; the most recent other tab becomes current. */
   async close(tab: Tab): Promise<void> {
     this.#forget(tab);
-    await this.#cdp.send("Target.closeTarget", { targetId: tab.targetId });
+    await this.#send("Target.closeTarget", { targetId: tab.targetId });
   }
 
   /** Closes every tab this browser opened, and stops listening. */
@@ -337,7 +350,7 @@ export class Browser {
   }
 
   async #evaluate(tab: Tab, expression: string): Promise<unknown> {
-    const { result, exceptionDetails } = await this.#cdp.send<{
+    const { result, exceptionDetails } = await this.#send<{
       result: { value?: unknown; description?: string };
       exceptionDetails?: { text: string; exception?: { description?: string } };
     }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, tab.sessionId);
@@ -349,7 +362,7 @@ export class Browser {
 
   /** The page's headings, links, controls and text with their accessible names, one per line, cut to a few KB. */
   async #snapshot(tab: Tab): Promise<string> {
-    const { nodes } = await this.#cdp.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", {}, tab.sessionId);
+    const { nodes } = await this.#send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", {}, tab.sessionId);
     const byId = new Map(nodes.map((node) => [node.nodeId, node]));
     const lines: string[] = [];
     let chars = 0;

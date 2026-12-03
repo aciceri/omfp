@@ -4,7 +4,7 @@
  */
 
 import type { AgentToolDefinition, ToolResult } from "../../daemon/src/workspace/api.ts";
-import type { Browser, Tab } from "./browser.ts";
+import { actionSignal, type Browser, type Tab } from "./browser.ts";
 
 /** The tool's actions. */
 export const ACTIONS = [
@@ -112,6 +112,8 @@ async function act(session: BrowserSession, args: BrowserArgs): Promise<ToolResu
     };
   }
   const browser = await session.get();
+  // Cancelled while the browser started: nothing of the action runs.
+  actionSignal.getStore()?.throwIfAborted();
   const action = described(args);
   if (args.action === "open") {
     const tab = await browser.open(required(args, "url"), action);
@@ -186,9 +188,12 @@ export function browserTool(
     async run(args, { signal }) {
       const { promise: aborted, reject } = Promise.withResolvers<never>();
       const abort = () => reject(new Error("the browser action was cancelled"));
+      if (signal.aborted) abort();
       signal.addEventListener("abort", abort, { once: true });
       try {
-        return await Promise.race([act(session, args as unknown as BrowserArgs), aborted]);
+        // The action's own commands stop at the signal too (`actionSignal`), not only its answer.
+        const acting = actionSignal.run(signal, () => act(session, args as unknown as BrowserArgs));
+        return await Promise.race([acting, aborted]);
       } finally {
         signal.removeEventListener("abort", abort);
       }

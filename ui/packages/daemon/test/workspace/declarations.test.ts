@@ -180,7 +180,10 @@ test("a wrong setting, or a daemon-wide one outside the user's init file, fails 
   const ready = await ws.start({ userInit: true });
   expect(ready.errors.map(({ file, message }) => [file, message.split("\n")[0]])).toEqual([
     [ws.userInit, expect.stringContaining("settings: `ui.fontSize` must be between 10 and 28 (px)")],
-    [ws.initFile, expect.stringContaining("settings: `ui`, `daemon` and `threads` apply to the whole daemon")],
+    [
+      ws.initFile,
+      expect.stringContaining("settings: `ui`, `daemon`, `threads` and `telemetry` apply to the whole daemon"),
+    ],
   ]);
   ws.write(ws.initFile, `export default (ctx) => { ctx.settings({ agents: { maxDepth: 9 } }); };`);
   expect((await ws.reload()).errors[1]?.message).toContain("`agents.maxDepth` must be a whole number from 1 to 8");

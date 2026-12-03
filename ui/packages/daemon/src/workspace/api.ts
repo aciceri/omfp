@@ -26,9 +26,9 @@
  * - `ctx.dataDir`: the calling plugin's own folder (`<data>/plugins/<name>` in the user host,
  *   `<data>/workspaces/<id>/plugins/<name>` in a workspace host; `name` the nearest named plugin's), made on first
  *   use and never emptied, for its files or its own `bun:sqlite` database;
- * - `ctx.settings({ ui?, daemon?, agents?, threads? })`: settings, merged in declaration order (the user's init file
- *   first); `ui`, `daemon` and `threads` only from the user's init file, which the daemon also loads alone in its user
- *   host;
+ * - `ctx.settings({ ui?, daemon?, agents?, threads?, telemetry? })`: settings, merged in declaration order (the user's
+ *   init file first); `ui`, `daemon`, `threads` and `telemetry` (OpenTelemetry export) only from the user's init file,
+ *   which the daemon also loads alone in its user host;
  * - `ctx.omfp`: the workspace's id and folder;
  * - `ctx.call(method, params)`: any protocol method of the daemon, typed by `@omfp/protocol`'s `Methods`, run with the
  *   workspace (the user, in the user host) as principal (a window-only or agent-only method is `unauthorized`).
@@ -64,6 +64,7 @@ export type {
   ViewSpec,
 } from "../contracts.ts";
 export { RpcFailure } from "../rpc.ts";
+export type { TelemetryProtocol, TelemetrySettings, TelemetrySignal } from "../telemetry/config.ts";
 export type { JobRunContext, JobRunFunction, MethodHandler, ToolHook } from "./registry.ts";
 export {
   AgentsService,
@@ -85,7 +86,7 @@ export {
   WidgetsService,
   WindowService,
 } from "./services.ts";
-export type { DeclaredSettings } from "./settings.ts";
+export type { DeclaredSettings, SettingsDeclaration } from "./settings.ts";
 export type { AgentToolDefinition, ToolRunCall } from "./tools.ts";
 export type { AgentUriDefinition, UriAnswer, UriReadCall } from "./uris.ts";
 

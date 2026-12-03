@@ -37,6 +37,7 @@
  *   `call`, `onChange` and `onExited`.
  * - `hosts`: `handle(method, handler)` answers a call of the plugin hosts (the user host and the workspace hosts) to
  *   the kernel (`KernelMethodsForHosts`); `handler(from, params)` learns which host called.
+ * - `telemetry`: the kernel's and its hosts' OpenTelemetry (DMN-1260), set from the user's `telemetry` setting.
  * - `paths`, `options`, `log`, `onStop`.
  */
 
@@ -56,6 +57,7 @@ import type {
   Workspace,
 } from "@omfp/protocol";
 import type { MethodCaller, Registry, ThreadInit, WorkspaceReady } from "../contracts.ts";
+import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
 import type { ThreadRow } from "./store.ts";
@@ -358,6 +360,7 @@ export interface KernelContext {
   readonly workspaces: WorkspaceRegistry;
   readonly user: UserHost;
   readonly hosts: HostHandlers;
+  readonly telemetry: TelemetryHub;
   readonly http: HttpRoutes;
   readonly paths: KernelPaths;
   /** The options the daemon was started with. */

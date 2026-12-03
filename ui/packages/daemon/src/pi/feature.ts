@@ -8,6 +8,7 @@ import type { AgentSession, ExtensionAPI } from "@earendil-works/pi-coding-agent
 import type { ThreadEvent } from "@omfp/core";
 import type { ThreadInit } from "../contracts.ts";
 import type { Endpoint } from "../rpc.ts";
+import type { AgentTelemetry } from "../telemetry/agent.ts";
 
 /** What a thread feature sees of its host. */
 export interface ThreadHostContext {
@@ -20,6 +21,8 @@ export interface ThreadHostContext {
   callKernel(method: string, params: unknown): Promise<unknown>;
   /** The thread's pi session; throws before it exists (inside `extension`, use `ctx` of pi's callbacks instead). */
   session(): AgentSession;
+  /** The agent's spans: tools run in their call's span, approvals are spans of their own. */
+  readonly telemetry: AgentTelemetry;
 }
 
 /** One feature of every thread host. */

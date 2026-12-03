@@ -94,38 +94,49 @@ export const approvals: ThreadFeature = {
      */
     const allowed = new Set<string>();
     let allowedIn: ApprovalDecision["mode"] | undefined;
-    pi.on("tool_call", async (event, ctx: ExtensionContext) => {
-      const { mode, decision, reason, readOnly } = (await host.callKernel(DECIDE_METHOD, {
-        threadId: host.init.threadId,
-        tool: event.toolName,
-        args: event.input,
-      })) as ApprovalDecision;
-      if (mode !== allowedIn) {
-        allowed.clear();
-        allowedIn = mode;
-      }
-      if (decision === "deny") return { block: true, reason: `Denied: ${reason ?? "refused"}.` };
-      const what = describe(event);
-      const dialog = ctx.signal === undefined ? {} : { signal: ctx.signal };
-      if (typeof decision === "object") {
-        const confirmed = await ctx.ui.confirm("Allow this tool call?", `${decision.ask}\n\n${what}`, dialog);
-        return confirmed ? undefined : { block: true, reason: "Denied: the user did not allow this tool call." };
-      }
-      if (readOnly || !modeAsks(mode, event.toolName, event.input) || readOnlyTool(host, event.toolName)) {
-        return undefined;
-      }
-      // An `omfp_call` is allowed per method: allowing `threads.list` must not allow `terminals.start`.
-      const key = calledMethod(event.toolName, event.input) ?? event.toolName;
-      if (mode === "always-ask-cached" && allowed.has(key)) return undefined;
-      if (mode === "always-ask-cached") {
-        const always = `Allow ${key === event.toolName ? key : `${event.toolName} ${key}`} for this session`;
-        const choice = await ctx.ui.select(`Allow ${what}?`, [ALLOW, always, DENY], dialog);
-        if (choice === always) allowed.add(key);
-        if (choice === ALLOW || choice === always) return undefined;
-      } else if (await ctx.ui.confirm("Allow this tool call?", what, dialog)) {
-        return undefined;
-      }
-      return { block: true, reason: "Denied: the user did not allow this tool call." };
-    });
+    pi.on("tool_call", (event, ctx: ExtensionContext) =>
+      // An `approval` span under the call's (DMN-1267): the mode, whether the user was asked, the decision.
+      host.telemetry.approval(
+        event.toolCallId,
+        event.toolName,
+        async (record) => {
+          const { mode, decision, reason, readOnly } = (await host.callKernel(DECIDE_METHOD, {
+            threadId: host.init.threadId,
+            tool: event.toolName,
+            args: event.input,
+          })) as ApprovalDecision;
+          record(mode, false);
+          if (mode !== allowedIn) {
+            allowed.clear();
+            allowedIn = mode;
+          }
+          if (decision === "deny") return { block: true, reason: `Denied: ${reason ?? "refused"}.` };
+          const what = describe(event);
+          const dialog = ctx.signal === undefined ? {} : { signal: ctx.signal };
+          if (typeof decision === "object") {
+            record(mode, true);
+            const confirmed = await ctx.ui.confirm("Allow this tool call?", `${decision.ask}\n\n${what}`, dialog);
+            return confirmed ? undefined : { block: true, reason: "Denied: the user did not allow this tool call." };
+          }
+          if (readOnly || !modeAsks(mode, event.toolName, event.input) || readOnlyTool(host, event.toolName)) {
+            return undefined;
+          }
+          // An `omfp_call` is allowed per method: allowing `threads.list` must not allow `terminals.start`.
+          const key = calledMethod(event.toolName, event.input) ?? event.toolName;
+          if (mode === "always-ask-cached" && allowed.has(key)) return undefined;
+          record(mode, true);
+          if (mode === "always-ask-cached") {
+            const always = `Allow ${key === event.toolName ? key : `${event.toolName} ${key}`} for this session`;
+            const choice = await ctx.ui.select(`Allow ${what}?`, [ALLOW, always, DENY], dialog);
+            if (choice === always) allowed.add(key);
+            if (choice === ALLOW || choice === always) return undefined;
+          } else if (await ctx.ui.confirm("Allow this tool call?", what, dialog)) {
+            return undefined;
+          }
+          return { block: true, reason: "Denied: the user did not allow this tool call." };
+        },
+        (result) => result?.block !== true,
+      ),
+    );
   },
 };

@@ -33,10 +33,11 @@ value fails the file.
 | `agents.subagents` | The `budget` of a `task` item: `{ budgetNoticePercent?, budgetStopPercent? }`: the share of the budget (%) at which the subagent is told to wrap up (100) and at which it is stopped (150). |
 | `threads.autoResume` | Whether the daemon resumes interrupted turns itself, as the chat's Resume does (default `false`; the default flavor's is `true`): every turn a daemon stop or a crash interrupted, children included, once the daemon starts again, and a turn whose agent process crashed once it is restarted. |
 | `threads.autoResumeCrashLimit`, `threads.autoResumeCrashWindowMinutes` | How many times one thread is resumed after crashes within how many minutes (3 in 10); past that its turn stays interrupted for you, so a crash loop stops. |
+| `telemetry` | OpenTelemetry export (off by default): `{ endpoint, protocol?, headers?, serviceName?, sampling?, includeContent?, metricsIntervalMs?, resourceAttributes?, signals? }`, the user's init file only, never shown by `settings.get`; `null` turns it off. See omfp://docs/telemetry. |
 
 `agents` is per workspace (the workspace's file overrides the user's; `compaction`, `retry`, `jobs` and `subagents`
 merge key by key, so a workspace can change one knob); `ui`, `daemon` and `threads` are daemon-wide and only the
-user's init file declares them. A change of `agents.maxDepth`, `agents.codemode`, `agents.compaction` or
+user's init file declares them (`telemetry` too). A change of `agents.maxDepth`, `agents.codemode`, `agents.compaction` or
 `agents.retry` restarts each idle thread of the workspace on its session.
 
 ## From the window

@@ -6,10 +6,19 @@
  * exits is terminated and started again with the same init data, so it rebuilds itself (a thread host resumes its
  * session file, a workspace host runs `init.ts` again). Calls in flight fail with `host_restarted`. A host that keeps
  * failing (`maxRestarts` within `restartWindowMs`) stays `failed` until `start` is called again.
+ *
+ * Telemetry (DMN-1264): each start is a `host.start` span (a restart's is a new trace linked to the `host.exit` span
+ * of the failure that caused it, whose status is the error), a stop a `host.stop` span; `omfp.hosts.active` counts the
+ * running hosts by kind and `omfp.errors` the failures. A host gets the kernel's telemetry configuration
+ * (`spec.telemetry`) once it listens, before its `init`, and exports what it holds as the last step of its drain.
  */
 
 import { isObject } from "@omfp/core";
+import { context, type Link, ROOT_CONTEXT, type Span, trace } from "@opentelemetry/api";
 import { DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
+import { serveTelemetry, type TelemetryHub } from "./telemetry/hosts.ts";
+import { flushTelemetry } from "./telemetry/sdk.ts";
+import { activeHosts, countError, endSpan, failureOf, tracer } from "./telemetry/signals.ts";
 
 /** What the kernel needs to start a host and keep it alive. */
 export interface HostSpec {
@@ -29,6 +38,8 @@ export interface HostSpec {
   /** Restarts allowed within `restartWindowMs` before the host is left `failed`. */
   maxRestarts: number;
   restartWindowMs: number;
+  /** The kernel's telemetry, handed to the host before each `init`; none in tests of a host alone. */
+  telemetry?: TelemetryHub;
 }
 
 /** Where a host is in its life. */
@@ -64,6 +75,8 @@ export class Host {
   private starting: Promise<void> | undefined;
   /** The previous worker's drain (`stop`): a new one starts once it is gone, never beside it. */
   private drained: Promise<void> = Promise.resolve();
+  /** Stops handing the host the telemetry configuration. */
+  private leave: (() => void) | undefined;
 
   constructor(
     readonly spec: HostSpec,
@@ -138,10 +151,16 @@ export class Host {
 
   /**
    * Terminates the host for good; a later `start` spawns a new one. A running host first gets to drain (`onDrain`:
-   * a thread host ends its shell commands, whose processes outlive its worker), within the spec's deadline; nothing
-   * it sends meanwhile reaches the kernel. Resolves once the worker is gone.
+   * a thread host ends its shell commands, whose processes outlive its worker; then, with telemetry on, it exports
+   * what it holds), within the spec's deadline; nothing it sends meanwhile reaches the kernel. Resolves once the worker
+   * is gone; the kernel's telemetry waits for that too before the daemon stops (`TelemetryHub.flushHosts`).
    */
   stop(): Promise<void> {
+    if (this.worker !== undefined) {
+      tracer()
+        .startSpan("host.stop", { attributes: hostAttributes(this.spec.name) })
+        .end();
+    }
     this.generation++;
     this.starting = undefined;
     const draining = this.current === "running" ? this.endpoint : undefined;
@@ -160,10 +179,25 @@ export class Host {
       .catch(() => {})
       .finally(() => worker.terminate());
     this.drained = gone;
+    this.spec.telemetry?.flushing(gone);
     return gone;
   }
 
-  private async spawn(): Promise<void> {
+  /** Spawns the worker in a `host.start` span: a child of the active span, or for a restart a root linked to `cause`. */
+  private spawn(cause?: Link): Promise<void> {
+    const parent = cause === undefined ? context.active() : ROOT_CONTEXT;
+    const span = tracer().startSpan(
+      "host.start",
+      {
+        attributes: { ...hostAttributes(this.spec.name), "omfp.host.restart": cause !== undefined },
+        ...(cause === undefined ? {} : { links: [cause] }),
+      },
+      parent,
+    );
+    return context.with(trace.setSpan(parent, span), () => this.launch(span));
+  }
+
+  private async launch(span: Span): Promise<void> {
     const generation = ++this.generation;
     this.current = "starting";
     const worker = new Worker(this.spec.entry);
@@ -192,19 +226,27 @@ export class Host {
     try {
       await deadline(ready, this.spec.deadlineMs, `${this.spec.name} did not start within ${this.spec.deadlineMs} ms`);
       if (generation !== this.generation) throw this.cancelled();
+      this.leave = this.spec.telemetry?.join(endpoint, this.spec.name);
       const init = typeof this.spec.init === "function" ? await this.spec.init() : this.spec.init;
       if (generation !== this.generation) throw this.cancelled();
       value = await endpoint.call("init", init, this.spec.deadlineMs);
     } catch (error) {
+      endSpan(span, failureOf(error));
       if (generation === this.generation) {
         this.fail({ reason: "error", message: error instanceof Error ? error.message : String(error) });
       }
       throw error;
     }
-    if (generation !== this.generation) throw this.cancelled();
+    if (generation !== this.generation) {
+      const cancelled = this.cancelled();
+      endSpan(span, failureOf(cancelled));
+      throw cancelled;
+    }
     this.current = "running";
+    hostRunning(this.spec.name, 1);
     this.heartbeat = setInterval(() => this.ping(generation, endpoint), this.spec.heartbeatMs);
     this.hooks.started?.(value, this.restarts.length);
+    span.end();
   }
 
   private ping(generation: number, endpoint: Endpoint): void {
@@ -222,21 +264,54 @@ export class Host {
     this.restarts = this.restarts.filter((at) => now - at < this.spec.restartWindowMs);
     const willRestart = this.restarts.length < this.spec.maxRestarts;
     this.current = willRestart ? "starting" : "failed";
-    this.hooks.exited?.(exit, willRestart);
+    const span = tracer().startSpan(
+      "host.exit",
+      {
+        attributes: {
+          ...hostAttributes(this.spec.name),
+          "omfp.host.exit_reason": exit.reason,
+          "omfp.host.will_restart": willRestart,
+        },
+      },
+      ROOT_CONTEXT,
+    );
+    countError("host", exit.reason);
+    endSpan(span, { code: exit.reason, message: exit.message });
+    // What the owner logs of the failure belongs to its span.
+    context.with(trace.setSpan(ROOT_CONTEXT, span), () => this.hooks.exited?.(exit, willRestart));
     if (!willRestart) return;
     this.restarts.push(now);
     // Whoever waits on `starting` sees this restart's outcome; nobody else has to.
-    this.track(this.spawn()).catch(() => {});
+    this.track(this.spawn({ context: span.spanContext() })).catch(() => {});
   }
 
   private teardown(error: { code: string; message: string }): void {
     clearInterval(this.heartbeat);
     this.heartbeat = undefined;
+    this.leave?.();
+    this.leave = undefined;
+    if (this.current === "running") hostRunning(this.spec.name, -1);
     this.endpoint?.close(error);
     this.endpoint = undefined;
     this.worker?.terminate();
     this.worker = undefined;
   }
+}
+
+/** The kind of the host named `name`: `thread`, `workspace` or `user`. */
+function hostKind(name: string): string {
+  const slash = name.indexOf("/");
+  return slash < 0 ? name : name.slice(0, slash);
+}
+
+function hostAttributes(name: string) {
+  return { "omfp.host": name, "omfp.host.kind": hostKind(name) };
+}
+
+/** Counts a host of `name`'s kind as running (`1`) or no more (`-1`) for `omfp.hosts.active`. */
+function hostRunning(name: string, delta: 1 | -1): void {
+  const kind = hostKind(name);
+  activeHosts.set(kind, (activeHosts.get(kind) ?? 0) + delta);
 }
 
 /**
@@ -252,6 +327,7 @@ export function serveHost<Init>(setup: (endpoint: Endpoint, init: Init) => unkno
   endpoint.handle("ping", () => null);
   onDrain(endpoint, () => {});
   endpoint.handle("init", (init) => setup(endpoint, init as Init));
+  serveTelemetry(endpoint);
   scope.addEventListener("message", (event) => endpoint.receive(event.data));
   endpoint.notify(READY, null);
   return endpoint;
@@ -263,12 +339,16 @@ const READY = "host.ready";
 const DRAIN = "host.drain";
 const DRAINED = "host.drained";
 
-/** Makes `drain` what the host does when the kernel stops it, before its worker is terminated. */
+/**
+ * Makes `drain` what the host does when the kernel stops it, before its worker is terminated; the host then exports
+ * what its telemetry holds (nothing without telemetry), so the end of its traces goes with it.
+ */
 export function onDrain(endpoint: Endpoint, drain: () => unknown): void {
   endpoint.onNotice(DRAIN, () => {
     void Promise.resolve()
       .then(drain)
       .catch(() => {})
+      .then(flushTelemetry)
       .finally(() => endpoint.notify(DRAINED, null));
   });
 }

@@ -2,8 +2,9 @@
  * Settings declared in code (DMN-1203): what `ctx.settings` takes — the protocol's `Settings` values without the key
  * bindings, which `ctx.keys.bind` declares — checked where it is declared, and how declarations merge. Shared by the
  * hosts (a declaration is checked before it reaches the kernel) and the kernel (`settings.set`, the effective
- * settings). `ui`, `daemon` and `threads` are daemon-wide: only the user's init file declares them, and the kernel reads
- * them from the user host (DMN-1205); `agents` is per workspace (DMN-1204).
+ * settings). `ui`, `daemon`, `threads` and `telemetry` are daemon-wide: only the user's init file declares them, and
+ * the kernel reads them from the user host (DMN-1205, DMN-1261); `agents` is per workspace (DMN-1204). `telemetry`
+ * never reaches the windows: its headers may hold credentials.
  */
 
 import type {
@@ -17,6 +18,7 @@ import type {
   UiSettings,
 } from "@omfp/protocol";
 import type { ThreadInit } from "../contracts.ts";
+import { checkTelemetry, type TelemetrySettings } from "../telemetry/config.ts";
 
 /** What `ctx.settings` declares; an absent value leaves the earlier declaration (or the default), `null` the default. */
 export interface DeclaredSettings {
@@ -24,6 +26,7 @@ export interface DeclaredSettings {
   daemon?: DaemonSettings;
   agents?: AgentsSettings;
   threads?: ThreadsSettings;
+  telemetry?: TelemetrySettings;
 }
 
 /** `agents.compaction`, `agents.retry`, `agents.jobs` or `agents.subagents` as checked: the keys of any. */
@@ -31,9 +34,10 @@ type Knobs = AgentCompactionSettings & AgentRetrySettings & AgentJobsSettings & 
 
 /**
  * What `ctx.settings` takes: `DeclaredSettings`, where `agents.compaction` and `agents.retry` may also be `true` or
- * `false`, short for `{ enabled }` (AGT-434, AGT-435).
+ * `false`, short for `{ enabled }` (AGT-434, AGT-435), and `telemetry` `null`, which turns it off.
  */
-export type SettingsDeclaration = Omit<DeclaredSettings, "agents"> & {
+export type SettingsDeclaration = Omit<DeclaredSettings, "agents" | "telemetry"> & {
+  telemetry?: TelemetrySettings | null;
   agents?: Omit<AgentsSettings, "compaction" | "retry"> & {
     compaction?: boolean | AgentCompactionSettings | null;
     retry?: boolean | AgentRetrySettings | null;
@@ -110,8 +114,14 @@ export function checkSettings(value: unknown): DeclaredSettings {
     else if (key === "daemon") settings.daemon = checkDaemon(part);
     else if (key === "agents") settings.agents = checkAgents(part);
     else if (key === "threads") settings.threads = checkThreads(part);
+    // `telemetry: null` turns it off: no endpoint.
+    else if (key === "telemetry") settings.telemetry = part === null ? { endpoint: null } : checkTelemetry(part);
     else if (key === "keymap") throw new TypeError("`keymap` is no setting: bind keys with ctx.keys.bind");
-    else throw new TypeError(`unknown key \`${key}\`: settings are \`ui\`, \`daemon\`, \`agents\` and \`threads\``);
+    else {
+      throw new TypeError(
+        `unknown key \`${key}\`: settings are \`ui\`, \`daemon\`, \`agents\`, \`threads\` and \`telemetry\``,
+      );
+    }
   }
   return settings;
 }
@@ -130,6 +140,7 @@ export function mergeSettings(base: DeclaredSettings, patch: DeclaredSettings): 
   const daemon = merged(base.daemon, patch.daemon);
   const agents = merged(base.agents, patch.agents);
   const threads = merged(base.threads, patch.threads);
+  const telemetry = merged(base.telemetry, patch.telemetry);
   for (const key of ["compaction", "retry", "jobs", "subagents"] as const) {
     const patched = patch.agents?.[key] as Knobs | null | undefined;
     if (agents === undefined || patched == null) continue;
@@ -142,6 +153,7 @@ export function mergeSettings(base: DeclaredSettings, patch: DeclaredSettings): 
     ...(daemon === undefined ? {} : { daemon }),
     ...(agents === undefined ? {} : { agents }),
     ...(threads === undefined ? {} : { threads }),
+    ...(telemetry === undefined ? {} : { telemetry }),
   };
 }
 

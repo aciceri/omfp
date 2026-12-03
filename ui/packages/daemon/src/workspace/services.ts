@@ -395,11 +395,11 @@ export class McpService extends DeclaringService {
 }
 
 /**
- * `ctx.settings(settings)`: declares settings (DMN-1203) — `{ ui?, daemon?, agents?, threads? }`, the protocol's
- * `Settings` values; key bindings are `ctx.keys.bind`'s — merged with the other declarations in declaration order (the
- * user's init file first), until the calling plugin is disposed or the returned function runs. `ui`, `daemon` and
- * `threads` are daemon-wide: the user host's declarations count (DMN-1205), and anything but the user's init file
- * declaring them throws. A wrong key or value throws naming it.
+ * `ctx.settings(settings)`: declares settings (DMN-1203) — `{ ui?, daemon?, agents?, threads?, telemetry? }`, the
+ * protocol's `Settings` values and `telemetry` (DMN-1261); key bindings are `ctx.keys.bind`'s — merged with the other
+ * declarations in declaration order (the user's init file first), until the calling plugin is disposed or the returned
+ * function runs. `ui`, `daemon`, `threads` and `telemetry` are daemon-wide: the user host's declarations count
+ * (DMN-1205), and anything but the user's init file declaring them throws. A wrong key or value throws naming it.
  */
 export type SettingsFunction = (settings: SettingsDeclaration) => () => Promise<void>;
 
@@ -411,7 +411,7 @@ export class SettingsService extends DeclaringService {
   constructor(
     ctx: Context,
     registrar: Registrar,
-    /** Whether a declaration of `origin` (its label) may set the daemon-wide `ui`, `daemon` and `threads`. */
+    /** Whether a declaration of `origin` (its label) may set the daemon-wide `ui`, `daemon`, `threads`, `telemetry`. */
     private readonly daemonWide: (origin: string) => boolean,
   ) {
     super(ctx, "settings", registrar);
@@ -425,10 +425,14 @@ export class SettingsService extends DeclaringService {
       throw new TypeError(`settings: ${error instanceof Error ? error.message : String(error)}`);
     }
     const origin = this.origin();
-    const daemonWide = checked.ui !== undefined || checked.daemon !== undefined || checked.threads !== undefined;
+    const daemonWide =
+      checked.ui !== undefined ||
+      checked.daemon !== undefined ||
+      checked.threads !== undefined ||
+      checked.telemetry !== undefined;
     if (daemonWide && !this.daemonWide(origin.label)) {
       throw new TypeError(
-        "settings: `ui`, `daemon` and `threads` apply to the whole daemon: declare them in the user's init.ts",
+        "settings: `ui`, `daemon`, `threads` and `telemetry` apply to the whole daemon: declare them in the user's init.ts",
       );
     }
     const key = `#${++this.declared.count}`;

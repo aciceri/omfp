@@ -20,6 +20,7 @@ import * as push from "./push.ts";
 import * as search from "./search.ts";
 import * as settings from "./settings.ts";
 import * as subagents from "./subagents.ts";
+import * as telemetry from "./telemetry.ts";
 import * as terminals from "./terminals.ts";
 import * as threads from "./threads.ts";
 import * as titles from "./titles.ts";
@@ -30,6 +31,7 @@ import * as workspaces from "./workspaces.ts";
 export const FEATURES: readonly Feature[] = [
   workspaces,
   settings,
+  telemetry,
   threads,
   files,
   auth,

@@ -17,6 +17,7 @@ import {
 import { DEFAULT_MODEL } from "../../src/pi/models.ts";
 import { createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
+import { AgentTelemetry } from "../../src/telemetry/agent.ts";
 import { RawSocket, removeDir, resultOf, testDaemon } from "../kernel/support.ts";
 import { PiSandbox } from "../thread/support.ts";
 
@@ -46,6 +47,11 @@ async function started(stored: StoredModelChoice | null) {
       return stored;
     },
     session: () => session,
+    telemetry: new AgentTelemetry(
+      sandbox.init(SCRIPT),
+      () => undefined,
+      () => [],
+    ),
   };
   const { session } = await createThreadSession(host, [models]);
   await models.attach?.(host);

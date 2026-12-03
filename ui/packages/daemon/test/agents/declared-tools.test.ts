@@ -13,6 +13,7 @@ import type { ThreadInit } from "../../src/contracts.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { THREAD_FEATURES } from "../../src/pi/features/index.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
+import { AgentTelemetry } from "../../src/telemetry/agent.ts";
 import { BUILTIN_TOOLS } from "../../src/workspace/tools.ts";
 import { until, within } from "../kernel/support.ts";
 import { type Agents, agents, answer, callTool, prompt, newThread as startThread, stateOf } from "./support.ts";
@@ -210,6 +211,11 @@ test("the built-in names cover every tool of a thread's session", async () => {
     emit() {},
     callKernel: () => Promise.reject(new Error("no kernel")),
     session: () => session,
+    telemetry: new AgentTelemetry(
+      init,
+      () => undefined,
+      () => [],
+    ),
   };
   const { session } = await createThreadSession(host, THREAD_FEATURES);
   try {

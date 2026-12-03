@@ -19,6 +19,7 @@ import {
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
+import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { HostHandlers, UserHost } from "./context.ts";
 import { hostFailure } from "./errors.ts";
 import { EMPTY_REGISTRY, type HostTiming } from "./workspaces.ts";
@@ -32,6 +33,8 @@ export interface UserHosting {
   /** What answers the host's calls to the kernel. */
   handlers: HostHandlers;
   log(line: string): void;
+  /** The kernel's telemetry, handed to the host. */
+  telemetry: TelemetryHub;
 }
 
 /** The user host of a kernel; without a user init file, nothing runs and the registry stays empty. */
@@ -44,7 +47,7 @@ export class UserHostRuntime implements UserHost {
   /** The kernel stopped it: nothing starts it again. */
   #stopped = false;
 
-  constructor(file: string | undefined, { entry, timing, dataDir, handlers, log }: UserHosting) {
+  constructor(file: string | undefined, { entry, timing, dataDir, handlers, log, telemetry }: UserHosting) {
     if (file === undefined) return;
     const init: UserInit = {
       userInit: file,
@@ -52,7 +55,7 @@ export class UserHostRuntime implements UserHost {
       pluginsDir: join(dataDir, "plugins"),
     };
     this.#host = new Host(
-      { name: "user", entry, init, ...timing },
+      { name: "user", entry, init, ...timing, telemetry },
       {
         attach: (endpoint) => {
           endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.#set(payload as Registry));

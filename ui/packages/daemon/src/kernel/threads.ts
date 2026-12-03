@@ -32,6 +32,7 @@ import {
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
+import type { TelemetryHub } from "../telemetry/hosts.ts";
 import { hostSettings } from "../workspace/settings.ts";
 import { hostFailure } from "./errors.ts";
 import { EventLog } from "./event-log.ts";
@@ -73,6 +74,8 @@ export interface ThreadContext {
   /** The host's `kernel.call`: a protocol method run with the thread's agent as principal. */
   callKernel(thread: ThreadRuntime, method: string, params: unknown): Promise<unknown>;
   log(line: string): void;
+  /** The kernel's telemetry, handed to the thread's host. */
+  telemetry: TelemetryHub;
   /** The time of the daemon (`DaemonOptions.clock`), in Unix ms. */
   now(): number;
   /** The summary fields features add (`ThreadRegistry.extend`). */
@@ -380,7 +383,13 @@ export class ThreadRuntime {
       ...this.context.initParts(this),
     });
     return new Host(
-      { name: `thread/${this.id}`, entry: this.context.entry, init, ...this.context.timing },
+      {
+        name: `thread/${this.id}`,
+        entry: this.context.entry,
+        init,
+        ...this.context.timing,
+        telemetry: this.context.telemetry,
+      },
       {
         attach: (endpoint) => {
           endpoint.onNotice(ThreadNotices.event, (payload) => this.push(payload as ThreadEvent));

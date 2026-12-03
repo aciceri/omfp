@@ -3,10 +3,16 @@
  * protocol's methods and topics here; connections, thread hosts and workspace hosts reach them through the same
  * registries. A method nobody defined is `bad_request` (`unknown method`, or `not supported` for a method of the
  * protocol's table this daemon has not), as the Rust daemon answers; a topic name is `<prefix>` or `<prefix>/<id>`.
+ *
+ * Every method call is a server span named after the method (DMN-1262): `rpc.method`, the caller's `omfp.client`
+ * (the window's client name, `thread/<id>`, `workspace/<id>`, `user`) and `omfp.client.kind` (`window`, `agent`,
+ * `workspace`, `user`), and on failure its error code as `error.type`, also counted in `omfp.errors`.
  */
 
 import { METHODS, type MethodName, parseTopic } from "@omfp/protocol";
+import { context, SpanKind, trace } from "@opentelemetry/api";
 import { RpcFailure } from "../rpc.ts";
+import { countError, endSpan, failureOf, tracer } from "../telemetry/signals.ts";
 import type {
   CallContext,
   CalledListener,
@@ -41,24 +47,39 @@ export class Methods implements MethodRegistry {
     return [...this.#handlers.keys()].sort();
   }
 
-  async call(name: string, params: unknown, call: CallContext): Promise<unknown> {
-    try {
-      const handler = this.#handlers.get(name);
-      if (handler === undefined) {
-        throw new RpcFailure(
-          "bad_request",
-          METHODS.includes(name as MethodName)
-            ? `\`${name}\` is not supported by this daemon`
-            : `unknown method \`${name}\``,
-        );
+  call(name: string, params: unknown, call: CallContext): Promise<unknown> {
+    const span = tracer().startSpan(name, {
+      kind: SpanKind.SERVER,
+      attributes: {
+        "rpc.system": "omfp",
+        "rpc.method": name,
+        "omfp.client": call.client,
+        "omfp.client.kind": call.principal.kind,
+      },
+    });
+    return context.with(trace.setSpan(context.active(), span), async () => {
+      try {
+        const handler = this.#handlers.get(name);
+        if (handler === undefined) {
+          throw new RpcFailure(
+            "bad_request",
+            METHODS.includes(name as MethodName)
+              ? `\`${name}\` is not supported by this daemon`
+              : `unknown method \`${name}\``,
+          );
+        }
+        const result = await handler(params, call);
+        endSpan(span);
+        for (const listener of [...this.#called]) listener(name, params, call, undefined);
+        return result;
+      } catch (error) {
+        const failure = failureOf(error);
+        endSpan(span, failure);
+        countError("rpc", failure.code);
+        for (const listener of [...this.#called]) listener(name, params, call, error);
+        throw error;
       }
-      const result = await handler(params, call);
-      for (const listener of [...this.#called]) listener(name, params, call, undefined);
-      return result;
-    } catch (error) {
-      for (const listener of [...this.#called]) listener(name, params, call, error);
-      throw error;
-    }
+    });
   }
 
   onCalled(listener: CalledListener): () => void {

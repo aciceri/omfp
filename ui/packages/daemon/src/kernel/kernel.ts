@@ -11,7 +11,7 @@ import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
-import type { ModelChoice } from "../contracts.ts";
+import type { ModelChoice, ThreadInit } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import type {
   CallContext,
@@ -81,6 +81,8 @@ export class Kernel implements KernelContext {
   readonly #stoppedListeners = new Set<(thread: ThreadRuntime, how: ThreadStop) => void>();
   /** Summary fields of features (`ThreadRegistry.extend`). */
   readonly #summaryParts: ((thread: ThreadRuntime) => Partial<ThreadSummary>)[] = [];
+  /** Host init fields of features (`ThreadRegistry.extendInit`). */
+  readonly #initParts: ((thread: ThreadRuntime) => Partial<ThreadInit>)[] = [];
   readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
   readonly #hostExitListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
@@ -254,6 +256,7 @@ export class Kernel implements KernelContext {
       log: this.config.log,
       now: () => this.options.clock?.now() ?? Date.now(),
       parts: (thread) => Object.assign({}, ...this.#summaryParts.map((part) => part(thread))),
+      initParts: (thread) => Object.assign({}, ...this.#initParts.map((part) => part(thread))),
       changed: (thread) => {
         if (this.#threads.get(thread.id) === thread) this.index.upsertThread(thread.summary());
       },
@@ -326,6 +329,7 @@ export class Kernel implements KernelContext {
       create: (spec: NewThread) => {
         const workspace = this.workspaces.require(spec.workspaceId);
         const title = spec.title?.trim() ?? "";
+        const parent = spec.parent === undefined ? undefined : this.threads.require(spec.parent.threadId);
         const now = Date.now();
         const row: ThreadRow = {
           id: ulid(now),
@@ -341,6 +345,9 @@ export class Kernel implements KernelContext {
           archivedAt: null,
           interruptedAt: null,
           forkedFrom: spec.forkedFrom ?? null,
+          parentThreadId: parent?.id ?? null,
+          readOnly: parent !== undefined && spec.parent?.readOnly === true,
+          depth: parent === undefined ? 0 : parent.row.depth + 1,
         };
         this.#store.insertThread(row);
         const thread = this.#thread(row, workspace);
@@ -352,7 +359,7 @@ export class Kernel implements KernelContext {
       remove: (id) => {
         const thread = this.threads.require(id);
         this.#threads.delete(id);
-        thread.stop();
+        thread.close(new RpcFailure("not_found", `thread ${id} was deleted`));
         for (const listener of [...this.#stoppedListeners]) listener(thread, "remove");
         this.#store.deleteThread(id);
         this.index.removeThread(id);
@@ -384,6 +391,9 @@ export class Kernel implements KernelContext {
       },
       extend: (part) => {
         this.#summaryParts.push(part);
+      },
+      extendInit: (part) => {
+        this.#initParts.push(part);
       },
       publish: (id) => this.index.upsertThread(this.threads.require(id).summary()),
       update: (id, patch) => {

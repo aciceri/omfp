@@ -14,7 +14,7 @@ import { Params } from "../../kernel/errors.ts";
 import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
 import { BASH_CALL_DEADLINE_MS, type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
 import { approvalMode } from "../approvals.ts";
-import { admitMessage, noImages } from "../threads.ts";
+import { admitMessage, checkSender, noImages } from "../threads.ts";
 import { resume } from "./interrupted.ts";
 
 export function installAgentMethods(k: KernelContext): void {
@@ -24,6 +24,7 @@ export function installAgentMethods(k: KernelContext): void {
   };
   const queue = (behavior: "steer" | "followUp") => async (raw: unknown, call: CallContext) => {
     const [thread, params] = threadOf(behavior === "steer" ? "thread.steer" : "thread.follow_up", raw);
+    checkSender(k, thread, call);
     const text = params.string("text");
     noImages(params);
     await thread.prompt({ text, behavior });
@@ -83,8 +84,9 @@ export function installAgentMethods(k: KernelContext): void {
     });
     return {};
   });
-  k.methods.define("thread.bash", async (raw) => {
+  k.methods.define("thread.bash", async (raw, call) => {
     const [thread, params] = threadOf("thread.bash", raw);
+    checkSender(k, thread, call);
     const excludeFromContext = params.optionalBoolean("excludeFromContext") ?? false;
     const command = params.string("command");
     return await thread.call(SessionOps.bash, { command, excludeFromContext }, BASH_CALL_DEADLINE_MS);

@@ -539,30 +539,6 @@ describe("reducer", () => {
     expect(state.commands).toEqual([{ name: "new", source: "prompt", description: "d" }]);
   });
 
-  // spec: TST-010, PRT-055
-  test("subagent events keep the latest lifecycle and progress", () => {
-    const lifecycle = (status: string) =>
-      event({
-        kind: "subagent_lifecycle",
-        payload: { id: "sa1", agent: "task", agentSource: "bundled", status, index: 0 },
-      });
-    const progress = (index: number, record: JsonObject) =>
-      event({
-        kind: "subagent_progress",
-        payload: { index, agent: "task", agentSource: "bundled", task: "t", progress: record },
-      });
-    const state = replay([
-      lifecycle("started"),
-      progress(0, { id: "sa1", status: "running" }),
-      progress(0, { id: "sa1", status: "completed" }),
-      lifecycle("completed"),
-      progress(1, {}),
-    ]);
-    expect(Object.keys(state.subagents)).toEqual(["sa1"]);
-    expect(state.subagents.sa1?.lifecycle?.status).toBe("completed");
-    expect(state.subagents.sa1?.progress?.progress.status).toBe("completed");
-  });
-
   // spec: TST-010, PRT-057
   test("todo phases are the last committed todo result of the transcript", () => {
     const todo = (id: string, op: string, isError: boolean, tasks: JsonValue[]): JsonObject => ({
@@ -707,7 +683,6 @@ describe("reducer", () => {
       { kind: "interaction_resolved", id: "x", resolution: { by: "robot" } },
       { kind: "presentation", request: { id: "x", method: "setTitle" } },
       { kind: "commands", commands: [{ name: "x", source: "nowhere" }] },
-      { kind: "subagent_progress", payload: { index: 0, agent: "a", agentSource: "bundled", task: "t", progress: {} } },
       { kind: "extension_error", error: { error: "x" } },
       { kind: "command_output" },
       { kind: "unknown" },

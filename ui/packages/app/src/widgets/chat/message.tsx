@@ -319,21 +319,24 @@ function markStatus(status: Card["status"]): ToolStatus {
 /** A tool card of thread `threadId` (UI-050, UI-163): collapsible, failed cards distinct and expanded by default
  * (UI-052); tools with a recorded shape show their specialized body, others the fallback's arguments and result. The
  * result's images show under it, open or not (UI-473). In a read group (`grouped`) a read's head adds its path's
- * selector (UI-765). An `omfp_card` call's card stays open while `turn` allows it (UI-922). */
+ * selector (UI-765). An `omfp_card` call's card stays open while `turn` allows it (UI-922). The calls the tool made
+ * itself follow its body as cards of their own, collapsed to one row (`nested`) until opened (UI-1064). */
 export function ToolCardView({
   threadId,
   cardKey,
   card,
   grouped = false,
   turn = "past",
+  nested = false,
 }: {
   threadId: string;
   cardKey: string;
   card: Card;
   grouped?: boolean;
   turn?: Turn;
+  nested?: boolean;
 }) {
-  const [expanded, setExpanded] = useExpanded(cardKey, expandedByDefault(card, turn));
+  const [expanded, setExpanded] = useExpanded(cardKey, !nested && expandedByDefault(card, turn));
   // `:open` on the focused card opens its file (UI-116).
   const target = fileTarget(card);
   const exitCode = card.view.kind === "bash" ? card.view.exitCode : undefined;
@@ -376,6 +379,19 @@ export function ToolCardView({
         meta={<ToolMeta card={card} exitCode={exitCode} />}
       >
         <ToolBody threadId={threadId} card={card} />
+        {card.nested.length > 0 && (
+          <ul
+            className="omfp-tool-card__nested"
+            aria-label={text.tool.nestedCalls(card.nested.length)}
+            data-testid="nested-calls"
+          >
+            {card.nested.map((call) => (
+              <li key={call.toolCallId}>
+                <ToolCardView threadId={threadId} cardKey={`${cardKey}/${call.toolCallId}`} card={call} nested />
+              </li>
+            ))}
+          </ul>
+        )}
       </ToolCard>
       {card.images.length > 0 && <ToolImages card={card} />}
     </div>

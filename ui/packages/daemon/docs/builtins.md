@@ -1,0 +1,54 @@
+# Built-in widgets
+
+Use them in layouts, `views.mount` and cards by reference. Their sources are at omfp://widgets/builtin: copy one as a
+starting point (`:widget copy <reference>`), or declare a widget with a built-in's name (`chat` for `omfp:chat`) to
+replace it in the workspace. Built-ins keep no stored state.
+
+| Reference | What it shows | Props |
+| --- | --- | --- |
+| `omfp:header` | The thread's title, state, model and cost. | |
+| `omfp:chat` | Transcript, interactions, queue and composer together. | |
+| `omfp:transcript`, `omfp:interactions`, `omfp:composer` | The chat's parts, alone. | |
+| `omfp:canvas` | The default view's empty side panel, saying what an agent can put there. | |
+| `omfp:workspace` | The workspace's top-level folders. | |
+| `omfp:changes` | Changed files and diffs of the workspace's git working trees (the folder's and its top-level folders'). | `repo?`: one top-level folder only |
+| `omfp:background` | The selected thread's background commands: state, duration, last line; stop one. | |
+| `omfp:todos` | The selected thread's todo list and goal. | |
+| `omfp:debug` | The thread's debug session from its `debug` tool results (read-only). | |
+| `omfp:tree` | The thread's session tree: go to an entry, fork from it, label it. | |
+| `omfp:activity` | What agents did through omfp (`activity.list`). | `threadId?` |
+| `omfp:mcp` | The MCP servers of the thread or the workspace: state, tools, errors; reconnect, reauthorize. | |
+| `omfp:jobs` | The workspace's declared jobs and their runs; Run, Stop, Enable, Disable. | |
+| `omfp:file` | A file: viewed, edited with vim bindings, diffed against `HEAD`; media play, PDFs and images show, Markdown renders, CSV/TSV as a table, JSON/YAML as a tree. | `path`, `line?`, `diff?` |
+| `omfp:web` | A web page filling its slot, with no browser chrome. | `url`, `title?` |
+| `omfp:terminal` | An interactive CLI on a daemon-owned PTY. | `command?`, `shell?`, `cwd?`, `cols?`, `rows?`, `key?` |
+
+## `omfp:web`
+
+`omfp:web` (`{ url, title? }`) takes any absolute `http://` or `https://` URL, `localhost` included, except omfp's own
+address; `title` labels the tab. Place and point it:
+
+```text
+views.mount { id: "preview", widget: "omfp:web", props: { url: "http://localhost:5173/" } }
+views.mount_update { id: "preview", props: { url: "http://localhost:5173/docs" } }
+```
+
+The page cannot navigate the window; its new windows open in the browser. In the desktop app it is a native web view
+and every site shows. Elsewhere it is a sandboxed frame, and sites that refuse framing (`X-Frame-Options`, CSP
+`frame-ancestors`: GitHub, Linear, Google) stay blank. A browser with an address bar and back/forward is a widget of
+your own around the kit's `WebView` (omfp://docs/kit).
+
+## `omfp:terminal`
+
+Runs `sh -c <command>` in the workspace folder or the workspace-relative `cwd`. Without props it starts the daemon's
+`$SHELL` (`sh` when unset); `shell` picks another one, its arguments split on spaces (`"zsh"`, `"bash -l"`); `command`
+runs any other command line (`"lazygit"`) and wins over `shell`. Its session survives remounts while the daemon runs.
+
+```text
+views.mount { id: "shell", widget: "omfp:terminal", props: { shell: "zsh" } }
+```
+
+## `omfp:chat` after an interruption
+
+While a thread's summary carries `interruptedAt` (its last turn was cut by a daemon restart or a crash), the transcript
+ends with a notice whose Resume calls `thread.resume { threadId }`; any message to the thread clears the mark too.

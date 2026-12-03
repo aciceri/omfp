@@ -5,8 +5,8 @@
  * A window creates one {@link OmfpHost} over its protocol client ({@link createHost}) and provides it with
  * {@link OmfpProvider}; widgets then use only the hooks.
  *
- * `ui/packages/daemon/docs/widgets.md` (`omfp://docs/widgets`) is the reference of every hook and component agents
- * use: keep it complete there.
+ * `ui/packages/daemon/docs/sdk.md` (`omfp://docs/sdk`) and `kit.md` (`omfp://docs/kit`) are the references of the
+ * hooks and components agents use: keep them complete there.
  */
 
 // View models, strings and helpers the built-in widgets use (AGT-016, AGT-021): a copied built-in imports them from
@@ -37,7 +37,6 @@ export {
   type WindowScroll,
   wheelScrolls,
 } from "../vm/bounded.ts";
-export { type BrowserScreenshot, type BrowserTab, type BrowserView, browserView } from "../vm/browser.ts";
 export type {
   AstMatch,
   CodeActionItem,
@@ -288,15 +287,6 @@ export {
   stepSearch,
 } from "../vm/search.ts";
 export { type SlashRoute, slashAction } from "../vm/slash.ts";
-export {
-  appendTranscriptPage,
-  EMPTY_TRANSCRIPT,
-  nextTranscriptPage,
-  type SubagentRow,
-  type SubagentTranscript,
-  type TranscriptLine as SubagentLine,
-  transcriptLines as subagentLines,
-} from "../vm/subagents.ts";
 export type { SystemRow } from "../vm/system.ts";
 export {
   type ForkLineage,
@@ -387,7 +377,7 @@ export {
 } from "./actions.ts";
 export { chooseView, useActiveView, useViewChoicesUpkeep } from "./active-view.ts";
 export { type Answer, type CardInfoScope, CardScope, useAnswer } from "./answer.ts";
-export { type Background, useBackground, useRunningInBackground, useSubagentRows } from "./background.ts";
+export { type Background, useBackground, useRunningInBackground } from "./background.ts";
 export { CardWidget, type CardWidgetProps, CardWidgetScope } from "./card.tsx";
 export { changeRunsKey, useChangeRuns } from "./change-runs.ts";
 export { type Command, CommandRegistry, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
@@ -489,6 +479,7 @@ export {
   type CloseRequest,
   COLOR_SCHEME,
   type ColorScheme,
+  type ConflictChild,
   DELETE_WORKSPACE,
   DRAFT_CREATING,
   DRAFT_MESSAGE,
@@ -505,9 +496,7 @@ export {
   type LoginRequest,
   MODEL_CHANGING,
   OPEN_JOB,
-  OPEN_SUBAGENT,
   type OpenJobRequest,
-  type OpenSubagentRequest,
   type Paste,
   RENAMING_THREAD,
   RESET_VIEWS,

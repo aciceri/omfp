@@ -5,7 +5,7 @@
  * - a system prompt section `omfp`: the workspace conventions (its folder, its top-level folders' `AGENTS.md`, the
  *   thread's `local://` folder), the widgets note (init files, views, widgets, mounts, cards, the check loop, jobs,
  *   notifications) and the control note (the thread's id, `omfp_call` and its catalogue, `omfp_thread_wait`, thread
- *   links), then the prompt the workspace's `ctx.agents.context({ prompt })` adds;
+ *   links, child threads and `thread://`), then the prompt the workspace's `ctx.agents.context({ prompt })` adds;
  * - project context files: the `AGENTS.md` (pi's candidates) of every folder the registry's `ctx.agents.context`
  *   names (`top-level`, the default: each visible top-level folder of the workspace; `self`: none beyond pi's own,
  *   the workspace folder and its ancestors; a list: those files), after pi's own and without duplicates.
@@ -36,8 +36,9 @@ function workspaceNote(context: AgentContext): string {
     "folders are its roots: each one's `AGENTS.md` applies.",
     "",
     "- `local://<name>` (with read, write and edit) is this thread's shared artifacts folder: plans, notes, reports to",
-    "  hand subagents or keep for later.",
-    "- `omfp://docs` indexes omfp's docs for agents (read it with read).",
+    "  hand subagents or keep for later; your subagents share it.",
+    "- `omfp://docs` indexes omfp's docs for agents, one short page per topic (read it with read; open only the",
+    "  topics you need).",
   ].join("\n");
 }
 
@@ -53,7 +54,7 @@ function widgetsNote(context: AgentContext): string {
     "  (`ctx.keys.bind(keys, command, ...args)`), jobs (`ctx.jobs.define`), methods (`ctx.methods.define`) and the",
     "  agents' context (`ctx.agents.context`). Editing it does nothing until it reloads: call `workspaces.reload_init`",
     "  with omfp_call. omfp_eval runs code in the same live host for experiments that vanish on restart; there",
-    "  `ctx.call(method, params)` reaches every daemon method (omfp://protocol/methods).",
+    "  `ctx.call(method, params)` reaches every daemon method (omfp://protocol/methods). Details: omfp://docs/init.",
     '- Keep the default view\'s chat column, `["col", {}, "omfp:header", ["tabs", {"id": "main"}, …"omfp:chat"]]`, in',
     "  every view: the header shows the thread's title, state and model, and the files the user opens become the main",
     "  slot's tabs (without it they float in a panel).",
@@ -62,18 +63,20 @@ function widgetsNote(context: AgentContext): string {
     "  <input type=checkbox|radio|range|date|color> or <datalist>. Built-in sources: omfp://widgets/builtin.",
     "- Show a widget now with omfp_call views.mount { id, widget | code, props?, view?, place?, panel? };",
     "  views.mount_update { id, props } drives it, views.unmount { id } removes it. A mount lasts until the init files",
-    "  reload: declare in init.ts what should stay.",
+    "  reload: declare in init.ts what should stay (omfp://docs/views).",
     "- Verify in the user's window, through omfp_call: workspaces.check (type-check and dry run of the init files,",
     "  every widget rendered out of sight) → windows.list, windows.state { windowId } (views, commands, errors) →",
-    '  windows.run { command: "view.switch", args: ["<view>"] } to show a view → windows.state again.',
+    '  windows.run { command: "view.switch", args: ["<view>"] } to show a view → windows.state again',
+    "  (omfp://docs/checking).",
     "- Cards: content of one moment of the conversation (a chart, a question with its own controls) goes in a card,",
     "  omfp_card { widget | code, props?, title?, wait? }, drawn in your tool call in the chat. A question with a few",
-    "  answers goes in ask (an HTML form).",
+    "  answers goes in ask (an HTML form). Details: omfp://docs/cards.",
     "- Phones too: views and widgets must also work in the narrow (under 1100 px) and mobile (under 700 px) layouts.",
     "- Notify the user with omfp_call agents.notify { title, body } when a long task finished or you need them; once",
     "  per occasion, never for progress.",
     "- When something would read better as a visualization or controls, propose a widget in one sentence and build it",
-    "  only after the user agrees. Read omfp://docs/widgets before writing one.",
+    "  only after the user agrees. Read omfp://docs/widgets before writing one, and omfp://docs/jobs before",
+    "  scheduling or keeping something running.",
   ].join("\n");
 }
 
@@ -89,6 +92,8 @@ function controlNote(context: AgentContext): string {
     "  reply: use it instead of polling.",
     "- When you mention another thread, link it as [<title>](omfp://thread/<id>): a click in the user's window selects",
     "  it.",
+    "- Each subagent `task` starts is a child thread of yours, nested under yours in the user's window; read a child's",
+    "  transcript with `read thread://<id>` (`thread://` lists your children).",
   ].join("\n");
 }
 

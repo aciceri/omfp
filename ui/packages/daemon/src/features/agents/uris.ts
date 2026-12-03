@@ -1,7 +1,8 @@
 /**
- * The `omfp://` resources agents read (DMN-062, DMN-198, AGT-042): the docs index, the docs (`docs/*.md` of this
- * package), the method catalogue and the built-in widgets' sources (`<webDir>/builtin-widgets/`, written by the web
- * bundle's build). Read-only; a thread reads them with its `read` tool (`pi/features/uris.ts`).
+ * The `omfp://` resources agents read (DMN-062, DMN-198, AGT-042): the docs index (`docs/index.md` of this package),
+ * one topic per other `docs/<topic>.md`, the method catalogue and the built-in widgets' sources
+ * (`<webDir>/builtin-widgets/`, written by the web bundle's build). Read-only; a thread reads them with its `read`
+ * tool (`pi/features/uris.ts`).
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -11,17 +12,27 @@ import { describeMethod, listMethods, METHODS_URL } from "./catalog.ts";
 import type { UriContent } from "./contract.ts";
 
 export const DOCS_URL = "omfp://docs";
-export const WIDGETS_DOCS_URL = "omfp://docs/widgets";
-export const SHELL_DOCS_URL = "omfp://docs/shell";
 export const BUILTIN_URL = "omfp://widgets/builtin";
 export const KEYMAP_URL = "omfp://keymap";
 export const VIEWS_SCHEMA_URL = "omfp://schemas/views.json";
 
-/** The docs served under `omfp://docs/<name>`, from this package's `docs/<name>.md`. */
-const DOCS: Readonly<Record<string, string>> = {
-  widgets: "widgets, views and init files (`.omfp/init.ts`), the `omfp/sdk` SDK and the `omfp/kit` kit",
-  shell: "the window: left column, mode line and view tabs, `:` commands, default keys; logging in",
-};
+/** This package's `docs/` folder: `index.md` (served as `omfp://docs`) and one `<topic>.md` per topic. */
+export const DOCS_DIR = new URL("../../../docs/", import.meta.url);
+
+/** A topic's name: a file name of `docs/` without `.md`. */
+const TOPIC = /^[a-z0-9-]+$/;
+
+/** The topics served under `omfp://docs/<topic>`, sorted. */
+export function docTopics(): string[] {
+  return readdirSync(DOCS_DIR)
+    .filter((file) => file.endsWith(".md") && file !== "index.md")
+    .map((file) => file.slice(0, -".md".length))
+    .sort();
+}
+
+function readDoc(file: string): string {
+  return readFileSync(new URL(file, DOCS_DIR), "utf8");
+}
 
 /** What `omfp://` reads need from the daemon. */
 export interface UriHost {
@@ -34,10 +45,13 @@ export interface UriHost {
 /** Reads `uri`; `not_found` for an unknown one, naming what exists. */
 export function readUri(uri: string, host: UriHost): UriContent {
   const url = uri.replace(/\/+$/, "");
-  if (url === DOCS_URL) return markdown(docsIndex());
-  const doc = url.startsWith(`${DOCS_URL}/`) ? url.slice(DOCS_URL.length + 1) : undefined;
-  if (doc !== undefined && Object.hasOwn(DOCS, doc)) {
-    return markdown(readFileSync(new URL(`../../../docs/${doc}.md`, import.meta.url), "utf8"));
+  if (url === DOCS_URL) return markdown(readDoc("index.md"));
+  if (url.startsWith(`${DOCS_URL}/`)) {
+    const topic = url.slice(DOCS_URL.length + 1);
+    if (TOPIC.test(topic) && topic !== "index" && existsSync(new URL(`${topic}.md`, DOCS_DIR))) {
+      return markdown(readDoc(`${topic}.md`));
+    }
+    throw new RpcFailure("not_found", `unknown docs topic ${uri}; the topics are:\n\n${readDoc("index.md")}`);
   }
   if (url === KEYMAP_URL) return markdown(keymap());
   if (url === VIEWS_SCHEMA_URL) {
@@ -53,34 +67,11 @@ export function readUri(uri: string, host: UriHost): UriContent {
   if (url.startsWith(`${BUILTIN_URL}/`)) return readBuiltin(builtinFolder(host), url.slice(BUILTIN_URL.length + 1));
   throw new RpcFailure(
     "not_found",
-    `unknown omfp URL ${uri}: omfp serves ${DOCS_URL} (the index of these docs), ${Object.keys(DOCS)
-      .map((name) => `${DOCS_URL}/${name}`)
-      .join(", ")}, ${KEYMAP_URL} (the default keys and commands), ${VIEWS_SCHEMA_URL} (the views manifest's JSON ` +
-      `Schema), ${METHODS_URL} (the protocol methods omfp_call accepts) and ${METHODS_URL}/<name> (one's types), ` +
-      `${BUILTIN_URL} (the built-in widgets) and ${BUILTIN_URL}/<name>[/<path>] (their sources)`,
+    `unknown omfp URL ${uri}: omfp serves ${DOCS_URL} (the index of the docs and of the URLs below), ` +
+      `${DOCS_URL}/<topic>, ${KEYMAP_URL} (the default keys and commands), ${VIEWS_SCHEMA_URL} (the views ` +
+      `manifest's JSON Schema), ${METHODS_URL} (the protocol methods omfp_call accepts) and ${METHODS_URL}/<name> ` +
+      `(one's types), ${BUILTIN_URL} (the built-in widgets) and ${BUILTIN_URL}/<name>[/<path>] (their sources)`,
   );
-}
-
-/** `omfp://docs`: one line per resource. */
-function docsIndex(): string {
-  return [
-    "# omfp docs",
-    "",
-    "Read-only `omfp://` resources about omfp, for agents (read them with the `read` tool; `offset` and `limit` page",
-    "through a long one):",
-    "",
-    ...Object.entries(DOCS).map(([name, what]) => `- ${DOCS_URL}/${name} — ${what}.`),
-    `- ${KEYMAP_URL} — the window's default keys and built-in commands.`,
-    `- ${VIEWS_SCHEMA_URL} — the JSON Schema of a workspace's views manifest (the \`views/<id>\` topic, \`views.set\`).`,
-    `- ${BUILTIN_URL} — the built-in widgets; ${BUILTIN_URL}/<name>[/<path>] their sources.`,
-    `- ${METHODS_URL} — the protocol methods \`omfp_call\` accepts; ${METHODS_URL}/<name> gives one's params and`,
-    "  result types.",
-    "",
-    "Check the workspace's init files and widgets with `workspaces.check` (one widget: `windows.check_widget`), and",
-    `what the open windows show with \`windows.list\` / \`windows.state\`, all through \`omfp_call\``,
-    `(${WIDGETS_DOCS_URL}, "Checking your work in the window").`,
-    "",
-  ].join("\n");
 }
 
 /** One default binding or built-in command of `docs/keymap-defaults.json`. */

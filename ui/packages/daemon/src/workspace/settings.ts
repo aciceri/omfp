@@ -15,7 +15,10 @@ export interface DeclaredSettings {
   agents?: AgentsSettings;
 }
 
-/** How deep subagents nest without `agents.maxDepth` (AGT-384, AGT-411). */
+/**
+ * How deep child threads nest without `agents.maxDepth` (AGT-384, AGT-411, AGT-420): a thread at a depth below it may
+ * start children (`task`, an agent's `threads.create { parentThreadId }`); deeper ones are `limit_reached`.
+ */
 export const DEFAULT_MAX_DEPTH = 2;
 /** The deepest `agents.maxDepth` accepted. */
 export const MAX_DEPTH_LIMIT = 8;
@@ -202,8 +205,13 @@ function checkDaemon(value: unknown): DaemonSettings {
 function checkAgents(value: unknown): AgentsSettings {
   const agents: AgentsSettings = {};
   for (const [key, field] of Object.entries(table(value, "`agents`"))) {
-    if (key !== "maxDepth") throw new TypeError(`unknown key \`agents.${key}\``);
+    if (key !== "maxDepth" && key !== "codemode") throw new TypeError(`unknown key \`agents.${key}\``);
     if (field === undefined) continue;
+    if (key === "codemode") {
+      if (field !== null && typeof field !== "boolean") throw new TypeError("`agents.codemode` must be true or false");
+      agents.codemode = field;
+      continue;
+    }
     const depth = typeof field === "number" && Number.isInteger(field) && field >= 1 && field <= MAX_DEPTH_LIMIT;
     if (field !== null && !depth)
       throw new TypeError(`\`agents.maxDepth\` must be a whole number from 1 to ${MAX_DEPTH_LIMIT}`);

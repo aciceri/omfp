@@ -6,7 +6,7 @@
  *   UI reads ({@link PiEvent}). The daemon strips the duplicated payloads of `message_update` (see
  *   {@link AssistantMessageEvent}); the reducer also accepts them unstripped.
  * - Daemon events: the process lifecycle, the transcript on start (`history`), dialogs and presentation requests of
- *   pi's extension UI (`ctx.ui`), subagents, the slash commands, the host tools' requests (`open_file`, `notify`), and
+ *   pi's extension UI (`ctx.ui`), the slash commands, the host tools' requests (`open_file`, `notify`), and
  *   the thread's live voice session (`live_*`, PRT-052).
  */
 
@@ -22,8 +22,6 @@ import type {
   DialogRequest,
   ExtensionError,
   PresentationRequest,
-  SubagentLifecyclePayload,
-  SubagentProgressPayload,
 } from "./wire.ts";
 
 /** Lifecycle of the pi session host behind a thread (02-daemon, "Process states"). */
@@ -72,7 +70,10 @@ export interface NotifyRequest {
   body: string;
 }
 
-/** The tool events of a call: `parentToolCallId` marks a call another tool made (the daemon drops those). */
+/**
+ * The tool events of a call: `parentToolCallId` marks a call another tool made (a `codemode` script's), whose run is
+ * that call's child (PRT-454).
+ */
 interface ToolEventBase {
   toolCallId: string;
   toolName: string;
@@ -129,10 +130,6 @@ export type ThreadEvent =
   | { kind: "presentation"; request: PresentationRequest }
   /** The thread's slash commands changed (UI-060). */
   | { kind: "commands"; commands: AvailableSlashCommand[] }
-  /** A subagent started or finished (PRT-055). */
-  | { kind: "subagent_lifecycle"; payload: SubagentLifecyclePayload }
-  /** A running subagent's progress (PRT-055). */
-  | { kind: "subagent_progress"; payload: SubagentProgressPayload }
   /** A pi extension threw. */
   | { kind: "extension_error"; error: ExtensionError }
   /** Output of a local slash command, shown as a card (PRT-120). */

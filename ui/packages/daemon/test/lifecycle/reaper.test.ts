@@ -1,7 +1,7 @@
 // The idle reaper on fake thread hosts and a manual clock: a host nobody watches and with nothing to do is stopped
 // once unused for the idle timeout, counted from its last use, and starts again on demand; watching subscriptions
-// hold it, kept ones (`watch: false`) do not, `watch` switches on the live subscription; a running turn, a dialog, a
-// subagent or a background job of its agent hold it too.
+// hold it, kept ones (`watch: false`) do not, `watch` switches on the live subscription; a running turn, a dialog or
+// a background job of its agent hold it too.
 
 import { afterEach, expect, test } from "bun:test";
 import type { ServerFrame } from "@omfp/protocol";
@@ -117,7 +117,7 @@ test("`watch` needs a live subscription, and only a thread's can be kept without
 
 // spec: DMN-034
 // spec: DMN-103
-test("a running turn, a dialog, a live session or a running subagent keeps an unwatched host", async () => {
+test("a running turn, a dialog or a live session keeps an unwatched host", async () => {
   const life = await lifecycle();
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);
@@ -145,11 +145,6 @@ test("a running turn, a dialog, a live session or a running subagent keeps an un
   holds(
     () => thread.push({ kind: "live_session", owner: { client: "test", connection: 1 } }),
     () => thread.push({ kind: "live_session", owner: null }),
-  );
-  const subagent = { id: "sub", agent: "task", agentSource: "bundled" as const, index: 0 };
-  holds(
-    () => thread.push({ kind: "subagent_lifecycle", payload: { ...subagent, status: "started" } }),
-    () => thread.push({ kind: "subagent_lifecycle", payload: { ...subagent, status: "completed" } }),
   );
   now += IDLE_MS;
   life.clock.set(now);

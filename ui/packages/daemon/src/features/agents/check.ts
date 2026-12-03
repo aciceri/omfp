@@ -212,6 +212,7 @@ function describeRegistry(registry: Registry): string[] {
     `- window modules: ${list(registry.windowModules.map((entry) => entry.path))}`,
     `- slots: ${list(registry.slots.map((entry) => `${entry.name} = ${entry.ref}`))}`,
     `- agents context: ${registry.agents === null ? "none" : JSON.stringify(registry.agents.agentsFiles)}`,
+    `- agent tools: ${list(registry.tools.map((entry) => entry.name))}`,
     `- tool hooks: ${registry.toolHooks.length}`,
   ];
 }

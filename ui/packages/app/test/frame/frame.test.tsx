@@ -1878,6 +1878,48 @@ describe("responsive frame", () => {
     expect(areas()[1]).toEqual(["chat", "true"]);
   });
 
+  // spec: UI-1063, UI-1064, UI-204
+  test("on a phone the threads area nests child threads; a toggle keeps the area open, picking a child opens its chat", async () => {
+    const { client, flush, host, user } = setup();
+    for (const child of [
+      thread("c1", "scout", "w1", { parentThreadId: "t1", depth: 1, readOnly: true }),
+      thread("g1", "deeper", "w1", { parentThreadId: "c1", depth: 2, readOnly: true }),
+    ]) {
+      client.indexEvents({ kind: "thread_upserted", thread: child });
+    }
+    flush();
+    const app = screen.getByTestId("app");
+    resize(app, 390);
+    const area = screen.getAllByTestId("area-button").find((button) => button.dataset.area === "threads");
+    await user.click(area ?? document.body);
+    const column = screen.getByTestId("left-column");
+    expect(column.dataset.open).toBe("true");
+    const listed = () =>
+      within(column)
+        .getAllByTestId("thread-row")
+        .filter((row) => row.closest("[hidden]") === null)
+        .map((row) => [row.dataset.threadId, row.closest<HTMLElement>(".omfp-thread")?.dataset.depth ?? "0"]);
+    expect(listed()).toEqual([
+      ["t1", "0"],
+      ["c1", "1"],
+      ["g1", "2"],
+      ["t2", "0"],
+    ]);
+    const [toggle] = within(column).getAllByTestId("thread-children-toggle");
+    await user.click(toggle ?? document.body);
+    expect(listed().map(([id]) => id)).toEqual(["t1", "t2"]);
+    // A toggle is no pick: the area stays open on the column.
+    expect(column.dataset.open).toBe("true");
+    await user.click(toggle ?? document.body);
+    const grand = within(column)
+      .getAllByTestId("thread-row")
+      .find((row) => row.dataset.threadId === "g1");
+    await user.click(grand ?? document.body);
+    expect(host.window.get(SELECTED_THREAD)).toBe("g1");
+    expect(column.dataset.open).toBeUndefined();
+    expect(screen.getByTestId("view").dataset.area).toBe("chat");
+  });
+
   // spec: UI-419
   test("on a phone the mode line takes the header's place: the state as its mark, then the thread's ⋯", () => {
     const { host } = setup();

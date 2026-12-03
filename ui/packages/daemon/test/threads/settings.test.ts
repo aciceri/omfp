@@ -239,6 +239,17 @@ test("declared values are checked, and later declarations merge over earlier one
   });
 });
 
+// spec: DMN-1207
+test("agents.codemode takes true, false or null; a false one survives a merge, null restores the default", () => {
+  expect(() => checkSettings({ agents: { codemode: "no" } })).toThrow("`agents.codemode` must be true or false");
+  const user = checkSettings({ agents: { codemode: false, maxDepth: 3 } });
+  expect(user).toEqual({ agents: { codemode: false, maxDepth: 3 } });
+  expect(mergeSettings(user, checkSettings({ agents: { maxDepth: 1 } }))).toEqual({
+    agents: { codemode: false, maxDepth: 1 },
+  });
+  expect(mergeSettings(user, checkSettings({ agents: { codemode: null } }))).toEqual({ agents: { maxDepth: 3 } });
+});
+
 // spec: DMN-1073
 // spec: DMN-1077
 test("the user theme is read from the config folder, set with theme.set and served at /theme.css", async () => {

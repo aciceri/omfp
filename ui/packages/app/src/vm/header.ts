@@ -185,60 +185,61 @@ export interface ThreadCost {
   readonly subagents: number;
 }
 
-/** The costs a transcript reports: its assistant messages', and its completed `task` results'. */
+/** The costs a transcript reports: its assistant messages', and its subagents' results'. */
 interface TranscriptCosts {
   readonly assistant: number;
-  readonly tasks: number;
+  readonly subagents: number;
 }
 
 /** Totals computed per transcript array: the header renders on every event, the transcript changes per message. */
 const COSTS = new WeakMap<ThreadState["transcript"], TranscriptCosts>();
 
-/** `usage.cost.total` of a message's usage or a `task` result's details; 0 when it is not a number. */
+/** `usage.cost.total` of a message's usage or a result record; 0 when it is not a number. */
 function usageCost(usage: unknown): number {
   const total = record(record(usage)?.cost)?.total;
   return typeof total === "number" ? total : 0;
 }
 
-/** What the assistant messages and the `task` results of a transcript cost, as omp's `get_session_stats` counts them:
- * a `task` result carries its subagents' usage in `details.usage`. */
+/** What the result records of `details` cost: one record, or `{ results }` (AGT-382, AGT-383). */
+function resultsCost(details: unknown): number {
+  const found = record(details);
+  const results = Array.isArray(found?.results) ? found.results : [found];
+  return results.reduce<number>((sum, result) => sum + usageCost(record(result)?.usage), 0);
+}
+
+/**
+ * What the assistant messages of a transcript cost, and the subagent results it read: each ended child's result
+ * reaches its parent once (AGT-382), as a `subagent_result` message or a `task_wait` result, with its usage.
+ */
 function transcriptCosts(transcript: ThreadState["transcript"]): TranscriptCosts {
   const known = COSTS.get(transcript);
   if (known !== undefined) {
     return known;
   }
   let assistant = 0;
-  let tasks = 0;
+  let subagents = 0;
   for (const { message } of transcript) {
     if (message.role === "assistant") {
       assistant += usageCost(message.usage);
-    } else if (message.role === "toolResult" && message.toolName === "task") {
-      tasks += usageCost(record(message.details)?.usage);
+    } else if (
+      (message.role === "toolResult" && message.toolName === "task_wait") ||
+      (message.role === "custom" && message.customType === "subagent_result")
+    ) {
+      subagents += resultsCost(message.details);
     }
   }
-  const costs = { assistant, tasks };
+  const costs = { assistant, subagents };
   COSTS.set(transcript, costs);
   return costs;
 }
 
-/** What the subagents' latest progress reports spent so far (`progress.cost`), running ones included. */
-function progressCost(subagents: ThreadState["subagents"]): number {
-  let total = 0;
-  for (const subagent of Object.values(subagents)) {
-    const cost = subagent.progress?.progress.cost;
-    total += typeof cost === "number" ? cost : 0;
-  }
-  return total;
-}
-
 /**
  * What thread `state` spent (UI-690..UI-692): the session's own cost is its assistant messages' plus `untracked`
- * ({@link untrackedCost}); its subagents' is what their `task` results report or, when more, what their progress
- * reports — running subagents included —, as omp's status line takes the larger of the two.
+ * ({@link untrackedCost}); its subagents' is what the results of its ended children it read report.
  */
 export function threadCost(state: ThreadState, untracked = 0): ThreadCost {
-  const { assistant, tasks } = transcriptCosts(state.transcript);
-  return { session: assistant + untracked, subagents: Math.max(tasks, progressCost(state.subagents)) };
+  const { assistant, subagents } = transcriptCosts(state.transcript);
+  return { session: assistant + untracked, subagents };
 }
 
 /**
@@ -246,8 +247,7 @@ export function threadCost(state: ThreadState, untracked = 0): ThreadCost {
  * cost `thread.session` reports, less what the transcript of `state` accounts for; never below 0.
  */
 export function untrackedCost(sessionCost: number, state: ThreadState): number {
-  const { assistant, tasks } = transcriptCosts(state.transcript);
-  return Math.max(0, sessionCost - assistant - tasks);
+  return Math.max(0, sessionCost - transcriptCosts(state.transcript).assistant);
 }
 
 /** The cost to show (UI-690): `$0.3800 (+$1.27)` and its description; `undefined` while nothing was spent. */

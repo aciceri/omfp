@@ -1,7 +1,7 @@
 /**
  * Turns a daemon stop or a crash of a thread host interrupted (DMN-370..DMN-374, DMN-377, PRT-229, PRT-230): when the
- * daemon stops, every thread whose agent had work under way (mid-turn, queued work, a running subagent or background
- * job: `hasPendingWork`) is marked with the stop time; a host exiting on its own while its thread was unsettled marks
+ * daemon stops, every thread whose agent had work under way (mid-turn, queued work, a running background job:
+ * `hasPendingWork`) is marked with the stop time; a host exiting on its own while its thread was unsettled marks
  * it with the exit time. The mark is the summary's `interruptedAt`, kept in the store through restarts until
  * `thread.resume` takes it (sending the agent a notice of what happened) or any message to the thread clears it.
  * Stopping a thread (`thread.stop`, a restart, the idle reaper) never marks it.

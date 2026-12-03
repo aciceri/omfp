@@ -1,27 +1,14 @@
 /**
  * The payloads of the reducer's events (`event.ts`) in their JSON form: pi's messages and session events
- * (`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` 1.7.0) and the daemon's dialog, presentation and
- * subagent payloads.
+ * (`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` 1.7.0) and the daemon's dialog and presentation
+ * payloads.
  *
  * Two kinds of records. Closed structs (events, dialog requests) decode their declared fields and drop every other
  * key: the reducer keeps them through the decoders below. Open records (messages, content blocks, streaming updates)
  * keep unknown keys: the reducer keeps them as received, so their types end in an index signature.
  */
 
-import {
-  arrayOf,
-  bool,
-  type Decoder,
-  fail,
-  int,
-  json,
-  object,
-  oneOf,
-  optional,
-  record,
-  str,
-  withDefault,
-} from "./decode.ts";
+import { arrayOf, bool, type Decoder, fail, int, json, oneOf, optional, record, str, withDefault } from "./decode.ts";
 import { isObject, type JsonObject, type JsonValue } from "./json.ts";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -259,22 +246,23 @@ export interface AutoRetryEndEvent {
   finalError?: string;
 }
 
-export interface ToolExecutionStartEvent {
+/** The fields every tool event has: `parentToolCallId` names the call that made this one (PRT-454). */
+interface ToolEventFields {
   toolCallId: string;
   toolName: string;
+  parentToolCallId?: string;
+}
+
+export interface ToolExecutionStartEvent extends ToolEventFields {
   args?: JsonValue;
 }
 
-export interface ToolExecutionUpdateEvent {
-  toolCallId: string;
-  toolName: string;
+export interface ToolExecutionUpdateEvent extends ToolEventFields {
   args?: JsonValue;
   partialResult?: JsonValue;
 }
 
-export interface ToolExecutionEndEvent {
-  toolCallId: string;
-  toolName: string;
+export interface ToolExecutionEndEvent extends ToolEventFields {
   result?: JsonValue;
   isError: boolean;
 }
@@ -319,12 +307,14 @@ export const messageUpdateEvent = record<{ assistantMessageEvent: AssistantMessa
 export const toolExecutionStartEvent = record<ToolExecutionStartEvent>({
   toolCallId: str,
   toolName: str,
+  parentToolCallId: optional(str),
   args: optional(json),
 });
 
 export const toolExecutionUpdateEvent = record<ToolExecutionUpdateEvent>({
   toolCallId: str,
   toolName: str,
+  parentToolCallId: optional(str),
   args: optional(json),
   partialResult: optional(json),
 });
@@ -332,6 +322,7 @@ export const toolExecutionUpdateEvent = record<ToolExecutionUpdateEvent>({
 export const toolExecutionEndEvent = record<ToolExecutionEndEvent>({
   toolCallId: str,
   toolName: str,
+  parentToolCallId: optional(str),
   result: optional(json),
   isError: withDefault(bool, false),
 });
@@ -381,64 +372,6 @@ export const availableSlashCommand = record<AvailableSlashCommand>({
   subcommands: optional(
     arrayOf(record<SlashSubcommand>({ name: str, description: optional(str), usage: optional(str) })),
   ),
-});
-
-export type AgentSource = "bundled" | "user" | "project";
-export type SubagentLifecycleStatus = "started" | "completed" | "failed" | "aborted";
-
-export interface SubagentLifecyclePayload {
-  id: string;
-  agent: string;
-  agentSource: AgentSource;
-  status: SubagentLifecycleStatus;
-  index: number;
-  description?: string;
-  sessionFile?: string;
-  parentToolCallId?: string;
-  detached?: boolean;
-}
-
-/**
- * Progress of a running subagent. `progress` is an open record; its `id` (the subagent id) is required, and the app
- * reads `status`, `description`, `toolCount`, `recentTools`, `tokens`, `resolvedModel`, `currentToolIntent`,
- * `lastIntent`, `durationMs` and `cost` when present.
- */
-export interface SubagentProgressPayload {
-  index: number;
-  agent: string;
-  agentSource: AgentSource;
-  task: string;
-  progress: JsonObject;
-  parentToolCallId?: string;
-  assignment?: string;
-  sessionFile?: string;
-  detached?: boolean;
-}
-
-const agentSource = oneOf<AgentSource>(["bundled", "user", "project"]);
-
-export const subagentLifecyclePayload = record<SubagentLifecyclePayload>({
-  id: str,
-  agent: str,
-  agentSource,
-  status: oneOf(["started", "completed", "failed", "aborted"]),
-  index: int,
-  description: optional(str),
-  sessionFile: optional(str),
-  parentToolCallId: optional(str),
-  detached: optional(bool),
-});
-
-export const subagentProgressPayload = record<SubagentProgressPayload>({
-  index: int,
-  agent: str,
-  agentSource,
-  task: str,
-  progress: object,
-  parentToolCallId: optional(str),
-  assignment: optional(str),
-  sessionFile: optional(str),
-  detached: optional(bool),
 });
 
 export type GoalStatus = "active" | "paused" | "budget-limited" | "complete" | "dropped";

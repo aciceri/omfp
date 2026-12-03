@@ -31,7 +31,8 @@ const CALL_DESCRIPTION =
   "{ id } (show, drive, remove a widget), windows.list then windows.state { windowId } (what the windows show), " +
   "windows.run { command, args? } (run a window command, e.g. view.switch), windows.check_widget { widget } and " +
   "workspaces.check (check widgets and init files). `workspaceId` defaults to this thread's workspace. " +
-  `${METHODS_URL} lists every method; ${METHODS_URL}/<name> gives its params and result types.`;
+  `${METHODS_URL} lists every method; ${METHODS_URL}/<name> gives its params and result types. How-tos by topic ` +
+  "(views, checking, jobs, …): omfp://docs.";
 
 /** Registers the tools on the thread's inline extension. */
 export function registerOmfpTools(pi: ExtensionAPI, host: ThreadHostContext): void {

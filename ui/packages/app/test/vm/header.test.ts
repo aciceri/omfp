@@ -18,7 +18,6 @@ import {
   untrackedCost,
 } from "../../src/vm/header.ts";
 import { thread } from "../support/fixtures.ts";
-import { fixture, fixtureEvents, isEvent, priced } from "../widgets/chat/fixtures.ts";
 
 const opus = {
   id: "opus",
@@ -166,7 +165,7 @@ describe("header", () => {
     expect(threadCost(withCosts())).toEqual({ session: 0, subagents: 0 });
     expect(formatCost(threadCost(withCosts(0.0125, 0.0125)).session)).toBe("$0.0250");
     expect(formatCost(12.5)).toBe("$12.50");
-    // Only `task` results carry a subagent's spend.
+    // Only subagents' results carry their spend.
     const bash = withCosts(0.5);
     bash.transcript.push({
       message_id: null,
@@ -176,26 +175,40 @@ describe("header", () => {
   });
 
   // spec: UI-692
-  test("subagents cost what their task results report, or more while their progress says so", () => {
-    const events = fixtureEvents("task_tool_call");
-    const started = events.findIndex(isEvent("subagent_lifecycle"));
-    const ended = events.findIndex((event, index) => index > started && isEvent("subagent_lifecycle")(event));
-    const prices = { assistant: 0.125, task: 1.25, progress: 0.5 };
-    // While the subagent runs, its progress is all there is.
-    expect(threadCost(replay(priced(events.slice(0, ended), prices)))).toEqual({ session: 0.125, subagents: 0.5 });
-    // Three assistant messages; one of the two task results ran a subagent.
-    expect(threadCost(replay(priced(events, prices)))).toEqual({ session: 0.375, subagents: 1.25 });
-    expect(threadCost(replay(priced(events, { ...prices, progress: 2 })))).toEqual({ session: 0.375, subagents: 2 });
-    expect(threadCost(fixture("task_tool_call"))).toEqual({ session: 0, subagents: 0 });
+  test("subagents cost what the results their thread read report: messages and task_wait results", () => {
+    const state = withCosts(0.125);
+    state.transcript.push(
+      {
+        message_id: null,
+        message: {
+          role: "custom",
+          customType: "subagent_result",
+          content: "",
+          details: { usage: { cost: { total: 1 } } },
+        },
+      },
+      {
+        message_id: null,
+        message: {
+          role: "toolResult",
+          toolName: "task_wait",
+          details: { results: [{ usage: { cost: { total: 0.25 } } }, { usage: { cost: { total: 0.5 } } }] },
+        },
+      },
+      {
+        message_id: null,
+        message: { role: "toolResult", toolName: "task", details: { usage: { cost: { total: 9 } } } },
+      },
+    );
+    expect(threadCost(state)).toEqual({ session: 0.125, subagents: 1.75 });
   });
 
   // spec: UI-691
   test("the session's own cost adds what omp spent outside the transcript, never below zero", () => {
-    const state = replay(priced(fixtureEvents("task_tool_call"), { assistant: 0.125, task: 1.25, progress: 0 }));
-    // `thread.session` counts the transcript's assistant messages and task results, plus calls like titles.
-    expect(untrackedCost(2, state)).toBe(0.375);
-    expect(untrackedCost(1, state)).toBe(0);
-    expect(threadCost(state, untrackedCost(2, state))).toEqual({ session: 0.75, subagents: 1.25 });
+    const state = withCosts(0.125, 0.25);
+    expect(untrackedCost(2, state)).toBe(1.625);
+    expect(untrackedCost(0.1, state)).toBe(0);
+    expect(threadCost(state, untrackedCost(2, state))).toEqual({ session: 2, subagents: 0 });
   });
 
   // spec: UI-690

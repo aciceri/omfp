@@ -211,8 +211,6 @@ const THREAD_EVENTS: Record<ThreadEvent["kind"], (event: Record<string, unknown>
   interaction_cancelled: (event) => typeof event.id === "string",
   presentation: (event) => isObject(event.request) && typeof event.request.method === "string",
   commands: (event) => Array.isArray(event.commands),
-  subagent_lifecycle: (event) => isObject(event.payload),
-  subagent_progress: (event) => isObject(event.payload),
   extension_error: (event) => isObject(event.error),
   command_output: (event) => typeof event.text === "string",
   open_file: (event) =>
@@ -536,7 +534,6 @@ const THREAD_STATE_FIELDS: Record<keyof ThreadState, (field: unknown) => boolean
   interactions: Array.isArray,
   presentation: isObject,
   commands: Array.isArray,
-  subagents: isObject,
   goal: isNullableObject,
   todo_phases: Array.isArray,
   notices: Array.isArray,

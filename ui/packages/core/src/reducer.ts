@@ -47,8 +47,6 @@ import {
   type PresentationRequest,
   presentationRequest,
   queueUpdateEvent,
-  subagentLifecyclePayload,
-  subagentProgressPayload,
   type TodoPhase,
   todoPhase,
   toolExecutionEndEvent,
@@ -120,11 +118,15 @@ function startedJob(job: BackgroundJob | null): BackgroundJob | null {
   return job === null ? null : { ...job, output: null };
 }
 
-/** `state` with the run `toolCallId` changed by `update`; a new run starts with `toolName` and `status`. */
+/**
+ * `state` with the run `toolCallId` changed by `update`; a new run starts with `toolName`, `status` and the call that
+ * made it, `parent` (PRT-454).
+ */
 function updateTool(
   state: ThreadState,
   toolCallId: string,
   toolName: string,
+  parent: string | undefined,
   status: ToolStatus,
   update: (run: ToolRun) => ToolRun,
 ): ThreadState {
@@ -145,6 +147,7 @@ function updateTool(
     preview: null,
     result: null,
     background: null,
+    ...(parent === undefined ? {} : { parent_tool_call_id: parent }),
   };
   return { ...state, tools: [...state.tools, update(run)] };
 }
@@ -261,7 +264,7 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
       return endMessage(state, event);
     case "tool_execution_start": {
       const start = toolExecutionStartEvent(event);
-      return updateTool(state, start.toolCallId, start.toolName, "running", (run) => ({
+      return updateTool(state, start.toolCallId, start.toolName, start.parentToolCallId, "running", (run) => ({
         ...run,
         status: "running",
         args: start.args ?? null,
@@ -269,7 +272,7 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
     }
     case "tool_execution_update": {
       const update = toolExecutionUpdateEvent(event);
-      return updateTool(state, update.toolCallId, update.toolName, "running", (run) => ({
+      return updateTool(state, update.toolCallId, update.toolName, update.parentToolCallId, "running", (run) => ({
         ...run,
         args: update.args ?? run.args,
         partial_result: update.partialResult ?? null,
@@ -278,7 +281,7 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
     }
     case "tool_execution_end": {
       const end = toolExecutionEndEvent(event);
-      return updateTool(state, end.toolCallId, end.toolName, "running", (run) => ({
+      return updateTool(state, end.toolCallId, end.toolName, end.parentToolCallId, "running", (run) => ({
         ...run,
         result: end.result ?? null,
         status: end.isError ? "failed" : "succeeded",
@@ -386,26 +389,6 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
       const commands = decodeOrUndefined(arrayOf(availableSlashCommand), value.commands);
       return commands === undefined ? state : { ...state, commands };
     }
-    case "subagent_lifecycle": {
-      const payload = decodeOrUndefined(subagentLifecyclePayload, value.payload);
-      if (payload === undefined) {
-        return state;
-      }
-      const progress = Object.hasOwn(state.subagents, payload.id)
-        ? (state.subagents[payload.id]?.progress ?? null)
-        : null;
-      return { ...state, subagents: withKey(state.subagents, payload.id, { lifecycle: payload, progress }) };
-    }
-    case "subagent_progress": {
-      const payload = decodeOrUndefined(subagentProgressPayload, value.payload);
-      // The subagent id lives in the raw progress record.
-      const id = payload?.progress.id;
-      if (payload === undefined || typeof id !== "string") {
-        return state;
-      }
-      const lifecycle = Object.hasOwn(state.subagents, id) ? (state.subagents[id]?.lifecycle ?? null) : null;
-      return { ...state, subagents: withKey(state.subagents, id, { lifecycle, progress: payload }) };
-    }
     case "extension_error": {
       const error = decodeOrUndefined(extensionError, value.error);
       return error === undefined ? state : notice(state, { type: "extension_error", data: error });
@@ -453,7 +436,7 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
   }
 }
 
-/** The runs of `tools` whose call is in `messages` or that still run. */
+/** The runs of `tools` whose call is in `messages` or that still run, and the calls those runs made (PRT-454). */
 function keptRuns(tools: ToolRun[], messages: readonly AgentMessage[]): ToolRun[] {
   const calls = new Set<string>();
   for (const message of messages) {
@@ -462,7 +445,15 @@ function keptRuns(tools: ToolRun[], messages: readonly AgentMessage[]): ToolRun[
       if (block.type === "toolCall" && block.id !== undefined) calls.add(block.id);
     }
   }
-  const kept = tools.filter((run) => run.status === "running" || calls.has(run.tool_call_id));
+  // A nested call comes after the call that made it: one pass keeps every level.
+  const kept = tools.filter((run) => {
+    const parent = run.parent_tool_call_id;
+    if (run.status !== "running" && !calls.has(run.tool_call_id) && (parent === undefined || !calls.has(parent))) {
+      return false;
+    }
+    calls.add(run.tool_call_id);
+    return true;
+  });
   return kept.length === tools.length ? tools : kept;
 }
 

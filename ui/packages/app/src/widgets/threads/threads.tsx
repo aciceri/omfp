@@ -3,15 +3,16 @@
  * brand, the full-text filter (`/`), the "spawned by" filter in force, then one section per
  * workspace in the daemon's order (UI-620) — `▾`/`▸`, name (the current one in gradient text), path as its tooltip,
  * the thread count flush right, which a menu with rename and remove and a delete button replace on hover and focus,
- * its threads (state mark, title, time; unread titles bold) but those listed under their job (UI-992), its draft
- * thread, "+ thread", then the collapsed "Jobs (N)" (UI-740, `job-rows.tsx`) and "Archived (N)" rows, a light rule
- * between sections, and "+ workspace" below the last one, a row turning into its field (`workspace-fields.tsx`). Sections
- * collapse (`za`); the collapsed set is window-local and survives reloads. Threads and sections are dragged (and moved
- * by keys) into another place, a thread into another workspace (UI-621..UI-627, `reorder.ts`). It registers Threads
- * mode's moves (UI-095), which work with the column shown, collapsed or hidden: `thread.next` / `thread.prev` (`j` /
- * `k`, and `Alt-j` / `Alt-k` from any mode, UI-989..UI-991), `thread.first` / `thread.last` (`gg` / `G`) and
- * `thread.halfDown` / `thread.halfUp` (`Ctrl-d` / `Ctrl-u`) following its order; `dd` and `za` on the focused row or
- * section, else on the selected thread and its workspace; `workspace.new` (`Space w`).
+ * its threads (state mark, title, time; unread titles bold) but those listed under their job (UI-992), each child
+ * thread nested under its parent with a toggle collapsing them (UI-1063, UI-1064), its draft thread, "+ thread", then
+ * the collapsed "Jobs (N)" (UI-740, `job-rows.tsx`) and "Archived (N)" rows, a light rule between sections, and
+ * "+ workspace" below the last one, a row turning into its field (`workspace-fields.tsx`). Sections collapse (`za`);
+ * the collapsed sections and parents are window-local and survive reloads. Top-level threads and sections are dragged
+ * (and moved by keys) into another place, a thread into another workspace (UI-621..UI-627, `reorder.ts`). It registers
+ * Threads mode's moves (UI-095), which work with the column shown, collapsed or hidden: `thread.next` /
+ * `thread.prev` (`j` / `k`, and `Alt-j` / `Alt-k` from any mode, UI-989..UI-991), `thread.first` / `thread.last`
+ * (`gg` / `G`) and `thread.halfDown` / `thread.halfUp` (`Ctrl-d` / `Ctrl-u`) following its order; `dd` and `za` on the
+ * focused row or section, else on the selected thread and its workspace; `workspace.new` (`Space w`).
  */
 
 import {
@@ -72,7 +73,7 @@ import {
   updateSeen,
 } from "../../vm/threads.ts";
 import { WorkspaceJobs } from "./job-rows.tsx";
-import { ARCHIVED_OPEN, COLLAPSED_WORKSPACES, SEEN, SPAWNED_BY, THREAD_QUERY } from "./keys.ts";
+import { ARCHIVED_OPEN, COLLAPSED_PARENTS, COLLAPSED_WORKSPACES, SEEN, SPAWNED_BY, THREAD_QUERY } from "./keys.ts";
 import { type DragStart, type DragState, useMoveCommands, useReorder, useReorderDrag } from "./reorder.ts";
 import { SummaryRow } from "./summary-row.tsx";
 import { AddWorkspace, RenameWorkspace } from "./workspace-fields.tsx";
@@ -91,6 +92,7 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
   const [selected] = useWindowState(SELECTED_THREAD);
   const [query] = useWindowState(THREAD_QUERY);
   const [collapsed] = useWindowState(COLLAPSED_WORKSPACES);
+  const [collapsedParents] = useWindowState(COLLAPSED_PARENTS);
   const [spawnedBy, setSpawnedBy] = useWindowState(SPAWNED_BY);
   // The column is `aria-busy` until the index is live (again while it resubscribes after a reconnect).
   const loaded = useSnapshot((snapshot) =>
@@ -117,8 +119,8 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
   const seen = useSeen(threads, selected);
   const declared = useDeclaredJobs();
   const sections = useMemo(
-    () => sidebarSections(threads, workspaces, filter, declared),
-    [threads, workspaces, filter, declared],
+    () => sidebarSections(threads, workspaces, filter, declared, collapsedParents),
+    [threads, workspaces, filter, declared, collapsedParents],
   );
   const root = useRef<HTMLElement>(null);
   const newWorkspace = useRef<HTMLInputElement>(null);
@@ -599,6 +601,7 @@ function WorkspaceRows({
   const actions = useThreadActions();
   const { workspace } = section;
   const [archivedOpen, setArchivedOpen] = useWindowState(ARCHIVED_OPEN);
+  const [collapsedParents, setCollapsedParents] = useWindowState(COLLAPSED_PARENTS);
   const [draft] = useWindowState(DRAFT_THREAD);
   const showArchived = archivedOpen.includes(workspace.id);
   const draftHere = draft?.workspaceId === workspace.id && !isFiltering(filter);
@@ -606,6 +609,7 @@ function WorkspaceRows({
   const target = drag?.target?.kind === "thread" && drag.target.workspaceId === workspace.id ? drag.target : undefined;
   const row = (id: string, archived: boolean) => {
     const thread = byId.get(id);
+    const children = section.childCounts.get(id);
     return thread === undefined ? null : (
       <SummaryRow
         key={id}
@@ -615,13 +619,22 @@ function WorkspaceRows({
         snippet={snippets.get(id)}
         spawned={counts.get(id)}
         archived={archived}
-        {...(!archived && {
-          reorder: {
-            onPointerDown: start({ kind: "thread", id, workspaceId: workspace.id }),
-            dragging: drag?.source.kind === "thread" && drag.source.id === id,
-            dropBefore: target?.beforeId === id,
+        depth={section.depths.get(id) ?? 0}
+        {...(children !== undefined && {
+          subthreads: {
+            count: children,
+            expanded: isFiltering(filter) || !collapsedParents.includes(id),
+            toggle: () => setCollapsedParents((previous) => toggled(previous, id)),
           },
         })}
+        {...(!archived &&
+          thread.parentThreadId === undefined && {
+            reorder: {
+              onPointerDown: start({ kind: "thread", id, workspaceId: workspace.id }),
+              dragging: drag?.source.kind === "thread" && drag.source.id === id,
+              dropBefore: target?.beforeId === id,
+            },
+          })}
       />
     );
   };

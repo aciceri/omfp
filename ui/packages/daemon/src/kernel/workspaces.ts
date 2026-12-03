@@ -59,6 +59,7 @@ export const EMPTY_REGISTRY: Registry = {
   slots: [],
   toolHooks: [],
   mcp: [],
+  tools: [],
   settings: [],
   errors: [],
 };

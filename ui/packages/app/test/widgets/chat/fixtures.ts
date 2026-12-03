@@ -9,7 +9,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { replay, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { FileCandidates, ThreadSummary } from "@omfp/protocol";
-import { isObject } from "../../../src/sdk/json.ts";
 
 export type FixtureName =
   | "text_reply"
@@ -103,39 +102,4 @@ export function summary(id: string, settled = true): ThreadSummary {
 /** A `workspaces.find_file { fuzzy: true }` answer naming `paths`, best first (UI-732). */
 export function candidates(...paths: string[]): FileCandidates {
   return { candidates: paths.map((path) => ({ path, match: "fuzzy" })) };
-}
-
-/** What {@link priced} makes a fixture's model calls cost: the fake model has no price, so the recorded ones cost 0. */
-export interface Prices {
-  /** Each assistant message (`usage.cost.total`). */
-  readonly assistant: number;
-  /** Each `task` result (`details.usage.cost.total`). */
-  readonly task: number;
-  /** What each subagent progress reports spent so far (`progress.cost`). */
-  readonly progress: number;
-}
-
-/** `events` with the model calls they record costing {@link Prices}. */
-export function priced(events: readonly ThreadEvent[], prices: Prices): ThreadEvent[] {
-  return events.map((event) => price(event, prices, false) as ThreadEvent);
-}
-
-function price(value: unknown, prices: Prices, inDetails: boolean): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => price(item, prices, inDetails));
-  }
-  if (!isObject(value)) {
-    return value;
-  }
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => {
-      if (key === "usage" && isObject(item) && isObject(item.cost)) {
-        return [key, { ...item, cost: { ...item.cost, total: inDetails ? prices.task : prices.assistant } }];
-      }
-      if (key === "cost" && typeof item === "number") {
-        return [key, prices.progress];
-      }
-      return [key, price(item, prices, inDetails || key === "details")];
-    }),
-  );
 }

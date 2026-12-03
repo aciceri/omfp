@@ -84,6 +84,8 @@ export const chat = {
     cwd: (cwd: string) => `in ${cwd}`,
     output: "Output",
     noOutput: "No output",
+    /** The calls a tool made itself (a `codemode` script's, UI-1064): the list's rule and its accessible name. */
+    nestedCalls: (count: number) => (count === 1 ? "1 tool call" : `${count} tool calls`),
     error: "Error",
     edit: "Edit",
     content: "Content",
@@ -121,6 +123,8 @@ export const chat = {
     noAnswer: "no answer",
     noLinks: "No results",
     tools: (count: number) => `${count} ${count === 1 ? "tool call" : "tool calls"}`,
+    /** A `task`'s subagent opens its child thread (UI-1066). */
+    openThread: (name: string) => `Open the thread of subagent ${name}`,
     context: "Context",
     failed: "The call failed.",
     /** An `ast_edit` with several rewrites: the first one's pattern and how many more (UI-917). */
@@ -189,6 +193,9 @@ export const chat = {
   },
   composer: {
     label: "Message",
+    /** A read-only child's note in place of the composer, before its parent (UI-1065). */
+    readOnly: "read-only: started by",
+    stopReadOnly: "Stop",
     placeholderIdle: "Message (/ for commands)",
     placeholderBusy: "Steer the agent (ctrl+enter queues, ctrl+c interrupts)",
     /** A touch screen has none of those keys (UI-423). */

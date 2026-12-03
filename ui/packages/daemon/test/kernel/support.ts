@@ -65,10 +65,18 @@ export function removeDir(test: TestDaemon): void {
   rmSync(test.dir, { recursive: true, force: true });
 }
 
-/** `work`, or a failure naming `what` after {@link WAIT_MS}: a guard against a hung daemon, never a wait. */
-export async function within<T>(what: string, work: Promise<T>, state: () => string = () => ""): Promise<T> {
+/**
+ * `work`, or a failure naming `what` after `ms` ({@link WAIT_MS} by default): a guard against a hung daemon, never a
+ * wait.
+ */
+export async function within<T>(
+  what: string,
+  work: Promise<T>,
+  state: () => string = () => "",
+  ms = WAIT_MS,
+): Promise<T> {
   const { promise: timeout, reject } = Promise.withResolvers<never>();
-  const cancel = systemTimer.schedule(WAIT_MS, () => reject(new Error(`timed out waiting for ${what} ${state()}`)));
+  const cancel = systemTimer.schedule(ms, () => reject(new Error(`timed out waiting for ${what} ${state()}`)));
   try {
     return await Promise.race([work, timeout]);
   } finally {
@@ -86,13 +94,18 @@ export function client(daemon: Daemon, options: { token?: string; name?: string 
   });
 }
 
-/** Waits until `check` holds for the client's model. */
-export async function until(client: Client, what: string, check: (model: ModelView) => boolean): Promise<void> {
+/** Waits until `check` holds for the client's model, failing after `ms` ({@link WAIT_MS} by default). */
+export async function until(
+  client: Client,
+  what: string,
+  check: (model: ModelView) => boolean,
+  ms = WAIT_MS,
+): Promise<void> {
   const changes = client.changes();
   const holds = async () => {
     while (!check(client.model)) await changes.next();
   };
-  await within(what, holds(), () => JSON.stringify(client.model.connection));
+  await within(what, holds(), () => JSON.stringify(client.model.connection), ms);
 }
 
 /** A raw protocol socket: every frame it received, in order. */

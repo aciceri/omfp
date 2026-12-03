@@ -7,6 +7,7 @@ import { approvals } from "./approvals.ts";
 import { astGrepFeature } from "./ast-grep.ts";
 import { backgroundFeature } from "./background.ts";
 import { conventionsFeature } from "./conventions.ts";
+import { declaredToolsFeature } from "./declared-tools.ts";
 import { evalFeature } from "./eval.ts";
 import { mcpFeature } from "./mcp.ts";
 import { models } from "./models.ts";
@@ -28,6 +29,7 @@ export const THREAD_FEATURES: readonly ThreadFeature[] = [
   uris,
   conventionsFeature,
   mcpFeature,
+  declaredToolsFeature,
   todoFeature,
   webSearchFeature,
   astGrepFeature,

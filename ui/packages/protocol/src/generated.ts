@@ -74,8 +74,13 @@ export type AgentSetTitleParams = {
  */
 export type AgentsSettings = {
   /**
-   * How deep subagents nest (1..=8, default 2): sessions above this depth (the thread's own is 0) have the `task`
-   * tool. Read when a thread's host starts.
+   * Whether threads get pi's `codemode` tool, which runs a JavaScript script calling the other tools (default `true`,
+   * AGT-412). Read when a thread's host starts.
+   */
+  codemode?: boolean | null;
+  /**
+   * How deep child threads nest (1..=8, default 2): threads above this depth (a thread without a parent is 0, its
+   * children 1) have the `task` tool, and `threads.create` refuses a child deeper. Read when a thread's host starts.
    */
   maxDepth?: number | null;
 };
@@ -244,9 +249,10 @@ export type CheckWidgetParams = {
   workspaceId: string;
 };
 
-/** What closing a thread does with the transient runs its agent started (PRT-208). */
+/** What closing a thread does with the transient runs its agent started and its running children (PRT-208, AGT-424). */
 export type CloseJobs =
-  /** Kill them as `jobs.kill` does, then close the thread. */
+  /** Kill them as `jobs.kill` does and stop the children with their own (`thread.stop` with `cascade`), then close the
+   * thread. */
   | "kill"
   /** Leave them running. */
   | "keep";
@@ -307,6 +313,17 @@ export type CreateThreadParams = {
   images?: unknown[];
   /** `provider/id`. */
   model?: string | null;
+  /**
+   * For agents only (AGT-420): the calling agent's own thread, making the new thread its child, nested under it in
+   * the left column, in its workspace (`workspace` may be left out), at most `agents.maxDepth` levels below a thread
+   * without a parent (`limit_reached` deeper). A window's call with it is `unauthorized`.
+   */
+  parentThreadId?: string | null;
+  /**
+   * With `parentThreadId`: windows may show the child but not send it anything (`thread.prompt`, `thread.steer`,
+   * `thread.follow_up` and `thread.bash` from a window answer `unauthorized`, AGT-421). Default `true`.
+   */
+  readOnly?: boolean | null;
   /**
    * First message, sent once the thread is created; when omp cannot start for it, the thread is not created
    * (DMN-211).
@@ -1727,27 +1744,6 @@ export type StopThreadParams = {
   threadId: string;
 };
 
-/** `thread.subagent_messages` params. */
-export type SubagentMessagesParams = {
-  /** `nextByte` of the previous read. */
-  fromByte?: number | null;
-  subagentId: string;
-  threadId: string;
-};
-
-/** Params naming one subagent of a thread. */
-export type SubagentRef = {
-  subagentId: string;
-  threadId: string;
-};
-
-/** `thread.subagent_steer` params. */
-export type SubagentSteerParams = {
-  subagentId: string;
-  text: string;
-  threadId: string;
-};
-
 /** `subscribe` params (PRT-020, PRT-222). */
 export type SubscribeParams = {
   /** Last event the client has; the daemon replays from there when it still can. */
@@ -1885,7 +1881,9 @@ export type Theme = {
 
 /** `threads.archive` and `threads.delete` params (PRT-208). */
 export type ThreadCloseParams = {
-  /** Required while runs the thread's agent started still run; otherwise `conflict`. */
+  /**
+   * Required while runs the thread's agent started, or its children (AGT-424), still run; otherwise `conflict`.
+   */
   jobs?: CloseJobs | null;
   threadId: string;
 };
@@ -1973,6 +1971,11 @@ export type ThreadSummary = {
   approvalMode?: ApprovalMode | null;
   archivedAt?: number | null;
   createdAt: number;
+  /**
+   * How many parents up to a thread without one (AGT-420): 1 for a child, 2 for a child's child; absent for a thread
+   * without a parent (depth 0).
+   */
+  depth?: number;
   /** The thread this one was forked from (`threads.fork`, DMN-300); absent for a thread that is no fork. */
   forkedFrom?: ForkOrigin | null;
   id: string;
@@ -1989,9 +1992,16 @@ export type ThreadSummary = {
    * every window (PRT-172, DMN-284).
    */
   position: number;
+  /**
+   * The thread whose agent started this one as its child (a subagent, `task`, or `threads.create` with
+   * `parentThreadId`, AGT-420); absent for a thread without a parent.
+   */
+  parentThreadId?: string;
   /** `omfp_core::ProcessState`. */
   process: ProcessState;
   provenance: Provenance;
+  /** A child that windows may show but not send anything (AGT-421); absent when they may. */
+  readOnly?: boolean;
   /**
    * Why the thread's omp should restart while background work holds the restart back (PRT-121, PRT-134,
    * DMN-204): each reason once, in the order they came; `thread.mcp_reconnect` restarts it now. Absent when empty.
@@ -2589,10 +2599,6 @@ export interface Methods {
   "thread.navigate": { params: NavigateParams; result: unknown };
   "thread.fork": { params: ForkParams; result: unknown };
   "thread.label": { params: LabelParams; result: Empty };
-  "thread.subagents": { params: ThreadRef; result: unknown };
-  "thread.subagent_messages": { params: SubagentMessagesParams; result: unknown };
-  "thread.subagent_steer": { params: SubagentSteerParams; result: Empty };
-  "thread.subagent_cancel": { params: SubagentRef; result: Empty };
   "thread.goal": { params: GoalParams; result: unknown };
   "thread.btw": { params: BtwParams; result: unknown };
   "thread.bash": { params: BashParams; result: unknown };
@@ -2713,10 +2719,6 @@ export const METHODS: readonly MethodName[] = [
   "thread.navigate",
   "thread.fork",
   "thread.label",
-  "thread.subagents",
-  "thread.subagent_messages",
-  "thread.subagent_steer",
-  "thread.subagent_cancel",
   "thread.goal",
   "thread.btw",
   "thread.bash",

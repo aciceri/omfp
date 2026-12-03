@@ -54,6 +54,7 @@ import {
   useCurrentWorkspaceId,
   useOpenFile,
   useReportError,
+  useThreadActions,
   useWorkspaces,
 } from "omfp/sdk";
 import { Fragment, type ReactNode, useMemo } from "react";
@@ -330,6 +331,27 @@ export function ToolBody({ threadId, card }: { threadId: string; card: ToolCard 
           )}
         </>
       );
+    case "codemode":
+      // The script as it is written (UI-054), highlighted, then what it printed; its tool calls follow (UI-1063).
+      return (
+        <>
+          <div className="omfp-tool-card__section">
+            {view.code === undefined ? (
+              <BoundedCode code={card.args} live={live} data-testid="tool-args" />
+            ) : (
+              <BoundedCode code={view.code} language="javascript" live={live} data-testid="tool-content" />
+            )}
+          </div>
+          {card.result !== undefined && (
+            <>
+              <BoxRule label={text.output} />
+              <div className="omfp-tool-card__section">
+                <BoundedCode code={card.result} live={live} data-testid="tool-result" />
+              </div>
+            </>
+          )}
+        </>
+      );
     default:
       // Every other card is one section, a failed call's error (omp's message) first (UI-052).
       return (
@@ -345,7 +367,7 @@ export function ToolBody({ threadId, card }: { threadId: string; card: ToolCard 
   }
 }
 
-/** The section of a card other than `bash`'s and the fallback's, after its error. */
+/** The section of a card other than `bash`'s, `codemode`'s and the fallback's, after its error. */
 function ToolSection({
   threadId,
   card,
@@ -353,7 +375,7 @@ function ToolSection({
 }: {
   threadId: string;
   card: ToolCard;
-  view: Exclude<ToolView, { kind: "bash" | "generic" }>;
+  view: Exclude<ToolView, { kind: "bash" | "generic" | "codemode" }>;
 }): ReactNode {
   const openFile = useOpenFile();
   const live = liveBody(card);
@@ -1064,13 +1086,31 @@ function TodoPhases({ phases }: { phases: readonly TodoPhase[] }): ReactNode {
   });
 }
 
-/** A `task`'s subagent: its head, its assignment, its output (live in a following window while it runs, UI-935). */
+/**
+ * A `task`'s subagent: its head (its name opening its thread, UI-1066), its assignment, its output (live in a
+ * following window while it runs, UI-935).
+ */
 function Subagent({ agent }: { agent: SubagentRun }): ReactNode {
+  const actions = useThreadActions();
   const lines = textLines(agent.output ?? "");
+  const { threadId } = agent;
   return (
     <li className="omfp-tool-card__agent" data-testid="subagent" data-status={agent.status}>
       <div className="omfp-tool-card__agent-head">
-        <strong>{agent.name}</strong>
+        {threadId === undefined ? (
+          <strong>{agent.name}</strong>
+        ) : (
+          <Button
+            size="sm"
+            variant="quiet"
+            aria-label={text.openThread(agent.name)}
+            data-testid="subagent-thread"
+            data-thread-id={threadId}
+            onPress={() => actions.select(threadId)}
+          >
+            {agent.name}
+          </Button>
+        )}
         {agent.agent !== "" && <span className="omfp-tool-card__meta">{agent.agent}</span>}
         <Badge
           tone={agent.status === "completed" ? "success" : agent.status === "running" ? "primary" : "default"}

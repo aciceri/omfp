@@ -466,6 +466,32 @@ describe("closing a thread with its runs", () => {
     expect(screen.queryByTestId("close-runs-dialog")).toBeNull();
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["busy (conflict)"]);
   });
+
+  // spec: UI-744
+  test("a conflict listing running subagents asks the same way, naming them", async () => {
+    const test = setup(["widgets.report"]);
+    const conflict = new CallError({
+      kind: "daemon",
+      error: {
+        code: "conflict",
+        message: "runs",
+        details: { runs: [], children: [{ threadId: "c1", title: "Scout" }] },
+      },
+    });
+    act(() => {
+      test.host.commands.run("delete");
+    });
+    await act(async () => {
+      test.client.callsTo("threads.delete")[0]?.reject(conflict);
+      await Promise.resolve();
+    });
+    const dialog = await screen.findByTestId("close-runs-dialog");
+    expect(within(dialog).getByTestId("close-child").textContent).toBe("Scout (subagent)");
+    expect(within(dialog).queryByTestId("close-run")).toBeNull();
+    expect(dialog.textContent).toContain("Its agent started a subagent that still runs.");
+    await test.user.click(within(dialog).getByTestId("close-runs-keep"));
+    expect(test.client.callsTo("threads.delete")[1]?.params).toEqual({ threadId: "t1", jobs: "keep" });
+  });
 });
 
 describe("job commands", () => {

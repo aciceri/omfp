@@ -74,7 +74,7 @@ test("pi's grep, find and ls search the workspace and local://, and refuse omfp:
 test("omfp:// reads the docs index, the docs and the method catalogue, paged by lines", async () => {
   const a = await started();
   const thread = await newThread(a);
-  const [index, widgets, methods, one, page, unknown, keys] = await callTools(a, thread, [
+  const [index, widgets, methods, one, page, unknown, keys, topic] = await callTools(a, thread, [
     { name: "read", args: { path: "omfp://docs" } },
     { name: "read", args: { path: "omfp://docs/widgets" } },
     { name: "read", args: { path: "omfp://protocol/methods" } },
@@ -82,10 +82,11 @@ test("omfp:// reads the docs index, the docs and the method catalogue, paged by 
     { name: "read", args: { path: "omfp://docs/widgets", offset: 2, limit: 3 } },
     { name: "read", args: { path: "omfp://nope" } },
     { name: "read", args: { path: "omfp://keymap" } },
+    { name: "read", args: { path: "omfp://docs/nope" } },
   ]);
   expect(index?.text).toContain("omfp://docs/widgets");
   expect(index?.text).toContain("omfp://protocol/methods");
-  expect(widgets?.text).toContain("init.ts");
+  expect(widgets?.text).toContain("omfp/kit");
   expect(methods?.text).toContain("- `threads.create` —");
   // Methods needing a window's connection are left out.
   expect(methods?.text).not.toContain("`system.hello`");
@@ -95,6 +96,10 @@ test("omfp:// reads the docs index, the docs and the method catalogue, paged by 
   expect(unknown?.isError).toBe(true);
   expect(unknown?.text).toContain("not_found: unknown omfp URL omfp://nope");
   expect(keys?.text).toContain("- `j` → `thread.next`");
+  // An unknown topic answers the index, so the agent picks a real one.
+  expect(topic?.isError).toBe(true);
+  expect(topic?.text).toContain("unknown docs topic omfp://docs/nope");
+  expect(topic?.text).toContain("omfp://docs/checking");
 });
 
 // spec: DMN-1021
@@ -396,4 +401,18 @@ test("omfp_thread_wait on a thread created without a prompt answers at once", as
     { name: "omfp_thread_wait", args: { threadId: idle, timeoutSeconds: 3600 } },
   ]);
   expect(JSON.parse(waited?.text ?? "")).toMatchObject({ threadId: idle, status: "done" });
+});
+
+// spec: AGT-343
+test("an ask form made only of a booldeck's named cards is answered card by card", async () => {
+  const a = await started();
+  const thread = await newThread(a);
+  const html = '<form><booldeck><card name="fix"><p>Fix this issue?</p></card></booldeck></form>';
+  const before = await prompt(a, thread, JSON.stringify({ calls: [{ name: "ask", args: { html } }] }));
+  await until(a.client, "the booldeck form", (model) => (model.thread(thread)?.state.interactions.length ?? 0) > 0);
+  const interactionId = stateOf(a, thread).interactions[0]?.id ?? "";
+  await a.client.call("interaction.respond", { threadId: thread, interactionId, response: { data: { fix: true } } });
+  const text = await answer(a, thread, "results: ", before);
+  expect(text).toContain('"isError":false');
+  expect(text).toContain('\\"fix\\": true');
 });

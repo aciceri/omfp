@@ -22,8 +22,6 @@ import {
   messageUpdateEvent,
   presentationRequest,
   queueUpdateEvent,
-  subagentLifecyclePayload,
-  subagentProgressPayload,
   toolExecutionEndEvent,
   toolExecutionStartEvent,
   toolExecutionUpdateEvent,
@@ -67,12 +65,6 @@ export function decodeEvent(event: ThreadEvent): void {
     case "presentation":
       presentationRequest(event.request);
       return;
-    case "subagent_lifecycle":
-      subagentLifecyclePayload(event.payload);
-      return;
-    case "subagent_progress":
-      subagentProgressPayload(event.payload);
-      return;
     case "command_output":
       str(event.text);
       return;
@@ -108,6 +100,9 @@ export class PiSandbox {
       agentDir: join(this.root, "agent"),
       model: { faux: script },
       maxDepth: DEFAULT_MAX_DEPTH,
+      depth: 0,
+      localDir: join(this.root, "sessions", "local"),
+      codemode: true,
     };
   }
 

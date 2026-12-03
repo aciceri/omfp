@@ -39,8 +39,6 @@ const UNLOGGED = new Set([
   "thread.thinking_levels",
   "thread.commands",
   "thread.tree",
-  "thread.subagents",
-  "thread.subagent_messages",
   "thread.state",
   "thread.session",
   "theme.get",

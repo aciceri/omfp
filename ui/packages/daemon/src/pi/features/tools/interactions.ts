@@ -20,7 +20,6 @@ import { Type } from "typebox";
 import type { CardAnswerToHost, InteractionAnswer } from "../../../features/agents/contract.ts";
 import { RpcFailure } from "../../../rpc.ts";
 import type { ThreadHostContext } from "../../feature.ts";
-import { isSubagentHost } from "../subagents/contract.ts";
 import { errorText, textResult } from "./common.ts";
 
 /** A dialog request without its id, which `Dialogs.open` picks. */
@@ -187,9 +186,10 @@ export function registerInteractionTools(
     parameters: Type.Object({ html: Type.String({ description: "one HTML <form>" }) }),
     executionMode: "sequential",
     async execute(_id, args, signal, _onUpdate, ctx) {
-      if (!/<(input|select|textarea)\b[^>]*\bname\s*=/i.test(args.html)) {
+      // A named `<card>` of a `<booldeck>` is answered yes or no, as a control is (the app's form parser).
+      if (!/<(input|select|textarea|card)\b[^>]*\bname\s*=/i.test(args.html)) {
         throw new Error(
-          "the form has no named controls. Put at least one <input>, <select> or <textarea> with a `name` attribute inside the <form>.",
+          "the form has no named controls. Put at least one <input>, <select>, <textarea> or <booldeck> <card> with a `name` attribute inside the <form>.",
         );
       }
       const response = await dialogs.open({ method: "form", html: args.html }, signal);
@@ -229,7 +229,7 @@ export function registerInteractionTools(
       'answers {"status":"submitted","value":…} or {"status":"cancelled"} (the card also offers Cancel itself); with ' +
       'timeoutSeconds, {"status":"timeout"} once they passed. The widget mounts again whenever the card is shown, so ' +
       "a waiting widget draws its finished state from useAnswer().state instead of asking again. Read " +
-      "omfp://docs/widgets, section Cards in the chat, before writing one.",
+      "omfp://docs/cards before writing one.",
     parameters: Type.Object({
       widget: Type.Optional(
         Type.String({ minLength: 1, description: "A widget reference: a declared widget's name; omfp:<name>." }),
@@ -255,13 +255,6 @@ export function registerInteractionTools(
       ),
     }),
     async execute(toolCallId, args, signal, onUpdate) {
-      // A subagent's tool calls are not in the thread's chat: its card would show nowhere, nobody could answer it.
-      if (isSubagentHost(host)) {
-        throw new Error(
-          "omfp_card is not available to subagents: nobody sees their tool calls. Put what to show in your result, " +
-            "or ask the user with `ask`.",
-        );
-      }
       if ((args.widget === undefined) === (args.code === undefined)) {
         throw new Error(
           "give exactly one of `widget` (a widget reference) and `code` (the source of a one-file component)",

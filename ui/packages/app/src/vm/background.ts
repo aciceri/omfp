@@ -1,31 +1,27 @@
 /**
  * Background work of a thread (UI-271..UI-274): its background jobs — `job_start` calls, and `bash` calls that became
- * jobs (`details.async`, kept by the reducer as `ToolRun.background`, PRT-100) — and its subagents (`vm/subagents.ts`),
- * as the rows of the `omfp:background` widget and the count of the header's badge.
+ * jobs (`details.async`, kept by the reducer as `ToolRun.background`, PRT-100) — as the rows of the `omfp:background`
+ * widget and the count of the header's badge. Subagents are threads of their own, nested under it (AGT-422).
  */
 
 import type { JobState, ToolRun } from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
-import type { SubagentRow } from "./subagents.ts";
 
-/** One row of `omfp:background`. */
+/** One row of `omfp:background`: a job. */
 export interface BackgroundRow {
-  readonly kind: "job" | "subagent";
-  /** The job id (`bg_1`) or the subagent id. */
+  /** The job id (`bg_1`). */
   readonly id: string;
-  /** The call that started a job: its card in the transcript. */
-  readonly toolCallId: string | undefined;
-  /** A job's command; a subagent's description, else its task. */
+  /** The call that started it: its card in the transcript. */
+  readonly toolCallId: string;
+  /** Its command. */
   readonly label: string;
   readonly state: JobState;
   /** Run time so far, or the whole run once it ended; `undefined` when unknown. */
   readonly durationMs: number | undefined;
-  /** A job's last output line; what a subagent does now. */
+  /** Its last output line. */
   readonly lastLine: string | undefined;
-  /** Stop was asked for a job (a steer, UI-272) that still runs. */
+  /** Stop was asked for it (a steer, UI-272) while it still runs. */
   readonly stopRequested: boolean;
-  /** A subagent's roster row, which its detail shows (UI-490); `undefined` for a job. */
-  readonly subagent: SubagentRow | undefined;
 }
 
 /** The last non-blank line of `output`, trimmed; `""` without one. */
@@ -46,20 +42,6 @@ const JOB_TOOLS: readonly string[] = ["job_start", "bash"];
 /** The runs of a thread that became background jobs, in call order. */
 export function backgroundJobs(tools: readonly ToolRun[]): ToolRun[] {
   return tools.filter((run) => JOB_TOOLS.includes(run.tool_name) && run.background !== null);
-}
-
-/** The job state of a subagent status: `aborted` is cancelled; a status omp may add later counts as running. */
-function subagentState(status: string): JobState {
-  switch (status) {
-    case "completed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "aborted":
-      return "cancelled";
-    default:
-      return "running";
-  }
 }
 
 /** When this window first saw each job run and saw it end (job id → times), on its monotonic clock
@@ -85,12 +67,11 @@ export function observeJobs(times: JobTimes, tools: readonly ToolRun[], now: num
 }
 
 /**
- * The rows of `omfp:background`: the jobs of `tools`, newest first, then the subagents; `stopping` holds the jobs
- * whose stop was asked for, `times` the job times this window saw, `now` the current time.
+ * The rows of `omfp:background`: the jobs of `tools`, newest first; `stopping` holds the jobs whose stop was asked
+ * for, `times` the job times this window saw, `now` the current time.
  */
 export function backgroundRows(
   tools: readonly ToolRun[],
-  subagents: readonly SubagentRow[],
   stopping: ReadonlySet<string>,
   times: JobTimes,
   now: number,
@@ -105,7 +86,6 @@ export function backgroundRows(
     const line = lastOutputLine(job.output ?? "");
     return [
       {
-        kind: "job",
         id: job.job_id,
         toolCallId: run.tool_call_id,
         label: command ?? job.job_id,
@@ -114,43 +94,26 @@ export function backgroundRows(
         durationMs: seen === undefined ? undefined : Math.max(0, (seen.end ?? now) - seen.start),
         lastLine: line === "" ? undefined : line,
         stopRequested: job.state === "running" && stopping.has(job.job_id),
-        subagent: undefined,
       },
     ];
   });
-  const agents = subagents.map(
-    (row): BackgroundRow => ({
-      kind: "subagent",
-      id: row.id,
-      toolCallId: undefined,
-      label: row.description ?? row.task,
-      state: subagentState(row.status),
-      durationMs: row.durationMs === undefined ? undefined : Math.max(0, row.durationMs),
-      lastLine: row.activity,
-      stopRequested: false,
-      subagent: row,
-    }),
-  );
-  return [...jobs.reverse(), ...agents];
+  return jobs.reverse();
 }
 
-/** How many jobs and subagents of a thread run (UI-274). */
-export function runningInBackground(tools: readonly ToolRun[], subagents: readonly SubagentRow[]): number {
-  return (
-    backgroundJobs(tools).filter((run) => run.background?.state === "running").length +
-    subagents.filter((row) => subagentState(row.status) === "running").length
-  );
+/** How many jobs of a thread run (UI-274). */
+export function runningInBackground(tools: readonly ToolRun[]): number {
+  return backgroundJobs(tools).filter((run) => run.background?.state === "running").length;
 }
 
-/** How many finished jobs and subagents `omfp:background` keeps in sight; older ones are collapsed (UI-641). */
+/** How many finished jobs `omfp:background` keeps in sight; older ones are collapsed (UI-641). */
 export const FINISHED_SHOWN = 5;
 
-/** A row's key in the window's memory of a thread's background work: `job:bg_1`, `subagent:Counter`. */
+/** A row's key in the window's memory of a thread's background work: `job:bg_1`. */
 export function rowKey(row: BackgroundRow): string {
-  return `${row.kind}:${row.id}`;
+  return `job:${row.id}`;
 }
 
-/** When this window first saw each row finished (row key → time): neither omp's job frames nor subagents carry it. */
+/** When this window first saw each row finished (row key → time): omp's job frames do not carry it. */
 export type FinishTimes = ReadonlyMap<string, number>;
 
 /** `times` with the rows of `rows` that finished by `now`; unchanged when none is new. */

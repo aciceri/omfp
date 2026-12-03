@@ -28,8 +28,6 @@ export const READS_OWN_THREAD: readonly string[] = [
   "thread.models",
   "thread.thinking_levels",
   "thread.tree",
-  "thread.subagents",
-  "thread.subagent_messages",
 ];
 
 /** Methods that only read one workspace: a missing `workspaceId` means the calling thread's workspace (AGT-041). */

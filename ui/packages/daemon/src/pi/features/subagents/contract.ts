@@ -1,26 +1,32 @@
 /**
- * What the kernel's subagent methods (`features/subagents.ts`) and the thread host's subagents feature
- * (`pi/features/subagents.ts`) share, kept free of pi imports so the kernel does not load the pi SDK.
+ * What the kernel's subagents feature (`features/subagents.ts`) and a thread host's `task` tools
+ * (`pi/features/subagents.ts`) say to each other (AGT-422), kept free of pi imports so the kernel does not load the pi
+ * SDK for them. A subagent is a child thread: the kernel creates, follows and ends it; the host only asks.
  */
 
-/** Name of the thread feature that registers the subagent tools: subagents get their own instance of it. */
-export const SUBAGENTS_FEATURE = "subagents";
+import type { JsonObject } from "@omfp/core";
+import type { ChildAgent } from "../../../contracts.ts";
 
-/** Kernel → thread host: calls answering the protocol methods of the same name. */
-export const SubagentHostMethods = {
-  /** `null` → `{ subagents: SubagentSnapshot[] }`: every subagent the host started, running or ended. */
-  list: "thread.subagents",
-  /** `{ subagentId, text }` → `{}`: steers a running subagent; `not_found` when none runs with that id. */
-  steer: "thread.subagent_steer",
-  /** `{ subagentId }` → `{}`: cancels a running subagent and its own; `not_found` when none runs with that id. */
-  cancel: "thread.subagent_cancel",
-} as const;
-
-/** Thread host → kernel: calls (through `kernel.call`, as the thread's agent). */
+/** Thread host → kernel: calls (through `kernel.call`, as the thread's agent; anyone else is `unauthorized`). */
 export const SubagentKernelMethods = {
   /** `{}` → `UserAgentsDir`: where the user's agent definitions are. */
   userDir: "subagents.user_dir",
+  /** `StartParams` → `StartAnswer`: creates one child thread per task and sends each its task. */
+  start: "subagents.start",
+  /** `WaitParams` → `WaitAnswer`: the next result of the caller's children (`task_wait`). */
+  wait: "subagents.wait",
+  /** `{ waitId }` → `{}`: ends the caller's `subagents.wait` call `waitId` now (its tool call was aborted). */
+  waitCancel: "subagents.wait_cancel",
 } as const;
+
+/** Kernel → thread host: calls. */
+export const SubagentHostMethods = {
+  /** `Delivery` → `null`: the results of ended children, as a message that starts a turn (AGT-382). */
+  deliver: "subagents.deliver",
+} as const;
+
+/** `customType` of the message delivering children's results to their parent's session (AGT-382, AGT-387). */
+export const RESULT_MESSAGE = "subagent_result";
 
 /** Result of `subagents.user_dir`. */
 export interface UserAgentsDir {
@@ -28,59 +34,53 @@ export interface UserAgentsDir {
   dir: string | null;
 }
 
-/** Params of the host's `thread.subagent_steer`. */
-export interface HostSteerParams {
-  subagentId: string;
+/** One child to start. */
+export interface StartItem {
+  /** Its key in the call's card: the item's `name`, else its position from 1. */
+  key: string;
+  task: string;
+  /** The item's `name`: the child's title; without one the task names it as any first message does. */
+  title?: string;
+  /** Windows may show it but not send it anything (AGT-421). */
+  readOnly: boolean;
+  agent: ChildAgent;
+  /** Its model, when the item or its agent kind chose one; else it runs its parent's. */
+  model?: { provider: string; modelId: string };
+}
+
+/** Params of `subagents.start`. */
+export interface StartParams {
+  /** The `task` call: its card follows the children (PRT-391). */
+  toolCallId: string;
+  tasks: StartItem[];
+}
+
+/** Result of `subagents.start`. */
+export interface StartAnswer {
+  children: { threadId: string; key: string; agent: string }[];
+  /** The card's first `details` (`progress`, `results`, `async`). */
+  details: JsonObject;
+}
+
+/** Params of `subagents.wait`. */
+export interface WaitParams {
+  /** Thread ids or card keys of the children to wait for; all of the caller's without. */
+  ids?: string[];
+  /** Names the wait so `subagents.wait_cancel` can end it. */
+  waitId?: string;
+}
+
+/** Result of `subagents.wait`: what the agent reads, and the result records (`details.results`). */
+export interface WaitAnswer {
   text: string;
+  results: JsonObject[];
+  /** The wait was cancelled before a result came. */
+  interrupted?: true;
 }
 
-/** Params of the host's `thread.subagent_cancel`. */
-export interface HostCancelParams {
-  subagentId: string;
-}
-
-/** The directory, inside the thread's session directory, holding one directory of session files per subagent id. */
-export const SUBAGENT_SESSIONS = "subagents";
-
-/**
- * Subagent ids: names of `[A-Za-z0-9_-]`, a nested subagent's id being its parent's id, `.`, its own name. A valid id is
- * also a safe directory name.
- */
-export const SUBAGENT_ID = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
-
-/**
- * Work a session still has coming that its agent must read (a background job whose end is yet to be delivered and
- * answered, `pi/features/background.ts`), by the session's extension API: a subagent does not end before its work is
- * done (AGT-393). Each piece leaves once it settles.
- */
-const sessionWork = new WeakMap<object, Set<Promise<void>>>();
-
-/** Keeps the session of `pi` from ending until `work` settled. */
-export function holdSession(pi: object, work: Promise<void>): void {
-  let pending = sessionWork.get(pi);
-  if (pending === undefined) {
-    pending = new Set();
-    sessionWork.set(pi, pending);
-  }
-  const held = pending;
-  const tracked = work.finally(() => held.delete(tracked));
-  held.add(tracked);
-}
-
-/** The work the session of `pi` still has coming. */
-export function heldWork(pi: object): Promise<void>[] {
-  return [...(sessionWork.get(pi) ?? [])];
-}
-
-/** The host contexts of subagents' sessions (`subagents/runtime.ts`): their tool calls are not in the thread's chat. */
-const subagentHosts = new WeakSet<object>();
-
-/** Marks `host` as a subagent's. */
-export function markSubagentHost(host: object): void {
-  subagentHosts.add(host);
-}
-
-/** Whether `host` is a subagent's: what it shows in a tool call's card reaches nobody. */
-export function isSubagentHost(host: object): boolean {
-  return subagentHosts.has(host);
+/** Params of the host's `subagents.deliver`. */
+export interface Delivery {
+  text: string;
+  /** One result record, or `{ results }` for several. */
+  details: JsonObject;
 }

@@ -4,7 +4,8 @@
  * - `ask`: calls `ask` with a one-question form (`color`: red or blue);
  * - `card`: calls `omfp_card` with a small component (`card-hello`);
  * - `job <command>`: starts `<command>` as a background job (`job_start`);
- * - `task <text>`: delegates `<text>` to one subagent, `Helper`;
+ * - `task <text>`: delegates `<text>` to one subagent, `Helper`, a child thread running this same model; its result
+ *   comes back as a message starting with "Subagent `Helper`", answered `you said …`;
  * - `slow <path>`: answers `slow done` only once the file `<path>` exists (a gate the journey opens);
  * - anything else: `you said <prompt>`.
  * A tool's result is answered `<tool> done: <its text>`.

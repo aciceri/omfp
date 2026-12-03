@@ -62,6 +62,16 @@ export function rememberCreatedChoice(k: KernelContext, threadId: string, choice
     .run(threadId, choice.provider ?? null, choice.modelId ?? null, choice.thinkingLevel ?? null);
 }
 
+/** Gives thread `to`, just created, the stored choice of thread `from`, if any: a child runs its creator's model. */
+export function copyStoredChoice(k: KernelContext, from: string, to: string): void {
+  k.store.db
+    .query(
+      `INSERT OR REPLACE INTO thread_models (thread_id, provider, model_id, thinking_level)
+       SELECT ?2, provider, model_id, thinking_level FROM thread_models WHERE thread_id = ?1`,
+    )
+    .run(from, to);
+}
+
 export function installThreadModels(k: KernelContext): void {
   k.store.migrate("models", MIGRATIONS);
   const db = k.store.db;

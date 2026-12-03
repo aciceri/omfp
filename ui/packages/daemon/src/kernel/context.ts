@@ -52,7 +52,7 @@ import type {
   WindowRequest,
   Workspace,
 } from "@omfp/protocol";
-import type { Registry, WorkspaceReady } from "../contracts.ts";
+import type { Registry, ThreadInit, WorkspaceReady } from "../contracts.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
 import type { ThreadRow } from "./store.ts";
@@ -176,6 +176,8 @@ export interface NewThread {
   createdBy?: CreatedBy;
   /** The thread it was forked from (`threads.fork`). */
   forkedFrom?: ForkOrigin;
+  /** The thread whose child it is (AGT-420), and whether windows may only show it (AGT-421); its depth follows. */
+  parent?: { threadId: string; readOnly: boolean };
 }
 
 /** What `threads.update` may change of a thread. */
@@ -209,6 +211,8 @@ export interface ThreadRegistry {
   onStopped(listener: (thread: ThreadRuntime, how: ThreadStop) => void): () => void;
   /** Adds `part` to every thread's summary (a feature's own fields, e.g. its approval mode). */
   extend(part: (thread: ThreadRuntime) => Partial<ThreadSummary>): void;
+  /** Adds `part` to the init data of every thread's host, read at each start (a child's agent kind, AGT-422). */
+  extendInit(part: (thread: ThreadRuntime) => Partial<ThreadInit>): void;
   /** Publishes the thread's summary again (`thread_upserted`), after a change of an `extend` part. */
   publish(id: string): void;
   /**

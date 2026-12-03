@@ -33,6 +33,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- The docs agents read are split into short topic pages: `omfp://docs` lists them (init files, views, built-in
+  widgets, the SDK, the kit, cards, jobs, keys, settings, the window, checking, troubleshooting, …) and an agent reads
+  only the one it needs, `omfp://docs/<topic>`. `omfp://docs/shell` is now `omfp://docs/window`.
 - The README opens with a one-minute video of omfp: an inbox as a deck of cards, a review room for a pull request and
   a video editor, each built by an agent on request (real views, staged data).
 - Thinking blocks show their section title without opening the block, including OpenAI's short summaries. Open a

@@ -10,6 +10,11 @@
  * (`titles.ts`), continues an interrupted turn (DMN-373), and the user's enter the prompt history (DMN-218). Features
  * hear the prompts started this way, with their `promptId`, through `onPromptAccepted` (`omfp_thread_wait`, AGT-345).
  *
+ * An agent's `threads.create` may make the new thread a child of its own (`parentThreadId`, AGT-420): in the parent's
+ * workspace, one level deeper, at most `agents.maxDepth` levels down (`checkChildDepth`), read-only unless asked
+ * otherwise. What a window sends a read-only child is refused, and every other message a window sends a thread is
+ * heard by `onWindowMessage` listeners (`checkSender`, AGT-421, AGT-425).
+ *
  * The other thread methods: `threads/manage.ts` (list, update, archive, delete, reorder, fork), `threads/agent.ts`
  * (steer, follow-up, abort, compact, tree, navigate, label, bash, commands, session, restart, resume) and
  * `threads/interrupted.ts` (turns a daemon stop or a crash interrupted).
@@ -25,6 +30,7 @@ import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { BASH_CALL_DEADLINE_MS, SessionOps } from "../pi/features/session-ops/api.ts";
 import { RpcFailure } from "../rpc.ts";
+import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import { createdChoice, rememberCreatedChoice } from "./auth/models.ts";
 import { recordPrompt } from "./history.ts";
@@ -59,6 +65,61 @@ export function onPromptAccepted(k: KernelContext, listener: PromptListener): ()
   listeners.add(listener);
   const registered = listeners;
   return () => registered.delete(listener);
+}
+
+/** The listeners of {@link onWindowMessage}, per kernel. */
+const windowListeners = new WeakMap<KernelContext, Set<(thread: ThreadRuntime) => void>>();
+
+/** Calls `listener` with every thread a window sends a message, a steer, a follow-up or a command (AGT-425). */
+export function onWindowMessage(k: KernelContext, listener: (thread: ThreadRuntime) => void): void {
+  let listeners = windowListeners.get(k);
+  if (listeners === undefined) {
+    listeners = new Set();
+    windowListeners.set(k, listeners);
+  }
+  listeners.add(listener);
+}
+
+/**
+ * Before a message, steer, follow-up or command reaches `thread`'s agent: a window may send none to a read-only child
+ * (`unauthorized`, AGT-421; its parent's agent and other agents may); `onWindowMessage` listeners hear a window's.
+ */
+export function checkSender(k: KernelContext, thread: ThreadRuntime, call: CallContext): void {
+  if (call.principal.kind !== "window") return;
+  if (thread.row.readOnly) {
+    throw new RpcFailure(
+      "unauthorized",
+      `thread ${thread.id} is read-only: the agent of thread ${thread.row.parentThreadId} started it`,
+    );
+  }
+  for (const listener of windowListeners.get(k) ?? []) listener(thread);
+}
+
+/** `limit_reached` when a child of `parent` would be deeper than its workspace's `agents.maxDepth` (AGT-420). */
+export function checkChildDepth(parent: ThreadRuntime): void {
+  const maxDepth = parent.workspace.settings().agents?.maxDepth ?? DEFAULT_MAX_DEPTH;
+  if (parent.row.depth + 1 > maxDepth) {
+    throw new RpcFailure(
+      "limit_reached",
+      `thread ${parent.id} is ${parent.row.depth} level(s) down: agents.maxDepth ${maxDepth} allows no child of it`,
+    );
+  }
+}
+
+/**
+ * Sends `text` as a prompt to `thread`'s agent (its host started first when needed) and admits it; `onPromptAccepted`
+ * listeners hear it. Answers its `promptId`.
+ */
+export async function promptThread(
+  k: KernelContext,
+  thread: ThreadRuntime,
+  params: PromptParams,
+  call?: CallContext,
+): Promise<string> {
+  const { promptId } = await thread.prompt(params);
+  for (const listener of promptListeners.get(k) ?? []) listener(thread, promptId);
+  admitMessage(k, thread, params.text, call);
+  return promptId;
 }
 
 export function install(k: KernelContext): void {
@@ -114,8 +175,9 @@ export function placeholderTitle(message: string): string {
 
 async function createThread(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
   const params = new Params("threads.create", raw);
+  const parent = parentOf(k, params, call);
   const target = params.optionalObject("workspace");
-  if (target === undefined) {
+  if (target === undefined && parent === undefined) {
     throw new RpcFailure(
       "bad_request",
       'threads.create requires workspace: use { id: "…" } for an existing workspace or { new: { … } } for a new workspace',
@@ -129,7 +191,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     optionalApprovalMode(params, call) ??
     (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
   const choice = await createdChoice(k, params);
-  const fresh = target.optionalObject("new");
+  const fresh = parent === undefined ? target?.optionalObject("new") : undefined;
   let created: WorkspaceRuntime | undefined;
   if (fresh !== undefined) {
     const name = fresh.optionalString("name");
@@ -142,13 +204,16 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       ...(fallbackName === "" ? {} : { fallbackName }),
     });
   }
-  const workspaceId = created?.id ?? target.string("id");
+  const workspaceId = created?.id ?? parent?.row.workspaceId ?? target?.string("id") ?? "";
   const thread = k.threads.create({
     workspaceId,
     ...(title === "" ? {} : { title }),
     client: call.client,
     createdBy:
       call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" },
+    ...(parent === undefined
+      ? {}
+      : { parent: { threadId: parent.id, readOnly: params.optionalBoolean("readOnly") ?? true } }),
   });
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
   // Before its host starts: the host applies it, so the first prompt runs on the chosen model.
@@ -167,24 +232,47 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       }
       throw error;
     }
-    let promptId: string;
     try {
-      ({ promptId } = await thread.prompt({ text }));
+      await promptThread(k, thread, { text }, call);
     } catch (error) {
       // The thread exists: say which one, so the client can send the prompt again (DMN-211).
       const body = toErrorBody(error);
       const details = typeof body.details === "object" && body.details !== null ? body.details : {};
       throw new ProtocolError({ ...body, details: { ...details, threadId: thread.id } });
     }
-    for (const listener of promptListeners.get(k) ?? []) listener(thread, promptId);
-    admitMessage(k, thread, text, call);
   }
   return thread.summary();
+}
+
+/**
+ * The parent of a child `threads.create` makes (AGT-420): only an agent names one, its own thread, which may have one
+ * more level of children; a child lives in its parent's workspace.
+ */
+function parentOf(k: KernelContext, params: Params, call: CallContext): ThreadRuntime | undefined {
+  const parentId = params.optionalString("parentThreadId");
+  if (parentId === undefined) {
+    if (params.optionalBoolean("readOnly") !== undefined) throw params.invalid("`readOnly` needs `parentThreadId`");
+    return undefined;
+  }
+  if (call.principal.kind !== "agent" || call.principal.threadId !== parentId) {
+    throw new RpcFailure("unauthorized", "only a thread's agent makes a child of its thread (`parentThreadId`)");
+  }
+  const parent = k.threads.require(parentId);
+  const target = params.optionalObject("workspace");
+  if (
+    target !== undefined &&
+    (target.optionalObject("new") !== undefined || target.string("id") !== parent.row.workspaceId)
+  ) {
+    throw params.invalid("a child lives in its parent's workspace: leave `workspace` out");
+  }
+  checkChildDepth(parent);
+  return parent;
 }
 
 async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promise<PromptResult> {
   const params = new Params("thread.prompt", raw);
   const thread = k.threads.require(params.string("threadId"));
+  checkSender(k, thread, call);
   const text = params.string("text");
   const behavior = params.optionalString("behavior");
   if (behavior !== undefined && behavior !== "steer" && behavior !== "followUp") {
@@ -201,10 +289,8 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
     return { agentInvoked: false, promptId: crypto.randomUUID() };
   }
   const sent: PromptParams = behavior === undefined ? { text } : { text, behavior: behavior as PromptBehavior };
-  const accepted = await thread.prompt(sent);
-  for (const listener of promptListeners.get(k) ?? []) listener(thread, accepted.promptId);
-  admitMessage(k, thread, text, call);
-  return { agentInvoked: true, promptId: accepted.promptId };
+  const promptId = await promptThread(k, thread, sent, call);
+  return { agentInvoked: true, promptId };
 }
 
 /** The thread's state, with the session's `model` and `thinkingLevel` (what the chat header shows). */

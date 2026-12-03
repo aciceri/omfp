@@ -77,6 +77,8 @@ export interface ThreadContext {
   now(): number;
   /** The summary fields features add (`ThreadRegistry.extend`). */
   parts(thread: ThreadRuntime): Partial<ThreadSummary>;
+  /** The host init fields features add (`ThreadRegistry.extendInit`). */
+  initParts(thread: ThreadRuntime): Partial<ThreadInit>;
 }
 
 /** One thread. */
@@ -97,8 +99,8 @@ export class ThreadRuntime {
   #calls = 0;
   /** Resolved once {@link calls} is back to 0. */
   #callsDone: { promise: Promise<void>; resolve: () => void } | undefined;
-  /** The daemon shuts down: the host never starts again. */
-  #closed = false;
+  /** Why the host never starts again: the daemon shuts down, or the thread was deleted. */
+  #closed: RpcFailure | undefined;
   /** The `omfp_card` calls waiting for `card.answer` (DMN-911), by tool call id: from their `{ status: "waiting" }`
    * partial result to their end, or until their host stops running. */
   readonly #waitingCards = new Set<string>();
@@ -261,6 +263,13 @@ export class ThreadRuntime {
       ...(this.row.archivedAt === null ? {} : { archivedAt: this.row.archivedAt }),
       ...(this.row.interruptedAt === null ? {} : { interruptedAt: this.row.interruptedAt }),
       ...(this.row.forkedFrom === null ? {} : { forkedFrom: this.row.forkedFrom }),
+      ...(this.row.parentThreadId === null
+        ? {}
+        : {
+            parentThreadId: this.row.parentThreadId,
+            depth: this.row.depth,
+            ...(this.row.readOnly && { readOnly: true }),
+          }),
       ...this.context.parts(this),
     };
   }
@@ -282,7 +291,7 @@ export class ThreadRuntime {
 
   /** Starts the thread's host unless it runs; fails with `thread_failed` when it cannot start. */
   async start(): Promise<Host> {
-    if (this.#closed) throw new RpcFailure("internal", "the daemon is shutting down");
+    if (this.#closed !== undefined) throw this.#closed;
     const model = this.context.model;
     if (model === undefined) {
       throw new RpcFailure("thread_failed", "no model configured: start the daemon with --model or --faux");
@@ -324,6 +333,11 @@ export class ThreadRuntime {
     }
   }
 
+  /** Sends a one-way notice to the thread's host while it runs (an agent tool's partial result). */
+  notify(name: string, payload: unknown): void {
+    if (this.#host?.state === "running") this.#host.notify(name, payload);
+  }
+
   /** Terminates the thread's host, if any runs. */
   stop(): void {
     const host = this.#host;
@@ -332,9 +346,13 @@ export class ThreadRuntime {
     this.#process({ state: "stopped" });
   }
 
-  /** The daemon shuts down: terminates the thread's host and refuses to start it again (DMN-370). */
-  close(): void {
-    this.#closed = true;
+  /**
+   * Terminates the thread's host and refuses to start it again, failing a start with `reason`: the daemon shuts down
+   * (DMN-370), or the thread was deleted and a call still waiting for it (`thread.state` hydrating) must not bring it
+   * back.
+   */
+  close(reason = new RpcFailure("internal", "the daemon is shutting down")): void {
+    this.#closed ??= reason;
     this.stop();
   }
 
@@ -345,7 +363,8 @@ export class ThreadRuntime {
   #createHost(model: ModelChoice): Host {
     const sessionDir = this.sessionDir;
     mkdirSync(sessionDir, { recursive: true });
-    // Read at every start of the host: a reloaded init file's `agents.maxDepth` reaches the next start (AGT-411).
+    // Read at every start of the host: a reloaded init file's `agents.maxDepth` and `agents.codemode` reach the next
+    // start (AGT-411, AGT-412).
     const init = (): ThreadInit => ({
       threadId: this.id,
       workspaceId: this.row.workspaceId,
@@ -354,6 +373,10 @@ export class ThreadRuntime {
       agentDir: join(this.context.dataDir, "pi-agent"),
       model,
       maxDepth: this.#workspace.settings().agents?.maxDepth ?? DEFAULT_MAX_DEPTH,
+      codemode: this.#workspace.settings().agents?.codemode ?? true,
+      depth: this.row.depth,
+      localDir: join(sessionDir, "local"),
+      ...this.context.initParts(this),
     });
     return new Host(
       { name: `thread/${this.id}`, entry: this.context.entry, init, ...this.context.timing },

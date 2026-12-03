@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { Value } from "typebox/value";
 import { DEFAULT_MANIFEST } from "../../../app/src/view/views.ts";
-import { readUri, VIEWS_SCHEMA_URL } from "../../src/features/agents/uris.ts";
+import { DOCS_URL, docTopics, readUri, VIEWS_SCHEMA_URL } from "../../src/features/agents/uris.ts";
 import { defaultManifest } from "../../src/features/views/manifest.ts";
 
 const host = { defined: () => true, webDir: undefined };
@@ -22,4 +22,15 @@ test("omfp://schemas/views.json is the views manifest's schema, and the default 
   }
   const broken = { views: { work: { layout: 42 } } };
   expect(Value.Check(schema, broken)).toBe(false);
+});
+
+// spec: DMN-1021
+test("omfp://docs lists every topic file exactly, and each topic is served; other names are not", () => {
+  const index = readUri(DOCS_URL, host).text;
+  const listed = [...index.matchAll(/^- omfp:\/\/docs\/([a-z0-9-]+) — /gm)].map((match) => match[1]);
+  expect(listed.toSorted()).toEqual(docTopics());
+  for (const topic of docTopics()) expect(readUri(`${DOCS_URL}/${topic}`, host).text).toStartWith("# ");
+  for (const name of ["index", "../package.json", "keymap-defaults", "nope"]) {
+    expect(() => readUri(`${DOCS_URL}/${name}`, host)).toThrow("unknown docs topic");
+  }
 });

@@ -249,14 +249,6 @@ function corpus(): ThreadEvent[] {
     event({ kind: "presentation", request: { id: "p", method: "setStatus", statusKey: "k", statusText: "v" } }),
     event({ kind: "presentation", request: { id: "u", method: "open_url", url: "https://example.test" } }),
     event({ kind: "commands", commands: [{ name: "review", source: "prompt" }] }),
-    event({
-      kind: "subagent_lifecycle",
-      payload: { id: "sa", agent: "task", agentSource: "bundled", status: "started", index: 0 },
-    }),
-    event({
-      kind: "subagent_progress",
-      payload: { index: 0, agent: "task", agentSource: "bundled", task: "t", progress: { id: "sa" } },
-    }),
     event({ kind: "extension_error", error: { extensionPath: "/x.ts", event: "e", error: "bad" } }),
     event({ kind: "command_output", text: "out" }),
     event({ kind: "open_file", id: "o", connection: 1, path: "a.ts", line: 3 }),

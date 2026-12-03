@@ -4,11 +4,12 @@
 // evals reach the workspace's host, and init files that failed are logged.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INDEX_TOPIC, type ServerFrame, threadTopic } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
-import type { DaemonOptions } from "../../src/index.ts";
+import type { DaemonOptions, Feature } from "../../src/index.ts";
+import { toErrorBody } from "../../src/kernel/errors.ts";
 import {
   RawSocket,
   removeDir,
@@ -358,3 +359,34 @@ test("the first admitted message names an untitled thread, never a titled one, a
   await until(reader, "the index", (model) => model.topic(INDEX_TOPIC)?.sync.kind === "live");
   expect(titles(reader.model.index.threads)).toEqual(expected);
 });
+
+test("a thread deleted while `thread.state` hydrates it is not started again by that call", async () => {
+  // The feature runs both in one turn: `thread.state` waits for its hydration when the thread goes.
+  const race: Feature = {
+    install: (k) =>
+      k.methods.define("test.delete_while_hydrating", async (params, call) => {
+        const { threadId } = params as { threadId: string };
+        const thread = k.threads.require(threadId);
+        const state = k.methods.call("thread.state", { threadId }, call);
+        k.threads.remove(threadId);
+        const error = await state.then(
+          () => null,
+          (failure: unknown) => toErrorBody(failure),
+        );
+        // A host started for it would have made its session directory.
+        return { error, sessionDir: existsSync(thread.sessionDir) };
+      }),
+  };
+  const test = await started({ features: [race] });
+  const user = client(test);
+  const { id } = await user.call("threads.create", { workspace: { id: await firstWorkspace(user) } });
+  expect(await callRaw(user, "test.delete_while_hydrating", { threadId: id })).toEqual({
+    error: { code: "not_found", message: `thread ${id} was deleted` },
+    sessionDir: false,
+  });
+});
+
+/** Calls a method outside the protocol's table, which the typed client does not take. */
+function callRaw(client: Client, method: string, params: unknown): Promise<unknown> {
+  return (client.call as (method: string, params: unknown) => Promise<unknown>)(method, params);
+}

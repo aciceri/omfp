@@ -8,6 +8,7 @@ import * as activity from "./activity.ts";
 import * as agents from "./agents.ts";
 import * as approvals from "./approvals.ts";
 import * as auth from "./auth.ts";
+import * as declaredTools from "./declared-tools.ts";
 import * as files from "./files.ts";
 import * as history from "./history.ts";
 import * as interactions from "./interactions.ts";
@@ -39,6 +40,7 @@ export const FEATURES: readonly Feature[] = [
   terminals,
   push,
   mcp,
+  declaredTools,
   subagents,
   jobs,
   views,

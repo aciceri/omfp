@@ -966,6 +966,7 @@ describe("task card", () => {
         name: "Counter",
         agent: "task",
         task: "Count the functions in src/lib.rs",
+        threadId: undefined,
         status: "pending",
         activity: undefined,
         tools: 0,

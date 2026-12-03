@@ -169,27 +169,22 @@ export interface RevealRequest {
 
 export const REVEAL_WIDGET = windowKey<RevealRequest | undefined>("revealWidget", undefined);
 
-/** A thread close the daemon refused while commands its agent started still run (UI-744, PRT-208): the frame asks
- * what to do with them, then repeats the call. */
+/** A running child thread a refused close lists (`details.children`, AGT-424). */
+export interface ConflictChild {
+  readonly threadId: string;
+  readonly title: string;
+}
+
+/** A thread close the daemon refused while commands its agent started, or its child threads, still run (UI-744,
+ * PRT-208, AGT-424): the frame asks what to do with them, then repeats the call. */
 export interface CloseRequest {
   readonly method: "threads.archive" | "threads.delete";
   readonly threadId: string;
   readonly runs: readonly RunInfo[];
+  readonly children: readonly ConflictChild[];
 }
 
 export const CLOSE_THREAD = windowKey<CloseRequest | undefined>("closeThread", undefined);
-
-/**
- * A request to open a subagent's detail (transcript and steer) under its row of `omfp:background` (UI-492); reveal
- * `omfp:background` with it to show it. `nonce` tells one request from the next.
- */
-export interface OpenSubagentRequest {
-  readonly threadId: string;
-  readonly subagentId: string;
-  readonly nonce: number;
-}
-
-export const OPEN_SUBAGENT = windowKey<OpenSubagentRequest | undefined>("openSubagent", undefined);
 
 /**
  * A request to open a declared job's row (its runs) in `omfp:jobs` showing `workspaceId` (UI-742); reveal `omfp:jobs`

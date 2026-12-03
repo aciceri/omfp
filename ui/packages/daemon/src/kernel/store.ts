@@ -43,6 +43,12 @@ export interface ThreadRow {
   interruptedAt: number | null;
   /** The thread it was forked from (`threads.fork`); `null` for a thread that is no fork. */
   forkedFrom: ForkOrigin | null;
+  /** The thread whose agent started it as its child (AGT-420); `null` for a thread without a parent. */
+  parentThreadId: string | null;
+  /** A child windows may show but not send anything (AGT-421); always `false` without a parent. */
+  readOnly: boolean;
+  /** Its parents up to a thread without one: 0 without a parent (AGT-420). */
+  depth: number;
 }
 
 /** The kernel's own tables. */
@@ -69,14 +75,22 @@ const KERNEL_MIGRATIONS = [
   "ALTER TABLE threads ADD COLUMN archived_at INTEGER",
   "ALTER TABLE threads ADD COLUMN interrupted_at INTEGER",
   "ALTER TABLE threads ADD COLUMN forked_from TEXT",
+  "ALTER TABLE threads ADD COLUMN parent_thread_id TEXT",
+  "ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE threads ADD COLUMN depth INTEGER NOT NULL DEFAULT 0",
 ];
 
 const THREAD_COLUMNS = `id, workspace_id AS workspaceId, title, title_source AS titleSource, client,
   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt, position, archived_at AS archivedAt,
-  interrupted_at AS interruptedAt, forked_from AS forkedFrom`;
+  interrupted_at AS interruptedAt, forked_from AS forkedFrom, parent_thread_id AS parentThreadId,
+  read_only AS readOnly, depth`;
 
-/** A thread as SQLite returns it: `createdBy` and `forkedFrom` are JSON text. */
-type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom"> & { createdBy: string; forkedFrom: string | null };
+/** A thread as SQLite returns it: `createdBy` and `forkedFrom` are JSON text, `readOnly` 0 or 1. */
+type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly"> & {
+  createdBy: string;
+  forkedFrom: string | null;
+  readOnly: number;
+};
 
 /** The store of one daemon. */
 export class Store {
@@ -145,6 +159,7 @@ export class Store {
         ...row,
         createdBy: JSON.parse(row.createdBy) as CreatedBy,
         forkedFrom: row.forkedFrom === null ? null : (JSON.parse(row.forkedFrom) as ForkOrigin),
+        readOnly: row.readOnly !== 0,
       }));
   }
 
@@ -152,14 +167,15 @@ export class Store {
     this.#db
       .query(
         `INSERT INTO threads (id, workspace_id, title, title_source, client, created_by, created_at, updated_at,
-           position, archived_at, interrupted_at, forked_from)
+           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth)
          VALUES ($id, $workspaceId, $title, $titleSource, $client, $createdBy, $createdAt, $updatedAt, $position,
-           $archivedAt, $interruptedAt, $forkedFrom)`,
+           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth)`,
       )
       .run({
         ...row,
         createdBy: JSON.stringify(row.createdBy),
         forkedFrom: row.forkedFrom === null ? null : JSON.stringify(row.forkedFrom),
+        readOnly: row.readOnly ? 1 : 0,
       });
   }
 

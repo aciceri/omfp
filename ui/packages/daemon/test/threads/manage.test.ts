@@ -196,15 +196,6 @@ test("threads.reorder moves a thread within its workspace and into another one",
   expect(order(beta)).toEqual(["a", "b"]);
   expect(order(alpha)).toEqual(["c"]);
 
-  // A settled agent whose subagent still runs in its host does not move: the move would stop the host.
-  const subagent = (status: "started" | "completed") => ({
-    kind: "subagent_lifecycle" as const,
-    payload: { id: "sub-1", agent: "task", agentSource: "bundled" as const, status, index: 0 },
-  });
-  kernel.threads.require(c).push(subagent("started"));
-  expect(await failure(user.call("threads.reorder", { threadId: c, workspaceId: beta }))).toBe("conflict");
-  expect(order(alpha)).toEqual(["c"]);
-  kernel.threads.require(c).push(subagent("completed"));
   await user.call("threads.reorder", { threadId: c, workspaceId: beta });
   expect(order(beta)).toEqual(["a", "b", "c"]);
 

@@ -12,7 +12,10 @@ import type { CardAnswer, InteractionResponse } from "@omfp/protocol";
 
 /** Kernel methods for agents (`kernel.call` of a thread host; any other principal gets `unauthorized`, PRT-451). */
 export const AgentMethods = {
-  /** `ReadUri` → `UriContent`: an `omfp://` resource (docs, the method catalogue, the built-in widgets). */
+  /**
+   * `ReadUri` → `UriContent`: an `omfp://` resource (docs, the method catalogue, the built-in widgets), or a
+   * `thread://` transcript or the caller's child threads (`agents/thread-uri.ts`).
+   */
   read: "agents.read",
   /** `{}` → `AgentContext`: what the conventions say about the thread's workspace, read before every run. */
   context: "agents.context",
@@ -30,12 +33,15 @@ export const ThreadHostMethods = {
   cardAnswer: "thread.card_answer",
 } as const;
 
+/** A thread's transcript (`thread://<id>`) or the caller's child threads (`thread://`), read-only, for `read`. */
+export const THREAD_SCHEME = "thread://";
+
 /** Params of `agents.read`. */
 export interface ReadUri {
   uri: string;
 }
 
-/** What an `omfp://` read answers. */
+/** What an `omfp://` or `thread://` read answers. */
 export interface UriContent {
   text: string;
   contentType: "text/markdown" | "application/json" | "text/plain";

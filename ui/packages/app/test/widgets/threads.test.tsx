@@ -6,7 +6,14 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { DeleteWorkspaceDialog } from "../../src/frame/dialogs.tsx";
-import { DELETE_WORKSPACE, DRAFT_MESSAGE, DRAFT_THREAD, draftKey, SELECTED_THREAD } from "../../src/sdk/index.ts";
+import {
+  DELETE_WORKSPACE,
+  DRAFT_MESSAGE,
+  DRAFT_THREAD,
+  draftKey,
+  type KeyValueStorage,
+  SELECTED_THREAD,
+} from "../../src/sdk/index.ts";
 import {
   ARCHIVED_OPEN,
   COLLAPSED_WORKSPACES,
@@ -15,7 +22,7 @@ import {
   ThreadsWidget,
 } from "../../src/widgets/threads/index.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
-import { renderWithHost } from "../support/host.tsx";
+import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
 
@@ -781,5 +788,76 @@ describe("a fork's row", () => {
     const row = marks[0]?.closest<HTMLElement>("[data-testid=thread-row]");
     expect(row?.dataset.threadId).toBe("t4");
     expect(marks[0]?.textContent).toBe("Forked from checkout-v2 at \u201cFix it\u201d");
+  });
+});
+
+describe("child threads in the column", () => {
+  /** A window whose storage outlives its mounts: a reload. */
+  function memoryStorage(): KeyValueStorage {
+    const stored = new Map<string, string>();
+    return { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value) };
+  }
+
+  /** The column over three levels: `root` › `child` › `grand`, and `sibling` beside `child`. */
+  function tree(storage: KeyValueStorage) {
+    const test = renderWithHost(<ThreadsWidget />, testHost(undefined, { storage }));
+    test.client.connected();
+    test.client.index({
+      workspaces: [workspace("w1")],
+      threads: [
+        thread("root", "root", "w1", { position: 0 }),
+        thread("child", "child", "w1", { position: 1, parentThreadId: "root", depth: 1, readOnly: true }),
+        thread("grand", "grand", "w1", { position: 2, parentThreadId: "child", depth: 2, readOnly: true }),
+        thread("sibling", "sibling", "w1", { position: 3, parentThreadId: "root", depth: 1 }),
+        thread("other", "other", "w1", { position: 4 }),
+      ],
+    });
+    test.flush();
+    return { ...test, user: userEvent.setup() };
+  }
+
+  /** Each listed row with its depth. */
+  const listed = () =>
+    rows().map((id) => {
+      const row = screen.getAllByTestId("thread-row").find((candidate) => candidate.dataset.threadId === id);
+      return [id, row?.closest<HTMLElement>(".omfp-thread")?.dataset.depth ?? "0"];
+    });
+  const toggle = (id: string) => {
+    const found = screen.getAllByTestId("thread-children-toggle").find((button) => button.dataset.threadId === id);
+    if (found === undefined) throw new Error(`no toggle on ${id}`);
+    return found;
+  };
+
+  // spec: UI-1063, UI-1064
+  test("three levels nest by depth; a parent's toggle hides its whole subtree, a child's only its own; collapsed parents survive a reload", async () => {
+    const storage = memoryStorage();
+    const { user } = tree(storage);
+    expect(listed()).toEqual([
+      ["root", "0"],
+      ["child", "1"],
+      ["grand", "2"],
+      ["sibling", "1"],
+      ["other", "0"],
+    ]);
+    // Only threads with children listed get a toggle.
+    expect(screen.getAllByTestId("thread-children-toggle").map((button) => button.dataset.threadId)).toEqual([
+      "root",
+      "child",
+    ]);
+    expect(toggle("root").getAttribute("aria-expanded")).toBe("true");
+
+    await user.click(toggle("child"));
+    expect(rows()).toEqual(["root", "child", "sibling", "other"]);
+    expect(toggle("child").getAttribute("aria-expanded")).toBe("false");
+    await user.click(toggle("root"));
+    expect(rows()).toEqual(["root", "other"]);
+    await user.click(toggle("root"));
+    // The child stays collapsed under its expanded parent.
+    expect(rows()).toEqual(["root", "child", "sibling", "other"]);
+
+    cleanup();
+    tree(storage);
+    expect(rows()).toEqual(["root", "child", "sibling", "other"]);
+    expect(toggle("child").getAttribute("aria-expanded")).toBe("false");
   });
 });

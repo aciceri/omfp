@@ -26,7 +26,7 @@ import { strings } from "../strings/index.ts";
 import { type NoticeRow, noticeRow } from "./notice.ts";
 import { restoredRun } from "./restored.ts";
 import { type SystemRow, systemMessage } from "./system.ts";
-import { type CardStatus, oneLine, prettyJson, type ToolCard, type Turn, toolCard } from "./tool.ts";
+import { type CardStatus, type NestedRuns, oneLine, prettyJson, type ToolCard, type Turn, toolCard } from "./tool.ts";
 
 /**
  * What an item renders: `state.transcript[index]`, `state.notices[index]` or `state.streaming`. A turn runs from a
@@ -109,10 +109,40 @@ function runsById(tools: readonly ToolRun[]): ReadonlyMap<string, ToolRun> {
   });
 }
 
-/** The run and the result of the tool call `id`; a background call of an earlier process gets a rebuilt run (AGT-389). */
-function callInputs(state: ThreadState, id: string): [ToolRun | undefined, ToolResultMessage | undefined] {
+const NESTED_INDEXES = new WeakMap<readonly ToolRun[], Derived<NestedRuns>>();
+
+/** The runs of the calls each tool call made itself (PRT-454), by that call's id, in call order. */
+function nestedRuns(tools: readonly ToolRun[]): NestedRuns {
+  return derive(NESTED_INDEXES, tools, [], () => {
+    const byParent = new Map<string, ToolRun[]>();
+    for (const run of tools) {
+      const parent = run.parent_tool_call_id;
+      if (parent === undefined) {
+        continue;
+      }
+      const siblings = byParent.get(parent);
+      if (siblings === undefined) {
+        byParent.set(parent, [run]);
+      } else {
+        siblings.push(run);
+      }
+    }
+    return byParent;
+  });
+}
+
+const NO_RUNS: readonly ToolRun[] = [];
+
+/**
+ * The run and the result of the tool call `id`, and the runs of the calls it made; a background call of an earlier
+ * process gets a rebuilt run (AGT-389).
+ */
+function callInputs(
+  state: ThreadState,
+  id: string,
+): [ToolRun | undefined, ToolResultMessage | undefined, readonly ToolRun[]] {
   const run = runsById(state.tools).get(id) ?? restoredRun(state.transcript, id);
-  return [run, transcriptIndex(state.transcript).results.get(id)];
+  return [run, transcriptIndex(state.transcript).results.get(id), nestedRuns(state.tools).get(id) ?? NO_RUNS];
 }
 
 /** The last item list built for a transcript array, with the notices and streaming flags it was built for. */
@@ -510,11 +540,11 @@ function assistantBlocks(state: ThreadState, message: AssistantMessage, messageI
         ];
       case "toolCall": {
         const id = block.id ?? "";
-        const [run, result] = callInputs(state, id);
+        const [run, result, nested] = callInputs(state, id);
         return [
-          derive(BLOCKS, block, [run, result, calledAt], () => ({
+          derive(BLOCKS, block, [run, result, nested, calledAt], () => ({
             type: "tool",
-            card: toolCard(id, block, run, result, calledAt),
+            card: toolCard(id, block, run, result, calledAt, nestedRuns(state.tools)),
           })),
         ];
       }

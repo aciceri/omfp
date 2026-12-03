@@ -110,6 +110,7 @@ export function ComposerWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
   const [draft] = useWindowState(DRAFT_THREAD);
   const [, live] = useLive();
+  const summary = useThreadSummary(threadId);
   if (threadId === undefined && draft !== undefined) {
     return (
       <div className="omfp-composer-area">
@@ -139,7 +140,9 @@ export function ComposerWidget(_props: WidgetProps) {
     <div className="omfp-composer-area">
       <LiveVoicePanel threadId={threadId} state={state} />
       <QueueChips threadId={threadId} state={state} />
-      {talking ? (
+      {summary?.readOnly === true ? (
+        <ReadOnlyNote threadId={threadId} parentId={summary.parentThreadId} abortable={canAbort(state)} />
+      ) : talking ? (
         <>
           <LiveToggleCommand threadId={threadId} />
           <ThreadAbortCommand threadId={threadId} abortable={canAbort(state)} />
@@ -164,6 +167,41 @@ export function ComposerWidget(_props: WidgetProps) {
 function ThreadAbortCommand({ threadId, abortable }: { threadId: string; abortable: boolean }) {
   useThreadAbort(threadId, abortable);
   return null;
+}
+
+/**
+ * In place of the composer of a read-only child (UI-1065, AGT-421): who started it, and Stop for its run; windows send
+ * it nothing, its parent's agent steers it.
+ */
+function ReadOnlyNote({
+  threadId,
+  parentId,
+  abortable,
+}: {
+  threadId: string;
+  parentId: string | undefined;
+  abortable: boolean;
+}) {
+  const abort = useThreadAbort(threadId, abortable);
+  const actions = useThreadActions();
+  const parent = useThreadSummary(parentId);
+  return (
+    <div className="omfp-composer omfp-composer--read-only" data-testid="composer-read-only">
+      <span className="omfp-composer__note">
+        {text.readOnly}{" "}
+        {parentId === undefined ? null : (
+          <Button size="sm" variant="quiet" data-testid="read-only-parent" onPress={() => actions.select(parentId)}>
+            {parent === undefined || parent.title.trim() === "" ? parentId : parent.title}
+          </Button>
+        )}
+      </span>
+      {abortable && (
+        <Button size="sm" data-testid="read-only-stop" onPress={abort}>
+          {text.stopReadOnly}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 /**

@@ -14,6 +14,7 @@ import { type ReactNode, useState } from "react";
 import { findRule, parseCss } from "../../../../kit/test/support/css.ts";
 import { type OmfpHost, OPEN_FILES, SELECTED_THREAD, strings } from "../../../src/sdk/index.ts";
 import { type CardStatus, type ToolCard, toolCard } from "../../../src/vm/tool.ts";
+import type { SubagentRun } from "../../../src/vm/tool-view.ts";
 import { type MessageView, messageView } from "../../../src/vm/transcript.ts";
 import { MessageRow, ToolCardView } from "../../../src/widgets/chat/message.tsx";
 import { type Clock, ClockContext } from "../../../src/widgets/chat/state.ts";
@@ -678,28 +679,47 @@ describe("bounded bodies", () => {
     ]);
   });
 
+  /** The recorded `task` card with `agents` as its subagents. */
+  function taskCard(agents: SubagentRun[]): ToolCard {
+    const task = card("task_tool_call", "call_task_1");
+    if (task.view.kind !== "task") throw new Error(`a ${task.view.kind} card`);
+    return { ...task, view: { ...task.view, agents } };
+  }
+
+  const subagent = (name: string, status: string, output: string, threadId?: string): SubagentRun => ({
+    name,
+    agent: "task",
+    task: `Do ${name}`,
+    threadId,
+    status,
+    activity: undefined,
+    tools: 0,
+    output,
+  });
+
   // spec: UI-935
   test("a task: its first 4 subagents; a running one's output in a window following its last lines", async () => {
-    const task = card("task_tool_call", "call_task_1");
-    const agent = (name: string, status: string, output: string) => ({
-      name,
-      agent: "task",
-      task: `Do ${name}`,
-      status,
-      activity: undefined,
-      tools: 0,
-      output,
-    });
     const agents = [
-      agent("A", "running", numbered(20)),
-      ...["B", "C", "D", "E"].map((name) => agent(name, "completed", "done")),
+      subagent("A", "running", numbered(20)),
+      ...["B", "C", "D", "E"].map((name) => subagent(name, "completed", "done")),
     ];
-    const element = await open({ ...task, view: { ...task.view, agents } as ToolCard["view"] });
+    const element = await open(taskCard(agents));
     expect(texts(element, "subagent").length).toBe(4);
     expect(byTestId(element, "tool-more").textContent).toBe(text.more(1, text.nouns.agent));
     const [running] = within(element).getAllByTestId("subagent-output");
     expect(running?.closest("[data-testid=tool-window]")).not.toBeNull();
     expect(byTestId(element, "tool-earlier").textContent).toBe("… 8 earlier lines");
+  });
+
+  // spec: UI-1066
+  test("a task's subagent names its child thread as a button that selects it, once the card reports it", async () => {
+    const element = await open(
+      taskCard([subagent("A", "completed", "done", "t2"), subagent("B", "running", "working")]),
+    );
+    const links = within(element).getAllByTestId("subagent-thread");
+    expect(links.map((link) => [link.dataset.threadId, link.textContent])).toEqual([["t2", "A"]]);
+    await userEvent.click(links[0] ?? element);
+    expect(shownHost?.window.get(SELECTED_THREAD)).toBe("t2");
   });
 
   // spec: UI-935, UI-163

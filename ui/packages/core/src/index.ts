@@ -29,7 +29,6 @@ export {
   type Presentation,
   type QueueState,
   type StreamingMessage,
-  type Subagent,
   type ThreadState,
   type ToolRun,
   type ToolStatus,

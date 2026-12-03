@@ -9,18 +9,14 @@ import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { Cards, Dialogs, registerInteractionTools } from "./tools/interactions.ts";
 import { registerOmfpTools } from "./tools/omfp.ts";
 
-/**
- * The waits of each thread host, shared by its extension parts and its kernel handlers. Keyed by the host's endpoint:
- * its subagents' sessions (`subagents/runtime.ts`) have host contexts of their own on the same endpoint, and the
- * kernel's answers to their dialogs and cards come to the thread host's handlers.
- */
-const waits = new WeakMap<ThreadHostContext["endpoint"], { dialogs: Dialogs; cards: Cards }>();
+/** The waits of each thread host, shared by its extension parts and its kernel handlers. */
+const waits = new WeakMap<ThreadHostContext, { dialogs: Dialogs; cards: Cards }>();
 
 function waitsOf(host: ThreadHostContext): { dialogs: Dialogs; cards: Cards } {
-  let found = waits.get(host.endpoint);
+  let found = waits.get(host);
   if (found === undefined) {
     found = { dialogs: new Dialogs(host), cards: new Cards() };
-    waits.set(host.endpoint, found);
+    waits.set(host, found);
   }
   return found;
 }

@@ -27,12 +27,14 @@ export interface TodoTask {
   readonly status: string;
 }
 
-/** One subagent of a `task` call. */
+/** One subagent of a `task` call: a child thread (AGT-422). */
 export interface SubagentRun {
   readonly name: string;
   /** The agent kind (`task`, `scout`, …). */
   readonly agent: string;
   readonly task: string;
+  /** Its thread, which the card opens (UI-1066); `undefined` until the daemon reports it. */
+  readonly threadId: string | undefined;
   /**
    * `pending` until omp reports it, then omp's status (`running`, `completed`, `failed`, `aborted`, …); `failed` when the
    * call ended without its result.
@@ -176,6 +178,11 @@ export type ToolView =
       readonly code: string | undefined;
       /** The props it sets (`views.mount_update` merges them, a `null` deleting one). */
       readonly props: Readonly<Record<string, unknown>> | undefined;
+    }
+  | {
+      readonly kind: "codemode";
+      /** The script, shown as it is written (UI-054, UI-1063). */
+      readonly code: string | undefined;
     };
 
 /** Where the answer of a card stands (UI-921), what `useAnswer().state` says. */
@@ -457,6 +464,7 @@ const SHOWN_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   omfp_card: ["widget", "code", "props", "title"],
   // Its summary is the method and its params (`calledMethod`).
   omfp_call: ["method", "params"],
+  codemode: ["code"],
 };
 
 /** The arguments of a call of tool `name` its card shows elsewhere than the header's summary; `undefined` if none. */
@@ -750,6 +758,8 @@ export function toolView(
         props: isRecord(params.props) ? params.props : undefined,
       };
     }
+    case "codemode":
+      return { kind: "codemode", code: str(input.code) };
     default:
       return { kind: "generic" };
   }
@@ -848,6 +858,7 @@ function subagents(
       name,
       agent: str(task.agent) ?? "",
       task: str(task.task) ?? "",
+      threadId: str(result?.threadId) ?? str(live?.threadId),
       status,
       activity: str(live?.currentToolIntent) ?? str(result?.lastIntent) ?? str(live?.lastIntent),
       tools: num(live?.toolCount) ?? list(live?.recentTools).length,

@@ -3,10 +3,11 @@
  * pi emits it, filtered and stripped:
  *
  * - Forwarded: the kinds the reducer reads (`PiEvent` in `@omfp/core`): `agent_start`, `agent_settled`, the
- *   `message_*` and `tool_execution_*` events, `queue_update`, `compaction_*`, `auto_retry_*`. Dropped: `agent_end`,
+ *   `message_*` and `tool_execution_*` events (those of calls a tool made itself too, a `codemode` script's, with
+ *   their `parentToolCallId`: PRT-454), `queue_update`, `compaction_*`, `auto_retry_*`. Dropped: `agent_end`,
  *   `turn_*`, `entry_appended`, `session_info_changed`, `thinking_level_changed`, `summarization_retry_*`,
- *   `bash_execution_update`, the tool events of calls a tool made itself (`parentToolCallId`), which have no place in
- *   the transcript yet, and pi's `system` messages (the system prompt and its changes), from events and history alike.
+ *   `bash_execution_update`, and pi's `system` messages (the system prompt and its changes), from events and history
+ *   alike.
  * - `message_update` loses `message` and `assistantMessageEvent.partial`: both are the whole partial message, resent
  *   with every delta. A `*_start` carries the block it opened as `block` instead (pi's `partial.content[index]`: a tool
  *   call's `id` and `name`). pi's `start`, `done` and `error` updates are dropped: `message_start` and `message_end`
@@ -39,7 +40,7 @@ export function piEvent(event: AgentSessionEvent): ThreadEvent | undefined {
     case "tool_execution_start":
     case "tool_execution_update":
     case "tool_execution_end":
-      return event.parentToolCallId === undefined ? pi(event) : undefined;
+      return pi(event);
     default:
       return undefined;
   }

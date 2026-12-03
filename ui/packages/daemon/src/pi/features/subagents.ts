@@ -1,56 +1,34 @@
 /**
- * Subagents (#396): the `task` and `task_wait` tools of the thread's session (`subagents/tools.ts`), the child pi
- * sessions they run inside this thread host (`subagents/runtime.ts`), the agent kinds they may run
- * (`subagents/agents.ts`), and the host's side of `thread.subagents`, `thread.subagent_steer` and
- * `thread.subagent_cancel` (`subagents/contract.ts`; the kernel reads transcripts itself, `features/subagents.ts`).
+ * Subagents (#396, AGT-422): the `task` and `task_wait` tools of a thread whose depth is below `ThreadInit.maxDepth`
+ * (`subagents/tools.ts`), the agent kinds they may run (`subagents/agents.ts`), and the delivery of its children's
+ * results: the kernel (`features/subagents.ts`) calls `subagents.deliver` once it is time, and the results come to the
+ * session as one `subagent_result` message that starts a turn (AGT-382).
  */
 
-import { RpcFailure } from "../../rpc.ts";
-import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
-import {
-  type HostCancelParams,
-  type HostSteerParams,
-  SUBAGENT_ID,
-  SUBAGENTS_FEATURE,
-  SubagentHostMethods,
-} from "./subagents/contract.ts";
-import { Subagents } from "./subagents/runtime.ts";
+import { promptFailureEvent } from "../adapter.ts";
+import type { ThreadFeature } from "../feature.ts";
+import { type Delivery, RESULT_MESSAGE, SubagentHostMethods } from "./subagents/contract.ts";
 import { installSubagentTools } from "./subagents/tools.ts";
 
-/** The subagents of each thread host (one per worker; keyed by its context all the same). */
-const registries = new WeakMap<ThreadHostContext, Subagents>();
-
-function registryOf(host: ThreadHostContext): Subagents {
-  let registry = registries.get(host);
-  if (registry === undefined) {
-    registry = new Subagents(host, installSubagentTools);
-    registries.set(host, registry);
-  }
-  return registry;
-}
-
 export const subagentsFeature: ThreadFeature = {
-  name: SUBAGENTS_FEATURE,
+  name: "subagents",
   extension(pi, host) {
-    const registry = registryOf(host);
-    installSubagentTools(pi, registry, registry.root);
+    if (host.init.depth < host.init.maxDepth) installSubagentTools(pi, host);
   },
   attach(host) {
-    const registry = registryOf(host);
-    host.endpoint.handle(SubagentHostMethods.list, () => registry.snapshot());
-    host.endpoint.handle(SubagentHostMethods.steer, async (params) => {
-      const { subagentId, text } = params as HostSteerParams;
-      await registry.steer(checkedId(subagentId), text);
-      return {};
-    });
-    host.endpoint.handle(SubagentHostMethods.cancel, async (params) => {
-      await registry.cancel(checkedId((params as HostCancelParams).subagentId));
-      return {};
+    host.endpoint.handle(SubagentHostMethods.deliver, (params) => {
+      const { text, details } = params as Delivery;
+      // Answered at once: the promise settles only once the turn the message starts ended.
+      host
+        .session()
+        .sendCustomMessage(
+          { customType: RESULT_MESSAGE, content: text, display: true, details },
+          { triggerTurn: true, deliverAs: "followUp" },
+        )
+        .catch((error: unknown) => {
+          host.emit(promptFailureEvent(error instanceof Error ? error.message : String(error)));
+        });
+      return null;
     });
   },
 };
-
-function checkedId(id: string): string {
-  if (!SUBAGENT_ID.test(id)) throw new RpcFailure("bad_request", `\`${id}\` is not a subagent id`);
-  return id;
-}

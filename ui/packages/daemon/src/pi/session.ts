@@ -3,13 +3,15 @@
  * of the daemon's `agentDir` only (no `models.json`, no catalog refresh), settings live in memory (compaction and
  * retry off for now), and the session resumes the newest file of the thread's own session directory or starts one
  * there. An inline extension `omfp` installs the thread features (`feature.ts`, `features/index.ts`): their tools,
- * commands and hooks.
+ * commands and hooks. A child thread `task` started (AGT-422) gets its agent kind's prompt appended to pi's system
+ * prompt, and the kind's `tools` as its whole tool set when it lists them.
  */
 
 import { existsSync } from "node:fs";
 import {
   type AgentSession,
   createAgentSession,
+  createCodemodeExtension,
   DefaultResourceLoader,
   type ExtensionError,
   type ExtensionUIContext,
@@ -29,11 +31,17 @@ export interface ThreadSession {
 }
 
 /**
- * pi's search tools (AGT-410), added to its default tools (`read`, `bash`, `edit`, `write`) of a thread's session and
- * of the subagents that inherit its tools; as modifiers, they also reach a resumed session whose recorded tools lack
- * them. They run `rg` and `fd` from `PATH`: with `PI_OFFLINE` pi never downloads them.
+ * pi's search tools (AGT-410), added to its default tools (`read`, `bash`, `edit`, `write`) of a thread's session,
+ * also a child's whose agent kind lists no tools; as modifiers, they also reach a resumed session whose recorded
+ * tools lack them. They run `rg` and `fd` from `PATH`: with `PI_OFFLINE` pi never downloads them.
  */
 export const SEARCH_TOOLS: readonly string[] = ["+grep", "+find", "+ls"];
+
+/**
+ * pi's `codemode` tool (AGT-412): a script calling the session's other tools, each call through the session's hooks
+ * (approvals included). pi registers it inactive; this modifier activates it, as `SEARCH_TOOLS` do theirs.
+ */
+const CODEMODE_TOOL = "+codemode";
 
 /** Creates the session of `host.init`, its inline extension installing `features` in order. */
 export async function createThreadSession(
@@ -49,6 +57,8 @@ export async function createThreadSession(
     agentDir: init.agentDir,
     settingsManager,
     extensionFactories: [
+      // Only with `agents.codemode`: unregistered, a resumed session that had it activated cannot keep it.
+      ...(init.codemode ? [{ name: "codemode", factory: createCodemodeExtension() }] : []),
       {
         name: "omfp",
         factory: (pi) => {
@@ -56,6 +66,9 @@ export async function createThreadSession(
         },
       },
     ],
+    ...(init.agent === undefined || init.agent.prompt === ""
+      ? {}
+      : { appendSystemPromptOverride: (base: string[]) => [...base, init.agent?.prompt ?? ""] }),
   });
   await resourceLoader.reload();
   const sessionManager = SessionManager.continueRecent(init.cwd, init.sessionDir);
@@ -71,7 +84,7 @@ export async function createThreadSession(
     settingsManager,
     resourceLoader,
     sessionManager,
-    tools: [...SEARCH_TOOLS],
+    tools: init.agent?.tools ?? [...SEARCH_TOOLS, ...(init.codemode ? [CODEMODE_TOOL] : [])],
   });
   return { session, ready: { sessionId: session.sessionId, sessionFile, resumed } };
 }

@@ -3,19 +3,20 @@
  * (PRT-240) and `workspaces.check` (AGT-342, `agents/check.ts`, any principal); the protocol methods only a thread's
  * agent may call, through `omfp_call` (PRT-452): `agents.set_title`, `agents.notify` and `agents.open_file`
  * (`agents/notify.ts`); and the kernel's methods for the thread hosts' plumbing (`agents/contract.ts`, PRT-451): the
- * `omfp://` resources (`agents/uris.ts`: docs, the method catalogue, the built-in widgets), what the conventions say
- * about the thread's workspace (`agents.context`: its folder and the `AGENTS.md` files its registry's
- * `ctx.agents.context` asks for, `top-level` by default) and the body of `omfp_thread_wait` (`agents/wait.ts`). Any
- * other principal calling an agents' method gets `unauthorized`. The tools themselves live in the thread host
- * (`pi/features/tools.ts`).
+ * `omfp://` resources (`agents/uris.ts`: docs, the method catalogue, the built-in widgets) and the `thread://`
+ * transcripts (`agents/thread-uri.ts`), what the conventions say about the thread's workspace (`agents.context`: its
+ * folder and the `AGENTS.md` files its registry's `ctx.agents.context` asks for, `top-level` by default) and the body
+ * of `omfp_thread_wait` (`agents/wait.ts`). Any other principal calling an agents' method gets `unauthorized`. The
+ * tools themselves live in the thread host (`pi/features/tools.ts`).
  */
 
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { RpcFailure } from "../rpc.ts";
 import { checkWorkspace } from "./agents/check.ts";
-import { type AgentContext, AgentMethods, type ReadUri } from "./agents/contract.ts";
+import { type AgentContext, AgentMethods, type ReadUri, THREAD_SCHEME } from "./agents/contract.ts";
 import { agentNotify, agentOpenFile, notifySend } from "./agents/notify.ts";
+import { readThread } from "./agents/thread-uri.ts";
 import { readUri } from "./agents/uris.ts";
 import { SettledTimes, threadWait, WaitCancels } from "./agents/wait.ts";
 
@@ -34,8 +35,9 @@ export function install(k: KernelContext): void {
   k.methods.define("notify.send", (params) => notifySend(k, params));
 
   k.methods.define(AgentMethods.read, (raw, call) => {
-    agent(call, AgentMethods.read);
+    const caller = agent(call, AgentMethods.read);
     const { uri } = raw as ReadUri;
+    if (uri.startsWith(THREAD_SCHEME)) return readThread(k, caller, uri.slice(THREAD_SCHEME.length));
     return readUri(uri, { defined: (method) => k.methods.has(method), webDir: k.options.webDir });
   });
 

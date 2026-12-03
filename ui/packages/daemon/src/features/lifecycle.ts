@@ -3,8 +3,7 @@
  * `watch: false` does not count, PRT-222) and that has nothing to do is stopped once unused for
  * `DaemonOptions.idleTimeoutMs` (default 15 minutes, `0` never), so the daemon's memory stays bounded however many
  * threads were opened. Nothing to do: its agent is settled, no dialog waits for the user, no live voice session runs
- * (DMN-103), none of its subagents runs and none of the background jobs its agent started runs (AGT-324: their ends
- * would wake it), and no call of its host is in flight. Unused for: since its last event, call of its host, or
+ * (DMN-103), none of the background jobs its agent started runs (AGT-324: their ends would wake it), and no call of its host is in flight. Unused for: since its last event, call of its host, or
  * subscription that ended or stopped watching. The stop is a plain stop (`process` `stopped`): it marks no turn
  * interrupted (DMN-374) and leaves the thread's jobs and terminals alone; the subscriptions that only keep the thread
  * stay and receive it. The host starts again, resuming its session, when something needs it (DMN-070).
@@ -26,16 +25,11 @@ import { agentJobsOf } from "./jobs.ts";
 export const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60_000;
 
 /**
- * Whether `thread`'s agent has work under way: its turn runs, or a subagent or a background job its agent started runs
- * (their ends wake it, AGT-324). A daemon stop cuts that work (DMN-370).
+ * Whether `thread`'s agent has work under way: its turn runs, or a background job its agent started runs (its end
+ * wakes it, AGT-324). A daemon stop cuts that work (DMN-370). Its subagents run in threads of their own (AGT-422).
  */
 export function hasPendingWork(k: KernelContext, thread: ThreadRuntime): boolean {
-  const state = thread.state;
-  return (
-    !state.settled ||
-    Object.values(state.subagents).some((subagent) => subagent.lifecycle?.status === "started") ||
-    (agentJobsOf(k)?.running(thread.id).length ?? 0) > 0
-  );
+  return !thread.state.settled || (agentJobsOf(k)?.running(thread.id).length ?? 0) > 0;
 }
 
 /** Whether `thread`'s host runs with nothing to do (see the module's comment), whoever watches it. */

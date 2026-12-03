@@ -19,8 +19,6 @@ import type {
   Goal,
   NotifyUiRequest,
   OpenUrlUiRequest,
-  SubagentLifecyclePayload,
-  SubagentProgressPayload,
   TodoPhase,
   WidgetPlacement,
 } from "./wire.ts";
@@ -47,8 +45,6 @@ export interface ThreadState {
   presentation: Presentation;
   /** Slash commands from the last `commands` event. */
   commands: AvailableSlashCommand[];
-  /** Latest lifecycle and progress per subagent id (PRT-055). */
-  subagents: Record<string, Subagent>;
   /** The session's goal (PRT-056): omp's; no event sets one since omp is gone, so it stays `null`. */
   goal: Goal | null;
   /** The todo list: the phases of the transcript's last `todo` result that committed some (PRT-057). */
@@ -142,6 +138,11 @@ export interface ToolRun {
   /** The background job the call became (PRT-100): the `details.async` of its results, kept across
    * `tool_execution_end` and the `tool_execution_update`s that follow it. */
   background: BackgroundJob | null;
+  /**
+   * The call that made this one (`parentToolCallId`, PRT-454): a tool calling tools, e.g. a `codemode` script. Absent
+   * for a call of the model.
+   */
+  parent_tool_call_id?: string;
 }
 
 /** `details.async.state` of a job's result. */
@@ -187,12 +188,6 @@ export interface Widget {
   placement: WidgetPlacement | null;
 }
 
-/** What the daemon last reported about one subagent. */
-export interface Subagent {
-  lifecycle: SubagentLifecyclePayload | null;
-  progress: SubagentProgressPayload | null;
-}
-
 /** A noteworthy event outside the transcript. */
 export interface Notice {
   /** Number of transcript entries when the event arrived: the row goes after that many messages. */
@@ -233,7 +228,6 @@ export function emptyThreadState(): ThreadState {
       notifications: [],
     },
     commands: [],
-    subagents: {},
     goal: null,
     todo_phases: [],
     notices: [],

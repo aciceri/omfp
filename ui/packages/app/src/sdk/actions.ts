@@ -326,23 +326,32 @@ function adoptView(host: OmfpHost, draft: DraftThread, threadId: string): void {
   }
 }
 
-/** The runs a `conflict` of `threads.archive` or `threads.delete` lists (PRT-208); `undefined` for another failure. */
-function conflictRuns(error: unknown): readonly RunInfo[] | undefined {
+/**
+ * The runs and the running child threads a `conflict` of `threads.archive` or `threads.delete` lists (PRT-208,
+ * AGT-424); `undefined` for another failure, or a conflict listing neither.
+ */
+function conflictWork(error: unknown): Pick<CloseRequest, "runs" | "children"> | undefined {
   if (!(error instanceof CallError) || error.failure.kind !== "daemon" || error.failure.error.code !== "conflict") {
     return undefined;
   }
   const { details } = error.failure.error;
-  const runs = isObject(details) ? details.runs : undefined;
+  if (!isObject(details)) return undefined;
   // The daemon's `RunInfo`s (PRT-208).
-  return Array.isArray(runs) && runs.length > 0 ? (runs as RunInfo[]) : undefined;
+  const runs = Array.isArray(details.runs) ? (details.runs as RunInfo[]) : [];
+  const children = (Array.isArray(details.children) ? details.children : []).flatMap((child) =>
+    isObject(child) && typeof child.threadId === "string"
+      ? [{ threadId: child.threadId, title: typeof child.title === "string" ? child.title : "" }]
+      : [],
+  );
+  return runs.length > 0 || children.length > 0 ? { runs, children } : undefined;
 }
 
 /**
  * Archives or deletes `threadId` (UI-026) — every entry point goes through here — with `jobs` saying what becomes of
- * the commands its agent started (PRT-208). Without `jobs`, a `conflict` listing them asks the frame's dialog
- * ({@link CLOSE_THREAD}, UI-744), which calls again with the choice; any other failure is reported. The window forgets
- * the thread once it is closed; when the window showed it, it shows the next thread of its workspace instead, else
- * the workspace's draft thread, so the workspace and its view stay (UI-1023).
+ * the commands its agent started and its running child threads (PRT-208, AGT-424). Without `jobs`, a `conflict`
+ * listing them asks the frame's dialog ({@link CLOSE_THREAD}, UI-744), which calls again with the choice; any other
+ * failure is reported. The window forgets the thread once it is closed; when the window showed it, it shows the next
+ * thread of its workspace instead, else the workspace's draft thread, so the workspace and its view stay (UI-1023).
  */
 export async function closeThread(
   host: OmfpHost,
@@ -364,11 +373,11 @@ export async function closeThread(
       openDraft(host, workspaceId);
     }
   } catch (error) {
-    const runs = jobs === undefined ? conflictRuns(error) : undefined;
-    if (runs === undefined) {
+    const work = jobs === undefined ? conflictWork(error) : undefined;
+    if (work === undefined) {
       reportError(host, error);
     } else {
-      host.window.set(CLOSE_THREAD, { method, threadId, runs });
+      host.window.set(CLOSE_THREAD, { method, threadId, ...work });
     }
   }
 }

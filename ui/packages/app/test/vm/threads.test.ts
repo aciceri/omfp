@@ -487,3 +487,50 @@ describe("a fork's lineage", () => {
     expect(forkLineage({ forkedFrom: null }, new Map())).toBeUndefined();
   });
 });
+
+describe("child threads in the left column", () => {
+  const workspaces = [{ ...workspace("w"), name: "w" }];
+  /** Three levels: root → child → grandchild, a second child, and a top-level thread after them. */
+  const threads = [
+    thread("root", "root", "w", { position: 0 }),
+    thread("child", "child", "w", { position: 1, parentThreadId: "root", depth: 1, readOnly: true }),
+    thread("grand", "grand", "w", { position: 2, parentThreadId: "child", depth: 2 }),
+    thread("other", "other", "w", { position: 3 }),
+    thread("second", "second", "w", { position: 4, parentThreadId: "root", depth: 1 }),
+    thread("done", "done", "w", { position: 5, parentThreadId: "root", depth: 1, archivedAt: 9 }),
+  ];
+
+  // spec: UI-1063
+  test("children nest under their parent, indented by level; an archived child apart from its parent is a root", () => {
+    const [section] = sidebarSections(threads, workspaces, NO_FILTER);
+    expect(section?.threadIds).toEqual(["root", "child", "grand", "second", "other"]);
+    expect(["root", "child", "grand", "second", "other"].map((id) => section?.depths.get(id))).toEqual([0, 1, 2, 1, 0]);
+    expect([...(section?.childCounts ?? [])]).toEqual([
+      ["root", 2],
+      ["child", 1],
+    ]);
+    expect(section?.archivedIds).toEqual(["done"]);
+    expect(section?.depths.get("done")).toBe(0);
+  });
+
+  // spec: UI-1064
+  test("a collapsed parent hides its children and theirs; a filter shows every match", () => {
+    const [collapsed] = sidebarSections(threads, workspaces, NO_FILTER, undefined, ["root"]);
+    expect(collapsed?.threadIds).toEqual(["root", "other"]);
+    expect(collapsed?.childCounts.get("root")).toBe(2);
+    const [inner] = sidebarSections(threads, workspaces, NO_FILTER, undefined, ["child"]);
+    expect(inner?.threadIds).toEqual(["root", "child", "second", "other"]);
+    const [filtered] = sidebarSections(threads, workspaces, { ...NO_FILTER, query: "grand" }, undefined, ["root"]);
+    expect(filtered?.threadIds).toEqual(["grand"]);
+    expect(
+      steppedThread(
+        [collapsed].flatMap((s) => (s === undefined ? [] : [s])),
+        [],
+        NO_FILTER,
+        "root",
+        "w",
+        1,
+      ),
+    ).toBe("other");
+  });
+});

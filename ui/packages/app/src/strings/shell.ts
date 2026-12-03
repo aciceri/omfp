@@ -35,6 +35,11 @@ export const shell = {
     deleteThread: (title: string) => `Delete \u201c${title}\u201d`,
     collapse: (name: string) => `Collapse ${name}`,
     expand: (name: string) => `Expand ${name}`,
+    /** A thread's toggle of its child threads (UI-1064). */
+    collapseChildren: (count: number, title: string) =>
+      `Hide the ${count === 1 ? "subagent" : `${count} subagents`} of \u201c${title}\u201d`,
+    expandChildren: (count: number, title: string) =>
+      `Show the ${count === 1 ? "subagent" : `${count} subagents`} of \u201c${title}\u201d`,
     menu: (name: string) => `Workspace ${name}`,
     rename: "Rename…",
     remove: "Remove…",
@@ -96,8 +101,7 @@ export const shell = {
   },
   header: {
     /** The icon button counting running background work beside the model (UI-274), and its tooltip (UI-747). */
-    inBackground: (count: number) =>
-      `${count} background ${count === 1 ? "command or subagent runs" : "commands and subagents run"}: show them`,
+    inBackground: (count: number) => `${count} background ${count === 1 ? "command runs" : "commands run"}: show them`,
     /** A thread a declared job made (UI-746): its provenance, and the button revealing the jobs. */
     madeByJob: (job: string) => `job ${job}`,
     showJobs: (job: string) => `Made by job ${job}: show the jobs`,
@@ -206,41 +210,21 @@ export const shell = {
     diffLabel: (path: string) => `Diff of ${path}`,
     open: (path: string) => `Open ${path}`,
   },
-  /** The subagent roster and transcripts (`vm/subagents.ts`, UI-081). */
-  subagents: {
-    tools: (count: number) => (count === 1 ? "1 tool" : `${count} tools`),
-    tokens: (count: string) => `${count} tokens`,
-    toolLine: (tool: string, intent: string | undefined) =>
-      intent === undefined ? `→ ${tool}` : `→ ${tool}: ${intent}`,
-  },
-  /** `omfp:background` (UI-271..UI-273, UI-490..UI-492, UI-641..UI-643). */
+  /** `omfp:background` (UI-271..UI-273, UI-641..UI-643). */
   background: {
     label: "Background",
     noThread: "No thread selected",
     none: "Nothing runs in the background",
-    noneHint: "Background commands of the agent and its subagents appear here.",
+    noneHint: "Background commands of the agent appear here; its subagents are threads nested under it.",
     showJob: (id: string) => `Show the card of background command ${id}`,
-    subagent: (name: string) => `Subagent ${name}`,
-    /** What a row is (UI-271): a `bash` call running as a background job, or a subagent. */
-    kind: { job: "command", subagent: "subagent" },
     state: { running: "running", completed: "done", failed: "failed", cancelled: "cancelled" },
     stopRequested: "stop requested",
     stop: "Stop",
-    cancel: "Cancel",
-    transcript: (name: string) => `Transcript of ${name}`,
     /** The finished rows' heading and their Clear finished (UI-641, UI-642). */
     finished: "Finished",
     clearFinished: "Clear finished",
     /** The collapsed group of the older finished rows (UI-641). */
     older: (count: number) => `Finished (${count})`,
-    loading: "Reading the transcript…",
-    empty: "Nothing said yet",
-    more: "Read new messages",
-    steer: "Steer",
-    steerLabel: (name: string) => `Message for ${name}`,
-    steerPlaceholder: "Tell it what to do differently",
-    roleUser: "task",
-    roleAssistant: "subagent",
   },
   /** `omfp:jobs`, the left column's job counts and the job commands (UI-740..UI-745). */
   jobs: {
@@ -330,13 +314,18 @@ export const shell = {
     unknown: (name: string) => `No job ${name} in this workspace`,
     needsName: "Name a job of the current workspace",
   },
-  /** Closing a thread whose agent's commands still run (UI-744). */
+  /** Closing a thread whose agent's commands or subagents still run (UI-744, AGT-424). */
   closeRuns: {
-    title: (title: string) => `\u201c${title}\u201d still runs commands`,
-    message: (count: number) =>
-      count === 1
-        ? "Its agent started a command that still runs. Stop it, or keep it running without the thread?"
-        : `Its agent started ${count} commands that still run. Stop them, or keep them running without the thread?`,
+    title: (title: string, runs: number, children: number) =>
+      `\u201c${title}\u201d still runs ${runs === 0 ? "subagents" : children === 0 ? "commands" : "commands and subagents"}`,
+    message: (runs: number, children: number) => {
+      const commands = runs === 1 ? "a command" : `${runs} commands`;
+      const subagents = children === 1 ? "a subagent" : `${children} subagents`;
+      const what = children === 0 ? commands : runs === 0 ? subagents : `${commands} and ${subagents}`;
+      const one = runs + children === 1;
+      return `Its agent started ${what} that still ${one ? "runs" : "run"}. Stop ${one ? "it" : "them"}, or keep ${one ? "it" : "them"} running without the thread?`;
+    },
+    subagent: "subagent",
     ran: (duration: string) => `running for ${duration}`,
     command: "command",
     stop: "Stop them",
@@ -392,21 +381,6 @@ export const shell = {
         hint: "You logged in to a provider and the MCP servers changed while background work ran, so the thread's pi session was not restarted; this restarts it now",
       },
     },
-  },
-  /** `omfp:browser` (UI-870..UI-873). */
-  browser: {
-    label: "Browser tabs",
-    noThread: "No thread selected",
-    none: "No browser tabs",
-    noneHint: "The tabs the agent opens with a browser in its eval cells show here.",
-    note: "What the agent's browser calls reported, not the live page.",
-    closed: "closed",
-    noUrl: "No address yet",
-    movedBy: "It may have left this address since",
-    lastAction: "Last action",
-    noScreenshot: "No screenshot yet",
-    screenshot: (name: string) => `Latest screenshot of tab ${name}`,
-    openScreenshot: (name: string) => `Open the latest screenshot of tab ${name} at full size`,
   },
   /** `omfp:debug` (UI-946..UI-950). */
   debug: {
@@ -740,7 +714,6 @@ export const shell = {
       "omfp:mcp": "MCP servers",
       "omfp:terminal": "Terminal",
       "omfp:web": "Web",
-      "omfp:browser": "Browser",
     } as Readonly<Record<string, string>>,
   },
   /** The narrow and mobile frame (UI-200..UI-205). */

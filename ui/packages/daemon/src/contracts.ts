@@ -32,10 +32,27 @@ export interface ThreadInit {
   agentDir: string;
   model: ModelChoice;
   /**
-   * Sessions at this depth (the thread's own is 0) start no subagents: the workspace's `agents.maxDepth` when the
-   * host starts (AGT-411).
+   * Threads at this depth start no children (`task`): the workspace's `agents.maxDepth` when the host starts
+   * (AGT-411).
    */
   maxDepth: number;
+  /** The session gets pi's `codemode` tool: the workspace's `agents.codemode` when the host starts (AGT-412). */
+  codemode: boolean;
+  /** The thread's depth: 0 without a parent, 1 for a child (AGT-420). */
+  depth: number;
+  /** The `local://` folder (DMN-1020): its own, or for a child its topmost parent's, which it shares (AGT-422). */
+  localDir: string;
+  /** The agent kind of a child `task` started (AGT-422); absent for any other thread. */
+  agent?: ChildAgent;
+}
+
+/** The agent kind a child thread runs (AGT-385, AGT-422), fixed when `task` created it. */
+export interface ChildAgent {
+  name: string;
+  /** Appended to pi's system prompt: the kind's prompt and the `task` call's shared context. */
+  prompt: string;
+  /** pi tool names: its whole tool set; `null` keeps a thread's own. */
+  tools: string[] | null;
 }
 
 /** What a thread host's `init` answers. */
@@ -159,6 +176,14 @@ export const WorkspaceMethods = {
   jobRun: "workspace.job_run",
   /** `JobStop` → `null`: aborts the run's signal (no error when it already ended). */
   jobStop: "workspace.job_stop",
+  /**
+   * `ToolRun` → `ToolResult` once the `run` of the agent tool `name` (`ctx.agents.tool`) ended (`not_found` without
+   * one); its partial results come as `workspace.tool_update` notices before. A run that throws fails the call with
+   * its message; a cancelled run fails with `aborted` at once.
+   */
+  toolRun: "workspace.tool_run",
+  /** `ToolCancel` → `null`: aborts the run's signal; a cancel that comes before its run keeps it from running. */
+  toolCancel: "workspace.tool_cancel",
 } as const;
 
 /** Params of `workspace.call`. */
@@ -206,6 +231,47 @@ export interface JobStop {
   runId: string;
 }
 
+/** An agent tool as the workspace's init files declare it (`ctx.agents.tool`), without its code. */
+export interface DeclaredTool {
+  name: string;
+  /** The tool's name as the windows show it; the name when not given. */
+  label: string;
+  description: string;
+  /** JSON Schema of the arguments (a TypeBox schema is one). */
+  parameters: Record<string, unknown>;
+  /** The tool changes nothing: it runs without asking in every approval mode. */
+  readOnly: boolean;
+}
+
+/** One block of a tool result: pi's text and image content. */
+export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+/** What an agent tool's run answers (pi's tool result): content for the model, details for the windows. */
+export interface ToolResult {
+  content: ToolContent[];
+  details?: unknown;
+}
+
+/** Params of `workspace.tool_run`; the kernel picks `runId`. */
+export interface ToolRun {
+  runId: string;
+  name: string;
+  threadId: string;
+  toolCallId: string;
+  args: unknown;
+}
+
+/** Params of `workspace.tool_cancel`. */
+export interface ToolCancel {
+  runId: string;
+}
+
+/** Payload of `workspace.tool_update`: a partial result of a running tool. */
+export interface ToolUpdate {
+  runId: string;
+  partial: ToolResult;
+}
+
 /** Workspace host → kernel: notices. */
 export const WorkspaceNotices = {
   /** `Registry`: everything the workspace defines now, sent after every change. */
@@ -214,6 +280,8 @@ export const WorkspaceNotices = {
   jobOutput: "workspace.job_output",
   /** `JobEnded`: a run started by `workspace.job_run` ended. */
   jobEnded: "workspace.job_ended",
+  /** `ToolUpdate`: a partial result of an agent tool's run (`call.update`). */
+  toolUpdate: "workspace.tool_update",
 } as const;
 
 /** Payload of `workspace.job_output`. */
@@ -284,6 +352,8 @@ export interface Registry {
    * `url`), as declared.
    */
   mcp: { name: string; config: Record<string, unknown>; origin: string }[];
+  /** Agent tools declared with `ctx.agents.tool`, by name. */
+  tools: (DeclaredTool & { origin: string })[];
   /**
    * Every `ctx.settings` declaration, in declaration order (the user's init file before the workspace's): merged in
    * that order, later values win (DMN-1203).

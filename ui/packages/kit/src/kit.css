@@ -3223,6 +3223,54 @@
     color: var(--omfp-on-surface-variant);
   }
 
+  /* A child thread (UI-1063): one step of a mark and a gap per level of `data-depth`, the archived ones' indent kept. */
+  .omfp-thread[data-depth] {
+    --thread-indent: calc(var(--thread-depth) * (var(--omfp-ic-sm) + var(--omfp-s2)));
+    padding-inline-start: calc(var(--omfp-s2) + var(--thread-indent));
+  }
+
+  .omfp-thread[data-archived][data-depth] {
+    padding-inline-start: calc(var(--omfp-s2) * 2 + var(--omfp-ic-sm) + var(--thread-indent));
+  }
+
+  .omfp-thread[data-depth="1"] {
+    --thread-depth: 1;
+  }
+
+  .omfp-thread[data-depth="2"] {
+    --thread-depth: 2;
+  }
+
+  .omfp-thread[data-depth="3"] {
+    --thread-depth: 3;
+  }
+
+  .omfp-thread[data-depth="4"] {
+    --thread-depth: 4;
+  }
+
+  .omfp-thread[data-depth="5"] {
+    --thread-depth: 5;
+  }
+
+  .omfp-thread[data-depth="6"] {
+    --thread-depth: 6;
+  }
+
+  .omfp-thread[data-depth="7"] {
+    --thread-depth: 7;
+  }
+
+  .omfp-thread[data-depth="8"] {
+    --thread-depth: 8;
+  }
+
+  /* The toggle of a thread's children (UI-1064), before its state mark. */
+  .omfp-thread__toggle {
+    flex: none;
+    margin-inline-start: calc(-1 * var(--omfp-s1));
+  }
+
   .omfp-thread[data-snippet] {
     block-size: auto;
     min-block-size: var(--omfp-row-h);

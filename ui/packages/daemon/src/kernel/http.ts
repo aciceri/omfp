@@ -1,16 +1,54 @@
 /**
- * The daemon's HTTP side (after the Rust daemon's `server.rs`): the WebSocket upgrade at `/api/ws`, refused with 403
- * when the request carries an `Origin` other than the daemon's own (`http(s)://<Host>`, PRT-003) or one of the
- * allowed origins (exact strings; a client without `Origin` is no browser and may connect); `/theme.css`, empty while
- * there is no user theme; `404` under the secret widget and file bases, not served yet; and the web bundle's static
- * files, with `index.html` (never cached) for every other path so the app can route it.
+ * The daemon's HTTP side (after the Rust daemon's `server.rs`). Every request first passes the `Host` check (DMN-935):
+ * the daemon answers only under `localhost`, an IP address or its own listen name, on its own port, or under the host
+ * of an allowed origin; a page reaching it under another name (DNS rebinding: an attacker's name resolving to the
+ * daemon's address) gets 403 and so cannot even take the slots of connections waiting for their hello. Then: the
+ * WebSocket upgrade at `/api/ws`, refused with 403 when the request carries an `Origin` other than the daemon's own
+ * (`http(s)://<Host>`, PRT-003) or one of the allowed origins (exact strings; a client without `Origin` is no browser
+ * and may connect); `/theme.css`, empty while there is no user theme; `404` under the secret widget and file bases
+ * nobody routes; and the web bundle's static files, with `index.html` (never cached) for every other path so the app
+ * can route it.
  */
 
 import { stat } from "node:fs/promises";
+import { isIP } from "node:net";
 import { join, sep } from "node:path";
 
 /** Paths answered `404` rather than with the app: the widget and file bases (`/widgets/<key>`, `/files/<key>`). */
 const RESERVED = ["/widgets/", "/files/"];
+
+/**
+ * Whether a request with this `Host` header may be answered: none (no browser sends a request without one), the host
+ * of an allowed origin, or `localhost`, an IP address or `listenName` with the daemon's `port`. A name an attacker
+ * controls can be pointed at the daemon's address; an IP address or `localhost` cannot be taken over that way.
+ */
+export function hostAllowed(
+  host: string | null,
+  port: number,
+  listenName: string,
+  allowedOrigins: readonly string[],
+): boolean {
+  if (host === null) return true;
+  const lower = host.toLowerCase();
+  if (allowedOrigins.some((origin) => originHost(origin) === lower)) return true;
+  const match = /^(\[[^\]]*\]|[^:]*)(?::(\d+))?$/.exec(lower);
+  if (match === null) return false;
+  const name = match[1] ?? "";
+  // A `Host` without a port is the scheme's default; the daemon serves plain HTTP.
+  const hostPort = match[2] === undefined ? 80 : Number(match[2]);
+  if (hostPort !== port) return false;
+  const bare = name.startsWith("[") ? name.slice(1, -1) : name;
+  return bare === "localhost" || isIP(bare) !== 0 || bare === listenName.toLowerCase();
+}
+
+/** The `host[:port]` of an origin, lowercase; `undefined` when it is no URL. */
+function originHost(origin: string): string | undefined {
+  try {
+    return new URL(origin).host.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
 
 /** Whether a WebSocket upgrade with this `Origin` may proceed: none, the daemon's own, or one of `allowed`. */
 export function originAllowed(origin: string | null, host: string | null, allowed: readonly string[]): boolean {

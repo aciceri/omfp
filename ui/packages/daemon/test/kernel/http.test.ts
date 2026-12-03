@@ -1,11 +1,11 @@
 // The kernel's HTTP side against a real daemon: the web bundle with its `index.html` fallback, `/theme.css`, the
-// secret bases answering 404, the `Origin` check of the WebSocket upgrade, and the routes of features.
+// secret bases answering 404, the `Host` and `Origin` checks, and the routes of features.
 
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Feature } from "../../src/index.ts";
-import { RawSocket, removeDir, type TestDaemon, testDaemon } from "./support.ts";
+import { RawSocket, removeDir, type TestDaemon, testDaemon, within } from "./support.ts";
 
 const running: TestDaemon[] = [];
 
@@ -117,4 +117,68 @@ test("features route paths, under the secret bases too; the longest prefix wins,
   expect(await text("/x/y/z")).toBe("200 xy:z");
   expect((await fetch(`${base}/xz`)).status).toBe(404);
   expect((await fetch(`${base}/boom`)).status).toBe(500);
+});
+
+/** The status of a raw HTTP/1.1 request to the daemon with exactly these headers (fetch would set `Host` itself). */
+async function statusOf(port: number, path: string, headers: Record<string, string>): Promise<number> {
+  const { promise, resolve, reject } = Promise.withResolvers<number>();
+  let received = "";
+  const socket = await Bun.connect({
+    hostname: "127.0.0.1",
+    port,
+    socket: {
+      data(_socket, chunk) {
+        received += chunk.toString();
+        const status = /^HTTP\/1\.1 (\d{3})/.exec(received);
+        if (status !== null) resolve(Number(status[1]));
+      },
+      close() {
+        reject(new Error(`no status line in ${JSON.stringify(received)}`));
+      },
+      error(_socket, error) {
+        reject(error);
+      },
+    },
+  });
+  const lines = Object.entries(headers).map(([name, value]) => `${name}: ${value}`);
+  socket.write(`GET ${path} HTTP/1.1\r\n${lines.join("\r\n")}\r\nConnection: close\r\n\r\n`);
+  try {
+    return await within(`the status of ${path}`, promise);
+  } finally {
+    socket.end();
+  }
+}
+
+// spec: DMN-935
+test("the daemon answers only under its own host names: a rebound name gets 403, even for an upgrade", async () => {
+  const test = await testDaemon({ allowedOrigins: ["https://omfp.example.ts.net"] });
+  running.push(test);
+  const port = test.daemon.port;
+  const upgrade = {
+    Upgrade: "websocket",
+    Connection: "Upgrade",
+    "Sec-WebSocket-Version": "13",
+    "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+  };
+  for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `192.168.1.20:${port}`]) {
+    expect([host, await statusOf(port, "/theme.css", { Host: host })]).toEqual([host, 200]);
+  }
+  expect(await statusOf(port, "/theme.css", { Host: "omfp.example.ts.net" })).toBe(200);
+  for (const host of [
+    `evil.example:${port}`,
+    "evil.example",
+    `127.0.0.1:${port + 1}`,
+    `localhost.evil.example:${port}`,
+  ]) {
+    expect([host, await statusOf(port, "/theme.css", { Host: host })]).toEqual([host, 403]);
+  }
+  // The pre-login slots stay out of reach: the upgrade is refused before it is counted.
+  expect(
+    await statusOf(port, "/api/ws", {
+      Host: `evil.example:${port}`,
+      Origin: `http://evil.example:${port}`,
+      ...upgrade,
+    }),
+  ).toBe(403);
+  expect(await statusOf(port, "/api/ws", { Host: `127.0.0.1:${port}`, ...upgrade })).toBe(101);
 });

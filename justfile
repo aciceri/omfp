@@ -114,8 +114,9 @@ mutants-gate: ui-install
 build-web out="": ui-install
     cd ui && OMFP_WEB_OUT={{ quote(out) }} bun run build
 
-# Release bundle of the single-page project website, sharing @omfp/kit with the app, into
-# ui/packages/site/dist or the absolute path `out`
+# Release bundle of the project website, sharing @omfp/kit with the app, with the documentation site (Astro
+# Starlight, ui/packages/docs; its agents' pages generated from what the daemon serves at omfp://docs) under `docs/`,
+# into ui/packages/site/dist or the absolute path `out`
 build-site out="": ui-install
     cd ui && OMFP_SITE_OUT={{ quote(out) }} bun run build:site
 

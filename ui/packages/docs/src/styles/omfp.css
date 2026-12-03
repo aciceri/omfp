@@ -1,0 +1,66 @@
+/*
+ * omfp's look for Starlight: the kit's Synth palette (its tokens, `light-dark()` roles) mapped onto Starlight's colour
+ * variables, and the kit's bundled faces (its `/fonts/` resolve to the kit's `fonts/`, astro.config.mjs): IBM Plex
+ * Serif for prose, Commit Mono for headings, navigation and code. Starlight flips its grey scale in the light scheme the
+ * way the Material roles flip, so one mapping serves both schemes.
+ */
+@import "../../../kit/src/tokens.css";
+
+:root {
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root,
+:root[data-theme="light"] {
+  --sl-color-white: var(--omfp-on-surface);
+  --sl-color-gray-1: var(--omfp-on-surface);
+  --sl-color-gray-2: var(--omfp-on-surface-variant);
+  --sl-color-gray-3: var(--omfp-outline);
+  --sl-color-gray-4: var(--omfp-outline-variant);
+  --sl-color-gray-5: var(--omfp-surface-container-highest);
+  --sl-color-gray-6: var(--omfp-surface-container);
+  --sl-color-gray-7: var(--omfp-surface-container-low);
+  --sl-color-black: var(--omfp-surface);
+  --sl-color-accent-low: var(--omfp-primary-container);
+  --sl-color-accent: var(--omfp-primary);
+  --sl-color-accent-high: var(--omfp-on-primary-container);
+  --sl-color-text-invert: var(--omfp-on-primary);
+  --sl-font: var(--omfp-font-prose);
+  --sl-font-mono: var(--omfp-font-code);
+}
+
+:root[data-theme="light"] {
+  --sl-color-text-accent: var(--omfp-primary);
+}
+
+h1,
+h2,
+h3,
+h4,
+.site-title,
+.sidebar-content,
+.right-sidebar,
+.pagination-links,
+starlight-tabs,
+.sl-link-card .title {
+  font-family: var(--omfp-font-code);
+}
+
+.site-title img {
+  height: 1.6rem;
+}
+
+/* The π's gradient under the page title, as the website's headings have it. */
+.content-panel h1#_top::after {
+  content: "";
+  display: block;
+  width: 3rem;
+  height: 3px;
+  margin-top: 0.5rem;
+  border-radius: 2px;
+  background: var(--omfp-grad);
+}

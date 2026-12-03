@@ -74,10 +74,12 @@ the agent's remarks beside it.*
 
 [See more ways a workspace can take shape →](https://omfp.dev/#showcase)
 
+**Docs:** [omfp.dev/docs](https://omfp.dev/docs/): install, first run, how it works.
+
 ---
 
 <sub>This README is for humans. The slop lives in
-[docs/overview.md](docs/overview.md); anything else, ask your agent how omfp
+[the docs](https://omfp.dev/docs/); anything else, ask your agent how omfp
 works.\*</sub>
 
 <sub>\* OK, this one is AI-generated too, but at least I read it.</sub>

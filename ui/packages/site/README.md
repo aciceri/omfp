@@ -1,6 +1,6 @@
 # omfp project website
 
-The single-page project site shares `@omfp/kit` with the app and builds independently into `dist/`.
+The single-page project site shares `@omfp/kit` with the app and builds independently into `dist/`. `just build-site` then builds the documentation site (`ui/packages/docs`, Astro Starlight) into `dist/docs/`, linked from the navigation.
 
 The document starts in the dark color scheme even when the operating system is light, so the dark workspace captures remain visually integrated. The navigation control still switches the complete page to the light scheme.
 

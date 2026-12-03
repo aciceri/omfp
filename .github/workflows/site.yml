@@ -15,6 +15,11 @@ on:
       - "ui/package.json"
       - "ui/packages/kit/**"
       - "ui/packages/site/**"
+      # The documentation site and the sources of its agents' pages (omfp://docs, the method catalogue)
+      - "ui/packages/docs/**"
+      - "ui/packages/daemon/docs/**"
+      - "ui/packages/daemon/src/**"
+      - "ui/packages/protocol/src/**"
   workflow_dispatch:
 
 permissions:

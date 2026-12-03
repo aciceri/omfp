@@ -3,7 +3,9 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 const REPOSITORY = "https://github.com/aciceri/omfp";
 const RELEASES = `${REPOSITORY}/releases/latest`;
-const OVERVIEW = `${REPOSITORY}/blob/master/docs/overview.md`;
+/** The documentation site, built into the website's `docs/` (`ui/packages/docs`). */
+const DOCS = "./docs/";
+const HOW_IT_WORKS = "./docs/humans/architecture/";
 
 type Scheme = "dark" | "light";
 
@@ -283,7 +285,8 @@ export function Site() {
         </a>
         <nav aria-label="Main navigation">
           <a href="#why">why omfp</a>
-          <a href={OVERVIEW}>how it works</a>
+          <a href={DOCS}>docs</a>
+          <a href={HOW_IT_WORKS}>how it works</a>
           <a href={REPOSITORY}>source</a>
           <IconButton label="Switch color scheme" icon={<span aria-hidden="true">◐</span>} onPress={switchScheme} />
         </nav>
@@ -366,7 +369,7 @@ export function Site() {
               Tell the agent what the task needs. It writes and mounts a React view using the same SDK and Crush
               components as the built-ins. Manual editing stays available when you want it; no app rebuild.
             </p>
-            <ActionLink href={OVERVIEW}>See how it works</ActionLink>
+            <ActionLink href={HOW_IT_WORKS}>See how it works</ActionLink>
           </div>
         </section>
 

@@ -1,7 +1,16 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
   "files": {
-    "includes": ["**", "!**/node_modules", "!**/*.md", "!packages/app/dist", "!packages/kit/src/math/katex.css"]
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/*.md",
+      "!packages/app/dist",
+      "!packages/site/dist",
+      "!packages/docs/.astro",
+      "!packages/docs/dist",
+      "!packages/kit/src/math/katex.css"
+    ]
   },
   "formatter": {
     "enabled": true,

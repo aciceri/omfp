@@ -328,8 +328,8 @@ describe("frame", () => {
     expect(within(left).getByTestId("sidebar")).toBeDefined();
     expect(left.contains(screen.getByTestId("view"))).toBe(false);
     expect(screen.getByTestId("view").dataset.view).toBe("default");
-    // Before a workspace's views arrive, the core's default view; then the flavor's, with the canvas on the side.
-    expect(shownWidgets()).toEqual(["omfp:header", "omfp:chat"]);
+    // Before a workspace's views arrive, the user's default view (the flavor's, with the canvas on the side) stands in.
+    expect(shownWidgets()).toEqual(["omfp:header", "omfp:chat", "omfp:canvas"]);
     act(() => host.window.set(SELECTED_THREAD, "t1"));
     client.views("w1");
     flush();
@@ -1265,6 +1265,21 @@ describe("views of the current workspace", () => {
     client.views("w2");
     flush();
     expect(screen.getByTestId("view").dataset.view).toBe("default");
+  });
+
+  // spec: UI-100
+  test("the user's default view stands in until the views arrive: the same view then neither swaps nor remounts the chat", () => {
+    const { client, flush, host } = setup({ registry: new Map([...registry, ["omfp:chat", StubComposer]]) });
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    // The flavor's view (`Settings.views.default`), the canvas on the side, not the core's header over the chat.
+    expect(screen.getByTestId("view").dataset.view).toBe("default");
+    expect(shownWidgets()).toContain("omfp:canvas");
+    const input = screen.getByTestId("stub-input");
+    act(() => input.focus());
+    client.views("w1");
+    flush();
+    expect(screen.getByTestId("stub-input")).toBe(input);
+    expect(document.activeElement).toBe(input);
   });
 
   // spec: UI-101, UI-301

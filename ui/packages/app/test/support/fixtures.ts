@@ -20,13 +20,14 @@ import type { ThreadFilter } from "../../src/vm/threads.ts";
 /** The window's keys with the default flavor loaded: the core's, then `@omfp/flavor`'s over them. */
 export const DEFAULT_BINDINGS: readonly Binding[] = [...CORE_BINDINGS, ...BINDINGS];
 
-/** The daemon's settings when the user's init file loads the default flavor: its look, keys and slots. */
+/** The daemon's settings when the user's init file loads the default flavor: its look, keys, slots and view. */
 export const FLAVOR_SETTINGS: Settings = {
   ui: { ...UI },
   keymap: BINDINGS.map(
     ({ args, ...binding }): KeymapEntry => ({ ...binding, ...(args === undefined ? {} : { args: [...args] }) }),
   ),
   shell: { ...SLOTS },
+  views: { default: { id: "default", title: "Default", layout: DEFAULT_LAYOUT } },
   error: null,
 };
 

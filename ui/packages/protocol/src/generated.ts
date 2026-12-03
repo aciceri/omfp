@@ -1704,6 +1704,25 @@ export type Settings = {
   /** How the daemon resumes interrupted turns by itself (DMN-1228, DMN-1229); absent when nothing declares it. */
   threads?: ThreadsSettings | null;
   ui: UiSettings;
+  /**
+   * The user's init file's default view (a flavor's): a window shows it while a workspace's views have not arrived
+   * (UI-100), as the daemon serves it to a workspace whose host is still loading; absent when it declares no view.
+   */
+  views?: SettingsViews | null;
+};
+
+/** The views of {@link Settings}. */
+export type SettingsViews = {
+  /** The view a `views.json` manifest's `default` would pick among the user's: id `default`, else the first by id. */
+  default: SettingsView;
+};
+
+/** A view as `views.json` writes it, with its id. */
+export type SettingsView = {
+  id: string;
+  title: string;
+  /** A widget name, `[widget, props]` or `[container, props, ...children]`. */
+  layout: unknown;
 };
 
 /** The look of the whole UI (UI-794, PRT-213): Crush (default) or the opt-in boring skin. Any palette works with either. */

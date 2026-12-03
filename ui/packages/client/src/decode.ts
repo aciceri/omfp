@@ -200,7 +200,14 @@ function isSettings(value: unknown): value is Settings {
     (value.error === null || typeof value.error === "string") &&
     (value.shell === undefined ||
       value.shell === null ||
-      (isObject(value.shell) && Object.values(value.shell).every((reference) => typeof reference === "string")))
+      (isObject(value.shell) && Object.values(value.shell).every((reference) => typeof reference === "string"))) &&
+    (value.views === undefined ||
+      value.views === null ||
+      (isObject(value.views) &&
+        isObject(value.views.default) &&
+        typeof value.views.default.id === "string" &&
+        typeof value.views.default.title === "string" &&
+        value.views.default.layout !== undefined))
   );
 }
 

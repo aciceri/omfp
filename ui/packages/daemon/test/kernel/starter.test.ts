@@ -5,6 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_LAYOUT } from "@omfp/flavor";
 import { STARTER_INIT, writeStarterInit } from "../../src/kernel/starter.ts";
 import { agents } from "../agents/support.ts";
 
@@ -23,13 +24,15 @@ describe("the starter init file", () => {
     expect(readFileSync(file, "utf8")).toBe("export default () => {};\n");
   });
 
-  // spec: DMN-1218, DMN-1219
-  test("loads the default flavor: its look, keys and slots are the daemon's settings", async () => {
+  // spec: DMN-1218, DMN-1219, UI-100
+  test("loads the default flavor: its look, keys, slots and view are the daemon's settings", async () => {
     const a = await agents({}, { userInit: STARTER_INIT });
     try {
       const settings = await a.client.call("settings.get", {});
       expect([settings.error, settings.ui.skin, settings.ui.theme]).toEqual([null, "crush", "synth"]);
       expect(settings.shell).toEqual({ left: "omfp:threads", modeLine: "omfp:views", phoneBar: "omfp:areas" });
+      // The flavor's view stands in, in windows, for a workspace's views not arrived yet.
+      expect(settings.views).toEqual({ default: { id: "default", title: "Default", layout: DEFAULT_LAYOUT } });
       expect(settings.keymap).toContainEqual({ mode: "threads", keys: "j", command: "thread.next" });
     } finally {
       await a.cleanup();

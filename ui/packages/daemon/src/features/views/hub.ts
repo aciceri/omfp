@@ -117,7 +117,11 @@ export class ViewsHub {
     k.workspaces.onNotice((workspace, name) => {
       if (name === WorkspaceNotices.registry) this.refresh(workspace.id);
     });
-    k.user.onChange(() => this.#refreshUser());
+    // The user's views stand in for those of a workspace whose host has not loaded yet: they follow the user host.
+    k.user.onChange(() => {
+      for (const workspace of k.workspaces.list()) this.refresh(workspace.id);
+      this.#refreshUser();
+    });
     // A removed workspace's widget state, live changes, topic and watchers go with it (DMN-086).
     k.workspaces.onRemoved((workspace) => {
       k.store.db.query("DELETE FROM widget_state WHERE workspace_id = ?").run(workspace.id);
@@ -164,7 +168,7 @@ export class ViewsHub {
     const overlay = this.#overlays.get(workspaceId);
     if (
       overlay?.manifest !== undefined &&
-      overlay.manifest.base !== JSON.stringify(registryManifest(workspace.registry))
+      overlay.manifest.base !== JSON.stringify(registryManifest(workspace.registry, this.k.user.registry))
     ) {
       overlay.manifest = undefined;
     }
@@ -185,7 +189,9 @@ export class ViewsHub {
   /** The manifest windows show now: the live one, else the registry's (the default one without views). */
   manifest(workspaceId: string): unknown {
     const overlay = this.#overlays.get(workspaceId)?.manifest;
-    return overlay !== undefined ? overlay.value : registryManifest(this.k.workspaces.require(workspaceId).registry);
+    return overlay !== undefined
+      ? overlay.value
+      : registryManifest(this.k.workspaces.require(workspaceId).registry, this.k.user.registry);
   }
 
   /** Replaces the live manifest of the workspace, until its next reload or change of its declared views. */
@@ -193,7 +199,7 @@ export class ViewsHub {
     const workspace = this.k.workspaces.require(workspaceId);
     this.#overlay(workspaceId).manifest = {
       value: manifest,
-      base: JSON.stringify(registryManifest(workspace.registry)),
+      base: JSON.stringify(registryManifest(workspace.registry, this.k.user.registry)),
     };
     this.refresh(workspaceId);
   }
@@ -453,11 +459,17 @@ export class ViewsHub {
   }
 }
 
-/** The registry's views as a manifest, the default one without views; `default` when a view has that id. */
-export function registryManifest(registry: Registry): unknown {
-  const declared = Object.fromEntries(registry.views.map(({ id, title, layout }) => [id, { title, layout }]));
+/**
+ * The registry's views as a manifest; `default` when a view has that id. Without views, the user host's (`user`):
+ * while a workspace's host loads, its registry is empty, and the user's init file's views (a flavor's default view)
+ * stand in for what it will declare, so a window does not show the core's view then swap its layout (remounting the
+ * chat under the user's typing). Without either, the default manifest.
+ */
+export function registryManifest(registry: Registry, user: Registry): unknown {
+  const source = registry.views.length === 0 ? user : registry;
+  const declared = Object.fromEntries(source.views.map(({ id, title, layout }) => [id, { title, layout }]));
   const views =
-    registry.views.length === 0
+    source.views.length === 0
       ? defaultManifest()
       : { ...("default" in declared ? { default: "default" } : {}), views: declared };
   if (registry.slots.length === 0) return views;

@@ -11,7 +11,7 @@
  */
 
 import { Button } from "@omfp/kit";
-import { type FileErrorReport, type Settings, type ViewsState, viewsTopic } from "@omfp/protocol";
+import { type FileErrorReport, type Settings, type SettingsView, type ViewsState, viewsTopic } from "@omfp/protocol";
 import { Activity, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createKeyHandler, THREADS_ATTRIBUTE } from "../keymap/handler.ts";
 import { type Binding, CORE_BINDINGS } from "../keymap/keymap.ts";
@@ -156,11 +156,15 @@ export function Frame({
   // What the init files add to this window: the views they use or transform (for the manifest they read), panels,
   // bindings over every keymap (UI-261, UI-267).
   const init = useInit();
+  // Before the workspace's views arrive, the user's default view stands in (`Settings.views`, a flavor's): the daemon
+  // serves it to a workspace whose host is loading, so the layout is not swapped, nor the chat remounted, on arrival.
+  const standIn = settings.views?.default;
+  const arrived = state !== undefined;
   const views = useMemo(() => {
-    const own = viewsOf(manifest, manifestError);
+    const own = arrived ? viewsOf(manifest, manifestError) : standInViews(standIn);
     const used = init.views !== undefined && init.views.manifest === manifest ? init.views.views : undefined;
     return withInitPanels(used === undefined ? own : { ...used, error: own.error }, init.panels);
-  }, [manifest, manifestError, init]);
+  }, [arrived, manifest, manifestError, standIn, init]);
   // The selected thread's (else the draft thread's) view, else the default (UI-367).
   useViewChoicesUpkeep();
   const viewIds = views.views.map((candidate) => candidate.id);
@@ -529,13 +533,21 @@ function FrameModeLine({
   );
 }
 
-/** The views of the workspace's manifest; the default view without one, before it arrives, or with the daemon's
- * error (AGT-011). */
+/** The views of the workspace's manifest; the default view without one or with the daemon's error (AGT-011). */
 function viewsOf(manifest: unknown, error: string | null | undefined): Views {
   if (error !== undefined && error !== null) {
     return { ...resolveViews(undefined), error };
   }
   return resolveViews(manifest);
+}
+
+/** The views shown before the workspace's arrive (UI-100): the user's default view, else (or invalid) the core's. */
+function standInViews(view: SettingsView | null | undefined): Views {
+  if (view === undefined || view === null) {
+    return resolveViews(undefined);
+  }
+  const views = resolveViews({ default: view.id, views: { [view.id]: { title: view.title, layout: view.layout } } });
+  return views.error === undefined ? views : resolveViews(undefined);
 }
 
 /**

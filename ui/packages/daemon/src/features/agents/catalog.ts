@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { METHODS } from "@omfp/protocol";
+import { CONNECTION_ONLY } from "../../kernel/principals.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { METHOD_DESCRIPTIONS } from "./descriptions.ts";
 
@@ -17,18 +18,6 @@ export const METHODS_URL = "omfp://protocol/methods";
 
 /** Name of the tool that calls a protocol method. */
 export const CALL_TOOL = "omfp_call";
-
-/** The methods that need a window's connection: `omfp_call` refuses them and the catalogue leaves them out. */
-export const CONNECTION_ONLY: readonly string[] = [
-  "system.hello",
-  "subscribe",
-  "unsubscribe",
-  "watch",
-  "widgets.report",
-  "windows.answer",
-  "thread.live_connect",
-  "thread.live_start",
-];
 
 /** `thread.*` methods that only read: a missing `threadId` means the calling thread (AGT-041). */
 export const READS_OWN_THREAD: readonly string[] = [

@@ -26,7 +26,8 @@ export const evalFeature: ThreadFeature = {
       description:
         "Runs TypeScript inside the workspace's live omfp host as the body of a cordis plugin, with `ctx` in scope. " +
         "A later eval with the same `name` replaces this one and undoes everything it registered. Returns the " +
-        "printed value of the last expression.",
+        "printed value the code `return`s. `ctx.call(method, params)` reaches every daemon method (see " +
+        "omfp://protocol/methods).",
       parameters: evalParameters,
       async execute(_toolCallId, params) {
         const request: EvalParams = params.name === undefined ? { code: params.code } : params;

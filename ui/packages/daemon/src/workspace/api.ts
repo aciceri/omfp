@@ -8,7 +8,9 @@
  *   `ctx.jobs.define(name, spec)`, `ctx.window.load(path)`, `ctx.agents.context({ agentsFiles, prompt? })`,
  *   `ctx.shell.slot(name, ref)`: declarations windows and agents read from the workspace's registry;
  * - `ctx.on("tool/before", (call) => "allow" | "deny" | { ask } | undefined)`: approvals of agents' tool calls;
- * - `ctx.omfp`: the workspace's id and folder.
+ * - `ctx.omfp`: the workspace's id and folder;
+ * - `ctx.call(method, params)`: any protocol method of the daemon, typed by `@omfp/protocol`'s `Methods`, run with the
+ *   workspace as principal (a window-only or agent-only method is `unauthorized`).
  *
  * Every declaration belongs to the calling plugin and is undone when it is disposed (its init file reloads, its eval
  * is replaced, the host restarts); declaring a key again shadows the earlier declaration until the later one goes.
@@ -32,6 +34,9 @@ export type {
 export type { JobRunContext, JobRunFunction, MethodHandler, ToolHook } from "./registry.ts";
 export {
   AgentsService,
+  type CallFunction,
+  CallService,
+  DISPOSED,
   type JobSpec,
   JobsService,
   KeysService,

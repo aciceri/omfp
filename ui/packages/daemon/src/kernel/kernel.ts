@@ -28,6 +28,7 @@ import type {
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog } from "./event-log.ts";
 import { ulid, workspaceId } from "./ids.ts";
+import { checkWorkspaceCall } from "./principals.ts";
 import { Methods, Topics } from "./registry.ts";
 import { Routes } from "./routes.ts";
 import { Store, type ThreadRow, type WorkspaceRow } from "./store.ts";
@@ -182,12 +183,14 @@ export class Kernel implements KernelContext {
       dataDir: this.paths.dataDir,
       userInit: this.paths.userInit,
       log: this.config.log,
-      callKernel: (from, method, params) =>
-        this.methods.call(method, params, {
+      callKernel: async (from, method, params) => {
+        checkWorkspaceCall(method);
+        return this.methods.call(method, params, {
           client: `workspace/${from.id}`,
           connection: null,
           principal: { kind: "workspace", workspaceId: from.id },
-        }),
+        });
+      },
       notice: (from, name, payload) => {
         for (const listener of [...this.#noticeListeners]) listener(from, name, payload);
       },

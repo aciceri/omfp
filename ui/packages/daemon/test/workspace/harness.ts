@@ -13,6 +13,8 @@ import {
   type JobOutput,
   type JobRun,
   type JobStop,
+  type KernelCall,
+  KernelMethodsForWorkspaces,
   type Registry,
   type ToolCall,
   type ToolDecision,
@@ -85,6 +87,12 @@ function methodsOf(registry: Registry): Methods {
   return Object.fromEntries(registry.methods.map(({ name, origin }) => [name, origin]));
 }
 
+/** One `kernel.call` of the host, as the test answers it. */
+export interface KernelCallFromHost extends KernelCall {
+  answer(result: unknown): void;
+  fail(code: string, message: string): void;
+}
+
 /** A workspace host on a temporary folder. */
 export class Workspace {
   readonly root = mkdtempSync(join(tmpdir(), "omfp-workspace-host-"));
@@ -96,6 +104,8 @@ export class Workspace {
   readonly registry = new RegistryLog();
   /** The job notices, in order. */
   readonly jobs = new Signals<{ output: JobOutput } | { ended: JobEnded }>();
+  /** The host's `kernel.call`s (`ctx.call`), each waiting for the test to answer it. */
+  readonly kernelCalls = new Signals<KernelCallFromHost>();
   host: Host | undefined;
 
   constructor() {
@@ -132,6 +142,15 @@ export class Workspace {
           endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.registry.push(payload as Registry));
           endpoint.onNotice(WorkspaceNotices.jobOutput, (payload) => this.jobs.push({ output: payload as JobOutput }));
           endpoint.onNotice(WorkspaceNotices.jobEnded, (payload) => this.jobs.push({ ended: payload as JobEnded }));
+          endpoint.handle(KernelMethodsForWorkspaces.call, (params) => {
+            const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+            this.kernelCalls.push({
+              ...(params as KernelCall),
+              answer: resolve,
+              fail: (code, message) => reject(new RpcFailure(code, message)),
+            });
+            return promise;
+          });
         },
         started: (value) => this.starts.push(value as WorkspaceReady),
         exited: (exit) => this.exits.push(exit),

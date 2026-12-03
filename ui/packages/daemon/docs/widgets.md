@@ -273,11 +273,24 @@ export default function apply(ctx: Context) {
 | `shell.slot(name, ref)` | Fills a slot of the window's shell (`left`, `main`, …) with a widget name or a module path. |
 | `on("tool/before", hook)` | Asked before an agent's tool call: `"allow"`, `"deny"`, `{ ask: question }` or `undefined` (no decision). |
 | `omfp` | `{ workspaceId, path }` of the workspace. |
+| `call(method, params)` | Not a declaration: calls any daemon protocol method (`omfp://protocol/methods`, typed by `@omfp/protocol`) with the workspace as caller and resolves with its result, or rejects with an error whose `code` is the method's (`unauthorized` for the methods only a window or a thread's agent may call). A call of a plugin that was disposed rejects with `disposed`, also when it was still waiting. |
 
 Every `define`/`bind`/`load` returns a function that undoes it early. Values cross to the daemon as plain data: a
 function or a class instance in a view's layout fails the declaration. Agents can try code in the same live host with
 `omfp_eval` (a named eval replaces the previous one of that name and undoes its declarations); evals survive a reload
 of the init files, not a restart of the host.
+
+An eval that starts a thread on a task and shows a widget beside the chat:
+
+```ts
+const thread = await ctx.call("threads.create", {
+  workspace: { id: ctx.omfp.workspaceId },
+  title: "Flaky tests",
+  prompt: "Find which tests failed in the last three CI runs and why.",
+});
+await ctx.call("views.mount", { workspaceId: ctx.omfp.workspaceId, id: "ci", widget: "omfp:jobs" });
+return thread.id;
+```
 
 ### Window modules
 

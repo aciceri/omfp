@@ -14,6 +14,8 @@ import {
   type EvalParams,
   type JobRun,
   type JobStop,
+  type KernelCall,
+  KernelMethodsForWorkspaces,
   type MethodCall,
   type ToolCall,
   type WorkspaceInit,
@@ -34,7 +36,16 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   const declarations = new Declarations((registry) => endpoint.notify(WorkspaceNotices.registry, registry));
   const origins = new Origins(init.path);
   const root = new Context();
-  provideServices(root, { declarations, origins }, init.workspaceId, init.path);
+  provideServices(
+    root,
+    { declarations, origins },
+    {
+      workspaceId: init.workspaceId,
+      path: init.path,
+      callKernel: (method, params) =>
+        endpoint.call(KernelMethodsForWorkspaces.call, { method, params } satisfies KernelCall),
+    },
+  );
   const evaluator = new Evaluator(root, origins, init.evalTimeoutMs ?? DEFAULT_EVAL_TIMEOUT_MS, init.path);
   const runs = new JobRuns(
     declarations,

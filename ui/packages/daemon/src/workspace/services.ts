@@ -12,12 +12,16 @@ import type {
   JobPrompt,
   JobTrigger,
   KeymapMode,
+  MethodName,
   MissedPolicy,
+  ParamsOf,
   PromptThread,
   RestartPolicy,
+  ResultOf,
 } from "@omfp/protocol";
-import { type Context, Service } from "cordis";
+import { type Context, type Fiber, Service } from "cordis";
 import type { AgentsContext, ToolCall, ToolDecision, ViewSpec } from "../contracts.ts";
+import { RpcFailure } from "../rpc.ts";
 import {
   AGENTS_KEY,
   type Declarations,
@@ -51,6 +55,8 @@ declare module "cordis" {
     mcp: McpService;
     /** The workspace this host serves. */
     omfp: OmfpService;
+    /** Calls a protocol method of the daemon with the workspace as principal. */
+    call: CallFunction;
   }
 
   interface Events {
@@ -314,8 +320,73 @@ export class OmfpService extends Service {
   }
 }
 
+/** Error code of a `ctx.call` its plugin can no longer make or receive: the plugin was disposed. */
+export const DISPOSED = "disposed";
+
+/** Sends one protocol call to the kernel (the host's `kernel.call`). */
+export type KernelCaller = (method: string, params: unknown) => Promise<unknown>;
+
+/**
+ * `ctx.call(method, params)`: runs a protocol method of the daemon with the workspace as principal and resolves with
+ * its result, or rejects with an `Error` whose `code` is the method's error code (`unauthorized` for the methods
+ * that need a window's connection or are for agents only). A call made by a disposed plugin rejects with `disposed`
+ * without reaching the daemon, and so does a call still waiting when its plugin (or a plugin above it) starts being
+ * disposed: the plugin's code after the `await` does not run against a plugin that is gone, and a plugin still
+ * loading (an eval waiting on its call) can be disposed at once, since cordis waits for a loading plugin before it
+ * undoes it. What the daemon did stays done.
+ */
+export type CallFunction = <M extends MethodName>(method: M, params: ParamsOf<M>) => Promise<ResultOf<M>>;
+
+/** The service behind `ctx.call`: a callable cordis service, so the call knows its calling plugin. */
+export class CallService extends Service {
+  private readonly waiting = new Set<{ fiber: Fiber; reject(error: Error): void; method: string }>();
+
+  constructor(
+    ctx: Context,
+    private readonly kernel: KernelCaller,
+  ) {
+    super(ctx, "call");
+    // cordis announces a fiber that starts being disposed (its `uid` cleared) before it waits for it to load.
+    ctx.on("internal/plugin", () => {
+      for (const call of this.waiting) {
+        if (!disposing(call.fiber)) continue;
+        this.waiting.delete(call);
+        call.reject(disposedError(call.method));
+      }
+    });
+  }
+
+  [Service.invoke](method: string, params: unknown): Promise<unknown> {
+    const fiber = this.ctx.fiber;
+    if (disposing(fiber)) return Promise.reject(disposedError(method));
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+    const call = { fiber, reject, method };
+    this.waiting.add(call);
+    this.kernel(method, params)
+      .finally(() => this.waiting.delete(call))
+      .then(resolve, reject);
+    return promise;
+  }
+}
+
+/** Whether `fiber` or a fiber above it is disposed or being disposed. */
+function disposing(fiber: Fiber): boolean {
+  for (let current = fiber; current.uid !== 0; current = current.parent.fiber) {
+    if (current.uid === null) return true;
+  }
+  return false;
+}
+
+function disposedError(method: string): RpcFailure {
+  return new RpcFailure(DISPOSED, `ctx.call(${method}): the calling plugin was disposed`);
+}
+
 /** Provides every service on `root`, and keeps `ctx.on("tool/before", …)` hooks as declarations. */
-export function provideServices(root: Context, registrar: Registrar, workspaceId: string, path: string): void {
+export function provideServices(
+  root: Context,
+  registrar: Registrar,
+  workspace: { workspaceId: string; path: string; callKernel: KernelCaller },
+): void {
   new MethodsService(root, registrar);
   new ViewsService(root, registrar);
   new WidgetsService(root, registrar);
@@ -325,7 +396,8 @@ export function provideServices(root: Context, registrar: Registrar, workspaceId
   new AgentsService(root, registrar);
   new ShellService(root, registrar);
   new McpService(root, registrar);
-  new OmfpService(root, workspaceId, path);
+  new OmfpService(root, workspace.workspaceId, workspace.path);
+  new CallService(root, workspace.callKernel);
   let hooks = 0;
   root.on("internal/listener", function (name, listener) {
     if (name !== "tool/before") return;

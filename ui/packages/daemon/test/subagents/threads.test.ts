@@ -357,6 +357,24 @@ test("with agents.maxDepth 1 a child has no task tool, and no agent makes a chil
   expect(made).toMatchObject({ parentThreadId: parent.id, depth: 1, readOnly: true, workspaceId });
 });
 
+// spec: AGT-385
+// spec: AGT-422
+test("a child whose agent kind lists no tools runs its caller's active tools", async () => {
+  const { user, workspaceId, folder } = await daemon();
+  mkdirSync(join(folder, ".omfp", "agents"), { recursive: true });
+  writeFileSync(
+    join(folder, ".omfp", "agents", "relay.md"),
+    "---\nname: relay\ndescription: Relays a plain child's tools.\ntools: read, task, task_wait\n---\n\nRelay.\n",
+  );
+  const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "spawn relay" });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "the parent to read the relay", (model) =>
+    lastReply(model.thread(parent.id)?.state).startsWith("parent saw 1"),
+  );
+  // The relay's `read`, not the default `bash`, `edit` and search tools; at depth 2 its `task` is gone (AGT-384).
+  expect(lastReply(user.model.thread(parent.id)?.state)).toMatch(/plain tools read$/);
+});
+
 // spec: AGT-424
 // spec: AGT-431
 test("archiving a parent while its child runs is a conflict; with kill the child stops and is archived with it", async () => {

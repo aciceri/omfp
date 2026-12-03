@@ -21,7 +21,11 @@ const GUARD_MS = 30_000;
 afterEach(cleanup);
 
 /** A daemon with real hosts on the scripted model, the workspace's `.omfp/init.ts` `init`, and a parent running `prompt`. */
-async function parentRunning(prompt: string, init?: string): Promise<{ user: Client; parentId: string }> {
+async function parentRunning(
+  prompt: string,
+  init?: string,
+  thinkingLevel?: string,
+): Promise<{ user: Client; parentId: string }> {
   const { test } = await started({
     threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
     workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
@@ -38,7 +42,11 @@ async function parentRunning(prompt: string, init?: string): Promise<{ user: Cli
     writeFileSync(join(folder, ".omfp", "init.ts"), init);
     await user.call("workspaces.reload_init", { workspaceId: workspace.id });
   }
-  const parent = await user.call("threads.create", { workspace: { id: workspace.id }, prompt });
+  const parent = await user.call("threads.create", {
+    workspace: { id: workspace.id },
+    prompt,
+    ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+  });
   user.subscribe(threadTopic(parent.id));
   return { user, parentId: parent.id };
 }
@@ -128,4 +136,13 @@ test("a child's effort is the thinking level of its requests, shown on the card"
   );
   expect(lastReply(user.model.thread(parentId)?.state)).toContain("thought at high");
   expect(progress(user.model.thread(parentId)?.state)).toMatchObject({ effort: "high", status: "completed" });
+});
+
+// spec: AGT-422
+test("a child given a model but no effort keeps its parent's thinking level", async () => {
+  const { user, parentId } = await parentRunning("spawn modelled", undefined, "high");
+  await until(user, "the parent to read the result", (model) =>
+    lastReply(model.thread(parentId)?.state).startsWith("parent saw:"),
+  );
+  expect(lastReply(user.model.thread(parentId)?.state)).toContain("thought at high");
 });

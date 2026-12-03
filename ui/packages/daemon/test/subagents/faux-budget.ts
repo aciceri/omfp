@@ -2,7 +2,8 @@
  * A scripted model, with thinking levels, for the subagent budget and effort tests, run by parents and children alike
  * and answering by the thread's first user message: `spawn spender` starts a child with a budget of 2 model requests
  * whose task, `spend`, lists the folder at every turn and never ends by itself; `spawn thinker` starts a child with
- * effort `high` that answers with the thinking level of its request. A parent says `parent saw: <the delivered result>`.
+ * effort `high` that answers with the thinking level of its request; `spawn modelled` starts one with a `model` and no
+ * effort. A parent says `parent saw: <the delivered result>`.
  */
 
 import {
@@ -49,6 +50,8 @@ const reply: FauxResponseFactory = (context, options) => {
       return call("ls", { path: "." }, `call_ls_${context.messages.length}`);
     case "spawn thinker":
       return parent(context, { tasks: [{ name: "Thinker", task: "think", effort: "high" }] });
+    case "spawn modelled":
+      return parent(context, { tasks: [{ name: "Modelled", task: "think", model: "faux-thinking" }] });
     case "think":
       return fauxAssistantMessage(`thought at ${options?.reasoning ?? "off"}`);
     default:

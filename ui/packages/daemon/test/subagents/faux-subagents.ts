@@ -185,6 +185,19 @@ const reply: FauxResponseFactory = (context) => {
       if (reads === 1) return call("read", { path: "notes.txt" }, "call_notes");
       return fauxAssistantMessage("listed");
     }
+    case "spawn relay":
+      return parent(context, { tasks: [{ name: "Relay", agent: "relay", task: "relay plain" }] });
+    case "relay plain":
+      // A kind listing its tools starts one without: the grandchild runs the relay's tools.
+      if (lastTool === "task") return call("task_wait", {}, "call_wait");
+      if (lastTool === "task_wait") return fauxAssistantMessage(`relayed: ${text(last)}`);
+      return call("task", { tasks: [{ name: "Plain", task: "say tools" }] }, "call_spawn");
+    case "say tools":
+      return fauxAssistantMessage(
+        `plain tools ${toolNames(context)
+          .filter((name) => !name.startsWith("omfp"))
+          .join(",")}`,
+      );
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     case "spawn builder":

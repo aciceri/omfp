@@ -193,8 +193,6 @@ export class Subagent {
   output = "";
   error: string | undefined;
   cancelled = false;
-  /** Its result went to a `task_wait` rather than to a message. */
-  claimed = false;
   sessionFile: string | undefined;
   resolvedModel: string | undefined;
   toolCount = 0;
@@ -469,15 +467,26 @@ export class Subagents {
   #deliver(subagent: Subagent): void {
     const owner = subagent.owner;
     if (owner.handToWaiter(subagent) || owner.closed) return;
-    const session = owner.session();
-    const delivery = session.sendCustomMessage(
-      {
-        customType: RESULT_MESSAGE,
-        content: resultText(subagent),
-        display: true,
-        details: resultRecord(subagent, subagent.id),
-      },
-      { triggerTurn: true, deliverAs: "followUp" },
+    // Into a streaming run pi would queue it as a follow-up, which a `task_wait` of the run could not take back.
+    if (owner.session().isStreaming) owner.hold(subagent, () => this.#send(owner, owner.take(undefined)));
+    else this.#send(owner, [subagent]);
+  }
+
+  /** Delivers the results of `subagents` to `owner`'s session as one message, which starts a turn. */
+  #send(owner: Owner, subagents: readonly Subagent[]): void {
+    if (owner.closed || subagents.length === 0) return;
+    const records = subagents.map((subagent) => resultRecord(subagent, subagent.id));
+    // A microtask later: inside `agent_settled` pi would defer the turn, so the delivery would end before it ran.
+    const delivery = Promise.resolve().then(() =>
+      owner.session().sendCustomMessage(
+        {
+          customType: RESULT_MESSAGE,
+          content: subagents.map(resultText).join("\n\n"),
+          display: true,
+          details: records.length === 1 && records[0] !== undefined ? records[0] : { results: records },
+        },
+        { triggerTurn: true, deliverAs: "followUp" },
+      ),
     );
     owner.track(delivery, (message) => {
       if (owner.subagent === undefined) this.host.emit(promptFailureEvent(message));

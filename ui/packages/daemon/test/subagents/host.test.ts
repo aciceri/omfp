@@ -16,7 +16,12 @@ import {
   ThreadNotices,
   type ThreadReady,
 } from "../../src/contracts.ts";
-import { type AgentContext, AgentMethods } from "../../src/features/agents/contract.ts";
+import {
+  type AgentContext,
+  AgentMethods,
+  type InteractionAnswer,
+  ThreadHostMethods,
+} from "../../src/features/agents/contract.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../src/features/approvals.ts";
 import {
   SubagentHostMethods,
@@ -33,7 +38,11 @@ const GUARD_MS = 4_000;
 let sandbox: PiSandbox;
 const hosts: Host[] = [];
 
+/** The thread's approval mode the test kernel answers (`approvals.decide`). */
+let approvalMode: ApprovalDecision["mode"] = "yolo";
+
 beforeEach(() => {
+  approvalMode = "yolo";
   sandbox = new PiSandbox();
 });
 
@@ -121,7 +130,7 @@ function kernelCall({ method }: KernelCall): unknown {
         agentsFiles: [],
       } satisfies AgentContext;
     case DECIDE_METHOD:
-      return { mode: "yolo", decision: "allow" } satisfies ApprovalDecision;
+      return { mode: approvalMode, decision: "allow" } satisfies ApprovalDecision;
     default:
       // Nothing stored (the thread's model choice, …).
       return null;
@@ -297,14 +306,18 @@ test("task_wait returns the next result, which is then not delivered again", asy
 });
 
 // spec: AGT-383
-test("task_wait with nothing running hands over a result that ended unawaited and is still queued", async () => {
+test("a result that ended during the run goes to the run's task_wait, and never again as a message", async () => {
   const t = await start("wait after end");
   await t.evalStarted;
   await t.until("Quick to end", (state) => state.subagents.Quick?.lifecycle?.status === "completed");
   t.gate.resolve({ output: "opened" });
   const { text } = await answer(t, "waited:");
   expect(text).toContain("Subagent `Quick` (task) completed");
-  expect(text).toContain("also reaches you as a message when your turn ends");
+  // One more round trip with the host: a follow-up held back wrongly would have started a turn by now.
+  await t.host.call(SubagentHostMethods.list, null);
+  const state = replay(t.events);
+  expect(state.transcript.filter(({ message }) => message.role === "custom")).toEqual([]);
+  expect(assistantTexts(state).filter((reply) => reply.startsWith("parent saw"))).toEqual([]);
 });
 
 // spec: AGT-385
@@ -332,4 +345,21 @@ test("a task call naming an unknown agent kind starts nothing and says which kin
   const { state, text } = await answer(t, "refused:");
   expect(text).toContain("unknown agent kind `ghost`; available: task, scout, reviewer");
   expect(state.subagents).toEqual({});
+});
+
+// spec: AGT-391
+test("a subagent's tool calls go through the thread's approvals: the question reaches the thread, a deny blocks", async () => {
+  approvalMode = "always-ask";
+  const t = await start("spawn shell");
+  const state = await t.until("the subagent's question", (state) => state.interactions.length > 0);
+  const [question] = state.interactions;
+  if (question === undefined) throw new Error("no question");
+  expect(question).toMatchObject({ method: "confirm", title: "Allow this tool call?" });
+  await t.host.call(ThreadHostMethods.respond, {
+    interactionId: question.id,
+    response: { confirmed: false },
+    resolution: { by: "client", client: "test" },
+  } satisfies InteractionAnswer);
+  const { text } = await answer(t, "parent saw 1");
+  expect(text).toContain("bash said: Denied: the user did not allow this tool call.");
 });

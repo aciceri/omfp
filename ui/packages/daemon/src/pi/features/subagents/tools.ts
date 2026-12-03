@@ -6,14 +6,13 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isObject, type JsonObject } from "@omfp/core";
+import type { JsonObject } from "@omfp/core";
 import { Type } from "typebox";
 import { type AgentDefinition, DEFAULT_AGENT } from "./agents.ts";
 import {
   MAX_DEPTH,
   type Owner,
   Preflight,
-  RESULT_MESSAGE,
   resultRecord,
   resultText,
   type Subagent,
@@ -93,32 +92,17 @@ export function installSubagentTools(pi: ExtensionAPI, registry: Subagents, owne
     parameters: waitParameters,
     async execute(_toolCallId, params, signal) {
       const ids = params.ids === undefined || params.ids.length === 0 ? undefined : new Set(params.ids);
-      const running = [...owner.running].filter((subagent) => ids === undefined || ids.has(subagent.id));
-      if (running.length === 0) {
-        // A subagent that ended while no `task_wait` waited has its result queued as a follow-up, which reaches the
-        // session only when its turn ends: a wait now hands it over at once rather than answering "nothing".
-        const ended =
-          ids === undefined
-            ? [...registry.all.values()].filter((subagent) => subagent.owner === owner && subagent.status !== "running")
-            : [...ids].flatMap((id) => endedOf(registry, owner, id));
-        const shown = ids === undefined ? ended.filter((subagent) => queued(owner, subagent)) : ended;
-        const text =
-          shown.length === 0
-            ? "Nothing to wait for: none of your subagents runs."
-            : shown
-                .map(
-                  (subagent) =>
-                    `${resultText(subagent)}\n\n` +
-                    (queued(owner, subagent)
-                      ? "(This result also reaches you as a message when your turn ends.)"
-                      : "(This result was already delivered.)"),
-                )
-                .join("\n\n");
-        return textResult(text, { results: shown.map((subagent) => resultRecord(subagent, subagent.id)) });
+      // Results that ended during this run are held for its end: a wait takes them now, and they never come again.
+      const held = owner.take(ids);
+      if (held.length > 0) return results(held, "");
+      if ([...owner.running].some((subagent) => ids === undefined || ids.has(subagent.id))) {
+        const subagent = await owner.next(ids, signal);
+        if (subagent === undefined) return textResult("Wait interrupted.", { interrupted: true });
+        return results([subagent], "");
       }
-      const subagent = await owner.next(ids, signal);
-      if (subagent === undefined) return textResult("Wait interrupted.", { interrupted: true });
-      return textResult(resultText(subagent), { results: [resultRecord(subagent, subagent.id)] });
+      const delivered = ids === undefined ? [] : [...ids].flatMap((id) => endedOf(registry, owner, id));
+      if (delivered.length === 0) return textResult("Nothing to wait for: none of your subagents runs.", {});
+      return results(delivered, "\n\n(This result was already delivered.)");
     },
   });
 }
@@ -127,26 +111,17 @@ function textResult(text: string, details: JsonObject) {
   return { content: [{ type: "text" as const, text }], details };
 }
 
-/** The ended subagent `id` of `owner`, if any. */
-function endedOf(registry: Subagents, owner: Owner, id: string) {
-  const subagent = registry.all.get(id);
-  return subagent !== undefined && subagent.owner === owner && subagent.status !== "running" ? [subagent] : [];
+/** The results of `subagents`, each text followed by `note`. */
+function results(subagents: readonly Subagent[], note: string) {
+  return textResult(subagents.map((subagent) => `${resultText(subagent)}${note}`).join("\n\n"), {
+    results: subagents.map((subagent) => resultRecord(subagent, subagent.id)),
+  });
 }
 
-/** Whether `subagent`'s result is still queued for `owner`'s session: neither given to a `task_wait` nor in it yet. */
-function queued(owner: Owner, subagent: Subagent): boolean {
-  return (
-    !subagent.claimed &&
-    !owner
-      .session()
-      .messages.some(
-        (message) =>
-          message.role === "custom" &&
-          message.customType === RESULT_MESSAGE &&
-          isObject(message.details) &&
-          message.details.subagentId === subagent.id,
-      )
-  );
+/** The ended subagent `id` of `owner`, if any. */
+function endedOf(registry: Subagents, owner: Owner, id: string): Subagent[] {
+  const subagent = registry.all.get(id);
+  return subagent !== undefined && subagent.owner === owner && subagent.status !== "running" ? [subagent] : [];
 }
 
 function taskDescription(owner: Owner): string {

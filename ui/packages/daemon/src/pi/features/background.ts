@@ -26,10 +26,13 @@ interface Tracked {
   ended: JobOutput | undefined;
   /** Its end reached the agent (a `job_wait` result or a wake-up message). */
   reported: boolean;
+  /** The session that started it (the thread's own, or one of its subagents'), which its end wakes. */
+  pi: ExtensionAPI;
 }
 
-/** One thread host's background jobs. */
+/** One thread host's background jobs, its subagents' included. */
 class Background {
+  /** The thread's own session: it hears the ends of jobs it does not track. */
   pi: ExtensionAPI | undefined;
   readonly jobs = new Map<string, Tracked>();
   /** The pending `job_wait` calls: the ids each waits for, and how to wake it. */
@@ -49,7 +52,7 @@ class Background {
     if (tracked?.reported === true) return;
     if (tracked !== undefined) tracked.reported = true;
     // pi reports a failed delivery itself (the session going away): the agent reads the job with `job_output`.
-    this.pi?.sendMessage(
+    (tracked?.pi ?? this.pi)?.sendMessage(
       {
         customType: JOB_MESSAGE,
         content: [{ type: "text", text: describe(job, tracked?.name) }],
@@ -66,13 +69,15 @@ class Background {
   }
 }
 
-const hosts = new WeakMap<ThreadHostContext, Background>();
+/** By endpoint: a thread's subagents have host contexts of their own on it, and the kernel's notices of job ends
+ * come to the thread host's handler. */
+const hosts = new WeakMap<ThreadHostContext["endpoint"], Background>();
 
 function backgroundOf(host: ThreadHostContext): Background {
-  let background = hosts.get(host);
+  let background = hosts.get(host.endpoint);
   if (background === undefined) {
     background = new Background(host);
-    hosts.set(host, background);
+    hosts.set(host.endpoint, background);
   }
   return background;
 }
@@ -130,7 +135,13 @@ function installTools(pi: ExtensionAPI, background: Background): void {
           command: params.command,
           toolCallId,
         })) as { id: string };
-        background.jobs.set(job.id, { command: params.command, name: params.name, ended: undefined, reported: false });
+        background.jobs.set(job.id, {
+          command: params.command,
+          name: params.name,
+          ended: undefined,
+          reported: false,
+          pi,
+        });
         return {
           content: [{ type: "text", text: `Started background job ${job.id}. Its result will arrive as a message.` }],
           details: { async: { state: "running", jobId: job.id } },
@@ -149,7 +160,9 @@ function installTools(pi: ExtensionAPI, background: Background): void {
     parameters: waitParameters,
     async execute(_toolCallId, params, signal) {
       try {
-        const ids = params.ids ?? [...background.jobs].filter(([, job]) => job.ended === undefined).map(([id]) => id);
+        const ids =
+          params.ids ??
+          [...background.jobs].filter(([, job]) => job.ended === undefined && job.pi === pi).map(([id]) => id);
         if (ids.length === 0) return text("No background job of yours is running.");
         const timeoutMs = Math.min(params.timeoutMs ?? WAIT_DEFAULT_MS, WAIT_MAX_MS);
         const { promise: woken, resolve: wake } = Promise.withResolvers<void>();
@@ -217,7 +230,8 @@ export const backgroundFeature: ThreadFeature = {
   name: "background",
   extension(pi, host) {
     const background = backgroundOf(host);
-    background.pi = pi;
+    // The thread's session installs first; its subagents' sessions come later.
+    background.pi ??= pi;
     installTools(pi, background);
   },
   attach(host) {

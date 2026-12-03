@@ -150,3 +150,36 @@ test("a thread host that goes away ends its running subagents and their task car
     { id: "Hung", status: "aborted", aborted: true, exitCode: 1 },
   ]);
 });
+
+// spec: AGT-392
+test("a subagent's background job ends in that subagent's session, never in its thread's", async () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "omfp-workspace-")));
+  folders.push(folder);
+  const daemon = await testDaemon({
+    workspaces: [folder],
+    threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+    workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+    model: MODEL,
+    timing: { deadlineMs: 5_000, heartbeatMs: 1_000, maxRestarts: 0, restartWindowMs: 60_000 },
+  });
+  running.push(daemon);
+  const client = wsClient(daemon.daemon);
+  clients.push(client);
+  const [workspace] = (await client.call("workspaces.list", {})).workspaces;
+  if (workspace === undefined) throw new Error("no workspace");
+  const thread = await client.call("threads.create", { workspace: { id: workspace.id }, prompt: "spawn jobber" });
+  client.subscribe(threadTopic(thread.id));
+  let answer = "";
+  await until(client, "the parent to read the subagent's result", (model) => {
+    const state = model.thread(thread.id)?.state;
+    const last = state?.transcript.at(-1)?.message;
+    answer = last?.role === "assistant" ? JSON.stringify(last.content) : "";
+    return state?.settled === true && answer.includes("parent saw 1");
+  });
+  expect(answer).toContain("job said: ");
+  expect(answer).toContain("child-job");
+  const transcript = client.model.thread(thread.id)?.state.transcript ?? [];
+  expect(transcript.filter(({ message }) => message.role === "custom" && message.customType === "omfp_job")).toEqual(
+    [],
+  );
+});

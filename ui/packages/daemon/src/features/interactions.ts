@@ -14,6 +14,10 @@ import { type CardAnswerToHost, type InteractionAnswer, ThreadHostMethods } from
 
 export function install(k: KernelContext): void {
   k.methods.define("interaction.respond", async (raw, call) => {
+    // Dialogs ask the user, approvals among them: an agent never answers one, on its thread or another (DMN-956).
+    if (call.principal.kind === "agent") {
+      throw new RpcFailure("unauthorized", "an agent cannot answer a dialog: it waits for the user");
+    }
     const params = new Params("interaction.respond", raw);
     const thread = k.threads.require(params.string("threadId"));
     const interactionId = params.string("interactionId");
@@ -39,9 +43,12 @@ export function install(k: KernelContext): void {
     return {};
   });
 
-  k.methods.define("card.answer", async (raw) => {
+  k.methods.define("card.answer", async (raw, call) => {
     const params = new Params("card.answer", raw);
     const thread = k.threads.require(params.string("threadId"));
+    if (call.principal.kind === "agent" && call.principal.threadId !== thread.id) {
+      throw new RpcFailure("unauthorized", "an agent can answer only its own thread's cards");
+    }
     const toolCallId = params.string("toolCallId");
     const answer = params.optionalObject("answer");
     const kind = answer?.string("kind");

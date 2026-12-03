@@ -1,22 +1,49 @@
 /**
- * Approvals, thread host side (decision 7, DMN-952..DMN-955): before every tool call (pi's `tool_call` event) the host
+ * Approvals, thread host side (decision 7, DMN-952..DMN-956): before every tool call (pi's `tool_call` event) the host
  * asks the kernel (`approvals.decide`) for the thread's approval mode and the workspace's `tool/before` decision, then:
  *
  * - the workspace's `deny` blocks the call, its `{ ask }` asks the user that question (a confirm card);
- * - otherwise the mode decides: `yolo` runs everything, `write` asks before exec tools (`bash`, `powershell`,
- *   `omfp_eval`), `always-ask` before exec and write tools (`edit`, `write`); `always-ask-cached` asks the same, but
- *   the user may allow a tool for the rest of the session. Read and other tools always run.
+ * - otherwise the mode decides. Only the tools known to change nothing ({@link READ_ONLY_TOOLS}, and `omfp_call` of a
+ *   method that only reads) run without asking; every other tool (the shell, jobs, evals, window code, `omfp_call` of
+ *   any other method, MCP tools, extension tools, tools added later) may write or execute, so: `yolo` runs
+ *   everything; `write` runs file edits (`edit`, `write`) and asks before the rest;
+ *   `always-ask` asks before edits too; `always-ask-cached` asks like `always-ask` but the user may allow a tool (an
+ *   `omfp_call` method) for the rest of the session.
  *
  * Questions go through pi's `ctx.ui` dialogs, which the `tools` feature shows as interaction cards in the windows; a
  * denied or unanswered question blocks the call with the reason the agent reads.
  */
 
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
+import { CALL_TOOL, READS_OWN_THREAD, READS_OWN_WORKSPACE } from "../../features/agents/catalog.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../features/approvals.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 
-const WRITE_TOOLS: Record<string, true> = { edit: true, write: true };
-const EXEC_TOOLS: Record<string, true> = { bash: true, powershell: true, omfp_eval: true };
+/**
+ * Tools that only read or wait, or only talk to the user, run in every mode: pi's file reads, the waits and outputs of
+ * jobs and subagents, `task` (a subagent's own tool calls go through these approvals), the question and card tools
+ * (the user answers them), and notices, titles and opening a file in a window.
+ */
+const READ_ONLY_TOOLS: Record<string, true> = {
+  read: true,
+  grep: true,
+  find: true,
+  ls: true,
+  job_wait: true,
+  job_output: true,
+  task: true,
+  task_wait: true,
+  omfp_thread_wait: true,
+  omfp_windows: true,
+  ask: true,
+  omfp_card: true,
+  omfp_notify: true,
+  omfp_open_file: true,
+  set_thread_title: true,
+};
+
+/** File edits: run without asking in `write`. */
+const FILE_TOOLS: Record<string, true> = { edit: true, write: true };
 
 const ALLOW = "Allow";
 const DENY = "Deny";
@@ -30,14 +57,24 @@ function describe(event: ToolCallEvent): string {
       : "path" in input && typeof input.path === "string"
         ? input.path
         : "";
+  if (event.toolName === CALL_TOOL && "method" in input && typeof input.method === "string") {
+    return `${event.toolName}: ${input.method}`;
+  }
   return detail === "" ? event.toolName : `${event.toolName}: ${detail}`;
 }
 
-/** Whether `mode` asks before `tool`. */
-function modeAsks(mode: ApprovalDecision["mode"], tool: string): boolean {
-  if (mode === "yolo") return false;
-  if (Object.hasOwn(EXEC_TOOLS, tool)) return true;
-  return mode !== "write" && Object.hasOwn(WRITE_TOOLS, tool);
+/** The method of an `omfp_call`; `undefined` for other tools. */
+function calledMethod(tool: string, input: unknown): string | undefined {
+  if (tool !== CALL_TOOL || typeof input !== "object" || input === null || !("method" in input)) return undefined;
+  return typeof input.method === "string" ? input.method.trim() : undefined;
+}
+
+/** Whether `mode` asks before calling `tool` with `input`. */
+export function modeAsks(mode: ApprovalDecision["mode"], tool: string, input: unknown): boolean {
+  if (mode === "yolo" || Object.hasOwn(READ_ONLY_TOOLS, tool)) return false;
+  const method = calledMethod(tool, input);
+  if (method !== undefined && (READS_OWN_THREAD.includes(method) || READS_OWN_WORKSPACE.includes(method))) return false;
+  return !(mode === "write" && Object.hasOwn(FILE_TOOLS, tool));
 }
 
 export const approvals: ThreadFeature = {
@@ -66,12 +103,14 @@ export const approvals: ThreadFeature = {
         const confirmed = await ctx.ui.confirm("Allow this tool call?", `${decision.ask}\n\n${what}`, dialog);
         return confirmed ? undefined : { block: true, reason: "Denied: the user did not allow this tool call." };
       }
-      if (!modeAsks(mode, event.toolName)) return undefined;
-      if (mode === "always-ask-cached" && allowed.has(event.toolName)) return undefined;
+      if (!modeAsks(mode, event.toolName, event.input)) return undefined;
+      // An `omfp_call` is allowed per method: allowing `threads.list` must not allow `terminals.start`.
+      const key = calledMethod(event.toolName, event.input) ?? event.toolName;
+      if (mode === "always-ask-cached" && allowed.has(key)) return undefined;
       if (mode === "always-ask-cached") {
-        const always = `Allow ${event.toolName} for this session`;
+        const always = `Allow ${key === event.toolName ? key : `${event.toolName} ${key}`} for this session`;
         const choice = await ctx.ui.select(`Allow ${what}?`, [ALLOW, always, DENY], dialog);
-        if (choice === always) allowed.add(event.toolName);
+        if (choice === always) allowed.add(key);
         if (choice === ALLOW || choice === always) return undefined;
       } else if (await ctx.ui.confirm("Allow this tool call?", what, dialog)) {
         return undefined;

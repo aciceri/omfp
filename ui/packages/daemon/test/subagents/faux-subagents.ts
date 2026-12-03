@@ -135,6 +135,23 @@ const reply: FauxResponseFactory = (context) => {
     case "hang":
       // An eval that never ends: the subagent runs until its host goes away.
       return call("omfp_eval", { code: "await new Promise(() => {})" }, "call_hang");
+    case "spawn shell":
+      return parent(context, { tasks: [{ name: "Shell", task: "run a command" }] });
+    case "run a command":
+      // A tool the thread's approval mode asks about: the answer comes back as the tool's result.
+      if (last?.role === "toolResult") return fauxAssistantMessage(`bash said: ${text(last)}`);
+      return call("bash", { command: "echo approved" }, "call_bash");
+    case "spawn jobber":
+      return parent(context, { tasks: [{ name: "Jobber", task: "run a job" }] });
+    case "run a job": {
+      // A background job of the subagent's own, waited for: its end must reach this session, not the thread's.
+      const waited = context.messages.findLast(
+        (message) => message.role === "toolResult" && message.toolName === "job_wait",
+      );
+      if (waited !== undefined) return fauxAssistantMessage(`job said: ${text(waited)}`);
+      if (last?.role === "toolResult" && last.toolName === "job_start") return call("job_wait", {}, "call_job_wait");
+      return call("job_start", { command: "echo child-job" }, "call_job_start");
+    }
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     default:

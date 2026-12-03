@@ -34,11 +34,11 @@ export function installManagement(k: KernelContext): void {
     );
     return { threads };
   });
-  k.methods.define("threads.update", (raw): ThreadSummary => {
+  k.methods.define("threads.update", (raw, call): ThreadSummary => {
     const params = new Params("threads.update", raw);
     const thread = k.threads.require(params.string("threadId"));
     const title = params.optionalString("title");
-    const mode = optionalApprovalMode(params);
+    const mode = optionalApprovalMode(params, call);
     if (title !== undefined) k.threads.update(thread.id, { title: title.trim(), titleSource: "set" });
     if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
     return thread.summary();
@@ -76,10 +76,17 @@ export function installManagement(k: KernelContext): void {
   k.onStop(() => clearInterval(timer));
 }
 
-/** `approvalMode` of `threads.create` / `threads.update`, checked; `undefined` when absent. */
-export function optionalApprovalMode(params: Params): ApprovalMode | undefined {
+/**
+ * `approvalMode` of `threads.create` / `threads.update`, checked; `undefined` when absent. Only the user sets one: an
+ * agent cannot loosen its own or another thread's approvals (DMN-956).
+ */
+export function optionalApprovalMode(params: Params, call: CallContext): ApprovalMode | undefined {
   const mode = params.optionalString("approvalMode");
-  if (mode !== undefined && !isApprovalMode(mode)) throw params.invalid(`unknown approval mode \`${mode}\``);
+  if (mode === undefined) return undefined;
+  if (call.principal.kind === "agent") {
+    throw new RpcFailure("unauthorized", "an agent cannot set a thread's approval mode; ask the user to change it");
+  }
+  if (!isApprovalMode(mode)) throw params.invalid(`unknown approval mode \`${mode}\``);
   return mode;
 }
 

@@ -118,13 +118,34 @@ describe("web reads", () => {
       `${base}/plain is a private address (127.0.0.1); this workspace's web reads refuse those`,
     );
     expect(closed.read(`http://localhost:${server.port}/plain`)).rejects.toThrow("is a private address");
+    // The URL parser writes an IPv4-mapped address in hex (`[::ffff:7f00:1]`): it is still the loopback.
+    for (const host of ["[::ffff:127.0.0.1]", "[0:0:0:0:0:ffff:7f00:1]", "[::ffff:a00:1]"]) {
+      await expect(closed.read(`http://${host}:${server.port}/plain`)).rejects.toThrow("is a private address");
+    }
     for (const address of ["10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0"]) {
       expect([address, isPrivateAddress(address)]).toEqual([address, true]);
     }
-    for (const address of ["::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1"]) {
+    const mapped = [
+      "::ffff:127.0.0.1",
+      "::ffff:7f00:1",
+      "0:0:0:0:0:FFFF:c0a8:101",
+      "::ffff:a9fe:101",
+      "64:ff9b::a00:1",
+    ];
+    for (const address of [
+      "::1",
+      "::",
+      "0:0:0:0:0:0:0:1",
+      "fd00::1",
+      "fc00::1",
+      "fe80::1%eth0",
+      "febf::1",
+      ...mapped,
+    ]) {
       expect([address, isPrivateAddress(address)]).toEqual([address, true]);
     }
-    for (const address of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "::ffff:1.1.1.1"]) {
+    const publicMapped = ["::ffff:1.1.1.1", "::ffff:808:808", "64:ff9b::808:808"];
+    for (const address of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "fec0::1", ...publicMapped]) {
       expect([address, isPrivateAddress(address)]).toEqual([address, false]);
     }
   });

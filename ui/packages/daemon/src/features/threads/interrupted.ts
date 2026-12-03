@@ -18,6 +18,7 @@ import { RpcFailure } from "../../rpc.ts";
 import { systemClock } from "../jobs/clock.ts";
 import { hasPendingWork } from "../lifecycle.ts";
 import { autoResumeSettings } from "../settings.ts";
+import { promptAccepted } from "../threads.ts";
 
 /** What `thread.resume` sends after a daemon stop (DMN-372). */
 export const RESUME_NOTICE =
@@ -39,6 +40,18 @@ const MIGRATIONS = [
     cause TEXT NOT NULL
   )`,
 ];
+
+/** Each kernel's start-time pass of `threads.autoResume`, settled once its resumes were tried. */
+const startResumes = new WeakMap<KernelContext, Promise<void>>();
+
+/**
+ * Settles once the user's declarations said whether to resume the interrupted turns the last run left, and those were
+ * resumed as far as they could be: a thread not running then is not resumed by the daemon. Installed with the
+ * `threads` feature, before the features that wait for it.
+ */
+export function resumedAtStart(k: KernelContext): Promise<void> {
+  return startResumes.get(k) ?? Promise.resolve();
+}
 
 export function installInterruptions(k: KernelContext): void {
   k.store.migrate("thread_interruptions", MIGRATIONS);
@@ -95,9 +108,12 @@ export function installInterruptions(k: KernelContext): void {
   // At start, once the user's declarations say whether: every turn the last run left interrupted (a crash marking a
   // thread meanwhile is the crash path's, under its limit).
   const marked = k.threads.list().filter((thread) => thread.row.interruptedAt !== null);
-  void autoResumeSettings(k).then(async ({ enabled }) => {
-    if (enabled) await Promise.all(marked.map(autoResume));
-  });
+  startResumes.set(
+    k,
+    autoResumeSettings(k).then(async ({ enabled }) => {
+      if (enabled) await Promise.all(marked.map(autoResume));
+    }),
+  );
 }
 
 /** A message reached the thread's agent: its interrupted turn, if any, is continued (DMN-373). */
@@ -109,7 +125,8 @@ export function clearInterrupted(k: KernelContext, thread: ThreadRuntime): void 
 
 /**
  * `thread.resume` (DMN-372): takes the thread's mark and sends the notice of its cause as a prompt (a follow-up while
- * the agent works); `conflict` without a mark. The mark comes back when the prompt fails.
+ * the agent works), heard as any accepted prompt (`onPromptAccepted`); `conflict` without a mark. The mark comes back
+ * when the prompt fails.
  */
 export async function resume(k: KernelContext, thread: ThreadRuntime): Promise<{ promptId: string }> {
   const at = thread.row.interruptedAt;
@@ -119,8 +136,9 @@ export async function resume(k: KernelContext, thread: ThreadRuntime): Promise<{
     .get({ id: thread.id });
   const cause: Cause = row?.cause === "crash" ? "crash" : "daemon_stop";
   clearInterrupted(k, thread);
+  let accepted: { promptId: string };
   try {
-    return await thread.prompt({
+    accepted = await thread.prompt({
       text: cause === "crash" ? CRASH_RESUME_NOTICE : RESUME_NOTICE,
       ...(thread.state.settled ? {} : { behavior: "followUp" as const }),
     });
@@ -128,6 +146,8 @@ export async function resume(k: KernelContext, thread: ThreadRuntime): Promise<{
     mark(k, thread, cause, at);
     throw error;
   }
+  promptAccepted(k, thread, accepted.promptId);
+  return accepted;
 }
 
 /** Marks the thread's turn interrupted by `cause` at `at` (now by default); a failure is only logged. */

@@ -11,7 +11,7 @@
 
 import { reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import { chunkContext, delegationAppend, type LiveClientMessage, type LiveServerEvent } from "./protocol.ts";
-import { type LiveEndpoint, LiveTransport } from "./transport.ts";
+import { type LiveEndpoint, type LiveTimeouts, LiveTransport, STOPPED_WHILE_CONNECTING } from "./transport.ts";
 import type { LiveLine, LiveOwner, LivePhase, LiveSession } from "./types.ts";
 
 /** How long a call may go without a word and without a delegation running. */
@@ -37,6 +37,7 @@ export interface LiveCallOptions {
   instructions: string;
   endpoint: LiveEndpoint | undefined;
   codexAccess(): Promise<string>;
+  timeouts: LiveTimeouts;
   /** Sends the voice's request to the thread: a prompt, or a steer while the agent works. */
   prompt(text: string, steer: boolean): Promise<unknown>;
   /** The call's session changed. */
@@ -57,6 +58,8 @@ export class LiveCall {
   /** The transcript's length when the running delegation was sent: its answer comes after. */
   #delegatedAt = 0;
   #silence: Timer | undefined;
+  /** Aborted when the call ends: an opening still on its way gives up. */
+  readonly #opening = new AbortController();
   readonly #lines: Record<Role, { text: string; final: boolean; turn: number }> = {
     user: { text: "", final: false, turn: 0 },
     assistant: { text: "", final: false, turn: 0 },
@@ -91,12 +94,14 @@ export class LiveCall {
         sessionId,
         endpoint: this.options.endpoint,
         codexAccess: this.options.codexAccess,
+        timeouts: this.options.timeouts,
+        signal: this.#opening.signal,
         onEvent: (event) => this.#liveEvent(event),
         onFailure: (message) => this.fail(message),
       });
       if (this.#ended) {
         transport.close();
-        throw new Error("the live session stopped while connecting");
+        throw new Error(STOPPED_WHILE_CONNECTING);
       }
       this.#transport = transport;
     } catch (error) {
@@ -160,6 +165,7 @@ export class LiveCall {
 
   #end(error: string | undefined): void {
     this.#ended = true;
+    this.#opening.abort();
     clearTimeout(this.#silence);
     this.#transport?.close();
     this.options.ended(error);

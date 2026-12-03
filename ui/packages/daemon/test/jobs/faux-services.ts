@@ -71,6 +71,15 @@ function steps(prompt: string): { calls: [string, ToolCall["arguments"]][]; done
         command: `for i in $(seq 1 30); do echo "HIT $i"; done; ${gated("go-flood", "done")}`,
         notify: "^HIT",
       });
+    // `^(a+)+$` backtracks without end on many `a`s and a `!`: matching it there must not stall the kernel.
+    case "slow notify":
+      return plain({
+        command: `echo aaa; echo ${"a".repeat(40)}!; echo aa; ${gated("go-slow", "done")}`,
+        name: "slow",
+        notify: "^(a+)+$",
+      });
+    case "slow ready":
+      return plain({ command: `echo ${"a".repeat(40)}!; ${gated("go-never", "x")}`, ready: { log: "^(a+)+$" } });
     case "names":
       return {
         calls: [

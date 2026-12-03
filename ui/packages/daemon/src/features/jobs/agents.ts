@@ -52,8 +52,15 @@ export interface UnreadEnds {
   unread(threadId: string): number;
 }
 
-/** Follows the jobs agents start: their tool runs' updates and their ends. */
-export function followAgentJobs(k: KernelContext, engine: JobEngine): UnreadEnds {
+/**
+ * Follows the jobs agents start: their tool runs' updates and their ends, each end told once `noticed` (the job's
+ * last notified lines going, when they are still being matched) settles.
+ */
+export function followAgentJobs(
+  k: KernelContext,
+  engine: JobEngine,
+  noticed: (job: Job) => Promise<void> | undefined,
+): UnreadEnds {
   const pending = new Map<string, Timer>();
   /** The ends told to each thread's host and not in its transcript yet, by thread id. */
   const unread = new Map<string, Set<string>>();
@@ -103,10 +110,15 @@ export function followAgentJobs(k: KernelContext, engine: JobEngine): UnreadEnds
     update(job);
     if (!told) return;
     const ended: BackgroundEnded = backgroundJob(job, RESULT_CHARS);
-    thread.call(BACKGROUND_ENDED, ended).catch((error: unknown) => {
-      k.log(`thread ${thread.id}: cannot tell its agent job ${job.id} ended: ${String(error)}`);
-      read(thread.id, [job.id]);
-    });
+    const tell = () => {
+      thread.call(BACKGROUND_ENDED, ended).catch((error: unknown) => {
+        k.log(`thread ${thread.id}: cannot tell its agent job ${job.id} ended: ${String(error)}`);
+        read(thread.id, [job.id]);
+      });
+    };
+    const lastNotice = noticed(job);
+    if (lastNotice === undefined) tell();
+    else void lastNotice.then(tell);
   });
   k.threads.onEvent((thread, event) => {
     if (!unread.has(thread.id)) return;

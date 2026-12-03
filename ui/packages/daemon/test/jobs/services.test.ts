@@ -176,6 +176,35 @@ test("too many matching lines stop a job's notices, its last notice saying so", 
   expect(replies(state).some((said) => said.includes("Too many lines matched"))).toBe(true);
 });
 
+// spec: AGT-462
+test("a notify pattern too slow on a line is given up, the agent told once; the kernel goes on meanwhile", async () => {
+  const { c, folder, threadId } = await run("slow notify");
+  await untilHosted(c, "the last notice", (model) =>
+    notices(model.thread(threadId)?.state).some((notice) => notice.stopped),
+  );
+  writeFileSync(join(folder, "go-slow"), "");
+  await untilHosted(c, "the job's end", (model) =>
+    replies(model.thread(threadId)?.state).some((said) => said.includes("exited with code 0")),
+  );
+  const all = notices(c.model.thread(threadId)?.state) as { lines: string[]; stopped: boolean; slowMs?: number }[];
+  // The line before the slow one was told; the line after it was not matched.
+  expect(all.flatMap((notice) => notice.lines)).toEqual(["aaa"]);
+  expect(all.at(-1)).toMatchObject({ stopped: true, slowMs: 250 });
+  expect(all.filter((notice) => notice.stopped)).toHaveLength(1);
+  const said = replies(c.model.thread(threadId)?.state);
+  expect(said.some((reply) => reply.includes("Matching notify took over 250 ms on one line"))).toBe(true);
+});
+
+// spec: AGT-460
+test("a ready.log pattern too slow on a line ends the wait saying so; the job keeps running", async () => {
+  const { c, threadId } = await run("slow ready");
+  const done = await untilReply(c, threadId, "done:");
+  expect(done).toMatch(/^done: Background job \S+: its ready\.log took over 250 ms on one line of its output/);
+  expect(done).toEndWith("[error]");
+  const state = c.model.thread(threadId)?.state;
+  expect(state?.tools.find((tool) => tool.tool_name === "job_start")?.background).toMatchObject({ state: "running" });
+});
+
 // spec: AGT-464
 // spec: AGT-465
 // spec: AGT-466

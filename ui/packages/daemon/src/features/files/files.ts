@@ -301,12 +301,12 @@ function shownText(start: Uint8Array, size: number): [string, boolean] {
   const lineEnd = capped.lastIndexOf(10);
   if (lineEnd >= 0) return [decoder.decode(capped.subarray(0, lineEnd + 1)), true];
   // One line longer than the cap: cut at the last whole character.
-  let end = capped.length;
-  while (end > 0 && ((capped[end - 1] ?? 0) & 0xc0) === 0x80) end--;
-  // `end - 1` starts a character: keep it only when all its bytes fit.
-  const lead = capped[end - 1] ?? 0;
-  const width = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
-  if (end > 0 && end - 1 + width > capped.length) end--;
+  let lead = capped.length - 1;
+  while (lead > 0 && ((capped[lead] ?? 0) & 0xc0) === 0x80) lead--;
+  // `lead` starts the last character: keep it only when all its bytes fit.
+  const first = capped[lead] ?? 0;
+  const width = first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : first >= 0xc0 ? 2 : 1;
+  const end = lead + width > capped.length ? lead : capped.length;
   return [decoder.decode(capped.subarray(0, end)), true];
 }
 

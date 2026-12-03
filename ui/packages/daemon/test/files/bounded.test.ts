@@ -117,6 +117,22 @@ test("a HEAD text over the cap is hashed, not shown; the raw HEAD bytes stream w
   expect(streamed.length).toBe(big.length);
 });
 
+// spec: DMN-089
+test("one line over the cap is cut at its last whole character, never inside one", async () => {
+  const ws = folder();
+  // Two-byte characters: the cap ends right after a whole one (all kept); shifted by one byte, inside one (dropped).
+  writeFileSync(join(ws, "even.txt"), "é".repeat(TEXT_CAP / 2 + 1));
+  writeFileSync(join(ws, "odd.txt"), `x${"é".repeat(TEXT_CAP / 2 + 1)}`);
+  // A four-byte character crossing the cap is dropped whole.
+  writeFileSync(join(ws, "wide.txt"), `${"x".repeat(TEXT_CAP - 2)}😀tail`);
+  const even = await readFile(ws, "even.txt", undefined, undefined);
+  expect([even.truncated, even.content]).toEqual([true, "é".repeat(TEXT_CAP / 2)]);
+  const odd = await readFile(ws, "odd.txt", undefined, undefined);
+  expect([odd.truncated, odd.content]).toEqual([true, `x${"é".repeat(TEXT_CAP / 2 - 1)}`]);
+  const wide = await readFile(ws, "wide.txt", undefined, undefined);
+  expect([wide.truncated, wide.content]).toEqual([true, "x".repeat(TEXT_CAP - 2)]);
+});
+
 // spec: DMN-960
 test("a thread's named files come from its latest tool runs only", () => {
   const base = emptyThreadState();

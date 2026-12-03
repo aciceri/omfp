@@ -248,7 +248,7 @@ function checkThreads(value: unknown): ThreadsSettings {
 const KNOBS = {
   compaction: ["reserveTokens", "keepRecentTokens"],
   retry: ["maxRetries", "baseDelayMs", "maxDelayMs"],
-  jobs: ["readyTimeoutSeconds", "notifyMaxLines", "notifyWindowSeconds"],
+  jobs: ["readyTimeoutSeconds", "notifyMaxLines", "notifyWindowSeconds", "patternTimeoutMs"],
   subagents: ["budgetNoticePercent", "budgetStopPercent"],
 } as const;
 

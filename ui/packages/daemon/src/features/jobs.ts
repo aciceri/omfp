@@ -23,6 +23,7 @@ import {
   type AgentJobIds,
   DEFAULT_NOTIFY_MAX_LINES,
   DEFAULT_NOTIFY_WINDOW_SECONDS,
+  DEFAULT_PATTERN_TIMEOUT_MS,
   DEFAULT_READY_TIMEOUT_SECONDS,
   type JobReady,
   OUTPUT_CHARS,
@@ -71,7 +72,7 @@ export function install(k: KernelContext): void {
   const declared = new DeclaredJobs({ k, engine, store, clock });
   // Before the ends are followed: a job's last notified lines reach its agent before its end.
   const notices = new JobNotices(k, engine);
-  const ends = followAgentJobs(k, engine);
+  const ends = followAgentJobs(k, engine, (job) => notices.ended(job));
   serveJobUris(k, engine, () => clock.now());
   listAgentJobs(k, engine);
   /** Threads whose next removal keeps their agent's jobs. */
@@ -167,6 +168,7 @@ export function install(k: KernelContext): void {
       notices.watch(job, notify, {
         maxLines: knobs?.notifyMaxLines ?? DEFAULT_NOTIFY_MAX_LINES,
         windowMs: (knobs?.notifyWindowSeconds ?? DEFAULT_NOTIFY_WINDOW_SECONDS) * 1000,
+        patternMs: knobs?.patternTimeoutMs ?? DEFAULT_PATTERN_TIMEOUT_MS,
       });
     }
     return info;
@@ -194,6 +196,7 @@ export function install(k: KernelContext): void {
       port,
       host: params.optionalString("host"),
       timeoutMs: Math.min(timeoutMs ?? seconds * 1000, READY_MAX_MS),
+      patternMs: knobs?.patternTimeoutMs ?? DEFAULT_PATTERN_TIMEOUT_MS,
     });
   });
   k.methods.define(AGENT_JOBS, (_raw, call): AgentJobIds => {
@@ -253,12 +256,16 @@ function starter(call: CallContext): CreatedBy {
   return call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" };
 }
 
-/** The regular expression of param `key`, if given; `bad_request` when it does not compile. */
-function pattern(params: Params, key: string): RegExp | undefined {
+/**
+ * The source of the regular expression of param `key`, if given; `bad_request` when it does not compile (compiling
+ * takes no time whatever the pattern: matching it runs in a worker, `jobs/pattern.ts`).
+ */
+function pattern(params: Params, key: string): string | undefined {
   const source = params.optionalString(key);
   if (source === undefined) return undefined;
   try {
-    return new RegExp(source);
+    new RegExp(source);
+    return source;
   } catch (error) {
     throw params.invalid(`\`${key}\` is not a regular expression: ${error instanceof Error ? error.message : error}`);
   }

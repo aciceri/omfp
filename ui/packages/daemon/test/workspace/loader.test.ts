@@ -68,6 +68,25 @@ test("a regex after an if condition stays text, and a division after parentheses
   expect(await ws.call("both")).toEqual([2, dirname(ws.initFile), 2]);
 });
 
+test("a division after a postfix ++ or -- stays code: later imports and import.meta are still rewritten", async () => {
+  const ws = workspace();
+  ws.write(join(ws.path, ".omfp", "helper.ts"), `export const value = 5;`);
+  ws.write(join(ws.path, ".omfp", "other.ts"), `export const value = 7;`);
+  ws.write(
+    ws.initFile,
+    [
+      `let up = 2; let down = 9;`,
+      // Read as a regular expression, the rest of each line would be text: its import and import.meta left alone.
+      `const half = up++ / 2; const helper = await import("./helper.ts"); const dir = import.meta.dir;`,
+      `const third = down-- / 3; const other = await import("./other.ts");`,
+      `const before = [++up / 2];`,
+      `export default (ctx) => { ctx.methods.define("ratios", () => [half, third, ...before, helper.value, other.value, dir]); };`,
+    ].join("\n"),
+  );
+  expect(await ws.start()).toEqual({ loaded: [ws.initFile], errors: [] });
+  expect(await ws.call("ratios")).toEqual([1, 3, 2, 5, 7, dirname(ws.initFile)]);
+});
+
 test("imports without a space or with comments before their specifier load from the copied graph", async () => {
   const ws = workspace();
   const omfp = join(ws.path, ".omfp");

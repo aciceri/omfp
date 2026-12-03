@@ -53,8 +53,9 @@ type PromptListener = (thread: ThreadRuntime, promptId: string) => void;
 const promptListeners = new WeakMap<KernelContext, Set<PromptListener>>();
 
 /**
- * Calls `listener` with every prompt a thread's host accepted for a run of its agent through `thread.prompt` or
- * `threads.create`'s first message, with the `promptId` answered, until the returned function is called.
+ * Calls `listener` with every prompt a thread's host accepted for a run of its agent through `thread.prompt`,
+ * `threads.create`'s first message or `thread.resume`, with the `promptId` answered, until the returned function is
+ * called.
  */
 export function onPromptAccepted(k: KernelContext, listener: PromptListener): () => void {
   let listeners = promptListeners.get(k);
@@ -65,6 +66,11 @@ export function onPromptAccepted(k: KernelContext, listener: PromptListener): ()
   listeners.add(listener);
   const registered = listeners;
   return () => registered.delete(listener);
+}
+
+/** Tells the {@link onPromptAccepted} listeners that `thread`'s host accepted the prompt `promptId`. */
+export function promptAccepted(k: KernelContext, thread: ThreadRuntime, promptId: string): void {
+  for (const listener of promptListeners.get(k) ?? []) listener(thread, promptId);
 }
 
 /** The listeners of {@link onWindowMessage}, per kernel. */
@@ -117,7 +123,7 @@ export async function promptThread(
   call?: CallContext,
 ): Promise<string> {
   const { promptId } = await thread.prompt(params);
-  for (const listener of promptListeners.get(k) ?? []) listener(thread, promptId);
+  promptAccepted(k, thread, promptId);
   admitMessage(k, thread, params.text, call);
   return promptId;
 }

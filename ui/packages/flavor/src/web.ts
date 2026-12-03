@@ -235,10 +235,12 @@ async function refusePrivate(url: URL): Promise<void> {
   }
 }
 
-/** Whether `address` (IPv4 or IPv6) is loopback, private, link-local, unique-local, CGNAT or unspecified. */
+/**
+ * Whether `address` (IPv4 or IPv6) is loopback, private, link-local, unique-local, CGNAT or unspecified. An IPv6
+ * address carrying an IPv4 one (IPv4-mapped `::ffff:0:0/96` in either notation, IPv4-compatible `::/96`, NAT64
+ * `64:ff9b::/96`) is judged by the IPv4 address it carries.
+ */
 export function isPrivateAddress(address: string): boolean {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
-  if (mapped !== undefined) return isPrivateAddress(mapped);
   if (isIP(address) === 4) {
     const [a = 0, b = 0] = address.split(".").map(Number);
     return (
@@ -251,10 +253,28 @@ export function isPrivateAddress(address: string): boolean {
       (a === 192 && b === 168)
     );
   }
-  const lower = address.toLowerCase();
-  return (
-    lower === "::" || lower === "::1" || lower.startsWith("fc") || lower.startsWith("fd") || /^fe[89ab]/.test(lower)
-  );
+  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = ipv6Groups(address);
+  const embedsIpv4 =
+    (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0 || g5 === 0xffff)) ||
+    (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0);
+  // `::` and `::1` carry 0.0.0.0 and 0.0.0.1: unspecified and loopback both fall under 0.0.0.0/8.
+  if (embedsIpv4) return isPrivateAddress(`${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`);
+  return (g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80;
+}
+
+/** The eight 16-bit groups of the IPv6 `address`: `::` expanded, a dotted IPv4 tail as two groups, a zone dropped. */
+function ipv6Groups(address: string): number[] {
+  let text = address.replace(/%.*$/, "");
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted !== null) {
+    const [a = 0, b = 0, c = 0, d = 0] = dotted.slice(1).map(Number);
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  const parse = (half: string | undefined) => (half ? half.split(":").map((group) => Number.parseInt(group, 16)) : []);
+  const head = parse(halves[0]);
+  const tail = parse(halves[1]);
+  return [...head, ...new Array<number>(8 - head.length - tail.length).fill(0), ...tail];
 }
 
 /** Declares `https://` and `http://`. */

@@ -26,14 +26,16 @@ export type AgentJob = {
 };
 
 /**
- * `agents.jobs` (AGT-461, AGT-462): how long `job_start`'s `ready` waits without its own `timeout`
- * (`readyTimeoutSeconds`, default 30), and how many lines matching a job's `notify` may come within how long
- * (`notifyMaxLines`, default 10, within `notifyWindowSeconds`, default 5) before its notices stop. Read when a job
- * starts.
+ * `agents.jobs` (AGT-460..AGT-462): how long `job_start`'s `ready` waits without its own `timeout`
+ * (`readyTimeoutSeconds`, default 30), how many lines matching a job's `notify` may come within how long
+ * (`notifyMaxLines`, default 10, within `notifyWindowSeconds`, default 5) before its notices stop, and how long a
+ * `notify` or `ready.log` pattern may take on one output line before it is given up (`patternTimeoutMs`, default 250).
+ * Read when a job starts.
  */
 export type AgentJobsSettings = {
   notifyMaxLines?: number | null;
   notifyWindowSeconds?: number | null;
+  patternTimeoutMs?: number | null;
   readyTimeoutSeconds?: number | null;
 };
 

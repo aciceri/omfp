@@ -28,8 +28,8 @@
  * Files are served at `<widgetBase>/<scope>/<name>/<version>/<absolute path>` (the scope's folders only: the workspace
  * folder, the user init file's folder and the folders of the declared modules), TypeScript and JSX compiled
  * (`compile.ts`), so relative imports resolve in the browser like on disk, anywhere in those folders. The topics and
- * the user scope's version follow the files: every folder holding a file of a module graph, or one a missing relative
- * import names, is watched, and a change publishes the new versions.
+ * the user scope's version follow the files: every folder holding a file of a module graph, or the nearest existing one
+ * of a missing entry or of a file a missing relative import names, is watched, and a change publishes the new versions.
  */
 
 import { existsSync, type FSWatcher, watch } from "node:fs";
@@ -348,8 +348,8 @@ export class ViewsHub {
   }
 
   /**
-   * Watches the folders of every file the workspace's modules load, and of every file their unresolved relative
-   * imports may name (its nearest existing folder), so creating it refreshes them.
+   * Watches the folders of every file the workspace's modules load, and of every missing entry or file their
+   * unresolved relative imports may name (its nearest existing folder), so creating it refreshes them.
    */
   #watch(workspace: WorkspaceRuntime): void {
     this.#watchFiles(workspace.id, [
@@ -362,7 +362,9 @@ export class ViewsHub {
   #watchFiles(scope: string, entries: readonly string[]): void {
     const files = entries.flatMap((entry) => this.files.graph(entry));
     const dirs = new Set(files.map((file) => dirname(file)));
-    for (const missing of this.files.missing(files)) {
+    const loaded = new Set(files);
+    const absent = entries.filter((entry) => !loaded.has(entry));
+    for (const missing of [...absent, ...this.files.missing(files)]) {
       let dir = dirname(missing);
       while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
       dirs.add(dir);

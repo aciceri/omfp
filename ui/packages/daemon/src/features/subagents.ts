@@ -23,6 +23,11 @@
  * - it is archived (AGT-425): a read-only child at once, an interactive one unless a window sent it something (the
  *   user took it over).
  *
+ * A child the last run left unfinished is followed again once the interrupted turns were resumed at start
+ * (`threads.autoResume`, DMN-1228): one whose host then runs goes on; any other ends `aborted` (nothing will run it),
+ * so no `task_wait` and no archive of its parent waits for it. A parent whose own turn was interrupted gets its
+ * children's results once its turn goes on (resumed, or any message), not as a message that would resume it.
+ *
  * Archiving or deleting a parent while children of it run is the same `conflict` as its agent's running jobs
  * (`threads/manage.ts`, `runningChildren`); its finished children go with it. Thread hosts ask `subagents.user_dir`
  * where the user's agent definitions are (`<config>/agents`).
@@ -49,6 +54,7 @@ import { lastAssistantText, SettledTimes, WaitCancels } from "./agents/wait.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import { copyStoredChoice, rememberCreatedChoice, rememberCreatedThinking } from "./auth/models.ts";
 import { agentJobsOf } from "./jobs.ts";
+import { resumedAtStart } from "./threads/interrupted.ts";
 import { checkChildDepth, onWindowMessage, promptThread } from "./threads.ts";
 
 const MIGRATIONS = [
@@ -98,7 +104,10 @@ interface Child {
   delivered: boolean;
   /** A window sent it something: the user owns it (AGT-425). */
   userMessaged: boolean;
-  /** Its task was accepted: from then on it may end (a child of an earlier daemon has been all along). */
+  /**
+   * Its task was accepted: from then on it may end. A child an earlier daemon left unfinished may once recovery
+   * followed it again (its host starting before its resumed turn does not end it).
+   */
   begun: boolean;
   /** The prompt of its task, when this daemon sent it (`omfp_thread_wait`'s machinery, AGT-345). */
   promptId: string | undefined;
@@ -218,6 +227,9 @@ class Subagents {
     // Before this feature's own listener: its prompts' ends are known when that listener runs.
     this.#settled = new SettledTimes(k);
     this.#load();
+    const unfinished = [...this.children.values()].filter((child) => child.status === null);
+    // The `threads` feature, installed before this one, resumes interrupted turns first.
+    if (unfinished.length > 0) void resumedAtStart(k).then(() => this.#recover(unfinished));
     k.threads.extendInit((thread) => {
       const child = this.children.get(thread.id);
       if (child === undefined) return {};
@@ -386,7 +398,7 @@ class Subagents {
         result: row.result === null ? null : (JSON.parse(row.result) as JsonObject),
         delivered: row.delivered !== 0,
         userMessaged: row.userMessaged !== 0,
-        begun: true,
+        begun: row.status !== null,
         promptId: undefined,
         toolCount: 0,
         currentToolIntent: undefined,
@@ -396,6 +408,22 @@ class Subagents {
         requests: undefined,
         noticed: false,
       });
+    }
+  }
+
+  /**
+   * The children the last run left unfinished, once interrupted turns were resumed: one whose host runs is followed as
+   * any (it may be done already); any other is ended `aborted`.
+   */
+  #recover(unfinished: readonly Child[]): void {
+    if (this.#closing) return;
+    for (const child of unfinished) {
+      const thread = this.k.threads.get(child.threadId);
+      if (child.status !== null || thread === undefined) continue;
+      if (thread.hostState === "running" || thread.hostState === "starting") {
+        child.begun = true;
+        this.#check(child, thread);
+      } else this.#end(child, thread, "aborted", "interrupted by a daemon restart and not resumed");
     }
   }
 
@@ -522,6 +550,8 @@ class Subagents {
    */
   #flush(parent: ThreadRuntime): void {
     if (this.#closing || parent.row.archivedAt !== null || this.#sending.has(parent.id)) return;
+    // An interrupted parent stays as the user left it: its results wait for its turn to go on.
+    if (parent.row.interruptedAt !== null) return;
     if (parent.hostState === "running" && !parent.state.settled) return;
     const pending = this.#pending(parent.id);
     if (pending.length === 0) return;

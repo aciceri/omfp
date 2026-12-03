@@ -5,7 +5,8 @@
  * specifier position: right after `from` or `import` (`import "x"`, `import"x"`), or after the `(` of `import(` and
  * `require(`, comments and spaces between them included. A `/` starts a regular expression where an operand is
  * expected (after an operator, an opening bracket, a comma, a keyword such as `return`, or the `)` that closes the
- * condition of `if`, `while`, `for` or `with`), as JavaScript's grammar decides; JSX text is read as code.
+ * condition of `if`, `while`, `for` or `with`), as JavaScript's grammar decides; a postfix `++` or `--` ends an
+ * operand, so a `/` after it divides. JSX text is read as code.
  */
 
 /** Keywords after which a `/` starts a regular expression. */
@@ -51,6 +52,9 @@ export function scanSource(source: string): SourceScan {
     beforeLast = last;
     last = value;
   };
+  /** Whether an operand is expected next: a `/` there starts a regular expression, a `++` or `--` is a prefix. */
+  const operandNext = () =>
+    last === "" || last === CONDITION_END || OPERATORS.includes(last) || BEFORE_OPERAND.test(last);
 
   /** Marks template text from `start` (a backtick or the `}` of an expression) up to the next `${` or backtick. */
   const templateText = (start: number): number => {
@@ -107,7 +111,13 @@ export function scanSource(source: string): SourceScan {
       i = templateText(i);
       continue;
     }
-    if (c === "/" && (last === "" || last === CONDITION_END || OPERATORS.includes(last) || BEFORE_OPERAND.test(last))) {
+    if ((c === "+" || c === "-") && next === c) {
+      // A postfix `++` or `--` closes its operand; a prefix one is an operator before the next operand.
+      token(operandNext() ? c : "x");
+      i += 2;
+      continue;
+    }
+    if (c === "/" && operandNext()) {
       const stop = skipRegex(source, i);
       text.fill(1, i, stop);
       i = stop;

@@ -69,16 +69,27 @@ class Background {
     if (!tracked.reported && !this.busy) this.flush();
   }
 
-  /** Lines of a running job matched its `notify`: they reach the session at once, steering a run that streams. */
+  /**
+   * Lines of a running job matched its `notify`: they reach the session at once, steering a run that streams. The last
+   * notice says why no more come: too many lines, or a pattern too slow on a line.
+   */
   notice(notice: BackgroundNotice): void {
     const label = notice.name === undefined ? notice.jobId : `${notice.jobId} (${notice.name})`;
+    const why =
+      notice.slowMs !== undefined
+        ? `Matching notify took over ${notice.slowMs} ms on one line, so it was given up`
+        : "Too many lines matched";
     const stopped = notice.stopped
-      ? `\n[Too many lines matched: no more notices for this job. Read it with read job://${notice.jobId}.]`
+      ? `[${why}: no more notices for this job. Read it with read job://${notice.jobId}.]`
       : "";
+    const text =
+      notice.lines.length === 0
+        ? `Background job ${label}: ${stopped}`
+        : `Background job ${label} printed:\n${notice.lines.join("\n")}${stopped === "" ? "" : `\n${stopped}`}`;
     this.pi?.sendMessage(
       {
         customType: JOB_MESSAGE,
-        content: [{ type: "text", text: `Background job ${label} printed:\n${notice.lines.join("\n")}${stopped}` }],
+        content: [{ type: "text", text }],
         display: true,
         details: { notice },
       },
@@ -328,6 +339,19 @@ function installTools(pi: ExtensionAPI, background: Background): void {
               },
             ],
             details: running,
+          };
+        }
+        if (answer.reason === "slow") {
+          const given = `its ready.log took over ${answer.slowMs} ms on one line of its output, so the wait gave it up`;
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Background job ${named}: ${given}. It keeps running; its end will arrive as a message.\n\n${describe(answer.job)}`,
+              },
+            ],
+            details: running,
+            isError: true,
           };
         }
         const seconds = (answer.waitedMs / 1000).toFixed(1);

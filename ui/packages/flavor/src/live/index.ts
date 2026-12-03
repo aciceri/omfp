@@ -10,22 +10,30 @@
  *   and the agent's answers into the voice's context. One call per thread, owned by the window that opened it
  *   (`caller.window`).
  * - `live.stop { threadId }`, the owner window closing (`window/closed`), the thread stopping, being archived or
- *   deleted (`thread/stopped`), the daemon stopping (`daemon/stopping`) or the plugin's disposal end it;
+ *   deleted (`thread/stopped`), the daemon stopping (`daemon/stopping`) or the plugin's disposal end it; a
+ *   `live.connect` still on its way gives up (its requests cancelled) and frees the thread for the next one at once;
  *   `live.mute { threadId, muted }` sets its `muted` phase.
  * - `live.state { threadId }` answers the thread's {@link LiveThread}; every change of it goes to the windows showing
  *   the thread as the `live` signal (`ctx.threads.signal`).
  * - `live.voice { voice? }` answers the voice of the next calls, and sets it until the daemon restarts (`:voice`).
  *
- * Options: `voice` (default `sol`) and `endpoint`, a stand-in realtime endpoint instead of Codex (default
- * `OMFP_LIVE_ENDPOINT`, see `transport.ts`); `live: false` leaves it all out, the mic button included.
+ * Options: `voice` (default `sol`), `endpoint`, a stand-in realtime endpoint instead of Codex (default
+ * `OMFP_LIVE_ENDPOINT`, see `transport.ts`), and `timeouts` of opening a call (signaling 30 s, sideband 15 s);
+ * `live: false` leaves it all out, the mic button included.
  */
 
 import { fileURLToPath } from "node:url";
 import type { Empty } from "@omfp/protocol";
 import { type Context, type FollowedThreadHandle, RpcFailure } from "../../../daemon/src/workspace/api.ts";
-import { LiveCall, NO_CODEX_LOGIN } from "./call.ts";
+import { LiveCall, liveErrorMessage, NO_CODEX_LOGIN } from "./call.ts";
 import { liveIdentity, liveInstructions, windowContext } from "./context.ts";
-import { environmentEndpoint, type LiveEndpoint } from "./transport.ts";
+import {
+  DEFAULT_LIVE_TIMEOUTS,
+  environmentEndpoint,
+  type LiveEndpoint,
+  type LiveTimeouts,
+  STOPPED_WHILE_CONNECTING,
+} from "./transport.ts";
 import type { LiveConnected, LiveThread } from "./types.ts";
 import { LIVE_SIGNAL, LIVE_VOICES, type LiveVoice } from "./window/names.ts";
 
@@ -35,6 +43,8 @@ export interface LiveOptions {
   voice?: LiveVoice;
   /** A stand-in realtime endpoint instead of Codex; default `OMFP_LIVE_ENDPOINT`'s, else Codex. */
   endpoint?: LiveEndpoint;
+  /** How long opening a call may take, in ms; signaling 30 s and sideband 15 s by default. */
+  timeouts?: Partial<LiveTimeouts>;
 }
 
 const DEFAULT_VOICE: LiveVoice = "sol";
@@ -63,9 +73,13 @@ function threadParams(method: string, params: unknown): { threadId: string; [key
 export function live(ctx: Context, options: LiveOptions = {}): void {
   let voice = options.voice === undefined ? DEFAULT_VOICE : voiceOf(options.voice, "live");
   const endpoint = options.endpoint ?? environmentEndpoint();
+  const timeouts: LiveTimeouts = { ...DEFAULT_LIVE_TIMEOUTS, ...options.timeouts };
   const calls = new Map<string, LiveCall>();
-  /** Threads whose `live.connect` is on its way: the slot is taken before anything is awaited. */
-  const connecting = new Set<string>();
+  /**
+   * Threads whose `live.connect` is on its way, by the window connecting: the slot is taken before anything is
+   * awaited, and `stopped` once stopping gave it up.
+   */
+  const connecting = new Map<string, { window: number; stopped: boolean }>();
   const errors = new Map<string, string>();
   const view = (threadId: string): LiveThread => ({
     session: calls.get(threadId)?.session ?? null,
@@ -81,8 +95,17 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
     if (token === undefined) throw new Error(NO_CODEX_LOGIN);
     return token;
   };
+  /** Ends the thread's call, or gives up its `live.connect` still on its way: the thread is free again at once. */
+  const stop = (threadId: string) => {
+    const opening = connecting.get(threadId);
+    if (opening !== undefined) {
+      opening.stopped = true;
+      connecting.delete(threadId);
+    }
+    calls.get(threadId)?.stop();
+  };
   const stopAll = () => {
-    for (const call of [...calls.values()]) call.stop();
+    for (const threadId of new Set([...calls.keys(), ...connecting.keys()])) stop(threadId);
   };
 
   ctx.window.load(WINDOW_MODULE);
@@ -99,12 +122,14 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
       const by = running === undefined ? "" : ` (${running.owner.client})`;
       throw new RpcFailure("conflict", `a live session is already running on this thread${by}`);
     }
-    connecting.add(threadId);
+    const opening = { window: caller.window, stopped: false };
+    connecting.set(threadId, opening);
     let call: LiveCall | undefined;
     let follow: FollowedThreadHandle | undefined;
     try {
       follow = await ctx.threads.follow(threadId, (event) => call?.threadEvent(event));
       const { workspaces } = await ctx.call("workspaces.list", {});
+      if (opening.stopped) throw new Error(liveErrorMessage(STOPPED_WHILE_CONNECTING));
       const workspace = workspaces.find((candidate) => candidate.id === follow?.summary.workspaceId);
       const about = {
         workspace: workspace?.name ?? "",
@@ -119,6 +144,7 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
         instructions: liveInstructions(about, follow.summary.title, follow.state),
         endpoint,
         codexAccess,
+        timeouts,
         prompt: (text, steer) =>
           ctx.call("thread.prompt", { threadId, text, ...(steer ? { behavior: "steer" as const } : {}) }),
         changed: () => signal(threadId),
@@ -139,15 +165,15 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
     } catch (error) {
       if (call === undefined) await follow?.stop();
       if (error instanceof RpcFailure) throw error;
-      const code = call === undefined ? "internal" : "omp_error";
+      const code = call === undefined && !opening.stopped ? "internal" : "omp_error";
       throw new RpcFailure(code, error instanceof Error ? error.message : String(error));
     } finally {
-      connecting.delete(threadId);
+      if (connecting.get(threadId) === opening) connecting.delete(threadId);
     }
   });
 
   ctx.methods.define("live.stop", (raw): Empty => {
-    calls.get(threadParams("live.stop", raw).threadId)?.stop();
+    stop(threadParams("live.stop", raw).threadId);
     return {};
   });
 
@@ -169,9 +195,11 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
   });
 
   ctx.on("window/closed", (windowId) => {
-    for (const call of [...calls.values()]) if (call.owner.window === windowId) call.stop();
+    const owned = [...calls.values()].filter((call) => call.owner.window === windowId).map((call) => call.threadId);
+    for (const [threadId, opening] of connecting) if (opening.window === windowId) owned.push(threadId);
+    for (const threadId of new Set(owned)) stop(threadId);
   });
-  ctx.on("thread/stopped", (threadId) => calls.get(threadId)?.stop());
+  ctx.on("thread/stopped", stop);
   ctx.on("daemon/stopping", stopAll);
   ctx.effect(() => stopAll, "live calls");
 }

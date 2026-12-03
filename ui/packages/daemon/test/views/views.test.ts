@@ -134,6 +134,19 @@ test("a missing relative import stops failing once the file exists: a new versio
 });
 
 // spec: DMN-985
+test("a widget entry missing at first is followed: creating it publishes a new version, compiled", async () => {
+  const init = 'export default (ctx) => { ctx.widgets.define("late", "../ui/late.tsx"); };\n';
+  // `ui/` holds no module, so only the missing entry's nearest existing folder makes it watched.
+  const t = await started({ ".omfp/init.ts": init, "ui/notes.txt": "later\n" });
+  const before = (await views(t, "the widget", (state) => state.widgets.length === 1)).widgets[0];
+  if (before === undefined) throw new Error("no widget");
+  writeFileSync(join(t.folder, "ui", "late.tsx"), "export default () => <p>late</p>;\n");
+  const after = (await views(t, "the new version", (state) => state.widgets[0]?.version !== before.version)).widgets[0];
+  if (after === undefined) throw new Error("no widget");
+  expect(await (await get(t, widgetPath(t, after))).text()).not.toContain("compileError");
+});
+
+// spec: DMN-985
 test("an import resolving to a renamed file follows it: saving the new file publishes a new version", async () => {
   const parent = 'import { helper } from "./helper";\nexport default () => <p>{helper}</p>;\n';
   const init = 'export default (ctx) => { ctx.widgets.define("parent", "../ui/parent.tsx"); };\n';

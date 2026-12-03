@@ -17,6 +17,8 @@ class FakeRealtime {
   closed = Promise.withResolvers<void>();
   #waiters = new Set<() => void>();
   status = 201;
+  /** While set, signaling waits for it before answering: a stalled endpoint. */
+  stall: Promise<void> | undefined;
   readonly server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -24,6 +26,7 @@ class FakeRealtime {
       const url = new URL(request.url);
       if (url.pathname === "/v1/realtime/calls" && request.method === "POST") {
         this.offers.push(await request.text());
+        await this.stall;
         if (this.status !== 201) return new Response("no capacity", { status: this.status });
         return new Response("answer-sdp", { status: 201, headers: { location: "/v1/realtime/calls/call_1" } });
       }
@@ -253,6 +256,45 @@ test("a refused signaling ends the call with a readable error", async () => {
   expect(JSON.stringify(refused)).toContain("live voice failed: Live endpoint signaling failed (503): no capacity");
   await signal("the failed call", (live) => live.session === null && typeof live.error === "string");
   expect(resultOf(await userCall("live.state", { threadId }))).toMatchObject({ session: null });
+});
+
+// spec: DMN-101
+test("stopping a call still opening cancels it and frees the thread at once", async () => {
+  const stalled = Promise.withResolvers<void>();
+  realtime.stall = stalled.promise;
+  const pending = userCall("live.connect", { threadId, sdpOffer: "stalled" });
+  await signal("the connecting call", phase("connecting"));
+  resultOf(await userCall("live.stop", { threadId }));
+  expect(resultOf(await userCall("live.state", { threadId }))).toEqual({ session: null, error: null });
+  // The stalled signaling never answered, yet the thread takes the next call.
+  realtime.stall = undefined;
+  const retry = resultOf(await userCall("live.connect", { threadId, sdpOffer: "again" })) as { sdpAnswer: string };
+  expect(retry.sdpAnswer).toBe("answer-sdp");
+  expect(await pending).toMatchObject({
+    ok: false,
+    error: { code: "omp_error", message: "live voice failed: the live session stopped while connecting" },
+  });
+  await signal("the listening call", phase("listening"));
+  stalled.resolve();
+  resultOf(await userCall("live.stop", { threadId }));
+});
+
+// spec: DMN-101, DMN-104
+test("a signaling that never answers gives up after the part's signaling timeout", async () => {
+  await daemon.stop();
+  const options = `{ endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} }, timeouts: { signalingMs: 100 } }`;
+  daemon = await FlavorDaemon.start(init(options));
+  threadId = await createThread(daemon.socket);
+  const stalled = Promise.withResolvers<void>();
+  realtime.stall = stalled.promise;
+  expect(await userCall("live.connect", { threadId, sdpOffer: "offer" })).toMatchObject({
+    ok: false,
+    error: { code: "omp_error", message: "live voice failed: live signaling timed out after 100 ms" },
+  });
+  stalled.resolve();
+  realtime.stall = undefined;
+  resultOf(await userCall("live.connect", { threadId, sdpOffer: "again" }));
+  resultOf(await userCall("live.stop", { threadId }));
 });
 
 // spec: UI-999

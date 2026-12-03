@@ -24,7 +24,19 @@ const CODEX_CLIENT_VERSION = "0.172.0";
 const LIVE_ORIGINATOR = "Codex Desktop";
 const CALL_ID = /^rtc_[\w-]+$/;
 const MAX_ERROR_BODY = 2_048;
-const SIDEBAND_TIMEOUT_MS = 15_000;
+
+/** How long opening a call may take, in ms: its signaling request, then its sideband's connection. */
+export interface LiveTimeouts {
+  /** The signaling request (the offer out, the SDP answer back); 30 s by default. */
+  signalingMs: number;
+  /** The sideband WebSocket's connection; 15 s by default. */
+  sidebandMs: number;
+}
+
+export const DEFAULT_LIVE_TIMEOUTS: LiveTimeouts = { signalingMs: 30_000, sidebandMs: 15_000 };
+
+/** Why opening fails when the call stopped meanwhile. */
+export const STOPPED_WHILE_CONNECTING = "the live session stopped while connecting";
 
 /** A custom realtime server replacing Codex. */
 export interface LiveEndpoint {
@@ -51,6 +63,9 @@ export interface LiveTransportOptions {
   endpoint: LiveEndpoint | undefined;
   /** The `openai-codex` access token, fresh; called only for Codex. */
   codexAccess(): Promise<string>;
+  timeouts: LiveTimeouts;
+  /** Aborted when the call stops: opening gives up, its requests cancelled. */
+  signal: AbortSignal;
   onEvent(event: LiveServerEvent): void;
   /** The sideband failed or closed while the call was open. */
   onFailure(message: string): void;
@@ -92,14 +107,22 @@ export class LiveTransport {
   }
 
   async #openSideband(url: string, headers: Record<string, string>): Promise<void> {
+    const { signal, timeouts } = this.options;
+    if (signal.aborted) throw new Error(STOPPED_WHILE_CONNECTING);
     // Bun's WebSocket takes request headers.
     const socket = new WebSocket(url, { headers } as unknown as string[]);
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     let opened = false;
-    const timeout = setTimeout(() => {
-      socket.close(1000, "connect timeout");
-      reject(new Error("the live sideband connection timed out"));
-    }, SIDEBAND_TIMEOUT_MS);
+    const give = (reason: string, why: string) => {
+      socket.close(1000, reason);
+      reject(new Error(why));
+    };
+    const timeout = setTimeout(
+      () => give("connect timeout", `the live sideband connection timed out after ${timeouts.sidebandMs} ms`),
+      timeouts.sidebandMs,
+    );
+    const stopped = () => give("stopped", STOPPED_WHILE_CONNECTING);
+    signal.addEventListener("abort", stopped, { once: true });
     socket.onopen = () => {
       opened = true;
       clearTimeout(timeout);
@@ -121,7 +144,12 @@ export class LiveTransport {
       this.#socket = undefined;
       this.options.onFailure(`the live sideband closed (${event.code})${event.reason ? `: ${event.reason}` : ""}`);
     };
-    await promise;
+    try {
+      await promise;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", stopped);
+    }
   }
 }
 
@@ -160,12 +188,11 @@ async function signalCodex(options: LiveTransportOptions): Promise<Signaled> {
   };
   const accountId = codexAccountId(token);
   if (accountId !== undefined) headers["chatgpt-account-id"] = accountId;
-  const response = await fetch(CODEX_SIGNALING_URL, {
+  const { response, answer } = await signalingRequest(options, CODEX_SIGNALING_URL, {
     method: "POST",
     headers: { ...headers, Accept: "*/*", "Content-Type": "application/json" },
     body: JSON.stringify({ sdp: options.sdpOffer, session: liveSessionPayload(options.instructions, options.voice) }),
   });
-  const answer = await response.text();
   if (!response.ok) throw new Error(`Codex live signaling failed (${response.status}): ${errorBody(answer, response)}`);
   if (answer.trim() === "") throw new Error("Codex live signaling returned an empty SDP answer");
   const callId = response.headers
@@ -175,6 +202,31 @@ async function signalCodex(options: LiveTransportOptions): Promise<Signaled> {
     .find((segment) => CALL_ID.test(segment));
   if (callId === undefined) throw new Error("Codex live signaling returned no valid call ID");
   return { answer, sidebandUrl: `wss://api.openai.com/v1/live/${encodeURIComponent(callId)}`, headers };
+}
+
+/**
+ * The signaling request `init` to `url` and its body, given up when the call stops (`options.signal`) or after
+ * `options.timeouts.signalingMs`.
+ */
+async function signalingRequest(
+  options: LiveTransportOptions,
+  url: string | URL,
+  init: RequestInit,
+): Promise<{ response: Response; answer: string }> {
+  const { signal, timeouts } = options;
+  try {
+    const response = await fetch(url, {
+      ...init,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeouts.signalingMs)]),
+    });
+    return { response, answer: await response.text() };
+  } catch (error) {
+    if (signal.aborted) throw new Error(STOPPED_WHILE_CONNECTING);
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new Error(`live signaling timed out after ${timeouts.signalingMs} ms`);
+    }
+    throw error;
+  }
 }
 
 /** `{base}/<path>`, keeping the base's query. */
@@ -187,13 +239,12 @@ function endpointUrl(baseUrl: string, path: string): URL {
 async function signalEndpoint(options: LiveTransportOptions, endpoint: LiveEndpoint): Promise<Signaled> {
   const headers: Record<string, string> =
     endpoint.apiKey === undefined ? {} : { Authorization: `Bearer ${endpoint.apiKey}` };
-  const response = await fetch(endpointUrl(endpoint.baseUrl, "realtime/calls"), {
+  const { response, answer } = await signalingRequest(options, endpointUrl(endpoint.baseUrl, "realtime/calls"), {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/sdp" },
     body: options.sdpOffer,
     redirect: "error",
   });
-  const answer = await response.text();
   if (!response.ok) {
     throw new Error(`Live endpoint signaling failed (${response.status}): ${errorBody(answer, response)}`);
   }

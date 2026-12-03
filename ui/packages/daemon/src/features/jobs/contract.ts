@@ -33,19 +33,23 @@ export interface BackgroundNotice {
   command: string;
   /** The matching lines since the last notice, each cut to {@link NOTICE_LINE_CHARS}. */
   lines: string[];
-  /** Too many lines matched: this is the job's last notice. */
+  /** Too many lines matched, or matching took too long: this is the job's last notice. */
   stopped: boolean;
+  /** Matching one line took longer than this many ms (`agents.jobs.patternTimeoutMs`): why the notices stopped. */
+  slowMs?: number;
 }
 
 /** Characters of a notified line kept. */
 export const NOTICE_LINE_CHARS = 500;
 /**
  * Without the workspace's `agents.jobs`: more than this many lines matching `notify` within this many seconds stop the
- * job's notices (`notifyMaxLines`, `notifyWindowSeconds`), and `ready` waits this many seconds (`readyTimeoutSeconds`).
+ * job's notices (`notifyMaxLines`, `notifyWindowSeconds`), `ready` waits this many seconds (`readyTimeoutSeconds`), and
+ * a `notify` or `ready.log` pattern taking longer than this many ms on one line is given up (`patternTimeoutMs`).
  */
 export const DEFAULT_NOTIFY_MAX_LINES = 10;
 export const DEFAULT_NOTIFY_WINDOW_SECONDS = 5;
 export const DEFAULT_READY_TIMEOUT_SECONDS = 30;
+export const DEFAULT_PATTERN_TIMEOUT_MS = 250;
 
 /**
  * Thread host → kernel (`kernel.call`, as the thread's agent): `JobReadyParams` → {@link JobReady}, once the job is
@@ -66,12 +70,13 @@ export interface JobReadyParams {
 }
 
 /**
- * Result of {@link AGENT_JOB_READY}: ready (the matching line, or the port), else why not, how long it waited and the
- * job as it is.
+ * Result of {@link AGENT_JOB_READY}: ready (the matching line, or the port), else why not (`slow`: `log` took longer
+ * than `slowMs` on one line and was given up, without a `port` to wait for), how long it waited and the job as it is.
  */
 export type JobReady =
   | { ready: true; line?: string; port?: number }
-  | { ready: false; reason: "timeout" | "ended"; waitedMs: number; job: JobOutput };
+  | { ready: false; reason: "timeout" | "ended"; waitedMs: number; job: JobOutput }
+  | { ready: false; reason: "slow"; slowMs: number; waitedMs: number; job: JobOutput };
 
 /** The custom message type of the ends of jobs that wake the agent (AGT-324). */
 export const JOB_MESSAGE = "omfp_job";

@@ -1,0 +1,139 @@
+#!/usr/bin/env bun
+/**
+ * The `omfp` command (D-15, D-25), on Bun:
+ *
+ * - `omfp daemon <daemon args>` runs the TypeScript daemon (`OMFP_DAEMON_BIN`, else `omfp-daemon` beside the launcher
+ *   or on `PATH`) in the foreground, with `--tray` under the tray icon of the desktop shell (DMN-128);
+ * - `omfp desktop [options] [-- <daemon args>]` opens a desktop window on the local daemon, or another one with
+ *   `--connect` (M7);
+ * - `omfp theme set <file>` sets the UI theme of a running daemon (UI-091).
+ *
+ * The desktop shell is an Electron app (`ui/packages/desktop`, `src/shell/main.ts`): `OMFP_ELECTRON`, else
+ * `electron` on `PATH`, runs it.
+ */
+
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { currentProgram, note } from "./daemon.ts";
+import { resolveTarget, setTheme } from "./remote.ts";
+
+const USAGE = `usage: omfp daemon [--tray] [<daemon args>]
+       omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>] [--thread <id> | --workspace <ws>
+                    [--prompt <text>]] [--view <id>] [-- <daemon args>]
+       omfp theme set <file> [--daemon <url>] [--token <token>] [--data-dir <dir>]
+       omfp --version`;
+
+/** The workspace version (ui/package.json). */
+export function version(): string {
+  const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../package.json"), "utf8")) as {
+    version?: string;
+  };
+  return manifest.version ?? "0.0.0";
+}
+
+/** Runs `command` with `args`, its output this process's, passing on the stop signals; resolves with its status. */
+async function run(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  const child = spawn(command, args, { stdio: "inherit", env });
+  const forward = (signal: NodeJS.Signals) => () => child.kill(signal === "SIGHUP" ? "SIGTERM" : signal);
+  const handlers = (["SIGTERM", "SIGINT", "SIGHUP"] as const).map((signal) => {
+    const handler = forward(signal);
+    process.on(signal, handler);
+    return () => process.off(signal, handler);
+  });
+  const exited = Promise.withResolvers<number>();
+  child.once("error", (error) => {
+    note(`omfp: cannot run ${command}: ${error.message}`);
+    exited.resolve(127);
+  });
+  child.once("exit", (code, signal) => exited.resolve(code ?? 128 + (signal === "SIGINT" ? 2 : 15)));
+  try {
+    return await exited.promise;
+  } finally {
+    for (const off of handlers) off();
+  }
+}
+
+/** The Electron command line of the desktop shell in `mode` (`desktop`, `tray`). */
+export function shellCommand(mode: "desktop" | "tray", args: string[]): [string, string[]] {
+  const electron = process.env.OMFP_ELECTRON || "electron";
+  return [electron, [resolve(import.meta.dirname, ".."), mode, ...args]];
+}
+
+/** The value of `--name value` / `--name=value` in `args`, and `args` without it. */
+function take(args: string[], name: string): [string | undefined, string[]] {
+  const rest: string[] = [];
+  let value: string | undefined;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] ?? "";
+    if (arg === `--${name}`) {
+      value = args[at + 1];
+      if (value === undefined) throw new Error(`--${name} needs a value`);
+      at += 1;
+    } else if (arg.startsWith(`--${name}=`)) value = arg.slice(name.length + 3);
+    else rest.push(arg);
+  }
+  return [value, rest];
+}
+
+async function themeSet(args: string[]): Promise<number> {
+  const [daemon, afterDaemon] = take(args, "daemon");
+  const [token, afterToken] = take(afterDaemon, "token");
+  const [dataDir, rest] = take(afterToken, "data-dir");
+  const [file, ...extra] = rest;
+  if (file === undefined || extra.length > 0 || file.startsWith("--")) throw new Error(USAGE);
+  const css = readFileSync(file, "utf8");
+  const target = await resolveTarget({
+    ...(daemon === undefined ? {} : { daemon }),
+    ...(token === undefined ? {} : { token }),
+    ...(dataDir === undefined ? {} : { dataDir }),
+  });
+  await setTheme(target, css);
+  console.log(`theme set from ${file} on ${target.url}`);
+  return 0;
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const [command, ...args] = argv;
+  switch (command) {
+    case "daemon": {
+      const tray = args.includes("--tray");
+      const daemonArgs = args.filter((arg) => arg !== "--tray");
+      if (!tray) return run(currentProgram(), daemonArgs);
+      const [electron, shellArgs] = shellCommand("tray", daemonArgs);
+      return run(electron, shellArgs, { ...process.env, OMFP_DAEMON_BIN: currentProgram() });
+    }
+    case "desktop": {
+      const [electron, shellArgs] = shellCommand("desktop", args);
+      return run(electron, shellArgs, { ...process.env, OMFP_DAEMON_BIN: currentProgram() });
+    }
+    case "theme": {
+      const [sub, ...rest] = args;
+      if (sub !== "set") throw new Error(USAGE);
+      return themeSet(rest);
+    }
+    case "--version":
+    case "-V":
+      console.log(`omfp ${version()}`);
+      return 0;
+    case "--help":
+    case "-h":
+    case "help":
+      console.log(USAGE);
+      return 0;
+    default:
+      throw new Error(USAGE);
+  }
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (error: unknown) => {
+      note(
+        `omfp${process.argv[2] === undefined ? "" : ` ${process.argv[2]}`}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      process.exit(error instanceof Error && error.message === USAGE ? 2 : 1);
+    },
+  );
+}

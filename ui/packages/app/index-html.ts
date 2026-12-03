@@ -20,7 +20,7 @@ export const FAVICONS: readonly { source: string; name: string; link: string }[]
  */
 export const APP_ICONS: readonly { source: string; name: string; size: number }[] = [
   { source: "docs/brand/app-icon-192.png", name: "app-icon-192.png", size: 192 },
-  { source: "crates/omfp/icons/icon.png", name: "app-icon-512.png", size: 512 },
+  { source: "ui/packages/desktop/icons/icon.png", name: "app-icon-512.png", size: 512 },
 ];
 
 /** Where the bundle serves {@link webManifest}. */

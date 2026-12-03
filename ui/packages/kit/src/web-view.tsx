@@ -185,6 +185,33 @@ export interface WebViewHandle {
    * over 1 MiB of JSON is dropped); in a frame, `postMessage(data, "*")` to its window.
    */
   post(data: unknown): void;
+  /**
+   * Finds `text` in the page (UI-685) and selects the match after the active one (`next`; backwards with `forward:
+   * false`); answers how many matches there are and which is active, or `null` where the window cannot find (a frame).
+   */
+  find(text: string, options?: WebViewFindOptions): Promise<WebViewFound | null>;
+  /** Ends a find, clearing its selection. */
+  stopFind(): void;
+  /**
+   * Adds `css` to the page it shows now (native views only: a frame ignores it). The next page loses it: `scripts`
+   * restyle every page.
+   */
+  insertCSS(css: string): Promise<void>;
+}
+
+/** How {@link WebViewHandle.find} looks. */
+export interface WebViewFindOptions {
+  /** Backwards when `false`. */
+  forward?: boolean;
+  matchCase?: boolean;
+  /** The next match of the same text, rather than a new find. */
+  next?: boolean;
+}
+
+/** What {@link WebViewHandle.find} found: the matches, and the 1-based active one (0: none). */
+export interface WebViewFound {
+  matches: number;
+  active: number;
 }
 
 export interface WebViewProps extends Omit<HTMLAttributes<HTMLElement>, "title" | "children" | "onLoad"> {
@@ -248,11 +275,17 @@ function bridge(): Record<string, unknown> | undefined {
 }
 
 /** Hands `command` for the native view of placeholder `id` to the window's script (UI-685, UI-688). */
-function command(id: string, name: "reload" | "back" | "forward" | "focus" | "blur"): void {
-  const send = bridge()?.command;
+function command(id: string, name: "reload" | "back" | "forward" | "focus" | "blur" | "stopFind"): void {
+  const send = name === "stopFind" ? bridge()?.stopFind : bridge()?.command;
   if (typeof send === "function") {
     send(id, name);
   }
+}
+
+/** What the window's script answers for `find` or `insertCSS` on the native view of placeholder `id`. */
+async function ask(id: string, name: "find" | "insertCSS", ...args: unknown[]): Promise<unknown> {
+  const send = bridge()?.[name];
+  return typeof send === "function" ? await send(id, ...args) : null;
 }
 
 /** Hands the window's script the widget's message for the page of placeholder `id` (UI-687). */
@@ -430,6 +463,20 @@ export function WebView({
           return;
         }
         frameRef.current?.contentWindow?.postMessage(data, "*");
+      },
+      find: async (text: string, options?: WebViewFindOptions) => {
+        if (!native) return null;
+        const found = await ask(id, "find", text, options ?? {});
+        if (typeof found !== "object" || found === null) return null;
+        const matches: unknown = Reflect.get(found, "matches");
+        const active: unknown = Reflect.get(found, "active");
+        return typeof matches === "number" && typeof active === "number" ? { matches, active } : null;
+      },
+      stopFind: () => {
+        if (native) command(id, "stopFind");
+      },
+      insertCSS: async (css: string) => {
+        if (native) await ask(id, "insertCSS", css);
       },
     }),
     [native, id, checkFrameFocus],

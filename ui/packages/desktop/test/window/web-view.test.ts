@@ -1,0 +1,328 @@
+/**
+ * The widgets' web pages in the Electron window (UI-682..UI-698, UI-1007, UI-791): a widget (`fixtures/
+ * web-view-widget.tsx`) shows a local test page through the kit's `WebView`, and the test drives the window's page and
+ * the widget's page over CDP (Chromium's `--remote-debugging-port=0`, a test-only switch), and the agents' relay
+ * through the daemon (`@omfp/browser`, `connect: "desktop"`).
+ */
+
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Server, Subprocess } from "bun";
+import { Browser } from "../../../browser/src/browser.ts";
+import { Cdp as BrowserCdp } from "../../../browser/src/cdp.ts";
+import { type Daemon, startDaemon } from "../../../daemon/src/kernel/daemon.ts";
+import { Connection } from "../../src/remote.ts";
+import { type Cdp, cdp, isolated, onVirtualDisplay, shellCommand, temporary, until, WEB } from "./harness.ts";
+
+onVirtualDisplay();
+
+const PAGE_SCRIPT = `
+  window.__pageScriptRan = true;
+  window.__sawInjectedFirst = !!window.__testInjected;
+  addEventListener("DOMContentLoaded", () => {
+    const out = document.getElementById("out");
+    document.getElementById("button").addEventListener("click", () => { out.textContent = "clicked"; });
+    document.getElementById("push").addEventListener("click", () => history.pushState({}, "", "/pushed"));
+    document.getElementById("popup").addEventListener("click", () => {
+      window.popped = window.open("/two", "login", "popup,width=400,height=300");
+      out.textContent = "popup " + (window.popped ? "returned a window" : "null");
+    });
+  });`;
+
+/** The widget's script (UI-687): what the webbrowser widget's adblock, userstyles and control scripts do. */
+const SCRIPT = `(() => {
+  if (window.__testInjected) return;
+  window.__testInjected = { href: location.href, top: window === top, readyState: document.readyState, pageRanBefore: !!window.__pageScriptRan };
+  if (window.omfp) {
+    window.omfp.listen((message) => {
+      if (message.type === "ping") window.omfp.post({ type: "pong", href: location.href });
+    });
+    window.omfp.post({ type: "hello", top: window === top, href: location.href });
+  }
+})();`;
+
+function page(port: number, title: string, body: string): Response {
+  return new Response(
+    `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>` +
+      `<script nonce="test">${PAGE_SCRIPT}</script></head><body>` +
+      `<h1>${title}</h1><p><button id="button">Click me</button> <button id="push">push</button> ` +
+      `<button id="popup">popup</button></p><p id="out">-</p>` +
+      `<p><a id="link" href="/two">a link</a> <a id="blank" href="/three" target="_blank">blank</a> ` +
+      `<a id="download" href="/notes.txt" download>download</a></p>${body}</body></html>`,
+    {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": `default-src 'self'; script-src 'nonce-test'; frame-src http://localhost:${port}`,
+      },
+    },
+  );
+}
+
+let pages: Server<undefined>;
+let daemon: Daemon;
+let shell: Subprocess;
+let window: Cdp;
+let home: { path: string; dispose(): void };
+let devtools: number;
+
+beforeAll(async () => {
+  pages = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const { pathname } = new URL(request.url);
+      const port = pages.port ?? 0;
+      if (pathname === "/") {
+        return page(port, "Test page", `<iframe id="frame" src="http://localhost:${port}/frame"></iframe>`);
+      }
+      if (pathname === "/notes.txt") return new Response("notes\n", { headers: { "content-type": "text/plain" } });
+      return page(port, pathname.slice(1), "");
+    },
+  });
+  home = temporary();
+  daemon = await startDaemon({
+    dataDir: join(home.path, "daemon"),
+    home: join(home.path, "workspaces"),
+    configDir: join(home.path, "config"),
+    webDir: WEB,
+  });
+  const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
+  const workspace = (await protocol.call("workspaces.create", { name: "web" })) as { id: string };
+  const thread = (await protocol.call("threads.create", { workspace: { id: workspace.id }, title: "Web" })) as {
+    id: string;
+  };
+  await protocol.call("views.mount", {
+    workspaceId: workspace.id,
+    id: "page",
+    view: "web",
+    code: readFileSync(join(import.meta.dir, "fixtures", "web-view-widget.tsx"), "utf8"),
+    props: { url: `http://127.0.0.1:${pages.port}/`, scripts: [SCRIPT], windows: true },
+  });
+  protocol.close();
+  const base = daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, "");
+  const data = join(home.path, "desktop");
+  shell = Bun.spawn(
+    shellCommand(
+      [
+        "desktop",
+        "--connect",
+        base,
+        "--token",
+        daemon.token,
+        "--data-dir",
+        data,
+        "--thread",
+        thread.id,
+        "--view",
+        "web",
+      ],
+      ["--remote-debugging-port=0"],
+    ),
+    { env: isolated(home.path), stdout: "pipe", stderr: "pipe" },
+  );
+  const active = join(data, "electron", "DevToolsActivePort");
+  devtools = await until(
+    "the DevTools port",
+    () => existsSync(active) && Number(readFileSync(active, "utf8").split("\n")[0]),
+    60_000,
+  );
+  window = await attach((target) => target.type === "page" && target.url.startsWith(base), "the window's page");
+  await until("the widget's page", () => guest().catch(() => undefined), 60_000);
+}, 120_000);
+
+afterAll(async () => {
+  window?.close();
+  shell?.kill("SIGTERM");
+  await shell?.exited;
+  await daemon?.stop();
+  pages?.stop(true);
+  home?.dispose();
+});
+
+type Target = { type: string; url: string; webSocketDebuggerUrl: string };
+
+async function targets(): Promise<Target[]> {
+  return (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json() as Promise<Target[]>;
+}
+
+async function attach(match: (target: Target) => boolean, what: string): Promise<Cdp> {
+  const target = await until(what, async () => (await targets()).find(match));
+  return cdp(target.webSocketDebuggerUrl);
+}
+
+/** The widget's page (a `<webview>` guest) as it is now. */
+async function guest(): Promise<Cdp> {
+  const found = (await targets()).find(
+    (target) => target.type === "webview" && target.url.includes(`127.0.0.1:${pages.port}`),
+  );
+  if (found === undefined) throw new Error("no widget page");
+  return cdp(found.webSocketDebuggerUrl);
+}
+
+/** The widget's log: one `{ kind, value }` per callback. */
+async function log(): Promise<{ kind: string; value: unknown }[]> {
+  const text = await window.evaluate<string>(`document.querySelector("[data-test-log]")?.textContent ?? ""`);
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { kind: string; value: unknown });
+}
+
+async function logged(kind: string, test: (value: unknown) => boolean = () => true): Promise<unknown> {
+  return until(
+    `a ${kind} in the widget's log`,
+    async () => (await log()).find((entry) => entry.kind === kind && test(entry.value))?.value,
+  );
+}
+
+/** A field of a logged value. */
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
+const ends = (key: string, suffix: string) => (value: unknown) => String(field(value, key) ?? "").endsWith(suffix);
+
+const press = (name: string) => window.evaluate(`document.querySelector('[data-test="${name}"]').click()`, true);
+
+// spec: UI-682, UI-687
+test("the widget's scripts run first in every frame, under the page's CSP, and talk with the widget", async () => {
+  const page = await guest();
+  const top = await page.evaluate<{ readyState: string; pageRanBefore: boolean; top: boolean }>(
+    "window.__testInjected",
+  );
+  expect(top).toMatchObject({ readyState: "loading", pageRanBefore: false, top: true });
+  expect(await page.evaluate("window.__sawInjectedFirst")).toBe(true);
+  const frame = await attach((target) => target.type === "iframe" && target.url.includes("localhost"), "the frame");
+  expect(await frame.evaluate("window.__testInjected?.top")).toBe(false);
+  frame.close();
+  // window.omfp.post → onMessage, from the page and from its cross-site frame.
+  await logged("message", (value) => field(value, "type") === "hello" && field(value, "top") === true);
+  await logged("message", (value) => field(value, "type") === "hello" && !field(value, "top"));
+  // The handle's post → window.omfp.listen.
+  await press("post");
+  await logged("message", (value) => field(value, "type") === "pong");
+  page.close();
+}, 60_000);
+
+// spec: UI-685, UI-670
+test("the widget follows the page's navigations and loads, and moves it back and forward", async () => {
+  const page = await guest();
+  await logged("load");
+  await page.evaluate(`document.getElementById("push").click()`, true);
+  await logged("navigate", ends("url", "/pushed"));
+  await page.evaluate(`document.getElementById("link").click()`, true);
+  const two = await logged("navigate", ends("url", "/two"));
+  expect(field(two, "canGoBack")).toBe(true);
+  page.close();
+  await press("back");
+  await until(
+    "the page back on /pushed",
+    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/pushed",
+  );
+  await press("forward");
+  await until(
+    "the page forward on /two",
+    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/two",
+  );
+  // The daemon's own pages never show in a widget (UI-671).
+  const now = await guest();
+  await now.evaluate(`location.href = ${JSON.stringify(daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, ""))}`);
+  // Nothing to await: a refused navigation leaves no trace but the page staying where it was.
+  await Bun.sleep(500);
+  expect(await (await guest()).evaluate("location.pathname")).toBe("/two");
+  await press("back");
+  await press("back");
+  await until(
+    "the first page again",
+    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/",
+  );
+}, 60_000);
+
+// spec: UI-696, UI-698
+test("new windows go to the widget, and a popup keeps its opener in a view the widget adopts", async () => {
+  const page = await guest();
+  await page.evaluate(`document.getElementById("blank").click()`, true);
+  const blank = await logged("open", ends("url", "/three"));
+  expect(field(blank, "userGesture")).toBe(true);
+  expect(field(blank, "popup")).toBeUndefined();
+  expect(await page.evaluate("location.pathname")).not.toBe("/three");
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  const request = await logged("open", (value) => typeof field(value, "popup") === "string");
+  expect(String(field(request, "url"))).toEndWith("/two");
+  expect(await page.evaluate(`document.getElementById("out").textContent`)).toBe("popup returned a window");
+  // The adopted popup: its opener kept, its opener's scripts run, posting to the adopting `WebView`.
+  const popup = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the popup");
+  expect(await popup.evaluate("!!window.opener")).toBe(true);
+  expect(await popup.evaluate("window.__testInjected?.top")).toBe(true);
+  await logged("popup-message", (value) => field(value, "type") === "hello");
+  await logged("popup-navigate", ends("url", "/two"));
+  // The opener closes it: the adopting `WebView` hears it.
+  await page.evaluate("window.popped.close()");
+  await logged("popup-close");
+  popup.close();
+  page.close();
+}, 60_000);
+
+// spec: UI-1007, UI-688
+test("a right click in the page opens omfp's menu, and the widget hands the page the keys and takes them back", async () => {
+  const page = await guest();
+  const at = await page.evaluate<{ x: number; y: number }>(
+    `(() => { const b = document.getElementById("link").getBoundingClientRect(); return { x: b.x + 5, y: b.y + 5 }; })()`,
+  );
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "right", clickCount: 1 });
+  }
+  const menu = await logged("menu", (value) => typeof field(value, "link") === "string");
+  expect(String(field(menu, "link"))).toEndWith("/two");
+  expect(field(menu, "editable")).toBe(false);
+  await window.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  await press("focus");
+  await logged("focus", (value) => value === true);
+  await press("blur");
+  await logged("focus", (value) => value === false);
+  page.close();
+}, 60_000);
+
+// spec: UI-685
+test("the widget finds text in the page and restyles it", async () => {
+  await press("find");
+  expect(await logged("found")).toEqual({ matches: 1, active: 1 });
+  await press("css");
+  await logged("css");
+  const page = await guest();
+  expect(await page.evaluate("getComputedStyle(document.body).borderTopColor")).toBe("rgb(1, 2, 3)");
+  page.close();
+}, 60_000);
+
+// spec: UI-791
+test("downloads land in Downloads, numbered rather than replaced", async () => {
+  const page = await guest();
+  await page.evaluate(`document.getElementById("download").click()`, true);
+  await page.evaluate(`document.getElementById("download").click()`, true);
+  const downloads = join(home.path, "Downloads");
+  const files = await until("two downloads", () => {
+    const names = existsSync(downloads) ? readdirSync(downloads).filter((name) => !name.endsWith(".crdownload")) : [];
+    return names.length >= 2 ? names.sort() : undefined;
+  });
+  expect(files).toEqual(["notes (1).txt", "notes.txt"]);
+  page.close();
+}, 60_000);
+
+test("agents drive the widget's page through the daemon's relay", async () => {
+  const relay = await until("the relay", () =>
+    BrowserCdp.connect(daemon.cdpUrl).then(
+      (connection) => connection,
+      () => undefined,
+    ),
+  );
+  const browser = new Browser(relay);
+  await browser.adopt("test");
+  const tab = browser.tabs().find((info) => info.url.includes(`127.0.0.1:${pages.port}`));
+  expect(tab).toBeDefined();
+  const handle = browser.tab(tab?.id);
+  await browser.click(handle, { selector: "#button" }, "click");
+  expect(await browser.evaluate(handle, `document.getElementById("out").textContent`, "evaluate")).toContain("clicked");
+  // It opens no page of its own.
+  expect(browser.open("https://example.com/", "open")).rejects.toThrow("opens and closes no page");
+  await browser.closeAll();
+  relay.close();
+}, 60_000);

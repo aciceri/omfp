@@ -6,7 +6,7 @@ sidebar:
 ---
 
 omfp is one **daemon** (TypeScript on Bun) and any number of **windows**: the web UI in a browser or on a phone, and
-the desktop app, a small Tauri shell around the same web UI. Windows only talk to the daemon, over one WebSocket each;
+the desktop app, a small Electron shell around the same web UI. Windows only talk to the daemon, over one WebSocket each;
 the daemon runs pi in process.
 
 ```mermaid
@@ -14,7 +14,7 @@ flowchart LR
   subgraph windows["Windows"]
     browser["Browser"]
     phone["Phone"]
-    desktop["Desktop app (Tauri)"]
+    desktop["Desktop app (Electron)"]
   end
   subgraph daemon["Daemon (Bun)"]
     kernel["Kernel<br/>protocol · store · supervisor"]

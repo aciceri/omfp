@@ -1,0 +1,14 @@
+{
+  "name": "@omfp/desktop",
+  "license": "GPL-3.0-or-later",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/shell/main.ts",
+  "bin": {
+    "omfp": "./src/cli.ts"
+  },
+  "devDependencies": {
+    "electron": "45.4.1"
+  }
+}

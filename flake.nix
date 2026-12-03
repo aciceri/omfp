@@ -230,10 +230,11 @@
               bun2nix
               pkgs.biome
 
-              # pi's `find` and `grep` tools run these from PATH (the daemon sets PI_OFFLINE: no download); its
-              # tools and the daemon run git.
+              # pi's `find` and `grep` tools and omfp's `ast_grep`/`ast_edit` run these from PATH (the daemon sets
+              # PI_OFFLINE: no download); its tools and the daemon run git.
               pkgs.fd
               pkgs.ripgrep
+              pkgs.ast-grep
               pkgs.git
 
               # Utilities

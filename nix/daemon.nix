@@ -1,8 +1,9 @@
 # ENV-068: the TypeScript daemon (ui/packages/daemon, D-25) as `bin/omfp-daemon`: Bun running the daemon's sources,
 # installed with their dependencies from the same Bun install cache as the dev shell (`bunDeps`, built from
 # ui/bun.nix), and serving the release web bundle (`--web`, which a later `--web` replaces). pi's `find` and `grep`
-# tools run fd and ripgrep from PATH (never downloading them, PI_OFFLINE), and its tools and the daemon run git: fd and
-# ripgrep first on PATH, git last, so the user's own git wins. `bin/omfp` runs the same daemon as `omfp daemon` does
+# tools run fd and ripgrep from PATH (never downloading them, PI_OFFLINE), omfp's `ast_grep`/`ast_edit` run ast-grep,
+# and its tools and the daemon run git: fd, ripgrep and ast-grep first on PATH, git last, so the user's own git wins.
+# `bin/omfp` runs the same daemon as `omfp daemon` does
 # in the desktop package, so the systemd unit and the home-manager module work with either package (ENV-066, ENV-067).
 #
 # Not a `bun build --compile` executable: the daemon loads workspace and user init files at run time, rewriting their
@@ -16,6 +17,7 @@
   makeWrapper,
   fd,
   ripgrep,
+  ast-grep,
   gitMinimal,
   web,
   version,
@@ -69,6 +71,7 @@ stdenvNoCC.mkDerivation {
         lib.makeBinPath [
           fd
           ripgrep
+          ast-grep
         ]
       } \
       --suffix PATH : ${lib.makeBinPath [ gitMinimal ]}

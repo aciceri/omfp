@@ -76,7 +76,9 @@ export class Host {
 
   /**
    * Starts the host and waits for its `init` to answer; a second call while starting waits for the same start. The
-   * worker a `stop` let drain goes first: both would otherwise work on the same state (a thread's session file).
+   * worker a `stop` let drain goes first: both would otherwise work on the same state (a thread's session file). A
+   * start a `stop` cancelled (while it waited for that drain or spawned) fails with `host_restarted`: what waited for
+   * it must not go on as if the host ran.
    */
   start(): Promise<void> {
     if (this.current === "running") return Promise.resolve();
@@ -86,10 +88,15 @@ export class Host {
     const generation = this.generation;
     return this.track(
       this.drained.then(async () => {
-        // Stopped while the previous worker drained: this start is over, as one stopped while spawning.
-        if (generation === this.generation) await this.spawn();
+        if (generation !== this.generation) throw this.cancelled();
+        await this.spawn();
       }),
     );
+  }
+
+  /** The failure of a start a `stop` (or a newer start) took over. */
+  private cancelled(): RpcFailure {
+    return new RpcFailure(HOST_RESTARTED, `${this.spec.name} was stopped while starting`);
   }
 
   /** Makes `start` the one later calls wait for, until it settles or a newer start replaces it. */
@@ -184,9 +191,9 @@ export class Host {
     let value: unknown;
     try {
       await deadline(ready, this.spec.deadlineMs, `${this.spec.name} did not start within ${this.spec.deadlineMs} ms`);
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) throw this.cancelled();
       const init = typeof this.spec.init === "function" ? await this.spec.init() : this.spec.init;
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) throw this.cancelled();
       value = await endpoint.call("init", init, this.spec.deadlineMs);
     } catch (error) {
       if (generation === this.generation) {
@@ -194,7 +201,7 @@ export class Host {
       }
       throw error;
     }
-    if (generation !== this.generation) return;
+    if (generation !== this.generation) throw this.cancelled();
     this.current = "running";
     this.heartbeat = setInterval(() => this.ping(generation, endpoint), this.spec.heartbeatMs);
     this.hooks.started?.(value, this.restarts.length);

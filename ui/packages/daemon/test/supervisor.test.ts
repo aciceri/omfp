@@ -194,11 +194,25 @@ test("a host started again while its previous worker drains starts once that wor
   expect(drained).toBe(true);
   expect(host.state).toBe("running");
   await stopped;
-  // Stopped while waiting for the drain: that start spawns nothing.
+});
+
+test("a start a stop cancels while the previous worker drains fails, and so does the call waiting for it", async () => {
+  let started = 0;
+  const host = new Host(spec({ deadlineMs: 5_000 }), { attach: () => {}, started: () => started++ });
+  hosts.push(host);
+  await host.start();
   await host.call("drainSlowly", 300);
-  void host.stop();
-  const again = host.start();
+  const drained = host.stop();
+  const starting = host.start();
+  // A prompt sent meanwhile waits for that start.
+  const calling = host.call("echo", "late");
   await host.stop();
-  await again;
+  expect((await rejection(starting)).code).toBe(HOST_RESTARTED);
+  expect((await rejection(calling)).code).toBe(HOST_RESTARTED);
+  // The cancelled start ran after the drain ended: no worker started for it.
+  await drained;
   expect(host.state).toBe("stopped");
+  expect(started).toBe(1);
+  await host.start();
+  expect(started).toBe(2);
 });

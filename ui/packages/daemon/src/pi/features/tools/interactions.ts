@@ -20,6 +20,7 @@ import { Type } from "typebox";
 import type { CardAnswerToHost, InteractionAnswer } from "../../../features/agents/contract.ts";
 import { RpcFailure } from "../../../rpc.ts";
 import type { ThreadHostContext } from "../../feature.ts";
+import { isSubagentHost } from "../subagents/contract.ts";
 import { errorText, textResult } from "./common.ts";
 
 /** A dialog request without its id, which `Dialogs.open` picks. */
@@ -254,6 +255,13 @@ export function registerInteractionTools(
       ),
     }),
     async execute(toolCallId, args, signal, onUpdate) {
+      // A subagent's tool calls are not in the thread's chat: its card would show nowhere, nobody could answer it.
+      if (isSubagentHost(host)) {
+        throw new Error(
+          "omfp_card is not available to subagents: nobody sees their tool calls. Put what to show in your result, " +
+            "or ask the user with `ask`.",
+        );
+      }
       if ((args.widget === undefined) === (args.code === undefined)) {
         throw new Error(
           "give exactly one of `widget` (a widget reference) and `code` (the source of a one-file component)",

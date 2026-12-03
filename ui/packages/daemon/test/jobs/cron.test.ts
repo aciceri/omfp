@@ -2,7 +2,7 @@
 // errors naming the broken field. Times are local, as the daemon matches them.
 
 import { expect, test } from "bun:test";
-import { nextAfter, parseSchedule } from "../../src/features/jobs/cron.ts";
+import { latestBetween, nextAfter, parseSchedule } from "../../src/features/jobs/cron.ts";
 
 /** Local time as Unix ms. */
 function local(year: number, month: number, day: number, hour = 0, minute = 0): number {
@@ -74,4 +74,21 @@ test("an invalid expression names the field and the reason", () => {
   expect(error("* * *")).toStartWith("expected 5 fields");
   expect(error("@reboot")).toStartWith("@reboot is not supported");
   expect(error("@often")).toStartWith("unknown macro @often");
+});
+
+// spec: DMN-325
+test("the latest of many missed times is found without walking them all", () => {
+  const minutes = parseSchedule("* * * * *");
+  const from = local(2026, 11, 16, 8, 0);
+  const now = local(2031, 11, 16, 8, 0) + 30_000;
+  const started = performance.now();
+  expect(latestBetween(minutes, from, now)).toBe(local(2031, 11, 16, 8, 0));
+  // Walking five years of minutes one by one takes seconds; the bounded look-back takes milliseconds.
+  expect(performance.now() - started).toBeLessThan(500);
+  // A sparse schedule far back, a dense one only early in the window, and nothing in range.
+  expect(latestBetween(parseSchedule("0 0 1 1 *"), from, now)).toBe(local(2031, 1, 1));
+  expect(latestBetween(parseSchedule("* 0-11 * * *"), from, local(2026, 11, 17, 23, 59))).toBe(
+    local(2026, 11, 17, 11, 59),
+  );
+  expect(latestBetween(parseSchedule("0 0 1 1 *"), from, local(2026, 12, 31, 23, 0))).toBeUndefined();
 });

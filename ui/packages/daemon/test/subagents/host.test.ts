@@ -3,7 +3,7 @@
 // the `@omfp/core` reducer.
 
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isObject, type JsonObject, replay, type ThreadEvent, type ThreadState } from "@omfp/core";
@@ -365,4 +365,44 @@ test("a subagent's tool calls go through the thread's approvals: the question re
   } satisfies InteractionAnswer);
   const { text } = await answer(t, "parent saw 1");
   expect(text).toContain("bash said: Denied: the user did not allow this tool call.");
+});
+
+// spec: AGT-394
+test("a subagent cannot draw a card: nobody would see or answer it", async () => {
+  const t = await start("spawn carder");
+  const { text } = await answer(t, "parent saw 1");
+  expect(text).toContain("card said: omfp_card is not available to subagents");
+});
+
+// spec: AGT-380
+test("a restarted host gives new subagents ids no earlier subagent of the thread had", async () => {
+  const init = sandbox.init(SCRIPT);
+  const first = thread(init);
+  await first.host.start();
+  await first.host.call(ThreadMethods.prompt, { text: "spawn two" });
+  await answer(first, "parent saw 2");
+  first.host.stop();
+  // A new session of the thread (the scripted model keys on a session's first prompt); its subagents stay.
+  for (const name of readdirSync(init.sessionDir)) {
+    if (name.endsWith(".jsonl")) rmSync(join(init.sessionDir, name));
+  }
+
+  const second = thread(init);
+  await second.host.start();
+  await second.host.call(ThreadMethods.prompt, { text: "spawn two" });
+  await second.until(
+    "both new subagents to end",
+    (_state, events) => lifecycles(events).filter((e) => e.status === "completed").length === 2,
+  );
+  expect(
+    lifecycles(second.events)
+      .filter((entry) => entry.status === "started")
+      .map((entry) => entry.id),
+  ).toEqual(["Alpha-2", "scout-2-2"]);
+  // The earlier subagents keep their own transcripts.
+  for (const id of ["Alpha", "scout-2", "Alpha-2", "scout-2-2"]) {
+    expect(readdirSync(join(init.sessionDir, "subagents", id)).filter((name) => name.endsWith(".jsonl"))).toHaveLength(
+      1,
+    );
+  }
 });

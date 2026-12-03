@@ -15,6 +15,7 @@
  *   `tool_execution_update` of the `task` call whose `details` (`progress`, `results`, `async`) the task card reads.
  */
 
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import {
@@ -40,6 +41,7 @@ import { bindThreadSession } from "../../session.ts";
 import { type AgentDefinition, DEFAULT_AGENT, discoverAgents } from "./agents.ts";
 import {
   heldWork,
+  markSubagentHost,
   SUBAGENT_SESSIONS,
   SUBAGENTS_FEATURE,
   SubagentKernelMethods,
@@ -361,10 +363,13 @@ export class Subagents {
     return subagent;
   }
 
+  /** An id no subagent of this thread had, also before a restart of its host: its session directory is new. */
   #uniqueId(prefix: string, name: string): string {
     const base = `${prefix}${name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "agent"}`;
+    const taken = (id: string) =>
+      this.all.has(id) || existsSync(join(this.host.init.sessionDir, SUBAGENT_SESSIONS, id));
     let id = base;
-    for (let n = 2; this.all.has(id); n++) id = `${base}-${n}`;
+    for (let n = 2; taken(id); n++) id = `${base}-${n}`;
     return id;
   }
 
@@ -386,6 +391,7 @@ export class Subagents {
         return subagent.session;
       },
     };
+    markSubagentHost(host);
     const childFeature: ThreadFeature = {
       name: SUBAGENTS_FEATURE,
       extension: (pi) => {

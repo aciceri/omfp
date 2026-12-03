@@ -164,6 +164,11 @@ const reply: FauxResponseFactory = (context) => {
       const gated = "while [ ! -e go-leaver ]; do sleep 0.02; done; echo leaver-out";
       return call("job_start", { command: gated }, "call_leave");
     }
+    case "spawn carder":
+      return parent(context, { tasks: [{ name: "Carder", task: "show a card" }] });
+    case "show a card":
+      if (last?.role === "toolResult") return fauxAssistantMessage(`card said: ${text(last)}`);
+      return call("omfp_card", { code: "export default () => null", wait: true }, "call_card");
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     default:

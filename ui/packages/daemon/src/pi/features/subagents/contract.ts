@@ -71,3 +71,16 @@ export function holdSession(pi: object, work: Promise<void>): void {
 export function heldWork(pi: object): Promise<void>[] {
   return [...(sessionWork.get(pi) ?? [])];
 }
+
+/** The host contexts of subagents' sessions (`subagents/runtime.ts`): their tool calls are not in the thread's chat. */
+const subagentHosts = new WeakSet<object>();
+
+/** Marks `host` as a subagent's. */
+export function markSubagentHost(host: object): void {
+  subagentHosts.add(host);
+}
+
+/** Whether `host` is a subagent's: what it shows in a tool call's card reaches nobody. */
+export function isSubagentHost(host: object): boolean {
+  return subagentHosts.has(host);
+}

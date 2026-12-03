@@ -45,7 +45,7 @@ import { RpcFailure } from "../../rpc.ts";
 import { isApprovalMode, rememberApprovalMode } from "../approvals.ts";
 import { admitMessage } from "../threads.ts";
 import type { Clock } from "./clock.ts";
-import { nextAfter, parseSchedule, type Schedule } from "./cron.ts";
+import { latestBetween, nextAfter, parseSchedule, type Schedule } from "./cron.ts";
 import { type JobEngine, JobTopic, REPLAY_EVENTS, type RunExit, type VirtualJob } from "./engine.ts";
 import type { RunStore } from "./store.ts";
 
@@ -594,17 +594,8 @@ export class DeclaredJobs {
     entry.cancelSchedule = undefined;
     const now = this.#clock.now();
     const missed = now - due > MISSED_AFTER_MS;
-    // Every time missed meanwhile counts as handled (DMN-325).
-    let latest = due;
-    if (missed) {
-      for (
-        let next = nextAfter(schedule, latest);
-        next !== undefined && next <= now;
-        next = nextAfter(schedule, latest)
-      ) {
-        latest = next;
-      }
-    }
+    // Every time missed meanwhile counts as handled (DMN-325): the latest one is found without walking the backlog.
+    const latest = missed ? (latestBetween(schedule, due, now) ?? due) : due;
     entry.lastDueAt = latest;
     this.#store.setLastDue(space.id, name, latest);
     // The next time is published before the run this one starts (DMN-336).

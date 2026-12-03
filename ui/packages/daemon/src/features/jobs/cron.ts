@@ -248,3 +248,23 @@ export function nextAfter(schedule: Schedule, afterMs: number): number | undefin
             })();
   }
 }
+
+/** The first window {@link latestBetween} looks back over; it doubles until a time matches or `afterMs` is reached. */
+const LOOK_BACK_MS = 60 * 60_000;
+
+/**
+ * The latest due time in `(afterMs, atMs]`, `undefined` without one (DMN-325), found without walking every time
+ * between them: it looks back over a window that doubles until one matches, so a year of a minute schedule costs a
+ * few dozen steps, not half a million.
+ */
+export function latestBetween(schedule: Schedule, afterMs: number, atMs: number): number | undefined {
+  for (let window = LOOK_BACK_MS; ; window *= 2) {
+    const from = Math.max(afterMs, atMs - window);
+    let latest: number | undefined;
+    for (let next = nextAfter(schedule, from); next !== undefined && next <= atMs; next = nextAfter(schedule, next)) {
+      latest = next;
+    }
+    // A time after `from` is later than any before it; with `from` at `afterMs` there is nothing more to look at.
+    if (latest !== undefined || from === afterMs) return latest;
+  }
+}

@@ -2,14 +2,14 @@
 // returns at once and its tool run shows the job until it ends; `job_wait` blocks until the job ends; a job that ends
 // while the agent is idle wakes it with the job's result.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isObject, type ThreadState } from "@omfp/core";
 import { threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
-import { until, client as wsClient } from "../kernel/support.ts";
-import { jobsDaemon, stopDaemons } from "./support.ts";
+import { client as wsClient } from "../kernel/support.ts";
+import { jobsDaemon, REAL_HOST_TIMING, stopDaemons, untilHosted } from "./support.ts";
 
 const MODEL = { faux: new URL("./faux-background.ts", import.meta.url).pathname };
 const PI_ENV = ["PI_CODING_AGENT_DIR", "PI_OFFLINE"] as const;
@@ -30,13 +30,16 @@ afterEach(async () => {
     else process.env[name] = value;
   }
 });
+// Real thread hosts (a cold Worker importing pi) and several model turns each: past bun's 5 s on a slow runner.
+// Their waits use `untilHosted`'s larger guard.
+setDefaultTimeout(30_000);
 
 async function setup() {
   const daemon = await jobsDaemon({
     threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
     model: MODEL,
     // A pi session's first start imports pi in its worker: slower than the fake hosts.
-    timing: { deadlineMs: 15_000, heartbeatMs: 1_000, maxRestarts: 3, restartWindowMs: 60_000 },
+    timing: REAL_HOST_TIMING,
   });
   process.env.PI_CODING_AGENT_DIR = join(daemon.test.dataDir, "pi-agent");
   const c = wsClient(daemon.test.daemon, { name: "background-test" });
@@ -62,12 +65,12 @@ test("an agent starts a background job and job_wait returns its result once it e
   const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "wait" });
   c.subscribe(threadTopic(thread.id));
   const state = () => c.model.thread(thread.id)?.state;
-  await until(c, "the agent to wait", () => state()?.tools.some((run) => run.tool_name === "job_wait") === true);
+  await untilHosted(c, "the agent to wait", () => state()?.tools.some((run) => run.tool_name === "job_wait") === true);
   const started = state()?.tools.find((run) => run.tool_name === "job_start");
   expect(started?.background).toMatchObject({ state: "running" });
 
   writeFileSync(join(folder, "go-wait"), "");
-  await until(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
+  await untilHosted(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
   const answer = lastAnswer(state()) ?? "";
   expect(answer).toContain(`exited with code 0: `);
   expect(answer).toContain("waited-out");
@@ -76,7 +79,7 @@ test("an agent starts a background job and job_wait returns its result once it e
   const details = isObject(waited) && isObject(waited.details) ? waited.details : {};
   expect(details.jobs).toEqual([expect.objectContaining({ state: "completed", exitCode: 0, output: "waited-out" })]);
   // The job's end shows on the tool run that started it.
-  await until(
+  await untilHosted(
     c,
     "the job's end on its tool run",
     () => state()?.tools.find((run) => run.tool_name === "job_start")?.background?.state === "completed",
@@ -85,7 +88,7 @@ test("an agent starts a background job and job_wait returns its result once it e
     exit_code: 0,
     output: "waited-out",
   });
-}, 20_000);
+});
 
 // spec: AGT-324
 test("a job ending while its agent is idle wakes the agent with the job's result", async () => {
@@ -93,16 +96,16 @@ test("a job ending while its agent is idle wakes the agent with the job's result
   const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "wake" });
   c.subscribe(threadTopic(thread.id));
   const state = () => c.model.thread(thread.id)?.state;
-  await until(c, "the agent to settle after starting the job", () => lastAnswer(state()) === "started");
+  await untilHosted(c, "the agent to settle after starting the job", () => lastAnswer(state()) === "started");
   const jobId = state()?.tools.find((run) => run.tool_name === "job_start")?.background?.job_id ?? "";
   expect(jobId).not.toBe("");
 
   writeFileSync(join(folder, "go-wake"), "");
-  await until(c, "the agent to be woken", () => lastAnswer(state())?.startsWith("woken:") === true);
+  await untilHosted(c, "the agent to be woken", () => lastAnswer(state())?.startsWith("woken:") === true);
   expect(lastAnswer(state())).toBe(
     `woken: Background job ${jobId} (wake) exited with code 0: ${"while [ ! -e go-wake ]; do sleep 0.02; done; echo late"}`,
   );
-}, 20_000);
+});
 
 // spec: AGT-322
 // spec: AGT-323
@@ -112,7 +115,11 @@ test("an agent reads a running job's output and kills it, and hears it was kille
   const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "inspect" });
   c.subscribe(threadTopic(thread.id));
   const state = () => c.model.thread(thread.id)?.state;
-  await until(c, "the agent to hear the job was killed", () => lastAnswer(state())?.startsWith("woken:") === true);
+  await untilHosted(
+    c,
+    "the agent to hear the job was killed",
+    () => lastAnswer(state())?.startsWith("woken:") === true,
+  );
   const jobId = state()?.tools.find((run) => run.tool_name === "job_start")?.background?.job_id ?? "";
   expect(lastAnswer(state())).toStartWith(`woken: Background job ${jobId} (inspect) was killed: `);
   const said = state()?.transcript.map((entry) => entry.message);
@@ -121,7 +128,7 @@ test("an agent reads a running job's output and kills it, and hears it was kille
   );
   expect(JSON.stringify(inspected?.content)).toContain(`Background job ${jobId} (inspect) is running`);
   expect(state()?.tools.find((run) => run.tool_name === "job_start")?.background?.state).toBe("cancelled");
-}, 20_000);
+});
 
 // spec: AGT-327
 test("a job that ended before job_wait is handed over by it, and never comes again as a message", async () => {
@@ -129,14 +136,14 @@ test("a job that ended before job_wait is handed over by it, and never comes aga
   const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "fast" });
   c.subscribe(threadTopic(thread.id));
   const state = () => c.model.thread(thread.id)?.state;
-  await until(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
+  await untilHosted(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
   expect(lastAnswer(state())).toContain("fast-out");
   // A message held back wrongly would start a turn once the run settled: one more call lets it show.
   await c.call("thread.state", { threadId: thread.id });
   const transcript = state()?.transcript ?? [];
   expect(transcript.filter(({ message }) => message.role === "custom")).toEqual([]);
   expect(lastAnswer(state())).toStartWith("waited:");
-}, 20_000);
+});
 
 // spec: AGT-321
 test("after a restart of its host, job_wait without ids waits for the thread's jobs still running", async () => {
@@ -144,18 +151,18 @@ test("after a restart of its host, job_wait without ids waits for the thread's j
   const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "later" });
   c.subscribe(threadTopic(thread.id));
   const state = () => c.model.thread(thread.id)?.state;
-  await until(c, "the job to start", () => lastAnswer(state()) === "started");
+  await untilHosted(c, "the job to start", () => lastAnswer(state()) === "started");
   await c.call("thread.restart", { threadId: thread.id });
   await c.call("thread.prompt", { threadId: thread.id, text: "collect" });
-  await until(c, "the agent to wait", () =>
+  await untilHosted(c, "the agent to wait", () =>
     (state()?.tools ?? []).some((run) => run.tool_call_id === "call_collect" && run.status === "running"),
   );
   // Released while `job_wait` may still be asking the kernel for the thread's jobs: every order ends the same way.
   writeFileSync(join(folder, "go-later"), "");
-  await until(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
+  await untilHosted(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
   expect(lastAnswer(state())).toContain("later-out");
   // Its end is reported once: a message held back would start a turn once the run settled.
   await c.call("thread.state", { threadId: thread.id });
   expect((state()?.transcript ?? []).filter(({ message }) => message.role === "custom")).toEqual([]);
   expect(lastAnswer(state())).toStartWith("waited:");
-}, 20_000);
+});

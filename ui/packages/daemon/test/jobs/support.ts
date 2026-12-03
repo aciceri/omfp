@@ -1,10 +1,11 @@
 /**
  * Helpers of the jobs tests: a test daemon (fake hosts unless overridden) whose `KernelContext` the test holds, a
  * declared-jobs runtime of its own on a {@link ManualClock}, job definitions with their defaults, and waits on an
- * event log that resolve on the awaited state, failing after the guard timeout instead of sleeping.
+ * event log or a client's model that resolve on the awaited state, failing after a guard timeout instead of sleeping.
  */
 
 import type { JobDefinition } from "@omfp/protocol";
+import { type Client, systemTimer } from "../../../client/src/index.ts";
 import { ManualClock } from "../../src/features/jobs/clock.ts";
 import { DeclaredJobs } from "../../src/features/jobs/declared.ts";
 import { JobEngine } from "../../src/features/jobs/engine.ts";
@@ -15,6 +16,37 @@ import { removeDir, type TestDaemon, testDaemon, within } from "../kernel/suppor
 
 /** 2026-11-16 08:00 local time, the manual clock's start in every test. */
 export const ORIGIN = new Date(2026, 10, 16, 8, 0).getTime();
+
+/**
+ * The guard of a wait that involves real hosts (a cold Worker importing pi or loading `init.ts`, a crashed host
+ * restarting): far beyond what they take on a loaded single core, it only stops a hung daemon. The wait itself is
+ * event-driven.
+ */
+export const HOST_WAIT_MS = 15_000;
+
+/** Host deadlines for daemons with real hosts: a cold host's `init` on a loaded single core takes seconds. */
+export const REAL_HOST_TIMING = { deadlineMs: 15_000, heartbeatMs: 1_000, maxRestarts: 3, restartWindowMs: 60_000 };
+
+/** Waits until `check` holds for the client's model, rechecked at every model change; fails after {@link HOST_WAIT_MS}. */
+export async function untilHosted(
+  client: Client,
+  what: string,
+  check: (model: Client["model"]) => boolean,
+): Promise<void> {
+  const changes = client.changes();
+  const { promise: timeout, reject } = Promise.withResolvers<never>();
+  const cancel = systemTimer.schedule(HOST_WAIT_MS, () =>
+    reject(new Error(`timed out waiting for ${what} ${JSON.stringify(client.model.connection)}`)),
+  );
+  const holds = async () => {
+    while (!check(client.model)) await changes.next();
+  };
+  try {
+    await Promise.race([holds(), timeout]);
+  } finally {
+    cancel();
+  }
+}
 
 /** A test daemon with its kernel context. */
 export interface JobsDaemon {

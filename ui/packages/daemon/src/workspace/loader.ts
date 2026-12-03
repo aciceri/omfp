@@ -2,8 +2,9 @@
  * The module loader of init files (#396). Bun's resolver plugins do not run in workers, and Bun caches modules by
  * path for the life of the worker, so the host loads an init file through a rewritten copy:
  *
- * - every import specifier Bun's scanner finds (`import … from`, `export … from`, `import "…"`, literal
- *   `import("…")`, `require("…")`) is rewritten in place to an absolute path, so the copy loads from anywhere;
+ * - every string literal in specifier position (`literals.ts`: after `from`, `import` or the `(` of `import(` and
+ *   `require(`, comments and spaces between them included) whose value Bun's scanner reports as an import is
+ *   rewritten in place to an absolute path, so the copy loads from anywhere;
  * - `@omfp/…` and `cordis` resolve from this package, so init files share the host's modules (one `Context`);
  * - relative and absolute imports of source files (`.ts`, `.tsx`, `.js`, … outside `node_modules`) point at copies
  *   made the same way, recursively, so the whole graph of the user's own modules loads fresh at every generation;
@@ -22,13 +23,10 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describeError } from "./errors.ts";
-import { literalMask } from "./literals.ts";
+import { scanSource } from "./literals.ts";
 
 /** This package's folder: where `@omfp/…` and `cordis` resolve from. */
 const PACKAGE_DIR = fileURLToPath(new URL("../..", import.meta.url));
-
-/** A string literal right after an import keyword: lead, quote, specifier. */
-const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(["'])([^"'\r\n]+)\2/g;
 
 const IMPORT_META = /\bimport\.meta\.(url|dirname|dir|filename|path)\b/g;
 
@@ -105,14 +103,12 @@ export class Loader {
     try {
       const source = readFileSync(file, "utf8");
       const imports = this.scan(source, file);
-      const text = literalMask(source);
+      const { text, specifiers } = scanSource(source);
       const edits: { start: number; end: number; value: string }[] = [];
-      for (const match of source.matchAll(SPECIFIER)) {
-        const [whole, lead = "", , specifier = ""] = match;
-        if (text[match.index] === 1 || !imports.has(specifier)) continue;
-        const where = () => `${file}:${position(source, match.index + lead.length)}`;
-        const value = JSON.stringify(this.resolve(specifier, file, where));
-        edits.push({ start: match.index + lead.length, end: match.index + whole.length, value });
+      for (const { start, end, value: specifier } of specifiers) {
+        if (!imports.has(specifier)) continue;
+        const where = () => `${file}:${position(source, start)}`;
+        edits.push({ start, end, value: JSON.stringify(this.resolve(specifier, file, where)) });
       }
       for (const match of source.matchAll(IMPORT_META)) {
         if (text[match.index] === 1) continue;

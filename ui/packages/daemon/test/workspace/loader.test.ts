@@ -54,6 +54,31 @@ test("only code is rewritten: import-like text in strings, templates, regexes an
   ]);
 });
 
+test("imports without a space or with comments before their specifier load from the copied graph", async () => {
+  const ws = workspace();
+  const omfp = join(ws.path, ".omfp");
+  ws.write(join(omfp, "side.ts"), `(globalThis as { sideLoaded?: string }).sideLoaded = "side";`);
+  ws.write(join(omfp, "helper.ts"), `export const value = "first";`);
+  ws.write(join(omfp, "dyn.ts"), `export const dyn = "dyn";`);
+  ws.write(
+    ws.initFile,
+    [
+      `import"./side.ts";`,
+      `import { value } from /* helper */ "./helper.ts";`,
+      `export default async (ctx) => {`,
+      `  const { dyn } = await import(/* lazy */ "./dyn.ts");`,
+      `  ctx.methods.define("values", () => [globalThis.sideLoaded, value, dyn]);`,
+      `};`,
+    ].join("\n"),
+  );
+  expect(await ws.start()).toEqual({ loaded: [ws.initFile], errors: [] });
+  expect(await ws.call("values")).toEqual(["side", "first", "dyn"]);
+
+  ws.write(join(omfp, "helper.ts"), `export const value = "second";`);
+  expect(await ws.reload()).toEqual({ loaded: [ws.initFile], errors: [] });
+  expect(await ws.call("values")).toEqual(["side", "second", "dyn"]);
+});
+
 test("a reload imports the init file's own modules fresh, through every level", async () => {
   const ws = workspace();
   const deep = join(ws.path, ".omfp", "lib", "deep.ts");

@@ -1,10 +1,11 @@
 /**
- * Where a TypeScript or JavaScript source holds text rather than code (#396): comments, string literals, the text of
- * template literals (not their `${…}` expressions) and regular expression literals. The loader (`loader.ts`)
- * rewrites import specifiers and `import.meta` properties only where they are code, so the same words inside a string
- * or a comment stay as written. A `/` starts a regular expression where an operand is expected (after an operator,
- * an opening bracket, a comma or a keyword such as `return`), as JavaScript's grammar decides; JSX text is read as
- * code.
+ * A light lexer of TypeScript and JavaScript sources for the loader (`loader.ts`, #396). It finds where a source holds
+ * text rather than code (comments, string literals, the text of template literals but not their `${…}` expressions,
+ * regular expression literals), so `import.meta` is rewritten only in code, and it finds the string literals in
+ * specifier position: right after `from` or `import` (`import "x"`, `import"x"`), or after the `(` of `import(` and
+ * `require(`, comments and spaces between them included. A `/` starts a regular expression where an operand is
+ * expected (after an operator, an opening bracket, a comma or a keyword such as `return`), as JavaScript's grammar
+ * decides; JSX text is read as code.
  */
 
 /** Keywords after which a `/` starts a regular expression. */
@@ -13,16 +14,35 @@ const BEFORE_OPERAND = /^(?:return|typeof|instanceof|in|of|new|delete|void|throw
 /** Punctuators after which a `/` starts a regular expression. */
 const OPERATORS = "(,=:[!&|?{};+-*%<>~^";
 
-/** For each offset of `source`: 1 inside a comment, a string, a template literal's text or a regular expression. */
-export function literalMask(source: string): Uint8Array {
-  const mask = new Uint8Array(source.length);
+/** A string literal in specifier position: its offsets (quotes included) and its value. */
+export interface SpecifierLiteral {
+  start: number;
+  end: number;
+  value: string;
+}
+
+/** What `scanSource` finds. */
+export interface SourceScan {
+  /** For each offset: 1 inside a comment, a string, a template literal's text or a regular expression. */
+  text: Uint8Array;
+  /** The string literals in specifier position, in source order. */
+  specifiers: SpecifierLiteral[];
+}
+
+export function scanSource(source: string): SourceScan {
+  const text = new Uint8Array(source.length);
+  const specifiers: SpecifierLiteral[] = [];
   const length = source.length;
   /** For each open `${`, the brace depth its `}` closes back to. */
   const templates: number[] = [];
   let depth = 0;
-  /** The last code token: a punctuator, a word, or `"x"` for a literal (an operand). */
+  /** The last two code tokens: a punctuator, a word, or `"x"` for a literal (an operand). */
   let last = "";
-  let i = 0;
+  let beforeLast = "";
+  const token = (value: string) => {
+    beforeLast = last;
+    last = value;
+  };
 
   /** Marks template text from `start` (a backtick or the `}` of an expression) up to the next `${` or backtick. */
   const templateText = (start: number): number => {
@@ -31,42 +51,48 @@ export function literalMask(source: string): Uint8Array {
       const c = source[j];
       if (c === "\\") j += 2;
       else if (c === "`") {
-        mask.fill(1, start, j + 1);
-        last = "x";
+        text.fill(1, start, j + 1);
+        token("x");
         return j + 1;
       } else if (c === "$" && source[j + 1] === "{") {
-        mask.fill(1, start, j + 2);
+        text.fill(1, start, j + 2);
         templates.push(depth);
-        last = "{";
+        token("{");
         return j + 2;
       } else j++;
     }
-    mask.fill(1, start, length);
+    text.fill(1, start, length);
     return length;
   };
 
+  let i = 0;
   while (i < length) {
     const c = source[i] as string;
     const next = source[i + 1];
     if (c === "/" && next === "/") {
       const end = source.indexOf("\n", i);
       const stop = end < 0 ? length : end;
-      mask.fill(1, i, stop);
+      text.fill(1, i, stop);
       i = stop;
       continue;
     }
     if (c === "/" && next === "*") {
       const end = source.indexOf("*/", i + 2);
       const stop = end < 0 ? length : end + 2;
-      mask.fill(1, i, stop);
+      text.fill(1, i, stop);
       i = stop;
       continue;
     }
     if (c === '"' || c === "'") {
       const stop = skipString(source, i, c);
-      mask.fill(1, i, stop);
+      text.fill(1, i, stop);
+      const specifierPosition =
+        last === "from" || last === "import" || (last === "(" && (beforeLast === "import" || beforeLast === "require"));
+      const value =
+        specifierPosition && source[stop - 1] === c && stop - i >= 2 ? decode(source.slice(i, stop)) : undefined;
+      if (value !== undefined) specifiers.push({ start: i, end: stop, value });
       i = stop;
-      last = "x";
+      token("x");
       continue;
     }
     if (c === "`") {
@@ -75,15 +101,15 @@ export function literalMask(source: string): Uint8Array {
     }
     if (c === "/" && (last === "" || OPERATORS.includes(last) || BEFORE_OPERAND.test(last))) {
       const stop = skipRegex(source, i);
-      mask.fill(1, i, stop);
+      text.fill(1, i, stop);
       i = stop;
-      last = "x";
+      token("x");
       continue;
     }
     if (/[\w$]/.test(c)) {
       let j = i + 1;
       while (j < length && /[\w$]/.test(source[j] as string)) j++;
-      last = source.slice(i, j);
+      token(source.slice(i, j));
       i = j;
       continue;
     }
@@ -96,10 +122,22 @@ export function literalMask(source: string): Uint8Array {
       }
       depth--;
     }
-    if (!/\s/.test(c)) last = c;
+    if (!/\s/.test(c)) token(c);
     i++;
   }
-  return mask;
+  return { text, specifiers };
+}
+
+/** The value of a string literal (quotes included); `undefined` when its escapes cannot be read. */
+function decode(literal: string): string | undefined {
+  const inner = literal.slice(1, -1);
+  if (!inner.includes("\\")) return inner;
+  try {
+    const value: unknown = JSON.parse(literal[0] === '"' ? literal : `"${inner.replaceAll("\\'", "'")}"`);
+    return typeof value === "string" ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The offset right after the string literal opening at `start` (or its line's end, when unterminated). */

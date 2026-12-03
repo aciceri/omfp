@@ -2,14 +2,14 @@
 // `replaces`), and the jobs a workspace's real `.omfp/init.ts` declares — a command job and a job whose code runs in
 // the workspace host — run by hand, followed on `jobs/<id>`, kept in `jobs.runs` and counted on the workspace.
 
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INDEX_TOPIC, jobsTopic, jobTopic, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
-import { type TestDaemon, until, client as wsClient } from "../kernel/support.ts";
-import { jobsDaemon, ManualClock, ORIGIN, stopDaemons } from "./support.ts";
+import { type TestDaemon, client as wsClient } from "../kernel/support.ts";
+import { jobsDaemon, ManualClock, ORIGIN, REAL_HOST_TIMING, stopDaemons, untilHosted } from "./support.ts";
 
 const clients: Client[] = [];
 const folders: string[] = [];
@@ -19,6 +19,9 @@ afterEach(async () => {
   await stopDaemons();
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
+// Real workspace hosts: a cold Worker loading `init.ts`, and in one test a crash and a restart; several of them past
+// bun's 5 s on a slow runner. Their waits use `untilHosted`'s larger guard.
+setDefaultTimeout(30_000);
 
 function client(test: TestDaemon): Client {
   const created = wsClient(test.daemon, { name: "jobs-test" });
@@ -35,7 +38,7 @@ test("jobs.start runs sh -c in the workspace folder and publishes its lines and 
   const job = await c.call("jobs.start", { workspaceId, command: "pwd; echo oops >&2; printf 'a\\r\\nb'; exit 4" });
   expect(job).toMatchObject({ workspaceId, status: { state: "running" } });
   c.subscribe(jobTopic(job.id));
-  await until(c, "the job to exit", (model) => model.jobs.get(job.id)?.job.status.state === "exited");
+  await untilHosted(c, "the job to exit", (model) => model.jobs.get(job.id)?.job.status.state === "exited");
   const state = c.model.jobs.get(job.id);
   expect(state?.job.status).toMatchObject({ state: "exited", code: 4, signal: null });
   expect(state?.lines.filter((line) => line.stream === "stdout").map((line) => line.text)).toEqual([
@@ -62,7 +65,7 @@ test("jobs.kill signals the job's group; replaces kills and forgets the replaced
   const long = await c.call("jobs.start", { workspaceId, command: "sleep 30 & wait" });
   c.subscribe(jobTopic(long.id));
   await c.call("jobs.kill", { jobId: long.id });
-  await until(c, "the killed job to exit", (model) => model.jobs.get(long.id)?.job.status.state === "exited");
+  await untilHosted(c, "the killed job to exit", (model) => model.jobs.get(long.id)?.job.status.state === "exited");
   expect(c.model.jobs.get(long.id)?.job.status).toMatchObject({ code: null, signal: 15 });
 
   const first = await c.call("jobs.start", { workspaceId, command: "sleep 30" });
@@ -71,7 +74,11 @@ test("jobs.kill signals the job's group; replaces kills and forgets the replaced
     failure: { error: { code: "not_found" } },
   });
   c.subscribe(jobTopic(second.id));
-  await until(c, "the replacing job to exit", (model) => model.jobs.get(second.id)?.job.status.state === "exited");
+  await untilHosted(
+    c,
+    "the replacing job to exit",
+    (model) => model.jobs.get(second.id)?.job.status.state === "exited",
+  );
   await expect(
     c.call("jobs.start", { workspaceId: workspaceIds[1] ?? "", command: "true", replaces: second.id }),
   ).rejects.toMatchObject({ failure: { error: { code: "bad_request" } } });
@@ -107,10 +114,11 @@ test("jobs declared in init.ts are listed, counted, run by hand and kept with th
   const { test: daemon } = await jobsDaemon({
     workspaces: [folder],
     workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+    timing: REAL_HOST_TIMING,
   });
   const c = client(daemon);
   c.subscribe(INDEX_TOPIC);
-  await until(c, "the workspace with its job counts", (model) =>
+  await untilHosted(c, "the workspace with its job counts", (model) =>
     [...model.index.workspaces.values()].some((workspace) => workspace.jobs?.total === 3),
   );
   const workspace = [...c.model.index.workspaces.values()].find((known) => known.path === folder);
@@ -138,7 +146,7 @@ test("jobs declared in init.ts are listed, counted, run by hand and kept with th
   const broken = await c.call("jobs.run", { workspaceId, job: "broken" });
   const lastRun = (name: string) =>
     c.model.workspaceJobs.get(workspaceId)?.state.jobs.find((job) => job.name === name)?.lastRun;
-  await until(c, "every run to end", () =>
+  await untilHosted(c, "every run to end", () =>
     [hello.id, count.id, broken.id].every((id) =>
       ["hello", "count", "broken"].some((name) => lastRun(name)?.id === id),
     ),
@@ -146,16 +154,16 @@ test("jobs declared in init.ts are listed, counted, run by hand and kept with th
   expect(lastRun("hello")).toMatchObject({ status: "succeeded", exitCode: 0 });
   expect(lastRun("count")).toMatchObject({ status: "succeeded", command: null });
   expect(lastRun("broken")).toMatchObject({ status: "failed", reason: expect.stringContaining("no luck") });
-  await until(c, "the failing count", (model) => model.index.workspaces.get(workspaceId)?.jobs?.failing === 1);
+  await untilHosted(c, "the failing count", (model) => model.index.workspaces.get(workspaceId)?.jobs?.failing === 1);
 
   const runs = await c.call("jobs.runs", { workspaceId, job: "count" });
   expect(runs).toMatchObject({ more: false, runs: [{ id: count.id, status: "succeeded" }] });
   // A code run's lines are its `job/<id>`.
   c.subscribe(jobTopic(count.id));
-  await until(c, "the code run's lines", (model) => model.jobs.get(count.id)?.lines.length === 2);
+  await untilHosted(c, "the code run's lines", (model) => model.jobs.get(count.id)?.lines.length === 2);
   expect(c.model.jobs.get(count.id)?.lines.map((line) => line.text)).toEqual(["one", "two"]);
   c.subscribe(jobTopic(hello.id));
-  await until(c, "the command run's lines", (model) => model.jobs.get(hello.id)?.lines.length === 1);
+  await untilHosted(c, "the command run's lines", (model) => model.jobs.get(hello.id)?.lines.length === 1);
   expect(c.model.jobs.get(hello.id)?.lines[0]?.text).toBe(`hello from ${folder}`);
 
   await expect(c.call("jobs.run", { workspaceId, job: "nope" })).rejects.toMatchObject({
@@ -190,7 +198,7 @@ test("an agent's jobs survive a plain stop of its thread, not a cascade stop or 
       prompt: `call jobs.start ${start}`,
     });
     c.subscribe(threadTopic(thread.id));
-    await until(c, "the agent's job", () => lastAnswer(c, thread.id)?.startsWith("{") === true);
+    await untilHosted(c, "the agent's job", () => lastAnswer(c, thread.id)?.startsWith("{") === true);
     const job = JSON.parse(lastAnswer(c, thread.id) ?? "{}") as { id: string };
     c.subscribe(jobTopic(job.id));
     return { threadId: thread.id, jobId: job.id };
@@ -201,12 +209,12 @@ test("an agent's jobs survive a plain stop of its thread, not a cascade stop or 
   await c.call("thread.stop", { threadId: stopped.threadId });
   expect((await c.call("jobs.output", { jobId: stopped.jobId })).state).toBe("running");
   await c.call("thread.stop", { threadId: stopped.threadId, cascade: true });
-  await until(c, "the cascade to kill the job", () => exited(stopped.jobId));
+  await untilHosted(c, "the cascade to kill the job", () => exited(stopped.jobId));
   expect(await c.call("jobs.output", { jobId: stopped.jobId })).toMatchObject({ state: "cancelled", signal: 15 });
 
   const removed = await agentJob();
   k.threads.remove(removed.threadId);
-  await until(c, "the deletion to kill the job", () => exited(removed.jobId));
+  await untilHosted(c, "the deletion to kill the job", () => exited(removed.jobId));
 });
 
 const SCHEDULED = `import type { Context } from "@omfp/daemon/workspace";
@@ -227,15 +235,16 @@ test("the daemon's scheduler follows its clock option", async () => {
   const { test: daemon, workspaceIds } = await jobsDaemon({
     workspaces: [folder],
     workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+    timing: REAL_HOST_TIMING,
     clock,
   });
   const c = client(daemon);
   const workspaceId = workspaceIds[0] ?? "";
   c.subscribe(jobsTopic(workspaceId));
   const tick = () => c.model.workspaceJobs.get(workspaceId)?.state.jobs.find((job) => job.name === "tick");
-  await until(c, "the declared schedule", () => tick()?.nextAt === ORIGIN + 5 * 60_000);
+  await untilHosted(c, "the declared schedule", () => tick()?.nextAt === ORIGIN + 5 * 60_000);
   clock.set(ORIGIN + 5 * 60_000);
-  await until(c, "the scheduled run", () => tick()?.lastRun?.status === "succeeded");
+  await untilHosted(c, "the scheduled run", () => tick()?.lastRun?.status === "succeeded");
   expect(tick()).toMatchObject({
     nextAt: ORIGIN + 10 * 60_000,
     lastRun: { trigger: "schedule", startedAt: ORIGIN + 5 * 60_000 },
@@ -264,17 +273,18 @@ test("a code run ends with its crashed workspace host, and the job runs again", 
   const { test: daemon, workspaceIds } = await jobsDaemon({
     workspaces: [folder],
     workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+    timing: REAL_HOST_TIMING,
   });
   const c = client(daemon);
   const workspaceId = workspaceIds[0] ?? "";
   c.subscribe(jobsTopic(workspaceId));
   const hang = () => c.model.workspaceJobs.get(workspaceId)?.state.jobs.find((job) => job.name === "hang");
-  await until(c, "the declared job", () => hang() !== undefined);
+  await untilHosted(c, "the declared job", () => hang() !== undefined);
   const first = await c.call("jobs.run", { workspaceId, job: "hang" });
-  await until(c, "the run to be running", () => hang()?.status === "running");
+  await untilHosted(c, "the run to be running", () => hang()?.status === "running");
 
   await c.call("workspace.call", { workspaceId, method: "crash", params: {} });
-  await until(c, "the run to end with the host", () => hang()?.lastRun?.id === first.id);
+  await untilHosted(c, "the run to end with the host", () => hang()?.lastRun?.id === first.id);
   expect(hang()?.lastRun).toMatchObject({ status: "failed", reason: "the workspace host exited" });
   expect(hang()?.status).toBe("idle");
   const second = await c.call("jobs.run", { workspaceId, job: "hang" });

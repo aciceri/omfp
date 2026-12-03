@@ -276,6 +276,11 @@ export class JobEngine {
    * killed at shutdown) until the group empties.
    */
   readonly #lingering = new Set<string>();
+  /**
+   * Replaced jobs being killed (DMN-215): forgotten at once, yet the shutdown still kills them until their termination
+   * completed.
+   */
+  readonly #retiring = new Set<Entry>();
   readonly #outputListeners = new Set<(job: Job) => void>();
   readonly #endListeners = new Set<(job: Job) => void>();
   #closed = false;
@@ -332,7 +337,8 @@ export class JobEngine {
     this.#jobs.set(info.id, entry);
     if (old !== undefined) {
       this.#forget(old.id);
-      void old.terminate();
+      this.#retiring.add(old);
+      void old.terminate().then(() => this.#retiring.delete(old));
     }
     void this.#follow(entry, shell, spec.onExit);
     return info;
@@ -409,9 +415,12 @@ export class JobEngine {
     clearTimeout(timer);
   }
 
-  /** The jobs with processes: running ones, and finished ones whose group still has members. */
+  /**
+   * The jobs with processes: running ones, finished ones whose group still has members, and replaced ones still being
+   * killed.
+   */
   #alive(): Entry[] {
-    return [...this.#jobs.values()].filter(
+    return [...this.#jobs.values(), ...this.#retiring].filter(
       (entry) => entry.group !== undefined && (!entry.finished || entry.groupAlive()),
     );
   }

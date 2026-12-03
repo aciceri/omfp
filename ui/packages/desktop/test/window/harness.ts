@@ -55,9 +55,12 @@ export function isolated(home: string, extra: Record<string, string> = {}): Reco
   };
 }
 
-/** `electron <shell switches> <app> <args>` on the display of its environment, killed after 90 s. */
-export function shellCommand(args: string[], switches: string[] = []): string[] {
-  return ["timeout", "--kill-after=5s", "90s", ELECTRON, "--ozone-platform=x11", ...switches, APP, ...args];
+/**
+ * `electron <shell switches> <app> <args>` on the display of its environment, killed after `limit` (90 s; a shell
+ * that serves a whole file's tests needs more).
+ */
+export function shellCommand(args: string[], switches: string[] = [], limit = "90s"): string[] {
+  return ["timeout", "--kill-after=5s", limit, ELECTRON, "--ozone-platform=x11", ...switches, APP, ...args];
 }
 
 /** The display of the file's tests ({@link onVirtualDisplay}). */
@@ -294,6 +297,8 @@ export function tree(pid: number): number[] {
 export interface Cdp {
   send<T = Record<string, unknown>>(method: string, params?: unknown): Promise<T>;
   evaluate<T = unknown>(expression: string, userGesture?: boolean): Promise<T>;
+  /** The params of the next event `method` from now on (its domain enabled) that `match` accepts. */
+  next<T = Record<string, unknown>>(method: string, match?: (params: T) => boolean): Promise<T>;
   close(): void;
 }
 
@@ -318,9 +323,19 @@ export async function cdp(url: string): Promise<Cdp> {
   await opened.promise;
   let next = 0;
   const waiting = new Map<number, (frame: { result?: unknown; error?: { message: string } }) => void>();
+  const listeners = new Set<(method: string, params: unknown) => boolean>();
   socket.onmessage = (event) => {
-    const frame = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: { message: string } };
+    const frame = JSON.parse(String(event.data)) as {
+      id?: number;
+      method?: string;
+      params?: unknown;
+      result?: unknown;
+      error?: { message: string };
+    };
     if (frame.id !== undefined) waiting.get(frame.id)?.(frame);
+    else if (frame.method !== undefined) {
+      for (const listener of listeners) if (listener(frame.method, frame.params)) listeners.delete(listener);
+    }
   };
   const send = async <T = Record<string, unknown>>(method: string, params: unknown = {}): Promise<T> => {
     const id = ++next;
@@ -342,6 +357,15 @@ export async function cdp(url: string): Promise<Cdp> {
       });
       if (result.exceptionDetails) throw new Error(`evaluate: ${JSON.stringify(result.exceptionDetails)}`);
       return result.result.value;
+    },
+    next<T = Record<string, unknown>>(method: string, match: (params: T) => boolean = () => true): Promise<T> {
+      const heard = Promise.withResolvers<T>();
+      listeners.add((name, params) => {
+        if (name !== method || !match(params as T)) return false;
+        heard.resolve(params as T);
+        return true;
+      });
+      return heard.promise;
     },
     close: () => socket.close(),
   };

@@ -1,11 +1,12 @@
 /**
  * What the desktop window decides, without Electron: the URLs it opens (UI-214, PRT-002), where its page may go
- * (DMN-182, UI-678), new windows (UI-047), downloads (UI-791), permissions, the page zoom (UI-281, UI-283), and the
- * page saying why the local daemon did not start (UI-1004).
+ * (DMN-182, UI-678), new windows (UI-047), downloads (UI-791), permissions, its settings (UI-1074), the page zoom
+ * (UI-281, UI-283), and the page saying why the local daemon did not start (UI-1004).
  */
 
 import { existsSync } from "node:fs";
-import { join, parse } from "node:path";
+import { join, parse, resolve } from "node:path";
+import type { DesktopSettings } from "@omfp/protocol";
 
 /** What a window opens on (UI-214): an existing thread, or the new thread of a workspace, and the view shown with it. */
 export interface Launch {
@@ -138,29 +139,72 @@ export function numberedPath(directory: string, name: string, exists: (path: str
 }
 
 /**
- * The permissions of the daemon's own page (DMN-182): the UI's notifications, the microphone for live voice (UI-251),
- * the clipboard (TRM-109: the terminal's paste).
+ * The folder downloads go to (UI-791, UI-1074): `ui.desktop.downloads` (`~/` in `home`), else the system's (`system`,
+ * Electron's), else `~/Downloads` where the system names none (the XDG lookup answers the home itself then).
  */
-export const PAGE_PERMISSIONS: readonly string[] = [
-  "notifications",
-  "media",
-  "clipboard-read",
-  "clipboard-sanitized-write",
-];
+export function downloadsFolder(setting: string | undefined, home: string, system: string): string {
+  if (setting !== undefined) return setting.startsWith("~/") ? join(home, setting.slice(2)) : setting;
+  return resolve(system) === resolve(home) ? join(home, "Downloads") : system;
+}
+
+/** The desktop's settings (UI-1074) with their defaults in place. */
+export interface DesktopConfig {
+  /** `ui.desktop.downloads`; `undefined`: the system's folder ({@link downloadsFolder}). */
+  downloads: string | undefined;
+  pagePermissions: readonly string[];
+  webPermissions: readonly string[];
+  popupWaitMs: number;
+}
+
+export const DEFAULT_DESKTOP: DesktopConfig = {
+  downloads: undefined,
+  // The UI's notifications, the microphone for live voice (UI-251), the clipboard (TRM-109: the terminal's paste).
+  pagePermissions: ["notifications", "microphone", "clipboard-read", "clipboard-sanitized-write"],
+  // A page's copy button.
+  webPermissions: ["clipboard-sanitized-write"],
+  popupWaitMs: 10_000,
+};
+
+/** `ui.desktop` of the daemon's settings over {@link DEFAULT_DESKTOP}. */
+export function desktopConfig(settings: DesktopSettings | null | undefined): DesktopConfig {
+  return {
+    downloads: settings?.downloads ?? DEFAULT_DESKTOP.downloads,
+    pagePermissions: settings?.pagePermissions ?? DEFAULT_DESKTOP.pagePermissions,
+    webPermissions: settings?.webPermissions ?? DEFAULT_DESKTOP.webPermissions,
+    popupWaitMs: settings?.popupWait == null ? DEFAULT_DESKTOP.popupWaitMs : settings.popupWait * 1_000,
+  };
+}
+
+/** The names of {@link DesktopConfig}'s permission lists for Electron's `media` types. */
+const MEDIA_PERMISSIONS: Readonly<Record<string, string>> = { audio: "microphone", video: "camera" };
 
 /**
- * Whether a permission request is granted: only to the daemon's own top-level page (`requester` is its origin), only
- * `allowed` ones, a media request only for audio (live voice).
+ * Whether `allowed` (Electron's permission names, `microphone` and `camera` for its `media`) has `permission`: a media
+ * request only when it has each type asked for, one naming none when it has either.
+ */
+export function allows(
+  allowed: readonly string[],
+  permission: string,
+  mediaTypes: readonly string[] | undefined,
+): boolean {
+  if (permission !== "media") return allowed.includes(permission);
+  const names = (mediaTypes ?? []).map((type) => MEDIA_PERMISSIONS[type]);
+  if (names.length === 0) return Object.values(MEDIA_PERMISSIONS).some((name) => allowed.includes(name));
+  return names.every((name) => name !== undefined && allowed.includes(name));
+}
+
+/**
+ * Whether a permission request of omfp's own page is granted (DMN-182): only to the daemon's own top-level page
+ * (`requester` is its origin), only those `allowed` ({@link allows}).
  */
 export function grants(
   permission: string,
   requester: string,
   origin: string,
   mediaTypes: readonly string[] | undefined,
-  allowed: readonly string[] = PAGE_PERMISSIONS,
+  allowed: readonly string[],
 ): boolean {
-  if (requester !== origin || !allowed.includes(permission)) return false;
-  return permission !== "media" || (mediaTypes ?? []).every((type) => type === "audio");
+  return requester === origin && allows(allowed, permission, mediaTypes);
 }
 
 /** A zoom command (UI-281, UI-283). */

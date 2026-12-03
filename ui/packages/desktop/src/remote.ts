@@ -1,9 +1,10 @@
 /**
  * The shell's protocol client (03-protocol): one WebSocket on the daemon's `/api/ws`, `system.hello` as
  * {@link CLIENT_NAME}, requests answered by id, and the frames that follow. `omfp theme set` calls one method with
- * it; the tray follows the `index` topic; the desktop window follows the daemon's settings.
+ * it; the tray and the desktop windows follow the `index` topic ({@link followIndex}): the threads, the settings.
  */
 
+import type { IndexEvent, IndexSnapshot } from "@omfp/protocol";
 import {
   answers,
   DEFAULT_LISTEN,
@@ -18,6 +19,8 @@ import {
 export const CLIENT_NAME = "omfp/cli";
 /** The protocol version spoken (PRT-004). */
 export const PROTOCOL_VERSION = 1;
+/** How long {@link followIndex} waits before it connects again. */
+const RECONNECT_MS = 2_000;
 
 /** Where to connect and with which token. */
 export interface Target {
@@ -155,4 +158,60 @@ export async function setTheme(target: Target, css: string | null): Promise<void
   } finally {
     connection.close();
   }
+}
+
+/** What {@link followIndex} hands on. */
+export interface IndexFollower {
+  /** The topic's state, at each subscription. */
+  state(state: IndexSnapshot): void;
+  /** Each event of the topic after it. */
+  event(event: IndexEvent): void;
+  /** Why it lost the daemon: once until it follows again. */
+  failed(error: Error): void;
+}
+
+/**
+ * Follows the daemon's `index` topic at `target` (DMN-129): its state at each subscription, subscribing again after
+ * `resync_required`, then its events; connects again after {@link RECONNECT_MS} when the connection fails, until the
+ * returned function stops it.
+ */
+export function followIndex(target: Target, follower: IndexFollower): () => void {
+  let stopped = false;
+  let said = false;
+  let connection: Connection | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const run = async () => {
+    try {
+      const open = await Connection.open(target);
+      connection = open;
+      if (stopped) {
+        open.close();
+        return;
+      }
+      // The daemon's own protocol, trusted as it types its frames.
+      const subscribe = async () => {
+        const subscribed = (await open.call("subscribe", { topic: "index" })) as { state: IndexSnapshot };
+        said = false;
+        follower.state(subscribed.state);
+      };
+      open.onFrame((frame) => {
+        if (frame.topic !== "index") return;
+        if (frame.type === "resync_required") void subscribe().catch(() => open.close());
+        else follower.event(frame.event as IndexEvent);
+      });
+      await subscribe();
+      throw await open.closed();
+    } catch (error) {
+      if (stopped) return;
+      if (!said) follower.failed(error instanceof Error ? error : new Error(String(error)));
+      said = true;
+      retry = setTimeout(run, RECONNECT_MS);
+    }
+  };
+  void run();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    connection?.close();
+  };
 }

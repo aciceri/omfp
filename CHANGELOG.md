@@ -43,6 +43,10 @@ The version's section is also the source of the GitHub release notes.
   in and restyled from their widget (`find`, `insertCSS` of the kit's `WebView`). Agents can drive them with the
   browser plugin's `connect: "desktop"`, through the daemon. The window's web storage moves to `<data dir>/electron`:
   sign in to the sites of your widgets again.
+- The desktop app's downloads folder, the permissions of omfp's page and of widgets' web pages, and how long a
+  page's popup waits for its widget are settings: `ctx.settings({ ui: { desktop: { downloads, pagePermissions,
+  webPermissions, popupWait } } })` in `init.ts`, applied at once in open windows. Without a Downloads folder named
+  by the system, downloads go to `~/Downloads`.
 - The `omfp` command is TypeScript, run by Bun. The downloads without Nix (tarball, Flatpak, macOS app) are not built
   for now: install with Nix (`omfp`, `omfp-headless`).
 - The docs agents read are split into short topic pages: `omfp://docs` lists them (init files, views, built-in

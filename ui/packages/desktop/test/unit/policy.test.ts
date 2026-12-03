@@ -3,8 +3,12 @@
 import { expect, test } from "bun:test";
 import { parseDesktopArgs } from "../../src/shell/options.ts";
 import {
+  allows,
   browserLine,
   connectBase,
+  DEFAULT_DESKTOP,
+  desktopConfig,
+  downloadsFolder,
   grants,
   guestNavigation,
   linkedThread,
@@ -144,12 +148,34 @@ test("the window saves only the files its page made, numbered rather than replac
 
 test("only the daemon's own top-level page gets permissions, and the microphone for audio only", () => {
   const origin = "http://127.0.0.1:7420";
-  expect(grants("notifications", origin, origin, undefined)).toBe(true);
-  expect(grants("clipboard-read", origin, origin, undefined)).toBe(true);
-  expect(grants("media", origin, origin, ["audio"])).toBe(true);
-  expect(grants("media", origin, origin, ["audio", "video"])).toBe(false);
-  expect(grants("geolocation", origin, origin, undefined)).toBe(false);
-  expect(grants("notifications", "https://example.com", origin, undefined)).toBe(false);
+  const allowed = DEFAULT_DESKTOP.pagePermissions;
+  expect(grants("notifications", origin, origin, undefined, allowed)).toBe(true);
+  expect(grants("clipboard-read", origin, origin, undefined, allowed)).toBe(true);
+  expect(grants("media", origin, origin, ["audio"], allowed)).toBe(true);
+  expect(grants("media", origin, origin, ["audio", "video"], allowed)).toBe(false);
+  expect(grants("geolocation", origin, origin, undefined, allowed)).toBe(false);
+  expect(grants("notifications", "https://example.com", origin, undefined, allowed)).toBe(false);
+});
+
+// spec: UI-1074
+test("ui.desktop sets the permissions, the popup wait and the downloads folder over the defaults", () => {
+  const config = desktopConfig({ pagePermissions: ["camera", "microphone"], popupWait: 30, downloads: "~/Inbox" });
+  expect(config).toEqual({
+    ...DEFAULT_DESKTOP,
+    pagePermissions: ["camera", "microphone"],
+    popupWaitMs: 30_000,
+    downloads: "~/Inbox",
+  });
+  expect(desktopConfig({ popupWait: null })).toEqual(DEFAULT_DESKTOP);
+  expect(allows(config.pagePermissions, "media", ["audio", "video"])).toBe(true);
+  expect(allows(config.pagePermissions, "notifications", undefined)).toBe(false);
+  expect(allows(["camera"], "media", ["audio"])).toBe(false);
+  expect(allows(["camera"], "media", ["unknown"])).toBe(false);
+  expect(downloadsFolder("~/Inbox", "/home/u", "/home/u/Downloads")).toBe("/home/u/Inbox");
+  expect(downloadsFolder("/srv/dl", "/home/u", "/home/u/Downloads")).toBe("/srv/dl");
+  expect(downloadsFolder(undefined, "/home/u", "/home/u/Téléchargements")).toBe("/home/u/Téléchargements");
+  // No XDG download folder: the lookup answers the home, the downloads go to ~/Downloads still.
+  expect(downloadsFolder(undefined, "/home/u", "/home/u/")).toBe("/home/u/Downloads");
 });
 
 // spec: UI-283

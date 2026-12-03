@@ -118,6 +118,8 @@ beforeAll(async () => {
         "web",
       ],
       ["--remote-debugging-port=0"],
+      // One shell for the file's tests.
+      "300s",
     ),
     { env: isolated(home.path), stdout: "pipe", stderr: "pipe" },
   );
@@ -128,7 +130,8 @@ beforeAll(async () => {
     60_000,
   );
   window = await attach((target) => target.type === "page" && target.url.startsWith(base), "the window's page");
-  await until("the widget's page", () => guest().catch(() => undefined), 60_000);
+  // The widget's page and its frame loaded (UI-685's `onLoad`): the tests start on a page done navigating.
+  await until("the widget's page", async () => (await log()).some((line) => line.kind === "load"), 60_000);
 }, 120_000);
 
 afterAll(async () => {
@@ -169,11 +172,15 @@ async function log(): Promise<{ kind: string; value: unknown }[]> {
     .map((line) => JSON.parse(line) as { kind: string; value: unknown });
 }
 
-async function logged(kind: string, test: (value: unknown) => boolean = () => true): Promise<unknown> {
-  return until(
-    `a ${kind} in the widget's log`,
-    async () => (await log()).find((entry) => entry.kind === kind && test(entry.value))?.value,
+/**
+ * The value of the first `kind` entry of the widget's log, from entry `from` on, that `test` accepts, once there is
+ * one (`undefined` for an entry without a value: `load`, `css`, `popup-close`).
+ */
+async function logged(kind: string, test: (value: unknown) => boolean = () => true, from = 0): Promise<unknown> {
+  const entry = await until(`a ${kind} in the widget's log`, async () =>
+    (await log()).slice(from).find((line) => line.kind === kind && test(line.value)),
   );
+  return entry.value;
 }
 
 /** A field of a logged value. */
@@ -223,17 +230,21 @@ test("the widget follows the page's navigations and loads, and moves it back and
     "the page forward on /two",
     async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/two",
   );
-  // The daemon's own pages never show in a widget (UI-671).
+  // The daemon's own pages never show in a widget (UI-671): the page's navigation there is cancelled, its loading over
+  // with the page where it was.
   const now = await guest();
+  await now.send("Page.enable");
+  const stopped = now.next("Page.frameStoppedLoading");
   await now.evaluate(`location.href = ${JSON.stringify(daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, ""))}`);
-  // Nothing to await: a refused navigation leaves no trace but the page staying where it was.
-  await Bun.sleep(500);
-  expect(await (await guest()).evaluate("location.pathname")).toBe("/two");
+  await stopped;
+  expect(await now.evaluate("location.pathname")).toBe("/two");
+  now.close();
   await press("back");
   await press("back");
   await until(
-    "the first page again",
-    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/",
+    "the first page again, loaded",
+    async () =>
+      (await guest().then((p) => p.evaluate<string>(`document.readyState + " " + location.pathname`))) === "complete /",
   );
 }, 60_000);
 
@@ -274,18 +285,34 @@ test("a right click in the page opens omfp's menu, and the widget hands the page
   const menu = await logged("menu", (value) => typeof field(value, "link") === "string");
   expect(String(field(menu, "link"))).toEndWith("/two");
   expect(field(menu, "editable")).toBe(false);
-  await window.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
-  await press("focus");
-  await logged("focus", (value) => value === true);
+  // omfp's page menu, with the keys once it is up, which a real Escape closes.
+  const menuElement = `document.querySelector('[data-testid="context-menu"][data-target="page"]')`;
+  await until("omfp's page menu", () =>
+    window.evaluate<boolean>(`${menuElement}?.contains(document.activeElement) === true`),
+  );
+  for (const type of ["keyDown", "keyUp"]) {
+    await window.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  }
+  await until("the menu closed", async () => !(await window.evaluate<boolean>(`!!${menuElement}`)));
+  // From the keys in omfp's page (the menu gave them back to where they were), to the page and back.
+  const onWebview = `document.activeElement?.tagName === "WEBVIEW"`;
   await press("blur");
-  await logged("focus", (value) => value === false);
+  await until("the keys in omfp's page", async () => !(await window.evaluate<boolean>(onWebview)));
+  let from = (await log()).length;
+  await press("focus");
+  await logged("focus", (value) => value === true, from);
+  expect(await window.evaluate(onWebview)).toBe(true);
+  from = (await log()).length;
+  await press("blur");
+  await logged("focus", (value) => value === false, from);
   page.close();
 }, 60_000);
 
 // spec: UI-685
 test("the widget finds text in the page and restyles it", async () => {
   await press("find");
-  expect(await logged("found")).toEqual({ matches: 1, active: 1 });
+  // The button of the page and the one of its frame.
+  expect(await logged("found")).toEqual({ matches: 2, active: 1 });
   await press("css");
   await logged("css");
   const page = await guest();
@@ -304,6 +331,22 @@ test("downloads land in Downloads, numbered rather than replaced", async () => {
     return names.length >= 2 ? names.sort() : undefined;
   });
   expect(files).toEqual(["notes (1).txt", "notes.txt"]);
+  page.close();
+}, 60_000);
+
+// spec: UI-1074
+test("ui.desktop changes the web pages' permissions and the downloads folder at once", async () => {
+  const page = await guest();
+  const geolocation = `navigator.permissions.query({ name: "geolocation" }).then((status) => status.state)`;
+  expect(await page.evaluate(geolocation)).toBe("denied");
+  const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
+  await protocol.call("settings.set", { ui: { desktop: { webPermissions: ["geolocation"], downloads: "~/Inbox" } } });
+  protocol.close();
+  // The window applies a settings change whole: once the permission shows, so does the folder.
+  await until("geolocation granted", async () => (await page.evaluate(geolocation)) === "granted");
+  await page.evaluate(`document.getElementById("download").click()`, true);
+  const inbox = join(home.path, "Inbox");
+  await until("a download in ~/Inbox", () => existsSync(join(inbox, "notes.txt")));
   page.close();
 }, 60_000);
 

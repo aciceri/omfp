@@ -5,8 +5,8 @@
  * ever shows web pages off the daemon. A page's `window.open` with window features (a sign-in popup), in a view whose
  * widget opens new windows itself, gets a native view of its own (UI-698): the popup keeps its `window.opener` and
  * the opener a live handle on it; it waits hidden under a token the widget gets with `onOpenWindow` until a
- * placeholder with that `data-popup` adopts it, or {@link POPUP_WAIT_MS} passed. Native views are always on top of the
- * page, so while omfp's UI covers one it hides behind a capture of itself (S-16's freeze).
+ * placeholder with that `data-popup` adopts it, or `ui.desktop.popupWait` passed (UI-1074). Native views are always on
+ * top of the page, so while omfp's UI covers one it hides behind a capture of itself (S-16's freeze).
  */
 
 import { randomBytes } from "node:crypto";
@@ -20,7 +20,7 @@ import {
   WebContentsView,
   type WebPreferences,
 } from "electron";
-import { guestNavigation, navigation, type Zoom, zoomed } from "./policy.ts";
+import { DEFAULT_DESKTOP, type DesktopConfig, guestNavigation, navigation, type Zoom, zoomed } from "./policy.ts";
 
 /** What a placeholder asks of its view (its `data-setup`). */
 export interface Setup {
@@ -31,8 +31,6 @@ export interface Setup {
 
 /** The session of every widget page: one cookie jar for the pages of every window of the data directory. */
 export const GUEST_PARTITION = "persist:omfp-web";
-/** How long a popup waits for a placeholder to adopt it. */
-export const POPUP_WAIT_MS = 10_000;
 /** How long a frozen view waits for the page to show its capture before it hides anyway. */
 const CAPTURE_TIMEOUT_MS = 250;
 const MAX_MESSAGE = 1 << 20;
@@ -91,6 +89,8 @@ export class Host {
   readonly origin: string;
   /** The system accent (UI-512), when the platform has one. */
   readonly accent: string | undefined;
+  /** The desktop settings of its daemon (UI-1074), as the daemon's index last said them. */
+  desktop: DesktopConfig = DEFAULT_DESKTOP;
   /** Waiting popups by token, and adopted ones by placeholder. */
   readonly #waiting = new Map<string, Popup>();
   readonly #placed = new Map<string, Popup>();
@@ -122,10 +122,16 @@ export class Host {
       .filter((contents): contents is WebContents => contents !== undefined && !contents.isDestroyed());
   }
 
-  /** A popup of `opener` (UI-698): its view waits, hidden, for a placeholder to adopt it under the returned token. */
-  #popup(opener: Guest, contents: WebContents): string {
+  /**
+   * A popup of `opener` (UI-698): its view waits, hidden, for a placeholder to adopt it under the returned token.
+   * `preferences` are those Electron made for it: a view on existing web contents sets theirs to its own.
+   */
+  #popup(opener: Guest, contents: WebContents, preferences: WebPreferences | undefined): string {
     const token = randomBytes(12).toString("hex");
-    const view = new WebContentsView({ webContents: contents });
+    const view = new WebContentsView({
+      webContents: contents,
+      ...(preferences === undefined ? {} : { webPreferences: preferences }),
+    });
     view.setVisible(false);
     const popup: Popup = { view, id: undefined, timer: undefined, frozen: 0, generation: 0, hidden: true };
     // Its page runs its opener's scripts; it posts through its opener's channel, to the placeholder adopting it.
@@ -133,7 +139,7 @@ export class Host {
     popup.timer = setTimeout(() => {
       this.#waiting.delete(token);
       closePopup(popup);
-    }, POPUP_WAIT_MS);
+    }, this.desktop.popupWaitMs);
     this.#waiting.set(token, popup);
     watchGuest(contents, this);
     contents.on("destroyed", () => {
@@ -158,9 +164,11 @@ export class Host {
     const guest = guests.get(popup.view.webContents.id);
     if (guest !== undefined) guest.id = id;
     this.window.contentView.addChildView(popup.view);
+    // Where its page is already, unless it has not committed one yet: its own navigation reports it then.
     const contents = popup.view.webContents;
     const history = contents.navigationHistory;
-    this.report("navigated", id, contents.getURL(), history.canGoBack(), history.canGoForward());
+    if (contents.getURL() !== "")
+      this.report("navigated", id, contents.getURL(), history.canGoBack(), history.canGoForward());
     return true;
   }
 
@@ -261,11 +269,13 @@ export class Host {
         setImmediate(() => token !== "" && this.report("opened", guest.id, details.url, true, token));
         return {
           action: "allow",
+          // A popup gets none of its opener's preload: its page runs the widget's scripts all the same (UI-698).
+          overrideBrowserWindowOptions: { webPreferences: guestPreferences() },
           createWindow: (options) => {
             // The popup's own WebContents travels in `options` (Electron's typings leave it out).
             const webContents = Reflect.get(options, "webContents") as WebContents | undefined;
             if (webContents === undefined) throw new Error("no web contents for the popup");
-            token = this.#popup(guest, webContents);
+            token = this.#popup(guest, webContents, options.webPreferences);
             return webContents;
           },
         };
@@ -419,7 +429,12 @@ export function allPages(): WebContents[] {
   return [...hosts.values()].flatMap((host) => host.pages());
 }
 
-/** The daemon's origin of a window's page `contents`; `undefined` for anything else. */
-export function originOf(contents: WebContents): string | undefined {
-  return hosts.get(contents.id)?.origin;
+/** The window whose own page `contents` is (the daemon's page, DMN-182); `undefined` for anything else. */
+export function pageHost(contents: WebContents): Host | undefined {
+  return hosts.get(contents.id);
+}
+
+/** The window showing widget page `contents` (a `<webview>` or a popup's view); `undefined` for anything else. */
+export function guestHost(contents: WebContents): Host | undefined {
+  return guests.get(contents.id)?.host;
 }

@@ -8,9 +8,9 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { DesktopSettings } from "@omfp/protocol";
 import {
   app,
   BrowserWindow,
@@ -36,13 +36,18 @@ import {
   tokenFile,
 } from "../daemon.ts";
 import { followColorScheme } from "../portal.ts";
-import { setTheme, websocketUrl } from "../remote.ts";
+import { followIndex, setTheme, websocketUrl } from "../remote.ts";
 import { serveRelay } from "./cdp.ts";
 import { type Client, claim, PROTOCOL, type Request, type SmokeWait, type WindowSpec } from "./instance.ts";
 import { parseDesktopArgs } from "./options.ts";
 import {
+  allows,
   browserLine,
   connectBase,
+  DEFAULT_DESKTOP,
+  type DesktopConfig,
+  desktopConfig,
+  downloadsFolder,
   grants,
   type Launch,
   linkedThread,
@@ -54,7 +59,7 @@ import {
   type Zoom,
 } from "./policy.ts";
 import { selfCommand } from "./self.ts";
-import { GUEST_PARTITION, Host, installWebViews, originOf, zoomWindow } from "./web-views.ts";
+import { GUEST_PARTITION, guestHost, Host, installWebViews, pageHost, zoomWindow } from "./web-views.ts";
 
 /** How long a smoke window waits for the shell (TST-033). */
 const SMOKE_DEADLINE_MS = process.platform === "darwin" ? 180_000 : 60_000;
@@ -62,8 +67,6 @@ const SMOKE_DEADLINE_MS = process.platform === "darwin" ? 180_000 : 60_000;
 const THEME_POLL_MS = 1_000;
 /** The lines of the daemon's log the start-failure page shows (UI-1004). */
 const FAILURE_LOG_LINES = 20;
-/** The permissions of the widgets' web pages: the clipboard's sanitized writes (a page's copy button). */
-const GUEST_PERMISSIONS: readonly string[] = ["clipboard-sanitized-write"];
 
 /**
  * The page state a smoke check polls, a function of `wait` (a CSS selector or `null`): the shell is connected and shows
@@ -91,14 +94,21 @@ type Owner = { kind: "process"; code: { value: number } } | { kind: "client"; cl
 interface Shown {
   owner: Owner;
   daemon: WindowSpec["daemon"];
+  host: Host;
   code: number;
+}
+
+/** What a process follows of a daemon its windows show: the agents' DevTools relay and the desktop settings. */
+interface Followed {
+  stop(): void;
+  desktop: DesktopConfig;
 }
 
 /** The windows of this process. */
 class Windows {
   readonly #shown = new Map<BrowserWindow, Shown>();
-  /** The DevTools relays, one per daemon. */
-  readonly #relays = new Map<string, () => void>();
+  /** The daemons of the windows, by base URL. */
+  readonly #daemons = new Map<string, Followed>();
 
   /** Opens a window on `spec` for `owner` (on the main thread, once the app is ready). */
   open(spec: WindowSpec, smoke: SmokeWait | undefined, owner: Owner): BrowserWindow {
@@ -120,7 +130,7 @@ class Windows {
       },
     });
     const accent = process.platform === "darwin" ? `#${systemPreferences.getAccentColor().slice(0, 6)}` : undefined;
-    new Host(window, origin, accent);
+    const host = new Host(window, origin, accent);
     const contents = window.webContents;
     // DMN-182: the page never leaves the daemon's origin; other web pages and mail links go to the system.
     let home = spec.url;
@@ -148,12 +158,12 @@ class Windows {
     // UI-697: the keys go to the page from the start.
     contents.on("did-finish-load", () => contents.focus());
     contents.on("render-process-gone", () => window.loadURL(home).catch(() => {}));
-    const shown: Shown = { owner, daemon: spec.daemon, code: 0 };
+    const shown: Shown = { owner, daemon: spec.daemon, host, code: 0 };
     this.#shown.set(window, shown);
     window.on("closed", () => {
       this.#shown.delete(window);
       this.#closed(shown);
-      this.#stopRelays();
+      this.#unfollow();
     });
     if (owner.kind === "client") {
       owner.client.send({ kind: "opened", pid: process.pid });
@@ -162,9 +172,7 @@ class Windows {
       });
     }
     window.loadURL(spec.url).catch((error: unknown) => note(`omfp desktop: cannot load ${spec.url}: ${String(error)}`));
-    if (spec.daemon?.token !== undefined && !this.#relays.has(spec.daemon.base)) {
-      this.#relays.set(spec.daemon.base, serveRelay(spec.daemon.base, spec.daemon.token));
-    }
+    if (spec.daemon?.token !== undefined) this.#follow(spec.daemon.base, spec.daemon.token, host);
     if (smoke !== undefined)
       smokeCheck(
         window,
@@ -210,12 +218,48 @@ class Windows {
     else if (shown.owner.kind === "client") shown.owner.client.send({ kind: "closed", code: shown.code });
   }
 
-  #stopRelays(): void {
+  /**
+   * Follows the daemon at `base` for `host`'s window, once per daemon: its relay for the agents, and `ui.desktop` of
+   * its settings (UI-1074) for every window on it.
+   */
+  #follow(base: string, token: string, host: Host): void {
+    const known = this.#daemons.get(base);
+    if (known !== undefined) {
+      host.desktop = known.desktop;
+      return;
+    }
+    const followed: Followed = { stop: () => {}, desktop: DEFAULT_DESKTOP };
+    const apply = (settings: DesktopSettings | null | undefined) => {
+      followed.desktop = desktopConfig(settings);
+      for (const shown of this.#shown.values()) {
+        if (shown.daemon?.base === base) shown.host.desktop = followed.desktop;
+      }
+    };
+    const stopRelay = serveRelay(base, token);
+    const unfollow = followIndex(
+      { url: websocketUrl(base), token },
+      {
+        state: (state) => apply(state.settings.ui.desktop),
+        event(event) {
+          if (event.kind === "settings_changed") apply(event.settings.ui.desktop);
+        },
+        failed: (error) => note(`omfp desktop: cannot follow the settings of ${base}: ${error.message}`),
+      },
+    );
+    followed.stop = () => {
+      stopRelay();
+      unfollow();
+    };
+    this.#daemons.set(base, followed);
+  }
+
+  /** Stops following the daemons no window shows any more. */
+  #unfollow(): void {
     const bases = new Set([...this.#shown.values()].map((shown) => shown.daemon?.base));
-    for (const [base, stop] of this.#relays) {
+    for (const [base, followed] of this.#daemons) {
       if (bases.has(base)) continue;
-      stop();
-      this.#relays.delete(base);
+      followed.stop();
+      this.#daemons.delete(base);
     }
   }
 
@@ -265,8 +309,8 @@ function smokeCheck(window: BrowserWindow, smoke: SmokeWait, ready: (state: stri
 }
 
 /**
- * The permissions of the windows' session (DMN-182): only the daemon's top-level page gets any, those of
- * {@link grants}; nothing else in the window.
+ * The permissions of the windows' session (DMN-182): only the daemon's top-level page gets any, those of its
+ * `ui.desktop.pagePermissions` (UI-1074); nothing else in the window.
  */
 function pagePermissions(target: Session): void {
   // `requester` is a URL (a check's "origin" is one too, with its trailing slash).
@@ -277,9 +321,11 @@ function pagePermissions(target: Session): void {
     mainFrame: boolean,
     media?: string[],
   ) => {
-    const origin = contents === null ? undefined : originOf(contents);
+    const host = contents === null ? undefined : pageHost(contents);
     const asking = URL.parse(requester)?.origin ?? "";
-    return origin !== undefined && mainFrame && grants(permission, asking, origin, media);
+    return (
+      host !== undefined && mainFrame && grants(permission, asking, host.origin, media, host.desktop.pagePermissions)
+    );
   };
   target.setPermissionRequestHandler((contents, permission, callback, details) => {
     const media = "mediaTypes" in details ? details.mediaTypes : undefined;
@@ -296,24 +342,46 @@ function pagePermissions(target: Session): void {
   );
 }
 
-/** The permissions of the widgets' web pages: {@link GUEST_PERMISSIONS} only, denied by default. */
+/** The permissions of the widgets' web pages: their window's `ui.desktop.webPermissions` (UI-1074), denied by default. */
 function guestPermissions(target: Session): void {
-  target.setPermissionRequestHandler((_contents, permission, callback) =>
-    callback(GUEST_PERMISSIONS.includes(permission)),
+  const allowed = (contents: Electron.WebContents | null) =>
+    (contents === null ? undefined : guestHost(contents))?.desktop.webPermissions ?? DEFAULT_DESKTOP.webPermissions;
+  target.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(allows(allowed(contents), permission, "mediaTypes" in details ? details.mediaTypes : undefined)),
   );
-  target.setPermissionCheckHandler((_contents, permission) => GUEST_PERMISSIONS.includes(permission));
+  target.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    allows(allowed(contents), permission, details.mediaType === undefined ? undefined : [details.mediaType]),
+  );
 }
 
-/** Saves downloads in the Downloads folder, numbering names (UI-791): `saves` tells which. */
-function downloads(target: Session, saves: (url: string, contents: Electron.WebContents) => boolean): void {
+/**
+ * Saves downloads in the folder of `ui.desktop.downloads` of the window asking (UI-791, UI-1074), numbering names,
+ * downloads still running included: `saves` tells which, `host` the window.
+ */
+function downloads(
+  target: Session,
+  saves: (url: string, contents: Electron.WebContents) => boolean,
+  host: (contents: Electron.WebContents) => Host | undefined,
+): void {
+  const saving = new Set<string>();
   target.on("will-download", (_event, item, contents) => {
     if (!saves(item.getURL(), contents)) {
       item.cancel();
       return;
     }
-    const directory = app.getPath("downloads");
-    void mkdir(directory, { recursive: true });
-    item.setSavePath(numberedPath(directory, item.getFilename()));
+    const setting = (host(contents)?.desktop ?? DEFAULT_DESKTOP).downloads;
+    const folder = downloadsFolder(setting, app.getPath("home"), app.getPath("downloads"));
+    try {
+      mkdirSync(folder, { recursive: true });
+    } catch (error) {
+      note(`omfp desktop: no download into ${folder}: ${error instanceof Error ? error.message : String(error)}`);
+      item.cancel();
+      return;
+    }
+    const path = numberedPath(folder, item.getFilename(), (taken) => saving.has(taken) || existsSync(taken));
+    saving.add(path);
+    item.once("done", () => saving.delete(path));
+    item.setSavePath(path);
   });
 }
 
@@ -456,8 +524,8 @@ function setupSessions(): void {
   // The daemon's top-level page only; nothing for anything else in the window's session.
   pagePermissions(own);
   guestPermissions(guests);
-  downloads(own, (url, contents) => savesDownload(url, new URL(contents.getURL()).origin));
-  downloads(guests, () => true);
+  downloads(own, (url, contents) => savesDownload(url, new URL(contents.getURL()).origin), pageHost);
+  downloads(guests, () => true, guestHost);
 }
 
 /** Opens the window on a page saying why the local daemon did not start (UI-1004); exit status 1 once it closes. */

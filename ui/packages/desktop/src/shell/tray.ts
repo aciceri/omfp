@@ -12,7 +12,7 @@ import { createInterface } from "node:readline";
 import { app, Menu, type MenuItemConstructorOptions, nativeImage, shell, Tray } from "electron";
 import { currentProgram, defaultDataDir, formatAddress, note, optionValue, parseReady, reachable } from "../daemon.ts";
 import { Bus } from "../dbus.ts";
-import { Connection, type Frame } from "../remote.ts";
+import { followIndex } from "../remote.ts";
 import {
   applyIndexEvent,
   type TrayAction,
@@ -25,9 +25,6 @@ import {
 } from "../tray-model.ts";
 import { selfCommand } from "./self.ts";
 
-/** How long the tray waits before it follows the daemon's index again. */
-const RECONNECT_MS = 2_000;
-
 /** Runs `omfp daemon --tray <args>`; resolves with the daemon's exit status. */
 export async function runTray(args: string[]): Promise<number> {
   const dataDir = optionValue(args, "--data") ?? defaultDataDir();
@@ -38,12 +35,14 @@ export async function runTray(args: string[]): Promise<number> {
   const child = spawn(program, args, { stdio: ["ignore", "pipe", "inherit"], detached: true });
   let tray: Tray | undefined;
   let stopping = false;
+  let unfollow = () => {};
   const removeIcon = () => {
     tray?.destroy();
     tray = undefined;
   };
   const stop = (signal: NodeJS.Signals) => () => {
     stopping = true;
+    unfollow();
     removeIcon();
     child.kill(signal);
   };
@@ -87,11 +86,22 @@ export async function runTray(args: string[]): Promise<number> {
   await sayWhyNoIcon();
   if (!stopping) {
     tray = showTray(dataDir, address, ready.token, () => stop("SIGTERM")());
-    follow(
-      target,
-      (threads) => tray !== undefined && update(tray, threads, dataDir, address, ready.token, stop("SIGTERM")),
-      () => stopping,
-    );
+    // DMN-129: the thread list, from the daemon's `index` topic.
+    let threads: TrayThread[] = [];
+    const show = (next: TrayThread[]) => {
+      threads = next;
+      if (tray !== undefined) update(tray, threads, dataDir, address, ready.token, stop("SIGTERM"));
+    };
+    unfollow = followIndex(target, {
+      state: (state) => show(state.threads),
+      event(event) {
+        const next = applyIndexEvent(threads, event);
+        if (next !== undefined) show(next);
+      },
+      failed(error) {
+        if (!stopping) note(`omfp daemon: the tray cannot follow the daemon's threads: ${error.message}`);
+      },
+    });
   }
   const status = await exited.promise;
   removeIcon();
@@ -149,7 +159,8 @@ function update(tray: Tray, threads: TrayThread[], dataDir: string, address: str
     else if (action.kind === "open-in-browser") void shell.openExternal(`http://${address}/#token=${token}`);
     else {
       note("omfp daemon: quit from the tray");
-      quit();
+      // Once the click is answered: removing the icon closes its bus connection, and the menu's answer with it.
+      setImmediate(quit);
     }
   };
   const template: MenuItemConstructorOptions[] = trayMenu(status).map((item) =>
@@ -170,51 +181,4 @@ function openWindow(dataDir: string, address: string, thread?: string): void {
   const child = spawn(command, prefix, { stdio: "ignore", detached: true });
   child.on("error", (error) => note(`omfp daemon: cannot open a window: ${error.message}`));
   child.unref();
-}
-
-/**
- * Follows the daemon's `index` topic at `target` (DMN-129): every thread list to `threads`, resubscribing after
- * `resync_required`, connecting again after {@link RECONNECT_MS} when the connection fails; a failure said once until
- * the next success, never while `stopping`.
- */
-function follow(
-  target: { url: string; token: string },
-  threads: (list: TrayThread[]) => void,
-  stopping: () => boolean,
-): void {
-  let said = false;
-  const run = async () => {
-    try {
-      const connection = await Connection.open(target);
-      const subscribe = async () => {
-        const result = (await connection.call("subscribe", { topic: "index" })) as { state: { threads: TrayThread[] } };
-        list = result.state.threads;
-        said = false;
-        threads(list);
-      };
-      let list: TrayThread[] = [];
-      connection.onFrame((frame: Frame) => {
-        if (frame.topic !== "index") return;
-        if (frame.type === "resync_required") {
-          void subscribe().catch(() => connection.close());
-          return;
-        }
-        const next = applyIndexEvent(list, frame.event);
-        if (next === undefined) return;
-        list = next;
-        threads(list);
-      });
-      await subscribe();
-      throw await connection.closed();
-    } catch (error) {
-      if (!said && !stopping()) {
-        note(
-          `omfp daemon: the tray cannot follow the daemon's threads: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        said = true;
-      }
-      setTimeout(run, RECONNECT_MS);
-    }
-  };
-  void run();
 }

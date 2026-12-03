@@ -8,6 +8,9 @@
   "bin": {
     "omfp": "./src/cli.ts"
   },
+  "dependencies": {
+    "@omfp/protocol": "workspace:*"
+  },
   "devDependencies": {
     "electron": "45.4.1"
   }

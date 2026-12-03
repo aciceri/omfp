@@ -14,6 +14,7 @@ import type {
   AgentSubagentsSettings,
   AgentsSettings,
   DaemonSettings,
+  DesktopSettings,
   ThreadsSettings,
   UiSettings,
 } from "@omfp/protocol";
@@ -65,6 +66,9 @@ const FONT_SIZE = { min: 10, max: 28 };
 /** Largest `ui.recentThreads` count. */
 const RECENT_THREADS_MAX = 100;
 const FONT_KEYS = ["prose", "ui", "code"] as const;
+/** Accepted `ui.desktop.popupWait` values in seconds. */
+const POPUP_WAIT = { min: 1, max: 300 };
+const DESKTOP_PERMISSION_KEYS = ["pagePermissions", "webPermissions"] as const;
 const ARCHIVED_UNITS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
 
 /** The values each enum key of `ui` takes. */
@@ -99,7 +103,10 @@ const UI_KEYS: readonly (keyof UiSettings)[] = [
   "skin",
   "recentThreads",
   "fonts",
+  "desktop",
 ];
+/** The keys of `ui` that are tables, merged key by key. */
+const UI_TABLES = ["fonts", "desktop"] as const;
 
 /**
  * `value` checked as settings: a plain copy, `daemon.deleteArchivedAfter` normalized (`7d`, `never`). Throws a
@@ -127,15 +134,17 @@ export function checkSettings(value: unknown): DeclaredSettings {
 }
 
 /**
- * `patch` over `base`: its absent values keep `base`'s, its `null` ones remove them; `ui.fonts`, `agents.compaction`
+ * `patch` over `base`: its absent values keep `base`'s, its `null` ones remove them; `ui.fonts`, `ui.desktop`, `agents.compaction`
  * and `agents.retry` merge by key.
  */
 export function mergeSettings(base: DeclaredSettings, patch: DeclaredSettings): DeclaredSettings {
   const ui = merged(base.ui, patch.ui);
-  if (ui !== undefined && patch.ui?.fonts != null) {
-    const fonts = merged(base.ui?.fonts ?? undefined, patch.ui.fonts);
-    if (fonts === undefined) delete ui.fonts;
-    else ui.fonts = fonts;
+  for (const key of UI_TABLES) {
+    const part = patch.ui?.[key];
+    if (ui === undefined || part == null) continue;
+    const table = merged<object>(base.ui?.[key] ?? undefined, part);
+    if (table === undefined) delete ui[key];
+    else Object.assign(ui, { [key]: table });
   }
   const daemon = merged(base.daemon, patch.daemon);
   const agents = merged(base.agents, patch.agents);
@@ -210,10 +219,50 @@ function checkUi(value: unknown): UiSettings {
       }
       ui[key] = fonts;
       continue;
+    } else if (key === "desktop") {
+      ui[key] = checkDesktop(field);
+      continue;
     }
     ui[key] = field;
   }
   return ui as UiSettings;
+}
+
+/** `ui.desktop` (UI-1074): each value of its type, `null` for the default. */
+function checkDesktop(value: unknown): DesktopSettings {
+  const desktop: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(table(value, "`ui.desktop`"))) {
+    if (!["downloads", "popupWait", ...DESKTOP_PERMISSION_KEYS].includes(key)) {
+      throw new TypeError(`unknown key \`ui.desktop.${key}\``);
+    }
+    if (field === undefined) continue;
+    if (field === null) {
+      desktop[key] = null;
+    } else if (key === "downloads") {
+      if (typeof field !== "string" || !(field.startsWith("/") || field.startsWith("~/"))) {
+        throw new TypeError("`ui.desktop.downloads` must be an absolute path or one starting with ~/");
+      }
+      desktop[key] = field;
+    } else if (key === "popupWait") {
+      const seconds =
+        typeof field === "number" && Number.isInteger(field) && field >= POPUP_WAIT.min && field <= POPUP_WAIT.max;
+      if (!seconds) {
+        throw new TypeError(
+          `\`ui.desktop.popupWait\` must be a whole number of seconds from ${POPUP_WAIT.min} to ${POPUP_WAIT.max}`,
+        );
+      }
+      desktop[key] = field;
+    } else {
+      const names =
+        Array.isArray(field) && field.every((name) => typeof name === "string" && /^[A-Za-z-]+$/.test(name));
+      if (!names) throw new TypeError(`\`ui.desktop.${key}\` must be a list of permission names`);
+      if (field.includes("media")) {
+        throw new TypeError(`\`ui.desktop.${key}\`: name the media \`microphone\` or \`camera\`, not \`media\``);
+      }
+      desktop[key] = [...field];
+    }
+  }
+  return desktop as DesktopSettings;
 }
 
 /**

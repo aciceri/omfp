@@ -34,6 +34,8 @@ export const GUEST_PARTITION = "persist:omfp-web";
 /** How long a frozen view waits for the page to show its capture before it hides anyway. */
 const CAPTURE_TIMEOUT_MS = 250;
 const MAX_MESSAGE = 1 << 20;
+/** How much a popup may post before a placeholder adopts it; later posts are dropped. */
+const MAX_HELD = 4 * MAX_MESSAGE;
 
 const guestPreload = new URL("./guest-preload.cjs", import.meta.url).pathname;
 
@@ -58,6 +60,8 @@ interface Guest {
   id: string;
   setup: Setup;
   host: Host;
+  /** A popup's posts before a placeholder adopted it, delivered to the one that does (UI-698). */
+  held?: string[];
 }
 
 /** A popup's native view, waiting for a placeholder or placed over one. */
@@ -69,6 +73,8 @@ interface Popup {
   frozen: number;
   generation: number;
   hidden: boolean;
+  /** Its page's finds in flight: Electron's request id → the key the window's script awaits. */
+  finds: Map<number, number>;
 }
 
 /** A slot of a native view as the window's script reports it (CSS pixels of the page). */
@@ -136,9 +142,24 @@ export class Host {
       ...(preferences === undefined ? {} : { webPreferences: preferences }),
     });
     view.setVisible(false);
-    const popup: Popup = { view, id: undefined, timer: undefined, frozen: 0, generation: 0, hidden: true };
-    // Its page runs its opener's scripts; it posts through its opener's channel, to the placeholder adopting it.
-    guests.set(contents.id, { id: "", setup: opener.setup, host: this });
+    const popup: Popup = {
+      view,
+      id: undefined,
+      timer: undefined,
+      frozen: 0,
+      generation: 0,
+      hidden: true,
+      finds: new Map(),
+    };
+    // Its page runs its opener's scripts; it posts through its opener's channel, to the placeholder adopting it (what
+    // it posts before is held for that one).
+    guests.set(contents.id, { id: "", setup: opener.setup, host: this, held: [] });
+    contents.on("found-in-page", (_event, result) => {
+      const key = popup.finds.get(result.requestId);
+      if (!result.finalUpdate || key === undefined || popup.id === undefined) return;
+      popup.finds.delete(result.requestId);
+      this.report("answered", popup.id, key, { matches: result.matches, active: result.activeMatchOrdinal });
+    });
     popup.timer = setTimeout(() => {
       this.#waiting.delete(token);
       closePopup(popup);
@@ -165,13 +186,17 @@ export class Host {
     popup.id = id;
     this.#placed.set(id, popup);
     const guest = guests.get(popup.view.webContents.id);
-    if (guest !== undefined) guest.id = id;
     this.window.contentView.addChildView(popup.view);
     // Where its page is already, unless it has not committed one yet: its own navigation reports it then.
     const contents = popup.view.webContents;
     const history = contents.navigationHistory;
     if (contents.getURL() !== "")
       this.report("navigated", id, contents.getURL(), history.canGoBack(), history.canGoForward());
+    if (guest !== undefined) {
+      guest.id = id;
+      for (const text of guest.held ?? []) this.report("message", id, text);
+      delete guest.held;
+    }
     return true;
   }
 
@@ -198,6 +223,26 @@ export class Host {
       return;
     }
     const contents = popup.view.webContents;
+    const key = typeof message.key === "number" ? message.key : undefined;
+    const find = message.find as { text?: unknown; forward?: unknown; matchCase?: unknown; next?: unknown } | undefined;
+    if (key !== undefined && typeof find?.text === "string" && find.text !== "") {
+      const options = {
+        forward: find.forward !== false,
+        matchCase: find.matchCase === true,
+        findNext: find.next === true,
+      };
+      popup.finds.set(contents.findInPage(find.text, options), key);
+      return;
+    }
+    if (key !== undefined && typeof message.css === "string") {
+      const answer = () => this.report("answered", String(message.id), key, null);
+      contents.insertCSS(message.css).then(answer, answer);
+      return;
+    }
+    if (message.stopFind === true) {
+      contents.stopFindInPage("clearSelection");
+      return;
+    }
     if (message.command === "back") contents.navigationHistory.goBack();
     else if (message.command === "forward") contents.navigationHistory.goForward();
     else if (message.command === "reload") contents.reload();
@@ -398,8 +443,13 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
   });
   ipcMain.on("omfp:post", (event, text: unknown) => {
     const guest = guests.get(event.sender.id);
-    if (guest === undefined || guest.id === "" || typeof text !== "string" || text.length > MAX_MESSAGE) return;
-    guest.host.report("message", guest.id, text);
+    if (guest === undefined || typeof text !== "string" || text.length > MAX_MESSAGE) return;
+    if (guest.id !== "") {
+      guest.host.report("message", guest.id, text);
+      return;
+    }
+    const held = guest.held;
+    if (held !== undefined && held.reduce((size, post) => size + post.length, text.length) <= MAX_HELD) held.push(text);
   });
   ipcMain.on("omfp:open-external", (event, url: unknown) => {
     const host = hosts.get(event.sender.id);

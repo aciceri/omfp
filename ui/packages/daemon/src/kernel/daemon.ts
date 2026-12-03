@@ -159,10 +159,15 @@ function serve(
   const expected = new Bun.CryptoHasher("sha256").update(token).digest();
   const tokenMatches = (candidate: string) =>
     timingSafeEqual(new Bun.CryptoHasher("sha256").update(candidate).digest(), expected);
-  const relay = new CdpRelay(tokenMatches);
   let connections = 0;
   let unauthenticated = 0;
   const maxUnauthenticated = options.unauthenticatedConnections ?? UNAUTHENTICATED_CONNECTIONS;
+  // A desktop shell on the DevTools relay holds a permit too until its token checked out (DMN-1231).
+  const relay = new CdpRelay(tokenMatches, {
+    releasePermit: () => {
+      unauthenticated--;
+    },
+  });
   const allowedOrigins = options.allowedOrigins ?? [];
   const context: ConnectionContext = {
     methods: kernel.methods,
@@ -202,9 +207,13 @@ function serve(
       if (pathname === "/api/cdp") {
         const cdp = relay.accept(url, request.headers.get("origin"));
         if (cdp === undefined) return new Response("not allowed", { status: 403 });
+        if (cdp.cdp === "shell" && unauthenticated >= maxUnauthenticated) {
+          return new Response("too many connections waiting to authenticate", { status: 503 });
+        }
         if (!server.upgrade(request, { data: { connection: undefined, cdp } })) {
           return new Response("expected a WebSocket upgrade", { status: 400 });
         }
+        if (cdp.cdp === "shell") unauthenticated++;
         return undefined;
       }
       if (pathname !== "/api/ws") {

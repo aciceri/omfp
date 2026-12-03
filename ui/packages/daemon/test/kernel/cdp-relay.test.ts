@@ -1,32 +1,37 @@
-// The desktop's DevTools relay (`kernel/cdp-relay.ts`) with stand-in sockets: who serves the agents' clients, and what
-// happens to them when the serving desktop changes.
+// The desktop's DevTools relay (`kernel/cdp-relay.ts`) with stand-in sockets: who serves the agents' clients, what
+// happens to them when the serving desktop changes, and the permits of shells that have not said their token yet.
 import { expect, test } from "bun:test";
-import { CdpRelay, type CdpSocketData } from "../../src/kernel/cdp-relay.ts";
+import { CdpRelay, type CdpRelayOptions, type CdpSocketData } from "../../src/kernel/cdp-relay.ts";
 
-/** A stand-in for Bun's socket: what was sent to it, and how it was closed. */
+/** A stand-in for Bun's socket: what was sent to it, and how it was closed (`gone` once it was). */
 function socket(cdp: CdpSocketData | undefined) {
   const sent: string[] = [];
   const closed: { code: number | undefined; reason: string | undefined }[] = [];
+  const gone = Promise.withResolvers<void>();
   const fake = {
     data: { cdp },
     sent,
     closed,
+    gone: gone.promise,
     send: (text: string) => sent.push(text),
-    close: (code?: number, reason?: string) => closed.push({ code, reason }),
+    close: (code?: number, reason?: string) => {
+      closed.push({ code, reason });
+      gone.resolve();
+    },
   };
   return fake;
 }
 
 const TOKEN = "owner";
 
-function relay() {
-  const cdp = new CdpRelay((candidate) => candidate === TOKEN);
+function relay(options: CdpRelayOptions = {}) {
+  const cdp = new CdpRelay((candidate) => candidate === TOKEN, options);
   // The relay takes Bun's sockets; the stand-ins have what it uses of them.
   type Socket = Parameters<CdpRelay["open"]>[0];
-  const shell = () => {
+  const shell = (token: string | null = TOKEN) => {
     const shell = socket(cdp.accept(new URL("http://d/api/cdp?role=shell"), null));
     cdp.open(shell as unknown as Socket);
-    cdp.message(shell as unknown as Socket, JSON.stringify({ token: TOKEN }));
+    if (token !== null) cdp.message(shell as unknown as Socket, JSON.stringify({ token }));
     return shell;
   };
   const client = () => {
@@ -36,9 +41,11 @@ function relay() {
   };
   const send = (from: ReturnType<typeof socket>, frame: unknown) =>
     cdp.message(from as unknown as Socket, JSON.stringify(frame));
-  return { cdp, shell, client, send };
+  const close = (which: ReturnType<typeof socket>) => cdp.close(which as unknown as Socket);
+  return { cdp, shell, client, send, close };
 }
 
+// spec: DMN-1231
 test("an agent's client goes to the latest desktop; another one taking over closes it, and tells the former one", () => {
   const { shell, client, send } = relay();
   const first = shell();
@@ -58,11 +65,32 @@ test("an agent's client goes to the latest desktop; another one taking over clos
   expect(first.sent).toHaveLength(3);
 });
 
+// spec: DMN-1231
 test("agents are refused while no desktop serves, and clients go when the serving one leaves", () => {
-  const { cdp, shell, client } = relay();
+  const { shell, client, close } = relay();
   expect(client().closed[0]?.code).toBe(1013);
   const desktop = shell();
   const agent = client();
-  cdp.close(desktop as unknown as Parameters<CdpRelay["close"]>[0]);
+  close(desktop);
   expect(agent.closed).toEqual([{ code: 1013, reason: "the desktop window left" }]);
+});
+
+// spec: DMN-1231
+test("a shell gives back its permit once its token checked out or it went, and is closed without one in time", async () => {
+  let released = 0;
+  const { shell, close } = relay({ releasePermit: () => released++, tokenTimeoutMs: 0 });
+  const good = shell();
+  expect(released).toBe(1);
+  close(good);
+  expect(released).toBe(1);
+  const wrong = shell("guess");
+  expect(wrong.closed).toEqual([{ code: 4401, reason: "invalid token" }]);
+  close(wrong);
+  expect(released).toBe(2);
+  const silent = shell(null);
+  await silent.gone;
+  expect(silent.closed).toEqual([{ code: 4401, reason: "no token in time" }]);
+  expect(released).toBe(2);
+  close(silent);
+  expect(released).toBe(3);
 });

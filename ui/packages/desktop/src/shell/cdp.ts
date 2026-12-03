@@ -102,7 +102,9 @@ class Attached {
     if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
     using.add(this);
     this.#message = (_event, method, params) => client.send({ method, params, sessionId });
+    // The debugger let go by itself (the page went, another debugger took it): the session ends as `detach` ends it.
     this.#detached = () => {
+      this.end();
       client.sessions.delete(sessionId);
       client.send({ method: "Target.detachedFromTarget", params: { sessionId, targetId: String(contents.id) } });
     };

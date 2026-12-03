@@ -13,10 +13,13 @@
  *   answers and events come back the same way; `{"client": n, "open": true}` and `{"client": n, "closed": true}` tell
  *   the shell a client came and went, `{"client": n, "close": true}` from the shell closes one.
  *
- * Browsers' pages never connect (a request with an `Origin` is refused): only processes on the daemon's machine do.
+ * Browsers' pages never connect (a request with an `Origin` is refused): only processes on the daemon's machine do. A
+ * shell waiting to say its token holds one of the daemon's permits of connections not yet authenticated, as `/api/ws`'s
+ * do before `system.hello` (PRT-001, DMN-1231), and is closed when it has not said it within the same deadline.
  */
 
 import type { ServerWebSocket } from "bun";
+import { HELLO_TIMEOUT_MS } from "./connection.ts";
 import { secret } from "./ids.ts";
 
 /** The close code for a client while no desktop window is connected. */
@@ -24,28 +27,43 @@ const CLOSE_TRY_AGAIN = 1013;
 /** The close code for a refused shell. */
 const CLOSE_UNAUTHORIZED = 4401;
 
-/** What a relay socket is. */
-export type CdpSocketData = { cdp: "shell"; authenticated: boolean } | { cdp: "client"; client: number };
+/**
+ * What a relay socket is. A shell is `pending` while it holds its permit (until its token checked out or it closed),
+ * `timer` its deadline.
+ */
+export type CdpSocketData =
+  | { cdp: "shell"; authenticated: boolean; pending: boolean; timer?: ReturnType<typeof setTimeout> }
+  | { cdp: "client"; client: number };
 
 type Socket = ServerWebSocket<{ cdp?: CdpSocketData }>;
+
+/** How the relay gives back a shell's permit, and how long a shell may take to say its token. */
+export interface CdpRelayOptions {
+  releasePermit?: () => void;
+  tokenTimeoutMs?: number;
+}
 
 export class CdpRelay {
   /** The agents' key, new at every start. */
   readonly key = secret();
   readonly #tokenMatches: (candidate: string) => boolean;
+  readonly #releasePermit: () => void;
+  readonly #tokenTimeoutMs: number;
   /** The authenticated shells, latest last. */
   readonly #shells: Socket[] = [];
   readonly #clients = new Map<number, Socket>();
   #next = 0;
 
-  constructor(tokenMatches: (candidate: string) => boolean) {
+  constructor(tokenMatches: (candidate: string) => boolean, options: CdpRelayOptions = {}) {
     this.#tokenMatches = tokenMatches;
+    this.#releasePermit = options.releasePermit ?? (() => {});
+    this.#tokenTimeoutMs = options.tokenTimeoutMs ?? HELLO_TIMEOUT_MS;
   }
 
   /** What an upgrade request to `/api/cdp` connects as; `undefined` refuses it. */
   accept(url: URL, origin: string | null): CdpSocketData | undefined {
     if (origin !== null) return undefined;
-    if (url.searchParams.get("role") === "shell") return { cdp: "shell", authenticated: false };
+    if (url.searchParams.get("role") === "shell") return { cdp: "shell", authenticated: false, pending: true };
     const key = url.searchParams.get("key");
     if (key === null || key !== this.key) return undefined;
     return { cdp: "client", client: ++this.#next };
@@ -53,6 +71,10 @@ export class CdpRelay {
 
   open(socket: Socket): void {
     const data = socket.data.cdp;
+    if (data?.cdp === "shell") {
+      data.timer = setTimeout(() => socket.close(CLOSE_UNAUTHORIZED, "no token in time"), this.#tokenTimeoutMs);
+      return;
+    }
     if (data?.cdp !== "client") return;
     const shell = this.#shells.at(-1);
     if (shell === undefined) {
@@ -78,6 +100,7 @@ export class CdpRelay {
       return;
     }
     if (!data.authenticated) {
+      this.#settle(data);
       if (typeof frame.token !== "string" || !this.#tokenMatches(frame.token)) {
         socket.close(CLOSE_UNAUTHORIZED, "invalid token");
         return;
@@ -102,12 +125,21 @@ export class CdpRelay {
       }
       return;
     }
+    if (data?.cdp === "shell") this.#settle(data);
     const at = this.#shells.indexOf(socket);
     if (at < 0) return;
     const serving = at === this.#shells.length - 1;
     this.#shells.splice(at, 1);
     // The clients of the shell that left lose their pages: they connect again to whichever serves now.
     if (serving) this.#dropClients("the desktop window left");
+  }
+
+  /** Gives back a shell's permit and ends its deadline, once. */
+  #settle(data: Extract<CdpSocketData, { cdp: "shell" }>): void {
+    clearTimeout(data.timer);
+    if (!data.pending) return;
+    data.pending = false;
+    this.#releasePermit();
   }
 
   /**

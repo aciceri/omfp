@@ -95,6 +95,13 @@ function bridge(config, send, bind, adopt, openExternal) {
         typeof popup === "string" ? { url, userGesture, popup } : { url, userGesture },
       ),
     closed: (id) => dispatch(id, "omfp-web-view-close"),
+    // The main process's answer to `key` of a native view's `find` or `insertCSS`.
+    answered(id, key, value) {
+      const done = slots.get(id)?.finds?.get(key);
+      if (done === undefined) return;
+      slots.get(id).finds.delete(key);
+      done(value);
+    },
     message(id, json) {
       let data;
       try {
@@ -107,8 +114,8 @@ function bridge(config, send, bind, adopt, openExternal) {
   };
 
   // Placeholder id → { kind: "webview", element, webview, setup, requested, ready, finds } (`requested`: the last
-  //   `data-url` it loaded, not where its page went since) | { kind: "view", element, popup }
-  //                 | { kind: "adopting", element, popup } | { kind: "gone", ... }
+  //   `data-url` it loaded, not where its page went since) | { kind: "view", element, popup, finds }
+  //                 | { kind: "adopting", element, popup } | { kind: "gone", ... }; `finds`: the answers awaited.
   const slots = new Map();
 
   const makeWebview = (id, element, setupText) => {
@@ -223,7 +230,7 @@ function bridge(config, send, bind, adopt, openExternal) {
         adopt(id, popup).then((adopted) => {
           if (slots.get(id) !== slot) return;
           if (adopted) {
-            slots.set(id, { kind: "view", element, popup });
+            slots.set(id, { kind: "view", element, popup, finds: new Map() });
           } else if ((element.dataset.url ?? "about:blank") === "about:blank") {
             slots.set(id, { kind: "gone", element, popup });
             reports.closed(id);
@@ -335,6 +342,16 @@ function bridge(config, send, bind, adopt, openExternal) {
     if (slot?.kind === "webview" && slot.ready) return act(slot.webview, slot);
     return undefined;
   };
+  // A native view's `find` or `insertCSS`, which the main process answers under `key` (`answered`); its placeholder
+  // going answers it with nothing (`drop`).
+  let nextKey = 0;
+  const askView = (id, request) => {
+    nextKey += 1;
+    const key = nextKey;
+    const answer = new Promise((done) => slots.get(id).finds.set(key, done));
+    send(JSON.stringify({ id, key, ...request }));
+    return answer;
+  };
 
   window.__omfpWebViews = {
     ...reports,
@@ -365,20 +382,24 @@ function bridge(config, send, bind, adopt, openExternal) {
       else withWebview(id, (webview) => webview[edit]());
     },
     find(id, text, options) {
+      if (typeof text !== "string" || text === "") return Promise.resolve(null);
+      const forward = options?.forward !== false;
+      const matchCase = options?.matchCase === true;
+      const next = options?.next === true;
+      if (isView(id)) return askView(id, { find: { text, forward, matchCase, next } });
       const found = withWebview(id, (webview, slot) => {
-        if (typeof text !== "string" || text === "") return null;
-        const forward = options?.forward !== false;
-        const matchCase = options?.matchCase === true;
-        const requestId = webview.findInPage(text, { forward, matchCase, findNext: options?.next === true });
+        const requestId = webview.findInPage(text, { forward, matchCase, findNext: next });
         return new Promise((done) => slot.finds.set(requestId, done));
       });
       return Promise.resolve(found ?? null);
     },
     stopFind(id) {
-      withWebview(id, (webview) => webview.stopFindInPage("clearSelection"));
+      if (isView(id)) send(JSON.stringify({ id, stopFind: true }));
+      else withWebview(id, (webview) => webview.stopFindInPage("clearSelection"));
     },
     insertCSS(id, css) {
       if (typeof css !== "string") return Promise.resolve();
+      if (isView(id)) return askView(id, { css }).then(() => {});
       return Promise.resolve(withWebview(id, (webview) => webview.insertCSS(css).then(() => {}))).catch(() => {});
     },
     freeze(id, generation, src) {

@@ -295,6 +295,35 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   page.close();
 }, 60_000);
 
+// spec: UI-698, UI-685
+test("a popup's posts wait for the WebView that adopts it, which finds text in its page and restyles it", async () => {
+  const page = await guest();
+  await press("hold");
+  const mark = (await log()).length;
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await logged("open", (value) => typeof field(value, "popup") === "string", mark);
+  // The popup's scripts ran, and posted their hello, before any `WebView` took it.
+  const popup = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the held popup");
+  await until("the popup's scripts", () => popup.evaluate<boolean>("window.__testInjected?.top === true"));
+  expect((await log()).slice(mark).some((entry) => entry.kind.startsWith("popup-"))).toBe(false);
+  await press("adopt");
+  await logged("popup-message", (value) => field(value, "type") === "hello", mark);
+  // The handle's find and insertCSS reach the adopted page too, once it shows and renders (a page not laid out on
+  // screen finds nothing).
+  await until("the popup shown", () => popup.evaluate<boolean>(`document.visibilityState === "visible"`));
+  await popup.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+  await press("popup-find");
+  expect(await logged("popup-found", undefined, mark)).toEqual({ matches: 1, active: 1 });
+  await press("popup-css");
+  await logged("popup-css", undefined, mark);
+  expect(await popup.evaluate("getComputedStyle(document.body).borderTopColor")).toBe("rgb(4, 5, 6)");
+  popup.close();
+  await press("drop-popup");
+  await press("hold");
+  await until("the popup closed", () => page.evaluate<boolean>("window.popped.closed"));
+  page.close();
+}, 60_000);
+
 // spec: UI-1007, UI-688
 test("a right click in the page opens omfp's menu, and the widget hands the page the keys and takes them back", async () => {
   const page = await guest();
@@ -393,6 +422,7 @@ test("agents drive the widget's page through the daemon's relay", async () => {
   relay.close();
 }, 60_000);
 
+// spec: DMN-1231
 test("a daemon's relay shows only the pages of the windows on that daemon", async () => {
   const other = await startDaemon({
     dataDir: join(home.path, "other"),

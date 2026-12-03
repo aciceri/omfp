@@ -15,8 +15,12 @@ export default function WebViewTest({
   windows?: boolean;
 }) {
   const view = useRef<WebViewHandle>(null);
+  const popupView = useRef<WebViewHandle>(null);
   const [log, setLog] = useState<string[]>([]);
   const [popup, setPopup] = useState<WebViewWindowRequest | undefined>(undefined);
+  // With `hold`, a page's popup waits until `adopt` shows it.
+  const [hold, setHold] = useState(false);
+  const [held, setHeld] = useState<WebViewWindowRequest | undefined>(undefined);
   const [ticks, setTicks] = useState(0);
   const add = (kind: string, value?: unknown) => setLog((lines) => [...lines, JSON.stringify({ kind, value })]);
   const button = (name: string, act: () => void) => (
@@ -48,6 +52,14 @@ export default function WebViewTest({
           void view.current?.insertCSS("body { border-top: 7px solid rgb(1, 2, 3) }").then(() => add("css"));
         })}
         {button("drop-popup", () => setPopup(undefined))}
+        {button("hold", () => setHold((holding) => !holding))}
+        {button("adopt", () => setPopup(held))}
+        {button("popup-find", () => {
+          void popupView.current?.find("Click").then((found) => add("popup-found", found));
+        })}
+        {button("popup-css", () => {
+          void popupView.current?.insertCSS("body { border-top: 7px solid rgb(4, 5, 6) }").then(() => add("popup-css"));
+        })}
         {button("tick", () => setTicks((count) => count + 1))}
         {Array.from({ length: ticks }, (_, at) => (
           <i key={at} data-test-tick={at + 1} />
@@ -65,7 +77,7 @@ export default function WebViewTest({
           windows
             ? (request) => {
                 add("open", request);
-                if (request.popup !== undefined) setPopup(request);
+                if (request.popup !== undefined) (hold ? setHeld : setPopup)(request);
               }
             : undefined
         }
@@ -74,6 +86,7 @@ export default function WebViewTest({
       />
       {popup === undefined ? null : (
         <WebView
+          ref={popupView}
           url={popup.url}
           popup={popup.popup}
           scripts={scripts}

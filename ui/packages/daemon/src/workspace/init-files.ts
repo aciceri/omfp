@@ -92,7 +92,7 @@ export class InitFiles {
       ...(plugin.inject === undefined ? {} : { inject: plugin.inject }),
       apply: (ctx: Context) => {
         slot.forget = this.origins.mark(ctx, origin);
-        return plugin.apply(ctx);
+        return effectOf(plugin.apply(ctx));
       },
     });
     slot.fiber = fiber;
@@ -115,6 +115,22 @@ export class InitFiles {
     slot.forget?.();
     slot.forget = undefined;
   }
+}
+
+/** A disposer of an init plugin; cordis runs it when the plugin is disposed. */
+type Disposer = () => unknown;
+
+/**
+ * What cordis may take of an init plugin's return value: a function (a disposer), or the promise of one, which cordis
+ * awaits, so async inits load before the file counts as loaded and their errors surface. Anything else is dropped:
+ * cordis refuses it as an effect, and `(ctx) => ctx.plugin(other)` returns a fiber.
+ */
+function effectOf(value: unknown): Disposer | Promise<Disposer | undefined> | undefined {
+  return value instanceof Promise ? value.then(disposerOf) : disposerOf(value);
+}
+
+function disposerOf(value: unknown): Disposer | undefined {
+  return typeof value === "function" ? (value as Disposer) : undefined;
 }
 
 /** The plugin of an init module: its default export, or the module itself when it exports `apply`. */

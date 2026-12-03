@@ -152,3 +152,43 @@ test("an init.ts with a syntax error is reported with its position and the host 
   await ws.registry.when((registry) => registry.errors.length === 0 && registry.methods.length === 1);
   expect(await ws.call("fixed")).toBe(true);
 });
+
+test("an init file that returns what ctx.plugin returns loads, its child plugin included", async () => {
+  const ws = workspace();
+  ws.write(
+    ws.initFile,
+    `export default (ctx) => ctx.plugin({ apply: (child) => { child.methods.define("child", () => "child"); } });`,
+  );
+  expect(await ws.start()).toEqual({ loaded: [ws.initFile], errors: [] });
+  expect(await ws.call("child")).toBe("child");
+});
+
+test("an async init file is awaited: what it declares after an await counts, what it throws is its error", async () => {
+  const ws = workspace();
+  ws.write(ws.initFile, `export default async (ctx) => { await null; ctx.methods.define("late", () => "late"); };`);
+  expect(await ws.start()).toEqual({ loaded: [ws.initFile], errors: [] });
+  expect(await ws.call("late")).toBe("late");
+
+  ws.write(ws.initFile, `export default async () => { await null; throw new Error("late boom"); };`);
+  const failed = await ws.reload();
+  expect(failed.errors.map((error) => error.file)).toEqual([ws.initFile]);
+  expect(failed.errors[0]?.message).toContain("late boom");
+});
+
+test("a disposer an init file returns runs when the file reloads", async () => {
+  const ws = workspace();
+  ws.write(
+    ws.initFile,
+    [
+      `const state = globalThis as { disposed?: number };`,
+      `export default (ctx) => {`,
+      `  ctx.methods.define("disposed", () => state.disposed ?? 0);`,
+      `  return () => { state.disposed = (state.disposed ?? 0) + 1; };`,
+      `};`,
+    ].join("\n"),
+  );
+  await ws.start();
+  expect(await ws.call("disposed")).toBe(0);
+  await ws.reload();
+  expect(await ws.call("disposed")).toBe(1);
+});

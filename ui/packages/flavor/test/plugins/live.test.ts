@@ -320,3 +320,131 @@ test("without a stand-in endpoint, a daemon without an openai-codex login says s
     },
   });
 });
+
+/** Starts the daemon again with the `live` part's options `options` (inside `{ … }`, after the endpoint) and a thread. */
+async function restartWith(options: string): Promise<void> {
+  await daemon.stop();
+  daemon = await FlavorDaemon.start(init(`{ endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} }, ${options} }`));
+  threadId = await createThread(daemon.socket);
+}
+
+/** The text of a user message of the thread, as its `message_end` carries it; `undefined` for other frames. */
+function userText(frame: ServerFrame): string | undefined {
+  if (frame.type !== "event" || frame.topic !== `thread/${threadId}`) return undefined;
+  const event = frame.event as { kind: string; event?: { type: string; message?: { role: string; content: unknown } } };
+  const message = event.kind === "pi" && event.event?.type === "message_end" ? event.event.message : undefined;
+  if (message?.role !== "user" || !Array.isArray(message.content)) return undefined;
+  return message.content.map((part: { text?: string }) => part.text ?? "").join("");
+}
+
+/** The thread's first user message equal to `text`, received already or awaited. */
+const userMessage = (text: string) =>
+  daemon.socket.next(`the user message ${JSON.stringify(text)}`, (frame: ServerFrame) => userText(frame) === text);
+
+/** The `response.create` the plugin sent whose instructions end with `text`. */
+const said = (text: string) =>
+  realtime.next(`the voice to say ${JSON.stringify(text)}`, (message) => {
+    const response = message.response as { instructions?: string } | undefined;
+    return message.type === "response.create" && response?.instructions?.endsWith(`\n\n${text}`) === true;
+  });
+
+const turnDetection = (message: { [key: string]: unknown }) =>
+  (message.session as { audio: { input?: { turn_detection: unknown } } }).audio.input?.turn_detection;
+
+// spec: DMN-1231, DMN-1232, DMN-1233
+test("a direct call never answers on its own: the user's words reach the thread with the note, the answer is said word for word", async () => {
+  await restartWith(`mode: "direct", directNote: "(spoken)"`);
+  const connected = resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer" })) as { context: string[] };
+  expect(connected.context.join("")).toContain("direct conversation");
+  expect(connected.context.join("")).not.toContain("<about>");
+  expect(connected.context.at(-1)).toContain("speak only when a response asks you to say a text");
+  const update = await realtime.next("the session update", (message) => message.type === "session.update");
+  expect(turnDetection(update)).toEqual({ type: "server_vad", create_response: false });
+  await signal(
+    "the listening direct call",
+    (live) => live.session?.phase === "listening" && live.session.mode === "direct",
+  );
+
+  // A delegation the voice makes anyway is not the user's message.
+  realtime.send({
+    type: "delegation.created",
+    item: { type: "delegation", target: "client", id: "d9", content: [{ type: "input_text", text: "not this" }] },
+  });
+  realtime.send({ type: "input_transcript.added", item: { text: "show **the**" } });
+  realtime.send({ type: "turn.done", turn: { role: "user", transcript: "show **the** `files`" } });
+  await userMessage("show **the** `files`\n\n(spoken)");
+  await signal("the working call", phase("working"));
+  const answer = await said("echo: show the files\n\n(spoken)");
+  expect(answer.response).toEqual({
+    instructions: expect.stringMatching(/^Say exactly the following text aloud, word for word/),
+  });
+  // The answer goes out as the call listens again.
+  expect(resultOf(await userCall("live.state", { threadId }))).toMatchObject({ session: { phase: "listening" } });
+  expect(daemon.socket.frames.flatMap((frame) => userText(frame) ?? [])).toEqual(["show **the** `files`\n\n(spoken)"]);
+  expect(realtime.sent.filter((message) => message.type === "response.create")).toHaveLength(1);
+  expect(realtime.sent.some((message) => message.type === "delegation.context.append")).toBe(false);
+  resultOf(await userCall("live.stop", { threadId }));
+});
+
+// spec: DMN-1232, DMN-1234
+test("a direct call steers the working agent, cues its progress and says its final answer", async () => {
+  await restartWith(`mode: "direct", directNote: "", progressMs: 60000`);
+  resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer" }));
+  await signal("the listening call", phase("listening"));
+  realtime.send({ type: "turn.done", turn: { role: "user", transcript: "work slowly on the parser" } });
+  await userMessage("work slowly on the parser");
+  // The agent's `bash`: one cue, the voice still saying it.
+  await said("Running a command.");
+  realtime.send({ type: "turn.created", turn: { role: "assistant", id: "t1" } });
+  realtime.send({ type: "turn.done", turn: { role: "user", transcript: "and add tests" } });
+  await userMessage("and add tests");
+  await said("steered: and add tests");
+  expect(resultOf(await userCall("live.state", { threadId }))).toMatchObject({ session: { phase: "listening" } });
+  expect(realtime.sent.filter((message) => message.type === "response.create")).toHaveLength(2);
+  resultOf(await userCall("live.stop", { threadId }));
+});
+
+// spec: DMN-1235, DMN-1231
+test("`live.mode` switches a running call both ways and sets the next calls' mode", async () => {
+  expect(resultOf(await userCall("live.mode", {}))).toEqual({ mode: "relay" });
+  const relay = resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer" })) as { context: string[] };
+  expect(relay.context.join("")).toContain("<about>");
+  const opened = await realtime.next("the session update", (message) => message.type === "session.update");
+  expect(turnDetection(opened)).toBeUndefined();
+  await signal("the listening call", phase("listening"));
+  expect(resultOf(await userCall("live.mode", { threadId }))).toEqual({ mode: "relay" });
+
+  expect(resultOf(await userCall("live.mode", { threadId, mode: "direct" }))).toEqual({ mode: "direct" });
+  const toDirect = await realtime.next(
+    "the switch to direct",
+    (message) => message.type === "session.update" && message !== opened,
+  );
+  expect(turnDetection(toDirect)).toEqual({ type: "server_vad", create_response: false });
+  await realtime.next(
+    "the direct context",
+    (message) => message.type === "session.context.append" && JSON.stringify(message).includes("direct conversation"),
+  );
+  await signal("the direct call", (live) => live.session?.mode === "direct");
+  realtime.send({ type: "turn.done", turn: { role: "user", transcript: "hello there" } });
+  const spoken = await daemon.socket.next("the spoken message", (frame: ServerFrame) =>
+    (userText(frame) ?? "").startsWith("hello there\n\n(Voice conversation: everything you write will be read aloud."),
+  );
+  expect(userText(spoken)).toEndWith("say what you did, not how.)");
+  await realtime.next("the answer said", (message) => message.type === "response.create");
+
+  expect(resultOf(await userCall("live.mode", { threadId, mode: "relay" }))).toEqual({ mode: "relay" });
+  const toRelay = await realtime.next(
+    "the switch to relay",
+    (message) => message.type === "session.update" && message !== opened && message !== toDirect,
+  );
+  expect(turnDetection(toRelay)).toEqual({ type: "server_vad", create_response: true });
+  await signal("the relay call", (live) => live.session?.mode === "relay");
+  resultOf(await userCall("live.stop", { threadId }));
+  await within("the sideband to close", realtime.closed.promise);
+
+  expect(await userCall("live.mode", { mode: "loud" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
+  expect(resultOf(await userCall("live.mode", { mode: "direct" }))).toEqual({ mode: "direct" });
+  const next = resultOf(await userCall("live.connect", { threadId, sdpOffer: "again" })) as { context: string[] };
+  expect(next.context.join("")).toContain("direct conversation");
+  resultOf(await userCall("live.stop", { threadId }));
+});

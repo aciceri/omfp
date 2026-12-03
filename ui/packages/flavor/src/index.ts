@@ -22,8 +22,9 @@
  *   `omfp:activity`), `{ keep }` entries in the plugin's data folder;
  * - `predict` (`predict.ts`): the composer's word completion (`prompts.predict_word`), learned from the prompts the
  *   user sent;
- * - `live` (`live/`): live voice with Codex realtime, `{ voice, endpoint }`: the composer's mic and live panel, and the
- *   call that hands the voice's requests to the thread's agent.
+ * - `live` (`live/`): live voice with Codex realtime, `{ voice, mode, directNote, progressMs, endpoint, timeouts }`: the
+ *   composer's mic and live panel, and the call that hands the voice's requests (`relay`) or the user's words
+ *   (`direct`) to the thread's agent.
  *
  * Load it from the user's init file: the layout, keys and look then reach every window daemon-wide, and the URI
  * schemes, the activity log and word completion every workspace (they load in workspace hosts only,

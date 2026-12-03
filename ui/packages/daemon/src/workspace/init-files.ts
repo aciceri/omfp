@@ -1,27 +1,21 @@
 /**
  * The init files of a workspace host (#396): the user's init file, then the workspace's `.omfp/init.ts`, each loaded
- * as a cordis plugin, each one a child of the one before it when that one is active (else of the root). A file that is
- * absent is skipped; one that fails to import or whose `apply` throws is recorded with its error, and the host goes
- * on.
+ * through the loader (`loader.ts`) as a cordis plugin, each one a child of the one before it when that one is active
+ * (else of the root). A file that is absent is skipped; one that fails to load or whose `apply` throws is recorded with
+ * its error, and the host goes on.
  *
- * Reload: each file's folder is watched (or its nearest existing ancestor, until the folder appears). On a change of a
- * file's content, that file's plugin and those after it are disposed (undoing every registration they made) and loaded
- * again in order; a deleted file just stays unloaded. Bun caches modules by URL, so each new content is imported
- * with a new `?v=<n>` query. Only the init file itself is evaluated again: the modules it imports stay cached as first
- * loaded until the host restarts, and every superseded version of the init file stays in memory until then too.
+ * Like Emacs' `load-file`, editing a file does nothing by itself: `load` (at start, then on `workspace.reload`)
+ * disposes every init plugin (undoing all they declared), starts a new loader generation, so the files and the user's
+ * modules they import are imported fresh, and applies them again in order. Evals live beside the init plugins and stay.
  */
 
-import { existsSync, type FSWatcher, watch } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import type { Context, Fiber } from "cordis";
-import type { WorkspaceReady } from "../contracts.ts";
+import type { InitError, WorkspaceReady } from "../contracts.ts";
 import type { InitPluginObject } from "./api.ts";
-import { describeError } from "./errors.ts";
+import type { Loader } from "./loader.ts";
 import type { Origins } from "./registry.ts";
-
-/** Events of one file within this window are one change (an editor's truncate and write, a rename dance). */
-const SETTLE_MS = 25;
 
 /** `FiberState.ACTIVE` and `FiberState.PENDING` (a const enum, which isolated modules cannot read). */
 const ACTIVE = 2;
@@ -29,10 +23,6 @@ const PENDING = 0;
 
 interface Slot {
   file: string;
-  /** The content of the last load; `undefined` while the file is absent or not loaded yet. */
-  content: string | undefined;
-  /** The cache-busting version of the module imported for `content`. */
-  version: number;
   fiber: Fiber | undefined;
   forget: (() => void) | undefined;
   error: string | undefined;
@@ -41,66 +31,35 @@ interface Slot {
 /** The chain of init files of one workspace host. */
 export class InitFiles {
   private readonly slots: Slot[];
-  private queue: Promise<void> = Promise.resolve();
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly root: Context,
     private readonly origins: Origins,
+    private readonly loader: Loader,
     files: string[],
   ) {
-    this.slots = files.map((file) => ({
-      file,
-      content: undefined,
-      version: 0,
-      fiber: undefined,
-      forget: undefined,
-      error: undefined,
-    }));
+    this.slots = files.map((file) => ({ file, fiber: undefined, forget: undefined, error: undefined }));
   }
 
-  /** Loads every file in order and reports how it went. */
-  async start(): Promise<WorkspaceReady> {
-    await this.serialize(() => this.loadFrom(0));
-    const ready: WorkspaceReady = { loaded: [], errors: [] };
-    for (const slot of this.slots) {
-      if (slot.error !== undefined) ready.errors.push({ file: slot.file, message: slot.error });
-      else if (slot.fiber) ready.loaded.push(slot.file);
+  /** Disposes the init plugins, then loads every file afresh, in order; loads run one at a time. */
+  load(): Promise<WorkspaceReady> {
+    const loading = this.queue.then(() => this.reload());
+    this.queue = loading.catch(() => {});
+    return loading;
+  }
+
+  private async reload(): Promise<WorkspaceReady> {
+    for (const slot of this.slots.toReversed()) await this.unload(slot);
+    this.loader.next();
+    for (const [index, slot] of this.slots.entries()) await this.apply(slot, this.parentOf(index));
+    const loaded: string[] = [];
+    const errors: InitError[] = [];
+    for (const { file, fiber, error } of this.slots) {
+      if (error !== undefined) errors.push({ file, message: error });
+      else if (fiber) loaded.push(file);
     }
-    return ready;
-  }
-
-  /** Reloads each file whose content changes from now on. */
-  watch(): void {
-    this.slots.forEach((slot, index) => {
-      new FileWatch(slot.file, () => {
-        void this.serialize(() => this.reload(index));
-      });
-    });
-  }
-
-  private serialize(task: () => Promise<void>): Promise<void> {
-    this.queue = this.queue.then(task);
-    return this.queue;
-  }
-
-  private async reload(index: number): Promise<void> {
-    const slot = this.slots[index];
-    if (!slot || (await readText(slot.file)) === slot.content) return;
-    for (let i = this.slots.length - 1; i >= index; i--) {
-      const loaded = this.slots[i];
-      if (loaded) await this.unload(loaded);
-    }
-    await this.loadFrom(index);
-    for (const failed of this.slots.slice(index)) {
-      if (failed.error !== undefined) console.error(`workspace init ${failed.file}: ${failed.error}`);
-    }
-  }
-
-  private async loadFrom(index: number): Promise<void> {
-    for (let i = index; i < this.slots.length; i++) {
-      const slot = this.slots[i];
-      if (slot) await this.load(slot, this.parentOf(i));
-    }
+    return { loaded, errors };
   }
 
   /** The nearest active init plugin before `index`, else the root. */
@@ -112,25 +71,22 @@ export class InitFiles {
     return this.root;
   }
 
-  private async load(slot: Slot, parent: Context): Promise<void> {
+  private async apply(slot: Slot, parent: Context): Promise<void> {
     slot.error = undefined;
-    const content = await readText(slot.file);
-    if (content !== slot.content) slot.version++;
-    slot.content = content;
-    if (content === undefined) return;
+    if (!existsSync(slot.file)) return;
     let plugin: InitPluginObject;
     try {
-      // The init file is chosen at run time, and the query busts Bun's module cache (see the header).
-      plugin = toPlugin(await import(`${slot.file}?v=${slot.version}`));
+      plugin = toPlugin(await this.loader.import(slot.file));
     } catch (error) {
-      slot.error = describeError(error);
+      slot.error = this.loader.describe(error);
       return;
     }
+    const origin = { label: slot.file, dir: dirname(slot.file) };
     const fiber = parent.use({
       name: slot.file,
       ...(plugin.inject === undefined ? {} : { inject: plugin.inject }),
       apply: (ctx: Context) => {
-        slot.forget = this.origins.mark(ctx, slot.file);
+        slot.forget = this.origins.mark(ctx, origin);
         return plugin.apply(ctx);
       },
     });
@@ -138,7 +94,7 @@ export class InitFiles {
     try {
       await fiber;
     } catch (error) {
-      slot.error = describeError(error);
+      slot.error = this.loader.describe(error);
       await this.unload(slot);
       return;
     }
@@ -162,60 +118,4 @@ function toPlugin(module: Record<string, unknown>): InitPluginObject {
     return value as InitPluginObject;
   }
   throw new Error("an init file must default-export apply(ctx) or a plugin object { inject?, apply(ctx) }");
-}
-
-async function readText(file: string): Promise<string | undefined> {
-  try {
-    return await readFile(file, "utf8");
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Calls `changed` (settled over `SETTLE_MS`) when `file` may have changed: watches the file's folder, or its nearest
- * existing ancestor until the folder appears, and follows the folder when it is deleted or created again.
- */
-class FileWatch {
-  private watcher: FSWatcher | undefined;
-  private dir: string | undefined;
-  private timer: ReturnType<typeof setTimeout> | undefined;
-
-  constructor(
-    private readonly file: string,
-    private readonly changed: () => void,
-  ) {
-    this.arm();
-  }
-
-  /** Watches the nearest existing folder of the file; `true` when that folder changed. */
-  private arm(): boolean {
-    let dir = dirname(this.file);
-    while (!existsSync(dir)) {
-      const up = dirname(dir);
-      if (up === dir) break;
-      dir = up;
-    }
-    if (dir === this.dir && this.watcher) return false;
-    this.watcher?.close();
-    this.dir = dir;
-    try {
-      this.watcher = watch(dir, { persistent: false }, (_event, name) => this.event(name));
-      this.watcher.on("error", () => {
-        this.watcher?.close();
-        this.watcher = undefined;
-        this.event(null);
-      });
-    } catch {
-      this.watcher = undefined;
-    }
-    return true;
-  }
-
-  private event(name: string | null): void {
-    const moved = this.arm();
-    if (!moved && name !== null && name !== basename(this.file) && this.dir === dirname(this.file)) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(this.changed, SETTLE_MS);
-  }
 }

@@ -5,6 +5,7 @@
  */
 
 import type { ThreadEvent } from "@omfp/core";
+import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";
 
 // ── Thread host: one pi session ──────────────────────────────────────────────────────────────────────────────────
 
@@ -72,7 +73,18 @@ export type ThreadEventNotice = ThreadEvent;
 export const KernelMethodsForThreads = {
   /** `EvalParams` → `EvalResult`: runs code in the thread's workspace host (the agent's `omfp_eval` tool). */
   eval: "kernel.workspace_eval",
+  /**
+   * `KernelCall` → the method's result: any protocol method, run with the thread's agent as principal, so an agent
+   * reaches everything a window does.
+   */
+  call: "kernel.call",
 } as const;
+
+/** Params of `kernel.call`. */
+export interface KernelCall {
+  method: string;
+  params: unknown;
+}
 
 // ── Workspace host: `.omfp/init.ts` and live eval ──────────────────────────────────────────────────────────────
 
@@ -81,8 +93,13 @@ export interface WorkspaceInit {
   workspaceId: string;
   /** The workspace folder; its `.omfp/init.ts`, when present, is loaded as a cordis plugin. */
   path: string;
-  /** The user's init file, loaded before the workspace's, when present. */
+  /** The user's init file (`~/.config/omfp-next/init.ts` by default), loaded before the workspace's, when present. */
   userInit?: string;
+  /**
+   * The host's own cache folder (`<dataDir>/cache/workspaces/<workspaceId>`), emptied at every start: the loader
+   * writes its rewritten copies of the init files and of the modules they import there, one folder per load.
+   */
+  cacheDir: string;
   /**
    * Deadline of an eval's synchronous part (ms), under `node:vm`: a loop that never yields fails the eval instead of
    * the host. The kernel keeps it below its own call and heartbeat deadline. Default 1000.
@@ -90,12 +107,18 @@ export interface WorkspaceInit {
   evalTimeoutMs?: number;
 }
 
-/** What a workspace host's `init` answers. */
+/** An init file that failed to load, and why (`<file>:<line>:<column>: …` when the error has a position). */
+export interface InitError {
+  file: string;
+  message: string;
+}
+
+/** What a workspace host's `init` and `workspace.reload` answer. */
 export interface WorkspaceReady {
   /** The init files that loaded, in load order (absolute paths). */
   loaded: string[];
   /** The init files that failed to load, with their error. */
-  errors: { file: string; message: string }[];
+  errors: InitError[];
 }
 
 /** Kernel → workspace host: calls. */
@@ -104,6 +127,20 @@ export const WorkspaceMethods = {
   call: "workspace.call",
   /** `EvalParams` → `EvalResult`. */
   eval: "workspace.eval",
+  /**
+   * `null` → `WorkspaceReady`: disposes the init files' plugins and loads them again with their whole import graph
+   * fresh (Emacs' `load-file`); evals stay. Editing an init file does nothing until this is called.
+   */
+  reload: "workspace.reload",
+  /** `ToolCall` → `ToolDecision`: asks the `tool/before` hooks, in registration order; `"allow"` when none decides. */
+  toolBefore: "workspace.tool_before",
+  /**
+   * `JobRun` → `null` once the `run` function of the declared job `name` started (`not_found` without one). Its end
+   * comes as a `workspace.job_ended` notice; the run also ends when its job is disposed.
+   */
+  jobRun: "workspace.job_run",
+  /** `JobStop` → `null`: aborts the run's signal (no error when it already ended). */
+  jobStop: "workspace.job_stop",
 } as const;
 
 /** Params of `workspace.call`. */
@@ -130,14 +167,105 @@ export interface EvalResult {
   output: string;
 }
 
+/** Params of `workspace.tool_before`: a tool call an agent is about to make. */
+export interface ToolCall {
+  threadId: string;
+  tool: string;
+  args: unknown;
+}
+
+/** What a `tool/before` hook decides: run the call, refuse it, or ask the user this question first. */
+export type ToolDecision = "allow" | "deny" | { ask: string };
+
+/** Params of `workspace.job_run`; the kernel picks `runId`. */
+export interface JobRun {
+  name: string;
+  runId: string;
+}
+
+/** Params of `workspace.job_stop`. */
+export interface JobStop {
+  runId: string;
+}
+
 /** Workspace host → kernel: notices. */
 export const WorkspaceNotices = {
   /** `Registry`: everything the workspace defines now, sent after every change. */
   registry: "workspace.registry",
+  /** `JobOutput`: a line a running job logged. */
+  jobOutput: "workspace.job_output",
+  /** `JobEnded`: a run started by `workspace.job_run` ended. */
+  jobEnded: "workspace.job_ended",
 } as const;
 
-/** What a workspace defines now. */
+/** Payload of `workspace.job_output`. */
+export interface JobOutput {
+  runId: string;
+  text: string;
+}
+
+/** Payload of `workspace.job_ended`: `error` when the run threw or was aborted, else `result` (`Bun.inspect`). */
+export interface JobEnded {
+  runId: string;
+  error?: string;
+  result?: string;
+}
+
+/** Workspace host → kernel: calls. */
+export const KernelMethodsForWorkspaces = {
+  /** `KernelCall` → the method's result: any protocol method, run with the workspace as principal. */
+  call: "kernel.call",
+} as const;
+
+/** A view's layout as `views.json` writes it: a widget name, `[widget, props]` or `[container, props, ...children]`. */
+export type LayoutNode = string | readonly [string, Readonly<Record<string, unknown>>, ...LayoutNode[]];
+
+/** A view as `views.json` writes it. */
+export interface ViewSpec {
+  title: string;
+  layout: LayoutNode;
+}
+
+/** Which `AGENTS.md` files the workspace's agents load, and a prompt added to their system prompt. */
+export interface AgentsContext {
+  /**
+   * `"top-level"`: those of the workspace folder's top-level folders; `"self"`: the workspace folder's own; a list:
+   * these files (absolute paths, resolved from the declaring file).
+   */
+  agentsFiles: "top-level" | "self" | string[];
+  prompt?: string;
+}
+
+/**
+ * What a workspace defines now. Every entry names its origin: the init file that declared it (absolute path), or
+ * `eval:<name>` (`eval:#<n>` for an anonymous eval). When two origins declare the same key, the latest live one is
+ * listed and the earlier one comes back once it is disposed. Paths are absolute, resolved from the declaring file
+ * (from the workspace folder for an eval).
+ */
 export interface Registry {
-  /** Methods callable through `workspace.call`, with the file or eval that defined each. */
+  /** Methods callable through `workspace.call`, by name. */
   methods: { name: string; origin: string }[];
+  /** Views, by id. */
+  views: ({ id: string; origin: string } & ViewSpec)[];
+  /** Window-side widget modules, by name. */
+  widgets: { name: string; path: string; origin: string }[];
+  /** Key bindings, by mode and keys. */
+  keys: (WorkspaceBinding & { origin: string })[];
+  /** Declared jobs, by name, with their defaults filled in; `run`: the job is a function run by the host. */
+  jobs: { name: string; job: JobDefinition; run: boolean; origin: string }[];
+  /** Modules every window on the workspace loads, by path. */
+  windowModules: { path: string; origin: string }[];
+  /** The agents' context; `null` when nothing declares one. */
+  agents: (AgentsContext & { origin: string }) | null;
+  /** Shell slots filled by a widget name or a module path, by slot name. */
+  slots: { name: string; ref: string; origin: string }[];
+  /** The `tool/before` hooks, in the order they are asked. */
+  toolHooks: { origin: string }[];
+  /**
+   * MCP servers declared with `ctx.mcp.define`, by name: each config an `mcpServers` entry (stdio `command`/`args`, or
+   * `url`), as declared.
+   */
+  mcp: { name: string; config: Record<string, unknown>; origin: string }[];
+  /** The init files that failed at the last load. */
+  errors: InitError[];
 }

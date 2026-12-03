@@ -142,3 +142,10 @@ test("a start after a stop during the previous start spawns a new host", async (
   expect(await starts.next()).toEqual({ tag: "t", started: 1 });
   expect(await host.call("echo", "fresh")).toBe("fresh");
 });
+
+test("a host that awaits at its top level after listening still gets its init", async () => {
+  const { host, starts } = supervised({ entry: new URL("./fixtures/slow-start-host.ts", import.meta.url) });
+  await host.start();
+  expect(await starts.next()).toEqual({ tag: "t", started: 1 });
+  expect(await host.call("echo", "late")).toBe("late");
+});

@@ -8,7 +8,7 @@
  * replay is computed misses no event and sees none twice.
  */
 
-import type { EventFrame, Position, SubscribeResult, TopicEvent } from "@omfp/protocol";
+import type { Position, SubscribeResult } from "@omfp/protocol";
 
 /** An event with its position. */
 export interface Sequenced<E> {
@@ -20,6 +20,11 @@ export interface Sequenced<E> {
 /** Receives the serialized `event` frame of every new event. */
 export type FrameListener = (frame: string) => void;
 
+/** What a topic gives a subscriber: an `EventLog` is one. */
+export interface TopicSource {
+  subscribe(since: Position | undefined, listener: FrameListener): Subscription;
+}
+
 /** How a subscription starts: the `subscribe` result, and the replayed frames that follow it. */
 export interface Subscription {
   result: SubscribeResult;
@@ -29,7 +34,7 @@ export interface Subscription {
 }
 
 /** The log of one topic. */
-export class EventLog<E extends TopicEvent, S> {
+export class EventLog<E, S> implements TopicSource {
   #epoch: string;
   #lastSeq = 0;
   #state: S;
@@ -112,7 +117,8 @@ export class EventLog<E extends TopicEvent, S> {
   }
 
   #frame(sequenced: Sequenced<E>): string {
-    const frame: EventFrame = { type: "event", topic: this.topic, ...sequenced };
+    // The `event` frame of `EventFrame` (envelope.ts); a feature's own events are JSON of its topic.
+    const frame = { type: "event", topic: this.topic, ...sequenced };
     return JSON.stringify(frame);
   }
 }

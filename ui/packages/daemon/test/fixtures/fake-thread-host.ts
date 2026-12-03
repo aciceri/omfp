@@ -1,19 +1,22 @@
 /**
  * A thread host for the kernel tests and the client transport suite: it implements the thread side of `contracts.ts`
  * without pi. At `init` it sends a `history` event (an empty transcript, so the thread's state has a session). Each
- * prompt is accepted at once, then answered with a scripted omp-shaped run: `agent_start`, the user message, an
- * assistant message (`message_start`/`message_end`) and `session_settled`. The assistant says `echo: <text>`, except:
+ * prompt is accepted at once, then answered with a scripted run of pi events: `agent_start`, the user message, an
+ * assistant message (`message_start`/`message_end`) and `agent_settled`. The assistant says `echo: <text>`, except:
  *
  * - `crash`: the host throws at its top level right after accepting, as a crashing worker does;
  * - `refuse`: the host refuses the prompt with `omp_error`;
- * - `eval <code>`: the host runs `<code>` through the kernel's `kernel.workspace_eval` and says its output.
+ * - `eval <code>`: the host runs `<code>` through the kernel's `kernel.workspace_eval` and says its output;
+ * - `call <method> <JSON params>`: the host calls the protocol method through `kernel.call` and says its result as
+ *   JSON, or `error <code>: <message>`.
  *
  * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start.
  */
 
-import type { JsonValue, ThreadEvent } from "@omfp/core";
+import type { PiEvent, ThreadEvent } from "@omfp/core";
 import {
   type EvalResult,
+  type KernelCall,
   KernelMethodsForThreads,
   type PromptAccepted,
   type PromptParams,
@@ -43,25 +46,44 @@ const endpoint = serveHost<ThreadInit>((endpoint, init): ThreadReady => {
   return ready;
 });
 
-function omp(frame: JsonValue): void {
-  const event: ThreadEvent = { kind: "omp", frame };
-  endpoint.notify(ThreadNotices.event, event);
+function pi(event: PiEvent): void {
+  const notice: ThreadEvent = { kind: "pi", event };
+  endpoint.notify(ThreadNotices.event, notice);
+}
+
+/** What the fake agent says to `text`. */
+async function reply(text: string): Promise<string> {
+  if (text.startsWith("eval ")) {
+    const result = (await endpoint.call(KernelMethodsForThreads.eval, { code: text.slice(5) })) as EvalResult;
+    return result.output;
+  }
+  const call = /^call (\S+) (.*)$/s.exec(text);
+  if (call !== null) {
+    const request: KernelCall = { method: call[1] ?? "", params: JSON.parse(call[2] ?? "null") };
+    try {
+      return JSON.stringify(await endpoint.call(KernelMethodsForThreads.call, request));
+    } catch (error) {
+      return error instanceof RpcFailure ? `error ${error.code}: ${error.message}` : String(error);
+    }
+  }
+  return `echo: ${text}`;
 }
 
 async function run(text: string): Promise<void> {
-  let reply = `echo: ${text}`;
-  if (text.startsWith("eval ")) {
-    const result = (await endpoint.call(KernelMethodsForThreads.eval, { code: text.slice(5) })) as EvalResult;
-    reply = result.output;
-  }
-  const user = { role: "user", content: [{ type: "text", text }], timestamp: 1 };
-  const assistant = { role: "assistant", content: [{ type: "text", text: reply }], stopReason: "stop", timestamp: 2 };
-  omp({ type: "agent_start" });
-  omp({ type: "message_start", message: user });
-  omp({ type: "message_end", message: user });
-  omp({ type: "message_start", message: { ...assistant, content: [] } });
-  omp({ type: "message_end", message: assistant });
-  omp({ type: "session_settled" });
+  const said = await reply(text);
+  const user = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 1 };
+  const assistant = {
+    role: "assistant" as const,
+    content: [{ type: "text" as const, text: said }],
+    stopReason: "stop" as const,
+    timestamp: 2,
+  };
+  pi({ type: "agent_start" });
+  pi({ type: "message_start", message: user });
+  pi({ type: "message_end", message: user });
+  pi({ type: "message_start", message: { ...assistant, content: [] } });
+  pi({ type: "message_end", message: assistant });
+  pi({ type: "agent_settled", aborted: false });
 }
 
 endpoint.handle(ThreadMethods.prompt, (params): PromptAccepted => {

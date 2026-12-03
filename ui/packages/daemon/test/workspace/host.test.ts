@@ -1,23 +1,13 @@
-// The workspace host runs in a real worker under the real supervisor, on a temporary workspace folder; reloads are
-// awaited through the host's own `workspace.registry` notices, restarts through the supervisor's hooks.
+// The workspace host runs in a real worker under the real supervisor, on a temporary workspace folder; declarations
+// are awaited through the host's own `workspace.registry` notices, restarts through the supervisor's hooks.
 
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { HOST_RESTARTED } from "../../src/supervisor.ts";
-import { rejection, Workspace } from "./harness.ts";
+import { rejection, useWorkspaces } from "./harness.ts";
 
-const workspaces: Workspace[] = [];
-
-afterEach(() => {
-  for (const workspace of workspaces.splice(0)) workspace.stop();
-});
-
-function workspace(): Workspace {
-  const created = new Workspace();
-  workspaces.push(created);
-  return created;
-}
+const workspace = useWorkspaces();
 
 test("the workspace init file's methods answer workspace.call", async () => {
   const ws = workspace();
@@ -31,7 +21,7 @@ test("the workspace init file's methods answer workspace.call", async () => {
   expect(missing.code).toBe("not_found");
 });
 
-test("rewriting init.ts replaces its methods", async () => {
+test("editing init.ts does nothing until a reload, which replaces its methods", async () => {
   const ws = workspace();
   ws.write(ws.initFile, `export default (ctx) => { ctx.methods.define("old", () => "old"); };`);
   await ws.start();
@@ -39,6 +29,8 @@ test("rewriting init.ts replaces its methods", async () => {
   expect(await ws.call("old")).toBe("old");
 
   ws.write(ws.initFile, `export default (ctx) => { ctx.methods.define("new", (n) => n + 1); };`);
+  expect(await ws.call("old")).toBe("old");
+  expect(await ws.reload()).toEqual({ loaded: [ws.initFile], errors: [] });
   await ws.registry.until({ new: ws.initFile });
   expect((await rejection(ws.call("old"))).code).toBe("not_found");
   expect(await ws.call("new", 41)).toBe(42);
@@ -65,6 +57,7 @@ test("the user init loads first, the workspace init overrides it, and removing t
   expect(await ws.call("id")).toBe("ws-1");
 
   rmSync(ws.initFile);
+  expect(await ws.reload()).toEqual({ loaded: [ws.userInit], errors: [] });
   await ws.registry.until({ id: ws.userInit, who: ws.userInit });
   expect(await ws.call("who")).toBe("user");
 });
@@ -144,16 +137,18 @@ test("a loop after an await restarts the host: init.ts methods come back, eval d
   expect((await rejection(ws.call("transient"))).code).toBe("not_found");
 }, 15_000);
 
-test("an init.ts with a syntax error is reported and the host keeps running", async () => {
+test("an init.ts with a syntax error is reported with its position and the host keeps running", async () => {
   const ws = workspace();
-  ws.write(ws.initFile, "export default (ctx) => { const = ; };");
+  ws.write(ws.initFile, "export default (ctx) => {\n  const = ;\n};");
   const ready = await ws.start();
   expect(ready.loaded).toEqual([]);
   expect(ready.errors.map((error) => error.file)).toEqual([ws.initFile]);
-  expect(ready.errors[0]?.message).toContain("init.ts");
+  expect(ready.errors[0]?.message).toContain(`${ws.initFile}:2:`);
+  await ws.registry.when((registry) => Bun.deepEquals(registry.errors, ready.errors));
   expect(await ws.eval("return 1 + 1;")).toEqual({ output: "2" });
 
   ws.write(ws.initFile, `export default (ctx) => { ctx.methods.define("fixed", () => true); };`);
-  await ws.registry.until({ fixed: ws.initFile });
+  expect((await ws.reload()).errors).toEqual([]);
+  await ws.registry.when((registry) => registry.errors.length === 0 && registry.methods.length === 1);
   expect(await ws.call("fixed")).toBe(true);
 });

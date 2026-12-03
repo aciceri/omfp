@@ -16,20 +16,12 @@
  * never be delivered otherwise.
  */
 
-import {
-  type ErrorBody,
-  type HelloResult,
-  METHODS,
-  type MethodName,
-  PROTOCOL_VERSION,
-  parseTopic,
-  type Response,
-  type ResyncRequired,
-} from "@omfp/protocol";
+import { type ErrorBody, type HelloResult, PROTOCOL_VERSION, type Response, type ResyncRequired } from "@omfp/protocol";
 import type { ServerWebSocket } from "bun";
 import { RpcFailure } from "../rpc.ts";
+import type { CallContext, MethodRegistry, TopicRegistry } from "./context.ts";
 import { Params, toErrorBody } from "./errors.ts";
-import type { Kernel } from "./kernel.ts";
+import type { WindowLink, Windows } from "./windows.ts";
 
 /** Close code of a connection that did not authenticate (PRT-001). */
 export const CLOSE_UNAUTHORIZED = 4401;
@@ -44,11 +36,13 @@ export const SUPPORTED_PROTOCOLS = [PROTOCOL_VERSION];
 
 /** What every connection of one daemon shares. */
 export interface ConnectionContext {
-  kernel: Kernel;
+  methods: MethodRegistry;
+  topics: TopicRegistry;
+  windows: Windows;
   /** Compares a token with the daemon's in constant time. */
   tokenMatches(token: string): boolean;
-  /** `HelloResult` without `protocol` and `connection`. */
-  hello: Omit<HelloResult, "protocol" | "connection">;
+  /** `HelloResult` without `protocol`, `connection` and `methods` (the registry's, when the hello comes). */
+  hello: Omit<HelloResult, "protocol" | "connection" | "methods">;
   /** Number of the next connection. */
   nextNumber(): number;
   /** Gives back the connection's unauthenticated permit. */
@@ -68,8 +62,8 @@ interface Request {
   params: unknown;
 }
 
-/** One connection. */
-export class Connection {
+/** One connection; a window once its hello succeeded. */
+export class Connection implements WindowLink {
   readonly number: number;
   /** The `system.hello` client name, once authenticated. */
   #client: string | undefined;
@@ -128,13 +122,32 @@ export class Connection {
     }
   }
 
-  /** The socket closed: stops every subscription and gives back the permit if it still holds it. */
+  /** The socket closed: stops every subscription, gives back the permit if it still holds it, leaves the windows. */
   closed(): void {
     this.#closed = true;
     clearTimeout(this.#helloTimer);
     this.#releasePermit();
     for (const close of this.#subscriptions.values()) close();
     this.#subscriptions.clear();
+    if (this.#client !== undefined) this.context.windows.detach(this.number);
+  }
+
+  get connection(): number {
+    return this.number;
+  }
+
+  get client(): string {
+    return this.#client ?? "";
+  }
+
+  /** Sends a frame the daemon decided to send (a window request, a broadcast). */
+  send(frame: string): void {
+    if (!this.#closed) this.socket.send(frame);
+  }
+
+  /** Sends a transient frame of `topic` if this window follows it and is not behind. */
+  transient(topic: string, frame: string): void {
+    if (!this.#closed && this.#subscriptions.has(topic) && this.#fits(frame)) this.socket.send(frame);
   }
 
   /** Closes the socket with `code`, as the daemon shutting down or refusing the client does. */
@@ -178,8 +191,14 @@ export class Connection {
       return;
     }
     this.#client = client;
-    const result: HelloResult = { ...this.context.hello, protocol, connection: this.number };
+    const result: HelloResult = {
+      ...this.context.hello,
+      methods: this.context.methods.names(),
+      protocol,
+      connection: this.number,
+    };
     this.#respond(id, { result });
+    this.context.windows.attach(this);
   }
 
   async #subscribe(id: string, raw: unknown): Promise<void> {
@@ -195,9 +214,7 @@ export class Connection {
         }
         position = { epoch: since.string("epoch"), seq };
       }
-      const parsed = parseTopic(topic);
-      if (parsed === undefined) throw new RpcFailure("bad_request", `unknown topic \`${topic}\``);
-      if (params.optionalBoolean("watch") === false && parsed.kind !== "thread") {
+      if (params.optionalBoolean("watch") === false && !topic.startsWith("thread/")) {
         throw new RpcFailure(
           "bad_request",
           `only a thread's subscription can be kept without watching, not \`${topic}\``,
@@ -205,15 +222,14 @@ export class Connection {
       }
       const request = (this.#requests.get(topic) ?? 0) + 1;
       this.#requests.set(topic, request);
-      await this.context.kernel.prepare(parsed);
+      const source = await this.context.topics.open(topic);
       if (this.#closed) return;
       if (this.#requests.get(topic) !== request) {
         throw new RpcFailure("conflict", `a later request on \`${topic}\` superseded this subscription`);
       }
       // A new subscription replaces the previous one of the topic.
       this.#drop(topic);
-      const log = this.context.kernel.topic(parsed);
-      const subscription = log.subscribe(position, (frame) => this.#event(topic, frame));
+      const subscription = source.subscribe(position, (frame) => this.#event(topic, frame));
       this.#subscriptions.set(topic, subscription.close);
       const response = this.#responseText(id, { result: subscription.result });
       const behind = this.socket.getBufferedAmount() > 0 && !this.#fits(response);
@@ -260,37 +276,14 @@ export class Connection {
   }
 
   async #dispatch(id: string, method: string, params: unknown): Promise<void> {
-    const kernel = this.context.kernel;
+    this.context.windows.touch(this.number);
+    const call: CallContext = {
+      client: this.client,
+      connection: this.number,
+      principal: { kind: "window", connection: this.number },
+    };
     try {
-      let result: unknown;
-      switch (method) {
-        case "workspaces.list":
-          result = kernel.workspaceList();
-          break;
-        case "threads.create":
-          result = await kernel.createThread(params, this.#client ?? "");
-          break;
-        case "thread.prompt":
-          result = await kernel.prompt(params);
-          break;
-        case "thread.state":
-          result = await kernel.threadState(params);
-          break;
-        case "thread.stop":
-          result = kernel.stopThread(params);
-          break;
-        case "workspace.call":
-          result = await kernel.workspaceCall(params);
-          break;
-        default:
-          throw new RpcFailure(
-            "bad_request",
-            METHODS.includes(method as MethodName)
-              ? `\`${method}\` is not supported by this daemon`
-              : `unknown method \`${method}\``,
-          );
-      }
-      this.#respond(id, { result });
+      this.#respond(id, { result: await this.context.methods.call(method, params, call) });
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
     }

@@ -1,17 +1,21 @@
 /**
  * The workspace host (#396): one supervised worker per workspace. Its `init` builds the cordis root context with the
- * workspace services (`workspace/api.ts`), loads the user's init file and then the workspace's `.omfp/init.ts`
- * (`workspace/init-files.ts`), watches both for changes, sends the first `workspace.registry` notice and answers
- * `WorkspaceReady`. It then answers `workspace.call` (a method the init files or evals defined) and `workspace.eval`
- * (`workspace/eval.ts`). A restart (heartbeat or deadline) starts from scratch: the init files load again, evals are
- * gone.
+ * workspace services (`workspace/services.ts`), loads the user's init file and then the workspace's `.omfp/init.ts`
+ * (`workspace/init-files.ts`, through `workspace/loader.ts`), sends the first `workspace.registry` notice and answers
+ * `WorkspaceReady`. It then answers `workspace.call` (a method the init files or evals defined), `workspace.eval`
+ * (`workspace/eval.ts`), `workspace.reload` (the init files again, evals kept), `workspace.tool_before` and the job
+ * runs (`workspace/runs.ts`). A restart (heartbeat or deadline) starts from scratch: the init files load again,
+ * evals are gone.
  */
 
 import { join } from "node:path";
 import { Context } from "cordis";
 import {
   type EvalParams,
+  type JobRun,
+  type JobStop,
   type MethodCall,
+  type ToolCall,
   type WorkspaceInit,
   WorkspaceMethods,
   WorkspaceNotices,
@@ -19,30 +23,45 @@ import {
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { serveHost } from "../supervisor.ts";
-import { MethodsService, OmfpService } from "../workspace/api.ts";
 import { DEFAULT_EVAL_TIMEOUT_MS, Evaluator } from "../workspace/eval.ts";
 import { InitFiles } from "../workspace/init-files.ts";
-import { MethodTable, Origins } from "../workspace/registry.ts";
+import { Loader } from "../workspace/loader.ts";
+import { Declarations, Origins } from "../workspace/registry.ts";
+import { decideTool, JobRuns } from "../workspace/runs.ts";
+import { provideServices } from "../workspace/services.ts";
 
 serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
-  const table = new MethodTable((registry) => endpoint.notify(WorkspaceNotices.registry, registry));
-  const origins = new Origins();
+  const declarations = new Declarations((registry) => endpoint.notify(WorkspaceNotices.registry, registry));
+  const origins = new Origins(init.path);
   const root = new Context();
-  new MethodsService(root, table, origins);
-  new OmfpService(root, init.workspaceId, init.path);
-  const evaluator = new Evaluator(root, origins, init.evalTimeoutMs ?? DEFAULT_EVAL_TIMEOUT_MS);
+  provideServices(root, { declarations, origins }, init.workspaceId, init.path);
+  const evaluator = new Evaluator(root, origins, init.evalTimeoutMs ?? DEFAULT_EVAL_TIMEOUT_MS, init.path);
+  const runs = new JobRuns(
+    declarations,
+    (output) => endpoint.notify(WorkspaceNotices.jobOutput, output),
+    (ended) => endpoint.notify(WorkspaceNotices.jobEnded, ended),
+  );
+  const files = [...(init.userInit === undefined ? [] : [init.userInit]), join(init.path, ".omfp", "init.ts")];
+  const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), files);
+  const load = async (): Promise<WorkspaceReady> => {
+    const ready = await initFiles.load();
+    declarations.setErrors(ready.errors);
+    return ready;
+  };
+
   endpoint.handle(WorkspaceMethods.call, (params) => {
     const { method, params: args } = params as MethodCall;
-    const handler = table.find(method);
+    const handler = declarations.method(method);
     if (!handler) throw new RpcFailure("not_found", `no method ${method}`);
     return handler(args);
   });
   endpoint.handle(WorkspaceMethods.eval, (params) => evaluator.run(params as EvalParams));
+  endpoint.handle(WorkspaceMethods.reload, load);
+  endpoint.handle(WorkspaceMethods.toolBefore, (params) => decideTool(declarations, params as ToolCall));
+  endpoint.handle(WorkspaceMethods.jobRun, (params) => runs.start(params as JobRun));
+  endpoint.handle(WorkspaceMethods.jobStop, (params) => runs.stop((params as JobStop).runId));
 
-  const files = [...(init.userInit === undefined ? [] : [init.userInit]), join(init.path, ".omfp", "init.ts")];
-  const initFiles = new InitFiles(root, origins, files);
-  const ready = await initFiles.start();
-  initFiles.watch();
-  table.publish();
+  const ready = await load();
+  declarations.publish();
   return ready;
 });

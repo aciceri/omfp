@@ -1,9 +1,10 @@
 // The kernel's HTTP side against a real daemon: the web bundle with its `index.html` fallback, `/theme.css`, the
-// secret bases answering 404, and the `Origin` check of the WebSocket upgrade.
+// secret bases answering 404, the `Origin` check of the WebSocket upgrade, and the routes of features.
 
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Feature } from "../../src/index.ts";
 import { RawSocket, removeDir, type TestDaemon, testDaemon } from "./support.ts";
 
 const running: TestDaemon[] = [];
@@ -81,4 +82,39 @@ test("an allowed origin may open a WebSocket, compared as an exact string", asyn
   for (const origin of ["https://omfp.example.ts.net/", "http://omfp.example.ts.net", "https://other.example"]) {
     await expect(RawSocket.open(test.daemon.url, { Origin: origin })).rejects.toThrow("closed before opening");
   }
+});
+
+test("features route paths, under the secret bases too; the longest prefix wins, other paths keep the kernel's", async () => {
+  let bases: { widgetBase: string; fileBase: string } | undefined;
+  const routed: Feature = {
+    install(k) {
+      bases = { widgetBase: k.http.widgetBase, fileBase: k.http.fileBase };
+      // The daemon's own features route the bases themselves: a longer prefix under one wins over them.
+      k.http.route(`${k.http.widgetBase}/probe`, (_request, rest) => new Response(`widget:${rest}`));
+      k.http.route("/x", (_request, rest) => new Response(`x:${rest}`));
+      k.http.route("/x/y", (_request, rest) => new Response(`xy:${rest}`));
+      k.http.route("/boom", () => {
+        throw new Error("boom");
+      });
+      expect(() => k.http.route("/api", () => new Response(""))).toThrow("WebSocket");
+      expect(() => k.http.route("/x", () => new Response(""))).toThrow("already defined");
+    },
+  };
+  const test = await testDaemon({ features: [routed] });
+  running.push(test);
+  const base = `http://127.0.0.1:${test.daemon.port}`;
+  const text = async (path: string) => {
+    const response = await fetch(`${base}${path}`);
+    return `${response.status} ${await response.text()}`;
+  };
+  const raw = await RawSocket.ready(test.daemon);
+  const hello = raw.frames.find((frame) => frame.type === "response");
+  expect(hello).toMatchObject({ result: bases ?? {} });
+  raw.close();
+  expect(await text(`${bases?.widgetBase}/probe/src/view.tsx`)).toBe("200 widget:src/view.tsx");
+  expect(await text("/x")).toBe("200 x:");
+  expect(await text("/x/a/b")).toBe("200 x:a/b");
+  expect(await text("/x/y/z")).toBe("200 xy:z");
+  expect((await fetch(`${base}/xz`)).status).toBe(404);
+  expect((await fetch(`${base}/boom`)).status).toBe(500);
 });

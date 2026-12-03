@@ -1,14 +1,21 @@
 /**
- * Runs the workspace host (`src/hosts/workspace.ts`) through the real supervisor on a temporary workspace folder, and
- * records what it says: its starts, its exits and every `workspace.registry` notice, each awaited rather than slept
- * on.
+ * Runs the workspace host (`src/hosts/workspace.ts`) through the real supervisor on a temporary workspace folder (its
+ * cache folder too), and records what it says: its starts, its exits, every `workspace.registry` notice and the job
+ * notices, each awaited rather than slept on.
  */
 
+import { afterEach } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  type JobEnded,
+  type JobOutput,
+  type JobRun,
+  type JobStop,
   type Registry,
+  type ToolCall,
+  type ToolDecision,
   type WorkspaceInit,
   WorkspaceMethods,
   WorkspaceNotices,
@@ -44,29 +51,38 @@ export class Signals<T> {
 /** The registry as `name → origin`. */
 export type Methods = Record<string, string>;
 
-/** The latest registry the host sent, and a way to wait for one that satisfies a condition. */
+/** The latest registry the host sent, and ways to wait for one that satisfies a condition. */
 export class RegistryLog {
   latest: Methods | undefined;
-  private waiters: { check: (methods: Methods) => boolean; resolve: (methods: Methods) => void }[] = [];
+  full: Registry | undefined;
+  private waiters: { check: (registry: Registry) => boolean; resolve: (registry: Registry) => void }[] = [];
 
   push(registry: Registry): void {
-    const methods = Object.fromEntries(registry.methods.map(({ name, origin }) => [name, origin]));
-    this.latest = methods;
+    this.full = registry;
+    this.latest = methodsOf(registry);
     this.waiters = this.waiters.filter((waiter) => {
-      if (!waiter.check(methods)) return true;
-      waiter.resolve(methods);
+      if (!waiter.check(registry)) return true;
+      waiter.resolve(registry);
       return false;
     });
   }
 
-  /** Resolves with the first registry (the latest included) equal to `expected`. */
-  until(expected: Methods): Promise<Methods> {
-    const check = (methods: Methods) => Bun.deepEquals(methods, expected);
-    if (this.latest && check(this.latest)) return Promise.resolve(this.latest);
-    const { promise, resolve } = Promise.withResolvers<Methods>();
+  /** Resolves with the first registry (the latest included) whose methods are `expected`. */
+  async until(expected: Methods): Promise<Methods> {
+    return methodsOf(await this.when((registry) => Bun.deepEquals(methodsOf(registry), expected)));
+  }
+
+  /** Resolves with the first registry (the latest included) that satisfies `check`. */
+  when(check: (registry: Registry) => boolean): Promise<Registry> {
+    if (this.full && check(this.full)) return Promise.resolve(this.full);
+    const { promise, resolve } = Promise.withResolvers<Registry>();
     this.waiters.push({ check, resolve });
     return promise;
   }
+}
+
+function methodsOf(registry: Registry): Methods {
+  return Object.fromEntries(registry.methods.map(({ name, origin }) => [name, origin]));
 }
 
 /** A workspace host on a temporary folder. */
@@ -78,6 +94,8 @@ export class Workspace {
   readonly starts = new Signals<WorkspaceReady>();
   readonly exits = new Signals<HostExit>();
   readonly registry = new RegistryLog();
+  /** The job notices, in order. */
+  readonly jobs = new Signals<{ output: JobOutput } | { ended: JobEnded }>();
   host: Host | undefined;
 
   constructor() {
@@ -95,6 +113,7 @@ export class Workspace {
     const init: WorkspaceInit = {
       workspaceId: "ws-1",
       path: this.path,
+      cacheDir: join(this.root, "cache"),
       evalTimeoutMs: 200,
       ...(options.userInit ? { userInit: this.userInit } : {}),
     };
@@ -109,8 +128,11 @@ export class Workspace {
         restartWindowMs: 60_000,
       },
       {
-        attach: (endpoint) =>
-          endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.registry.push(payload as Registry)),
+        attach: (endpoint) => {
+          endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.registry.push(payload as Registry));
+          endpoint.onNotice(WorkspaceNotices.jobOutput, (payload) => this.jobs.push({ output: payload as JobOutput }));
+          endpoint.onNotice(WorkspaceNotices.jobEnded, (payload) => this.jobs.push({ ended: payload as JobEnded }));
+        },
         started: (value) => this.starts.push(value as WorkspaceReady),
         exited: (exit) => this.exits.push(exit),
       },
@@ -126,6 +148,23 @@ export class Workspace {
 
   eval(code: string, name?: string, deadlineMs?: number): Promise<unknown> {
     return this.running().call(WorkspaceMethods.eval, name === undefined ? { code } : { code, name }, deadlineMs);
+  }
+
+  async reload(): Promise<WorkspaceReady> {
+    return (await this.running().call(WorkspaceMethods.reload, null)) as WorkspaceReady;
+  }
+
+  async toolBefore(tool: string, args: unknown): Promise<ToolDecision> {
+    const call: ToolCall = { threadId: "t-1", tool, args };
+    return (await this.running().call(WorkspaceMethods.toolBefore, call)) as ToolDecision;
+  }
+
+  jobRun(name: string, runId: string): Promise<unknown> {
+    return this.running().call(WorkspaceMethods.jobRun, { name, runId } satisfies JobRun);
+  }
+
+  jobStop(runId: string): Promise<unknown> {
+    return this.running().call(WorkspaceMethods.jobStop, { runId } satisfies JobStop);
   }
 
   stop(): void {
@@ -148,4 +187,17 @@ export async function rejection(promise: Promise<unknown>): Promise<RpcFailure> 
     throw error;
   }
   throw new Error("expected a rejection");
+}
+
+/** A factory of workspaces, each stopped (and its folder removed) after its test. */
+export function useWorkspaces(): () => Workspace {
+  const created: Workspace[] = [];
+  afterEach(() => {
+    for (const workspace of created.splice(0)) workspace.stop();
+  });
+  return () => {
+    const workspace = new Workspace();
+    created.push(workspace);
+    return workspace;
+  };
 }

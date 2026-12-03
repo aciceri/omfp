@@ -293,6 +293,7 @@ test("init files a workspace host could not load are logged, the user's init fil
   ]);
 });
 
+// spec: DMN-211
 test("a first prompt the host refuses keeps the thread and names it in the error", async () => {
   const test = await started();
   const raw = await RawSocket.ready(test.daemon);
@@ -315,6 +316,7 @@ test("a first prompt the host refuses keeps the thread and names it in the error
   raw.close();
 });
 
+// spec: DMN-211
 test("a thread whose host cannot start for its first prompt is not created", async () => {
   const test = await started({ model: { provider: "fake", id: "fail-init" } });
   const creator = client(test);

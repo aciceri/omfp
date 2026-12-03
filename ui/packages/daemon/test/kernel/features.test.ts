@@ -1,0 +1,249 @@
+// The kernel's extension points against a real daemon (fake hosts, port 0, a temporary directory): a feature's
+// methods reached by windows, agents (a thread host's `kernel.call`) and workspaces (a workspace host's `kernel.call`)
+// with the caller's principal; a feature's topic with snapshot, events and transient frames; window requests and their
+// answers; per-feature migrations; and the workspaces root.
+
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { PROTOCOL_VERSION, threadTopic } from "@omfp/protocol";
+import type { Client } from "../../../client/src/index.ts";
+import type { DaemonOptions, Feature, KernelContext } from "../../src/index.ts";
+import { Params } from "../../src/kernel/errors.ts";
+import { RpcFailure } from "../../src/rpc.ts";
+import {
+  RawSocket,
+  removeDir,
+  resultOf,
+  snapshotPosition,
+  type TestDaemon,
+  testDaemon,
+  until,
+  client as wsClient,
+} from "./support.ts";
+
+const running: TestDaemon[] = [];
+const clients: Client[] = [];
+
+afterEach(async () => {
+  for (const client of clients.splice(0)) client.close();
+  for (const test of running.splice(0)) {
+    await test.stop();
+    removeDir(test);
+  }
+});
+
+async function started(overrides: Partial<DaemonOptions> = {}): Promise<TestDaemon> {
+  const test = await testDaemon(overrides);
+  running.push(test);
+  return test;
+}
+
+function client(test: TestDaemon, name = "features-test"): Client {
+  const created = wsClient(test.daemon, { name });
+  clients.push(created);
+  return created;
+}
+
+/** Calls a method outside the protocol's table, which the typed client does not take. */
+function callRaw(client: Client, method: string, params: unknown): Promise<unknown> {
+  return (client.call as (method: string, params: unknown) => Promise<unknown>)(method, params);
+}
+
+/** A feature with a method answering who called it, a counter topic, and window requests. */
+const probe: Feature = {
+  install(k: KernelContext) {
+    k.methods.define("test.whoami", (_params, call) => call);
+    const counters = new Map<string, ReturnType<typeof counterLog>>();
+    const counterLog = (id: string) => k.topics.log(`counter/${id}`, 0, (total: number, n: number) => total + n);
+    const counter = (id: string) => {
+      const known = counters.get(id) ?? counterLog(id);
+      counters.set(id, known);
+      return known;
+    };
+    k.topics.define("counter", (id) => {
+      if (id === undefined) throw new RpcFailure("bad_request", "a counter needs an id");
+      return counter(id);
+    });
+    k.methods.define("test.count", (raw) => {
+      const params = new Params("test.count", raw);
+      counter(params.string("id")).push(Number(params.raw("n")));
+      return {};
+    });
+    k.methods.define("test.flash", (raw) => {
+      k.topics.transient(`counter/${new Params("test.flash", raw).string("id")}`, { kind: "flash" });
+      return {};
+    });
+    k.methods.define("test.ask", (raw, call) => {
+      const params = new Params("test.ask", raw);
+      const target = params.raw("connection") ?? call.connection;
+      if (typeof target !== "number") throw params.invalid("no window to ask");
+      return k.windows.request(target, { kind: "run_command", command: params.string("command"), args: [] });
+    });
+    k.methods.define("test.windows", () => k.windows.connections());
+  },
+};
+
+test("a feature's method answers windows with their principal; a second definition is refused", async () => {
+  const test = await started({ features: [probe] });
+  const window = client(test, "the-window");
+  await until(window, "hello", (model) => model.connection.kind === "connected");
+  const status = window.model.connection;
+  const connection = status.kind === "connected" ? status.hello.connection : -1;
+  expect(await callRaw(window, "test.whoami", {})).toEqual({
+    client: "the-window",
+    connection,
+    principal: { kind: "window", connection },
+  });
+  const duplicate: Feature = { install: (k) => k.methods.define("threads.create", () => null) };
+  await expect(testDaemon({ features: [duplicate] }, test)).rejects.toThrow("already defined");
+});
+
+test("a thread's agent and a workspace's code call methods through kernel.call as themselves", async () => {
+  const test = await started({ features: [probe] });
+  const user = client(test);
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces;
+  const workspaceId = workspace?.id ?? "";
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId } });
+  user.subscribe(threadTopic(thread.id));
+  await user.call("thread.prompt", { threadId: thread.id, text: "call test.whoami {}" });
+  await until(user, "the agent's call", (model) => model.thread(thread.id)?.state.transcript.length === 2);
+  const said = user.model.thread(thread.id)?.state.transcript[1]?.message;
+  const content = said !== undefined && "content" in said && Array.isArray(said.content) ? said.content : [];
+  const text: unknown = content[0] !== undefined && "text" in content[0] ? content[0].text : undefined;
+  expect(JSON.parse(String(text))).toEqual({
+    client: `thread/${thread.id}`,
+    connection: null,
+    principal: { kind: "agent", threadId: thread.id },
+  });
+
+  const raw = await RawSocket.ready(test.daemon);
+  const fromWorkspace = await raw.request("workspace.call", {
+    workspaceId,
+    method: "kernel",
+    params: { method: "test.whoami", params: {} },
+  });
+  expect(resultOf(fromWorkspace)).toEqual({
+    client: `workspace/${workspaceId}`,
+    connection: null,
+    principal: { kind: "workspace", workspaceId },
+  });
+  const unknown = await raw.request("workspace.call", {
+    workspaceId,
+    method: "kernel",
+    params: { method: "no.such", params: {} },
+  });
+  expect(unknown).toMatchObject({ ok: false, error: { code: "bad_request", message: "unknown method `no.such`" } });
+  raw.close();
+});
+
+test("a feature's topic gives snapshots, numbered events and transient frames to its followers", async () => {
+  const test = await started({ features: [probe] });
+  const follower = await RawSocket.ready(test.daemon);
+  const other = await RawSocket.ready(test.daemon);
+  const position = snapshotPosition(resultOf(await follower.request("subscribe", { topic: "counter/a" })));
+  expect(position.seq).toBe(0);
+  resultOf(await other.request("test.count", { id: "a", n: 2 }));
+  resultOf(await other.request("test.count", { id: "a", n: 3 }));
+  resultOf(await other.request("test.flash", { id: "a" }));
+  // A feature's transient event is its own JSON, outside the protocol's `TransientEvent`.
+  const flash: unknown = await follower.next("the transient frame", (frame) => frame.type === "transient");
+  expect(flash).toEqual({ type: "transient", topic: "counter/a", event: { kind: "flash" } });
+  const events = follower.frames.filter((frame) => frame.type === "event");
+  expect(events.map((frame) => frame.type === "event" && [frame.seq, frame.event])).toEqual([
+    [1, 2],
+    [2, 3],
+  ]);
+  expect(other.frames.filter((frame) => frame.type === "transient")).toEqual([]);
+  const later = await RawSocket.ready(test.daemon);
+  expect(resultOf(await later.request("subscribe", { topic: "counter/a" }))).toMatchObject({ state: 5, seq: 2 });
+  expect(await later.request("subscribe", { topic: "counter" })).toMatchObject({
+    ok: false,
+    error: { code: "bad_request", message: "a counter needs an id" },
+  });
+  for (const socket of [follower, other, later]) socket.close();
+});
+
+test("a window request reaches its window, which alone answers it; a window that goes fails it", async () => {
+  const test = await started({ features: [probe] });
+  const window = client(test, "answering");
+  window.onWindowRequest((frame) => {
+    const command = frame.request.kind === "run_command" ? frame.request.command : "";
+    void window.call("windows.answer", { requestId: frame.id, answer: { kind: "ran", command } });
+  });
+  expect(await callRaw(window, "test.ask", { command: "theme.toggle" })).toEqual({
+    kind: "ran",
+    command: "theme.toggle",
+  });
+  const windows = (await callRaw(window, "test.windows", {})) as { client: string }[];
+  expect(windows.map(({ client }) => client)).toEqual(["answering"]);
+
+  // A window that never answers, asked by another one; a third window cannot answer for it.
+  const silent = await RawSocket.open(test.daemon.url);
+  const hello = await silent.request("system.hello", {
+    token: test.daemon.token,
+    protocol: PROTOCOL_VERSION,
+    client: "s",
+  });
+  const helloResult = resultOf(hello);
+  const silentConnection =
+    typeof helloResult === "object" && helloResult !== null && "connection" in helloResult
+      ? Number(helloResult.connection)
+      : -1;
+  const asker = await RawSocket.ready(test.daemon);
+  const asked = asker.request("test.ask", { command: "never", connection: silentConnection });
+  const request = await silent.next("the request", (frame) => frame.type === "window_request");
+  const requestId = request.type === "window_request" ? request.id : "";
+  expect(request).toMatchObject({ request: { kind: "run_command", command: "never", args: [] } });
+  expect(
+    await asker.request("windows.answer", { requestId, answer: { kind: "ran", command: "forged" } }),
+  ).toMatchObject({ ok: false, error: { code: "not_found" } });
+  silent.close();
+  expect(await asked).toMatchObject({ ok: false, error: { code: "not_found" } });
+  asker.close();
+});
+
+test("a feature's migrations run once each, appended statements later", async () => {
+  const rows: number[] = [];
+  const v1: Feature = {
+    install: (k) => {
+      k.store.migrate("probe", ["CREATE TABLE probe (n INTEGER)", "INSERT INTO probe VALUES (1)"]);
+      k.store.migrate("probe", ["CREATE TABLE probe (n INTEGER)", "INSERT INTO probe VALUES (1)"]);
+    },
+  };
+  const first = await started({ features: [v1] });
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+  const v2: Feature = {
+    install: (k) => {
+      k.store.migrate("probe", [
+        "CREATE TABLE probe (n INTEGER)",
+        "INSERT INTO probe VALUES (1)",
+        "INSERT INTO probe VALUES (2)",
+      ]);
+      for (const row of k.store.db.query<{ n: number }, []>("SELECT n FROM probe ORDER BY n").all()) rows.push(row.n);
+    },
+  };
+  running.push(await testDaemon({ features: [v2] }, first));
+  expect(rows).toEqual([1, 2]);
+});
+
+// spec: DMN-934
+test("on a first start, the workspaces root's visible directories come first, then the command line's", async () => {
+  const probeDaemon = await started();
+  await probeDaemon.stop();
+  running.splice(running.indexOf(probeDaemon), 1);
+  const home = join(probeDaemon.dir, "home");
+  for (const name of ["zeta", "eta", ".hidden"]) mkdirSync(join(home, name), { recursive: true });
+  // A data directory of its own: no workspace has a stored place yet.
+  const test = await testDaemon({ home, dataDir: join(probeDaemon.dir, "fresh-data") }, probeDaemon);
+  running.push(test);
+  const lister = client(test);
+  const listed = await lister.call("workspaces.list", {});
+  expect(listed.workspaces.map(({ name, position }) => [name, position])).toEqual([
+    ["eta", 0],
+    ["zeta", 1],
+    ["alpha", 2],
+    ["beta", 3],
+  ]);
+});

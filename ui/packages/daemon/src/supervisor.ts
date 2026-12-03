@@ -129,9 +129,15 @@ export class Host {
     worker.addEventListener("close", () => {
       if (generation === this.generation) this.fail({ reason: "exit", message: `${this.spec.name} exited` });
     });
+    // The worker announces itself once its module listens: a module that awaits at its top level would miss an `init`
+    // sent at once.
+    const { promise: ready, resolve: announced } = Promise.withResolvers<void>();
+    endpoint.onNotice(READY, () => announced());
     this.hooks.attach(endpoint);
     let value: unknown;
     try {
+      await deadline(ready, this.spec.deadlineMs, `${this.spec.name} did not start within ${this.spec.deadlineMs} ms`);
+      if (generation !== this.generation) return;
       value = await endpoint.call("init", this.spec.init, this.spec.deadlineMs);
     } catch (error) {
       if (generation === this.generation) {
@@ -190,5 +196,22 @@ export function serveHost<Init>(setup: (endpoint: Endpoint, init: Init) => unkno
   endpoint.handle("ping", () => null);
   endpoint.handle("init", (init) => setup(endpoint, init as Init));
   scope.addEventListener("message", (event) => endpoint.receive(event.data));
+  endpoint.notify(READY, null);
   return endpoint;
+}
+
+/** The notice a host sends once it listens for the kernel's messages. */
+const READY = "host.ready";
+
+/** `promise`, or a `DEADLINE` failure after `ms`. */
+async function deadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new RpcFailure(DEADLINE, message)), ms);
+  });
+  try {
+    return await Promise.race([promise, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

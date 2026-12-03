@@ -1,279 +1,248 @@
 /**
- * The kernel's state and methods: the workspaces of the command line with their hosts, the stored threads with their
- * logs and hosts, and the `index` topic's log (workspaces, thread summaries, the default theme and settings). Every
- * change of a workspace or a thread summary is pushed to the index as `workspace_upserted` / `thread_upserted` /
- * `thread_removed`. The methods take the protocol's params as sent and throw `RpcFailure` with a protocol code.
+ * The kernel: the store, the workspaces (the workspaces root's visible directories, then the command line's) with
+ * their hosts, the stored threads with their topic logs and hosts, the `index` topic, the method and topic registries,
+ * and the connected windows. It implements `KernelContext` (`context.ts`), which every feature module receives; the
+ * protocol's methods and topics beyond `index` and `windows.answer` come from the features (`features/index.ts`).
+ * Every change of a workspace or a thread summary is pushed to the index as `workspace_upserted` / `thread_upserted`
+ * / `thread_removed`.
  */
 
 import { mkdirSync, realpathSync, statSync } from "node:fs";
-import { join } from "node:path";
-import type { ThreadEvent, ThreadState } from "@omfp/core";
-import type {
-  IndexEvent,
-  IndexSnapshot,
-  ParsedTopic,
-  PromptBehavior,
-  PromptResult,
-  ThreadSummary,
-  ThreadsStopped,
-  WorkspaceList,
-} from "@omfp/protocol";
-import type { ModelChoice, PromptParams } from "../contracts.ts";
+import { basename, join } from "node:path";
+import type { ThreadEvent } from "@omfp/core";
+import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
+import type { ModelChoice } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
-import { Params, ProtocolError, toErrorBody } from "./errors.ts";
-import { EventLog } from "./event-log.ts";
-import { secret, ulid, workspaceId } from "./ids.ts";
-import { Store } from "./store.ts";
+import type {
+  CallContext,
+  Feature,
+  FeatureStore,
+  IndexTopic,
+  KernelContext,
+  KernelPaths,
+  NewThread,
+  ThreadRegistry,
+  ThreadStop,
+  WorkspaceRegistry,
+} from "./context.ts";
+import type { DaemonOptions } from "./daemon.ts";
+import type { EventLog } from "./event-log.ts";
+import { ulid, workspaceId } from "./ids.ts";
+import { Methods, Topics } from "./registry.ts";
+import { Routes } from "./routes.ts";
+import { Store, type ThreadRow, type WorkspaceRow } from "./store.ts";
 import { ThreadRuntime } from "./threads.ts";
-import { type HostTiming, WorkspaceRuntime, workspaceNames } from "./workspaces.ts";
+import { Windows } from "./windows.ts";
+import { type HostTiming, topLevelFolders, uniqueName, WorkspaceRuntime } from "./workspaces.ts";
 
 /** Index events kept for replay. */
 const INDEX_CAPACITY = 512;
-/** Words and characters of a first message that make a thread's placeholder title (DMN-073). */
-const PLACEHOLDER_WORDS = 6;
-const PLACEHOLDER_CHARS = 48;
 
 /** How the kernel runs. */
 export interface KernelOptions {
-  /** Holds the store, the threads' session directories and pi's agent directory. */
-  dataDir: string;
-  /** The workspace folders, in the left column's order. */
+  /** The options the daemon was started with, as features see them. */
+  daemon: DaemonOptions;
+  paths: KernelPaths;
+  /** Workspace folders besides the workspaces root's, in the left column's order. */
   workspaces: string[];
   /** The model of every thread; without one, threads cannot start. */
   model: ModelChoice | undefined;
   threadHost: URL | string;
   workspaceHost: URL | string;
   timing: HostTiming;
-  /** The user's init file, loaded in every workspace host before the workspace's own. */
-  userInit: string | undefined;
   log: (line: string) => void;
 }
 
 /** One running kernel. */
-export class Kernel {
-  readonly index: EventLog<IndexEvent, IndexSnapshot>;
+export class Kernel implements KernelContext {
+  readonly methods = new Methods();
+  readonly windows = new Windows();
+  readonly http = new Routes();
+  readonly topics = new Topics((name, frame) => this.windows.transient(name, frame));
+  readonly store: FeatureStore;
+  readonly index: IndexTopic;
+  readonly threads: ThreadRegistry;
+  readonly workspaces: WorkspaceRegistry;
+  readonly paths: KernelPaths;
+  readonly options: Readonly<DaemonOptions>;
   readonly #store: Store;
+  readonly #indexLog: EventLog<IndexEvent, IndexSnapshot>;
   readonly #workspaces = new Map<string, WorkspaceRuntime>();
   /** Every thread of a known workspace, oldest first. */
   readonly #threads = new Map<string, ThreadRuntime>();
+  readonly #threadListeners = new Set<(thread: ThreadRuntime, event: ThreadEvent) => void>();
+  readonly #stoppedListeners = new Set<(thread: ThreadRuntime, how: ThreadStop) => void>();
+  readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
+  readonly #stopListeners: (() => void)[] = [];
+  #started = false;
 
-  constructor(private readonly options: KernelOptions) {
-    mkdirSync(join(options.dataDir, "pi-agent"), { recursive: true });
-    this.#store = new Store(join(options.dataDir, "omfp.sqlite"));
-    const now = Date.now();
-    const paths = [...new Set(options.workspaces.map(workspaceFolder))];
-    const names = workspaceNames(paths);
-    const hosting = {
-      entry: options.workspaceHost,
-      timing: options.timing,
-      userInit: options.userInit,
-      log: options.log,
-    };
-    paths.forEach((path, position) => {
-      const row = this.#store.workspace(workspaceId(path), path, now);
-      this.#workspaces.set(row.id, new WorkspaceRuntime(row, names[position] ?? path, position, hosting));
-    });
+  constructor(private readonly config: KernelOptions) {
+    this.paths = config.paths;
+    this.options = config.daemon;
+    mkdirSync(join(config.paths.dataDir, "pi-agent"), { recursive: true });
+    this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"));
+    this.store = this.#store;
+    this.index = this.#indexTopic();
+    this.threads = this.#threadRegistry();
+    this.workspaces = this.#workspaceRegistry();
+    this.#loadWorkspaces(Date.now());
     for (const row of this.#store.threads()) {
       const workspace = this.#workspaces.get(row.workspaceId);
       if (workspace !== undefined) this.#threads.set(row.id, this.#thread(row, workspace));
     }
-    this.index = new EventLog("index", secret(12), this.#snapshot(), applyIndex, INDEX_CAPACITY);
+    this.#indexLog = this.topics.log("index", this.#snapshot(), applyIndex, INDEX_CAPACITY);
+    this.topics.define("index", (id) => {
+      if (id !== undefined) throw new RpcFailure("bad_request", `unknown topic \`index/${id}\``);
+      return this.#indexLog;
+    });
+    this.methods.define("windows.answer", (params, call) => this.windows.answer(params, call));
+  }
+
+  log(line: string): void {
+    this.config.log(line);
+  }
+
+  onStop(listener: () => void): void {
+    this.#stopListeners.push(listener);
+  }
+
+  /** Installs features, in order. */
+  install(features: readonly Feature[]): void {
+    for (const feature of features) feature.install(this);
   }
 
   /** Starts every workspace host; one that fails is restarted by its supervisor, or answers calls with its error. */
   start(): void {
-    for (const workspace of this.#workspaces.values()) {
-      workspace.host.start().catch(() => {});
-    }
+    this.#started = true;
+    for (const workspace of this.#workspaces.values()) workspace.host.start().catch(() => {});
   }
 
-  /** Terminates every host and closes the store. */
+  /** Tells features, then terminates every host and closes the store. */
   stop(): void {
+    for (const listener of this.#stopListeners) listener();
     for (const thread of this.#threads.values()) thread.stop();
     for (const workspace of this.#workspaces.values()) workspace.host.stop();
     this.#store.close();
   }
 
   /**
-   * Gets a topic ready to be followed: a thread's is hydrated from its session file first, without starting its
-   * host. `not_found` for an unknown thread.
+   * The workspaces root's visible directories (sorted) and the command line's, resolved, without duplicates and
+   * without those `workspaces.remove` forgot (a command line folder comes back); stored places first, in their order,
+   * then new folders in scan order.
    */
-  async prepare(topic: ParsedTopic): Promise<void> {
-    if (topic.kind === "thread") await this.#threadById(topic.id).hydrate();
-  }
-
-  /** The log of a topic; `not_found` for an unknown thread, `bad_request` for kinds this daemon has not. */
-  topic(topic: ParsedTopic): EventLog<IndexEvent, IndexSnapshot> | EventLog<ThreadEvent, ThreadState> {
-    if (topic.kind === "index") return this.index;
-    if (topic.kind === "thread") return this.#threadById(topic.id).log;
-    throw new RpcFailure("bad_request", `this daemon has no \`${topic.kind}\` topics`);
-  }
-
-  /** `workspaces.list`. */
-  workspaceList(): WorkspaceList {
-    return { workspaces: [...this.#workspaces.values()].map((workspace) => this.#workspaceDto(workspace)) };
-  }
-
-  /** `threads.create`: in an existing workspace, with an optional title and first prompt. */
-  async createThread(raw: unknown, client: string): Promise<ThreadSummary> {
-    const params = new Params("threads.create", raw);
-    const target = params.optionalObject("workspace");
-    if (target === undefined) {
-      throw new RpcFailure(
-        "bad_request",
-        'threads.create requires workspace: use { id: "…" } for an existing workspace or { new: { … } } for a new workspace',
-      );
+  #loadWorkspaces(now: number): void {
+    const home = this.paths.home;
+    const fromHome: string[] = [];
+    if (home !== undefined) {
+      mkdirSync(home, { recursive: true });
+      for (const folder of topLevelFolders(home)) fromHome.push(workspaceFolder(folder.path));
     }
-    if (target.has("new")) {
-      throw new RpcFailure("bad_request", 'this daemon creates threads in existing workspaces only: { id: "…" }');
+    const fromCommandLine = this.config.workspaces.map(workspaceFolder);
+    const rows = new Map<string, WorkspaceRow>();
+    for (const path of [...fromHome, ...fromCommandLine]) {
+      const id = workspaceId(path);
+      if (rows.has(id)) continue;
+      const row = this.#store.workspace(id, path, now);
+      if (row.removedAt !== null && !fromCommandLine.includes(path)) continue;
+      rows.set(id, row);
     }
-    const workspace = this.#workspaceById(target.string("id"));
-    const title = params.optionalString("title")?.trim() ?? "";
-    const prompt = params.optionalString("prompt") ?? "";
-    noImages(params);
-    const now = Date.now();
-    const row = {
-      id: ulid(now),
-      workspaceId: workspace.id,
-      // Untitled until its first admitted message names it (DMN-073).
-      title,
-      titleSource: title === "" ? ("placeholder" as const) : ("set" as const),
-      client,
-      createdAt: now,
-      updatedAt: now,
-      position: this.#threadIds(workspace.id).length,
-    };
-    this.#store.insertThread(row);
-    const thread = this.#thread(row, workspace);
-    this.#threads.set(row.id, thread);
-    this.index.push({ kind: "thread_upserted", thread: thread.summary() });
-    this.index.push({ kind: "workspace_upserted", workspace: this.#workspaceDto(workspace) });
-    if (prompt !== "") {
-      try {
-        await thread.start();
-      } catch (error) {
-        // The thread's host never ran for it: the call leaves nothing behind (DMN-211).
-        this.#remove(thread, workspace);
-        throw error;
-      }
-      try {
-        await thread.prompt({ text: prompt });
-      } catch (error) {
-        // The thread exists: say which one, so the client can send the prompt again (DMN-211).
-        const body = toErrorBody(error);
-        const details = typeof body.details === "object" && body.details !== null ? body.details : {};
-        throw new ProtocolError({ ...body, details: { ...details, threadId: thread.id } });
-      }
-      this.#admitted(thread, prompt);
+    const placed = [...rows.values()].filter((row) => row.position !== null);
+    placed.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    for (const row of [...placed, ...[...rows.values()].filter((row) => row.position === null)]) {
+      this.#addWorkspace(row);
     }
-    return thread.summary();
   }
 
-  /** `thread.prompt`. */
-  async prompt(raw: unknown): Promise<PromptResult> {
-    const params = new Params("thread.prompt", raw);
-    const thread = this.#threadById(params.string("threadId"));
-    const text = params.string("text");
-    const behavior = params.optionalString("behavior");
-    if (behavior !== undefined && behavior !== "steer" && behavior !== "followUp") {
-      throw params.invalid("`behavior` must be `steer` or `followUp`");
-    }
-    noImages(params);
-    const prompt: PromptParams = behavior === undefined ? { text } : { text, behavior: behavior as PromptBehavior };
-    const accepted = await thread.prompt(prompt);
-    this.#admitted(thread, text);
-    return { agentInvoked: true, promptId: accepted.promptId };
+  /** Makes `row` a workspace, last in the column, named by its stored name or its folder's, made unique. */
+  #addWorkspace(row: WorkspaceRow): WorkspaceRuntime {
+    const name =
+      row.name !== null && !this.#nameTaken(row.name) ? row.name : uniqueName(basename(row.path), this.#nameTaken);
+    const workspace = new WorkspaceRuntime(row, name, this.#workspaces.size, {
+      entry: this.config.workspaceHost,
+      timing: this.config.timing,
+      dataDir: this.paths.dataDir,
+      userInit: this.paths.userInit,
+      log: this.config.log,
+      callKernel: (from, method, params) =>
+        this.methods.call(method, params, {
+          client: `workspace/${from.id}`,
+          connection: null,
+          principal: { kind: "workspace", workspaceId: from.id },
+        }),
+      notice: (from, name, payload) => {
+        for (const listener of [...this.#noticeListeners]) listener(from, name, payload);
+      },
+    });
+    this.#workspaces.set(row.id, workspace);
+    this.#storeWorkspace(workspace);
+    return workspace;
   }
 
-  /**
-   * A message the thread's host accepted: the thread was used now, and its first message names it while it is still
-   * untitled (DMN-073, DMN-226); a set title is never replaced.
-   */
-  #admitted(thread: ThreadRuntime, text: string): void {
-    thread.row.updatedAt = Date.now();
-    this.#store.touchThread(thread.id, thread.row.updatedAt);
-    if (thread.row.titleSource === "placeholder" && thread.row.title === "") {
-      const title = placeholderTitle(text);
-      if (title !== "" && this.#store.namePlaceholder(thread.id, title)) thread.row.title = title;
-    }
-    this.index.push({ kind: "thread_upserted", thread: thread.summary() });
+  /** Whether a workspace is named `name`. */
+  readonly #nameTaken = (name: string): boolean =>
+    [...this.#workspaces.values()].some((workspace) => workspace.name === name);
+
+  /** Writes a workspace's name and place, as a workspace (not removed). */
+  #storeWorkspace(workspace: WorkspaceRuntime): void {
+    this.#store.updateWorkspace({
+      id: workspace.id,
+      name: workspace.name,
+      position: workspace.position,
+      removedAt: null,
+    });
   }
 
-  /** `thread.state`: starts the thread's host and answers the thread's state. */
-  async threadState(raw: unknown): Promise<ThreadState> {
-    const thread = this.#threadById(new Params("thread.state", raw).string("threadId"));
-    await thread.hydrate();
-    await thread.start();
-    return thread.log.state;
+  /** The workspaces in the column's order. */
+  #ordered(): WorkspaceRuntime[] {
+    return [...this.#workspaces.values()].sort((a, b) => a.position - b.position);
   }
 
-  /** `thread.stop`. */
-  stopThread(raw: unknown): ThreadsStopped {
-    const params = new Params("thread.stop", raw);
-    params.optionalBoolean("cascade");
-    const thread = this.#threadById(params.string("threadId"));
-    thread.stop();
-    return { threadIds: [thread.id] };
+  /** Numbers `ordered` from 0, storing and publishing the workspaces whose place changed. */
+  #place(ordered: WorkspaceRuntime[]): void {
+    ordered.forEach((workspace, position) => {
+      if (workspace.position === position) return;
+      workspace.position = position;
+      this.#storeWorkspace(workspace);
+      this.index.upsertWorkspace(this.workspaces.dto(workspace));
+    });
   }
 
-  /** `workspace.call`: a method the workspace's `init.ts` or an eval defined. */
-  workspaceCall(raw: unknown): Promise<unknown> {
-    const params = new Params("workspace.call", raw);
-    const workspace = this.#workspaceById(params.string("workspaceId"));
-    return workspace.call(params.string("method"), params.raw("params") ?? null);
-  }
-
-  #thread(row: ThreadRuntime["row"], workspace: WorkspaceRuntime): ThreadRuntime {
+  #thread(row: ThreadRow, workspace: WorkspaceRuntime): ThreadRuntime {
     return new ThreadRuntime(row, {
-      dataDir: this.options.dataDir,
-      model: this.options.model,
-      entry: this.options.threadHost,
-      timing: this.options.timing,
+      dataDir: this.paths.dataDir,
+      model: this.config.model,
+      entry: this.config.threadHost,
+      timing: this.config.timing,
       workspace,
-      log: this.options.log,
+      log: this.config.log,
       changed: (thread) => {
-        if (this.#threads.get(thread.id) === thread) {
-          this.index.push({ kind: "thread_upserted", thread: thread.summary() });
-        }
+        if (this.#threads.get(thread.id) === thread) this.index.upsertThread(thread.summary());
+      },
+      event: (thread, event) => {
+        for (const listener of [...this.#threadListeners]) listener(thread, event);
+      },
+      callKernel: (thread, method, params) => {
+        const call: CallContext = {
+          client: `thread/${thread.id}`,
+          connection: null,
+          principal: { kind: "agent", threadId: thread.id },
+        };
+        return this.methods.call(method, params, call);
       },
     });
   }
 
-  #remove(thread: ThreadRuntime, workspace: WorkspaceRuntime): void {
-    this.#threads.delete(thread.id);
-    thread.stop();
-    this.#store.deleteThread(thread.id);
-    this.index.push({ kind: "thread_removed", threadId: thread.id });
-    this.index.push({ kind: "workspace_upserted", workspace: this.#workspaceDto(workspace) });
-  }
-
-  #threadById(id: string): ThreadRuntime {
-    const thread = this.#threads.get(id);
-    if (thread === undefined) throw new RpcFailure("not_found", `no thread \`${id}\``);
-    return thread;
-  }
-
-  #workspaceById(id: string): WorkspaceRuntime {
-    const workspace = this.#workspaces.get(id);
-    if (workspace === undefined) throw new RpcFailure("not_found", `no workspace \`${id}\``);
-    return workspace;
-  }
-
+  /** The threads of a workspace, by their place (then oldest first). */
   #threadIds(workspaceId: string): string[] {
-    const ids: string[] = [];
-    for (const thread of this.#threads.values()) {
-      if (thread.row.workspaceId === workspaceId) ids.push(thread.id);
-    }
-    return ids;
-  }
-
-  #workspaceDto(workspace: WorkspaceRuntime) {
-    return workspace.dto(this.#threadIds(workspace.id));
+    return [...this.#threads.values()]
+      .filter((thread) => thread.row.workspaceId === workspaceId)
+      .sort((a, b) => a.row.position - b.row.position || a.row.createdAt - b.row.createdAt)
+      .map((thread) => thread.id);
   }
 
   #snapshot(): IndexSnapshot {
     return {
-      workspaces: this.workspaceList().workspaces,
+      workspaces: this.#ordered().map((workspace) => this.workspaces.dto(workspace)),
       threads: [...this.#threads.values()].map((thread) => thread.summary()),
       // No user theme or config file yet: the values a daemon without them sends.
       theme: { css: null },
@@ -283,36 +252,221 @@ export class Kernel {
       login: null,
     };
   }
+
+  #indexTopic(): IndexTopic {
+    const log = () => this.#indexLog;
+    const push = (event: IndexEvent) => {
+      log().push(event);
+    };
+    return {
+      get state() {
+        return log().state;
+      },
+      push,
+      upsertWorkspace: (workspace: Workspace) => push({ kind: "workspace_upserted", workspace }),
+      removeWorkspace: (workspaceId: string) => push({ kind: "workspace_removed", workspaceId }),
+      upsertThread: (thread: ThreadSummary) => push({ kind: "thread_upserted", thread }),
+      removeThread: (threadId: string) => push({ kind: "thread_removed", threadId }),
+      setTheme: (theme: Theme) => push({ kind: "theme_changed", theme }),
+      setSettings: (settings: Settings) => push({ kind: "settings_changed", settings }),
+    };
+  }
+
+  #threadRegistry(): ThreadRegistry {
+    return {
+      get: (id) => this.#threads.get(id),
+      require: (id) => {
+        const thread = this.#threads.get(id);
+        if (thread === undefined) throw new RpcFailure("not_found", `no thread \`${id}\``);
+        return thread;
+      },
+      list: () => [...this.#threads.values()],
+      create: (spec: NewThread) => {
+        const workspace = this.workspaces.require(spec.workspaceId);
+        const title = spec.title?.trim() ?? "";
+        const now = Date.now();
+        const row: ThreadRow = {
+          id: ulid(now),
+          workspaceId: workspace.id,
+          // Untitled until its first admitted message names it (DMN-073).
+          title,
+          titleSource: title === "" ? "placeholder" : "set",
+          client: spec.client,
+          createdBy: spec.createdBy ?? { kind: "user" },
+          createdAt: now,
+          updatedAt: now,
+          position: this.#threadIds(workspace.id).length,
+          archivedAt: null,
+          interruptedAt: null,
+          forkedFrom: spec.forkedFrom ?? null,
+        };
+        this.#store.insertThread(row);
+        const thread = this.#thread(row, workspace);
+        this.#threads.set(row.id, thread);
+        this.index.upsertThread(thread.summary());
+        this.index.upsertWorkspace(this.workspaces.dto(workspace));
+        return thread;
+      },
+      remove: (id) => {
+        const thread = this.threads.require(id);
+        this.#threads.delete(id);
+        thread.stop();
+        for (const listener of [...this.#stoppedListeners]) listener(thread, "remove");
+        this.#store.deleteThread(id);
+        this.index.removeThread(id);
+        this.index.upsertWorkspace(this.workspaces.dto(thread.workspace));
+      },
+      stop: (id, cascade) => {
+        const first = this.threads.require(id);
+        const stopped: ThreadRuntime[] = [];
+        const visit = (thread: ThreadRuntime) => {
+          if (stopped.includes(thread)) return;
+          thread.stop();
+          stopped.push(thread);
+          if (!cascade) return;
+          for (const child of this.#threads.values()) {
+            const { createdBy } = child.row;
+            if (createdBy.kind === "thread" && createdBy.threadId === thread.id) visit(child);
+          }
+        };
+        visit(first);
+        const how: ThreadStop = cascade ? "cascade" : "stop";
+        for (const thread of stopped) for (const listener of [...this.#stoppedListeners]) listener(thread, how);
+        return stopped.map((thread) => thread.id);
+      },
+      onStopped: (listener) => {
+        this.#stoppedListeners.add(listener);
+        return () => {
+          this.#stoppedListeners.delete(listener);
+        };
+      },
+      update: (id, patch) => {
+        const thread = this.threads.require(id);
+        const moved = patch.position !== undefined && patch.position !== thread.row.position;
+        Object.assign(thread.row, patch);
+        this.#store.updateThread(thread.row);
+        this.index.upsertThread(thread.summary());
+        if (moved) this.index.upsertWorkspace(this.workspaces.dto(thread.workspace));
+        return thread;
+      },
+      move: (id, workspaceId, position) => {
+        const thread = this.threads.require(id);
+        const target = this.workspaces.require(workspaceId);
+        const source = thread.workspace;
+        thread.rebind(target);
+        thread.row.position = position;
+        this.#store.updateThread(thread.row);
+        this.index.upsertThread(thread.summary());
+        this.index.upsertWorkspace(this.workspaces.dto(source));
+        if (target !== source) this.index.upsertWorkspace(this.workspaces.dto(target));
+        return thread;
+      },
+      onEvent: (listener) => {
+        this.#threadListeners.add(listener);
+        return () => {
+          this.#threadListeners.delete(listener);
+        };
+      },
+    };
+  }
+
+  #workspaceRegistry(): WorkspaceRegistry {
+    const parts: ((workspace: WorkspaceRuntime) => Partial<Workspace>)[] = [];
+    const removedListeners = new Set<(workspace: WorkspaceRuntime) => void>();
+    const registry: WorkspaceRegistry = {
+      get: (id) => this.#workspaces.get(id),
+      require: (id) => {
+        const workspace = this.#workspaces.get(id);
+        if (workspace === undefined) throw new RpcFailure("not_found", `no workspace \`${id}\``);
+        return workspace;
+      },
+      list: () => this.#ordered(),
+      create: (path, name) => {
+        const folder = workspaceFolder(path);
+        const known = this.#workspaces.get(workspaceId(folder));
+        if (known !== undefined) return known;
+        if (name !== undefined && this.#nameTaken(name)) {
+          throw new RpcFailure("conflict", `a workspace is already named ${JSON.stringify(name)}`);
+        }
+        const row = this.#store.workspace(workspaceId(folder), folder, Date.now());
+        // A removed workspace that comes back is placed last, with the name asked for, else its folder's.
+        const workspace = this.#addWorkspace({ ...row, name: name ?? null, position: null, removedAt: null });
+        this.index.upsertWorkspace(registry.dto(workspace));
+        if (this.#started) workspace.host.start().catch(() => {});
+        return workspace;
+      },
+      remove: (id) => {
+        const workspace = registry.require(id);
+        workspace.host.stop();
+        this.#workspaces.delete(id);
+        this.#store.updateWorkspace({ id, name: workspace.name, position: null, removedAt: Date.now() });
+        for (const listener of [...removedListeners]) listener(workspace);
+        for (const thread of [...this.#threads.values()]) {
+          if (thread.row.workspaceId !== id) continue;
+          this.#threads.delete(thread.id);
+          thread.stop();
+          this.index.removeThread(thread.id);
+        }
+        this.index.removeWorkspace(id);
+        this.#place(this.#ordered());
+      },
+      rename: (id, raw) => {
+        const workspace = registry.require(id);
+        const name = raw.trim();
+        if (name === "") throw new RpcFailure("bad_request", "a workspace name cannot be empty");
+        if (name === workspace.name) return workspace;
+        if (this.#nameTaken(name)) {
+          throw new RpcFailure("conflict", `a workspace is already named ${JSON.stringify(name)}`);
+        }
+        workspace.name = name;
+        this.#storeWorkspace(workspace);
+        this.index.upsertWorkspace(registry.dto(workspace));
+        return workspace;
+      },
+      reorder: (id, beforeId) => {
+        const workspace = registry.require(id);
+        if (beforeId === id) throw new RpcFailure("bad_request", "a workspace cannot go before itself");
+        const before = beforeId === undefined ? undefined : registry.require(beforeId);
+        const others = this.#ordered().filter((other) => other !== workspace);
+        const at = before === undefined ? others.length : others.indexOf(before);
+        this.#place([...others.slice(0, at), workspace, ...others.slice(at)]);
+      },
+      rescan: (id) => {
+        const workspace = registry.require(id);
+        const before = JSON.stringify(workspace.folders);
+        workspace.rescan();
+        if (JSON.stringify(workspace.folders) !== before) this.index.upsertWorkspace(registry.dto(workspace));
+        return workspace;
+      },
+      dto: (workspace) =>
+        Object.assign(workspace.dto(this.#threadIds(workspace.id)), ...parts.map((part) => part(workspace))),
+      extend: (part) => {
+        parts.push(part);
+      },
+      publish: (id) => this.index.upsertWorkspace(registry.dto(registry.require(id))),
+      call: (id, method, params, deadlineMs) => registry.require(id).callHost(method, params, deadlineMs),
+      onNotice: (listener) => {
+        this.#noticeListeners.add(listener);
+        return () => {
+          this.#noticeListeners.delete(listener);
+        };
+      },
+      onRemoved: (listener) => {
+        removedListeners.add(listener);
+        return () => {
+          removedListeners.delete(listener);
+        };
+      },
+    };
+    return registry;
+  }
 }
 
-/** The absolute, resolved path of a workspace folder given on the command line; throws unless it is a directory. */
+/** The absolute, resolved path of a workspace folder; throws unless it is a directory. */
 function workspaceFolder(path: string): string {
   const resolved = realpathSync(path);
   if (!statSync(resolved).isDirectory()) throw new Error(`workspace ${path} is not a directory`);
   return resolved;
-}
-
-/** Images are not supported by this daemon yet. */
-function noImages(params: Params): void {
-  const images = params.raw("images");
-  if (Array.isArray(images) && images.length > 0) throw params.invalid("images are not supported by this daemon yet");
-}
-
-/**
- * The placeholder title of a first message (port of the Rust daemon's `titles::placeholder`, DMN-073): its first
- * {@link PLACEHOLDER_WORDS} words, at most {@link PLACEHOLDER_CHARS} characters, `…` when cut; `""` without words.
- */
-function placeholderTitle(message: string): string {
-  const words = message.split(/\s+/).filter((word) => word !== "");
-  let title = "";
-  for (const word of words.slice(0, PLACEHOLDER_WORDS)) {
-    const candidate = title === "" ? word : `${title} ${word}`;
-    if ([...candidate].length > PLACEHOLDER_CHARS) {
-      return `${title === "" ? [...word].slice(0, PLACEHOLDER_CHARS).join("") : title}…`;
-    }
-    title = candidate;
-  }
-  return words.length > PLACEHOLDER_WORDS ? `${title}…` : title;
 }
 
 /** The `index` reducer (port of the Rust daemon's `apply_index`). */

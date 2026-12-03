@@ -66,7 +66,7 @@ export async function sessionHistory(
 function transcriptMessage(value: unknown): AgentMessage | undefined {
   if (typeof value !== "object" || value === null || !("role" in value)) return undefined;
   if (typeof value.role !== "string" || value.role === "system") return undefined;
-  // pi's messages are omp's records under the same roles (`AgentMessage` is an open record of each).
+  // `@omfp/core`'s `AgentMessage` is pi's message, as an open record of each role.
   return value as AgentMessage;
 }
 

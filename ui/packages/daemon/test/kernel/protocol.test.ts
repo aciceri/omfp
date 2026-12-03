@@ -53,7 +53,7 @@ test("hello answers the versions, the secret bases and a connection number", asy
     expect(one.hello.protocol).toBe(PROTOCOL_VERSION);
     expect(one.hello.daemon).toBe(await version(new URL("../../package.json", import.meta.url)));
     expect(one.hello.omp).toBe(
-      await version(new URL("../../node_modules/@earendil-works/pi-coding-agent/package.json", import.meta.url)),
+      `pi ${await version(new URL("../../node_modules/@earendil-works/pi-coding-agent/package.json", import.meta.url))}`,
     );
     expect(one.hello.widgetBase).toMatch(/^\/widgets\/[A-Za-z0-9_-]{16,}$/);
     expect(one.hello.fileBase).toMatch(/^\/files\/[A-Za-z0-9_-]{16,}$/);
@@ -63,6 +63,40 @@ test("hello answers the versions, the secret bases and a connection number", asy
   } finally {
     first.close();
     second.close();
+  }
+});
+
+test("hello lists the methods the registry defines; the client never sends one missing there", async () => {
+  const called: string[] = [];
+  const { daemon } = await started({
+    features: [
+      {
+        install(k) {
+          k.methods.define("test.echo", async (params) => params);
+          k.methods.onCalled((name) => called.push(name));
+        },
+      },
+    ],
+  });
+  const client = wsClient(daemon);
+  try {
+    await until(client, "hello", (model) => model.connection.kind === "connected");
+    const connection = client.model.connection;
+    if (connection.kind !== "connected") throw new Error("not connected");
+    expect(connection.hello.methods).toContain("test.echo");
+    expect(connection.hello.methods).toContain("threads.create");
+    expect(connection.hello.methods).toEqual([...connection.hello.methods].sort());
+    expect(client.model.supports("test.echo")).toBe(true);
+    expect(client.model.supports("no.such_method")).toBe(false);
+    // A method the protocol may name but this daemon lacks: refused by the client, never sent.
+    const refused = client.call("no.such_method" as never, {} as never).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(await refused).toMatchObject({ failure: { kind: "unsupported", method: "no.such_method" } });
+    expect(called).not.toContain("no.such_method");
+  } finally {
+    client.close();
   }
 });
 
@@ -96,6 +130,7 @@ test("an unsupported protocol version answers version_mismatch and closes with 4
   expect((await within("the close", raw.closed)).code).toBe(4426);
 });
 
+// spec: DMN-022
 test("the index snapshot lists the command line's workspaces", async () => {
   const test = await started();
   const follower = wsClient(test.daemon);
@@ -152,7 +187,8 @@ test("methods this daemon has not answer bad_request, unknown topics and threads
     ok: false,
     error: { code: "bad_request", message: "unknown method `no.such_method`" },
   });
-  expect(await raw.request("threads.archive", { threadId: "x" })).toMatchObject({
+  // `thread.btw` is in the protocol's table but omp-only: this daemon never implements it.
+  expect(await raw.request("thread.btw", { threadId: "x" })).toMatchObject({
     ok: false,
     error: { code: "bad_request" },
   });

@@ -1,8 +1,8 @@
 /**
- * Starts the TypeScript daemon (#396): the kernel (store, workspaces with their hosts, threads), an HTTP server
- * (`Bun.serve`) for the WebSocket protocol and the web bundle, and the per-start secrets: the token (unless given), the
- * keys of the widget and file bases, and the connection numbering. `system.hello` reports this package's version as
- * `daemon` and the installed pi SDK's as `omp`.
+ * Starts the TypeScript daemon (#396): the kernel (store, workspaces with their hosts, threads, registries), the
+ * features (`features/index.ts`, then `options.features`), an HTTP server (`Bun.serve`) for the WebSocket protocol and
+ * the web bundle, and the per-start secrets: the token (unless given), the keys of the widget and file bases, and the
+ * connection numbering. `system.hello` reports this package's version as `daemon` and the installed pi SDK's as `omp`.
  *
  * The caller sets `PI_OFFLINE` and `PI_CODING_AGENT_DIR` before starting it (`main.ts` does): they are process-wide
  * and every host inherits them.
@@ -13,7 +13,10 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ModelChoice } from "../contracts.ts";
+import { FEATURES } from "../features/index.ts";
+import type { Clock } from "../features/jobs/clock.ts";
 import { CLOSE_GOING_AWAY, Connection, type ConnectionContext, type SocketData } from "./connection.ts";
+import type { Feature } from "./context.ts";
 import { originAllowed, serveHttp } from "./http.ts";
 import { secret } from "./ids.ts";
 import { Kernel } from "./kernel.ts";
@@ -32,8 +35,12 @@ const DEFAULT_TIMING: HostTiming = { deadlineMs: 10_000, heartbeatMs: 2_000, max
 export interface DaemonOptions {
   /** Holds the store, the threads' sessions and pi's agent directory (`<dataDir>/pi-agent`). */
   dataDir: string;
-  /** Workspace folders, in the left column's order. */
+  /** Workspace folders besides the workspaces root's, in the left column's order. */
   workspaces?: string[];
+  /** The workspaces root, created if missing: every visible directory in it is a workspace; default: none. */
+  home?: string;
+  /** The user's config folder (`config.toml`, `theme.css`); default: none (settings in memory, no user theme). */
+  configDir?: string;
   /** Default `127.0.0.1`. */
   hostname?: string;
   /** Default `0`: any free port. */
@@ -63,6 +70,10 @@ export interface DaemonOptions {
   unauthenticatedConnections?: number;
   /** Receives one line per host failure; default: nothing. */
   log?: (line: string) => void;
+  /** Features installed after the daemon's own (tests add theirs). */
+  features?: readonly Feature[];
+  /** The time the jobs scheduler and service backoff follow; default the host's wall clock. Tests pass a `ManualClock`. */
+  clock?: Clock;
 }
 
 /** A running daemon. */
@@ -83,29 +94,43 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     installedVersion("@earendil-works/pi-coding-agent"),
   ]);
   const kernel = new Kernel({
-    dataDir: options.dataDir,
+    daemon: options,
+    paths: {
+      dataDir: options.dataDir,
+      home: options.home,
+      userInit: options.userInit,
+      configDir: options.configDir,
+    },
     workspaces: options.workspaces ?? [],
     model: options.model,
     threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
     workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
     timing: { ...DEFAULT_TIMING, ...options.timing },
-    userInit: options.userInit,
     log: options.log ?? (() => {}),
   });
+  try {
+    kernel.install([...FEATURES, ...(options.features ?? [])]);
+  } catch (error) {
+    kernel.stop();
+    throw error;
+  }
   const expected = new Bun.CryptoHasher("sha256").update(token).digest();
   let connections = 0;
   let unauthenticated = 0;
   const maxUnauthenticated = options.unauthenticatedConnections ?? UNAUTHENTICATED_CONNECTIONS;
   const allowedOrigins = options.allowedOrigins ?? [];
   const context: ConnectionContext = {
-    kernel,
+    methods: kernel.methods,
+    topics: kernel.topics,
+    windows: kernel.windows,
     tokenMatches: (candidate) => timingSafeEqual(new Bun.CryptoHasher("sha256").update(candidate).digest(), expected),
     hello: {
       daemon: daemonVersion,
-      omp: piVersion,
+      // The protocol's `omp` field names the agent runtime: here the pi SDK.
+      omp: `pi ${piVersion}`,
       warnings: [],
-      widgetBase: `/widgets/${secret()}`,
-      fileBase: `/files/${secret()}`,
+      widgetBase: kernel.http.widgetBase,
+      fileBase: kernel.http.fileBase,
     },
     nextNumber: () => ++connections,
     releasePermit: () => {
@@ -119,7 +144,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
     fetch(request, server) {
-      if (new URL(request.url).pathname !== "/api/ws") return serveHttp(request, webDir);
+      const { pathname } = new URL(request.url);
+      if (pathname !== "/api/ws") {
+        const routed = kernel.http.serve(request);
+        if (routed === undefined) return serveHttp(request, webDir);
+        return routed.catch((error: unknown) => {
+          kernel.log(`${pathname}: ${error instanceof Error ? error.message : String(error)}`);
+          return new Response("internal error", { status: 500 });
+        });
+      }
       if (!originAllowed(request.headers.get("origin"), request.headers.get("host"), allowedOrigins)) {
         return new Response("origin not allowed", { status: 403 });
       }

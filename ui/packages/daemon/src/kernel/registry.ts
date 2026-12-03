@@ -1,0 +1,109 @@
+/**
+ * The kernel's method and topic registries (`KernelContext.methods`, `KernelContext.topics`): features define the
+ * protocol's methods and topics here; connections, thread hosts and workspace hosts reach them through the same
+ * registries. A method nobody defined is `bad_request` (`unknown method`, or `not supported` for a method of the
+ * protocol's table this daemon has not), as the Rust daemon answers; a topic name is `<prefix>` or `<prefix>/<id>`.
+ */
+
+import { METHODS, type MethodName, parseTopic } from "@omfp/protocol";
+import { RpcFailure } from "../rpc.ts";
+import type {
+  CallContext,
+  CalledListener,
+  MethodHandler,
+  MethodRegistry,
+  TopicProvider,
+  TopicRegistry,
+} from "./context.ts";
+import { EventLog, type TopicSource } from "./event-log.ts";
+import { secret } from "./ids.ts";
+
+/** Events a topic log keeps for replay by default. */
+const DEFAULT_CAPACITY = 4096;
+/** Ids of topics: as `@omfp/protocol`'s `parseTopic` takes them. */
+const TOPIC_ID = /^[A-Za-z0-9_-]+$/;
+
+/** The protocol's methods. */
+export class Methods implements MethodRegistry {
+  readonly #handlers = new Map<string, MethodHandler>();
+  readonly #called = new Set<CalledListener>();
+
+  define(name: string, handler: MethodHandler): void {
+    if (this.#handlers.has(name)) throw new Error(`method ${name} is already defined`);
+    this.#handlers.set(name, handler);
+  }
+
+  has(name: string): boolean {
+    return this.#handlers.has(name);
+  }
+
+  names(): string[] {
+    return [...this.#handlers.keys()].sort();
+  }
+
+  async call(name: string, params: unknown, call: CallContext): Promise<unknown> {
+    try {
+      const handler = this.#handlers.get(name);
+      if (handler === undefined) {
+        throw new RpcFailure(
+          "bad_request",
+          METHODS.includes(name as MethodName)
+            ? `\`${name}\` is not supported by this daemon`
+            : `unknown method \`${name}\``,
+        );
+      }
+      const result = await handler(params, call);
+      for (const listener of [...this.#called]) listener(name, params, call, undefined);
+      return result;
+    } catch (error) {
+      for (const listener of [...this.#called]) listener(name, params, call, error);
+      throw error;
+    }
+  }
+
+  onCalled(listener: CalledListener): () => void {
+    this.#called.add(listener);
+    return () => {
+      this.#called.delete(listener);
+    };
+  }
+}
+
+/** The protocol's topics. */
+export class Topics implements TopicRegistry {
+  readonly #providers = new Map<string, TopicProvider>();
+
+  /** `send(name, frame)` delivers a serialized `transient` frame to the windows following topic `name`. */
+  constructor(private readonly send: (name: string, frame: string) => void) {}
+
+  define(prefix: string, provider: TopicProvider): void {
+    if (prefix.includes("/") || prefix === "") throw new Error(`invalid topic prefix ${prefix}`);
+    if (this.#providers.has(prefix)) throw new Error(`topic ${prefix} is already defined`);
+    this.#providers.set(prefix, provider);
+  }
+
+  async open(name: string): Promise<TopicSource> {
+    const slash = name.indexOf("/");
+    const prefix = slash < 0 ? name : name.slice(0, slash);
+    const id = slash < 0 ? undefined : name.slice(slash + 1);
+    const provider = this.#providers.get(prefix);
+    if (provider === undefined || (id !== undefined && !TOPIC_ID.test(id))) {
+      const known = parseTopic(name);
+      throw new RpcFailure(
+        "bad_request",
+        known === undefined || provider !== undefined
+          ? `unknown topic \`${name}\``
+          : `this daemon has no \`${known.kind}\` topics`,
+      );
+    }
+    return await provider(id);
+  }
+
+  log<E, S>(name: string, state: S, apply: (state: S, event: E) => S, capacity = DEFAULT_CAPACITY): EventLog<E, S> {
+    return new EventLog(name, secret(12), state, apply, capacity);
+  }
+
+  transient(name: string, event: unknown): void {
+    this.send(name, JSON.stringify({ type: "transient", topic: name, event }));
+  }
+}

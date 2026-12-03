@@ -1,16 +1,19 @@
 /**
- * The kernel's workspaces: the folders given on the command line, each with one supervised workspace host
- * (`hosts/workspace.ts`) that loads its `.omfp/init.ts` and serves live eval. The host's last `workspace.registry`
- * notice is kept, so a `workspace.call` of a method the workspace does not define is answered `not_found` without a
- * round trip; a host that goes away forgets it until its restart sends a new one.
+ * The kernel's workspaces: folders (the workspaces root's directories and the command line's), each with one supervised
+ * workspace host (`hosts/workspace.ts`) that loads its `.omfp/init.ts` and serves live eval. The host's last
+ * `workspace.registry` notice is kept, so a `workspace.call` of a method the workspace does not define is answered
+ * `not_found` without a round trip; a host that goes away forgets it until its restart sends a new one. The host's
+ * `kernel.call` runs protocol methods with the workspace as principal.
  */
 
 import { readdirSync, readlinkSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { Workspace, WorkspaceFolder } from "@omfp/protocol";
 import {
   type EvalParams,
   type EvalResult,
+  type KernelCall,
+  KernelMethodsForWorkspaces,
   type MethodCall,
   type Registry,
   type WorkspaceInit,
@@ -30,28 +33,53 @@ export type HostTiming = Pick<HostSpec, "deadlineMs" | "heartbeatMs" | "maxResta
 export interface WorkspaceHosting {
   entry: URL | string;
   timing: HostTiming;
+  /** The daemon's data directory: each host's cache is `<dataDir>/cache/workspaces/<id>`. */
+  dataDir: string;
   /** The user's init file, loaded in every workspace before the workspace's own. */
   userInit: string | undefined;
   log(line: string): void;
+  /** The host's `kernel.call`: a protocol method run with the workspace as principal. */
+  callKernel(workspace: WorkspaceRuntime, method: string, params: unknown): Promise<unknown>;
+  /** A notice of the host (`WorkspaceNotices`), after the runtime took what it keeps (the registry). */
+  notice(workspace: WorkspaceRuntime, name: string, payload: unknown): void;
 }
+
+/** What a workspace defines before its host told otherwise. */
+export const EMPTY_REGISTRY: Registry = {
+  methods: [],
+  views: [],
+  widgets: [],
+  keys: [],
+  jobs: [],
+  windowModules: [],
+  agents: null,
+  slots: [],
+  toolHooks: [],
+  mcp: [],
+  errors: [],
+};
 
 /** One workspace and its host. */
 export class WorkspaceRuntime {
   readonly host: Host;
-  readonly folders: WorkspaceFolder[];
+  #folders: WorkspaceFolder[];
+  #registry: Registry = EMPTY_REGISTRY;
   #methods = new Set<string>();
 
   constructor(
     readonly row: WorkspaceRow,
-    readonly name: string,
-    readonly position: number,
-    { entry, timing, userInit, log }: WorkspaceHosting,
+    /** Its unique name; changed by the kernel only (`workspaces.update`). */
+    public name: string,
+    /** Its place in the left column; changed by the kernel only (`workspaces.reorder`). */
+    public position: number,
+    { entry, timing, dataDir, userInit, log, callKernel, notice }: WorkspaceHosting,
   ) {
-    this.folders = topLevelFolders(row.path);
+    this.#folders = topLevelFolders(row.path);
     const init: WorkspaceInit = {
       workspaceId: row.id,
       path: row.path,
       ...(userInit === undefined ? {} : { userInit }),
+      cacheDir: join(dataDir, "cache", "workspaces", row.id),
       // Below the call and heartbeat deadline, so a stuck eval fails alone instead of restarting the host.
       evalTimeoutMs: Math.max(1, Math.floor(timing.deadlineMs / 2)),
     };
@@ -59,8 +87,15 @@ export class WorkspaceRuntime {
       { name: `workspace/${row.id}`, entry, init, ...timing },
       {
         attach: (endpoint) => {
-          endpoint.onNotice(WorkspaceNotices.registry, (payload) => {
-            this.#methods = new Set((payload as Registry).methods.map((method) => method.name));
+          for (const name of Object.values(WorkspaceNotices)) {
+            endpoint.onNotice(name, (payload) => {
+              if (name === WorkspaceNotices.registry) this.#setRegistry(payload as Registry);
+              notice(this, name, payload);
+            });
+          }
+          endpoint.handle(KernelMethodsForWorkspaces.call, (params) => {
+            const { method, params: callParams } = params as KernelCall;
+            return callKernel(this, method, callParams);
           });
         },
         started: (value) => {
@@ -69,11 +104,21 @@ export class WorkspaceRuntime {
           }
         },
         exited: (exit, willRestart) => {
-          this.#methods = new Set();
+          this.#setRegistry(EMPTY_REGISTRY);
           log(`workspace ${this.name}: host ${exit.reason}: ${exit.message}${willRestart ? ", restarting" : ""}`);
         },
       },
     );
+  }
+
+  /** Everything the workspace defines now (its host's last `workspace.registry`); empty while the host is down. */
+  get registry(): Registry {
+    return this.#registry;
+  }
+
+  #setRegistry(registry: Registry): void {
+    this.#registry = registry;
+    this.#methods = new Set(registry.methods.map((method) => method.name));
   }
 
   get id(): string {
@@ -82,6 +127,31 @@ export class WorkspaceRuntime {
 
   get path(): string {
     return this.row.path;
+  }
+
+  /** Its visible top-level directories, as last scanned. */
+  get folders(): WorkspaceFolder[] {
+    return this.#folders;
+  }
+
+  /** Scans its top-level directories again. */
+  rescan(): void {
+    this.#folders = topLevelFolders(this.row.path);
+  }
+
+  /** The methods it defines now (`init.ts`, evals), by name. */
+  methods(): string[] {
+    return [...this.#methods];
+  }
+
+  /** Calls `method` of its host itself (not a workspace method), once it runs; host failures are `internal`. */
+  async callHost(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    await this.#running();
+    try {
+      return await this.host.call(method, params, deadlineMs);
+    } catch (error) {
+      throw hostFailure(error, "internal");
+    }
   }
 
   /** The protocol's view of the workspace, with its threads oldest first. */
@@ -104,21 +174,12 @@ export class WorkspaceRuntime {
     if (!this.#methods.has(method)) {
       throw new RpcFailure("not_found", `workspace ${this.name} defines no method \`${method}\``);
     }
-    try {
-      return await this.host.call(WorkspaceMethods.call, { method, params } satisfies MethodCall);
-    } catch (error) {
-      throw hostFailure(error, "internal");
-    }
+    return await this.callHost(WorkspaceMethods.call, { method, params } satisfies MethodCall);
   }
 
   /** Runs an eval in the workspace's host (a thread's `kernel.workspace_eval`). */
   async eval(params: EvalParams): Promise<EvalResult> {
-    await this.#running();
-    try {
-      return (await this.host.call(WorkspaceMethods.eval, params)) as EvalResult;
-    } catch (error) {
-      throw hostFailure(error, "internal");
-    }
+    return (await this.callHost(WorkspaceMethods.eval, params)) as EvalResult;
   }
 
   async #running(): Promise<void> {
@@ -132,7 +193,7 @@ export class WorkspaceRuntime {
 }
 
 /** The visible top-level directories of `path`, symlinks to directories included, by name (D-11). */
-function topLevelFolders(path: string): WorkspaceFolder[] {
+export function topLevelFolders(path: string): WorkspaceFolder[] {
   const folders: WorkspaceFolder[] = [];
   for (const entry of readdirSync(path, { withFileTypes: true })) {
     if (entry.name.startsWith(".")) continue;
@@ -146,14 +207,9 @@ function topLevelFolders(path: string): WorkspaceFolder[] {
   return folders.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The workspace names of `paths`, in order: each folder's name, made unique with a `-<n>` suffix. */
-export function workspaceNames(paths: string[]): string[] {
-  const taken = new Set<string>();
-  return paths.map((path) => {
-    const base = basename(path);
-    let name = base;
-    for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
-    taken.add(name);
-    return name;
-  });
+/** `base`, or `base<separator>2`, `base<separator>3`, … : the first that `taken` does not hold (Rust's `names::unique`). */
+export function uniqueName(base: string, taken: (candidate: string) => boolean, separator = " "): string {
+  let name = base;
+  for (let n = 2; taken(name); n++) name = `${base}${separator}${n}`;
+  return name;
 }

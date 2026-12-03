@@ -15,6 +15,7 @@ import { emptyThreadState, type ProcessState, reduce, type ThreadEvent, type Thr
 import type { ThreadSummary } from "@omfp/protocol";
 import {
   type EvalParams,
+  type KernelCall,
   KernelMethodsForThreads,
   type ModelChoice,
   type PromptAccepted,
@@ -44,6 +45,10 @@ export interface ThreadContext {
   workspace: WorkspaceRuntime;
   /** The thread's summary may have changed. */
   changed(thread: ThreadRuntime): void;
+  /** An event was pushed to the thread's topic. */
+  event(thread: ThreadRuntime, event: ThreadEvent): void;
+  /** The host's `kernel.call`: a protocol method run with the thread's agent as principal. */
+  callKernel(thread: ThreadRuntime, method: string, params: unknown): Promise<unknown>;
   log(line: string): void;
 }
 
@@ -54,6 +59,7 @@ export class ThreadRuntime {
   /** What the summary showed of the state at the last `changed`. */
   #shown: Shown;
   #hydration: Promise<void> | undefined;
+  #workspace: WorkspaceRuntime;
 
   constructor(
     readonly row: ThreadRow,
@@ -61,6 +67,7 @@ export class ThreadRuntime {
   ) {
     this.log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#shown = this.#stateShown();
+    this.#workspace = context.workspace;
   }
 
   /** The thread's own pi session directory. */
@@ -86,6 +93,31 @@ export class ThreadRuntime {
     return this.row.id;
   }
 
+  get workspace(): WorkspaceRuntime {
+    return this.#workspace;
+  }
+
+  /**
+   * Moves the thread to `workspace` (the kernel's `threads.move`): its host stops, and its next start runs in the new
+   * workspace's folder; its topic log and session stay.
+   */
+  rebind(workspace: WorkspaceRuntime): void {
+    this.stop();
+    this.#host = undefined;
+    this.#workspace = workspace;
+    this.row.workspaceId = workspace.id;
+  }
+
+  /** The reducer's state of the thread's topic. */
+  get state(): ThreadState {
+    return this.log.state;
+  }
+
+  /** Where the thread's host is in its life; `stopped` before it ever started. */
+  get hostState(): Host["state"] {
+    return this.#host?.state ?? "stopped";
+  }
+
   /** The thread as the `index` topic shows it. */
   summary(): ThreadSummary {
     const { process, settled, interactions } = this.log.state;
@@ -97,16 +129,20 @@ export class ThreadRuntime {
       process,
       settled,
       needsAttention: interactions.length > 0,
-      provenance: { createdBy: { kind: "user" }, client: this.row.client },
+      provenance: { createdBy: this.row.createdBy, client: this.row.client },
       createdAt: this.row.createdAt,
       updatedAt: this.row.updatedAt,
       position: this.row.position,
+      ...(this.row.archivedAt === null ? {} : { archivedAt: this.row.archivedAt }),
+      ...(this.row.interruptedAt === null ? {} : { interruptedAt: this.row.interruptedAt }),
+      ...(this.row.forkedFrom === null ? {} : { forkedFrom: this.row.forkedFrom }),
     };
   }
 
   /** Applies one event to the thread's topic. */
   push(event: ThreadEvent): void {
     this.log.push(event);
+    this.context.event(this, event);
     const shown = this.#stateShown();
     const before = this.#shown;
     if (shown.process !== before.process || shown.settled !== before.settled || shown.attention !== before.attention) {
@@ -135,9 +171,14 @@ export class ThreadRuntime {
 
   /** Sends a prompt to the thread's host, started first when needed. */
   async prompt(params: PromptParams): Promise<PromptAccepted> {
+    return (await this.call(ThreadMethods.prompt, params)) as PromptAccepted;
+  }
+
+  /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
+  async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
     const host = await this.start();
     try {
-      return (await host.call(ThreadMethods.prompt, params)) as PromptAccepted;
+      return await host.call(method, params, deadlineMs);
     } catch (error) {
       throw hostFailure(error, "thread_failed");
     }
@@ -157,7 +198,7 @@ export class ThreadRuntime {
     const init: ThreadInit = {
       threadId: this.id,
       workspaceId: this.row.workspaceId,
-      cwd: this.context.workspace.path,
+      cwd: this.#workspace.path,
       sessionDir,
       agentDir: join(this.context.dataDir, "pi-agent"),
       model,
@@ -167,7 +208,11 @@ export class ThreadRuntime {
       {
         attach: (endpoint) => {
           endpoint.onNotice(ThreadNotices.event, (payload) => this.push(payload as ThreadEvent));
-          endpoint.handle(KernelMethodsForThreads.eval, (params) => this.context.workspace.eval(params as EvalParams));
+          endpoint.handle(KernelMethodsForThreads.eval, (params) => this.#workspace.eval(params as EvalParams));
+          endpoint.handle(KernelMethodsForThreads.call, (params) => {
+            const { method, params: callParams } = params as KernelCall;
+            return this.context.callKernel(this, method, callParams);
+          });
         },
         started: () => {
           // A new process: positions of the previous one cannot be resumed.

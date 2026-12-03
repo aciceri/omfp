@@ -52,6 +52,8 @@ export class Evaluator {
     private readonly root: Context,
     private readonly origins: Origins,
     private readonly timeoutMs: number,
+    /** Where an eval's relative paths resolve from: the workspace folder. */
+    private readonly dir: string,
   ) {}
 
   async run({ code, name }: EvalParams): Promise<EvalResult> {
@@ -62,7 +64,7 @@ export class Evaluator {
     const plugin: EvalPlugin = {
       name: origin,
       apply: (ctx: Context) => {
-        forget = this.origins.mark(ctx, origin);
+        forget = this.origins.mark(ctx, { label: origin, dir: this.dir });
         outcome = this.start(source, origin, ctx);
         // cordis takes what `apply` resolves to as the plugin's disposer: the eval's value stays out of it.
         return outcome.then(() => {});

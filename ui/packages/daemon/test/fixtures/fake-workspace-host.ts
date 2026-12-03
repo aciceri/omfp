@@ -1,13 +1,16 @@
 /**
  * A workspace host for the kernel tests: it implements the workspace side of `contracts.ts` without cordis. At `init`
- * it announces two methods, `echo` (answers its call with the workspace and the params) and `fail` (answers
- * `conflict`); an eval answers its code back. It loads no init file: a user init file it was given is reported as
- * failed to load.
+ * it announces three methods: `echo` (answers its call with the workspace and the params), `fail` (answers
+ * `conflict`) and `kernel` (calls the protocol method `params.method` with `params.params` through `kernel.call`, as
+ * `init.ts` code would). An eval answers its code back. It loads no init file: a user init file it was given is
+ * reported as failed to load.
  */
 
 import {
   type EvalParams,
   type EvalResult,
+  type KernelCall,
+  KernelMethodsForWorkspaces,
   type MethodCall,
   type Registry,
   type WorkspaceInit,
@@ -23,10 +26,17 @@ let workspaceId = "";
 const endpoint = serveHost<WorkspaceInit>((endpoint, init): WorkspaceReady => {
   workspaceId = init.workspaceId;
   const registry: Registry = {
-    methods: [
-      { name: "echo", origin: "fake" },
-      { name: "fail", origin: "fake" },
-    ],
+    methods: ["echo", "fail", "kernel"].map((name) => ({ name, origin: "fake" })),
+    views: [],
+    widgets: [],
+    keys: [],
+    jobs: [],
+    windowModules: [],
+    agents: null,
+    slots: [],
+    toolHooks: [],
+    mcp: [],
+    errors: [],
   };
   endpoint.notify(WorkspaceNotices.registry, registry);
   const errors = init.userInit === undefined ? [] : [{ file: init.userInit, message: "the fake loads no init files" }];
@@ -36,6 +46,7 @@ const endpoint = serveHost<WorkspaceInit>((endpoint, init): WorkspaceReady => {
 endpoint.handle(WorkspaceMethods.call, (params) => {
   const call = params as MethodCall;
   if (call.method === "fail") throw new RpcFailure("conflict", "the fake refuses");
+  if (call.method === "kernel") return endpoint.call(KernelMethodsForWorkspaces.call, call.params as KernelCall);
   return { workspaceId, method: call.method, params: call.params };
 });
 

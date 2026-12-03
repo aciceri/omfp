@@ -3,7 +3,7 @@
 // method of the workspace's `.omfp/init.ts`; an eval stuck in a loop fails without taking the daemon, the other
 // threads or the workspace's declarations down.
 
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +42,9 @@ afterEach(async () => {
   }
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
+// Real hosts: three starts and several model turns, and a stuck loop is noticed only by the heartbeat (400 ms) missing
+// its ping's deadline (2 s); together past bun's 5 s on a slow runner.
+setDefaultTimeout(20_000);
 
 interface Setup {
   test: TestDaemon;

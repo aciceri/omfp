@@ -2,7 +2,7 @@
 // is the kernel side, answering `omfp_eval` (a gate the `block` subagent waits on) and folding the host's events with
 // the `@omfp/core` reducer.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,6 +50,9 @@ afterEach(() => {
   for (const host of hosts.splice(0)) host.stop();
   sandbox.dispose();
 });
+// Real thread hosts: a start (pi imported in a worker) and a turn with subagents each, two starts in the resume test;
+// together past bun's 5 s on a slow runner. Every wait keeps its own guard (`GUARD_MS`).
+setDefaultTimeout(20_000);
 
 /** A thread host whose events are collected. */
 interface TestThread {

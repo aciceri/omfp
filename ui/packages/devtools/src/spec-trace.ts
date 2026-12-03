@@ -1,12 +1,12 @@
 /**
- * Requirement traceability (TST-040, TST-114), the TypeScript port of `cargo xtask spec-trace` for `docs/specs-next`:
+ * Requirement traceability (TST-040, TST-114), the TypeScript port of `cargo xtask spec-trace` for `docs/specs`:
  * every requirement ID a spec's table defines must be cited with `spec: <ID>` by a test or recipe that runs, and
  * every cited ID must be defined. A citation in a TypeScript file counts only inside a comment, never inside a string
  * literal. Citations of `.skip`/`.todo` tests, of justfile recipes `just ci` does not run and of justfile comments
  * outside any recipe are listed apart and count as none. An ID the specs' README lists as retired may be neither
  * defined nor cited.
  *
- * CLI, from `ui/`: `bun packages/devtools/src/spec-trace.ts [--specs docs/specs-next] [--scan <path>]…`; paths are
+ * CLI, from `ui/`: `bun packages/devtools/src/spec-trace.ts [--specs docs/specs] [--scan <path>]…`; paths are
  * relative to the repository root, `--scan` defaults to `ui`, `.github` and `justfile`. Exits 1 on any error.
  */
 
@@ -306,7 +306,7 @@ if (import.meta.main) {
   const { values } = parseArgs({
     options: {
       root: { type: "string", default: resolve(import.meta.dir, "../../../..") },
-      specs: { type: "string", default: "docs/specs-next" },
+      specs: { type: "string", default: "docs/specs" },
       scan: { type: "string", multiple: true, default: ["ui", ".github", "justfile"] },
     },
   });

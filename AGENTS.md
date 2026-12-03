@@ -11,15 +11,14 @@ in JavaScript; never design something only the human UI can reach.
 
 ## Read first
 
-- `docs/specs-next/README.md`: index, conventions (row style, retired IDs), decisions D-23 on. It describes omfp-next;
-  `docs/specs` describes the old Rust/omp omfp and stays until the cutover (D-37).
+- `docs/specs/README.md`: index, conventions (row style, retired IDs), decisions.
 - The spec for the area you touch (`00`…`09`); `07-roadmap.md` is one line per milestone and spike.
 
 ## Ground rules
 
 - Everything in **English**: code, comments, docs, commit messages.
 - **TDD**: tests first. Every test covering a requirement has `// spec: ID[, ID…]` right above it, and every requirement
-  row of `docs/specs-next` needs such a test that runs (checked by `just spec-trace`; a rule no test can check is prose,
+  row of `docs/specs` needs such a test that runs (checked by `just spec-trace`; a rule no test can check is prose,
   not a row; never put the marker plus an ID inside a string literal). A row keeps its old ID when the behavior is the
   same, a changed behavior gets a new ID, a retired ID is never reused. Deterministic and isolated tests only (TST-003):
   no sleeps (wait on conditions with timeouts), temporary directories only (never the user's), port 0, no network
@@ -32,7 +31,7 @@ in JavaScript; never design something only the human UI can reach.
 - Prefer `git absorb` for follow-up fixes to a PR's existing changes, then autosquash the fixups, rather than leaving
   separate correction commits. Keep unrelated changes in their own commits and preserve signatures when rewriting.
 - Keep docs in sync: when behavior or a decision changes, update the spec rows in the same change. Spec rows follow the
-  row style in `docs/specs-next/README.md`; implementation detail goes in the module's doc comment.
+  row style in `docs/specs/README.md`; implementation detail goes in the module's doc comment.
 - No new dependencies without a reason. No placeholder stubs; in the desktop shell no `Box::leak` and no `unwrap()` in
   non-test code where an error can be returned.
 - Side by side: omfp-next keeps its own places (`~/.local/share/omfp-next`, `~/.omfp-next`,
@@ -52,7 +51,7 @@ just test-contract               # L3: a real pi session against the fake LLM ov
 just test-e2e                    # L5 journeys (ui/packages/e2e): headless Chromium; shots in a new /tmp/omfp-shots-*
 just test-desktop                # the Tauri window under xvfb-run (TST-033), one test at a time
 just mutants-gate; just cov      # mutation and coverage gates; `just mutants-gate-shard i n` for CI's shard i of n, `just mutants <src> <tests>` for one file
-just spec-trace                  # requirement traceability of docs/specs-next
+just spec-trace                  # requirement traceability of docs/specs
 just gen-bun-nix                 # ui/bun.nix from ui/bun.lock, after every JS dependency change
 just serve-next; just desktop    # try omfp-next on its own places (port 7414)
 just brand                       # regenerate the logo files
@@ -82,7 +81,7 @@ requirement IDs it implements; `rg 'spec: <ID>'` finds the tests of a requiremen
 | `ui/packages/site` | The project site |
 | `ui/test/dom.ts` | happy-dom preload for the kit and app component tests |
 | `crates/omfp` | The desktop shell: `omfp desktop` (Tauri) on the local TypeScript daemon |
-| `docs/specs-next`, `docs/brand`, `contrib/`, `nix/` | Specs; logo; release scripts, Flatpak, systemd unit; the flake's packages |
+| `docs/specs`, `docs/brand`, `contrib/`, `nix/` | Specs; logo; release scripts, Flatpak, systemd unit; the flake's packages |
 
 ## Version pinning
 

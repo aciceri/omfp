@@ -178,9 +178,9 @@ lint: ui-install
     cargo clippy -p omfp --all-targets -- -D warnings
     cargo clippy -p omfp --features desktop --all-targets -- -D warnings
 
-# spec: TST-040 — requirement traceability of docs/specs-next (ui/packages/devtools/src/spec-trace.ts)
+# spec: TST-040 — requirement traceability of docs/specs (ui/packages/devtools/src/spec-trace.ts)
 spec-trace: ui-install
-    cd ui && bun packages/devtools/src/spec-trace.ts --specs docs/specs-next
+    cd ui && bun packages/devtools/src/spec-trace.ts --specs docs/specs
 
 # Dependency licenses, advisories and sources of the desktop shell
 deny:

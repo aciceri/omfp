@@ -1,11 +1,7 @@
 # 09 — Visual design: Crush
 
-The look of omfp, binding for the shell, the kit (`omfp/kit`, UI-093) and the `/kit` gallery. It refines UI-091
-(tokens and themes), UI-094 (fonts and density) and UI-097 (`[ui]` settings); where they disagree on a default, this
-document wins (D-20). The default skin is **Crush**, after Charm's terminal UI of the same name: monospace chrome with a
-few box-drawing glyphs, bold accents, gradients built from the theme's own roles and motion as the identity, while long
-reading stays in a serif face and every effect can be switched off. The opt-in **boring** skin is a calm, conventional
-web app look ([Skins](#skins)).
+The visual design of the Rust-era specs (D-20) applies unchanged; its rows move here as
+the UI is carried over.
 
 ## Principles
 
@@ -19,10 +15,6 @@ web app look ([Skins](#skins)).
 
 ## Skins
 
-A skin is the look of the whole UI on top of the tokens: Crush (the default) or **boring**. Boring is one more
-stylesheet per stylesheet it overrides (the kit's, the app's and its built-in widgets'); it adds no kit API, no
-component variant and no second kit.
-
 | ID | Requirement |
 | --- | --- |
 | UI-794 | **The skin setting.** `[ui] skin` (UI-097, PRT-213) MUST be `crush` (absent: the default) or `boring`; `settings.set` and `:set skin=…` change it live in every window as `<html data-skin>`, independent of `data-theme`, `data-density` and `data-motion` and already in the served page so the first paint has it (UI-091). Widgets read and change it like the other settings. |
@@ -32,11 +24,6 @@ component variant and no second kit.
 | UI-984 | **Boring focus on the composer.** In the boring skin a focused field (UI-150) draws a soft accent ring around its box, except the composer's text area (UI-172), which has no box: the composer box draws that ring on `:focus-within`, so the composer shows one focus indication. |
 
 ## Tokens
-
-All design tokens live in one namespace, `--omfp-*`, next to the Material 3 color roles of UI-091, in the
-`omfp-tokens` cascade layer, so a theme overrides any of them without `!important`. Their values are in
-[tokens.css](../../ui/packages/kit/src/tokens.css) and on the `/kit` token sheet (UI-173); the rows fix names, roles
-and relations.
 
 | ID | Requirement |
 | --- | --- |
@@ -84,40 +71,7 @@ and relations.
 | UI-145 | `[ui] motion` (`full` default, `reduced`, `none`; live, `:set motion=…`) sets `data-motion` on `<html>`, capped by `prefers-reduced-motion: reduce`, which acts as `none`. `reduced` keeps state indicators (spinners, indeterminate progress) and short feedback (entrances, color transitions) with a steady caret; `none` disables every animation and transition and scrolls instantly. Script-driven effects read the effective level. |
 | UI-146 | Every animation of the shell and the kit is one row of the motion catalogue below, with its trigger, duration, easing and the levels that keep it; adding an effect means adding a row. |
 | UI-147 | There is **no streaming-text effect**: streamed text appears as it arrives, without fading or coloring its tail. While an assistant message streams, a **block caret** filled with `--omfp-grad` follows the last character; it blinks at `full` and is steady at `reduced` and `none`. |
-| UI-216 | **Two braille spinners.** A running thread (its row, the strip, the chat header) cycles the *activity* frames `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`, a running tool card omp's *status* frames `⣾⣽⣻⢿⡿⣟⣯⣷` (omp theme overrides are not followed); both run 80 ms a frame and rest on their first frame at motion `none`. |
-
-### Motion catalogue
-
-| Effect | Trigger | Duration / easing | full | reduced | none |
-| --- | --- | --- | --- | --- | --- |
-| Activity spinner (`⠋…⠏`, 10 frames) | Running thread state mark, header | 0.8 s, `steps(1)`, infinite | ✓ | ✓ | static `⠋` |
-| Status spinner (`⣾…⣷`, 8 frames, UI-216) | Running tool card state mark | 0.64 s, `steps(1)`, infinite | ✓ | ✓ | static `⣾` |
-| Icon spin | Busy button (`is-spinning`), running state shown as icon | 0.7 s `--omfp-ease` once / 1 s linear infinite | ✓ | ✓ | — |
-| Indeterminate progress | Progress without a value | 1.4 s `--omfp-ease`, infinite | ✓ | ✓ | static 35 % bar |
-| Color, border, transform transitions | Hover, press, focus, selection, insert mode; a splitter's gradient bar fading in (UI-208) | `--omfp-dur-1` (110 ms) `--omfp-ease` | ✓ | ✓ | — |
-| Determinate progress / meter fill | Value change | 120 ms linear / `--omfp-dur-2` `--omfp-ease` | ✓ | ✓ | — |
-| Live spectrum (canvas bars from the audio; a low sweep while connecting, a slow breath while working) | Live voice session (UI-182) | every animation frame, script | ✓ | static level meter, read 4×/s | static level meter, read 4×/s |
-| Pop-in (fade + 2 px rise + 0.98 scale) | Popover, select list, command menu, dialog open; status-line message | `--omfp-dur-1` / `--omfp-dur-2` `--omfp-ease` | ✓ | ✓ | — |
-| Scrim fade | Modal dialog open | `--omfp-dur-2` `--omfp-ease` | ✓ | ✓ | — |
-| Toast slide-in (0.75rem rise + fade) | Toast shown | `--omfp-dur-2` `--omfp-ease` | ✓ | ✓ | — |
-| Minimap fade | The transcript's minimap showing on a scroll of the user's and hiding a second after the last one (UI-860) | `--omfp-dur-2` `--omfp-ease` | ✓ | ✓ | — |
-| Caret blink | Assistant message streaming | 0.9 s `steps(1)`, infinite | ✓ | steady | steady |
-| Gradient flow (`--omfp-grad-loop` sliding) | Always on the logo's `π` (UI-221), chat title, current workspace name, gallery titles | 6 s `ease-in-out`, infinite alternate | ✓ | — | — |
-| Title marquee (`text-indent` to the title's end and back, resting a fifth of a pass at each end) | A chat or mode-line thread title longer than its room (UI-202); not in the boring skin | 30 px/s, at least 4 s a pass, linear, infinite alternate | ✓ | — (ellipsis) | — (ellipsis) |
-| Progress flow (gradient fill sliding) | Determinate or indeterminate progress | 2 s `ease-in-out`, infinite alternate | ✓ | — | — |
-| Tool shimmer (diagonal primary/tertiary band) | Tool card running, on its head (on its title when the head sits on the border, UI-187) | 1.5 s linear, infinite | ✓ | — | — |
-| Activity-intent shimmer (diagonal primary/tertiary band) | Current composer activity label and a live thinking label (UI-693, UI-694) | 1.7 s linear, infinite | ✓ | — | — |
-| Tool breathe (primary glow) | Tool card running (its body when the head sits on the border, the glow clipped at the body's top edge, UI-455) | 1.6 s `ease-in-out`, infinite | ✓ | — | — |
-| Slide-in (fade + 0.375rem from the left) | New message, tool card, approval/ask card, resolved line | 260 ms `--omfp-ease` | ✓ | — | — |
-| Completion stagger | Command menu items appear | 180 ms `--omfp-ease`, +20 ms per item up to 100 ms | ✓ | — | — |
-| Insert glow pulse | Composer in insert mode | 2.2 s `ease-in-out`, infinite | ✓ | — | — |
-| Attention flash (warn 24 % background, twice) | A thread row starts awaiting the user or fails | 0.9 s `--omfp-ease` × 2 | ✓ | — | — |
-| State bounce (rise + 1.25 scale) | Same, on the row's state mark | 0.45 s `--omfp-ease` × 4 | ✓ | — | — |
-| Badge pop (scale + ring) | A state badge changes | 0.7 s `--omfp-ease` | ✓ | — | — |
-| Mode pill (rise + blur in) | Keymap mode changes (UI-098) | 240 ms `--omfp-ease` | ✓ | — | — |
-| Notice pop-in (fade + 2 px rise + 0.98 scale), then its `◆` bounces (rise + 1.25 scale) | A mode-line notice appears (UI-193) | pop `--omfp-dur-2` `--omfp-ease`; bounce 0.45 s `--omfp-ease` × 2 | ✓ | pop only | — |
-| Count-up (from 0) | Diff stats `+n −m` first shown | 700 ms, script | ✓ | — | — |
-| Row hover gradient (primary 10 % → transparent) | Hover on an unselected left-column row | instant | ✓ | flat `--omfp-hover` | flat `--omfp-hover` |
+| UI-216 | **Two braille spinners.** A running thread (its row, the strip, the chat header) cycles the *activity* frames `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`, a running tool card the *status* frames `⣾⣽⣻⢿⡿⣟⣯⣷`; both run 80 ms a frame and rest on their first frame at motion `none`. |
 
 ## Key chips
 
@@ -126,9 +80,6 @@ and relations.
 | UI-148 | Keys show as **key chips**: lowercase words in the code family at `--omfp-fs-2xs` (`spc`, `enter`, `esc`, `alt+enter`, letters as typed, a sequence space-separated in one chip, commands with their colon), never symbol glyphs; optically centred on the text baseline; `tertiary` on `surface-container` with a tertiary border. Inside a button a chip takes the button's text color on transparent, reading at least 3:1 on every variant's fill. Chip text comes from the keymap (UI-095), so a rebinding updates every chip. |
 
 ## Components
-
-Every component below exists in the kit with these states and is shown on `/kit` (UI-173); "states" include the
-common states of UI-133 where they apply. Sizes and paddings are in the kit's CSS; the rows keep what a user sees.
 
 | ID | Requirement |
 | --- | --- |
@@ -166,8 +117,6 @@ common states of UI-133 where they apply. Sizes and paddings are in the kit's CS
 
 ### One definition per component
 
-The app and its built-in widgets render these components through the kit, so `/kit` (UI-173) shows what users see.
-
 | ID | Requirement |
 | --- | --- |
 | UI-440 | The app and the built-in widgets MUST render the mode line, thread rows, workspace sections, the chat header, queue chips, diff stats and todo lists with the kit's components, never with markup of their own carrying the kit's classes; a need the kit lacks is a prop of the kit component. The gallery shows each with the props the app passes. |
@@ -176,24 +125,9 @@ The app and its built-in widgets render these components through the kit, so `/k
 | UI-442 | **Left column rows and sections** (`WorkspaceSection`, `RowList`, `ThreadRow`, `ToggleRow`, `NestedRow`): a section is labelled by its name, an `h2` described by its path (UI-339); its toggle is a named button (a full target on coarse pointers, UI-416) and its actions take the count's place on hover, focus or an open menu, shown without hover (UI-415). A thread row is a list item: a select button (`aria-current`) with the state in words, title, time and snippet, then its actions; a toggle row is a button with `aria-expanded`. |
 | UI-445 | **Queue chips** (`QueueList`, `QueueChip`, UI-172): the queued messages are a labelled list of chips; a chip shows its kind's word and its text, then a quiet "Steer now" (promote) when given and the `×` (remove); while an action on it waits for the daemon (UI-062) it is busy (`aria-busy`, faded) with both actions disabled. |
 | UI-446 | **Diff stat** (`DiffStat`, UI-165): `+n −m` with a space between the two counts in its text, so it reads as two numbers; the changes widget's file rows (UI-080) show it. |
-| UI-447 | **Todo list** (`TodoList`, UI-163): omp's task statuses, styled by the kit alone: `completed` muted and struck through with an `--omfp-ok` `●`, `in_progress` `primary` (text and `●`), `abandoned` muted and struck through, `pending` plain with a muted `●`; each status in words for screen readers. The todo tool card (UI-163) and `omfp:todos` (UI-082) both show it. |
-
-### Live voice
-
-The live panel (UI-182) is a border box (UI-187) titled "Live voice" above the queue chips and the composer, its border
-`error` after a failure and primary while focused. On top, the **spectrum**: 64 mirrored, log-spaced bars (70 Hz to
-9 kHz), each showing the louder voice, the user's in a `tertiary` → `primary` gradient and the assistant's in `primary`
-→ `tertiary` (UI-134), `outline` while muted, flat `outline-variant` when idle or failed; drawn from the role tokens and
-only at motion `full`, a static meter otherwise. Then the latest line per role, one line each, or a failure's message
-in `error`; last the status line: a `●` in the status's role, the status word, key chips (`spc mute`, `esc end`) or
-`in another window (<client>)`, and the end and dismiss buttons. The composer's mic button shows pressed while a
-session runs.
+| UI-447 | **Todo list** (`TodoList`, UI-163): the todo tool's task statuses, styled by the kit alone: `completed` muted and struck through with an `--omfp-ok` `●`, `in_progress` `primary` (text and `●`), `abandoned` muted and struck through, `pending` plain with a muted `●`; each status in words for screen readers. The todo tool card (UI-163) and `omfp:todos` (UI-082) both show it. |
 
 ## Logo
-
-The logo is Commit Mono Bold (the code family, UI-121) set as outlines: `omf` in the text color and `π` — omp's own
-letter, `omp` is oh-my-**pi** — in the gradient. The font's SIL Open Font License allows outlines of its glyphs in a
-logo; no file needs the font.
 
 | ID | Requirement |
 | --- | --- |

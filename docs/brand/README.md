@@ -2,7 +2,7 @@
 
 `omfπ` set in Commit Mono Bold as outlines: `omf` in the text colour, `π` (for pi) in the gradient
 `#16b3cc` → `#6a5cf0` (62 %) → `#8a6cf0`, left to right. Requirements: UI-220..222 in
-[09-design.md](../specs-next/09-design.md#logo).
+[09-design.md](../specs/09-design.md#logo).
 
 | File | Use |
 | --- | --- |

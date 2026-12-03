@@ -1,5 +1,5 @@
 /**
- * Types of the UI ↔ daemon protocol (docs/specs-next/03-protocol.md).
+ * Types of the UI ↔ daemon protocol (docs/specs/03-protocol.md).
  *
  * - `generated.ts`: params, results, DTOs, topic events and errors, maintained by hand since the cutover to the
  *   TypeScript daemon, with the `Methods` table (method name → params and result types).

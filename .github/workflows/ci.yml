@@ -1,4 +1,4 @@
-# What `just ci` runs locally, split into parallel jobs (docs/specs-next/06-testing.md, TST-070..TST-076). Every recipe
+# What `just ci` runs locally, split into parallel jobs (docs/specs/06-testing.md, TST-070..TST-076). Every recipe
 # job runs inside the flake's dev shell as `nix develop -c just <recipe>`; `just check-workflow` keeps this file and
 # `just ci` in step. The final `required CI` job is the only status branch protection requires (TST-118).
 name: CI

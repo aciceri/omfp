@@ -1,5 +1,5 @@
 /**
- * Scripted OpenAI-compatible server for deterministic pi runs over HTTP (docs/specs-next/06-testing.md, "Fake LLM";
+ * Scripted OpenAI-compatible server for deterministic pi runs over HTTP (docs/specs/06-testing.md, "Fake LLM";
  * TST-020): a test registers it on pi's `ModelRuntime` as an `openai-completions` provider, so the session talks to it
  * through pi's real provider code. Each chat request consumes the next `Step` of the `Script`; a request the script
  * does not expect is answered with HTTP 500 and recorded in `failures()`, so the test can fail with the offending

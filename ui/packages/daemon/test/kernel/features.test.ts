@@ -96,7 +96,10 @@ test("a feature's method answers windows with their principal; a second definiti
     principal: { kind: "window", connection },
   });
   const duplicate: Feature = { install: (k) => k.methods.define("threads.create", () => null) };
-  await expect(testDaemon({ features: [duplicate] }, test)).rejects.toThrow("already defined");
+  // A data directory of its own: this one belongs to the daemon still running (DMN-936).
+  await expect(testDaemon({ features: [duplicate], dataDir: join(test.dir, "other-data") }, test)).rejects.toThrow(
+    "already defined",
+  );
 });
 
 test("a thread's agent and a workspace's code call methods through kernel.call as themselves", async () => {
@@ -270,4 +273,38 @@ test("a follower of one thread hears only that thread's events, until it stops",
   stop();
   kernel.threads.require(followed.id).push({ kind: "command_output", text: "after" });
   expect(heard).toEqual(["followed:command_output"]);
+});
+
+// spec: DMN-936
+test("a second daemon on a data directory in use fails before its features touch anything", async () => {
+  const installs: string[] = [];
+  const recorder = (name: string): Feature => ({
+    install: (k) => {
+      installs.push(name);
+      // As a feature recovering state would: a write to the shared store.
+      k.store.migrate("probe-recovery", ["CREATE TABLE recovered (owner TEXT)"]);
+      k.store.db.query("INSERT INTO recovered VALUES ($owner)").run({ owner: name });
+    },
+  });
+  const first = await started({ features: [recorder("first")] });
+  await expect(testDaemon({ features: [recorder("second")] }, first)).rejects.toThrow("in use by another omfp daemon");
+  expect(installs).toEqual(["first"]);
+  const user = client(first);
+  expect((await user.call("workspaces.list", {})).workspaces.length).toBe(2);
+  user.close();
+
+  // Once the first daemon stopped, the directory is free again, and it holds only the first daemon's write.
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+  let owners: string[] = [];
+  const reader: Feature = {
+    install: (k) => {
+      owners = k.store.db
+        .query<{ owner: string }, []>("SELECT owner FROM recovered")
+        .all()
+        .map(({ owner }) => owner);
+    },
+  };
+  running.push(await testDaemon({ features: [reader] }, first));
+  expect(owners).toEqual(["first"]);
 });

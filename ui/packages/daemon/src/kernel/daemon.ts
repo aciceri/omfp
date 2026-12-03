@@ -25,6 +25,7 @@ import type { Feature } from "./context.ts";
 import { hostAllowed, originAllowed, serveHttp } from "./http.ts";
 import { secret } from "./ids.ts";
 import { Kernel } from "./kernel.ts";
+import { claimDataDir, type DataDirClaim } from "./ownership.ts";
 import type { HostTiming } from "./workspaces.ts";
 
 /** The largest frame a client may send (`omfp_protocol::MAX_FRAME_BYTES`). */
@@ -106,27 +107,46 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     manifest(new URL("../../package.json", import.meta.url)).then(({ version }) => version),
     installedVersion("@earendil-works/pi-coding-agent"),
   ]);
-  const kernel = new Kernel({
-    daemon: options,
-    paths: {
-      dataDir: options.dataDir,
-      home: options.home,
-      userInit: options.userInit,
-      configDir: options.configDir,
-    },
-    workspaces: options.workspaces ?? [],
-    model: options.model,
-    threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
-    workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
-    timing: { ...DEFAULT_TIMING, ...options.timing },
-    log: options.log ?? (() => {}),
-  });
+  // One daemon per data directory (DMN-936): claimed before the store opens or any feature recovers state.
+  const claim = claimDataDir(options.dataDir);
+  let kernel: Kernel | undefined;
   try {
+    kernel = new Kernel({
+      daemon: options,
+      paths: {
+        dataDir: options.dataDir,
+        home: options.home,
+        userInit: options.userInit,
+        configDir: options.configDir,
+      },
+      workspaces: options.workspaces ?? [],
+      model: options.model,
+      threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
+      workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
+      timing: { ...DEFAULT_TIMING, ...options.timing },
+      log: options.log ?? (() => {}),
+    });
     kernel.install([...FEATURES, ...(options.features ?? [])]);
+    return serve(options, kernel, claim, token, daemonVersion, piVersion);
   } catch (error) {
-    await kernel.stop();
+    try {
+      await kernel?.stop();
+    } finally {
+      claim.release();
+    }
     throw error;
   }
+}
+
+/** Serves `kernel` over HTTP and WebSocket; the daemon's `stop` stops it and gives the data directory back. */
+function serve(
+  options: DaemonOptions,
+  kernel: Kernel,
+  claim: DataDirClaim,
+  token: string,
+  daemonVersion: string,
+  piVersion: string,
+): Daemon {
   const expected = new Bun.CryptoHasher("sha256").update(token).digest();
   let connections = 0;
   let unauthenticated = 0;
@@ -223,7 +243,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         try {
           await server.stop(true);
         } finally {
-          await kernel.stop();
+          try {
+            await kernel.stop();
+          } finally {
+            // The directory is given back only once the store closed and the jobs' processes ended.
+            claim.release();
+          }
         }
       })();
       return stopping;

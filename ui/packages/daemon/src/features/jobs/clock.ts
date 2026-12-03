@@ -6,7 +6,10 @@
 /** Unix milliseconds and timers on them. */
 export interface Clock {
   now(): number;
-  /** Calls `fire` once `now()` reached `atMs`; returns the function that cancels it. */
+  /**
+   * Calls `fire` once `now()` reached `atMs`, never before `at` returned (a time already past fires on a later turn),
+   * so the caller always holds the cancel function before its callback runs; returns the function that cancels it.
+   */
   at(atMs: number, fire: () => void): () => void;
 }
 
@@ -21,16 +24,17 @@ export const systemClock: Clock = {
   now: () => Date.now(),
   at(atMs, fire) {
     let timer: Timer | undefined;
-    const arm = () => {
+    const check = () => {
       const left = atMs - Date.now();
       if (left <= 0) {
         timer = undefined;
         fire();
         return;
       }
-      timer = setTimeout(arm, Math.min(left, RECHECK_MS));
+      timer = setTimeout(check, Math.min(left, RECHECK_MS));
     };
-    arm();
+    // Even a time already past waits for a later turn: the caller stores the cancel function first.
+    timer = setTimeout(check, Math.max(0, Math.min(atMs - Date.now(), RECHECK_MS)));
     return () => {
       clearTimeout(timer);
       timer = undefined;

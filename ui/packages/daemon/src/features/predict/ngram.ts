@@ -22,6 +22,11 @@ const MIN_COUNT = 2;
 export const MAX_WORDS = 10_000;
 /** At most this many words are kept as following one word; past it the least frequent quarter goes. */
 export const MAX_FOLLOWERS = 16;
+/**
+ * At most this many characters of one text are learned (its start), so a huge paste costs bounded time and memory:
+ * the vocabulary is also pruned while learning, not only after.
+ */
+export const MAX_LEARNED_CHARS = 16_000;
 
 /** The word at a caret and what comes before it. */
 export interface WordQuery {
@@ -84,7 +89,7 @@ export class WordModel {
 
   /** Learns the words of `text` (a message the user wrote). */
   learn(text: string): void {
-    for (const sentence of text.split(/[.!?\n]+/)) {
+    for (const sentence of text.slice(0, MAX_LEARNED_CHARS).split(/[.!?\n]+/)) {
       let previous: string | undefined;
       for (const form of sentence.match(WORD) ?? []) {
         const key = form.toLowerCase();
@@ -98,9 +103,9 @@ export class WordModel {
           if (next.size > MAX_FOLLOWERS) pruneFollowers(next);
         }
         previous = key;
+        this.#prune();
       }
     }
-    this.#prune();
   }
 
   /** The user accepted (`true`) or typed past (`false`) the completion making `word`. */

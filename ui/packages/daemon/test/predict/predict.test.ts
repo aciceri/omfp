@@ -2,7 +2,13 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ServerFrame } from "@omfp/protocol";
-import { MAX_FOLLOWERS, MAX_WORDS, WordModel, wordQueryAt } from "../../src/features/predict/ngram.ts";
+import {
+  MAX_FOLLOWERS,
+  MAX_LEARNED_CHARS,
+  MAX_WORDS,
+  WordModel,
+  wordQueryAt,
+} from "../../src/features/predict/ngram.ts";
 import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
 
 let daemon: TestDaemon;
@@ -158,4 +164,29 @@ test("the word model stays bounded: rare words and rare pairs go, frequent ones 
   expect(pairs).toBeLessThanOrEqual(words * MAX_FOLLOWERS);
   expect(model.complete({ prefix: "depl", previous: undefined })).toBe("oyment");
   expect(model.complete({ prefix: "ref", previous: "then" })).toBe("actor");
+});
+
+// spec: DMN-957
+test("a huge text is learned only up to its first characters, and stays within the vocabulary bound", () => {
+  const model = new WordModel();
+  // Far more distinct words than the bound, and a word that appears only past the learned start.
+  const words = Array.from(
+    { length: 200_000 },
+    (_, i) => `w${i.toString(26).replace(/\d/g, (d) => "abcdefghij"[Number(d)] ?? "")}`,
+  );
+  const huge = `${words.join(" ")} latecomer latecomer`;
+  expect(huge.length).toBeGreaterThan(MAX_LEARNED_CHARS * 10);
+  model.learn(huge);
+  expect(model.size.words).toBeLessThanOrEqual(MAX_WORDS);
+  expect(model.complete({ prefix: "lateco", previous: undefined })).toBeNull();
+});
+
+// spec: DMN-949
+test("one request learns a bounded part of the history; later requests learn the rest", async () => {
+  const names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"];
+  for (const name of names)
+    await say(`${name}marker ${name}marker ${"filler ".repeat(Math.ceil(MAX_LEARNED_CHARS / 7))}`);
+  expect(await predict("foxtrotmar")).toEqual({ suffix: null });
+  expect(await predict("alphamar")).toEqual({ suffix: "ker" });
+  expect(await predict("foxtrotmar")).toEqual({ suffix: "ker" });
 });

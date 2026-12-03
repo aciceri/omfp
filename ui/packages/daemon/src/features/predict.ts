@@ -2,8 +2,8 @@
  * Word completion in the composer (PRT-226, PRT-227, DMN-949..DMN-951): `prompts.predict_word` completes the word at
  * the caret from a word model of what the user wrote (`predict/ngram.ts`, the role of omp's `ngram` engine): the
  * prompts the user sent from a window, as the prompt history keeps them (`history.ts`, at most its newest 1,000). Each
- * request first learns the prompts recorded since the last one, a bounded read of the store; it never reads a thread's
- * transcript. It needs no thread, no model and no credential. `prompts.predict_word_feedback` records a shown
+ * request first learns the prompts recorded since the last one, at most {@link LEARN_BUDGET} characters (the rest on
+ * later requests); it never reads a thread's transcript. It needs no thread, no model and no credential. `prompts.predict_word_feedback` records a shown
  * completion accepted or typed past; the counts are kept in the store and weigh later answers.
  */
 
@@ -12,7 +12,7 @@ import type { Empty, PredictedWord } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { RpcFailure } from "../rpc.ts";
-import { WordModel, wordQueryAt } from "./predict/ngram.ts";
+import { MAX_LEARNED_CHARS, WordModel, wordQueryAt } from "./predict/ngram.ts";
 
 const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS predict_feedback (
@@ -32,6 +32,9 @@ function textCursor(params: Params): { text: string; cursor: number } {
   return { text, cursor };
 }
 
+/** How many characters one request learns at most (from whole prompts, each cut at `MAX_LEARNED_CHARS`). */
+const LEARN_BUDGET = 64_000;
+
 /**
  * Learns into `model` the prompts the history recorded after `after` (a rowid: a prompt sent again gets a new one),
  * oldest first; answers the newest rowid seen. Nothing without the history's table (the feature is not installed).
@@ -40,12 +43,16 @@ function learnHistory(db: Database, model: WordModel, after: number): number {
   const table = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prompt_history'").get();
   if (table === null) return after;
   let newest = after;
+  let budget = LEARN_BUDGET;
   for (const { rowid, text } of db
     .query<{ rowid: number; text: string }, [number]>(
       "SELECT rowid, text FROM prompt_history WHERE rowid > ? ORDER BY rowid",
     )
     .iterate(after)) {
+    // The rest waits for the next requests: one request does bounded work.
+    if (budget <= 0) break;
     model.learn(text);
+    budget -= Math.min(text.length, MAX_LEARNED_CHARS);
     newest = rowid;
   }
   return newest;

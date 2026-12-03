@@ -6,7 +6,10 @@ import { afterEach, expect, test } from "bun:test";
 import type { JobDefinition, JobsState, JobView } from "@omfp/protocol";
 import type { Registry } from "../../src/contracts.ts";
 import { approvalMode } from "../../src/features/approvals.ts";
-import { BACKOFF_FIRST_MS } from "../../src/features/jobs/declared.ts";
+import { type Clock, systemClock } from "../../src/features/jobs/clock.ts";
+import { BACKOFF_FIRST_MS, DeclaredJobs } from "../../src/features/jobs/declared.ts";
+import { JobEngine } from "../../src/features/jobs/engine.ts";
+import { RunStore } from "../../src/features/jobs/store.ts";
 import { declaredOn, job, jobsDaemon, ManualClock, ORIGIN, stopDaemons, untilLog } from "./support.ts";
 
 const MINUTE = 60_000;
@@ -252,4 +255,48 @@ test("a prompt service whose thread cannot start retries after its backoff and l
   await untilLog(s.log, "the next backoff", (state) => view(state, "watcher").status === "waiting");
   expect(view(s.log.state, "watcher").nextAt).toBe(s.clock.now() + 2 * BACKOFF_FIRST_MS);
   expect(s.k.threads.list()).toEqual([]);
+});
+
+// spec: DMN-325
+test("an overdue schedule caught up at startup is still cancelled when its declaration changes", async () => {
+  const { k, workspaceIds } = await jobsDaemon();
+  const workspaceId = workspaceIds[0] ?? "";
+  // The wall clock, with its pending timers counted.
+  const pending = new Set<object>();
+  const clock: Clock = {
+    now: () => systemClock.now(),
+    at(atMs, fire) {
+      const timer = {};
+      pending.add(timer);
+      const cancel = systemClock.at(atMs, () => {
+        pending.delete(timer);
+        fire();
+      });
+      return () => {
+        pending.delete(timer);
+        cancel();
+      };
+    },
+  };
+  const store = new RunStore(k.store);
+  const engine = new JobEngine((name, state, apply, capacity) => k.topics.log(name, state, apply, capacity));
+  const declared = new DeclaredJobs({ k, engine, store, clock });
+  k.onStop(() => {
+    declared.close();
+    void engine.close();
+  });
+  // The previous daemon last handled a time ten minutes ago: the next one is overdue at once.
+  store.setLastDue(workspaceId, "tick", Date.now() - 10 * 60_000);
+  declared.apply(workspaceId, registry({ tick: job({ command: "true", trigger: "schedule", schedule: "* * * * *" }) }));
+  const log = declared.log(workspaceId);
+  const caughtUp = (state: JobsState) => (view(state, "tick").nextAt ?? 0) > Date.now();
+  await untilLog(log, "the overdue time to be handled", caughtUp);
+  expect(pending.size).toBe(1);
+
+  declared.apply(workspaceId, registry({ tick: job({ command: "true", trigger: "schedule", schedule: "0 0 * * *" }) }));
+  // Only the new schedule's timer is left: the minute one was cancelled.
+  expect(pending.size).toBe(1);
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  expect(view(log.state, "tick").nextAt).toBe(midnight.getTime());
 });

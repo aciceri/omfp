@@ -339,6 +339,25 @@ describe("omfp:header", () => {
     expect(client.callsTo("threads.unarchive")).toHaveLength(1);
   });
 
+  // spec: UI-1052
+  test("an approval mode other than yolo shows as a chip beside the model, following the summary", async () => {
+    const test = setup(thread("t1", "checkout", "w1", { approvalMode: "always-ask" }));
+    const chip = screen.getByTestId("approval-mode");
+    expect(chip.textContent).toBe("asks: always-ask");
+    expect(chip.getAttribute("title")).toContain("Approval mode always-ask");
+    const header = screen.getByTestId("thread-header");
+    const ids = [...header.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
+    expect(ids.indexOf("approval-mode")).toBe(ids.indexOf("model-select") - 1);
+    act(() => {
+      test.client.indexEvents({
+        kind: "thread_upserted",
+        thread: thread("t1", "checkout", "w1", { approvalMode: "yolo" }),
+      });
+      test.flush();
+    });
+    expect(screen.queryByTestId("approval-mode")).toBeNull();
+  });
+
   // spec: UI-482, UI-030
   test("the title row: the title, the state, the model and ⋯; everything else only in the ⋯", async () => {
     const { user } = setup();

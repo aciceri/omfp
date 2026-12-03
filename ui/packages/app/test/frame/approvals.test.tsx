@@ -26,6 +26,7 @@ const successes = (host: OmfpHost) => host.window.get(SUCCESSES).map((success) =
 
 describe(":approvals", () => {
   // spec: UI-1050
+  // spec: PRT-450
   test("completes the four modes, sets one with threads.update and says the current one without a mode", async () => {
     const test = setup();
     expect(test.host.commands.resolve("approvals")?.args?.([])).toEqual([
@@ -43,11 +44,23 @@ describe(":approvals", () => {
       { threadId: "t1", approvalMode: "always-ask" },
     ]);
 
-    test.client.answers.set("thread.session", () => ({ approvalMode: "always-ask" }));
+    // Without a mode it reads the thread's summary (PRT-450), no call.
+    act(() => {
+      test.host.commands.run("approvals", []);
+    });
+    await waitFor(() => expect(successes(test.host).at(-1)).toBe("This thread's approval mode: yolo"));
+    act(() => {
+      test.client.indexEvents({
+        kind: "thread_upserted",
+        thread: { ...thread("t1", "checkout", "w1"), approvalMode: "always-ask" },
+      });
+      test.flush();
+    });
     act(() => {
       test.host.commands.run("approvals", []);
     });
     await waitFor(() => expect(successes(test.host).at(-1)).toBe("This thread's approval mode: always-ask"));
+    expect(test.client.callsTo("thread.session")).toEqual([]);
   });
 
   // spec: UI-1050

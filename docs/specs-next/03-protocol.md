@@ -141,3 +141,4 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | ID | Requirement |
 | --- | --- |
 | PRT-135 | The protocol MUST NOT have singular `terminal.*` methods (unknown method, `bad_request`), a terminal permission or a `terminal` thread process state. Daemon-owned PTYs use `terminals.*` and `terminal/<id>` (TRM-100..106); `terminals.screen` `waitMs` is at most 30,000. Binary WebSocket frames are `bad_request` (TRM-103). |
+| PRT-450 | `ThreadSummary.approvalMode` MUST be the thread's approval mode (DMN-952) when it is not `yolo`, absent otherwise: set from `threads.create` and `threads.update` (`approvalMode`), inherited by `threads.fork`, published as `thread_upserted` whenever it changes and present in the `index` snapshot after a restart. |

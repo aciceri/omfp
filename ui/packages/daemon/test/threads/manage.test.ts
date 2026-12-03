@@ -26,6 +26,7 @@ async function failure(call: Promise<unknown>): Promise<string> {
 
 // spec: DMN-1060
 // spec: PRT-400
+// spec: PRT-450
 test("a thread is renamed, archived, listed without archived ones and unarchived", async () => {
   const { test: daemon } = await started();
   const user = client(daemon);
@@ -37,14 +38,21 @@ test("a thread is renamed, archived, listed without archived ones and unarchived
   expect(renamed).toMatchObject({ title: "Cart fix", titleSource: "set" });
   const quiet = await user.call("threads.create", { workspace: { id: workspaceId }, approvalMode: "always-ask" });
   expect((await user.call("thread.session", { threadId: quiet.id })).approvalMode).toBe("always-ask");
-  await user.call("threads.update", { threadId: quiet.id, approvalMode: "write" });
+  expect(quiet.approvalMode).toBe("always-ask");
+  user.subscribe(INDEX_TOPIC);
+  await until(user, "the summary's mode", (model) => model.index.threads.get(quiet.id)?.approvalMode === "always-ask");
+  const updated = await user.call("threads.update", { threadId: quiet.id, approvalMode: "write" });
+  expect(updated.approvalMode).toBe("write");
+  await until(user, "the new mode", (model) => model.index.threads.get(quiet.id)?.approvalMode === "write");
   expect((await user.call("thread.session", { threadId: quiet.id })).approvalMode).toBe("write");
+  await user.call("threads.update", { threadId: quiet.id, approvalMode: "yolo" });
+  await until(user, "the default mode", (model) => model.index.threads.get(quiet.id)?.approvalMode === undefined);
+  await user.call("threads.update", { threadId: quiet.id, approvalMode: "write" });
   expect(await failure(user.call("threads.update", { threadId: quiet.id, approvalMode: "never" as "write" }))).toBe(
     "bad_request",
   );
   await user.call("threads.delete", { threadId: quiet.id });
 
-  user.subscribe(INDEX_TOPIC);
   await user.call("threads.archive", { threadId: thread.id });
   await until(
     user,

@@ -109,6 +109,10 @@ export const shell = {
     modelPlaceholder: "Model…",
     thinking: "Thinking level",
     thinkingPlaceholder: "Thinking…",
+    /** The chip of a thread whose approval mode is not `yolo` (UI-1052), and its tooltip. */
+    approvals: (mode: string) => `asks: ${mode}`,
+    approvalsDescription: (mode: string) =>
+      `Approval mode ${mode}: some tool calls wait for your answer. Change it with :approvals <mode>.`,
     contextUsage: "Context window usage",
     context: (percent: number, window: string) => `${percent}% of ${window}`,
     /** The session's own cost, then its subagents' when they spent (UI-690), as omp's status line shows them. */

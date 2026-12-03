@@ -1,7 +1,7 @@
 /**
  * The thread header (UI-030): title (placeholder until named, DMN-073), model and thinking options, context usage, the
  * cost with its subagents' (UI-690), and process state with its action; archive
- * state (UI-026); the saved model a failed start could not use (UI-751).
+ * state (UI-026); the saved model a failed start could not use (UI-751); an approval mode other than `yolo` (UI-1052).
  */
 
 import type { ThreadState } from "@omfp/core";
@@ -90,6 +90,8 @@ export interface HeaderView {
   /** `provider/id` of the saved model the failed start could not use, absent from the usable models: the selector
    * shows it as unavailable, offers the usable ones and Log in; nothing changes until the user picks (UI-751). */
   readonly unavailable: string | undefined;
+  /** The thread's approval mode when it is not `yolo` (PRT-450, UI-1052): a chip beside the model shows it. */
+  readonly approvals: { readonly label: string; readonly description: string } | undefined;
 }
 
 /** The header of a thread; the cost comes from {@link threadCost} and {@link costLabel}, so the header does not depend
@@ -146,6 +148,13 @@ export function headerView(summary: ThreadSummary, details: ThreadDetails): Head
       (process.state === "failed" && (needsLogin(process.message) || needsLogin(process.stderr_tail))),
     noModels: details.modelsLoaded && (unavailable === undefined ? models : details.models).length === 0,
     unavailable,
+    approvals:
+      summary.approvalMode === undefined || summary.approvalMode === null || summary.approvalMode === "yolo"
+        ? undefined
+        : {
+            label: strings.shell.header.approvals(summary.approvalMode),
+            description: strings.shell.header.approvalsDescription(summary.approvalMode),
+          },
   };
 }
 

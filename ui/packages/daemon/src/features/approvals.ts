@@ -8,7 +8,8 @@
  * applies both (`pi/features/approvals.ts`).
  *
  * The mode is set with `rememberApprovalMode`, which the owners of `threads.create` and `threads.update`
- * (`approvalMode`) call, and read with `approvalMode` (`thread.session`'s `approvalMode`).
+ * (`approvalMode`) call, and read with `approvalMode` (`thread.session`'s `approvalMode`); every thread summary
+ * carries it when it is not `yolo` (PRT-450), published again whenever it is set.
  */
 
 import type { ApprovalMode } from "@omfp/protocol";
@@ -44,6 +45,8 @@ export function rememberApprovalMode(k: KernelContext, threadId: string, mode: A
       "INSERT INTO thread_approvals (thread_id, mode) VALUES (?1, ?2) ON CONFLICT (thread_id) DO UPDATE SET mode = ?2",
     )
     .run(threadId, mode);
+  // The summary shows it (PRT-450); a thread being created is published once it exists.
+  if (k.threads.get(threadId) !== undefined) k.threads.publish(threadId);
 }
 
 /** The approval mode of a thread: its stored one, else `yolo`. */
@@ -56,6 +59,14 @@ export function approvalMode(k: KernelContext, threadId: string): ApprovalMode {
 
 export function install(k: KernelContext): void {
   k.store.migrate("approvals", MIGRATIONS);
+  // A thread's summary carries its mode unless it is the default (PRT-450).
+  k.threads.extend((thread) => {
+    const mode = approvalMode(k, thread.id);
+    return mode === "yolo" ? {} : { approvalMode: mode };
+  });
+  for (const thread of k.threads.list()) {
+    if (approvalMode(k, thread.id) !== "yolo") k.threads.publish(thread.id);
+  }
   k.methods.define(DECIDE_METHOD, async (raw, call): Promise<ApprovalDecision> => {
     const params = new Params(DECIDE_METHOD, raw);
     const threadId = params.string("threadId");

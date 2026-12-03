@@ -22,7 +22,7 @@
  * - `threads`: every thread (`ThreadRuntime`, `threads.ts`: its row, topic log, summary, host); `create` stores one
  *   and publishes it, `remove` deletes it, `update` changes its title or last use (stored, published), `stop` stops it
  *   (with its spawned tree on `cascade`), `onStopped` hears those stops and removals, `onEvent` hears every
- *   `ThreadEvent` pushed to any thread.
+ *   `ThreadEvent` pushed to any thread; `extend` adds a feature's fields to every summary, `publish` sends one again.
  * - `workspaces`: every workspace (`WorkspaceRuntime`, `workspaces.ts`: its folder, host, last `Registry` of what its
  *   init files define — methods, views, widgets, keys, jobs, …); `create(path)` adds one and starts its host,
  *   `remove` stops and forgets it, `dto` is its protocol view, `call(id, method, params)` calls its host
@@ -200,6 +200,10 @@ export interface ThreadRegistry {
    * `cascade`, the thread first included) or `remove`; returns the function that stops it.
    */
   onStopped(listener: (thread: ThreadRuntime, how: ThreadStop) => void): () => void;
+  /** Adds `part` to every thread's summary (a feature's own fields, e.g. its approval mode). */
+  extend(part: (thread: ThreadRuntime) => Partial<ThreadSummary>): void;
+  /** Publishes the thread's summary again (`thread_upserted`), after a change of an `extend` part. */
+  publish(id: string): void;
   /**
    * Changes the thread's title, its source, last use, archive, interruption or place among its workspace's threads:
    * stored and published (`thread_upserted`; its workspace too when the place changed).

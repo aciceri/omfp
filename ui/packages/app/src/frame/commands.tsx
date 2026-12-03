@@ -362,7 +362,8 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
         const text = strings.shell.approvals;
         try {
           if (mode === undefined || mode === "") {
-            const { approvalMode } = await host.client.call("thread.session", { threadId });
+            // The summary carries the mode unless it is the default (PRT-450).
+            const approvalMode = host.frames.getSnapshot().index.threads.get(threadId)?.approvalMode;
             reportSuccess(host, text.current(approvalMode ?? "yolo"));
           } else if (!isApprovalMode(mode)) {
             reportError(host, text.unknown(mode));

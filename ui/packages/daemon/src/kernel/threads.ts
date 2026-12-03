@@ -65,6 +65,8 @@ export interface ThreadContext {
   log(line: string): void;
   /** The time of the daemon (`DaemonOptions.clock`), in Unix ms. */
   now(): number;
+  /** The summary fields features add (`ThreadRegistry.extend`). */
+  parts(thread: ThreadRuntime): Partial<ThreadSummary>;
 }
 
 /** One thread. */
@@ -207,6 +209,7 @@ export class ThreadRuntime {
       ...(this.row.archivedAt === null ? {} : { archivedAt: this.row.archivedAt }),
       ...(this.row.interruptedAt === null ? {} : { interruptedAt: this.row.interruptedAt }),
       ...(this.row.forkedFrom === null ? {} : { forkedFrom: this.row.forkedFrom }),
+      ...this.context.parts(this),
     };
   }
 

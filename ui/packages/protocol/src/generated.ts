@@ -1958,6 +1958,11 @@ export type ThreadSession = {
 
 /** What the thread list shows about a thread. */
 export type ThreadSummary = {
+  /**
+   * The thread's approval mode (DMN-952, PRT-450): set by `threads.create` / `threads.update`, inherited by a fork;
+   * absent for `yolo`, the default.
+   */
+  approvalMode?: ApprovalMode | null;
   archivedAt?: number | null;
   createdAt: number;
   /** The thread this one was forked from (`threads.fork`, DMN-300); absent for a thread that is no fork. */

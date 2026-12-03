@@ -72,6 +72,8 @@ export class Kernel implements KernelContext {
   readonly #threads = new Map<string, ThreadRuntime>();
   readonly #threadListeners = new Set<(thread: ThreadRuntime, event: ThreadEvent) => void>();
   readonly #stoppedListeners = new Set<(thread: ThreadRuntime, how: ThreadStop) => void>();
+  /** Summary fields of features (`ThreadRegistry.extend`). */
+  readonly #summaryParts: ((thread: ThreadRuntime) => Partial<ThreadSummary>)[] = [];
   readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
   #started = false;
@@ -230,6 +232,7 @@ export class Kernel implements KernelContext {
       workspace,
       log: this.config.log,
       now: () => this.options.clock?.now() ?? Date.now(),
+      parts: (thread) => Object.assign({}, ...this.#summaryParts.map((part) => part(thread))),
       changed: (thread) => {
         if (this.#threads.get(thread.id) === thread) this.index.upsertThread(thread.summary());
       },
@@ -355,6 +358,10 @@ export class Kernel implements KernelContext {
           this.#stoppedListeners.delete(listener);
         };
       },
+      extend: (part) => {
+        this.#summaryParts.push(part);
+      },
+      publish: (id) => this.index.upsertThread(this.threads.require(id).summary()),
       update: (id, patch) => {
         const thread = this.threads.require(id);
         const moved = patch.position !== undefined && patch.position !== thread.row.position;

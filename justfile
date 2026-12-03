@@ -44,10 +44,9 @@ test-ts: ui-install
     cd ..
     {{ quote(just_executable()) }} --justfile {{ quote(justfile()) }} cov
 
-# spec: TST-120 — line coverage floors on the reports of `test-ts` (TST-005: a floor, never a goal): ≥ 90% for the
-# reducer and the view models, ≥ 85% for the dev tools (their command lines run untested), ≥ 75% for the daemon and the
-# client; the summary goes
-# to target/bun-coverage/gate.txt
+# spec: TST-120 — line coverage floors on the reports of `test-ts` (TST-005: a floor, never a goal, set just under the
+# lines covered): ≥ 96% for the reducer, ≥ 94% for the view models, ≥ 91% for the client, ≥ 86% for the dev tools (their
+# command lines run untested), ≥ 83% for the daemon; the summary goes to target/bun-coverage/gate.txt
 cov:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -56,8 +55,8 @@ cov:
     cd ui
     {
         bun packages/devtools/src/coverage-gate.ts "../$out/plain/lcov.info" \
-            packages/core/src=90 packages/devtools/src=85 packages/client/src=75 packages/daemon/src=75 || status=$?
-        bun packages/devtools/src/coverage-gate.ts "../$out/dom/lcov.info" packages/app/src/vm=90 || status=$?
+            packages/core/src=96 packages/devtools/src=86 packages/client/src=91 packages/daemon/src=83 || status=$?
+        bun packages/devtools/src/coverage-gate.ts "../$out/dom/lcov.info" packages/app/src/vm=94 || status=$?
         exit "${status:-0}"
     } | tee "../$out/gate.txt"
     exit "${PIPESTATUS[0]}"
@@ -100,9 +99,9 @@ with-web-bundle command:
 mutants file *tests: ui-install
     cd ui && bun packages/devtools/src/mutate.ts --file {{ quote(file) }} --test {{ tests }}
 
-# spec: TST-121 — mutation gate on the pure modules (ui/packages/devtools/src/mutate-gate.ts): every mutant of each
-# listed source runs its tests; a source fails under its minimum score (killed or timed out over all), the report goes
-# to target/mutants.txt
+# spec: TST-121 — mutation gate (ui/packages/devtools/src/mutate-gate.ts): the reducer, rpc, the event log, the
+# registry, the supervisor, approvals, files and the job scheduler; every mutant of each listed source runs its tests, a
+# source fails under its minimum score (killed or timed out over all), the report goes to target/mutants.txt
 mutants-gate: ui-install
     #!/usr/bin/env bash
     set -euo pipefail

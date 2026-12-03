@@ -80,8 +80,8 @@ written, and workers the tests start load the mutant too), and fails on a mutant
 
 | ID | Requirement |
 | --- | --- |
-| TST-120 | `just test-ts` MUST run every TypeScript test once with coverage and gate the lines covered (`just cov`, summary in `target/bun-coverage/gate.txt`): ≥ 90% for the reducer (`packages/core/src`) and the view models (`packages/app/src/vm`), ≥ 85% for the dev tools (`packages/devtools/src`), ≥ 75% for the daemon (`packages/daemon/src`) and the client (`packages/client/src`); a folder no covered file lies under fails. |
-| TST-121 | `just mutants-gate` MUST mutate the reducer, the kernel–host RPC, the event log and the method registry against their tests and fail when a module's share of killed mutants (a timeout counts as killed) falls under its floor (`packages/devtools/src/mutate-gate.ts`, report in `target/mutants.txt`); floors only go up, to 100% (no surviving mutant). |
+| TST-120 | `just test-ts` MUST run every TypeScript test once with coverage and gate the lines covered (`just cov`, summary in `target/bun-coverage/gate.txt`): ≥ 96% for the reducer (`packages/core/src`), ≥ 94% for the view models (`packages/app/src/vm`), ≥ 91% for the client (`packages/client/src`), ≥ 86% for the dev tools (`packages/devtools/src`), ≥ 83% for the daemon (`packages/daemon/src`); a folder no covered file lies under fails. |
+| TST-121 | `just mutants-gate` MUST mutate the reducer, the kernel–host RPC, the event log, the method registry, the host supervisor, approvals (thread host and kernel sides), the workspace files (`files.ts`, `select.ts`) and the job scheduler (`cron.ts`, `clock.ts`, `declared.ts`) against their tests and fail when a module's share of killed mutants (a timeout counts as killed) falls under its floor (`packages/devtools/src/mutate-gate.ts`, report in `target/mutants.txt`); floors only go up, to 100% (no surviving mutant). |
 
 ## Continuous integration
 

@@ -1,5 +1,5 @@
 /**
- * The mutation gate (TST-121, `just mutants-gate`): every mutant of each pure module below runs that module's tests
+ * The mutation gate (TST-121, `just mutants-gate`): every mutant of each module below runs that module's tests
  * (`mutate.ts`), and a module fails when its score, the share of its mutants the tests kill (a timeout counts as
  * killed), falls under its floor. A floor of 100 means no surviving mutant; lower floors are where the tests are not
  * strong enough yet, and only ever go up. Prints each module's score and survivors; exits 1 when a module fails.
@@ -19,8 +19,11 @@ export interface Target {
 }
 
 /**
- * The floors under the scores measured when the gate came (2026-12-03): the reducer 65.85%, rpc 44.44%, the event log
- * 62.5%, the registry 64.28%. No module is at 100% yet; raise a floor whenever its tests kill more.
+ * The floors under the scores measured when each module came under the gate (2026-12-03): the reducer 65.85%, rpc
+ * 44.44%, the event log 62.5%, the registry 64.28%, the supervisor 64.28%, approvals 55.17% (thread host) and 50%
+ * (kernel), files 58.99% (`files.ts`) and 86.66% (`select.ts`), the scheduler 81.53% (`cron.ts`), 50% (`clock.ts`) and
+ * 55.89% (`declared.ts`). Each module runs its fastest tests that exercise it. No module is at 100% yet; raise a floor
+ * whenever its tests kill more.
  */
 export const TARGETS: Target[] = [
   { file: "packages/core/src/reducer.ts", tests: ["packages/core/test"], min: 65 },
@@ -31,6 +34,26 @@ export const TARGETS: Target[] = [
   },
   { file: "packages/daemon/src/kernel/event-log.ts", tests: ["packages/daemon/test/kernel"], min: 60 },
   { file: "packages/daemon/src/kernel/registry.ts", tests: ["packages/daemon/test/kernel"], min: 60 },
+  { file: "packages/daemon/src/supervisor.ts", tests: ["packages/daemon/test/supervisor.test.ts"], min: 60 },
+  { file: "packages/daemon/src/pi/features/approvals.ts", tests: ["packages/daemon/test/approvals"], min: 55 },
+  { file: "packages/daemon/src/features/approvals.ts", tests: ["packages/daemon/test/approvals"], min: 45 },
+  { file: "packages/daemon/src/features/files/files.ts", tests: ["packages/daemon/test/files"], min: 55 },
+  {
+    file: "packages/daemon/src/features/files/select.ts",
+    tests: ["packages/daemon/test/files/bounded.test.ts"],
+    min: 85,
+  },
+  { file: "packages/daemon/src/features/jobs/cron.ts", tests: ["packages/daemon/test/jobs/cron.test.ts"], min: 80 },
+  {
+    file: "packages/daemon/src/features/jobs/clock.ts",
+    tests: ["packages/daemon/test/jobs/declared.test.ts"],
+    min: 45,
+  },
+  {
+    file: "packages/daemon/src/features/jobs/declared.ts",
+    tests: ["packages/daemon/test/jobs/declared.test.ts"],
+    min: 55,
+  },
 ];
 
 /** The share of `outcomes` that are not survivors, in percent (100 without mutants). */

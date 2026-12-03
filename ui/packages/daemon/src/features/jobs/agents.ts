@@ -111,6 +111,8 @@ export function followAgentJobs(
     if (!told) return;
     const ended: BackgroundEnded = backgroundJob(job, RESULT_CHARS);
     const tell = () => {
+      // Its host stopped or another one runs since (a stop drops the unread ends): the agent reads it when it asks.
+      if (thread.hostState !== "running" || unread.get(thread.id)?.has(job.id) !== true) return;
       thread.call(BACKGROUND_ENDED, ended).catch((error: unknown) => {
         k.log(`thread ${thread.id}: cannot tell its agent job ${job.id} ended: ${String(error)}`);
         read(thread.id, [job.id]);

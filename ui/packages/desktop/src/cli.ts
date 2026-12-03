@@ -32,9 +32,13 @@ export function version(): string {
   return manifest.version ?? "0.0.0";
 }
 
-/** Runs `command` with `args`, its output this process's, passing on the stop signals; resolves with its status. */
+/**
+ * Runs `command` with `args`, its output this process's, passing on the stop signals; resolves with its status. The
+ * child has a process group of its own, so a terminal's Ctrl+C reaches it once, through this process: a second
+ * SIGINT would be a forced stop of the daemon.
+ */
 async function run(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
-  const child = spawn(command, args, { stdio: "inherit", env });
+  const child = spawn(command, args, { stdio: "inherit", env, detached: true });
   const forward = (signal: NodeJS.Signals) => () => child.kill(signal === "SIGHUP" ? "SIGTERM" : signal);
   const handlers = (["SIGTERM", "SIGINT", "SIGHUP"] as const).map((signal) => {
     const handler = forward(signal);

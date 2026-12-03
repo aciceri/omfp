@@ -191,22 +191,25 @@ const ends = (key: string, suffix: string) => (value: unknown) => String(field(v
 const press = (name: string) => window.evaluate(`document.querySelector('[data-test="${name}"]').click()`, true);
 
 // spec: UI-682, UI-687
-test("the widget's scripts run first in every frame, under the page's CSP, and talk with the widget", async () => {
+test("the widget's scripts run first in the page's top frame, under its CSP, and talk with the widget", async () => {
   const page = await guest();
   const top = await page.evaluate<{ readyState: string; pageRanBefore: boolean; top: boolean }>(
     "window.__testInjected",
   );
   expect(top).toMatchObject({ readyState: "loading", pageRanBefore: false, top: true });
   expect(await page.evaluate("window.__sawInjectedFirst")).toBe(true);
+  // A frame of another site gets neither the scripts nor the channel (its page loaded with the top one's).
   const frame = await attach((target) => target.type === "iframe" && target.url.includes("localhost"), "the frame");
-  expect(await frame.evaluate("window.__testInjected?.top")).toBe(false);
+  expect(await frame.evaluate("[typeof window.__testInjected, typeof window.omfp]")).toEqual([
+    "undefined",
+    "undefined",
+  ]);
   frame.close();
-  // window.omfp.post → onMessage, from the page and from its cross-site frame.
+  // window.omfp.post → onMessage; the handle's post → window.omfp.listen.
   await logged("message", (value) => field(value, "type") === "hello" && field(value, "top") === true);
-  await logged("message", (value) => field(value, "type") === "hello" && !field(value, "top"));
-  // The handle's post → window.omfp.listen.
   await press("post");
   await logged("message", (value) => field(value, "type") === "pong");
+  expect((await log()).filter((entry) => entry.kind === "message" && field(entry.value, "top") === false)).toEqual([]);
   page.close();
 }, 60_000);
 

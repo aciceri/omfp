@@ -40,6 +40,11 @@ class Client {
       if (sessionId !== undefined) {
         const session = this.sessions.get(sessionId);
         if (session === undefined) return fail(`no session ${sessionId}`);
+        // A page's own debugger would see every target of the process (other daemons' pages, omfp's own): targets are
+        // the relay's alone to list and attach.
+        if (method.startsWith("Target.") || method.startsWith("Browser.")) {
+          return fail(`${method} is not available in a session of the desktop's relay`);
+        }
         return answer(await session.contents.debugger.sendCommand(method, params));
       }
       switch (method) {

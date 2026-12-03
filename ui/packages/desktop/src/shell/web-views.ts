@@ -50,7 +50,6 @@ export function guestPreferences(): WebPreferences {
     contextIsolation: true,
     sandbox: true,
     nodeIntegration: false,
-    nodeIntegrationInSubFrames: true,
     spellcheck: false,
   };
 }

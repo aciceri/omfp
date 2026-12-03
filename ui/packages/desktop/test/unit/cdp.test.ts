@@ -16,7 +16,10 @@ class Debugger extends EventEmitter {
   detach(): void {
     this.attached = false;
   }
-  sendCommand(): Promise<unknown> {
+  /** The commands it was sent. */
+  readonly sent: string[] = [];
+  sendCommand(method: string): Promise<unknown> {
+    this.sent.push(method);
     return Promise.resolve({});
   }
 }
@@ -72,8 +75,14 @@ async function next(match: (frame: Record<string, unknown>) => boolean): Promise
 }
 
 /** A CDP frame of `client` to the shell, and its answer. */
-async function call(client: number, id: number, method: string, params: object = {}): Promise<Record<string, unknown>> {
-  shell?.send(JSON.stringify({ client, message: JSON.stringify({ id, method, params }) }));
+async function call(
+  client: number,
+  id: number,
+  method: string,
+  params: object = {},
+  sessionId?: string,
+): Promise<Record<string, unknown>> {
+  shell?.send(JSON.stringify({ client, message: JSON.stringify({ id, method, params, sessionId }) }));
   const frame = await next((candidate) => {
     const message = typeof candidate.message === "string" ? JSON.parse(candidate.message) : undefined;
     return message?.id === id;
@@ -88,6 +97,20 @@ test("a session whose debugger let go by itself is gone, and the page's debugger
   shell?.send(JSON.stringify({ client: 1, open: true }));
   const first = await call(1, 1, "Target.attachToTarget", { targetId: "5", flatten: true });
   expect(page.debugger.attached).toBe(true);
+  // In a session the targets are still the relay's: the page's own debugger, which sees every page of the process,
+  // never gets a target command.
+  const session = String(Reflect.get(first.result as object, "sessionId"));
+  for (const [id, method] of [
+    [10, "Target.getTargets"],
+    [11, "Target.attachToTarget"],
+    [12, "Browser.close"],
+  ] as const) {
+    expect(await call(1, id, method, {}, session)).toMatchObject({
+      error: { message: expect.stringContaining(method) },
+    });
+  }
+  expect(await call(1, 13, "Runtime.evaluate", { expression: "1" }, session)).toMatchObject({ result: {} });
+  expect(page.debugger.sent).toEqual(["Runtime.evaluate"]);
   // Something else took the page's debugger: the agent hears its session end.
   page.debugger.attached = false;
   page.debugger.emit("detach");

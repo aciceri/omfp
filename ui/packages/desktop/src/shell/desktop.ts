@@ -358,16 +358,18 @@ function guestPermissions(target: Session): void {
   );
 }
 
+/** The paths of the downloads running in either session: a name another one took is numbered as an existing file. */
+const saving = new Set<string>();
+
 /**
  * Saves downloads in the folder of `ui.desktop.downloads` of the window asking (UI-791, UI-1074), numbering names,
- * downloads still running included: `saves` tells which, `host` the window.
+ * downloads still running in any session included ({@link saving}): `saves` tells which, `host` the window.
  */
 function downloads(
   target: Session,
   saves: (url: string, contents: Electron.WebContents) => boolean,
   host: (contents: Electron.WebContents) => Host | undefined,
 ): void {
-  const saving = new Set<string>();
   target.on("will-download", (_event, item, contents) => {
     if (!saves(item.getURL(), contents)) {
       item.cancel();

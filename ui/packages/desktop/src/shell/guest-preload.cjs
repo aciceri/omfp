@@ -1,6 +1,6 @@
-// The preload of every page a widget's `WebView` shows (a `<webview>` guest, or a popup's native view), in every frame
-// (`nodeIntegrationInSubFrames`), sandboxed and context-isolated. At each document start it asks the main process for
-// its view's setup (UI-687):
+// The preload of every page a widget's `WebView` shows (a `<webview>` guest, or a popup's native view), in its top
+// frame only (no `nodeIntegrationInSubFrames`: frames of other sites never get the widget's scripts or its channel),
+// sandboxed and context-isolated. At each document start it asks the main process for its view's setup (UI-687):
 //
 // - `scripts` run in the page's own world before the page's scripts, through `webFrame.executeJavaScript` (the page's
 //   CSP does not apply to them);

@@ -1,6 +1,5 @@
 // When a thread whose MCP servers changed may be restarted (fake thread hosts): only once its host runs with nothing
-// under way and nothing waiting for the user; a running subagent (it lives in the thread's worker) or a card waiting
-// for an answer holds the restart back.
+// under way and nothing waiting for the user; a card waiting for an answer holds the restart back.
 
 import { afterEach, expect, test } from "bun:test";
 import { reloadable } from "../../src/features/mcp/reload.ts";
@@ -10,17 +9,10 @@ import { cleanup } from "../threads/support.ts";
 afterEach(cleanup);
 
 // spec: DMN-1097
-test("a running subagent, a dialog, a waiting card, a live call or a host call holds an MCP restart back", async () => {
+test("a dialog, a waiting card, a live call or a host call holds an MCP restart back", async () => {
   const life = await lifecycle();
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);
-  expect(reloadable(life.k, thread)).toBe(true);
-
-  const subagent = { id: "sub", agent: "task", agentSource: "bundled" as const, index: 0 };
-  thread.push({ kind: "subagent_lifecycle", payload: { ...subagent, status: "started" } });
-  expect(thread.state.settled).toBe(true);
-  expect(reloadable(life.k, thread)).toBe(false);
-  thread.push({ kind: "subagent_lifecycle", payload: { ...subagent, status: "completed" } });
   expect(reloadable(life.k, thread)).toBe(true);
 
   thread.push({

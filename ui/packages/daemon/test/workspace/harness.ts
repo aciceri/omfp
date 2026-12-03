@@ -17,7 +17,10 @@ import {
   KernelMethodsForWorkspaces,
   type Registry,
   type ToolCall,
+  type ToolCancel,
   type ToolDecision,
+  type ToolRun,
+  type ToolUpdate,
   type WorkspaceInit,
   WorkspaceMethods,
   WorkspaceNotices,
@@ -104,6 +107,8 @@ export class Workspace {
   readonly registry = new RegistryLog();
   /** The job notices, in order. */
   readonly jobs = new Signals<{ output: JobOutput } | { ended: JobEnded }>();
+  /** The agent tools' partial results, in order. */
+  readonly toolUpdates = new Signals<ToolUpdate>();
   /** The host's `kernel.call`s (`ctx.call`), each waiting for the test to answer it. */
   readonly kernelCalls = new Signals<KernelCallFromHost>();
   host: Host | undefined;
@@ -142,6 +147,7 @@ export class Workspace {
           endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.registry.push(payload as Registry));
           endpoint.onNotice(WorkspaceNotices.jobOutput, (payload) => this.jobs.push({ output: payload as JobOutput }));
           endpoint.onNotice(WorkspaceNotices.jobEnded, (payload) => this.jobs.push({ ended: payload as JobEnded }));
+          endpoint.onNotice(WorkspaceNotices.toolUpdate, (payload) => this.toolUpdates.push(payload as ToolUpdate));
           endpoint.handle(KernelMethodsForWorkspaces.call, (params) => {
             const { promise, resolve, reject } = Promise.withResolvers<unknown>();
             this.kernelCalls.push({
@@ -184,6 +190,14 @@ export class Workspace {
 
   jobStop(runId: string): Promise<unknown> {
     return this.running().call(WorkspaceMethods.jobStop, { runId } satisfies JobStop);
+  }
+
+  toolRun(run: ToolRun): Promise<unknown> {
+    return this.running().call(WorkspaceMethods.toolRun, run);
+  }
+
+  toolCancel(runId: string): Promise<unknown> {
+    return this.running().call(WorkspaceMethods.toolCancel, { runId } satisfies ToolCancel);
   }
 
   stop(): void {

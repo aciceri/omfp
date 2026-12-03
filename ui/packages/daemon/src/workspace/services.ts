@@ -20,6 +20,7 @@ import type {
   ResultOf,
 } from "@omfp/protocol";
 import { type Context, type Fiber, Service } from "cordis";
+import type { TSchema } from "typebox";
 import type { AgentsContext, ToolCall, ToolDecision, ViewSpec } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import {
@@ -33,6 +34,7 @@ import {
   type Stacks,
 } from "./registry.ts";
 import { checkSettings, type DeclaredSettings } from "./settings.ts";
+import { type AgentTool, type AgentToolDefinition, checkTool } from "./tools.ts";
 
 declare module "cordis" {
   interface Context {
@@ -266,6 +268,23 @@ export class AgentsService extends DeclaringService {
       ...(prompt === undefined ? {} : { prompt }),
     };
     return this.record(this.registrar.declarations.agents, AGENTS_KEY, value, "agents.context", origin);
+  }
+
+  /**
+   * Gives the workspace's agents a tool run by `definition.run` in this host (`AgentToolDefinition`). Threads read
+   * the workspace's tools when their session starts; disposing the declaration aborts its running calls.
+   */
+  tool<T extends TSchema>(definition: AgentToolDefinition<T>): () => Promise<void> {
+    const declared = checkTool(definition as AgentToolDefinition);
+    const tool: AgentTool = { declared, run: definition.run as AgentTool["run"], runs: new Set() };
+    const origin = this.origin();
+    return this.ctx.effect(() => {
+      const remove = this.registrar.declarations.tools.add(declared.name, tool, origin.label);
+      return () => {
+        remove();
+        for (const controller of tool.runs) controller.abort();
+      };
+    }, `agents.tool(${declared.name})`);
   }
 }
 

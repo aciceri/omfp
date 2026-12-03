@@ -36,6 +36,7 @@ const endpoint = serveHost<WorkspaceInit>((endpoint, init): WorkspaceReady => {
     slots: [],
     toolHooks: [],
     mcp: [],
+    tools: [],
     settings: [],
     errors: [],
   };

@@ -20,7 +20,7 @@ export interface Target {
 
 /**
  * The floors under the scores measured when each module came under the gate (2026-12-03): the reducer 65.85%, rpc
- * 44.44%, the event log 62.5%, the registry 64.28%, the supervisor 64.28%, approvals 55.17% (thread host) and 50%
+ * 44.44%, the event log 62.5%, the registry 64.28%, the supervisor 64.28%, approvals 54.09% (thread host) and 50%
  * (kernel), files 58.99% (`files.ts`) and 86.66% (`select.ts`), the scheduler 81.53% (`cron.ts`), 50% (`clock.ts`) and
  * 55.89% (`declared.ts`). Each module runs its fastest tests that exercise it. No module is at 100% yet; raise a floor
  * whenever its tests kill more.

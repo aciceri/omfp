@@ -3,11 +3,11 @@
  * asks the kernel (`approvals.decide`) for the thread's approval mode and the workspace's `tool/before` decision, then:
  *
  * - the workspace's `deny` blocks the call, its `{ ask }` asks the user that question (a confirm card);
- * - otherwise the mode decides. Only the tools known to change nothing ({@link READ_ONLY_TOOLS}, and `omfp_call` of a
- *   method that only reads, or only tells or shows the user something about the thread) run without asking; every
- *   other tool (the shell, jobs, evals, window code, `omfp_call` of
- *   any other method, MCP tools, extension tools, tools added later) may write or execute, so: `yolo` runs
- *   everything; `write` runs file edits (`edit`, `write`) and asks before the rest;
+ * - otherwise the mode decides. Only the tools known to change nothing ({@link READ_ONLY_TOOLS}, the workspace's
+ *   declared tools marked `readOnly`, and `omfp_call` of a method that only reads, or only tells or shows the user
+ *   something about the thread) run without asking; every other tool (the shell, jobs, evals, window code,
+ *   `omfp_call` of any other method, MCP tools, extension tools, tools added later) may write or execute, so: `yolo`
+ *   runs everything; `write` runs file edits (`edit`, `write`) and asks before the rest;
  *   `always-ask` asks before edits too; `always-ask-cached` asks like `always-ask` but the user may allow a tool (an
  *   `omfp_call` method) for the rest of the session.
  *
@@ -19,11 +19,12 @@ import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-
 import { CALL_TOOL, READS_OWN_THREAD, READS_OWN_WORKSPACE, UNASKED_METHODS } from "../../features/agents/catalog.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../features/approvals.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { readOnlyTool } from "./declared-tools.ts";
 
 /**
  * Tools that only read or wait, or only talk to the user, run in every mode: pi's file reads, the waits of jobs and
- * subagents, `task` (a subagent's own tool calls go through these approvals), and the question and card tools (the
- * user answers them).
+ * subagents, `task` (a subagent's thread asks under its own approvals: its parent's mode, AGT-422), and the question
+ * and card tools (the user answers them).
  */
 const READ_ONLY_TOOLS: Record<string, true> = {
   read: true,
@@ -44,7 +45,10 @@ const FILE_TOOLS: Record<string, true> = { edit: true, write: true };
 const ALLOW = "Allow";
 const DENY = "Deny";
 
-/** What the call does, in one line the user reads. */
+/**
+ * What the call does, as the user reads it: the command, the path, or the code (a `codemode` script, an
+ * `omfp_eval`), after the tool's name.
+ */
 function describe(event: ToolCallEvent): string {
   const input = event.input;
   const detail =
@@ -52,7 +56,9 @@ function describe(event: ToolCallEvent): string {
       ? input.command
       : "path" in input && typeof input.path === "string"
         ? input.path
-        : "";
+        : "code" in input && typeof input.code === "string"
+          ? input.code
+          : "";
   if (event.toolName === CALL_TOOL && "method" in input && typeof input.method === "string") {
     return `${event.toolName}: ${input.method}`;
   }
@@ -104,7 +110,7 @@ export const approvals: ThreadFeature = {
         const confirmed = await ctx.ui.confirm("Allow this tool call?", `${decision.ask}\n\n${what}`, dialog);
         return confirmed ? undefined : { block: true, reason: "Denied: the user did not allow this tool call." };
       }
-      if (!modeAsks(mode, event.toolName, event.input)) return undefined;
+      if (!modeAsks(mode, event.toolName, event.input) || readOnlyTool(host, event.toolName)) return undefined;
       // An `omfp_call` is allowed per method: allowing `threads.list` must not allow `terminals.start`.
       const key = calledMethod(event.toolName, event.input) ?? event.toolName;
       if (mode === "always-ask-cached" && allowed.has(key)) return undefined;

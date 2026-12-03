@@ -175,7 +175,7 @@ export function install(k: KernelContext): void {
     }
   });
 
-  installReload(k, async (workspace) => {
+  installReload(k, "MCP servers", async (workspace) => {
     const { servers } = await configOf(workspace);
     return JSON.stringify(servers.map(({ name, config }) => [name, config]));
   });

@@ -3,9 +3,9 @@
  * workspace services (`workspace/services.ts`), loads the user's init file and then the workspace's `.omfp/init.ts`
  * (`workspace/init-files.ts`, through `workspace/loader.ts`), sends the first `workspace.registry` notice and answers
  * `WorkspaceReady`. It then answers `workspace.call` (a method the init files or evals defined), `workspace.eval`
- * (`workspace/eval.ts`), `workspace.reload` (the init files again, evals kept), `workspace.tool_before` and the job
- * runs (`workspace/runs.ts`). A restart (heartbeat or deadline) starts from scratch: the init files load again,
- * evals are gone.
+ * (`workspace/eval.ts`), `workspace.reload` (the init files again, evals kept), `workspace.tool_before`, the job
+ * runs (`workspace/runs.ts`) and the agent tools' runs (`workspace/tools.ts`). A restart (heartbeat or deadline)
+ * starts from scratch: the init files load again, evals are gone.
  */
 
 import { join } from "node:path";
@@ -18,6 +18,8 @@ import {
   KernelMethodsForWorkspaces,
   type MethodCall,
   type ToolCall,
+  type ToolCancel,
+  type ToolRun,
   type WorkspaceInit,
   WorkspaceMethods,
   WorkspaceNotices,
@@ -31,6 +33,7 @@ import { Loader } from "../workspace/loader.ts";
 import { Declarations, Origins } from "../workspace/registry.ts";
 import { decideTool, JobRuns } from "../workspace/runs.ts";
 import { provideServices } from "../workspace/services.ts";
+import { ToolRuns } from "../workspace/tools.ts";
 
 serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   const declarations = new Declarations((registry) => endpoint.notify(WorkspaceNotices.registry, registry));
@@ -56,6 +59,7 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
     (output) => endpoint.notify(WorkspaceNotices.jobOutput, output),
     (ended) => endpoint.notify(WorkspaceNotices.jobEnded, ended),
   );
+  const tools = new ToolRuns(declarations, (update) => endpoint.notify(WorkspaceNotices.toolUpdate, update));
   const files = [...(init.userInit === undefined ? [] : [init.userInit]), join(init.path, ".omfp", "init.ts")];
   const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), files);
   const load = async (): Promise<WorkspaceReady> => {
@@ -75,6 +79,8 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.handle(WorkspaceMethods.toolBefore, (params) => decideTool(declarations, params as ToolCall));
   endpoint.handle(WorkspaceMethods.jobRun, (params) => runs.start(params as JobRun));
   endpoint.handle(WorkspaceMethods.jobStop, (params) => runs.stop((params as JobStop).runId));
+  endpoint.handle(WorkspaceMethods.toolRun, (params) => tools.run(params as ToolRun));
+  endpoint.handle(WorkspaceMethods.toolCancel, (params) => tools.cancel(params as ToolCancel));
 
   const ready = await load();
   declarations.publish();

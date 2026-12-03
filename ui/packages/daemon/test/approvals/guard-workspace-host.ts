@@ -18,6 +18,7 @@ const endpoint = serveHost(() => {
     slots: [],
     toolHooks: [{ origin: "guard" }],
     mcp: [],
+    tools: [],
     settings: [],
     errors: [],
   };

@@ -1,10 +1,10 @@
 /**
- * New MCP servers without asking for a restart (DMN-1097): a thread's session loads its workspace's servers when its
- * host starts, so the daemon remembers what they were then (`fingerprint`: the servers' names and entries) and checks
- * every running thread each second. When they changed (a config file edited, an init file declaring other servers),
- * the thread's host restarts on the same session once the thread is idle (`reloadable`): at once when it is, else as
- * soon as it gets there. Subagents live in the thread's worker and background jobs wake its agent when they end, so a
- * restart waits for them as the idle reaper does.
+ * New MCP servers and agent tools without asking for a restart (DMN-1097, DMN-1213): a thread's session loads its
+ * workspace's servers and tools when its host starts, so the daemon remembers what they were then (`fingerprint`: the
+ * servers' names and entries, the tools' declarations) and checks every running thread each second. When they changed
+ * (a config file edited, an init file or an eval declaring others), the thread's host restarts on the same session
+ * once the thread is idle (`reloadable`): at once when it is, else as soon as it gets there. Background jobs wake its
+ * agent when they end, so a restart waits for them as the idle reaper does.
  */
 
 import type { KernelContext } from "../../kernel/context.ts";
@@ -17,7 +17,7 @@ const CHECK_MS = 1_000;
 
 /**
  * Whether a restart loses nothing: the host runs with no call of it in flight (`thread.bash`, a composer `!command`),
- * the agent is settled with no subagent or background job running, no live voice call runs (a stopped process ends
+ * the agent is settled with no background job running, no live voice call runs (a stopped process ends
  * it), and nothing waits for the user (a dialog or a waiting card).
  */
 export function reloadable(k: KernelContext, thread: ThreadRuntime): boolean {
@@ -30,8 +30,13 @@ export function reloadable(k: KernelContext, thread: ThreadRuntime): boolean {
   );
 }
 
-export function installReload(k: KernelContext, fingerprint: (workspace: WorkspaceRuntime) => Promise<string>): void {
-  /** Per running thread, the servers its session loaded. */
+/** Restarts each idle running thread whose `what` (`fingerprint` of its workspace) changed since its host started. */
+export function installReload(
+  k: KernelContext,
+  what: string,
+  fingerprint: (workspace: WorkspaceRuntime) => Promise<string>,
+): void {
+  /** Per running thread, the fingerprint of what its session loaded. */
   const loaded = new Map<string, string>();
   /** Threads owing a restart, waiting to be idle. */
   const due = new Set<string>();
@@ -40,11 +45,11 @@ export function installReload(k: KernelContext, fingerprint: (workspace: Workspa
   const restart = (thread: ThreadRuntime) => {
     due.delete(thread.id);
     restarting.add(thread.id);
-    k.log(`thread ${thread.id}: its MCP servers changed, restarting it`);
+    k.log(`thread ${thread.id}: its ${what} changed, restarting it`);
     thread.stop();
     thread
       .start()
-      .catch((error: unknown) => k.log(`thread ${thread.id}: restart for MCP failed: ${String(error)}`))
+      .catch((error: unknown) => k.log(`thread ${thread.id}: restart for its ${what} failed: ${String(error)}`))
       .finally(() => restarting.delete(thread.id));
   };
 
@@ -88,7 +93,7 @@ export function installReload(k: KernelContext, fingerprint: (workspace: Workspa
         else due.add(id);
       }
     } catch (error) {
-      k.log(`MCP config check failed: ${String(error)}`);
+      k.log(`${what} check failed: ${String(error)}`);
     } finally {
       checking = false;
     }

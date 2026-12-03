@@ -106,6 +106,7 @@ test("every declaration reaches the registry with its origin and absolute paths"
         origin: ws.initFile,
       },
     ],
+    tools: [],
     errors: [],
     settings: [
       { declared: { ui: { skin: "boring" }, agents: { maxDepth: 1 } }, origin: ws.userInit },

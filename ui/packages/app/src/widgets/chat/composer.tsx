@@ -577,21 +577,63 @@ function watchDraft(host: OmfpHost): { gone: () => boolean; stop: () => void } {
 }
 
 /**
- * Reads the image files among `files` and appends them to the draft (UI-060); resolves once they are in (never
- * rejects: an unreadable file attaches nothing).
+ * Reads the image files among `files` and appends them to the draft (UI-060), each fitted by {@link fitImage};
+ * resolves once they are in (never rejects: an unreadable file attaches nothing).
  */
 async function attachImages(
   files: readonly File[],
   setDraft: (update: (previous: Draft) => Draft) => void,
 ): Promise<void> {
   const images = await Promise.all(
-    files.map(async (file) => imageAttachment(file.type, new Uint8Array(await file.arrayBuffer()))),
+    files.map(async (file) => {
+      const { mime, bytes } = await fitImage(file);
+      return imageAttachment(mime, bytes);
+    }),
   )
     .then((read) => read.filter((image) => image !== undefined))
     .catch((): ImageContent[] => []);
   if (images.length > 0) {
     setDraft((previous) => ({ ...previous, images: [...previous.images, ...images] }));
   }
+}
+
+/** The most base64 an attached image keeps as it is: pi's own limit for a prompt's image (UI-060). */
+const IMAGE_MAX_BASE64 = 4.5 * 1024 * 1024;
+/** The longest side of an image scaled down to fit (pi's). */
+const IMAGE_MAX_SIDE = 2000;
+
+/** The length of the base64 of `bytes` bytes. */
+function base64Length(bytes: number): number {
+  return Math.ceil(bytes / 3) * 4;
+}
+
+/**
+ * `file`'s type and bytes as attached (UI-060). An image whose base64 is over {@link IMAGE_MAX_BASE64} — a full-screen
+ * screenshot easily is — is scaled to fit {@link IMAGE_MAX_SIDE} and re-encoded as PNG, or JPEG if still over: pi would
+ * shrink it so anyway, and the message travels in one WebSocket frame of at most `MAX_FRAME_BYTES`. One the browser
+ * cannot decode is left as it is, for the daemon to say why it cannot take it.
+ */
+async function fitImage(file: File): Promise<{ mime: string; bytes: Uint8Array }> {
+  const original = async () => ({ mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
+  if (!file.type.startsWith("image/") || base64Length(file.size) <= IMAGE_MAX_BASE64) {
+    return original();
+  }
+  const bitmap = await createImageBitmap(file).catch(() => undefined);
+  if (bitmap === undefined) {
+    return original();
+  }
+  const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = new OffscreenCanvas(
+    Math.max(1, Math.round(bitmap.width * scale)),
+    Math.max(1, Math.round(bitmap.height * scale)),
+  );
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  let blob = await canvas.convertToBlob({ type: "image/png" });
+  if (base64Length(blob.size) > IMAGE_MAX_BASE64) {
+    blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+  }
+  return { mime: blob.type, bytes: new Uint8Array(await blob.arrayBuffer()) };
 }
 
 /**
@@ -947,10 +989,12 @@ export const Composer = memo(function Composer({
       (error: unknown) => {
         ended();
         setDraft((previous) => restoreFailedPrompt(previous, sent));
-        // A command omp refused says why (UI-979).
-        if (slash.command !== undefined) {
-          reportError(text.slash.failed(slash.command, errorMessage(error)));
-        }
+        // Why it failed, back in the draft (UI-979); a command omp refused says which.
+        reportError(
+          slash.command === undefined
+            ? text.notSent(errorMessage(error))
+            : text.slash.failed(slash.command, errorMessage(error)),
+        );
       },
     );
   };

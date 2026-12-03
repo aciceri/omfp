@@ -77,6 +77,7 @@ function prompt(session: AgentSession, params: PromptParams, send: (event: Threa
   session
     .prompt(params.text, {
       source: "rpc",
+      ...(params.images === undefined ? {} : { images: params.images }),
       ...(params.behavior === undefined ? {} : { streamingBehavior: params.behavior }),
       preflightResult: () => {
         started = true;

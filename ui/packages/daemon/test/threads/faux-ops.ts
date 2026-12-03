@@ -1,9 +1,10 @@
 /**
  * The scripted model of the thread operation tests: a user message `hang` gets a reply only when the run is aborted,
  * `crash` makes the thread host's worker throw at its top level (a crashing host) and never answers, any other
- * message is answered `you said <text>`, `long` with a reply long enough to compact. The script titles its threads
- * (`titles: true`) as a real model does: a title request (the title instructions as its system prompt) gets the next
- * of {@link TITLES}; a summary asked for with {@link SLOW_SUMMARY} comes after 2.5 s.
+ * message is answered `you said <text>` (plus `and showed <mimeType>…` for its images), `long` with a reply long
+ * enough to compact. The script titles its threads (`titles: true`) as a real model does: a title request (the title
+ * instructions as its system prompt) gets the next of {@link TITLES}; a summary asked for with {@link SLOW_SUMMARY}
+ * comes after 2.5 s.
  */
 
 import { type AssistantMessage, type FauxResponseFactory, fauxAssistantMessage } from "@earendil-works/pi-ai";
@@ -47,7 +48,11 @@ const reply: FauxResponseFactory = (context, options) => {
     return promise;
   }
   if (said === "long") return fauxAssistantMessage("words ".repeat(30_000));
-  return fauxAssistantMessage(`you said ${said}`);
+  const images =
+    last?.role === "user" && Array.isArray(last.content)
+      ? last.content.flatMap((block) => (block.type === "image" ? [block.mimeType] : []))
+      : [];
+  return fauxAssistantMessage(`you said ${said}${images.length > 0 ? ` and showed ${images.join(", ")}` : ""}`);
 };
 
 export default {

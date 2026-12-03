@@ -245,7 +245,7 @@ describe("composer", () => {
   });
 
   // spec: UI-979
-  test("a command pi answers with an error says why and comes back into the draft; a failed message stays quiet", async () => {
+  test("a refused command or message says why and comes back into the draft", async () => {
     const { client, host } = renderThread(<ComposerWidget />, withCommands());
     await userEvent.click(input());
     await userEvent.keyboard("/dirs{Tab}{Enter}");
@@ -256,7 +256,10 @@ describe("composer", () => {
     await userEvent.clear(input());
     await userEvent.keyboard("hello{Enter}");
     await act(async () => client.callsTo("thread.prompt")[1]?.reject(new Error("offline")));
-    expect(host.window.get(ERRORS)).toHaveLength(1);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "/dirs failed: Cannot list the directories",
+      "Message not sent: offline",
+    ]);
     expect(input().value).toBe("hello");
   });
 

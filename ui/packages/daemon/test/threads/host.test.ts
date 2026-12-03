@@ -189,6 +189,51 @@ test("follow-ups and steers are queued while a run works, edited, and given back
   await until(user, "the settled thread", (model) => model.thread(thread.id)?.state.settled === true);
 });
 
+/** A 1×1 PNG. */
+const PNG = {
+  type: "image",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  mimeType: "image/png",
+};
+
+// spec: DMN-1251
+test("a message's images reach the model with its text, a first message of images only included", async () => {
+  const { user, workspaceId } = await setup();
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId }, images: [PNG] });
+  user.subscribe(threadTopic(thread.id));
+  const settledWith = (count: number) =>
+    until(user, `${count} messages`, (model) => {
+      const state = model.thread(thread.id)?.state;
+      return state?.settled === true && state.transcript.length === count;
+    });
+  await settledWith(2);
+  await user.call("thread.prompt", { threadId: thread.id, text: "look", images: [PNG, PNG] });
+  await settledWith(4);
+  // Idle, a follow-up is a plain prompt.
+  await user.call("thread.follow_up", { threadId: thread.id, text: "again", images: [PNG] });
+  await settledWith(6);
+  expect(transcript(user, thread.id)).toEqual([
+    "user: ",
+    "assistant: you said  and showed image/png",
+    "user: look",
+    "assistant: you said look and showed image/png, image/png",
+    "user: again",
+    "assistant: you said again and showed image/png",
+  ]);
+  const first = user.model.thread(thread.id)?.state.transcript[0]?.message as { content: unknown[] };
+  expect(first.content).toContainEqual(PNG);
+
+  // `images` as a client could send it, whatever the protocol's type says.
+  const refused = (images: unknown, text = "x") =>
+    user.call("thread.prompt", { threadId: thread.id, text, images: images as unknown[] }).then(
+      () => "accepted",
+      (error: unknown) => String(error),
+    );
+  expect(await refused([{ type: "image", data: "", mimeType: "text/plain" }])).toContain("each of `images`");
+  expect(await refused("a.png")).toContain("`images` must be an array");
+  expect(await refused([PNG], "!ls")).toContain("takes no images");
+});
+
 // spec: DMN-1070
 test("a first message names the thread, then a generated title replaces the placeholder", async () => {
   const { user, workspaceId } = await setup();

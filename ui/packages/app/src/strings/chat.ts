@@ -249,6 +249,8 @@ export const chat = {
     abortCommand: "Interrupt the agent",
     interruptCommand: "Clear the draft, or abort when it is empty (Ctrl-C)",
     restoreCommand: "Restore this thread's last Ctrl-C-cleared draft, including images and pastes (normal-mode u)",
+    /** A message `thread.prompt` refused, back in the draft (UI-979). */
+    notSent: (error: string) => `Message not sent: ${error}`,
     /** The readline keys' command titles (UI-760). */
     lineKeys: {
       "composer.lineStart": "Move to the start of the line",

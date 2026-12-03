@@ -1,14 +1,15 @@
 /**
  * Threads: the `thread/<id>` topics (hydrated from the thread's session file before its host ever ran) and the methods
  * `threads.create` (in an existing workspace, or a new one made as `workspaces.create` makes it, DMN-925, with an
- * optional title and first prompt), `thread.prompt` (a `!command` runs as the user's bash in the session instead,
- * `!!command` out of the model's context), `thread.state` (starts the thread's host; with the session's model and
- * thinking level) and `thread.stop`. A thread whose host cannot start for its first prompt is not created, nor is the
- * workspace made for it; any other failure of the first prompt keeps it and answers the error with `details.threadId`
- * (DMN-211). Every message the host admits goes through `admitMessage` (other features sending messages to threads
- * call it too): the first names an untitled thread (DMN-073, DMN-226), each may ask for a generated title
- * (`titles.ts`), continues an interrupted turn (DMN-373), and the user's enter the prompt history (DMN-218). Features
- * hear the prompts started this way, with their `promptId`, through `onPromptAccepted` (`omfp_thread_wait`, AGT-345).
+ * optional title and first message: text and/or images), `thread.prompt` (text and/or images; a `!command` runs as the
+ * user's bash in the session instead, `!!command` out of the model's context), `thread.state` (starts the thread's
+ * host; with the session's model and thinking level) and `thread.stop`. A thread whose host cannot start for its first
+ * prompt is not created, nor is the workspace made for it; any other failure of the first prompt keeps it and answers
+ * the error with `details.threadId` (DMN-211). Every message the host admits goes through `admitMessage` (other
+ * features sending messages to threads call it too): the first names an untitled thread (DMN-073, DMN-226), each may
+ * ask for a generated title (`titles.ts`), continues an interrupted turn (DMN-373), and the user's enter the prompt
+ * history (DMN-218). Features hear the prompts started this way, with their `promptId`, through `onPromptAccepted`
+ * (`omfp_thread_wait`, AGT-345).
  *
  * An agent's `threads.create` may make the new thread a child of its own (`parentThreadId`, AGT-420): in the parent's
  * workspace, one level deeper, at most `agents.maxDepth` levels down (`checkChildDepth`), read-only unless asked
@@ -22,6 +23,7 @@
 
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ThreadState } from "@omfp/core";
 import type { PromptBehavior, PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
 import type { PromptParams } from "../contracts.ts";
@@ -211,7 +213,8 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   }
   const title = params.optionalString("title")?.trim() ?? "";
   const text = params.optionalString("prompt") ?? "";
-  noImages(params);
+  // A first message may be images only (DMN-211, UI-060).
+  const images = promptImages(params);
   // A thread an agent creates has its creator's approvals (DMN-956).
   const mode =
     optionalApprovalMode(params, call) ??
@@ -244,7 +247,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
   // Before its host starts: the host applies it, so the first prompt runs on the chosen model.
   rememberCreatedChoice(k, thread.id, choice);
-  if (text !== "") {
+  if (text !== "" || images !== undefined) {
     try {
       await thread.start();
     } catch (error) {
@@ -261,7 +264,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       throw error;
     }
     try {
-      await promptThread(k, thread, { text }, call);
+      await promptThread(k, thread, images === undefined ? { text } : { text, images }, call);
     } catch (error) {
       // The thread exists: say which one, so the client can send the prompt again (DMN-211).
       const body = toErrorBody(error);
@@ -306,17 +309,22 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
   if (behavior !== undefined && behavior !== "steer" && behavior !== "followUp") {
     throw params.invalid("`behavior` must be `steer` or `followUp`");
   }
-  noImages(params);
+  const images = promptImages(params);
   const bash = /^(!!?)(.*)$/s.exec(text);
   const command = bash?.[2]?.trim() ?? "";
   if (bash !== null && command !== "") {
+    if (images !== undefined) throw params.invalid("a `!command` takes no images");
     // The user's `!command`, run in the session as pi's interactive mode runs it; no turn of the agent.
     // It answers once the command ended, however long it runs.
     await thread.call(SessionOps.bash, { command, excludeFromContext: bash[1] === "!!" }, BASH_CALL_DEADLINE_MS);
     recordPrompt(k, call, thread, text);
     return { agentInvoked: false, promptId: crypto.randomUUID() };
   }
-  const sent: PromptParams = behavior === undefined ? { text } : { text, behavior: behavior as PromptBehavior };
+  const sent: PromptParams = {
+    text,
+    ...(images === undefined ? {} : { images }),
+    ...(behavior === undefined ? {} : { behavior: behavior as PromptBehavior }),
+  };
   const promptId = await promptThread(k, thread, sent, call);
   return { agentInvoked: true, promptId };
 }
@@ -333,8 +341,24 @@ async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState>
   return typeof choice === "object" && choice !== null ? { ...thread.state, ...choice } : thread.state;
 }
 
-/** Images are not supported by this daemon yet. */
-export function noImages(params: Params): void {
+/** The images of a message (`images`: `{ type: "image", data, mimeType }` each, base64 data); `undefined` for none. */
+export function promptImages(params: Params): ImageContent[] | undefined {
   const images = params.raw("images");
-  if (Array.isArray(images) && images.length > 0) throw params.invalid("images are not supported by this daemon yet");
+  if (images === undefined || images === null) return undefined;
+  if (!Array.isArray(images)) throw params.invalid("`images` must be an array");
+  for (const image of images) {
+    const { type, data, mimeType } = (typeof image === "object" && image !== null ? image : {}) as Record<
+      string,
+      unknown
+    >;
+    if (
+      type !== "image" ||
+      typeof data !== "string" ||
+      typeof mimeType !== "string" ||
+      !mimeType.startsWith("image/")
+    ) {
+      throw params.invalid('each of `images` must be `{ type: "image", data: <base64>, mimeType: "image/…" }`');
+    }
+  }
+  return images.length === 0 ? undefined : (images as ImageContent[]);
 }

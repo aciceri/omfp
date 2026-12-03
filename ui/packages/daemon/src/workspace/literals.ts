@@ -6,7 +6,8 @@
  * `require(`, comments and spaces between them included. A `/` starts a regular expression where an operand is
  * expected (after an operator, an opening bracket, a comma, a keyword such as `return`, or the `)` that closes the
  * condition of `if`, `while`, `for` or `with`), as JavaScript's grammar decides; a postfix `++` or `--` ends an
- * operand, so a `/` after it divides. JSX text is read as code.
+ * operand, so a `/` after it divides, and so does the `}` closing an object literal (a `{` where an operand is
+ * expected), unlike one closing a block. JSX text is read as code.
  */
 
 /** Keywords after which a `/` starts a regular expression. */
@@ -17,6 +18,15 @@ const OPERATORS = "(,=:[!&|?{};+-*%<>~^";
 
 /** Keywords whose parenthesized condition is followed by a statement, not by an operator. */
 const CONTROL = /^(?:if|while|for|with)$/;
+
+/**
+ * Punctuators after which a `{` opens an object literal rather than a block (`=>` and a `:` inside a block, a label or
+ * a `case`, excepted).
+ */
+const BEFORE_OBJECT = "(,=[!&|?+-*%<>~^:";
+
+/** Keywords after which a `{` opens an object literal. */
+const BEFORE_OBJECT_WORD = /^(?:return|typeof|instanceof|in|of|new|delete|void|throw|yield|await)$/;
 
 /** The token a `)` closing a `CONTROL` condition becomes: a statement, so a regular expression, may follow. */
 const CONDITION_END = "condition)";
@@ -43,6 +53,8 @@ export function scanSource(source: string): SourceScan {
   /** For each open `${`, the brace depth its `}` closes back to. */
   const templates: number[] = [];
   let depth = 0;
+  /** For each open `{` (not `${`), whether it opens an object literal, an expression, rather than a block. */
+  const braces: boolean[] = [];
   /** For each open `(`, whether it opens the condition of a `CONTROL` keyword. */
   const parens: boolean[] = [];
   /** The last two code tokens: a punctuator, a word, or `"x"` for a literal (an operand). */
@@ -142,7 +154,14 @@ export function scanSource(source: string): SourceScan {
       i++;
       continue;
     }
-    if (c === "{") depth++;
+    if (c === "{") {
+      depth++;
+      const arrow = last === ">" && beforeLast === "=";
+      const label = last === ":" && braces.at(-1) === false;
+      braces.push(
+        !arrow && !label && ((last.length === 1 && BEFORE_OBJECT.includes(last)) || BEFORE_OBJECT_WORD.test(last)),
+      );
+    }
     if (c === "}") {
       if (templates.length > 0 && templates.at(-1) === depth) {
         templates.pop();
@@ -150,6 +169,12 @@ export function scanSource(source: string): SourceScan {
         continue;
       }
       depth--;
+      // An object literal ends an operand: a `/` after it divides.
+      if (braces.pop() === true) {
+        token("x");
+        i++;
+        continue;
+      }
     }
     if (!/\s/.test(c)) token(c);
     i++;

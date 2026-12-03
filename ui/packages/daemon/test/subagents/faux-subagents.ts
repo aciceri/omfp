@@ -215,6 +215,19 @@ const reply: FauxResponseFactory = (context) => {
         "call_spawn",
       );
     }
+    case "spawn holder":
+      return parent(context, { tasks: [{ name: "Holder", task: "hold then delegate" }] });
+    case "hold then delegate":
+      // Waits for `go-hold` (its parent is deleted meanwhile), then delegates and relays what its own child read.
+      if (lastTool === undefined && last?.role === "user") {
+        return call("bash", { command: "while [ ! -e go-hold ]; do sleep 0.05; done; echo released" }, "call_gate");
+      }
+      if (lastTool === "bash") return call("task", { tasks: [{ name: "Grand", task: "read plan" }] }, "call_spawn");
+      if (lastTool === "task") return call("task_wait", {}, "call_wait");
+      return fauxAssistantMessage(`held: ${text(last)}`);
+    case "read plan":
+      if (lastTool === "read") return fauxAssistantMessage(`plan: ${text(last)}`);
+      return call("read", { path: "local://plan.md" }, "call_plan");
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     case "spawn builder":

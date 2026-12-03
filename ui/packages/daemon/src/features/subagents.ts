@@ -315,7 +315,8 @@ class Subagents {
       const child: Child = {
         threadId: thread.id,
         parentId: parent.id,
-        rootId: rootOf(this.k, parent).id,
+        // A parent that is a `task` child shares its recorded folder, which outlives a deleted ancestor's row.
+        rootId: this.children.get(parent.id)?.rootId ?? rootOf(this.k, parent).id,
         toolCallId,
         key: item.key,
         agent: item.agent,

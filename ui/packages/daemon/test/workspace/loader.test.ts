@@ -87,6 +87,24 @@ test("a division after a postfix ++ or -- stays code: later imports and import.m
   expect(await ws.call("ratios")).toEqual([1, 3, 2, 5, 7, dirname(ws.initFile)]);
 });
 
+test("a division after an object literal stays code, and a regex after a block stays text", async () => {
+  const ws = workspace();
+  ws.write(join(ws.path, ".omfp", "helper.ts"), `export const value = 7;`);
+  ws.write(
+    ws.initFile,
+    [
+      // Read as a regular expression, the rest of the line would be text: its import left alone.
+      `const ratio = { valueOf() { return 4; } } / 2; const helper = await import("./helper.ts");`,
+      `const nested = [{ a: { b: 6 } }.a.b / 3, import.meta.dir];`,
+      `{ } /import.meta.url/.test("x"); const arrow = () => { return 1; }`,
+      `/import.meta.dir/.test("x");`,
+      `export default (ctx) => { ctx.methods.define("ratio", () => [ratio, helper.value, ...nested]); };`,
+    ].join("\n"),
+  );
+  expect(await ws.start()).toEqual({ loaded: [ws.initFile], errors: [] });
+  expect(await ws.call("ratio")).toEqual([2, 7, 2, dirname(ws.initFile)]);
+});
+
 test("imports without a space or with comments before their specifier load from the copied graph", async () => {
   const ws = workspace();
   const omfp = join(ws.path, ".omfp");

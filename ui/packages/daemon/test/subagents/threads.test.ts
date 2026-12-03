@@ -321,6 +321,27 @@ test("deleting a parent but keeping its running child keeps their shared local:/
   expect(existsSync(parentFolder)).toBe(false);
 });
 
+// spec: AGT-424
+test("a kept child whose parent was deleted delegates in the deleted parent's local:// folder", async () => {
+  const { kernel, user, workspaceId, folder } = await daemon();
+  const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "spawn holder" });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "the child", (model) => children(model, parent.id).length === 1);
+  const child = children(user.model, parent.id)[0]?.id ?? "";
+  user.subscribe(threadTopic(child));
+  await until(user, "the child's gate", (model) => gated(model.thread(child)?.state));
+  const shared = join(dirname(kernel.threads.require(parent.id).sessionDir), "sessions", "local");
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, "plan.md"), "the plan\n");
+  await user.call("threads.delete", { threadId: parent.id, jobs: "keep" });
+  await until(user, "the parent deleted", (model) => !model.index.threads.has(parent.id));
+  writeFileSync(join(folder, "go-hold"), "");
+  await until(user, "the child to relay its own child's read", (model) =>
+    lastReply(model.thread(child)?.state).startsWith("held:"),
+  );
+  expect(lastReply(user.model.thread(child)?.state)).toContain("plan: the plan");
+});
+
 // spec: AGT-384
 // spec: AGT-411
 // spec: AGT-420

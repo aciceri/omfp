@@ -2,7 +2,7 @@
 // answer), an `omfp_card` drawn in its tool card, a background job in the header's badge, a subagent, and prompts
 // queued while the agent is busy.
 
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
@@ -19,9 +19,8 @@ test(
     await journey.screenshot("form");
     await journey.click("[data-testid=interaction] [data-testid=interaction-submit]");
     await journey.gone("[data-testid=interaction]");
-    await journey.element("[data-testid=message]", "ask done");
-    const answer = await journey.texts("[data-testid=message]");
-    expect(answer.join("\n")).toContain('"color": "blue"');
+    // The answer streams in: wait for the part carrying the form's value, not just its first words.
+    await journey.element("[data-testid=message]", '"color": "blue"');
   },
   JOURNEY_MS,
 );

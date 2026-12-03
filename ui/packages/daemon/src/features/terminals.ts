@@ -57,6 +57,8 @@ const DRAIN_MS = 200;
 export const FINISHED_KEPT = 16;
 /** How long a daemon stop waits for its terminals' programs after SIGTERM before it SIGKILLs them. */
 const STOP_GRACE_MS = 2_000;
+/** How often a finished session's process group is checked while what its program started still runs. */
+const GROUP_CHECK_MS = 2_000;
 /**
  * Emulator work done per kernel tick for one session (characters and cells written, `Screen.run`): output that costs
  * more (thousands of full-screen clears in one chunk) is finished over later ticks, so the kernel stays responsive.
@@ -80,6 +82,8 @@ interface Session {
   retainedBytes: number;
   /** A later tick will go on with the screen's queued output. */
   advancing: boolean;
+  /** Its process group was seen gone: never signalled again (the id may be reused). */
+  groupGone: boolean;
 }
 
 export function install(k: KernelContext): void {
@@ -219,6 +223,7 @@ export function install(k: KernelContext): void {
       chunkBytes: [],
       retainedBytes: 0,
       advancing: false,
+      groupGone: false,
     };
     sessions.set(id, session);
     const started = session;
@@ -231,6 +236,7 @@ export function install(k: KernelContext): void {
       terminal.close();
       started.log.push({ kind: "exited", code: process.exitCode, endedAt: Date.now() });
       bump(started);
+      watchGroup(started);
       forgetFinished();
     });
     return { ...info, status: { ...info.status } };
@@ -245,9 +251,20 @@ export function install(k: KernelContext): void {
     for (const [id, session] of finished) {
       if (excess === 0) return;
       if (session.log.followers > 0) continue;
+      // What the program left running goes with it: nothing could reach it once forgotten.
+      if (groupAlive(session)) signal(session, "SIGKILL");
       sessions.delete(id);
       excess -= 1;
     }
+  };
+
+  /** Follows a finished session's process group while something its program started still runs in it. */
+  const watchGroup = (session: Session) => {
+    if (!groupAlive(session)) return;
+    const timer = setInterval(() => {
+      if (!groupAlive(session)) clearInterval(timer);
+    }, GROUP_CHECK_MS);
+    timer.unref();
   };
 
   k.topics.define("terminal", (id) => {
@@ -280,8 +297,8 @@ export function install(k: KernelContext): void {
 
   k.methods.define("terminals.kill", (raw) => {
     const session = require(new Params("terminals.kill", raw).string("terminalId"));
-    // A hang-up, as closing its terminal would.
-    if (isRunning(session)) signal(session, "SIGHUP");
+    // A hang-up, as closing its terminal would; what a finished program left running is killed.
+    hangUp(session);
     return {};
   });
 
@@ -317,7 +334,7 @@ export function install(k: KernelContext): void {
   // workspace all of its terminals, forgotten as well.
   k.threads.onStopped((thread) => {
     for (const session of sessions.values()) {
-      if (session.startedBy === thread.id && isRunning(session)) signal(session, "SIGHUP");
+      if (session.startedBy === thread.id) hangUp(session);
     }
   });
   // A removed workspace's terminals are forgotten at once, but kept for the stop until the grace period ends: SIGHUP to
@@ -327,7 +344,7 @@ export function install(k: KernelContext): void {
     for (const [id, session] of sessions) {
       if (session.workspaceId !== workspace.id) continue;
       sessions.delete(id);
-      if (!isRunning(session)) continue;
+      if (!isRunning(session) && !groupAlive(session)) continue;
       ending.add(session);
       signal(session, "SIGHUP");
       const timer = setTimeout(() => {
@@ -343,7 +360,7 @@ export function install(k: KernelContext): void {
   // resolves once every program exited and every PTY is closed.
   k.onStop(async () => {
     closed = true;
-    const running = [...[...sessions.values()].filter(isRunning), ...ending];
+    const running = [...sessions.values(), ...ending].filter((session) => isRunning(session) || groupAlive(session));
     for (const session of sessions.values()) for (const wake of session.waiters) wake();
     for (const session of running) signal(session, "SIGTERM");
     const { promise: grace, resolve } = Promise.withResolvers<void>();
@@ -352,16 +369,41 @@ export function install(k: KernelContext): void {
     clearTimeout(timer);
     for (const session of running) signal(session, "SIGKILL");
     await Promise.all(running.map((session) => session.process.exited));
+    // What the shells left behind is reaped by init once killed; wait (briefly) until no group is left.
+    const deadline = Date.now() + STOP_GRACE_MS;
+    while (running.some(groupAlive) && Date.now() < deadline) await Bun.sleep(10);
     for (const session of [...sessions.values(), ...running]) session.terminal.close();
   });
 }
 
+/** Hangs up a running program; kills what a finished one left running in its group. */
+function hangUp(session: Session): void {
+  if (isRunning(session)) signal(session, "SIGHUP");
+  else if (groupAlive(session)) signal(session, "SIGKILL");
+}
+
+/**
+ * Whether a process of the session's group still runs: its program, or what the program started there. Once the group
+ * is seen gone it is never signalled again, since its id may then be reused (while it exists, no new process gets it).
+ */
+function groupAlive(session: Session): boolean {
+  if (session.groupGone) return false;
+  try {
+    process.kill(-session.process.pid, 0);
+    return true;
+  } catch {
+    session.groupGone = true;
+    return false;
+  }
+}
+
 /** Sends `name` to the session's process group: a PTY's program leads its own, with whatever it started. */
 function signal(session: Session, name: NodeJS.Signals): void {
+  if (session.groupGone) return;
   try {
     process.kill(-session.process.pid, name);
   } catch {
-    // The group is gone: nothing of the program is left.
+    session.groupGone = true;
   }
 }
 

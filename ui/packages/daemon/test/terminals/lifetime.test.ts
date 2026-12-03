@@ -3,7 +3,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import type { ServerFrame, TerminalEvent, TerminalInfo, TerminalScreen } from "@omfp/protocol";
+import type { ServerFrame, TerminalEvent, TerminalInfo, TerminalScreen, TerminalState } from "@omfp/protocol";
 import { FINISHED_KEPT } from "../../src/features/terminals.ts";
 import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon, within } from "../kernel/support.ts";
 
@@ -170,4 +170,60 @@ test("a daemon stop right after a workspace's removal still ends its stubborn pr
   removeDir(daemon);
 
   expect(pids.filter(alive)).toEqual([]);
+}, 10_000);
+
+/** Starts a program that leaves a child ignoring SIGHUP and SIGTERM behind and exits; answers the child's pid once the
+ * session finished. */
+async function leftBehind(socket: RawSocket, workspaceId: string): Promise<{ terminal: TerminalInfo; child: number }> {
+  const command = "trap '' HUP TERM; sleep 100 </dev/null >/dev/null 2>&1 & echo child=$!; exit 0";
+  const terminal = resultOf(
+    await socket.request("terminals.start", { workspaceId, command, cols: 80, rows: 24 }),
+  ) as TerminalInfo;
+  // The program may finish before the subscription: its snapshot then holds the output and the exit.
+  const subscribed = resultOf(await socket.request("subscribe", { topic: `terminal/${terminal.id}` })) as {
+    state?: TerminalState;
+  };
+  const events = () => [
+    ...(subscribed.state?.scrollback ?? []).map((data): TerminalEvent => ({ kind: "output", data })),
+    ...(subscribed.state?.terminal.status.state === "exited" ? [{ kind: "exited", endedAt: 0 } as TerminalEvent] : []),
+    ...socket.frames.flatMap((frame: ServerFrame) =>
+      frame.type === "event" && frame.topic === `terminal/${terminal.id}` ? [frame.event as TerminalEvent] : [],
+    ),
+  ];
+  await socket.next("the session to finish", () => events().some((event) => event.kind === "exited"));
+  const output = events()
+    .flatMap((event) => (event.kind === "output" ? [Buffer.from(event.data, "base64").toString()] : []))
+    .join("");
+  return { terminal, child: Number(/child=(\d+)/.exec(output)?.[1]) };
+}
+
+// spec: TRM-200
+test("terminals.kill on a finished session kills what its program left running", async () => {
+  const { socket, workspaceId } = await started();
+  const { terminal, child } = await leftBehind(socket, workspaceId);
+  expect(alive(child)).toBe(true);
+
+  resultOf(await socket.request("terminals.kill", { terminalId: terminal.id }));
+
+  await within(
+    "the child to end",
+    (async () => {
+      while (alive(child)) await Bun.sleep(10);
+    })(),
+  );
+});
+
+// spec: TRM-200
+test("a daemon stop kills what a finished session's program left running", async () => {
+  const { daemon, socket, workspaceId } = await started();
+  const { child } = await leftBehind(socket, workspaceId);
+  expect(alive(child)).toBe(true);
+
+  socket.close();
+  sockets.splice(0);
+  daemons.splice(0);
+  await daemon.stop();
+  removeDir(daemon);
+
+  expect(alive(child)).toBe(false);
 }, 10_000);

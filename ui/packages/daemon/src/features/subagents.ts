@@ -391,20 +391,26 @@ class Subagents {
     }
     if (mine.some((child) => child.status === null)) {
       const { promise, resolve } = Promise.withResolvers<Child[] | undefined>();
-      const waiter: Waiter = { matches, resolve };
-      const registered =
-        waitId === undefined ? undefined : this.cancels.register(caller, waitId, () => resolve(undefined));
-      if (registered?.cancelled === true || this.#closing) resolve(undefined);
       const waiters = this.#waiters.get(caller) ?? new Set();
       this.#waiters.set(caller, waiters);
+      // Leaves the set as it is answered: a result ending in the same tick finds no wait already answered.
+      const waiter: Waiter = {
+        matches,
+        resolve: (ended) => {
+          if (!waiters.delete(waiter)) return;
+          if (waiters.size === 0 && this.#waiters.get(caller) === waiters) this.#waiters.delete(caller);
+          resolve(ended);
+        },
+      };
       waiters.add(waiter);
+      const registered =
+        waitId === undefined ? undefined : this.cancels.register(caller, waitId, () => waiter.resolve(undefined));
+      if (registered?.cancelled === true || this.#closing) waiter.resolve(undefined);
       try {
         const ended = await promise;
         if (ended === undefined) return { text: "Wait interrupted.", results: [], interrupted: true };
         return answer(ended, "");
       } finally {
-        waiters.delete(waiter);
-        if (waiters.size === 0) this.#waiters.delete(caller);
         registered?.forget();
       }
     }

@@ -1,6 +1,6 @@
 /** A host for the supervisor tests: echoes, counts its starts, and can hang its own event loop on request. */
 
-import { serveHost } from "../../src/supervisor.ts";
+import { onDrain, serveHost } from "../../src/supervisor.ts";
 
 let started = 0;
 
@@ -37,4 +37,12 @@ endpoint.handle("throwTop", () => {
     throw new Error("boom at the top level");
   }, 0);
   return "throwing soon";
+});
+
+endpoint.handle("drainSlowly", (params) => {
+  onDrain(endpoint, async () => {
+    endpoint.notify("late", "sent while draining");
+    await Bun.sleep(Number(params));
+  });
+  return "draining slowly";
 });

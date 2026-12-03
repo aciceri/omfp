@@ -198,6 +198,23 @@ const reply: FauxResponseFactory = (context) => {
           .filter((name) => !name.startsWith("omfp"))
           .join(",")}`,
       );
+    case "wait for blocked two": {
+      // One `task_wait`; whatever it did not hand over comes later as a message.
+      if (lastTool === "task") return call("task_wait", {}, "call_wait");
+      if (lastTool === "task_wait") return fauxAssistantMessage(`waited: ${text(last)}`);
+      const results = deliveredResults(context);
+      if (results.length > 0) return fauxAssistantMessage(`then saw: ${results.join(" | ")}`);
+      return call(
+        "task",
+        {
+          tasks: [
+            { name: "First", task: "block" },
+            { name: "Second", task: "block" },
+          ],
+        },
+        "call_spawn",
+      );
+    }
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     case "spawn builder":

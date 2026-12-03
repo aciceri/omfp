@@ -49,12 +49,12 @@ export const sessionOps: ThreadFeature = {
     endpoint.handle(SessionOps.queueRemove, async (params) => {
       const { message, queue } = params as QueueEdit;
       await editQueue(host.session(), queue, message, () => {});
-      return null;
+      return { removed: true };
     });
     endpoint.handle(SessionOps.queuePromote, async (params) => {
       const { message } = params as QueueEdit;
       await editQueue(host.session(), "followUp", message, (queued) => queued.steering.push(message));
-      return null;
+      return { promoted: true };
     });
     endpoint.handle(SessionOps.compact, async (params) => {
       const { instructions } = (params ?? {}) as { instructions?: string };

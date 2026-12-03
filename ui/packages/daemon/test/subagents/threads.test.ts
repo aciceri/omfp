@@ -357,6 +357,35 @@ test("with agents.maxDepth 1 a child has no task tool, and no agent makes a chil
   expect(made).toMatchObject({ parentThreadId: parent.id, depth: 1, readOnly: true, workspaceId });
 });
 
+// spec: AGT-383
+test("children ending together while task_wait waits: the one it hands over is the only one marked read", async () => {
+  const { kernel, user, workspaceId } = await daemon();
+  const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "wait for blocked two" });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "both children", (model) => children(model, parent.id).length === 2);
+  const [first, second] = children(user.model, parent.id).map((child) => child.id);
+  for (const child of [first, second]) user.subscribe(threadTopic(child ?? ""));
+  await until(
+    user,
+    "both gates and the parent's wait",
+    (model) =>
+      gated(model.thread(first ?? "")?.state) &&
+      gated(model.thread(second ?? "")?.state) &&
+      model.thread(parent.id)?.state.tools.some((run) => run.tool_call_id === "call_wait") === true,
+  );
+  // In one tick: both results are on their way before the waiting call goes on.
+  kernel.threads.stop(first ?? "", false);
+  kernel.threads.stop(second ?? "", false);
+  await until(user, "the other result as a message", (model) =>
+    lastReply(model.thread(parent.id)?.state).startsWith("then saw:"),
+  );
+  const said = (user.model.thread(parent.id)?.state.transcript ?? [])
+    .flatMap(({ message }) => (message.role === "assistant" ? [JSON.stringify(message.content)] : []))
+    .join("\n");
+  expect(said).toContain("Subagent `First`");
+  expect(said).toContain("Subagent `Second`");
+});
+
 // spec: AGT-385
 // spec: AGT-422
 test("a child whose agent kind lists no tools runs its caller's active tools", async () => {

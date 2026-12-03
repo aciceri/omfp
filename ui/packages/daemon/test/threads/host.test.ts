@@ -174,11 +174,15 @@ test("follow-ups and steers are queued while a run works, edited, and given back
   await user.call("thread.steer", { threadId: thread.id, text: "now please" });
   const queue = () => user.model.thread(thread.id)?.state.queue;
   await until(user, "the queue", () => queue()?.follow_up.length === 2 && queue()?.steering.length === 1);
-  await user.call("thread.queue.remove", { threadId: thread.id, message: "drop me" });
+  expect(await user.call("thread.queue.remove", { threadId: thread.id, message: "drop me" })).toEqual({
+    removed: true,
+  });
   await until(user, "the removal", () => queue()?.follow_up.length === 1);
   const missing = await user.call("thread.queue.remove", { threadId: thread.id, message: "nope" }).catch((e) => e);
   expect(String(missing)).toContain("not queued");
-  await user.call("thread.queue.promote", { threadId: thread.id, message: "later please" });
+  expect(await user.call("thread.queue.promote", { threadId: thread.id, message: "later please" })).toEqual({
+    promoted: true,
+  });
   await until(user, "the promotion", () => queue()?.follow_up.length === 0 && queue()?.steering.length === 2);
   const restored = await user.call("thread.abort", { threadId: thread.id });
   expect(restored).toEqual({ steering: [{ text: "now please" }, { text: "later please" }], followUp: [] });

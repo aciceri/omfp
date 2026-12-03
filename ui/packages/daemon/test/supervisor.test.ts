@@ -160,3 +160,22 @@ test("a host that awaits at its top level after listening still gets its init", 
   expect(await starts.next()).toEqual({ tag: "t", started: 1 });
   expect(await host.call("echo", "late")).toBe("late");
 });
+
+test("a stopped host drains before its worker goes; nothing it sends meanwhile reaches the kernel", async () => {
+  const late: unknown[] = [];
+  const host = new Host(spec({ deadlineMs: 5_000 }), {
+    attach: (endpoint) => endpoint.onNotice("late", (payload) => late.push(payload)),
+  });
+  hosts.push(host);
+  await host.start();
+  await host.call("drainSlowly", 200);
+  const stopping = performance.now();
+  const stopped = host.stop();
+  expect(host.state).toBe("stopped");
+  await stopped;
+  const took = performance.now() - stopping;
+  // Its drain ran to the end, and its answer ended the wait well before the deadline.
+  expect(took).toBeGreaterThanOrEqual(190);
+  expect(took).toBeLessThan(2_500);
+  expect(late).toEqual([]);
+});

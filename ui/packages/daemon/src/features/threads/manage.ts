@@ -130,7 +130,7 @@ export async function deleteThread(k: KernelContext, thread: ThreadRuntime): Pro
 
 /** Deletes the threads archived for longer than `[daemon] delete_archived_after` (DMN-395). */
 export async function deleteExpired(k: KernelContext, now: number): Promise<void> {
-  const keep = deleteArchivedAfterMs(k);
+  const keep = await deleteArchivedAfterMs(k);
   if (keep === undefined) return;
   for (const thread of k.threads.list()) {
     const archived = thread.row.archivedAt;
@@ -174,10 +174,11 @@ function reorder(k: KernelContext, threadId: string, workspaceId?: string, befor
   if (to !== from) {
     // The move stops its host: its agent must not lose a turn, a dialog, or work its host still runs for it — a
     // subagent runs in the same worker (DMN-1069).
-    if (hasPendingWork(k, thread) || thread.state.interactions.length > 0) {
+    // A host call in flight (a user's shell command, a compaction) would be cut too.
+    if (hasPendingWork(k, thread) || thread.state.interactions.length > 0 || thread.calls > 0) {
       throw new RpcFailure(
         "conflict",
-        `thread ${threadId} is working, waiting on a dialog or running subagents or jobs: it cannot move now`,
+        `thread ${threadId} is working, waiting on a dialog or an operation, or running subagents or jobs: it cannot move now`,
       );
     }
     k.threads.move(threadId, to, at);
@@ -228,7 +229,10 @@ async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<
     await deleteThread(k, thread);
     throw new RpcFailure("internal", `cannot fork thread ${source.id}: ${String(error)}`);
   }
-  rememberApprovalMode(k, thread.id, approvalMode(k, source.id));
+  // A fork an agent makes has its creator's approvals, never looser ones of the source (DMN-956); a user's fork keeps
+  // the source's.
+  const creator = call.principal.kind === "agent" ? call.principal.threadId : source.id;
+  rememberApprovalMode(k, thread.id, approvalMode(k, creator));
   // A placeholder: a title generated from the fork's conversation may replace it.
   k.threads.update(thread.id, { title: forkTitle(source.row.title), titleSource: "placeholder" });
   return thread.summary();

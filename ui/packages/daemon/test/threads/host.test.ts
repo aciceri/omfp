@@ -3,6 +3,8 @@
 // given back, generated titles, and turns a daemon stop or a crashing host interrupted, resumed with a notice.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, watch } from "node:fs";
+import { join } from "node:path";
 import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
 import { CRASH_RESUME_NOTICE, RESUME_NOTICE } from "../../src/features/threads/interrupted.ts";
@@ -142,6 +144,23 @@ test("a `!command` runs in the session without a turn, and the session reports i
   expect(await user.call("thread.commands", { threadId: thread.id })).toEqual({
     commands: user.model.thread(thread.id)?.state.commands ?? [],
   });
+});
+
+// spec: DMN-1190
+test("Abort ends a running `!command`, which answers at once instead of when it would have ended", async () => {
+  const { user, workspaceId } = await setup();
+  const thread = await answered(user, workspaceId, "hello");
+  const folder = (await user.call("workspaces.list", {})).workspaces[0]?.path as string;
+  const marker = join(folder, "bash-started");
+  const begun = Promise.withResolvers<void>();
+  const watcher = watch(folder, () => {
+    if (existsSync(marker)) begun.resolve();
+  });
+  const run = user.call("thread.prompt", { threadId: thread.id, text: "!touch bash-started && sleep 60" });
+  await begun.promise;
+  watcher.close();
+  await user.call("thread.abort", { threadId: thread.id });
+  expect((await run).agentInvoked).toBe(false);
 });
 
 // spec: DMN-1068
@@ -306,4 +325,18 @@ test("a compaction outlasting the host's call deadline still answers with its re
     summary: string;
   };
   expect(compacted.summary).toContain("A slow summary.");
+});
+
+// spec: DMN-1069
+test("a thread whose shell command still runs cannot move to another workspace", async () => {
+  const { user, workspaceId } = await setup();
+  const thread = await answered(user, workspaceId, "hello");
+  const [, other] = (await user.call("workspaces.list", {})).workspaces.map((workspace) => workspace.id);
+  const running = user.call("thread.bash", { threadId: thread.id, command: "sleep 1 && echo done" });
+  const refused = await user
+    .call("threads.reorder", { threadId: thread.id, workspaceId: other ?? "" })
+    .catch((error: unknown) => error);
+  expect(String(refused)).toContain("cannot move now");
+  expect(await running).toMatchObject({ exitCode: 0, output: "done\n" });
+  await user.call("threads.reorder", { threadId: thread.id, workspaceId: other ?? "" });
 });

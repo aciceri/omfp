@@ -297,11 +297,22 @@ export function install(k: KernelContext): void {
       if (session.startedBy === thread.id && isRunning(session)) signal(session, "SIGHUP");
     }
   });
+  // A removed workspace's terminals are forgotten at once, but kept for the stop until the grace period ends: SIGHUP to
+  // each process group, then SIGKILL, which also ends what ignored the hang-up after the shell itself exited.
+  const ending = new Set<Session>();
   k.workspaces.onRemoved((workspace) => {
     for (const [id, session] of sessions) {
       if (session.workspaceId !== workspace.id) continue;
-      if (isRunning(session)) signal(session, "SIGHUP");
       sessions.delete(id);
+      if (!isRunning(session)) continue;
+      ending.add(session);
+      signal(session, "SIGHUP");
+      const timer = setTimeout(() => {
+        signal(session, "SIGKILL");
+        session.terminal.close();
+        ending.delete(session);
+      }, STOP_GRACE_MS);
+      timer.unref();
     }
   });
 
@@ -309,7 +320,7 @@ export function install(k: KernelContext): void {
   // resolves once every program exited and every PTY is closed.
   k.onStop(async () => {
     closed = true;
-    const running = [...sessions.values()].filter(isRunning);
+    const running = [...[...sessions.values()].filter(isRunning), ...ending];
     for (const session of sessions.values()) for (const wake of session.waiters) wake();
     for (const session of running) signal(session, "SIGTERM");
     const { promise: grace, resolve } = Promise.withResolvers<void>();
@@ -318,7 +329,7 @@ export function install(k: KernelContext): void {
     clearTimeout(timer);
     for (const session of running) signal(session, "SIGKILL");
     await Promise.all(running.map((session) => session.process.exited));
-    for (const session of sessions.values()) session.terminal.close();
+    for (const session of [...sessions.values(), ...running]) session.terminal.close();
   });
 }
 

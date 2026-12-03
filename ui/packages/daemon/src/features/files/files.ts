@@ -406,16 +406,19 @@ async function newFileTarget(full: string, path: string): Promise<string> {
  * keeps the file's permissions, goes through links and creates no folder. A path outside the folder is refused,
  * absolute or not, before the disk is touched (DMN-313).
  */
-export function writeFile(
+export async function writeFile(
   folder: string,
   path: string,
   content: string,
   expectedHash: string | undefined,
 ): Promise<FileWritten> {
   const resolved = resolve(folder, path);
-  if ("outside" in resolved) return Promise.reject(fail.readOnly(path));
+  if ("outside" in resolved) throw fail.readOnly(path);
   const full = join(folder, resolved.inside);
-  return serialized(full, async () => {
+  // Writes are serialized by the file they reach, whichever path (a link, a linked folder) names it: an existing
+  // file's real path, else where a new one would be created. Both are found again inside the critical section.
+  const target = (await canonical(full)) ?? (await newFileTarget(full, path).catch(() => full));
+  return serialized(target, async () => {
     const existing = await canonical(full);
     const bytes = Buffer.from(content, "utf8");
     if (existing !== undefined) {
@@ -432,12 +435,12 @@ export function writeFile(
   });
 }
 
-/** The write running or queued last for each path: the next one of the same path starts after it. */
+/** The write running or queued last for each target file: the next one of the same file starts after it. */
 const writing = new Map<string, Promise<unknown>>();
 
 /**
  * Runs `work` after every earlier write of `key` settled, so the check of a write (the file's hash, or its absence)
- * and its replacement are never interleaved with another write of the same path in this daemon.
+ * and its replacement are never interleaved with another write of the same file in this daemon.
  */
 function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
   const result = (writing.get(key) ?? Promise.resolve()).then(work);

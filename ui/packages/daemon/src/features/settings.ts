@@ -123,6 +123,8 @@ interface Current {
 }
 
 const states = new WeakMap<KernelContext, Current>();
+/** The first load of the config folder, per kernel. */
+const firstLoads = new WeakMap<KernelContext, Promise<unknown>>();
 
 export function install(k: KernelContext): void {
   const dir = k.paths.configDir;
@@ -184,6 +186,7 @@ export function install(k: KernelContext): void {
 
   // Calls wait for the first load, so they never answer the defaults while the files are being read.
   const loaded = Promise.all([loadConfig(), loadTheme()]);
+  firstLoads.set(k, loaded);
   if (configFile !== undefined && themeFile !== undefined) {
     // Polled: inotify events of quick successive writes get lost, a stat every interval does not.
     const options = { interval: POLL_MS, persistent: false };
@@ -244,8 +247,12 @@ export function install(k: KernelContext): void {
   });
 }
 
-/** How long archived threads stay before the daemon deletes them (DMN-395); `undefined`: they stay. */
-export function deleteArchivedAfterMs(k: KernelContext): number | undefined {
+/**
+ * How long archived threads stay before the daemon deletes them (DMN-395); `undefined`: they stay. Waits for the
+ * config file's first load: before it, the default would delete threads a longer retention keeps.
+ */
+export async function deleteArchivedAfterMs(k: KernelContext): Promise<number | undefined> {
+  await firstLoads.get(k);
   const current = states.get(k);
   return current === undefined ? archivedMs(DEFAULT_DELETE_ARCHIVED_AFTER) : current.deleteArchivedAfterMs;
 }

@@ -11,7 +11,7 @@ import { CallError } from "../../../client/src/index.ts";
 import { setKey } from "../../src/features/settings/toml.ts";
 import { deleteArchivedAfterMs, parseConfig } from "../../src/features/settings.ts";
 import { until } from "../kernel/support.ts";
-import { cleanup, client, started } from "./support.ts";
+import { cleanup, client, started, workspaceIds } from "./support.ts";
 
 const folders: string[] = [];
 
@@ -62,7 +62,7 @@ test("the config file's settings are served, merged back with their comments, an
     ],
     error: null,
   });
-  expect(deleteArchivedAfterMs(kernel)).toBe(2 * 86_400_000);
+  expect(await deleteArchivedAfterMs(kernel)).toBe(2 * 86_400_000);
   user.subscribe(INDEX_TOPIC);
   await until(user, "the settings on the index", (model) => model.index.settings.ui.density === "compact");
 
@@ -79,7 +79,7 @@ test("the config file's settings are served, merged back with their comments, an
     fonts: { prose: "Literata, serif" },
   });
   expect(updated.daemon).toEqual({ deleteArchivedAfter: "never" });
-  expect(deleteArchivedAfterMs(kernel)).toBeUndefined();
+  expect(await deleteArchivedAfterMs(kernel)).toBeUndefined();
   const written = readFileSync(join(dir, "config.toml"), "utf8");
   expect(written).toContain('density = "normal"   # small');
   expect(written).toContain("# my omfp");
@@ -119,6 +119,25 @@ test("a config file or a theme over 1 MiB is not read: the config's error says s
   writeFileSync(join(dir, "config.toml"), '[ui]\ntheme = "matugen"\nskin = "boring"\n');
   await until(user, "the next valid config", (model) => model.index.settings.ui.skin === "boring");
   expect(await user.call("theme.get", {})).toEqual({ css: "body {}" });
+});
+
+// spec: DMN-1061
+test("the startup cleanup of archived threads follows the config file's retention, not the default", async () => {
+  const dir = configDir('[daemon]\ndelete_archived_after = "never"\n');
+  const first = await started({ configDir: dir });
+  const user = client(first.test);
+  const [workspaceId] = await workspaceIds(user);
+  if (workspaceId === undefined) throw new Error("no workspace");
+  const old = await user.call("threads.create", { workspace: { id: workspaceId }, title: "old" });
+  await user.call("threads.archive", { threadId: old.id });
+  // Archived long before the default seven days.
+  first.kernel.threads.update(old.id, { archivedAt: 1 });
+  user.close();
+  await first.test.stop();
+
+  const second = await started({ configDir: dir }, first.test);
+  await client(second.test).call("settings.get", {});
+  expect(second.kernel.threads.get(old.id)).toBeDefined();
 });
 
 // spec: DMN-1063

@@ -1,8 +1,8 @@
 // Concurrent writes of one file (DMN-090): two clients creating it, or replacing the same version of it, at the same
-// time: one write wins, the other is `conflict`; no content is lost silently.
+// time, by the same path or through a link to it: one write wins, the other is `conflict`; no content is lost.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha1, writeFile } from "../../src/features/files/files.ts";
@@ -60,4 +60,31 @@ test("two concurrent saves over the same version: one is written, the other is c
   expect(results[0]).toBe("conflict");
   expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe(results[1]?.slice(3) ?? "");
   expect(readdirSync(dir)).toEqual(["notes.txt"]);
+});
+
+// spec: DMN-090
+test("concurrent saves of one file by its path and through a link: one is written, the other is conflict", async () => {
+  const dir = folder();
+  writeFileSync(join(dir, "real.txt"), "base");
+  symlinkSync("real.txt", join(dir, "alias.txt"));
+  const base = sha1("base");
+  const results = await outcomes([
+    ["a", writeFile(dir, "real.txt", "a", base)],
+    ["b", writeFile(dir, "alias.txt", "b", base)],
+  ]);
+  expect(results[0]).toBe("conflict");
+  expect(readFileSync(join(dir, "real.txt"), "utf8")).toBe(results[1]?.slice(3) ?? "");
+});
+
+// spec: DMN-090
+test("concurrent creates of one file by its path and through a dangling link: one is written, the other is conflict", async () => {
+  const dir = folder();
+  symlinkSync("new.txt", join(dir, "alias.txt"));
+  const results = await outcomes([
+    ["a", writeFile(dir, "new.txt", "a", undefined)],
+    ["b", writeFile(dir, "alias.txt", "b", undefined)],
+  ]);
+  expect(results[0]).toBe("conflict");
+  expect(readFileSync(join(dir, "new.txt"), "utf8")).toBe(results[1]?.slice(3) ?? "");
+  expect(readdirSync(dir).sort()).toEqual(["alias.txt", "new.txt"]);
 });

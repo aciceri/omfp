@@ -14,8 +14,13 @@ import { RpcFailure } from "../../rpc.ts";
 
 /** A longer output line is cut into pieces of at most this many bytes. */
 export const LINE_BYTES = 64 * 1024;
-/** The topic's state keeps the newest lines totalling at most this much text. */
+/**
+ * The topic's state keeps the newest lines weighing at most this much: a line weighs its text plus
+ * {@link LINE_OVERHEAD}, so empty lines are bounded too.
+ */
 export const KEPT_TEXT_BYTES = 1024 * 1024;
+/** What a kept line weighs beyond its text: about its `{ stream, text }` object as JSON. */
+export const LINE_OVERHEAD = 32;
 /** Events kept for replay. */
 export const REPLAY_EVENTS = 4096;
 /** Finished jobs kept per workspace; the oldest finished one is forgotten first. */
@@ -57,12 +62,13 @@ export interface RunExit {
 
 /**
  * The state of a `job/<id>` topic: a `JobState` (its `toJSON`) whose lines are a queue with a moving head, so the
- * 1 MiB cap costs nothing per line.
+ * 1 MiB cap ({@link KEPT_TEXT_BYTES}, counting {@link LINE_OVERHEAD} per line) costs nothing per line.
  */
 export class JobTopic {
   #lines: JobLine[];
   #head = 0;
-  #textBytes: number;
+  /** What the kept lines weigh: their text plus {@link LINE_OVERHEAD} each. */
+  #weight: number;
 
   constructor(
     public job: JobInfo,
@@ -70,7 +76,7 @@ export class JobTopic {
     public dropped = 0,
   ) {
     this.#lines = lines;
-    this.#textBytes = lines.reduce((total, line) => total + line.text.length, 0);
+    this.#weight = lines.reduce((total, line) => total + line.text.length + LINE_OVERHEAD, 0);
   }
 
   get lines(): JobLine[] {
@@ -84,9 +90,9 @@ export class JobTopic {
 
   push(line: JobLine): void {
     this.#lines.push(line);
-    this.#textBytes += line.text.length;
-    while (this.#textBytes > KEPT_TEXT_BYTES && this.#head < this.#lines.length) {
-      this.#textBytes -= this.#lines[this.#head]?.text.length ?? 0;
+    this.#weight += line.text.length + LINE_OVERHEAD;
+    while (this.#weight > KEPT_TEXT_BYTES && this.#head < this.#lines.length) {
+      this.#weight -= (this.#lines[this.#head]?.text.length ?? 0) + LINE_OVERHEAD;
       this.#head += 1;
       this.dropped += 1;
     }

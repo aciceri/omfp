@@ -113,3 +113,61 @@ test("a daemon stop ends each program's whole process group, a stubborn one too,
 
   expect(children.filter(alive)).toEqual([]);
 }, 10_000);
+
+/** Starts a program that ignores SIGHUP and SIGTERM, as does the child it starts; answers both pids. */
+async function stubborn(socket: RawSocket, workspaceId: string): Promise<number[]> {
+  const command = "trap '' HUP TERM; sleep 100 & echo pids=$$,$!; wait";
+  const terminal = resultOf(
+    await socket.request("terminals.start", { workspaceId, command, cols: 80, rows: 24 }),
+  ) as TerminalInfo;
+  const subscribed = resultOf(await socket.request("subscribe", { topic: `terminal/${terminal.id}` })) as {
+    state?: { scrollback: string[] };
+  };
+  const outputOf = () =>
+    [
+      ...(subscribed.state?.scrollback ?? []),
+      ...socket.frames.flatMap((frame: ServerFrame) =>
+        frame.type === "event" &&
+        frame.topic === `terminal/${terminal.id}` &&
+        (frame.event as TerminalEvent).kind === "output"
+          ? [(frame.event as Extract<TerminalEvent, { kind: "output" }>).data]
+          : [],
+      ),
+    ]
+      .map((chunk) => Buffer.from(chunk, "base64").toString())
+      .join("");
+  await socket.next("the pids", () => /pids=\d+,\d+/.test(outputOf()));
+  const [, shell, child] = /pids=(\d+),(\d+)/.exec(outputOf()) ?? [];
+  return [Number(shell), Number(child)];
+}
+
+// spec: TRM-200
+test("removing a workspace ends a program that ignores the hang-up, after the grace period", async () => {
+  const { socket, workspaceId } = await started();
+  const pids = await stubborn(socket, workspaceId);
+  expect(pids.every(alive)).toBe(true);
+
+  resultOf(await socket.request("workspaces.remove", { workspaceId }));
+
+  await within(
+    "the stubborn program to end",
+    (async () => {
+      while (pids.some(alive)) await Bun.sleep(20);
+    })(),
+  );
+});
+
+// spec: TRM-200
+test("a daemon stop right after a workspace's removal still ends its stubborn programs", async () => {
+  const { daemon, socket, workspaceId } = await started();
+  const pids = await stubborn(socket, workspaceId);
+  resultOf(await socket.request("workspaces.remove", { workspaceId }));
+
+  socket.close();
+  sockets.splice(0);
+  daemons.splice(0);
+  await daemon.stop();
+  removeDir(daemon);
+
+  expect(pids.filter(alive)).toEqual([]);
+}, 10_000);

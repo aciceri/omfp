@@ -1,12 +1,20 @@
-// The job engine on its own: a job whose shell finished but left a child in its process group (its output
-// redirected, so the job's own outputs closed) still has that child killed by `kill` and by the shutdown (DMN-081).
-// The child writes into a FIFO the test reads: its end of file is the child's death.
+// The job engine on its own: a job printing only empty lines keeps a bounded state (DMN-080); a job whose shell
+// finished but left a child in its process group (its output redirected, so the job's own outputs closed) still has
+// that child killed by `kill` and by the shutdown (DMN-081). The child writes into a FIFO the test reads: its end of
+// file is the child's death.
 
 import { afterEach, expect, test } from "bun:test";
 import { createReadStream, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FINISHED_KEPT, JobEngine } from "../../src/features/jobs/engine.ts";
+import {
+  FINISHED_KEPT,
+  JobEngine,
+  JobTopic,
+  KEPT_TEXT_BYTES,
+  LINE_OVERHEAD,
+  LineSplitter,
+} from "../../src/features/jobs/engine.ts";
 import { EventLog } from "../../src/kernel/event-log.ts";
 import { within } from "../kernel/support.ts";
 
@@ -75,4 +83,22 @@ test("a finished job past the kept history lingers while its leftover runs, and 
   expect(jobs.get(id)?.finished).toBe(true);
   await jobs.close();
   await within("the child to die", died);
+});
+
+// spec: DMN-080
+test("a job printing only empty lines keeps a bounded state", () => {
+  const topic = new JobTopic({
+    id: "j",
+    workspaceId: "w",
+    command: "yes ''",
+    startedAt: 0,
+    status: { state: "running" },
+  });
+  const lines = new LineSplitter((text) => topic.push({ stream: "stdout", text }));
+  lines.push(new Uint8Array(200_000).fill(10));
+  const kept = topic.lines.length;
+  expect(kept).toBe(Math.floor(KEPT_TEXT_BYTES / LINE_OVERHEAD));
+  expect(topic.dropped).toBe(200_000 - kept);
+  expect(topic.lineCount).toBe(200_000);
+  expect(JSON.stringify(topic).length).toBeLessThan(2 * KEPT_TEXT_BYTES);
 });

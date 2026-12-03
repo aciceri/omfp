@@ -264,6 +264,28 @@ test("threads.fork copies a session, whole or cut after a message with its tool 
     message: "Fix the cart",
   });
   expect(await failure(user.call("threads.fork", { threadId: source.id, entryId: "nope" }))).toBe("not_found");
+
+  // An agent's fork has its creator's approvals, not the source's looser ones (DMN-956).
+  const careful = await user.call("threads.create", {
+    workspace: { id: workspaceId },
+    title: "careful",
+    approvalMode: "always-ask",
+  });
+  user.subscribe(INDEX_TOPIC);
+  user.subscribe(threadTopic(careful.id));
+  await user.call("thread.prompt", {
+    threadId: careful.id,
+    text: `call threads.fork ${JSON.stringify({ threadId: source.id })}`,
+  });
+  // The agent's reply comes once `threads.fork` answered: the fork is stored with its mode.
+  await until(user, "the agent's reply", (model) => (model.thread(careful.id)?.state.transcript.length ?? 0) === 2);
+  const agentFork = () =>
+    [...user.model.index.threads.values()].find(
+      (summary) => summary.provenance.createdBy.kind === "thread" && summary.forkedFrom?.threadId === source.id,
+    );
+  await until(user, "the agent's fork", () => agentFork()?.approvalMode !== undefined);
+  expect(agentFork()?.approvalMode).toBe("always-ask");
+  expect(whole.approvalMode).toBeUndefined();
   expect(forkTitle("  ")).toBe("Fork");
 
   // The fork shows its copied conversation before its host ever ran.

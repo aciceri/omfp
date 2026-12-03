@@ -13,15 +13,16 @@
  *
  * Copies live under `<cacheDir>/<generation>/<original absolute path>`, with the original extension, and change only
  * string literals inside their lines: Bun's positions in a copy are the original's, and `describe` maps copy paths
- * back to the original files. Limits: an import whose specifier is not a string literal (`import(name)`) and
- * `import.meta.resolve` resolve from the copy's folder; text that looks like an import inside a string or a comment is
- * rewritten too when the same specifier is also really imported.
+ * back to the original files. Only code is rewritten (`literals.ts`): the same words inside a string, a template's
+ * text, a regular expression or a comment stay as written. Limits: an import whose specifier is not a string literal
+ * (`import(name)`) and `import.meta.resolve` resolve from the copy's folder.
  */
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describeError } from "./errors.ts";
+import { literalMask } from "./literals.ts";
 
 /** This package's folder: where `@omfp/…` and `cordis` resolve from. */
 const PACKAGE_DIR = fileURLToPath(new URL("../..", import.meta.url));
@@ -104,17 +105,28 @@ export class Loader {
     try {
       const source = readFileSync(file, "utf8");
       const imports = this.scan(source, file);
-      const rewritten = source
-        .replace(SPECIFIER, (match: string, lead: string, _quote: string, specifier: string, offset: number) => {
-          if (!imports.has(specifier)) return match;
-          const where = () => `${file}:${position(source, offset + lead.length)}`;
-          return `${lead}${JSON.stringify(this.resolve(specifier, file, where))}`;
-        })
-        .replace(IMPORT_META, (_match: string, property: string) =>
-          JSON.stringify(
-            property === "url" ? pathToFileURL(file).href : property.startsWith("dir") ? dirname(file) : file,
-          ),
-        );
+      const text = literalMask(source);
+      const edits: { start: number; end: number; value: string }[] = [];
+      for (const match of source.matchAll(SPECIFIER)) {
+        const [whole, lead = "", , specifier = ""] = match;
+        if (text[match.index] === 1 || !imports.has(specifier)) continue;
+        const where = () => `${file}:${position(source, match.index + lead.length)}`;
+        const value = JSON.stringify(this.resolve(specifier, file, where));
+        edits.push({ start: match.index + lead.length, end: match.index + whole.length, value });
+      }
+      for (const match of source.matchAll(IMPORT_META)) {
+        if (text[match.index] === 1) continue;
+        const property = match[1] ?? "";
+        const meta = property === "url" ? pathToFileURL(file).href : property.startsWith("dir") ? dirname(file) : file;
+        edits.push({ start: match.index, end: match.index + match[0].length, value: JSON.stringify(meta) });
+      }
+      let rewritten = "";
+      let at = 0;
+      for (const edit of edits.sort((a, b) => a.start - b.start)) {
+        rewritten += source.slice(at, edit.start) + edit.value;
+        at = edit.end;
+      }
+      rewritten += source.slice(at);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, rewritten);
       return target;

@@ -25,6 +25,35 @@ test("an init file imports values from @omfp/daemon/workspace and gets the host'
   expect(await ws.call("dir")).toBe(dirname(ws.initFile));
 });
 
+test("only code is rewritten: import-like text in strings, templates, regexes and comments stays as written", async () => {
+  const ws = workspace();
+  ws.write(join(ws.path, ".omfp", "helper.ts"), `export const value = 1;`);
+  ws.write(
+    ws.initFile,
+    [
+      `import { value } from "./helper.ts";`,
+      `// import.meta.url and from "./helper.ts" in a comment`,
+      `const quote = /["'\`]/;`,
+      `export const texts = [`,
+      `  "import.meta.url",`,
+      `  'say hello from "./helper.ts"',`,
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the init file's own source, holding a template literal
+      "  `${import.meta.dir} and import.meta.url ${`nested from './helper.ts'`}`,",
+      `  quote.source,`,
+      `];`,
+      `export default (ctx) => { ctx.methods.define("texts", () => [value, ...texts]); };`,
+    ].join("\n"),
+  );
+  expect(await ws.start()).toEqual({ loaded: [ws.initFile], errors: [] });
+  expect(await ws.call("texts")).toEqual([
+    1,
+    "import.meta.url",
+    `say hello from "./helper.ts"`,
+    `${dirname(ws.initFile)} and import.meta.url nested from './helper.ts'`,
+    `["'\`]`,
+  ]);
+});
+
 test("a reload imports the init file's own modules fresh, through every level", async () => {
   const ws = workspace();
   const deep = join(ws.path, ".omfp", "lib", "deep.ts");

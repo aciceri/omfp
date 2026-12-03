@@ -4,17 +4,18 @@
 // tools leave new sessions when it is replaced; and the built-in names cover a session's tools. Their approvals:
 // `test/approvals/declared-tools.test.ts`.
 
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CallError } from "../../../client/src/index.ts";
 import type { ThreadInit } from "../../src/contracts.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { THREAD_FEATURES } from "../../src/pi/features/index.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
 import { BUILTIN_TOOLS } from "../../src/workspace/tools.ts";
 import { until, within } from "../kernel/support.ts";
-import { type Agents, agents, answer, callTool, newThread, prompt, stateOf } from "./support.ts";
+import { type Agents, agents, answer, callTool, prompt, newThread as startThread, stateOf } from "./support.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -61,6 +62,33 @@ beforeAll(async () => {
   mark = join(marks, "aborted");
   a = await agents({ ".omfp/init.ts": INIT.replace('"MARK"', JSON.stringify(mark)) });
 }, 30_000);
+
+/** The threads the current test created. */
+const created: string[] = [];
+
+/**
+ * A new thread of the workspace, stopped once the test ends: a running thread restarts once idle whenever the
+ * workspace's tools change (DMN-1213), so threads kept running would load pi again in the background at every eval of
+ * the next tests, competing with the thread starts those tests wait for.
+ */
+async function newThread(agents: Agents): Promise<string> {
+  const thread = await startThread(agents);
+  created.push(thread);
+  return thread;
+}
+
+afterEach(async () => {
+  for (const threadId of created.splice(0)) {
+    await a.client.call("thread.stop", { threadId }).catch((error: unknown) => {
+      // A test may have deleted it.
+      if (
+        !(error instanceof CallError && error.failure.kind === "daemon" && error.failure.error.code === "not_found")
+      ) {
+        throw error;
+      }
+    });
+  }
+});
 
 afterAll(async () => {
   await a.cleanup();
@@ -125,27 +153,38 @@ test("stopping, deleting or archiving the thread aborts its running tool's signa
   }
 });
 
-/** Whether a new thread of the workspace is offered `tool` (the tools its system messages declare). */
-async function offered(tool: string): Promise<boolean> {
+/**
+ * A new thread's session: whether it is offered `tool` (the tools its system messages declare), the result of its call
+ * of `tool`, and the thread. One thread for both: each thread starts a pi session, the cost this test is made of.
+ */
+async function newSession(tool: string) {
   const thread = await newThread(a);
   const system = await answer(a, thread, "system: ", await prompt(a, thread, "system prompt"));
-  return system.includes(`"name":"${tool}"`);
+  const { isError, text } = await callTool(a, thread, tool, {});
+  return { thread, offered: system.includes(`"name":"${tool}"`), called: { isError, text } };
+}
+
+/**
+ * Runs `code` as the eval `tools` in `thread`, then stops the thread, which would otherwise restart in the background
+ * to load the changed tools (DMN-1213), competing with the sessions the test starts.
+ */
+async function evaluate(thread: string, code: string): Promise<void> {
+  expect(await callTool(a, thread, "omfp_eval", { code, name: "tools" })).toMatchObject({ isError: false });
+  await a.client.call("thread.stop", { threadId: thread });
 }
 
 // spec: DMN-1213, AGT-415
 test("an eval's tool reaches new sessions until the eval is replaced", async () => {
-  const thread = await newThread(a);
-  const declare = `ctx.agents.tool({ name: "evaled", description: "From an eval.", parameters: { type: "object" },
-    run: () => ({ content: [{ type: "text", text: "from the eval" }] }) }); return "declared";`;
-  expect(await callTool(a, thread, "omfp_eval", { code: declare, name: "tools" })).toMatchObject({ isError: false });
-  expect(await offered("evaled")).toBe(true);
-  expect(await callTool(a, await newThread(a), "evaled", {})).toMatchObject({ isError: false, text: "from the eval" });
+  await evaluate(
+    await newThread(a),
+    `ctx.agents.tool({ name: "evaled", description: "From an eval.", parameters: { type: "object" },
+      run: () => ({ content: [{ type: "text", text: "from the eval" }] }) }); return "declared";`,
+  );
+  const declared = await newSession("evaled");
+  expect(declared).toMatchObject({ offered: true, called: { isError: false, text: "from the eval" } });
 
-  expect(await callTool(a, thread, "omfp_eval", { code: "return 1;", name: "tools" })).toMatchObject({
-    isError: false,
-  });
-  expect(await offered("evaled")).toBe(false);
-  expect(await callTool(a, await newThread(a), "evaled", {})).toMatchObject({ isError: true });
+  await evaluate(declared.thread, "return 1;");
+  expect(await newSession("evaled")).toMatchObject({ offered: false, called: { isError: true } });
 });
 
 // spec: DMN-1212

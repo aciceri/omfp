@@ -1,13 +1,15 @@
 /**
- * What the desktop shell's window tests share (`just test-desktop`): Electron (`OMFP_ELECTRON`, else `electron`) on
- * a virtual X server of the test file's own (`Xvfb`, {@link onVirtualDisplay}), X11 forced (nixpkgs' wrapper picks Wayland whenever
- * `WAYLAND_DISPLAY` is set), a private runtime directory and home, and never the user's session bus: a bus that does
- * not exist, or a private `dbus-daemon` without service activation. The TypeScript daemon of the sources
- * (`OMFP_DAEMON_BIN`) and the web bundle `OMFP_WEB_BUNDLE` (else `ui/packages/app/dist`).
+ * What the desktop shell's window tests share (`just test-desktop`): Electron (`OMFP_ELECTRON`, else `electron`).
+ * On Linux on a virtual X server of the test file's own (`Xvfb`, {@link onVirtualDisplay}), X11 forced (nixpkgs'
+ * wrapper picks Wayland whenever `WAYLAND_DISPLAY` is set), a private runtime directory and home, and never the user's
+ * session bus: a bus that does not exist, or a private `dbus-daemon` without service activation ({@link LINUX} gates
+ * the tests that need one). On macOS on the logged-in user's GUI session (TST-090), with a home of its own. The
+ * TypeScript daemon of the sources (`OMFP_DAEMON_BIN`) and the web bundle `OMFP_WEB_BUNDLE` (else
+ * `ui/packages/app/dist`).
  */
 
 import { afterAll, beforeAll } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Subprocess, spawn } from "bun";
@@ -20,6 +22,8 @@ export const DAEMON = resolve(import.meta.dir, "../../../daemon/src/main.ts");
 export const CLI = resolve(import.meta.dir, "../../src/cli.ts");
 export const WEB = process.env.OMFP_WEB_BUNDLE ?? resolve(import.meta.dir, "../../../app/dist");
 export const ELECTRON = process.env.OMFP_ELECTRON || "electron";
+/** Whether the tests run on Linux: an X server and session buses of their own; macOS has neither (TST-090). */
+export const LINUX = process.platform === "linux";
 
 /** A temporary directory, removed by `dispose`. */
 export function temporary(): { path: string; dispose(): void } {
@@ -28,8 +32,8 @@ export function temporary(): { path: string; dispose(): void } {
 }
 
 /**
- * The environment of a shell process in `home`: the file's virtual display, never the user's display, session bus or
- * places.
+ * The environment of a shell process in `home`: on Linux the file's virtual display, never the user's display,
+ * session bus or places; on macOS the user's session, a home of its own.
  */
 export function isolated(home: string, extra: Record<string, string> = {}): Record<string, string> {
   const {
@@ -40,17 +44,18 @@ export function isolated(home: string, extra: Record<string, string> = {}): Reco
     XDG_CONFIG_HOME: _c,
     ...rest
   } = process.env;
+  const common = { HOME: home, OMFP_DAEMON_BIN: process.env.OMFP_DAEMON_BIN ?? DAEMON };
+  if (!LINUX) return { ...(rest as Record<string, string>), ...common, ...extra };
   if (display === undefined) throw new Error("no virtual display: call onVirtualDisplay() in the test file");
   const run = join(home, "run");
   mkdirSync(run, { recursive: true, mode: 0o700 });
   return {
     ...(rest as Record<string, string>),
+    ...common,
     DISPLAY: display,
-    HOME: home,
     XDG_RUNTIME_DIR: run,
     XDG_SESSION_TYPE: "x11",
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(home, "no-bus")}`,
-    OMFP_DAEMON_BIN: process.env.OMFP_DAEMON_BIN ?? DAEMON,
     ...extra,
   };
 }
@@ -60,14 +65,19 @@ export function isolated(home: string, extra: Record<string, string> = {}): Reco
  * that serves a whole file's tests needs more).
  */
 export function shellCommand(args: string[], switches: string[] = [], limit = "90s"): string[] {
-  return ["timeout", "--kill-after=5s", limit, ELECTRON, "--ozone-platform=x11", ...switches, APP, ...args];
+  const platform = LINUX ? ["--ozone-platform=x11"] : [];
+  return ["timeout", "--kill-after=5s", limit, ELECTRON, ...platform, ...switches, APP, ...args];
 }
 
 /** The display of the file's tests ({@link onVirtualDisplay}). */
 let display: string | undefined;
 
-/** Runs the file's tests on a virtual X server of its own, which every shell process of `isolated` uses. */
+/**
+ * Runs the file's tests on a virtual X server of its own on Linux, which every shell process of `isolated` uses; on
+ * macOS they open their windows on the user's session.
+ */
 export function onVirtualDisplay(): void {
+  if (!LINUX) return;
   let started: { display: string; stop(): Promise<void> } | undefined;
   beforeAll(async () => {
     started = await startDisplay();
@@ -277,20 +287,21 @@ export function readyAddress(data: string): string {
   return `${ready.address.host}:${ready.address.port}`;
 }
 
-/** Every process whose parent chain reaches `pid`, from /proc. */
-export function tree(pid: number): number[] {
-  const children = new Map<number, number[]>();
-  for (const entry of readdirSync("/proc")) {
-    if (!/^\d+$/.test(entry)) continue;
-    try {
-      const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
-      const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-      children.set(parent, [...(children.get(parent) ?? []), Number(entry)]);
-    } catch {}
-  }
-  const all = [pid];
-  for (let at = 0; at < all.length; at += 1) all.push(...(children.get(all[at] ?? 0) ?? []));
-  return all;
+/** The processes: id, parent, command line (`ps`, on Linux and macOS alike). */
+function processes(): { pid: number; parent: number; command: string }[] {
+  const listed = Bun.spawnSync(["ps", "-axo", "pid=,ppid=,args="]).stdout.toString();
+  return listed.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
+    return match === null ? [] : [{ pid: Number(match[1]), parent: Number(match[2]), command: match[3] ?? "" }];
+  });
+}
+
+/** Every process whose parent chain reaches `pid`, with its command line. */
+export function tree(pid: number): { pid: number; command: string }[] {
+  const all = processes();
+  const found = all.filter((entry) => entry.pid === pid);
+  for (let at = 0; at < found.length; at += 1) found.push(...all.filter((entry) => entry.parent === found[at]?.pid));
+  return found;
 }
 
 /** A CDP session on one target (the tests drive the window's page and its widget pages through it). */
@@ -302,17 +313,12 @@ export interface Cdp {
   close(): void;
 }
 
-/** The shell's main process under `root` (`timeout` → `xvfb-run` → Electron), to signal it directly. */
+/** The shell's main process under `root` (`timeout` → nixpkgs' wrapper → Electron), to signal it directly. */
 export function shellPid(root: number): number | undefined {
-  return tree(root).find((pid) => {
-    try {
-      // Chromium rewrites its processes' titles: one line, the arguments separated by spaces.
-      const line = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
-      return /^\S*\/electron /.test(line) && line.includes(` ${APP} `) && !line.includes("--type=");
-    } catch {
-      return false;
-    }
-  });
+  // Chromium rewrites its processes' titles: one line, the arguments separated by spaces; macOS's binary is `Electron`.
+  return tree(root).find(
+    ({ command }) => /^\S*\/electron /i.test(command) && command.includes(` ${APP} `) && !command.includes("--type="),
+  )?.pid;
 }
 
 export async function cdp(url: string): Promise<Cdp> {

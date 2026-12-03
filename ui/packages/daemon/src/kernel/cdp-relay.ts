@@ -4,7 +4,9 @@
  * (which would hand every local process omfp's own page and its token).
  *
  * - The desktop shell connects as the provider, `/api/cdp?role=shell`, and says the owner's token in its first frame
- *   (`{"token": …}`); the latest connected shell serves, an earlier one takes over again when it leaves.
+ *   (`{"token": …}`); the latest connected shell serves, an earlier one takes over again when it leaves. Whenever the
+ *   serving shell changes, the clients are closed: their sessions live in the shell that served them, and they connect
+ *   again to the one serving now.
  * - An agent's client (`@omfp/browser` with `connect: "desktop"`) connects with the relay's per-start key,
  *   `/api/cdp?key=<key>`, which the daemon hands its hosts as `OMFP_DESKTOP_CDP` (never the owner's token), and speaks
  *   CDP as to a browser endpoint. Its frames reach the shell as `{"client": n, "message": "<CDP frame>"}`, the shell's
@@ -81,7 +83,9 @@ export class CdpRelay {
         return;
       }
       data.authenticated = true;
+      const former = this.#shells.at(-1);
       this.#shells.push(socket);
+      this.#dropClients("another desktop window took over", former);
       return;
     }
     const client = typeof frame.client === "number" ? this.#clients.get(frame.client) : undefined;
@@ -103,9 +107,18 @@ export class CdpRelay {
     const serving = at === this.#shells.length - 1;
     this.#shells.splice(at, 1);
     // The clients of the shell that left lose their pages: they connect again to whichever serves now.
-    if (serving) {
-      for (const client of this.#clients.values()) client.close(CLOSE_TRY_AGAIN, "the desktop window left");
-      this.#clients.clear();
+    if (serving) this.#dropClients("the desktop window left");
+  }
+
+  /**
+   * Closes every client, which then connects again to the shell serving now; `former`, the shell that served them and
+   * stays connected, hears each one closed (it lets go of their pages).
+   */
+  #dropClients(reason: string, former?: Socket): void {
+    for (const [number, client] of this.#clients) {
+      former?.send(JSON.stringify({ client: number, closed: true }));
+      client.close(CLOSE_TRY_AGAIN, reason);
     }
+    this.#clients.clear();
   }
 }

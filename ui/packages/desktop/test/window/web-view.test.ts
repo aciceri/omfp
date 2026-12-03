@@ -219,6 +219,14 @@ test("the widget follows the page's navigations and loads, and moves it back and
   await page.evaluate(`document.getElementById("link").click()`, true);
   const two = await logged("navigate", ends("url", "/two"));
   expect(field(two, "canGoBack")).toBe(true);
+  // The widget's URL is still `/`: a change elsewhere in omfp's page loads nothing. A reload, handed to the view after
+  // whatever that change would have asked of it, shows where the page is.
+  await press("tick");
+  await until("the tick", () => window.evaluate<boolean>(`!!document.querySelector("[data-test-tick]")`));
+  const mark = (await log()).length;
+  await press("reload");
+  await logged("load", undefined, mark);
+  expect(await page.evaluate("location.pathname")).toBe("/two");
   page.close();
   await press("back");
   await until(
@@ -270,6 +278,20 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   await page.evaluate("window.popped.close()");
   await logged("popup-close");
   popup.close();
+  await press("drop-popup");
+  // Another one, whose `WebView` goes away: its page closes with it, and its opener sees it closed.
+  const mark = (await log()).length;
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await logged("popup-navigate", ends("url", "/two"), mark);
+  await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the second popup").then((p) =>
+    p.close(),
+  );
+  await press("drop-popup");
+  await until("the popup closed", () => page.evaluate<boolean>("window.popped.closed"));
+  await until(
+    "no popup page",
+    async () => !(await targets()).some((target) => target.type === "page" && target.url.endsWith("/two")),
+  );
   page.close();
 }, 60_000);
 
@@ -285,33 +307,34 @@ test("a right click in the page opens omfp's menu, and the widget hands the page
   const menu = await logged("menu", (value) => typeof field(value, "link") === "string");
   expect(String(field(menu, "link"))).toEndWith("/two");
   expect(field(menu, "editable")).toBe(false);
-  // omfp's page menu, with the keys once it is up, which a real Escape closes.
+  // omfp's page menu, which a click outside it closes (a pointer press: whether the keys reached the menu yet or are
+  // still in the page the right click focused, as they come from the page's process apart from its report).
   const menuElement = `document.querySelector('[data-testid="context-menu"][data-target="page"]')`;
-  await until("omfp's page menu", () =>
-    window.evaluate<boolean>(`${menuElement}?.contains(document.activeElement) === true`),
+  await until("omfp's page menu", () => window.evaluate<boolean>(`!!${menuElement}`));
+  const outside = await window.evaluate<{ x: number; y: number }>(
+    `(() => { const b = document.querySelector('[data-test="tick"]').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
   );
-  for (const type of ["keyDown", "keyUp"]) {
-    await window.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await window.send("Input.dispatchMouseEvent", { type, ...outside, button: "left", clickCount: 1 });
   }
   await until("the menu closed", async () => !(await window.evaluate<boolean>(`!!${menuElement}`)));
-  // From the keys in omfp's page (the menu gave them back to where they were), to the page and back.
-  const onWebview = `document.activeElement?.tagName === "WEBVIEW"`;
+  // From wherever the keys are to omfp's page, to the page and back, each step once the widget heard the last (the
+  // page's focus is reported apart from omfp's page's own).
+  const focused = async () => (await log()).findLast((entry) => entry.kind === "focus")?.value;
   await press("blur");
-  await until("the keys in omfp's page", async () => !(await window.evaluate<boolean>(onWebview)));
-  let from = (await log()).length;
+  await until("the keys in omfp's page", async () => (await focused()) === false);
   await press("focus");
-  await logged("focus", (value) => value === true, from);
-  expect(await window.evaluate(onWebview)).toBe(true);
-  from = (await log()).length;
+  await until("the keys in the page", async () => (await focused()) === true);
+  expect(await window.evaluate(`document.activeElement?.tagName`)).toBe("WEBVIEW");
   await press("blur");
-  await logged("focus", (value) => value === false, from);
+  await until("the keys in omfp's page again", async () => (await focused()) === false);
   page.close();
 }, 60_000);
 
 // spec: UI-685
 test("the widget finds text in the page and restyles it", async () => {
   await press("find");
-  // The button of the page and the one of its frame.
+  // The button of the page and the one of its cross-site frame.
   expect(await logged("found")).toEqual({ matches: 2, active: 1 });
   await press("css");
   await logged("css");
@@ -365,7 +388,51 @@ test("agents drive the widget's page through the daemon's relay", async () => {
   await browser.click(handle, { selector: "#button" }, "click");
   expect(await browser.evaluate(handle, `document.getElementById("out").textContent`, "evaluate")).toContain("clicked");
   // It opens no page of its own.
-  expect(browser.open("https://example.com/", "open")).rejects.toThrow("opens and closes no page");
+  await expect(browser.open("https://example.com/", "open")).rejects.toThrow("opens and closes no page");
   await browser.closeAll();
   relay.close();
+}, 60_000);
+
+test("a daemon's relay shows only the pages of the windows on that daemon", async () => {
+  const other = await startDaemon({
+    dataDir: join(home.path, "other"),
+    home: join(home.path, "other-workspaces"),
+    configDir: join(home.path, "other-config"),
+    webDir: WEB,
+  });
+  const base = other.url.replace(/^ws:/, "http:").replace(/api\/ws$/, "");
+  // A window on the other daemon, handed to the shell of the file's tests (one process per data directory).
+  const launcher = Bun.spawn(
+    shellCommand(["desktop", "--connect", base, "--token", other.token, "--data-dir", join(home.path, "desktop")]),
+    { env: isolated(home.path), stdout: "ignore", stderr: "ignore" },
+  );
+  try {
+    type Targets = { targetInfos: { targetId: string; url: string }[] };
+    // A relay answering: its client is closed at once while no desktop window serves it yet.
+    const answering = (url: string) =>
+      until("a relay serving", async () => {
+        const connection = await BrowserCdp.connect(url);
+        try {
+          return { connection, targets: await connection.send<Targets>("Target.getTargets") };
+        } catch {
+          connection.close();
+          return undefined;
+        }
+      });
+    const { connection: relay, targets } = await answering(other.cdpUrl);
+    expect(targets.targetInfos).toEqual([]);
+    // Nor can it attach to the widget page of the first daemon's window.
+    const { connection: mine, targets: theirs } = await answering(daemon.cdpUrl);
+    const widget = theirs.targetInfos.find((info) => info.url.includes(`127.0.0.1:${pages.port}`));
+    expect(widget).toBeDefined();
+    await expect(relay.send("Target.attachToTarget", { targetId: widget?.targetId, flatten: true })).rejects.toThrow(
+      "no widget page",
+    );
+    mine.close();
+    relay.close();
+  } finally {
+    launcher.kill("SIGTERM");
+    await launcher.exited;
+    await other.stop();
+  }
 }, 60_000);

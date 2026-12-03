@@ -3,7 +3,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { DBusError, splitSignature, Variant } from "../../src/dbus.ts";
 import { readScheme, schemeOf } from "../../src/portal.ts";
-import { PrivateBus, temporary } from "./harness.ts";
+import { LINUX, PrivateBus, temporary } from "./harness.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -23,7 +23,10 @@ test("signatures split into complete types", () => {
   expect(() => splitSignature("(s")).toThrow();
 });
 
-test("a served method answers values of every shape, and errors", async () => {
+// A private `dbus-daemon`: Linux only (the dev shell has none on macOS).
+const onBus = test.skipIf(!LINUX);
+
+onBus("a served method answers values of every shape, and errors", async () => {
   const shared = await bus();
   const server = await shared.connect();
   const client = await shared.connect();
@@ -70,7 +73,7 @@ test("a served method answers values of every shape, and errors", async () => {
   expect(await client.hasOwner("org.omfp.Nobody")).toBe(false);
 });
 
-test("a matched signal reaches its listener", async () => {
+onBus("a matched signal reaches its listener", async () => {
   const shared = await bus();
   const server = await shared.connect();
   const client = await shared.connect();
@@ -87,7 +90,7 @@ test("a matched signal reaches its listener", async () => {
   expect(schemeOf(body[2])).toBe("light");
 });
 
-test("the portal's colour scheme reads however the value is wrapped", async () => {
+onBus("the portal's colour scheme reads however the value is wrapped", async () => {
   expect(schemeOf(new Variant("u", 1))).toBe("dark");
   expect(schemeOf(new Variant("v", new Variant("u", 2)))).toBe("light");
   expect(schemeOf(new Variant("u", 0))).toBe("system");

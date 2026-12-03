@@ -37,7 +37,11 @@ const MAX_MESSAGE = 1 << 20;
 
 const guestPreload = new URL("./guest-preload.cjs", import.meta.url).pathname;
 
-/** The preferences of every widget page, whoever made its `<webview>`. */
+/**
+ * The preferences of every widget page, whoever made its `<webview>`, and of its popups. No partition: a `<webview>`
+ * gets its own from its attributes ({@link GUEST_PARTITION}), a popup stays in its opener's session (with a partition
+ * given there, the opener's main frame was seen to find nothing in itself once it had a popup).
+ */
 export function guestPreferences(): WebPreferences {
   return {
     preload: guestPreload,
@@ -46,7 +50,6 @@ export function guestPreferences(): WebPreferences {
     nodeIntegration: false,
     nodeIntegrationInSubFrames: true,
     spellcheck: false,
-    partition: GUEST_PARTITION,
   };
 }
 
@@ -172,7 +175,7 @@ export class Host {
     return true;
   }
 
-  /** What the window's script posts about the native views: their slots, a capture on screen, a command. */
+  /** What the window's script posts about the native views: their slots, a capture on screen, a command, a disposal. */
   views(message: Record<string, unknown>): void {
     if (Array.isArray(message.slots)) {
       this.#place(message.slots as Slot[]);
@@ -186,6 +189,14 @@ export class Host {
     }
     const popup = typeof message.id === "string" ? this.#placed.get(message.id) : undefined;
     if (popup === undefined) return;
+    if (message.dispose === true) {
+      // Its placeholder went (UI-698): the page closes, its opener sees it `closed`.
+      this.#placed.delete(String(message.id));
+      if (popup.view.webContents.isFocused()) this.window.webContents.focus();
+      popup.view.setVisible(false);
+      closePopup(popup);
+      return;
+    }
     const contents = popup.view.webContents;
     if (message.command === "back") contents.navigationHistory.goBack();
     else if (message.command === "forward") contents.navigationHistory.goForward();
@@ -406,9 +417,9 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
         event.preventDefault();
         return;
       }
+      // Electron made the guest's preferences from its attributes; they are replaced whole, its session included.
       for (const key of Object.keys(preferences)) Reflect.deleteProperty(preferences, key);
-      Object.assign(preferences, guestPreferences());
-      params.partition = GUEST_PARTITION;
+      Object.assign(preferences, guestPreferences(), { partition: GUEST_PARTITION });
       params.allowpopups = "true";
     });
     contents.on("did-attach-webview", (_event, guest) => {
@@ -424,9 +435,9 @@ export function zoomWindow(window: BrowserWindow, step: Zoom): void {
   contents.setZoomFactor(zoomed(contents.getZoomFactor(), step));
 }
 
-/** The widget pages of every window, for the DevTools relay. */
-export function allPages(): WebContents[] {
-  return [...hosts.values()].flatMap((host) => host.pages());
+/** The widget pages of the windows on the daemon of `origin`, for that daemon's DevTools relay. */
+export function pagesOf(origin: string): WebContents[] {
+  return [...hosts.values()].filter((host) => host.origin === origin).flatMap((host) => host.pages());
 }
 
 /** The window whose own page `contents` is (the daemon's page, DMN-182); `undefined` for anything else. */

@@ -106,8 +106,9 @@ function bridge(config, send, bind, adopt, openExternal) {
     },
   };
 
-  // Placeholder id → { kind: "webview", element, webview, setup, requested, ready, finds }
-  //                 | { kind: "view", element, popup } | { kind: "adopting", element, popup } | { kind: "gone", ... }
+  // Placeholder id → { kind: "webview", element, webview, setup, requested, ready, finds } (`requested`: the last
+  //   `data-url` it loaded, not where its page went since) | { kind: "view", element, popup }
+  //                 | { kind: "adopting", element, popup } | { kind: "gone", ... }
   const slots = new Map();
 
   const makeWebview = (id, element, setupText) => {
@@ -142,7 +143,6 @@ function bridge(config, send, bind, adopt, openExternal) {
       live((event) => {
         if (first) webview.clearHistory();
         first = false;
-        slot.requested = event.url;
         navigated(event.url);
       }),
     );
@@ -193,6 +193,8 @@ function bridge(config, send, bind, adopt, openExternal) {
   const drop = (id) => {
     const slot = slots.get(id);
     if (slot?.kind === "webview") slot.webview.remove();
+    // A page's popup goes with its placeholder (UI-698), adopted or being adopted (the adoption is answered first).
+    if (slot?.kind === "view" || slot?.kind === "adopting") send(JSON.stringify({ id, dispose: true }));
     for (const waiting of slot?.finds?.values() ?? []) waiting(null);
     slots.delete(id);
   };
@@ -205,8 +207,12 @@ function bridge(config, send, bind, adopt, openExternal) {
       const popup = element.dataset.popup;
       present.add(id);
       let slot = slots.get(id);
-      // A new element, or a new setup (scripts, channel, new windows), makes a new view.
-      if (slot !== undefined && (slot.element !== element || (slot.kind === "webview" && slot.setup !== setup))) {
+      // A new element, a new setup (scripts, channel, new windows) or a new popup token makes a new view (every slot
+      // keeps the token it was made for as `popup`).
+      if (
+        slot !== undefined &&
+        (slot.element !== element || slot.popup !== popup || (slot.kind === "webview" && slot.setup !== setup))
+      ) {
         drop(id);
         slot = undefined;
       }
@@ -219,10 +225,10 @@ function bridge(config, send, bind, adopt, openExternal) {
           if (adopted) {
             slots.set(id, { kind: "view", element, popup });
           } else if ((element.dataset.url ?? "about:blank") === "about:blank") {
-            slots.set(id, { kind: "gone", element });
+            slots.set(id, { kind: "gone", element, popup });
             reports.closed(id);
           } else {
-            slots.set(id, makeWebview(id, element, element.dataset.setup ?? NO_SETUP));
+            slots.set(id, Object.assign(makeWebview(id, element, element.dataset.setup ?? NO_SETUP), { popup }));
           }
         });
         continue;
@@ -231,10 +237,12 @@ function bridge(config, send, bind, adopt, openExternal) {
         slot = makeWebview(id, element, setup);
         slots.set(id, slot);
       }
+      // A new `data-url` loads, unless the page is there already (a widget following its page's navigations); the page
+      // going elsewhere by itself leaves `requested` as it was, so the rest of the page changing loads nothing.
       const url = element.dataset.url ?? "about:blank";
       if (slot.kind === "webview" && slot.ready && url !== slot.requested) {
         slot.requested = url;
-        slot.webview.loadURL(url).catch(() => {});
+        if (url !== slot.webview.getURL()) slot.webview.loadURL(url).catch(() => {});
       }
     }
     for (const id of [...slots.keys()]) if (!present.has(id)) drop(id);

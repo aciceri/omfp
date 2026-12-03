@@ -122,10 +122,10 @@ table of pi's builtin `/` commands (UI-975) and the contract tests.
   dispatches scroll events at the next frame.
 - The desktop shell (ui/packages/desktop) runs on Electron's Node, which strips the types of `src/shell/*.ts` itself:
   erasable TypeScript only (no enums, no parameter properties), `.ts` extensions in imports, and its preloads plain
-  CommonJS (`*.cjs`, sandboxed). It talks to the daemon over HTTP and WebSocket only. Its window tests run Electron with
-  `--ozone-platform=x11` on an Xvfb of their own, `WAYLAND_DISPLAY` unset (nixpkgs' wrapper picks Wayland whenever it
+  CommonJS (`*.cjs`, sandboxed). It talks to the daemon over HTTP and WebSocket only. On Linux its window tests run
+  Electron with `--ozone-platform=x11` on an Xvfb of their own, `WAYLAND_DISPLAY` unset (nixpkgs' wrapper picks Wayland whenever it
   is set), a private `XDG_RUNTIME_DIR` and either no session bus or a private `dbus-daemon` without service
-  activation: never the user's display or bus.
+  activation: never the user's display or bus. On macOS they run on the logged-in session, the D-Bus ones skipped.
 - macOS: the Mac's login shell may not be POSIX, so run remote commands as `sh -s < script`; Nix there may need
   `--option builders ''`; a flake build sees git-tracked files only (`git add -A` in a scratch copy). The desktop tests
   open windows on the logged-in user's screen (from SSH too); microphone requests from an SSH session are denied

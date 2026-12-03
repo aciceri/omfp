@@ -11,6 +11,7 @@ import { DBusError, Variant } from "../../src/dbus.ts";
 import {
   PrivateBus as Buses,
   isolated,
+  LINUX,
   listening,
   onVirtualDisplay,
   type PrivateBus,
@@ -189,17 +190,26 @@ async function schemeOn(bus: PrivateBus, expected: string): Promise<unknown> {
   return readyState(output).scheme;
 }
 
-test("the window takes the dark colour scheme of the settings portal", async () => {
-  const bus = await Buses.start(place());
-  cleanups.push(() => bus.stop());
-  cleanups.push(await portal(bus, 1));
-  expect(await schemeOn(bus, "dark")).toBe("dark");
-}, 120_000);
+// The XDG settings portal on a private session bus: Linux only.
+test.skipIf(!LINUX)(
+  "the window takes the dark colour scheme of the settings portal",
+  async () => {
+    const bus = await Buses.start(place());
+    cleanups.push(() => bus.stop());
+    cleanups.push(await portal(bus, 1));
+    expect(await schemeOn(bus, "dark")).toBe("dark");
+  },
+  120_000,
+);
 
-test("the window follows a colour scheme change of the settings portal", async () => {
-  const bus = await Buses.start(place());
-  cleanups.push(() => bus.stop());
-  // Dark at startup, then switched to light while the window is open.
-  cleanups.push(await portal(bus, 1, 2));
-  expect(await schemeOn(bus, "light")).toBe("light");
-}, 120_000);
+test.skipIf(!LINUX)(
+  "the window follows a colour scheme change of the settings portal",
+  async () => {
+    const bus = await Buses.start(place());
+    cleanups.push(() => bus.stop());
+    // Dark at startup, then switched to light while the window is open.
+    cleanups.push(await portal(bus, 1, 2));
+    expect(await schemeOn(bus, "light")).toBe("light");
+  },
+  120_000,
+);

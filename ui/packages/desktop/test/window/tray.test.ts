@@ -11,6 +11,7 @@ import { DBusError, Variant } from "../../src/dbus.ts";
 import { Connection } from "../../src/remote.ts";
 import {
   isolated,
+  LINUX,
   listening,
   onVirtualDisplay,
   PrivateBus,
@@ -111,88 +112,93 @@ async function entries(client: Bus, name: string, menu: string): Promise<[number
 }
 
 // spec: TST-061, DMN-128, DMN-129, DMN-130, UI-217, UI-218
-test("the tray registers, shows its menu, follows the threads and quits the daemon", async () => {
-  const dir = temporary();
-  cleanups.push(() => dir.dispose());
-  const bus = await PrivateBus.start(dir.path);
-  cleanups.push(() => bus.stop());
-  const state = await watcher(bus);
-  const home = dir.path;
-  const daemon = Bun.spawn(
-    shellCommand([
-      "tray",
-      "--data",
-      join(home, "data"),
-      "--home",
-      join(home, "workspaces"),
-      "--config",
-      join(home, "config"),
-      "--listen",
-      "127.0.0.1:0",
-    ]),
-    { env: isolated(home, { DBUS_SESSION_BUS_ADDRESS: bus.address }), stdout: "pipe", stderr: "pipe" },
-  );
-  cleanups.push(async () => {
-    daemon.kill("SIGTERM");
-    await daemon.exited;
-  });
-  const reader = daemon.stdout.getReader();
-  let line = "";
-  while (!line.includes("\n")) {
-    const { value, done } = await reader.read();
-    if (done) throw new Error(`no line: ${await new Response(daemon.stderr).text()}`);
-    line += new TextDecoder().decode(value);
-  }
-  reader.releaseLock();
-  const ready = parseReady(line.split("\n")[0] ?? "");
-  if (ready === undefined) throw new Error(`the tray printed ${line}`);
-  const address = `127.0.0.1:${ready.address.port}`;
+// The StatusNotifierItem on a private session bus: Linux only (macOS has the menu bar).
+test.skipIf(!LINUX)(
+  "the tray registers, shows its menu, follows the threads and quits the daemon",
+  async () => {
+    const dir = temporary();
+    cleanups.push(() => dir.dispose());
+    const bus = await PrivateBus.start(dir.path);
+    cleanups.push(() => bus.stop());
+    const state = await watcher(bus);
+    const home = dir.path;
+    const daemon = Bun.spawn(
+      shellCommand([
+        "tray",
+        "--data",
+        join(home, "data"),
+        "--home",
+        join(home, "workspaces"),
+        "--config",
+        join(home, "config"),
+        "--listen",
+        "127.0.0.1:0",
+      ]),
+      { env: isolated(home, { DBUS_SESSION_BUS_ADDRESS: bus.address }), stdout: "pipe", stderr: "pipe" },
+    );
+    cleanups.push(async () => {
+      daemon.kill("SIGTERM");
+      await daemon.exited;
+    });
+    const reader = daemon.stdout.getReader();
+    let line = "";
+    while (!line.includes("\n")) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error(`no line: ${await new Response(daemon.stderr).text()}`);
+      line += new TextDecoder().decode(value);
+    }
+    reader.releaseLock();
+    const ready = parseReady(line.split("\n")[0] ?? "");
+    if (ready === undefined) throw new Error(`the tray printed ${line}`);
+    const address = `127.0.0.1:${ready.address.port}`;
 
-  const registration = await until("a registration", () => state.registered[0]);
-  expect(registration.sender.startsWith(":")).toBe(true);
-  const client = await bus.connect();
-  cleanups.push(() => client.close());
-  const at = item(registration);
-  // UI-217: the status as the tooltip, under the title.
-  const tooltip = (await property(client, at, "ToolTip")) as unknown[];
-  expect(JSON.stringify(tooltip)).toContain("0 threads · 0 running · 0 need you");
-  const menu = String(await property(client, at, "Menu"));
-  // UI-218: the menu.
-  expect((await entries(client, at.name, menu)).map(([, label]) => label)).toEqual([
-    "New window",
-    "Open in browser",
-    "---",
-    "0 threads · 0 running · 0 need you",
-    "---",
-    "Quit daemon",
-  ]);
+    const registration = await until("a registration", () => state.registered[0]);
+    expect(registration.sender.startsWith(":")).toBe(true);
+    const client = await bus.connect();
+    cleanups.push(() => client.close());
+    const at = item(registration);
+    // UI-217: the status as the tooltip, under the title.
+    const tooltip = (await property(client, at, "ToolTip")) as unknown[];
+    expect(JSON.stringify(tooltip)).toContain("0 threads · 0 running · 0 need you");
+    const menu = String(await property(client, at, "Menu"));
+    // UI-218: the menu.
+    expect((await entries(client, at.name, menu)).map(([, label]) => label)).toEqual([
+      "New window",
+      "Open in browser",
+      "---",
+      "0 threads · 0 running · 0 need you",
+      "---",
+      "Quit daemon",
+    ]);
 
-  // A thread created over the protocol reaches the tray through the daemon's `index` topic (DMN-129).
-  const protocol = await Connection.open({ url: `ws://${address}/api/ws`, token: ready.token });
-  await protocol.call("threads.create", { workspace: { new: { name: "w" } }, title: "fix_it" });
-  protocol.close();
-  const updated = await until("the new status", async () => {
-    const labels = await entries(client, at.name, menu);
-    return labels.some(([, label]) => label.startsWith("1 thread · ")) ? labels : undefined;
-  });
+    // A thread created over the protocol reaches the tray through the daemon's `index` topic (DMN-129).
+    const protocol = await Connection.open({ url: `ws://${address}/api/ws`, token: ready.token });
+    await protocol.call("threads.create", { workspace: { new: { name: "w" } }, title: "fix_it" });
+    protocol.close();
+    const updated = await until("the new status", async () => {
+      const labels = await entries(client, at.name, menu);
+      return labels.some(([, label]) => label.startsWith("1 thread · ")) ? labels : undefined;
+    });
 
-  // DMN-130: Quit daemon stops it as SIGTERM does.
-  const quit = updated.find(([, label]) => label.startsWith("Quit daemon"));
-  expect(quit).toBeDefined();
-  await client.call({
-    destination: at.name,
-    path: menu,
-    interface: "com.canonical.dbusmenu",
-    member: "Event",
-    signature: "isvu",
-    body: [quit?.[0] ?? 0, "clicked", new Variant("i", 0), 0],
-  });
-  expect(await daemon.exited).toBe(0);
-  const stderr = await new Response(daemon.stderr).text();
-  expect(stderr).toContain("omfp daemon: quit from the tray");
-  expect(stderr).toContain("omfp daemon: the daemon stopped (0)");
-  expect(await listening(address)).toBe(false);
-}, 120_000);
+    // DMN-130: Quit daemon stops it as SIGTERM does.
+    const quit = updated.find(([, label]) => label.startsWith("Quit daemon"));
+    expect(quit).toBeDefined();
+    await client.call({
+      destination: at.name,
+      path: menu,
+      interface: "com.canonical.dbusmenu",
+      member: "Event",
+      signature: "isvu",
+      body: [quit?.[0] ?? 0, "clicked", new Variant("i", 0), 0],
+    });
+    expect(await daemon.exited).toBe(0);
+    const stderr = await new Response(daemon.stderr).text();
+    expect(stderr).toContain("omfp daemon: quit from the tray");
+    expect(stderr).toContain("omfp daemon: the daemon stopped (0)");
+    expect(await listening(address)).toBe(false);
+  },
+  120_000,
+);
 
 // spec: DMN-128
 test("without a session bus the daemon runs without a tray", async () => {
@@ -219,6 +225,7 @@ test("without a session bus the daemon runs without a tray", async () => {
   process.kill(shell, "SIGTERM");
   expect(await daemon.exited).toBe(0);
   const stderr = await new Response(daemon.stderr).text();
-  expect(stderr).toContain("omfp daemon: no tray icon: no session bus");
+  // Linux says why no icon shows; macOS has its menu bar item.
+  if (LINUX) expect(stderr).toContain("omfp daemon: no tray icon: no session bus");
   expect(await listening(address)).toBe(false);
 }, 120_000);

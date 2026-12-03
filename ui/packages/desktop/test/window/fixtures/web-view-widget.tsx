@@ -1,6 +1,7 @@
 // A widget showing a page through the kit's `WebView`, every callback written to its log (one JSON line each) for the
 // window tests to read, with buttons for the handle; a page's new window with a popup token is shown in a second
-// `WebView` adopting it (UI-698). Props: `url`, `scripts`, `windows` (handle new windows).
+// `WebView` adopting it (UI-698), which `drop-popup` takes away; `tick` adds an element, a change of the window's page
+// unrelated to the views. Props: `url`, `scripts`, `windows` (handle new windows).
 import { WEB_VIEW_MENU_EVENT, WebView, type WebViewHandle, type WebViewWindowRequest } from "omfp/kit";
 import { useRef, useState } from "react";
 
@@ -16,6 +17,7 @@ export default function WebViewTest({
   const view = useRef<WebViewHandle>(null);
   const [log, setLog] = useState<string[]>([]);
   const [popup, setPopup] = useState<WebViewWindowRequest | undefined>(undefined);
+  const [ticks, setTicks] = useState(0);
   const add = (kind: string, value?: unknown) => setLog((lines) => [...lines, JSON.stringify({ kind, value })]);
   const button = (name: string, act: () => void) => (
     <button type="button" data-test={name} onClick={act}>
@@ -45,6 +47,11 @@ export default function WebViewTest({
         {button("css", () => {
           void view.current?.insertCSS("body { border-top: 7px solid rgb(1, 2, 3) }").then(() => add("css"));
         })}
+        {button("drop-popup", () => setPopup(undefined))}
+        {button("tick", () => setTicks((count) => count + 1))}
+        {Array.from({ length: ticks }, (_, at) => (
+          <i key={at} data-test-tick={at + 1} />
+        ))}
       </div>
       <WebView
         ref={view}

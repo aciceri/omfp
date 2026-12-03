@@ -8,19 +8,22 @@
  */
 
 import type { WebContents } from "electron";
-import { allPages } from "./web-views.ts";
+import { pagesOf } from "./web-views.ts";
 
 /** How often a lost relay connection is tried again while the windows are open. */
 const RECONNECT_MS = 2_000;
 
 type CdpFrame = { id?: number; method?: string; params?: Record<string, unknown>; sessionId?: string };
 
-/** One relayed client: its sessions by id. */
+/** One relayed client: its sessions by id, on the widget pages of the windows of the relay's daemon only. */
 class Client {
   readonly sessions = new Map<string, Attached>();
   readonly #send: (frame: unknown) => void;
+  readonly #origin: string;
 
-  constructor(send: (frame: unknown) => void) {
+  /** `origin`: the daemon's, whose windows' pages the client may drive. */
+  constructor(origin: string, send: (frame: unknown) => void) {
+    this.#origin = origin;
     this.#send = send;
   }
 
@@ -46,9 +49,9 @@ class Client {
         case "Target.setAutoAttach":
           return answer({});
         case "Target.getTargets":
-          return answer({ targetInfos: allPages().map(targetInfo) });
+          return answer({ targetInfos: pagesOf(this.#origin).map(targetInfo) });
         case "Target.attachToTarget": {
-          const contents = allPages().find((page) => String(page.id) === params.targetId);
+          const contents = pagesOf(this.#origin).find((page) => String(page.id) === params.targetId);
           if (contents === undefined) return fail(`no widget page ${String(params.targetId)}`);
           return answer({ sessionId: this.attach(contents) });
         }
@@ -131,8 +134,12 @@ function targetInfo(contents: WebContents) {
   };
 }
 
-/** Serves the relay of the daemon at `base` (`http://host:port/`) with `token` until the returned function stops it. */
+/**
+ * Serves the relay of the daemon at `base` (`http://host:port/`) with `token` until the returned function stops it:
+ * its clients see the widget pages of the windows on that daemon, never another's.
+ */
 export function serveRelay(base: string, token: string): () => void {
+  const origin = new URL(base).origin;
   let stopped = false;
   let socket: WebSocket | undefined;
   const connect = () => {
@@ -154,7 +161,9 @@ export function serveRelay(base: string, token: string): () => void {
       if (frame.open === true) {
         clients.set(
           number,
-          new Client((reply) => current.send(JSON.stringify({ client: number, message: JSON.stringify(reply) }))),
+          new Client(origin, (reply) =>
+            current.send(JSON.stringify({ client: number, message: JSON.stringify(reply) })),
+          ),
         );
       } else if (frame.closed === true) {
         clients.get(number)?.close();

@@ -15,7 +15,7 @@ import { Params } from "../kernel/errors.ts";
 import { RpcFailure } from "../rpc.ts";
 import { backgroundJob, followAgentJobs } from "./jobs/agents.ts";
 import { systemClock } from "./jobs/clock.ts";
-import { OUTPUT_CHARS } from "./jobs/contract.ts";
+import { AGENT_JOBS, type AgentJobIds, OUTPUT_CHARS } from "./jobs/contract.ts";
 import { DeclaredJobs } from "./jobs/declared.ts";
 import { JobEngine } from "./jobs/engine.ts";
 import { RunStore } from "./jobs/store.ts";
@@ -125,6 +125,10 @@ export function install(k: KernelContext): void {
       ...(startedBy === undefined ? {} : { startedBy }),
       ...(startedBy === undefined || toolCallId === undefined ? {} : { toolCallId }),
     });
+  });
+  k.methods.define(AGENT_JOBS, (_raw, call): AgentJobIds => {
+    if (call.principal.kind !== "agent") throw new RpcFailure("bad_request", `\`${AGENT_JOBS}\` is for thread hosts`);
+    return { jobIds: engine.startedBy(call.principal.threadId).map((job) => job.id) };
   });
   k.methods.define("jobs.kill", async (raw) => {
     const jobId = new Params("jobs.kill", raw).string("jobId");

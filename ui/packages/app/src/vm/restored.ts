@@ -52,8 +52,11 @@ function restoredRuns(transcript: readonly TranscriptEntry[]): ReadonlyMap<strin
       // Results held for the end of a run come together, as `results`.
       if (Array.isArray(details.results)) details.results.forEach(addResult);
       else addResult(details);
-    } else if (message.role === "custom" && message.customType === JOB_ENDED && typeof details.jobId === "string") {
-      jobs.set(details.jobId, details as JsonObject);
+    } else if (message.role === "custom" && message.customType === JOB_ENDED) {
+      // Ends held for the end of a run come together, as `jobs`.
+      for (const job of Array.isArray(details.jobs) ? details.jobs : [details]) {
+        if (isObject(job) && typeof job.jobId === "string") jobs.set(job.jobId, job as JsonObject);
+      }
     } else if (message.role === "toolResult") {
       if (message.toolName === TASK_WAIT && Array.isArray(details.results)) {
         details.results.forEach(addResult);

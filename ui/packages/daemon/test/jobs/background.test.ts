@@ -122,3 +122,35 @@ test("an agent reads a running job's output and kills it, and hears it was kille
   expect(JSON.stringify(inspected?.content)).toContain(`Background job ${jobId} (inspect) is running`);
   expect(state()?.tools.find((run) => run.tool_name === "job_start")?.background?.state).toBe("cancelled");
 }, 20_000);
+
+// spec: AGT-327
+test("a job that ended before job_wait is handed over by it, and never comes again as a message", async () => {
+  const { c, workspaceId } = await setup();
+  const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "fast" });
+  c.subscribe(threadTopic(thread.id));
+  const state = () => c.model.thread(thread.id)?.state;
+  await until(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
+  expect(lastAnswer(state())).toContain("fast-out");
+  // A message held back wrongly would start a turn once the run settled: one more call lets it show.
+  await c.call("thread.state", { threadId: thread.id });
+  const transcript = state()?.transcript ?? [];
+  expect(transcript.filter(({ message }) => message.role === "custom")).toEqual([]);
+  expect(lastAnswer(state())).toStartWith("waited:");
+}, 20_000);
+
+// spec: AGT-321
+test("after a restart of its host, job_wait without ids waits for the thread's jobs still running", async () => {
+  const { c, folder, workspaceId } = await setup();
+  const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "later" });
+  c.subscribe(threadTopic(thread.id));
+  const state = () => c.model.thread(thread.id)?.state;
+  await until(c, "the job to start", () => lastAnswer(state()) === "started");
+  await c.call("thread.restart", { threadId: thread.id });
+  await c.call("thread.prompt", { threadId: thread.id, text: "collect" });
+  await until(c, "the agent to wait", () =>
+    (state()?.tools ?? []).some((run) => run.tool_call_id === "call_collect" && run.status === "running"),
+  );
+  writeFileSync(join(folder, "go-later"), "");
+  await until(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
+  expect(lastAnswer(state())).toContain("later-out");
+}, 20_000);

@@ -2,14 +2,21 @@
  * Background jobs of an agent (AGT-320..AGT-326): `job_start` runs a shell command as a kernel job owned by the
  * thread (`jobs.start`) and returns at once, its tool run showing the job (PRT-351); `job_wait` blocks until one of
  * the awaited jobs ends; `job_output` reads one; `job_kill` stops one. A job that ends while nothing waits for it
- * wakes the agent: its result comes as a custom message (`omfp_job`) delivered as a follow-up, which starts a turn
- * when the agent is idle (AGT-324).
+ * wakes the session that started it: its result comes as a custom message (`omfp_job`) that starts a turn (AGT-324).
+ * While that session's run streams, the result is held until the run settled (the ends held then come as one message),
+ * so a `job_wait` of the run takes it instead and the session never reads it twice (AGT-327).
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { JobOutput, JobOutputParams } from "@omfp/protocol";
 import { Type } from "typebox";
-import { BACKGROUND_ENDED, type BackgroundEnded, RESULT_CHARS } from "../../features/jobs/contract.ts";
+import {
+  AGENT_JOBS,
+  type AgentJobIds,
+  BACKGROUND_ENDED,
+  type BackgroundEnded,
+  RESULT_CHARS,
+} from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 
 /** The custom message type of a job's result that wakes the agent. */
@@ -37,10 +44,12 @@ class Background {
   readonly jobs = new Map<string, Tracked>();
   /** The pending `job_wait` calls: the ids each waits for, and how to wake it. */
   readonly waiters = new Set<{ ids: ReadonlySet<string>; wake: () => void }>();
+  /** The sessions whose run streams: an end for them waits until it settled. */
+  readonly busy = new Set<ExtensionAPI>();
 
   constructor(readonly host: ThreadHostContext) {}
 
-  /** A job ended: the waiters for it hear it, otherwise the agent gets its result as a message. */
+  /** A job ended: the waiters for it hear it, else its session gets it as a message (once its run settled). */
   ended(job: BackgroundEnded): void {
     const tracked = this.jobs.get(job.jobId);
     if (tracked !== undefined) tracked.ended = job;
@@ -49,15 +58,33 @@ class Background {
       for (const waiter of waiters) waiter.wake();
       return;
     }
-    if (tracked?.reported === true) return;
-    if (tracked !== undefined) tracked.reported = true;
+    if (tracked === undefined) {
+      this.#send(this.pi, [{ job, name: undefined }]);
+      return;
+    }
+    if (!tracked.reported && !this.busy.has(tracked.pi)) this.flush(tracked.pi);
+  }
+
+  /** Sends `pi` the ends of its jobs not reported yet, as one message. */
+  flush(pi: ExtensionAPI): void {
+    const ends = [...this.jobs.values()].flatMap((tracked) => {
+      if (tracked.pi !== pi || tracked.reported || tracked.ended === undefined) return [];
+      tracked.reported = true;
+      return [{ job: tracked.ended, name: tracked.name }];
+    });
+    this.#send(pi, ends);
+  }
+
+  #send(pi: ExtensionAPI | undefined, ends: readonly { job: JobOutput; name: string | undefined }[]): void {
+    const [first] = ends;
+    if (first === undefined) return;
     // pi reports a failed delivery itself (the session going away): the agent reads the job with `job_output`.
-    (tracked?.pi ?? this.pi)?.sendMessage(
+    pi?.sendMessage(
       {
         customType: JOB_MESSAGE,
-        content: [{ type: "text", text: describe(job, tracked?.name) }],
+        content: [{ type: "text", text: ends.map(({ job, name }) => describe(job, name)).join("\n\n") }],
         display: true,
-        details: job,
+        details: ends.length === 1 ? first.job : { jobs: ends.map(({ job }) => job) },
       },
       { triggerTurn: true, deliverAs: "followUp" },
     );
@@ -66,6 +93,19 @@ class Background {
   async read(jobId: string, maxChars?: number): Promise<JobOutput> {
     const params: JobOutputParams = maxChars === undefined ? { jobId } : { jobId, maxChars };
     return (await this.host.callKernel("jobs.output", params)) as JobOutput;
+  }
+
+  /**
+   * The jobs `pi` waits for without naming them: its own whose end it has not read yet, and for the thread's own
+   * session the thread's running jobs the kernel knows (those of an earlier host of the thread included).
+   */
+  async awaited(pi: ExtensionAPI): Promise<string[]> {
+    const own = [...this.jobs].filter(([, job]) => job.pi === pi && !job.reported).map(([id]) => id);
+    if (pi !== this.pi) return own;
+    // A kernel without the method (a test's fake) knows no more than this host.
+    const known = (await this.host.callKernel(AGENT_JOBS, {}).catch(() => null)) as AgentJobIds | null;
+    const others = (known?.jobIds ?? []).filter((id) => !this.jobs.has(id));
+    return [...own, ...others];
   }
 }
 
@@ -160,9 +200,7 @@ function installTools(pi: ExtensionAPI, background: Background): void {
     parameters: waitParameters,
     async execute(_toolCallId, params, signal) {
       try {
-        const ids =
-          params.ids ??
-          [...background.jobs].filter(([, job]) => job.ended === undefined && job.pi === pi).map(([id]) => id);
+        const ids = params.ids ?? (await background.awaited(pi));
         if (ids.length === 0) return text("No background job of yours is running.");
         const timeoutMs = Math.min(params.timeoutMs ?? WAIT_DEFAULT_MS, WAIT_MAX_MS);
         const { promise: woken, resolve: wake } = Promise.withResolvers<void>();
@@ -233,6 +271,13 @@ export const backgroundFeature: ThreadFeature = {
     // The thread's session installs first; its subagents' sessions come later.
     background.pi ??= pi;
     installTools(pi, background);
+    pi.on("agent_start", () => {
+      background.busy.add(pi);
+    });
+    pi.on("agent_settled", () => {
+      background.busy.delete(pi);
+      background.flush(pi);
+    });
   },
   attach(host) {
     const background = backgroundOf(host);

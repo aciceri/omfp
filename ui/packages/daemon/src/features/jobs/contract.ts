@@ -9,6 +9,15 @@ import type { JobOutput } from "@omfp/protocol";
 /** Kernel → thread host: a job the thread's agent started ended (`BackgroundEnded` → `null`). */
 export const BACKGROUND_ENDED = "thread.background_ended";
 
+/** Thread host → kernel (`kernel.call`, as the thread's agent): `{}` → {@link AgentJobIds}, the running jobs the
+ * thread's agent started, known to the kernel across host restarts. */
+export const AGENT_JOBS = "jobs.agent_running";
+
+/** Result of {@link AGENT_JOBS}. */
+export interface AgentJobIds {
+  jobIds: string[];
+}
+
 /** Payload of {@link BACKGROUND_ENDED}: the ended job, its output cut to {@link RESULT_CHARS}. */
 export type BackgroundEnded = JobOutput;
 

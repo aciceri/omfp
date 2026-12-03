@@ -28,6 +28,13 @@ export interface ThreadSession {
   ready: ThreadReady;
 }
 
+/**
+ * pi's search tools (AGT-410), added to its default tools (`read`, `bash`, `edit`, `write`) of a thread's session and
+ * of the subagents that inherit its tools; as modifiers, they also reach a resumed session whose recorded tools lack
+ * them. They run `rg` and `fd` from `PATH`: with `PI_OFFLINE` pi never downloads them.
+ */
+export const SEARCH_TOOLS: readonly string[] = ["+grep", "+find", "+ls"];
+
 /** Creates the session of `host.init`, its inline extension installing `features` in order. */
 export async function createThreadSession(
   host: ThreadHostContext,
@@ -64,6 +71,7 @@ export async function createThreadSession(
     settingsManager,
     resourceLoader,
     sessionManager,
+    tools: [...SEARCH_TOOLS],
   });
   return { session, ready: { sessionId: session.sessionId, sessionFile, resumed } };
 }

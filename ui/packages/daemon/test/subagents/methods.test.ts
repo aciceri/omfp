@@ -95,7 +95,7 @@ test("thread.subagents lists a running host's subagents; transcripts read by off
   );
 
   const first = (await client.call("thread.subagent_messages", { threadId: thread.id, subagentId: "Alpha" })) as Page;
-  expect(texts(first)).toEqual(["user: say alpha", "assistant: alpha (shared context: true)"]);
+  expect(texts(first)).toEqual(["user: say alpha", "assistant: alpha (shared context: true; search tools: true)"]);
   expect(first.reset).toBeUndefined();
   const next = (await client.call("thread.subagent_messages", {
     threadId: thread.id,

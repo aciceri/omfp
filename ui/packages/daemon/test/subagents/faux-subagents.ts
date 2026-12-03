@@ -80,8 +80,11 @@ const reply: FauxResponseFactory = (context) => {
           { agent: "scout", task: "say beta" },
         ],
       });
-    case "say alpha":
-      return fauxAssistantMessage(`alpha (shared context: ${system(context).prompt.includes("SHARED-CONTEXT")})`);
+    case "say alpha": {
+      const shared = system(context).prompt.includes("SHARED-CONTEXT");
+      const search = ["find", "grep", "ls"].every((name) => toolNames(context).includes(name));
+      return fauxAssistantMessage(`alpha (shared context: ${shared}; search tools: ${search})`);
+    }
     case "say beta":
       return fauxAssistantMessage(`beta tools ${toolNames(context).join(",")}`);
     case "spawn deeper":

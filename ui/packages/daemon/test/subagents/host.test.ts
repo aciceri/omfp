@@ -183,11 +183,13 @@ async function start(prompt: string) {
 // spec: AGT-382
 // spec: PRT-390
 // spec: PRT-391
+// spec: AGT-410
 test("a task call starts two subagents in parallel; both finish and wake their parent with their results", async () => {
   const t = await start("spawn two");
   const { state, text } = await answer(t, "parent saw 2");
   expect(text).toContain("Subagent `Alpha` (task) completed");
-  expect(text).toContain("alpha (shared context: true)");
+  // A `task` subagent inherits the thread's tools, pi's search tools included.
+  expect(text).toContain("alpha (shared context: true; search tools: true)");
   expect(text).toContain("Subagent `scout-2` (scout) completed");
   expect(text).toContain("beta tools find,grep,ls,read");
   // The task call answered at once, before either subagent ended.

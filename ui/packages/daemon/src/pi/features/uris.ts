@@ -1,11 +1,13 @@
 /**
- * Internal URLs of a thread's file tools (DMN-1020): pi's `read`, `write` and `edit`, registered again under their own
- * names around pi's own definitions (an extension tool replaces the built-in of the same name), so they also take
+ * Internal URLs of a thread's file tools (DMN-1020, AGT-410): pi's `read`, `write` and `edit`, and its search tools
+ * `grep`, `find` and `ls`, registered again under their own names around pi's own definitions (an extension tool
+ * replaces the built-in of the same name), so they also take
  *
  * - `local://<name>`: the thread's shared artifacts folder, `<sessionDir>/local/` (plans, notes, reports the agent and
- *   its subagents hand each other), read and written like files (`local://` alone lists it);
- * - `omfp://…` (read only): omfp's docs, the method catalogue and the built-in widgets' sources, which the kernel
+ *   its subagents hand each other), read, written and searched like files (`local://` alone lists it with `read`);
+ * - `omfp://…` (`read` only): omfp's docs, the method catalogue and the built-in widgets' sources, which the kernel
  *   serves (`agents.read`, `features/agents/uris.ts`); `offset` (1-based line) and `limit` (lines) page through them.
+ *   The other tools refuse it.
  *
  * Every other path is pi's built-in behavior.
  */
@@ -15,6 +17,9 @@ import { join, relative, resolve, sep } from "node:path";
 import {
   type AgentToolResult,
   createEditToolDefinition,
+  createFindToolDefinition,
+  createGrepToolDefinition,
+  createLsToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
   type ReadToolDetails,
@@ -36,7 +41,10 @@ export function localDir(host: ThreadHostContext): string {
   return join(host.init.sessionDir, "local");
 }
 
-/** `definition` with its `path` argument's `local://` URLs mapped into the thread's folder (made on first use). */
+/**
+ * `definition` with its `path` argument's `local://` URLs mapped into the thread's folder (made on first use) and
+ * `omfp://` URLs refused (`read` answers them before this).
+ */
 function withLocal<P extends TSchema, D>(
   host: ThreadHostContext,
   definition: ToolDefinition<P, D>,
@@ -47,6 +55,9 @@ function withLocal<P extends TSchema, D>(
     description: `${definition.description}\n\n${note}`,
     execute(toolCallId, params, signal, onUpdate, ctx) {
       const path = typeof params === "object" && params !== null && "path" in params ? params.path : undefined;
+      if (typeof path === "string" && path.startsWith(OMFP_SCHEME)) {
+        return Promise.reject(new Error(`${path} is omfp's read-only docs: read it with read`));
+      }
       if (typeof path !== "string" || !path.startsWith(LOCAL_SCHEME)) {
         return definition.execute(toolCallId, params, signal, onUpdate, ctx);
       }
@@ -99,6 +110,9 @@ const LOCAL_NOTE =
   "`local://<name>` is this thread's shared artifacts folder (plans, notes, reports to hand subagents or keep for " +
   "later), kept with the thread's session.";
 
+/** What the search tools add to pi's descriptions: their `path` may be `local://`. */
+const SEARCH_NOTE = "`path` may be `local://`, this thread's shared artifacts folder.";
+
 export const uris: ThreadFeature = {
   name: "uris",
   extension(pi, host) {
@@ -118,5 +132,8 @@ export const uris: ThreadFeature = {
     });
     pi.registerTool(withLocal(host, createWriteToolDefinition(cwd), LOCAL_NOTE));
     pi.registerTool(withLocal(host, createEditToolDefinition(cwd), LOCAL_NOTE));
+    pi.registerTool(withLocal(host, createGrepToolDefinition(cwd), SEARCH_NOTE));
+    pi.registerTool(withLocal(host, createFindToolDefinition(cwd), SEARCH_NOTE));
+    pi.registerTool(withLocal(host, createLsToolDefinition(cwd), SEARCH_NOTE));
   },
 };

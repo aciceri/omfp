@@ -40,6 +40,36 @@ test("local:// is the thread's own folder for read, write and edit", async () =>
   expect(escaped?.text).toContain("leaves the thread's local:// folder");
 });
 
+// spec: AGT-410
+test("pi's grep, find and ls search the workspace and local://, and refuse omfp://", async () => {
+  const a = await started({ "src/hello.ts": "export const greeting = 'needle-42';\n" });
+  const thread = await newThread(a);
+  const [grep, find, ls] = await callTools(a, thread, [
+    { name: "grep", args: { pattern: "needle-42" } },
+    { name: "find", args: { pattern: "*.ts" } },
+    { name: "ls", args: { path: "src" } },
+  ]);
+  expect(grep).toMatchObject({ isError: false });
+  expect(grep?.text).toContain("src/hello.ts");
+  expect(find).toMatchObject({ isError: false });
+  expect(find?.text).toContain("src/hello.ts");
+  expect(ls).toMatchObject({ isError: false });
+  expect(ls?.text).toContain("hello.ts");
+  await callTools(a, thread, [{ name: "write", args: { path: "local://notes/plan.md", content: "step needle\n" } }]);
+  const [grepLocal, findLocal, lsLocal, omfp] = await callTools(a, thread, [
+    { name: "grep", args: { pattern: "step needle", path: "local://" } },
+    { name: "find", args: { pattern: "*.md", path: "local://" } },
+    { name: "ls", args: { path: "local://notes" } },
+    { name: "ls", args: { path: "omfp://docs" } },
+  ]);
+  expect(grepLocal?.text).toContain("plan.md");
+  expect(grepLocal?.text).not.toContain("hello.ts");
+  expect(findLocal?.text).toContain("notes/plan.md");
+  expect(lsLocal?.text).toContain("plan.md");
+  expect(omfp?.isError).toBe(true);
+  expect(omfp?.text).toContain("read it with read");
+});
+
 // spec: DMN-1021, AGT-347
 test("omfp:// reads the docs index, the docs and the method catalogue, paged by lines", async () => {
   const a = await started();

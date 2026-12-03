@@ -37,7 +37,7 @@ import type {
 import { RpcFailure } from "../../../rpc.ts";
 import { extensionErrorEvent, promptFailureEvent } from "../../adapter.ts";
 import type { ThreadFeature, ThreadHostContext } from "../../feature.ts";
-import { bindThreadSession } from "../../session.ts";
+import { bindThreadSession, SEARCH_TOOLS } from "../../session.ts";
 import { type AgentDefinition, DEFAULT_AGENT, discoverAgents } from "./agents.ts";
 import {
   heldWork,
@@ -423,7 +423,8 @@ export class Subagents {
     });
     await resourceLoader.reload();
     const sessionManager = SessionManager.create(init.cwd, join(init.sessionDir, SUBAGENT_SESSIONS, subagent.id));
-    const tools = subagent.definition.tools;
+    // An agent kind's `tools` is its whole tool set; without one it gets the thread's (pi's defaults and search tools).
+    const tools = subagent.definition.tools ?? [...SEARCH_TOOLS];
     ({ session } = await createAgentSession({
       cwd: init.cwd,
       agentDir: init.agentDir,
@@ -432,7 +433,7 @@ export class Subagents {
       settingsManager,
       resourceLoader,
       sessionManager,
-      ...(tools === undefined ? {} : { tools }),
+      tools,
     }));
     subagent.session = session;
     subagent.sessionFile = sessionManager.getSessionFile();

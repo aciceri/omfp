@@ -45,13 +45,19 @@ export class SettledTimes {
   readonly #start = Date.now();
 
   constructor(k: KernelContext) {
-    onPromptAccepted(k, (thread, promptId) => {
+    onPromptAccepted(k, (thread, { promptId, handled }) => {
       let prompts = this.#prompts.get(thread.id);
       if (prompts === undefined) {
         prompts = { running: new Set(), ended: new Map() };
         this.#prompts.set(thread.id, prompts);
       }
-      prompts.running.add(promptId);
+      if (handled !== true) {
+        prompts.running.add(promptId);
+        return;
+      }
+      // No run of the agent follows (a local command): it is done, and the thread settled with it.
+      prompts.ended.set(promptId, "done");
+      this.#at.set(thread.id, Date.now());
     });
     k.threads.onEvent((thread, event) => {
       if (event.kind === "pi" && event.event.type === "agent_settled") {

@@ -26,7 +26,7 @@ import { dirname } from "node:path";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ThreadState } from "@omfp/core";
 import type { PromptBehavior, PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
-import type { PromptParams } from "../contracts.ts";
+import type { PromptAccepted, PromptParams } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
@@ -50,15 +50,15 @@ const MODELS_CURRENT = "models.current";
 const PLACEHOLDER_WORDS = 6;
 const PLACEHOLDER_CHARS = 48;
 
-type PromptListener = (thread: ThreadRuntime, promptId: string) => void;
+type PromptListener = (thread: ThreadRuntime, accepted: PromptAccepted) => void;
 
 /** The listeners of {@link onPromptAccepted}, per kernel. */
 const promptListeners = new WeakMap<KernelContext, Set<PromptListener>>();
 
 /**
- * Calls `listener` with every prompt a thread's host accepted for a run of its agent through `thread.prompt`,
- * `threads.create`'s first message or `thread.resume`, with the `promptId` answered, until the returned function is
- * called.
+ * Calls `listener` with every prompt a thread's host accepted through `thread.prompt`, `threads.create`'s first
+ * message or `thread.resume`, with the `promptId` answered and whether pi `handled` it without a run of the agent,
+ * until the returned function is called.
  */
 export function onPromptAccepted(k: KernelContext, listener: PromptListener): () => void {
   let listeners = promptListeners.get(k);
@@ -71,9 +71,9 @@ export function onPromptAccepted(k: KernelContext, listener: PromptListener): ()
   return () => registered.delete(listener);
 }
 
-/** Tells the {@link onPromptAccepted} listeners that `thread`'s host accepted the prompt `promptId`. */
-export function promptAccepted(k: KernelContext, thread: ThreadRuntime, promptId: string): void {
-  for (const listener of promptListeners.get(k) ?? []) listener(thread, promptId);
+/** Tells the {@link onPromptAccepted} listeners that `thread`'s host accepted a prompt (once it is admitted). */
+export function promptAccepted(k: KernelContext, thread: ThreadRuntime, accepted: PromptAccepted): void {
+  for (const listener of promptListeners.get(k) ?? []) listener(thread, accepted);
 }
 
 /** The listeners of {@link onWindowMessage}, per kernel. */
@@ -117,18 +117,18 @@ export function checkChildDepth(parent: ThreadRuntime): void {
 
 /**
  * Sends `text` as a prompt to `thread`'s agent (its host started first when needed) and admits it; `onPromptAccepted`
- * listeners hear it. Answers its `promptId`.
+ * listeners hear it once admitted. Answers what the host accepted.
  */
 export async function promptThread(
   k: KernelContext,
   thread: ThreadRuntime,
   params: PromptParams,
   call?: CallContext,
-): Promise<string> {
-  const { promptId } = await thread.prompt(params);
-  promptAccepted(k, thread, promptId);
+): Promise<PromptAccepted> {
+  const accepted = await thread.prompt(params);
   admitMessage(k, thread, params.text, call);
-  return promptId;
+  promptAccepted(k, thread, accepted);
+  return accepted;
 }
 
 export function install(k: KernelContext): void {
@@ -325,8 +325,8 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
     ...(images === undefined ? {} : { images }),
     ...(behavior === undefined ? {} : { behavior: behavior as PromptBehavior }),
   };
-  const promptId = await promptThread(k, thread, sent, call);
-  return { agentInvoked: true, promptId };
+  const { promptId, handled } = await promptThread(k, thread, sent, call);
+  return { agentInvoked: handled !== true, promptId };
 }
 
 /** The thread's state, with the session's `model` and `thinkingLevel` (what the chat header shows). */

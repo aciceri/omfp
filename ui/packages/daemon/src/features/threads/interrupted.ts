@@ -12,6 +12,7 @@
  * past it the mark stays for the user.
  */
 
+import type { PromptAccepted } from "../../contracts.ts";
 import type { KernelContext } from "../../kernel/context.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
@@ -136,7 +137,7 @@ export async function resume(k: KernelContext, thread: ThreadRuntime): Promise<{
     .get({ id: thread.id });
   const cause: Cause = row?.cause === "crash" ? "crash" : "daemon_stop";
   clearInterrupted(k, thread);
-  let accepted: { promptId: string };
+  let accepted: PromptAccepted;
   try {
     accepted = await thread.prompt({
       text: cause === "crash" ? CRASH_RESUME_NOTICE : RESUME_NOTICE,
@@ -146,7 +147,7 @@ export async function resume(k: KernelContext, thread: ThreadRuntime): Promise<{
     mark(k, thread, cause, at);
     throw error;
   }
-  promptAccepted(k, thread, accepted.promptId);
+  promptAccepted(k, thread, accepted);
   return accepted;
 }
 

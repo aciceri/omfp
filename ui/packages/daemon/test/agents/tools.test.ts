@@ -316,6 +316,22 @@ test("omfp_thread_wait with a promptId waits for that prompt's run, whatever the
   expect(waited.lastAssistantText).toStartWith("results: ");
 });
 
+// spec: AGT-345
+test("a local command runs no turn: omfp_thread_wait answers done at once, by its promptId or by the thread", async () => {
+  const a = await started();
+  const waiter = await newThread(a);
+  const other = await newThread(a);
+  // pi's MCP extension handles `/mcp` itself: no run of the agent follows.
+  const command = await a.client.call("thread.prompt", { threadId: other, text: "/mcp" });
+  expect(command.agentInvoked).toBe(false);
+  const [byPrompt, byThread] = await callTools(a, waiter, [
+    { name: "omfp_thread_wait", args: { threadId: other, promptId: command.promptId, timeoutSeconds: 5 } },
+    { name: "omfp_thread_wait", args: { threadId: other, timeoutSeconds: 5 } },
+  ]);
+  expect(JSON.parse(byPrompt?.text ?? "")).toMatchObject({ threadId: other, status: "done" });
+  expect(JSON.parse(byThread?.text ?? "")).toMatchObject({ threadId: other, status: "done" });
+});
+
 // spec: PRT-451, PRT-452
 test("the agents' methods refuse a window; the catalogue lists only those that are protocol methods", async () => {
   const a = await started();

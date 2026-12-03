@@ -86,7 +86,7 @@ function prompt(session: AgentSession, params: PromptParams, send: (event: Threa
         if (disposition === "queued" && params.behavior !== undefined) {
           noteQueued(session, params.behavior === "steer" ? "steering" : "followUp", params.images);
         }
-        answer.resolve(accepted);
+        answer.resolve(disposition === "handled" ? { ...accepted, handled: true } : accepted);
       },
     })
     .catch((error: unknown) => {

@@ -360,7 +360,7 @@ class Subagents {
     await Promise.all(
       started.map(async ({ thread, child }) => {
         try {
-          child.promptId = await promptThread(this.k, thread, { text: child.task });
+          child.promptId = (await promptThread(this.k, thread, { text: child.task })).promptId;
           child.begun = true;
           this.#check(child, thread);
         } catch (error) {

@@ -8,8 +8,8 @@
  * writes stay in the folder (DMN-313).
  */
 
-import { createHash } from "node:crypto";
-import { chmodSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, linkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { type FileHandle, lstat, open, readlink, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import type { FileContent, FileKind, FileWritten } from "@omfp/protocol";
@@ -376,40 +376,81 @@ async function newFileTarget(full: string, path: string): Promise<string> {
  * keeps the file's permissions, goes through links and creates no folder. A path outside the folder is refused,
  * absolute or not, before the disk is touched (DMN-313).
  */
-export async function writeFile(
+export function writeFile(
   folder: string,
   path: string,
   content: string,
   expectedHash: string | undefined,
 ): Promise<FileWritten> {
   const resolved = resolve(folder, path);
-  if ("outside" in resolved) throw fail.readOnly(path);
+  if ("outside" in resolved) return Promise.reject(fail.readOnly(path));
   const full = join(folder, resolved.inside);
-  let target: string;
-  let mode: number | undefined;
-  const existing = await canonical(full);
-  if (existing !== undefined) {
-    await checkReadable(existing, path);
-    const current = await scan(existing, 0);
-    if (expectedHash === undefined) throw fail.changed(`${path} already exists`);
-    if (expectedHash !== current.hash) throw fail.changed(`${path} changed on disk since it was read`);
-    target = existing;
-    mode = statSync(existing).mode & 0o7777;
-  } else {
-    if (expectedHash !== undefined) throw fail.changed(`${path} no longer exists`);
-    target = await newFileTarget(full, path);
-  }
-  const bytes = Buffer.from(content, "utf8");
-  replaceFile(target, bytes, mode);
-  return { path: resolved.inside, hash: sha1(bytes), size: bytes.length };
+  return serialized(full, async () => {
+    const existing = await canonical(full);
+    const bytes = Buffer.from(content, "utf8");
+    if (existing !== undefined) {
+      await checkReadable(existing, path);
+      const current = await scan(existing, 0);
+      if (expectedHash === undefined) throw fail.changed(`${path} already exists`);
+      if (expectedHash !== current.hash) throw fail.changed(`${path} changed on disk since it was read`);
+      replaceFile(existing, bytes, statSync(existing).mode & 0o7777);
+    } else {
+      if (expectedHash !== undefined) throw fail.changed(`${path} no longer exists`);
+      createFile(await newFileTarget(full, path), bytes, path);
+    }
+    return { path: resolved.inside, hash: sha1(bytes), size: bytes.length };
+  });
 }
 
-/** Writes `bytes` to a temporary file next to `target` and renames it over it, with `mode` when given. */
-function replaceFile(target: string, bytes: Uint8Array, mode: number | undefined): void {
-  const temporary = join(dirname(target), `.${basename(target)}.${process.pid}.${Date.now()}.tmp`);
+/** The write running or queued last for each path: the next one of the same path starts after it. */
+const writing = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs `work` after every earlier write of `key` settled, so the check of a write (the file's hash, or its absence)
+ * and its replacement are never interleaved with another write of the same path in this daemon.
+ */
+function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const result = (writing.get(key) ?? Promise.resolve()).then(work);
+  const settled = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  writing.set(key, settled);
+  void settled.then(() => {
+    if (writing.get(key) === settled) writing.delete(key);
+  });
+  return result;
+}
+
+/** A temporary file next to `target`, unique even for writes started in the same millisecond. */
+function temporaryFor(target: string): string {
+  return join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+}
+
+/**
+ * Creates `target` holding `bytes`, whole or not at all: the bytes go to a temporary file hard-linked to `target`,
+ * which fails when `target` exists (made by anyone since the check, another process included) instead of replacing
+ * it: `conflict`.
+ */
+function createFile(target: string, bytes: Uint8Array, path: string): void {
+  const temporary = temporaryFor(target);
   try {
     writeFileSync(temporary, bytes, { flag: "wx" });
-    if (mode !== undefined) chmodSync(temporary, mode);
+    linkSync(temporary, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw fail.changed(`${path} already exists`);
+    throw error;
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+/** Writes `bytes` to a temporary file next to `target` and renames it over it, with `mode`. */
+function replaceFile(target: string, bytes: Uint8Array, mode: number): void {
+  const temporary = temporaryFor(target);
+  try {
+    writeFileSync(temporary, bytes, { flag: "wx" });
+    chmodSync(temporary, mode);
     renameSync(temporary, target);
   } catch (error) {
     rmSync(temporary, { force: true });

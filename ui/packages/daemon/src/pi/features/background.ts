@@ -51,18 +51,25 @@ class Background {
 
   /** A job ended: the waiters for it hear it, else its session gets it as a message (once its run settled). */
   ended(job: BackgroundEnded): void {
-    const tracked = this.jobs.get(job.jobId);
-    if (tracked !== undefined) tracked.ended = job;
+    // A job this host did not start (an earlier host of the thread did) belongs to the thread's own session.
+    const tracked = this.track(job.jobId, job.command, this.pi);
+    if (tracked === undefined) return;
+    tracked.ended = job;
     const waiters = [...this.waiters].filter((waiter) => waiter.ids.has(job.jobId));
     if (waiters.length > 0) {
       for (const waiter of waiters) waiter.wake();
       return;
     }
-    if (tracked === undefined) {
-      this.#send(this.pi, [{ job, name: undefined }]);
-      return;
-    }
     if (!tracked.reported && !this.busy.has(tracked.pi)) this.flush(tracked.pi);
+  }
+
+  /** The tracking of job `jobId`, a new one for `pi` when this host did not track it; none without a session. */
+  track(jobId: string, command: string, pi: ExtensionAPI | undefined): Tracked | undefined {
+    const known = this.jobs.get(jobId);
+    if (known !== undefined || pi === undefined) return known;
+    const tracked: Tracked = { command, name: undefined, ended: undefined, reported: false, pi };
+    this.jobs.set(jobId, tracked);
+    return tracked;
   }
 
   /** Sends `pi` the ends of its jobs not reported yet, as one message. */
@@ -100,11 +107,12 @@ class Background {
    * session the thread's running jobs the kernel knows (those of an earlier host of the thread included).
    */
   async awaited(pi: ExtensionAPI): Promise<string[]> {
-    const own = [...this.jobs].filter(([, job]) => job.pi === pi && !job.reported).map(([id]) => id);
-    if (pi !== this.pi) return own;
     // A kernel without the method (a test's fake) knows no more than this host.
-    const known = (await this.host.callKernel(AGENT_JOBS, {}).catch(() => null)) as AgentJobIds | null;
-    const others = (known?.jobIds ?? []).filter((id) => !this.jobs.has(id));
+    const known = pi === this.pi ? await this.host.callKernel(AGENT_JOBS, {}).catch(() => null) : null;
+    // After the kernel's answer: an end it no longer lists had its notice come first on the same port, so it is
+    // tracked by now.
+    const own = [...this.jobs].filter(([, job]) => job.pi === pi && !job.reported).map(([id]) => id);
+    const others = ((known as AgentJobIds | null)?.jobIds ?? []).filter((id) => !this.jobs.has(id));
     return [...own, ...others];
   }
 }
@@ -220,7 +228,8 @@ function installTools(pi: ExtensionAPI, background: Background): void {
         const ended = jobs.filter((job) => job.state !== "running");
         const running = jobs.filter((job) => job.state === "running");
         for (const job of ended) {
-          const tracked = background.jobs.get(job.jobId);
+          // Tracked from now on if it was not, so a notice of its end coming later does not report it again.
+          const tracked = background.track(job.jobId, job.command, pi);
           if (tracked !== undefined) tracked.reported = true;
         }
         const parts = ended.map((job) => describe(job, background.jobs.get(job.jobId)?.name));

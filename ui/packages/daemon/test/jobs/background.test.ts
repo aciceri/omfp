@@ -150,7 +150,12 @@ test("after a restart of its host, job_wait without ids waits for the thread's j
   await until(c, "the agent to wait", () =>
     (state()?.tools ?? []).some((run) => run.tool_call_id === "call_collect" && run.status === "running"),
   );
+  // Released while `job_wait` may still be asking the kernel for the thread's jobs: every order ends the same way.
   writeFileSync(join(folder, "go-later"), "");
   await until(c, "the agent's answer", () => lastAnswer(state())?.startsWith("waited:") === true);
   expect(lastAnswer(state())).toContain("later-out");
+  // Its end is reported once: a message held back would start a turn once the run settled.
+  await c.call("thread.state", { threadId: thread.id });
+  expect((state()?.transcript ?? []).filter(({ message }) => message.role === "custom")).toEqual([]);
+  expect(lastAnswer(state())).toStartWith("waited:");
 }, 20_000);

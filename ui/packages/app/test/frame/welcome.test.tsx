@@ -61,7 +61,7 @@ describe("the first run", () => {
     const welcome = screen.getByTestId("welcome");
     expect(welcome.querySelector("h1")?.textContent).toBe("Welcome to omfp");
     expect(screen.getByTestId("welcome-why").textContent).toBe(
-      "oh-my-pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
+      "pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
     );
     // The API key file shows once the daemon named it.
     expect(screen.queryAllByTestId("welcome-keys").length).toBe(0);
@@ -94,7 +94,7 @@ describe("the first run", () => {
       recheck?.resolve({ models: 0, keysFile: "/home/me/.omfp/omp/agent/.env" });
       await Promise.resolve();
     });
-    expect(screen.getByTestId("welcome-keys-none").textContent).toBe("Still no model oh-my-pi can use.");
+    expect(screen.getByTestId("welcome-keys-none").textContent).toBe("Still no model pi can use.");
     expect(screen.getByTestId("welcome-keys-check").dataset.pending).toBeUndefined();
   });
 
@@ -235,7 +235,7 @@ describe("the first run", () => {
       second?.resolve({ providers: [{ providerId: "openai", oauth: false }] });
       await Promise.resolve();
     });
-    expect(screen.getByTestId("welcome-import").textContent).toBe("Use my oh-my-pi logins (openai)");
+    expect(screen.getByTestId("welcome-import").textContent).toBe("Use my pi logins (openai)");
   });
 
   // spec: UI-505
@@ -247,13 +247,10 @@ describe("the first run", () => {
       ],
     }));
     const button = await screen.findByTestId("welcome-import");
-    expect([button.textContent, button.dataset.variant]).toEqual([
-      "Use my oh-my-pi logins (anthropic, openai)",
-      "secondary",
-    ]);
+    expect([button.textContent, button.dataset.variant]).toEqual(["Use my pi logins (anthropic, openai)", "secondary"]);
     expect(screen.getByTestId("welcome-login").dataset.variant).toBe("primary");
     const note = screen.getByTestId("welcome-import-note");
-    expect(note.textContent).toBe("Copies only oh-my-pi's logins, nothing else.");
+    expect(note.textContent).toBe("Copies only pi's logins, nothing else.");
     expect(button.getAttribute("aria-describedby")).toBe(note.id);
     expect(note.id).not.toBe("");
 
@@ -266,7 +263,7 @@ describe("the first run", () => {
     }));
     await screen.findByTestId("welcome-import");
     expect(screen.getByTestId("welcome-import-note").textContent).toBe(
-      "Copies only oh-my-pi's logins, nothing else. A browser login then lives in both apps: if one of them gets signed out, log in there again.",
+      "Copies only pi's logins, nothing else. A browser login then lives in both apps: if one of them gets signed out, log in there again.",
     );
   });
 
@@ -284,7 +281,7 @@ describe("the first run", () => {
       copy?.resolve({ providers: [{ providerId: "anthropic", oauth: false }] });
       await Promise.resolve();
     });
-    expect(test.host.window.get(SUCCESSES).map((shown) => shown.text)).toEqual(["Copied oh-my-pi's logins: anthropic"]);
+    expect(test.host.window.get(SUCCESSES).map((shown) => shown.text)).toEqual(["Copied pi's logins: anthropic"]);
     expect(screen.getByTestId("welcome-import").dataset.pending).toBeUndefined();
   });
 });

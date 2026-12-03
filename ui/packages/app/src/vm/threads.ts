@@ -232,6 +232,30 @@ export function focusAfterRemoval(before: readonly Section[], after: readonly Se
 }
 
 /**
+ * The thread the window shows once the selected `threadId` is archived or deleted (UI-1023): the next active thread of
+ * its workspace in the left column's order (`position`), else the previous one, never a job's thread (listed under its
+ * job, UI-992); `undefined` when none is left there.
+ */
+export function selectionAfterClosing(threads: Iterable<ThreadSummary>, threadId: string): string | undefined {
+  const all = [...threads];
+  const workspaceId = all.find((thread) => thread.id === threadId)?.workspaceId;
+  const listed = all
+    .filter(
+      (thread) =>
+        thread.workspaceId === workspaceId &&
+        (thread.id === threadId || (!isArchived(thread) && thread.provenance.createdBy.kind !== "job")),
+    )
+    .sort((a, b) => a.position - b.position)
+    .map((thread) => thread.id);
+  return (
+    neighbour(
+      listed,
+      listed.filter((id) => id !== threadId),
+    ) ?? undefined
+  );
+}
+
+/**
  * Every workspace with its threads (UI-020), in the daemon's order (`position`, UI-620; equal ones by name); while
  * filtering, only threads that match and only workspaces with one (UI-022). Threads of an unknown workspace are not
  * listed; the threads of a declared job (`declared`) are listed under its row instead, unless they match a filter

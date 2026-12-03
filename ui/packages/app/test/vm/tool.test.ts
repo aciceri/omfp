@@ -157,6 +157,8 @@ describe("tool cards", () => {
       toolCard("c1", { type: "toolCall", name, arguments: args }, undefined, undefined, undefined).summary;
     expect(summary("write", { path: "repo/AGENTS.md", content: "Marker: one\nEdited.\n" })).toBe("");
     expect(summary("bash", { command: "git -C repo status --short", timeout: 30 })).toBe("timeout: 30");
+    // A job's card is a bash card showing its command: the header keeps its name.
+    expect(summary("job_start", { command: "sleep 3; echo done", name: "sleep-echo" })).toBe("name: sleep-echo");
     expect(summary("read", { path: "repo/AGENTS.md", limit: 5 })).toBe("limit: 5");
     expect(summary("edit", { path: "repo/a.rs", input: "[repo/a.rs#1A2B]\nPUT 1.=1:\n+x" })).toBe("");
     expect(summary("grep", { pattern: "Edited", path: "repo" })).toBe("path: repo");

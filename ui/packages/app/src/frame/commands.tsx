@@ -36,7 +36,6 @@ import {
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
 import { applyUserTheme, effectiveTheme, THEME_ATTRIBUTE, userTheme } from "../theme/theme.ts";
-import { COMPACT_MODES, parseCompact } from "../vm/compaction.ts";
 import { displayTitle, isArchived, nextNeedingAttention, spawnerOf } from "../vm/threads.ts";
 import { DENSITIES, parseSet, parseTheme, SET_KEYS, themeArgs, VOICES } from "./set.ts";
 
@@ -368,19 +367,14 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     enabled: (args) => targetSummary(args) !== undefined,
     run: onTarget(conversation.export),
   });
-  // `:compact [mode] [focus]`, read as omp's `/compact` reads it; `/compact` runs it too (UI-910, UI-913, UI-976).
+  // `:compact [focus]`: pi's compaction with the words as the summary's focus; `/compact` runs it too (UI-910, UI-976).
   useCommand({
     id: "thread.compact",
     title: titles.compact,
     description: titles.compactDescription,
     aliases: ["compact"],
     enabled: () => live() && supports(host, "thread.compact"),
-    args: (before) => (before.length === 0 ? [...COMPACT_MODES] : []),
-    run: (args) =>
-      onSelected((threadId) => {
-        const { mode, focus } = parseCompact(args.join(" "));
-        return actions.compact(threadId, focus, mode);
-      })(),
+    run: (args) => onSelected((threadId) => actions.compact(threadId, args.join(" ")))(),
   });
   // `:mute` (UI-530): Space and the Mute button of the live panel (UI-183), for the `:` line, the phone's commands
   // sheet (UI-462) and keymap.json.

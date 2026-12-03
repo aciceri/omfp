@@ -109,6 +109,9 @@ export function MessageRow({
       name={name}
       continues={continues}
       error={error}
+      note={
+        view.interrupted === true ? <span data-testid="message-interrupted">{text.interruptedReply}</span> : undefined
+      }
       {...(actions === undefined ? {} : { actions })}
     >
       {blocks}

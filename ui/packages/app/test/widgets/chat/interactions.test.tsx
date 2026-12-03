@@ -236,6 +236,9 @@ describe("interactions", () => {
     expect(card.getAttribute("aria-label")).toBe("Deploy");
     expect(screen.getByTestId("countdown").textContent).toBe("0:30");
     const form = within(card).getByTestId("form-form");
+    // The legend that titles the card shows once, on its border: in the form only for screen readers.
+    expect(form.querySelector("legend")?.textContent).toBe("Deploy");
+    expect(form.querySelector("legend")?.classList.contains("omfp-visually-hidden")).toBe(true);
     const intro = within(form).getAllByTestId("form-text")[0];
     expect(intro?.innerHTML).toBe(
       "<span>Pick a </span><strong>region</strong><span><br>for the </span><code>api</code>",

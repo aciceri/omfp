@@ -415,6 +415,13 @@
     block-size: var(--omfp-ic-sm);
   }
 
+  .omfp-msg__note {
+    margin: 0;
+    font-size: var(--omfp-fs-xs);
+    font-style: italic;
+    color: var(--omfp-on-surface-variant);
+  }
+
   .omfp-input-box {
     display: flex;
     align-items: center;

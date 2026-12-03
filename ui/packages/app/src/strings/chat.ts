@@ -17,6 +17,8 @@ export const chat = {
   roleUser: "You",
   roleAssistant: "Assistant",
   steeringMark: "steering",
+  /** Under a reply the user aborted (pi's `aborted` stop), in place of an error. */
+  interruptedReply: "Interrupted",
   thinkingLive: "Thinking…",
   thought: "Thought",
   redactedThinking: "(redacted by the provider)",
@@ -129,7 +131,7 @@ export const chat = {
     noIssues: "No issues",
     /** Where omp looks for language servers (UI-918). */
     serverEnvironment:
-      "oh-my-pi starts language servers from the omfp daemon's environment (its PATH), not from your shell: install the server where the daemon runs.",
+      "Language servers start from the omfp daemon's environment (its PATH), not from your shell: install the server where the daemon runs.",
     commands: "Commands run",
     notApplied: "Preview: nothing was changed",
     /** A symbol rename whose call named no old name (UI-919). */
@@ -175,12 +177,12 @@ export const chat = {
     /** UI-347 when a URL's sign-in returns to omp's loopback listener: its address can be pasted (UI-761). */
     relayNote:
       "OAuth sign-ins send the browser back to a loopback address (localhost) on the daemon's host: if the daemon " +
-      "runs on another machine, that last page fails to load. Paste its address below and omfp hands it to oh-my-pi.",
+      "runs on another machine, that last page fails to load. Paste its address below and omfp hands it to pi.",
     /** The field of a sign-in's callback address (UI-761). */
     relayLabel: "Paste the address your browser ended on",
     relayPlaceholder: (callback: string) => `${callback}?code=…`,
     relayAction: "Send",
-    relayed: "oh-my-pi got the sign-in",
+    relayed: "pi got the sign-in",
   },
   composer: {
     label: "Message",

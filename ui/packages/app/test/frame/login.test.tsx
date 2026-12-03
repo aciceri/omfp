@@ -481,7 +481,7 @@ describe("logging in", () => {
   test(":import-logins copies omp's logins with auth.import and says what it copied, that there was none, or why it failed", async () => {
     const test = setup();
     const command = test.host.commands.list().find((listed) => listed.id === "auth.import");
-    expect([command?.title, command?.aliases]).toEqual(["Copy oh-my-pi's logins (:import-logins)", ["import-logins"]]);
+    expect([command?.title, command?.aliases]).toEqual(["Copy pi's logins (:import-logins)", ["import-logins"]]);
     expect(command?.description).toContain("never its configuration or MCP credentials");
 
     run(test, "import-logins");
@@ -497,7 +497,7 @@ describe("logging in", () => {
     );
     expect(test.host.window.get(SUCCESSES).map((shown) => [shown.text, shown.tone])).toEqual([
       [
-        "Copied oh-my-pi's logins: anthropic, openai. A browser login then lives in both apps: if one of them gets signed out, log in there again.",
+        "Copied pi's logins: anthropic, openai. A browser login then lives in both apps: if one of them gets signed out, log in there again.",
         undefined,
       ],
     ]);
@@ -507,7 +507,7 @@ describe("logging in", () => {
     const [, second] = test.client.callsTo("auth.import");
     await settle(() => second?.resolve({ providers: [] }));
     expect(test.host.window.get(SUCCESSES).at(-1)).toMatchObject({
-      text: "oh-my-pi has no logins to copy",
+      text: "pi has no logins to copy",
       tone: "info",
     });
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([]);

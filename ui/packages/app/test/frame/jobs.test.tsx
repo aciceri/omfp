@@ -9,6 +9,7 @@ import { Frame } from "../../src/frame/frame.tsx";
 import { initUrl } from "../../src/frame/init.tsx";
 import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import {
+  DRAFT_THREAD,
   ERRORS,
   type InitApi,
   OPEN_FILES,
@@ -399,7 +400,7 @@ describe("jobs in the left column", () => {
 });
 
 describe("closing a thread with its runs", () => {
-  // spec: UI-744
+  // spec: UI-744, UI-1023
   test("a conflict listing runs asks once, then repeats the call with the choice; Cancel changes nothing", async () => {
     const test = setup(["widgets.report"]);
     const conflict = new CallError({
@@ -429,6 +430,8 @@ describe("closing a thread with its runs", () => {
       await Promise.resolve();
     });
     expect(test.host.window.get(SELECTED_THREAD)).toBeUndefined();
+    // `t1` was the workspace's only row (`t2` sits under its job): its draft thread keeps the workspace (UI-1023).
+    expect(test.host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w1");
 
     // The row's ×: Keep them running (the job's thread `t2` is under its job, UI-992: `t1` is the only row).
     await test.user.click(screen.getAllByTestId("row-archive-thread")[0] ?? document.body);

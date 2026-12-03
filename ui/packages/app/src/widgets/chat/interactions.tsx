@@ -11,6 +11,7 @@ import type { InteractionResponse } from "@omfp/protocol";
 import {
   Button,
   Checkbox,
+  cx,
   Icon,
   IconButton,
   InteractionCard as KitInteractionCard,
@@ -479,6 +480,9 @@ function FormBody({ formKey, request, disabled, onRespond }: BodyProps<FormReque
   const errors = checked.flags.map((flag, index) => (index === refused?.index ? refused.reason : flag));
   const questions = formFieldQuestions(form);
   const deck = form.cards.length > 0;
+  // The first titled section's legend is already the card's title (`interactionTitle`): it stays for assistive
+  // technologies only, so the title does not show twice.
+  const titled = form.sections.find((section) => section.title.length > 0);
   const formRef = useRef<HTMLFormElement>(null);
   const submit = () => {
     if (checked.ok) {
@@ -513,7 +517,7 @@ function FormBody({ formKey, request, disabled, onRespond }: BodyProps<FormReque
           data-testid="form-section"
         >
           {section.title.length > 0 && (
-            <legend className="omfp-form__legend">
+            <legend className={cx("omfp-form__legend", section === titled && "omfp-visually-hidden")}>
               <Spans spans={section.title} />
             </legend>
           )}

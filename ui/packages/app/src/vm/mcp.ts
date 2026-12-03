@@ -32,7 +32,7 @@ export interface McpRow {
   /** Why the row has no live state although a thread runs (omp checks only its own files). */
   readonly note: string | undefined;
   readonly disabled: boolean;
-  /** An enabled `http` or `sse` server: omp can authorize it again with OAuth (`/mcp reauth <name>`, UI-348). */
+  /** An enabled `http` or `sse` server: pi can sign in to it again with OAuth (`/mcp login <name>`, UI-348). */
   readonly reauthorizable: boolean;
 }
 
@@ -63,10 +63,10 @@ export function pendingRestart(reasons: readonly RestartReason[] | undefined): P
   return { ...(login ? (mcp ? text.both : text.login) : text.mcp), mcp };
 }
 
-/** The prompt that makes the thread's omp authorize `name` again (UI-348): a local slash command, answered by
- * `command_output` notices. */
+/** The prompt that makes the thread's pi sign in to `name` again (UI-348): pi's own `/mcp login <name>` command
+ * (its `mcp` extension), answered by `command_output` notices. */
 export function reauthPrompt(name: string): string {
-  return `/mcp reauth ${name}`;
+  return `/mcp login ${name}`;
 }
 
 /** Whether `server` is being checked by `pending`. */

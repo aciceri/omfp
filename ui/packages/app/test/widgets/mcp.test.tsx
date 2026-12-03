@@ -83,7 +83,7 @@ describe("omfp:mcp", () => {
     expect(screen.getAllByTestId("mcp-server-error").map((line) => line.textContent)).toEqual([
       "ENOENT: no such file or directory, posix_spawn 'fs-server'",
     ]);
-    expect(screen.getByTestId("mcp-status").textContent).toBe("Checked by the thread's oh-my-pi.");
+    expect(screen.getByTestId("mcp-status").textContent).toBe("Checked by the thread's pi session.");
     expect(client.callsTo("thread.mcp_servers").map((call) => call.params)).toEqual([{ threadId: "t1" }]);
     expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
       "docs",
@@ -107,7 +107,7 @@ describe("omfp:mcp", () => {
   });
 
   // spec: UI-294
-  test("without servers it names the workspace's .omp/mcp.json and the JSON shapes, no user config", async () => {
+  test("without servers it names the workspace's config file, the JSON shapes and pi's other sources", async () => {
     const base = testHost(new FakeClient());
     base.client.answers.set("thread.mcp_servers", () => listing([]));
     base.host.window.set(SELECTED_THREAD, "t1");
@@ -121,7 +121,7 @@ describe("omfp:mcp", () => {
     expect(hint).toContain("Add them to this workspace's /work/w1/.omp/mcp.json");
     expect(hint).toContain('"command": "<program>"');
     expect(hint).toContain('"type": "http"');
-    expect(hint).toContain("Codex (.codex/config.toml)");
+    expect(hint).toContain(".mcp.json (Claude Code's), the servers its init.ts declares with ctx.mcp.define");
     expect(hint).not.toContain("every workspace");
   });
 
@@ -129,7 +129,7 @@ describe("omfp:mcp", () => {
   test("Reconnect restarts the thread for one server, which spins until the daemon answers", async () => {
     const { client, user } = setup();
     await waitFor(() => expect(boxes().length).toBe(3));
-    await user.click(screen.getByRole("button", { name: "Reconnect fs (restarts the thread's oh-my-pi)" }));
+    await user.click(screen.getByRole("button", { name: "Reconnect fs in the thread's pi session" }));
 
     const [reconnect] = client.callsTo("thread.mcp_reconnect");
     expect(reconnect?.params).toEqual({ threadId: "t1", name: "fs" });
@@ -196,16 +196,16 @@ describe("omfp:mcp", () => {
   });
 
   // spec: UI-348
-  test("Reauthorize, on HTTP and SSE servers only, sends /mcp reauth <name> to the thread; a refusal is an error toast", async () => {
+  test("Reauthorize, on HTTP and SSE servers only, sends /mcp login <name> to the thread; a refusal is an error toast", async () => {
     const { client, host, user } = setup();
     await waitFor(() => expect(boxes().length).toBe(3));
     const buttons = screen.getAllByTestId("mcp-reauthorize");
     expect(buttons.map((button) => button.closest<HTMLElement>("[data-testid=mcp-server]")?.dataset.name)).toEqual([
       "docs",
     ]);
-    await user.click(screen.getByRole("button", { name: "Reauthorize docs (sends /mcp reauth docs to the thread)" }));
+    await user.click(screen.getByRole("button", { name: "Reauthorize docs (sends /mcp login docs to the thread)" }));
     const [prompt] = client.callsTo("thread.prompt");
-    expect(prompt?.params).toEqual({ threadId: "t1", text: "/mcp reauth docs" });
+    expect(prompt?.params).toEqual({ threadId: "t1", text: "/mcp login docs" });
     prompt?.reject(new Error("the thread is busy"));
     await waitFor(() => expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["the thread is busy"]));
   });

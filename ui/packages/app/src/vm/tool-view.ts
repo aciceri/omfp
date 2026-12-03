@@ -442,6 +442,8 @@ function askQuestions(html: string): string[] {
  */
 const SHOWN_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   bash: ["command"],
+  // Its card is a `bash` card showing the command; the header keeps only the job's `name`.
+  job_start: ["command"],
   read: ["path"],
   edit: ["path", "input"],
   write: ["path", "content"],

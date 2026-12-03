@@ -703,3 +703,24 @@ describe("read groups across messages", () => {
     ]);
   });
 });
+
+describe("interrupted replies", () => {
+  // spec: UI-1022
+  test("an aborted reply is interrupted without an error; another failure keeps its error", () => {
+    const view = (message: AgentMessage) => {
+      const state = transcriptOf(message);
+      const [item] = items(state);
+      const content = item === undefined ? undefined : rowContent(state, item);
+      return content?.type === "message" ? content.view : undefined;
+    };
+    const aborted = view({
+      role: "assistant",
+      content: [{ type: "text", text: "Starting" }],
+      stopReason: "aborted",
+      errorMessage: "The operation was aborted.",
+    });
+    expect([aborted?.error, aborted?.interrupted]).toEqual([undefined, true]);
+    const failed = view({ role: "assistant", content: [], stopReason: "error", errorMessage: "overloaded" });
+    expect([failed?.error, failed?.interrupted]).toEqual(["overloaded", undefined]);
+  });
+});

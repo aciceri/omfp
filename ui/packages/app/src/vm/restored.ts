@@ -49,7 +49,9 @@ function restoredRuns(transcript: readonly TranscriptEntry[]): ReadonlyMap<strin
       continue;
     }
     if (message.role === "custom" && message.customType === SUBAGENT_RESULT) {
-      addResult(details);
+      // Results held for the end of a run come together, as `results`.
+      if (Array.isArray(details.results)) details.results.forEach(addResult);
+      else addResult(details);
     } else if (message.role === "custom" && message.customType === JOB_ENDED && typeof details.jobId === "string") {
       jobs.set(details.jobId, details as JsonObject);
     } else if (message.role === "toolResult") {

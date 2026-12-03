@@ -128,7 +128,7 @@ export const shell = {
     moreTitle: "Thread",
     /** Log in beside a failed start that says omp needs a login, and in an empty model list (UI-387, UI-388). */
     logIn: "Log in",
-    logInHint: "oh-my-pi has no model it can use: log in to a provider",
+    logInHint: "pi has no model it can use: log in to a provider",
     /** The model list's last entry (UI-030). */
     logInAnother: "Log in to a provider…",
     noModels: "No models",
@@ -349,12 +349,13 @@ export const shell = {
     noneHint: (projectConfig: string) =>
       `Add them to this workspace's ${projectConfig}, as ` +
       '{ "mcpServers": { "<name>": { "command": "<program>", "args": [] } } } or ' +
-      '{ "mcpServers": { "<name>": { "type": "http", "url": "<url>" } } }. oh-my-pi also reads the configs of ' +
-      "Claude Code (.claude/), Codex (.codex/config.toml) and OpenCode (opencode.json).",
+      '{ "mcpServers": { "<name>": { "type": "http", "url": "<url>" } } }. pi also reads the workspace\'s mcp.json ' +
+      "and .mcp.json (Claude Code's), the servers its init.ts declares with ctx.mcp.define, and the daemon's own " +
+      "pi-agent/mcp.json.",
     workspaceOnly: "No thread selected: the servers configured for this workspace, not checked.",
     notRunning: "The thread is not running: its servers start with it.",
-    checked: "Checked by the thread's oh-my-pi.",
-    notCheckable: "oh-my-pi checks only the workspace's .omp/mcp.json: it loads this one without a check.",
+    checked: "Checked by the thread's pi session.",
+    notCheckable: "pi loads this server without a check.",
     state: {
       configured: "configured",
       connected: "connected",
@@ -366,25 +367,25 @@ export const shell = {
     openSource: (path: string) => `Open ${path}`,
     checkAgain: "Check again",
     reloadAll: "Reload all",
-    reloadAllHint: "Restarts the thread's oh-my-pi, which connects every MCP server again",
+    reloadAllHint: "Connects every MCP server of the thread's pi session again",
     reconnect: "Reconnect",
-    reconnectLabel: (name: string) => `Reconnect ${name} (restarts the thread's oh-my-pi)`,
-    /** `/mcp reauth <name>` in the thread (UI-348). */
+    reconnectLabel: (name: string) => `Reconnect ${name} in the thread's pi session`,
+    /** `/mcp login <name>` in the thread (UI-348). */
     reauthorize: "Reauthorize",
-    reauthorizeLabel: (name: string) => `Reauthorize ${name} (sends /mcp reauth ${name} to the thread)`,
+    reauthorizeLabel: (name: string) => `Reauthorize ${name} (sends /mcp login ${name} to the thread)`,
     /** The daemon holds a restart while background work runs (UI-349), named by what it loads (PRT-134). */
     restartPending: {
       mcp: {
         label: "Reload to load MCP tools",
-        hint: "The MCP servers changed while background work ran, so the thread's oh-my-pi was not restarted; this restarts it now",
+        hint: "The MCP servers changed while background work ran, so the thread's pi session was not restarted; this restarts it now",
       },
       login: {
         label: "Restart to load new models",
-        hint: "You logged in to a provider while background work ran, so the thread's oh-my-pi was not restarted; this restarts it now to list the provider's models",
+        hint: "You logged in to a provider while background work ran, so the thread's pi session was not restarted; this restarts it now to list the provider's models",
       },
       both: {
         label: "Restart to load new models and MCP tools",
-        hint: "You logged in to a provider and the MCP servers changed while background work ran, so the thread's oh-my-pi was not restarted; this restarts it now",
+        hint: "You logged in to a provider and the MCP servers changed while background work ran, so the thread's pi session was not restarted; this restarts it now",
       },
     },
   },
@@ -393,7 +394,7 @@ export const shell = {
     label: "Browser tabs",
     noThread: "No thread selected",
     none: "No browser tabs",
-    noneHint: "The tabs the agent opens with oh-my-pi's browser in its eval cells show here.",
+    noneHint: "The tabs the agent opens with a browser in its eval cells show here.",
     note: "What the agent's browser calls reported, not the live page.",
     closed: "closed",
     noUrl: "No address yet",
@@ -540,17 +541,14 @@ export const shell = {
     badItem: (item: unknown) =>
       `A context menu item is a command's id or alias, or { command, title? }, not ${JSON.stringify(item)}`,
   },
-  /** Compacting a thread's context on demand (UI-910..UI-913). */
+  /** Compacting a thread's context on demand (UI-910, UI-911). */
   compaction: {
     focus: "Focus of the summary",
     focusPlaceholder: "What to keep (optional)",
     compact: "Compact context",
     compacted: (tokensBefore: string | undefined) =>
       tokensBefore === undefined ? "Compacted the context" : `Compacted the context (it held ${tokensBefore} tokens)`,
-    /** A mode runs as omp's `/compact` prompt; omp reports the outcome in the transcript (UI-913). */
-    started: (mode: string) => `Compacting the context (${mode})`,
     busy: "The thread is working: compact it once its turn ends (Abort ends it now)",
-    noFocus: (mode: string) => `${mode} takes no focus: it keeps the history as images, without a summary`,
   },
   /** `omfp:activity` (UI-241). */
   activity: {
@@ -708,7 +706,7 @@ export const shell = {
     /** The button of a success toast whose action can be taken back (UI-376). */
     undo: "Undo",
     /** A URL omp opened in a browser (UI-346). */
-    openedUrl: (host: string) => `oh-my-pi opened ${host} in the browser`,
+    openedUrl: (host: string) => `pi opened ${host} in the browser`,
     commandLine: "Command line",
     /** The completion menu's `╭─` title and its key row (UI-168). */
     commandMenu: "commands",
@@ -749,7 +747,8 @@ export const shell = {
     hidePanel: "Hide panel",
     showPanel: "Show panel",
     version: (omfp: string) => `v${omfp}`,
-    versions: (omfp: string, omp: string) => `omfp ${omfp} · oh-my-pi ${omp}`,
+    /** `omp` is the agent's name and version as the daemon reports it (`pi 1.7.0`). */
+    versions: (omfp: string, omp: string) => `omfp ${omfp} · ${omp}`,
     areas: "Areas",
     threads: "Threads",
     chat: "Chat",
@@ -822,8 +821,8 @@ export const shell = {
     /** The provider picker (UI-382). */
     pickerTitle: "Log in to a provider",
     pickerLabel: "Providers",
-    loadingProviders: "Asking oh-my-pi which providers it can log in to…",
-    noProviders: "oh-my-pi offers no provider to log in to",
+    loadingProviders: "Asking pi which providers it can log in to…",
+    noProviders: "pi offers no provider to log in to",
     providersFailed: (message: string) => `Could not list the providers: ${message}`,
     authenticated: "logged in",
     unavailable: "not available here",
@@ -843,26 +842,26 @@ export const shell = {
     loggedIn: (name: string) => `Logged in to ${name}`,
     removed: (name: string, count: number) =>
       `Logged out of ${name}: removed ${count} stored ${count === 1 ? "credential" : "credentials"}.`,
-    removedNone: (name: string) => `oh-my-pi held no stored credential of ${name}.`,
+    removedNone: (name: string) => `pi held no stored credential of ${name}.`,
     stillAuthenticated: (name: string, source: string) => `${name} still authenticates with ${source}.`,
     logoutUsage: "Usage: :logout <provider>",
     /** Copying standalone omp's logins (UI-505, UI-506). */
-    imported: (providers: string) => `Copied oh-my-pi's logins: ${providers}`,
-    nothingToImport: "oh-my-pi has no logins to copy",
+    imported: (providers: string) => `Copied pi's logins: ${providers}`,
+    nothingToImport: "pi has no logins to copy",
     oauthCaveat: "A browser login then lives in both apps: if one of them gets signed out, log in there again.",
   },
   /** The first run's welcome when omp has no usable model (UI-500, UI-501). */
   welcome: {
     title: "Welcome to omfp",
-    why: "oh-my-pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
+    why: "pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
     logIn: "Log in to a provider",
     keysBefore: "Or put an API key, one per line like ANTHROPIC_API_KEY=… (or OPENAI_API_KEY, GEMINI_API_KEY, …), in ",
     keysAfter: ", then:",
     checkAgain: "Check again",
-    stillNone: "Still no model oh-my-pi can use.",
+    stillNone: "Still no model pi can use.",
     /** The offer to copy standalone omp's logins (UI-505). */
-    importLogins: (providers: string) => `Use my oh-my-pi logins (${providers})`,
-    importNote: "Copies only oh-my-pi's logins, nothing else.",
+    importLogins: (providers: string) => `Use my pi logins (${providers})`,
+    importNote: "Copies only pi's logins, nothing else.",
   },
   /** Notices in the mode line and system notifications (UI-096, UI-192). */
   notices: {
@@ -916,7 +915,7 @@ export const shell = {
     stop: "Stop process",
     /** `:describe-command stop` (UI-524, UI-747): what Stop process ends, unlike Abort. */
     stopDescription:
-      "Ends the thread's oh-my-pi process, with its background commands and live voice; Restart starts it again. To stop only the running turn, use Abort (ctrl+c).",
+      "Ends the thread's pi session, with its background commands and live voice; Restart starts it again. To stop only the running turn, use Abort (ctrl+c).",
     stopSpawned: "Stop process of the thread and of every thread it spawned",
     spawnedBy: "Show only the threads the selected one spawned (again: every thread)",
     restart: "Restart the thread's process",
@@ -936,10 +935,10 @@ export const shell = {
     /** `:describe-command export` (UI-791). */
     exportDescription:
       "Saves the selected thread's conversation as a Markdown file, the same text :copy copies: the browser downloads it, the desktop window saves it in your Downloads folder.",
-    compact: "Compact the context (:compact [soft|remote|snapcompact] [focus of the summary])",
-    /** `:describe-command compact` (UI-910, UI-913). */
+    compact: "Compact the context (:compact [focus of the summary])",
+    /** `:describe-command compact` (UI-910). */
     compactDescription:
-      "Has oh-my-pi summarize the selected thread's conversation so far and continue from the summary, freeing context. Words after :compact tell the summary what to focus on; a first word soft, remote or snapcompact picks oh-my-pi's method for this once (snapcompact takes no focus). Refused while the thread works; the transcript shows the compaction as a notice.",
+      "Has pi summarize the selected thread's conversation so far and continue from the summary, freeing context. Words after :compact tell the summary what to focus on. Refused while the thread works; the transcript shows the compaction as a notice.",
     nextAttention: "Next thread needing attention",
     nextThread: "Next thread",
     prevThread: "Previous thread",
@@ -969,7 +968,7 @@ export const shell = {
     theme:
       "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one)",
     density: "Density (compact, normal)",
-    voice: "Voice of live sessions (:voice <voice>: one of omp's voices, sol by default)",
+    voice: "Voice of live sessions (:voice <voice>: one of the realtime model's voices, sol by default)",
     set: "Change a setting (:set key=value)",
     cmdline: "Open the command line",
     search: "Search the current conversation",
@@ -1008,10 +1007,10 @@ export const shell = {
     collapseThreads: "Hide or show the left column",
     login: "Log in to a provider (:login [<provider>]; without one, pick it)",
     logout: "Log out of a provider (:logout <provider>)",
-    importLogins: "Copy oh-my-pi's logins (:import-logins)",
+    importLogins: "Copy pi's logins (:import-logins)",
     /** `:describe-command import-logins` (UI-506). */
     importLoginsDescription:
-      "Copies the provider logins of your standalone oh-my-pi into omfp's, through oh-my-pi's own auth export and import: only model-provider logins, never its configuration or MCP credentials. A browser (OAuth) login then lives in both apps: a provider that rotates its tokens may sign one of them out later, and you log in there again.",
+      "Copies the provider logins of your standalone pi (~/.pi/agent/auth.json) into omfp's: only model-provider logins, never its configuration or MCP credentials. A browser (OAuth) login then lives in both apps: a provider that rotates its tokens may sign one of them out later, and you log in there again.",
     messages: "Show the notices and toasts that went by (newest first)",
     /** `:model` (UI-980). */
     pickModel: "Pick the thread's model (opens the header's model list)",

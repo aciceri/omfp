@@ -93,7 +93,7 @@ describe("collapsing the left column", () => {
     const version = screen.getByTestId("daemon-version");
     expect([version.textContent, version.title, foot?.lastElementChild === version]).toEqual([
       "v0.1.0",
-      "omfp 0.1.0 · oh-my-pi 18.18.6",
+      "omfp 0.1.0 · pi 1.7.0",
       true,
     ]);
     await user.click(hide);

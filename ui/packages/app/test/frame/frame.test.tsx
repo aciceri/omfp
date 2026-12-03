@@ -575,7 +575,7 @@ describe("frame", () => {
     }
   });
 
-  // spec: UI-095, UI-026
+  // spec: UI-095, UI-026, UI-1023
   test("`:archive` runs on the selected thread and Escape closes the line, giving the focus back", async () => {
     const { client, host, user } = setup();
     act(() => host.window.set(SELECTED_THREAD, "t1"));
@@ -589,7 +589,8 @@ describe("frame", () => {
     await user.type(screen.getByTestId("command-line-input"), "arch");
     await user.click(screen.getAllByTestId("command-option")[0] ?? document.body);
     expect(client.callsTo("threads.archive").map((call) => call.params)).toEqual([{ threadId: "t1" }]);
-    expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    // The window shows the next thread of the archived one's workspace (UI-1023).
+    expect(host.window.get(SELECTED_THREAD)).toBe("t2");
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "nope{Enter}");
     expect(screen.getByTestId("command-line-error").textContent).toBe("Unknown command: nope");
@@ -693,15 +694,15 @@ describe("frame", () => {
     expect(client.callsTo("workspaces.reload_init").map((call) => call.params)).toEqual([{ workspaceId: "w1" }, {}]);
   });
 
-  // spec: UI-026
-  test("`:delete` immediately deletes the thread and clears the selection", async () => {
+  // spec: UI-026, UI-1023
+  test("`:delete` immediately deletes the thread and shows the previous one of its workspace, the last one", async () => {
     const { client, host, user } = setup();
     act(() => host.window.set(SELECTED_THREAD, "t2"));
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "delete{Enter}");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(client.callsTo("threads.delete").map((call) => call.params)).toEqual([{ threadId: "t2" }]);
-    expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    expect(host.window.get(SELECTED_THREAD)).toBe("t1");
   });
 
   // spec: UI-091, UI-510, DMN-240

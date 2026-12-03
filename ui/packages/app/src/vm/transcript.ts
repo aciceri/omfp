@@ -336,6 +336,8 @@ export interface MessageView {
   readonly error: string | undefined;
   /** A user message sent as steering. */
   readonly steering: boolean;
+  /** The reply was interrupted (pi's `aborted` stop, an Abort): a neutral note, never an error. */
+  readonly interrupted?: true;
 }
 
 /** A view or block with the inputs it was derived from besides its source object. */
@@ -458,7 +460,7 @@ function assistantView(state: ThreadState, message: AssistantMessage, messageId:
     role: "assistant",
     label: strings.chat.roleAssistant,
     blocks: groupReads(assistantBlocks(state, message, messageId)),
-    error: message.errorMessage,
+    ...outcome([message]),
     steering: false,
   };
 }
@@ -537,9 +539,19 @@ function joinedView(state: ThreadState, index: number, joined: readonly number[]
     role: "assistant",
     label: strings.chat.roleAssistant,
     blocks: groupReads(parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId))),
-    error: first.message.errorMessage,
+    ...outcome(parts.map(({ message }) => message)),
     steering: false,
   }));
+}
+
+/**
+ * The error or the interruption of a reply made of `messages` (the first's error): pi words an aborted run's stop as an
+ * error ("The operation was aborted."), which is the user's own Abort, not a failure.
+ */
+function outcome(messages: readonly AssistantMessage[]): Pick<MessageView, "error" | "interrupted"> {
+  return messages.some((message) => message.stopReason === "aborted")
+    ? { error: undefined, interrupted: true }
+    : { error: messages[0]?.errorMessage };
 }
 
 type ToolBlock = Extract<Block, { type: "tool" }>;

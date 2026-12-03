@@ -82,7 +82,7 @@ describe("mcpRows", () => {
 
   // spec: UI-290
   test("the status line says whose servers these are", () => {
-    expect(mcpStatus(listing([]))).toBe("Checked by the thread's oh-my-pi.");
+    expect(mcpStatus(listing([]))).toBe("Checked by the thread's pi session.");
     expect(mcpStatus(listing([], { running: false }))).toBe("The thread is not running: its servers start with it.");
     expect(mcpStatus(listing([], { threadId: null, running: false }))).toBe(
       "No thread selected: the servers configured for this workspace, not checked.",
@@ -91,7 +91,7 @@ describe("mcpRows", () => {
   });
 
   // spec: UI-348
-  test("enabled HTTP and SSE servers can be reauthorized with /mcp reauth <name>", () => {
+  test("enabled HTTP and SSE servers can be reauthorized with /mcp login <name>", () => {
     const servers = [
       ...SERVERS,
       server("events", { transport: "sse" }),
@@ -105,7 +105,7 @@ describe("mcpRows", () => {
       ["events", true],
       ["off", false],
     ]);
-    expect(reauthPrompt("docs")).toBe("/mcp reauth docs");
+    expect(reauthPrompt("docs")).toBe("/mcp login docs");
   });
 });
 

@@ -8,10 +8,10 @@ import { compactNumber } from "@omfp/kit";
 import type { CloseJobs, RunInfo } from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
-import { type CompactMode, compactPrompt, tokensBefore, UNFOCUSED_MODE } from "../vm/compaction.ts";
+import { tokensBefore } from "../vm/compaction.ts";
 import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
-import { displayTitle } from "../vm/threads.ts";
+import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
 import { messageEntryId } from "../vm/tree.ts";
 import { adoptDraftView, dropDraftView } from "../vm/view-choices.ts";
 import { currentWorkspaceId as workspaceOf } from "../vm/workspaces.ts";
@@ -78,14 +78,11 @@ export interface ThreadActions {
    */
   forkAtMessage(threadId: string, message: { role: string; timestamp?: number | null }): Promise<string | undefined>;
   /**
-   * Has omp compact the thread's context, with `instructions` (trimmed; blank: none) as the focus of its summary, then
-   * shows a success toast (UI-910, UI-911). Without `mode` through `thread.compact`; with one (`soft`, `remote`,
-   * `snapcompact`, which takes no focus) by sending omp's `/compact <mode> [focus]` as a prompt, whose outcome omp
-   * reports in the transcript: a neutral toast then says it started (UI-913). Refused with an error toast while the
-   * thread works (its summary is not settled); a failure is reported. Resolves to whether omp compacted (with a mode:
-   * took the command).
+   * Has pi compact the thread's context (`thread.compact`), with `instructions` (trimmed; blank: none) as the focus of
+   * its summary, then shows a success toast (UI-910, UI-911). Refused with an error toast while the thread works (its
+   * summary is not settled); a failure is reported. Resolves to whether pi compacted.
    */
-  compact(threadId: string, instructions?: string, mode?: CompactMode): Promise<boolean>;
+  compact(threadId: string, instructions?: string): Promise<boolean>;
 }
 
 /** The message of a failed call or any thrown value; a daemon error carrying omp's stderr tail (a failed start,
@@ -137,7 +134,7 @@ export function reportSuccess(host: OmfpHost, text: string, undo?: () => void): 
   host.notices.remember("success", text);
 }
 
-/** A user action omp took whose outcome shows elsewhere (UI-913): as {@link reportSuccess}, but a neutral toast. */
+/** A user action taken whose outcome shows elsewhere (UI-506): as {@link reportSuccess}, but a neutral toast. */
 export function reportTaken(host: OmfpHost, text: string): void {
   host.window.set(SUCCESSES, (shown) => [...shown, { key: (shown.at(-1)?.key ?? 0) + 1, text, tone: "info" as const }]);
   host.announcer.announce(text);
@@ -248,6 +245,19 @@ function discardDraft(host: OmfpHost): void {
   }
 }
 
+/** {@link ThreadActions.openDraft}. */
+function openDraft(host: OmfpHost, workspaceId: string): void {
+  const { window } = host;
+  const current = window.get(DRAFT_THREAD);
+  // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
+  if (current?.workspaceId !== workspaceId) {
+    window.set(VIEW_CHOICES, dropDraftView);
+  }
+  // A new object each time: the draft's composer takes the focus again.
+  window.set(DRAFT_THREAD, { ...current, workspaceId });
+  window.set(SELECTED_THREAD, undefined);
+}
+
 /**
  * Creates the daemon thread of the draft with its message (text, images or both) as the first one, then selects it;
  * resolves to its id. Without a message nothing is created, unless `empty` (the draft's mic). A failed creation keeps
@@ -331,7 +341,8 @@ function conflictRuns(error: unknown): readonly RunInfo[] | undefined {
  * Archives or deletes `threadId` (UI-026) — every entry point goes through here — with `jobs` saying what becomes of
  * the commands its agent started (PRT-208). Without `jobs`, a `conflict` listing them asks the frame's dialog
  * ({@link CLOSE_THREAD}, UI-744), which calls again with the choice; any other failure is reported. The window forgets
- * the thread once it is closed.
+ * the thread once it is closed; when the window showed it, it shows the next thread of its workspace instead, else
+ * the workspace's draft thread, so the workspace and its view stay (UI-1023).
  */
 export async function closeThread(
   host: OmfpHost,
@@ -339,9 +350,19 @@ export async function closeThread(
   threadId: string,
   jobs?: CloseJobs,
 ): Promise<void> {
+  const { index } = host.frames.getSnapshot();
+  const workspaceId = index.threads.get(threadId)?.workspaceId;
+  // From the index before the call: the closed thread's place in its workspace.
+  const next = selectionAfterClosing(index.threads.values(), threadId);
   try {
     await host.client.call(method, jobs === undefined ? { threadId } : { threadId, jobs });
+    const shown = host.window.get(SELECTED_THREAD) === threadId;
     forget(host, threadId);
+    if (shown && next !== undefined) {
+      host.window.set(SELECTED_THREAD, next);
+    } else if (shown && workspaceId !== undefined && host.window.get(DRAFT_THREAD) === undefined) {
+      openDraft(host, workspaceId);
+    }
   } catch (error) {
     const runs = jobs === undefined ? conflictRuns(error) : undefined;
     if (runs === undefined) {
@@ -394,16 +415,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
       }
       window.set(SELECTED_THREAD, threadId);
     },
-    openDraft: (workspaceId) => {
-      const current = window.get(DRAFT_THREAD);
-      // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
-      if (current?.workspaceId !== workspaceId) {
-        window.set(VIEW_CHOICES, dropDraftView);
-      }
-      // A new object each time: the draft's composer takes the focus again.
-      window.set(DRAFT_THREAD, { ...current, workspaceId });
-      window.set(SELECTED_THREAD, undefined);
-    },
+    openDraft: (workspaceId) => openDraft(host, workspaceId),
     discardDraft: () => discardDraft(host),
     sendDraft: async () => (await createFromDraft(host, false)) !== undefined,
     startDraftLive: (ready) => {
@@ -444,7 +456,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
         return undefined;
       }
     },
-    compact: (threadId, instructions, mode) => compactThread(host, threadId, instructions, mode),
+    compact: (threadId, instructions) => compactThread(host, threadId, instructions),
   };
 }
 
@@ -460,30 +472,15 @@ async function forkThread(host: OmfpHost, threadId: string, entryId: string | un
   }
 }
 
-async function compactThread(
-  host: OmfpHost,
-  threadId: string,
-  instructions: string | undefined,
-  mode: CompactMode | undefined,
-): Promise<boolean> {
+async function compactThread(host: OmfpHost, threadId: string, instructions: string | undefined): Promise<boolean> {
   const text = strings.shell.compaction;
-  // omp would abort the running turn and resume it after the summary: the window leaves the turn alone (UI-910).
+  // Compacting would abort the running turn: the window leaves the turn alone (UI-910).
   if (host.frames.getSnapshot().index.threads.get(threadId)?.settled === false) {
     reportError(host, text.busy);
     return false;
   }
   const focus = instructions?.trim() ?? "";
-  if (mode === UNFOCUSED_MODE && focus !== "") {
-    reportError(host, text.noFocus(mode));
-    return false;
-  }
   try {
-    if (mode !== undefined) {
-      // omp's RPC `compact` takes no mode; its `/compact` builtin, sent as a prompt, does (UI-913).
-      await host.client.call("thread.prompt", { threadId, text: compactPrompt(mode, focus) });
-      reportTaken(host, text.started(mode));
-      return true;
-    }
     const result = await host.client.call("thread.compact", {
       threadId,
       ...(focus === "" ? {} : { instructions: focus }),

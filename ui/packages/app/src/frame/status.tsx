@@ -38,7 +38,7 @@ export function ConnectionBanner(): ReactNode {
  * The frame's one toast stack (bottom right): errors of failed actions as error toasts (UI-160), each going by itself
  * after a while unless hovered or focused (UI-535) — when omp says it needs a login, a short sentence with Log in and
  * omp's own output under Details (UI-387, UI-451) —, actions that worked as success toasts going by themselves (UI-385;
- * neutral ones for an action whose outcome shows elsewhere, UI-913; with Undo for one that can be taken back, UI-376),
+ * neutral ones for an action whose outcome shows elsewhere, UI-506; with Undo for one that can be taken back, UI-376),
  * the running login (UI-383; one this window did not start too, UI-640), then the URLs omp opened (UI-346) and the page
  * of a login started elsewhere.
  */

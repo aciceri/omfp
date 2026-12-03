@@ -7,7 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PROTOCOL_VERSION, type ServerFrame } from "@omfp/protocol";
+import { type JobState, PROTOCOL_VERSION, type ServerFrame } from "@omfp/protocol";
 import type { JobTopic } from "../../src/features/jobs/engine.ts";
 import type { CallContext } from "../../src/kernel/context.ts";
 import type { EventLog } from "../../src/kernel/event-log.ts";
@@ -122,7 +122,8 @@ test("a second SIGTERM while main.ts waits for a stubborn job exits at once with
       id: string;
     };
     const topic = `job/${job.id}`;
-    resultOf(await raw.request("subscribe", { topic }));
+    // The snapshot holds the pid when the shell said it already, else its `job_output` event follows.
+    const subscribed = resultOf(await raw.request("subscribe", { topic })) as { state: JobState };
     const text = (frame: ServerFrame) =>
       frame.type === "event" &&
       frame.topic === topic &&
@@ -132,7 +133,8 @@ test("a second SIGTERM while main.ts waits for a stubborn job exits at once with
       typeof frame.event.text === "string"
         ? frame.event.text
         : undefined;
-    const pid = Number(text(await raw.next("the job's pid", (frame) => text(frame) !== undefined)));
+    const said = subscribed.state.lines[0]?.text;
+    const pid = Number(said ?? text(await raw.next("the job's pid", (frame) => text(frame) !== undefined)));
     try {
       daemon.kill("SIGTERM");
       // The stop began: it closed the connections and now waits for the job's SIGKILL, 2 s away.

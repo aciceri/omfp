@@ -22,7 +22,7 @@ import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import { CLOSE_GOING_AWAY, Connection, type ConnectionContext, type SocketData } from "./connection.ts";
 import type { Feature } from "./context.ts";
-import { originAllowed, serveHttp } from "./http.ts";
+import { hostAllowed, originAllowed, serveHttp } from "./http.ts";
 import { secret } from "./ids.ts";
 import { Kernel } from "./kernel.ts";
 import type { HostTiming } from "./workspaces.ts";
@@ -161,6 +161,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     port: options.port ?? 0,
     fetch(request, server) {
       if (stopping !== undefined) return new Response("the daemon is shutting down", { status: 503 });
+      // Only its own host names (DMN-935): a rebound name reaches nothing, not even a pre-login slot.
+      if (!hostAllowed(request.headers.get("host"), server.port ?? 0, server.hostname ?? "", allowedOrigins)) {
+        return new Response("host not allowed", { status: 403 });
+      }
       const { pathname } = new URL(request.url);
       if (pathname !== "/api/ws") {
         const routed = kernel.http.serve(request);

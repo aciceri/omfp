@@ -1,11 +1,18 @@
 /**
  * The scripted model of the thread operation tests: a user message `hang` gets a reply only when the run is aborted,
  * `crash` makes the thread host's worker throw at its top level (a crashing host) and never answers, any other
- * message is answered `you said <text>`, `long` with a reply long enough to compact. Titles come from their own scripted answers (`titles`).
+ * message is answered `you said <text>`, `long` with a reply long enough to compact. The script titles its threads
+ * (`titles: true`) as a real model does: a title request (the title instructions as its system prompt) gets the next
+ * of {@link TITLES}.
  */
 
 import { type AssistantMessage, type FauxResponseFactory, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { FauxScript } from "../../src/pi/faux.ts";
+import { TITLE_INSTRUCTIONS } from "../../src/pi/features/session-ops/api.ts";
+
+/** The answers to the title requests, in order. */
+const TITLES = ['Title: "Fixing the shopping cart."', "Cart fixes"];
+let titled = 0;
 
 function text(content: unknown): string {
   if (typeof content === "string") return content;
@@ -14,6 +21,10 @@ function text(content: unknown): string {
 }
 
 const reply: FauxResponseFactory = (context, options) => {
+  // pi turns the request's system prompt into a `system` message of the transcript the model gets.
+  if (JSON.stringify(context.messages).includes(TITLE_INSTRUCTIONS)) {
+    return fauxAssistantMessage(TITLES[titled++] ?? "Untitled");
+  }
   const last = context.messages.at(-1);
   const said = last?.role === "user" ? text(last.content).trim() : "";
   if (said === "hang" || said === "crash") {
@@ -34,5 +45,5 @@ const reply: FauxResponseFactory = (context, options) => {
 
 export default {
   responses: Array.from({ length: 64 }, () => reply),
-  titles: [fauxAssistantMessage('Title: "Fixing the shopping cart."'), fauxAssistantMessage("Cart fixes")],
-} satisfies FauxScript & { titles: unknown[] };
+  titles: true,
+} satisfies FauxScript & { titles: boolean };

@@ -79,6 +79,8 @@ export class ThreadRuntime {
   readonly #watchers = new Set<{ watching: boolean }>();
   #lastUsed: number;
   #calls = 0;
+  /** Resolved once {@link calls} is back to 0. */
+  #callsDone: { promise: Promise<void>; resolve: () => void } | undefined;
   /** The daemon shuts down: the host never starts again. */
   #closed = false;
   /** The `omfp_card` calls waiting for `card.answer` (DMN-911), by tool call id: from their `{ status: "waiting" }`
@@ -109,6 +111,13 @@ export class ThreadRuntime {
   /** Calls of the thread's host in flight. */
   get calls(): number {
     return this.#calls;
+  }
+
+  /** Resolves once no call of the thread's host is in flight (a test moving a manual clock waits on it). */
+  callsDone(): Promise<void> {
+    if (this.#calls === 0) return Promise.resolve();
+    this.#callsDone ??= Promise.withResolvers<void>();
+    return this.#callsDone.promise;
   }
 
   /** Counts a subscription to the thread's topic until it is closed (PRT-025, PRT-222). */
@@ -251,6 +260,10 @@ export class ThreadRuntime {
     } finally {
       this.#calls--;
       this.#used();
+      if (this.#calls === 0) {
+        this.#callsDone?.resolve();
+        this.#callsDone = undefined;
+      }
     }
   }
 

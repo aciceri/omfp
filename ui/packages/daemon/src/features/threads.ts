@@ -25,7 +25,7 @@ import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { SessionOps } from "../pi/features/session-ops/api.ts";
 import { RpcFailure } from "../rpc.ts";
-import { rememberApprovalMode } from "./approvals.ts";
+import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import { recordPrompt } from "./history.ts";
 import { installAgentMethods } from "./threads/agent.ts";
 import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts";
@@ -123,7 +123,10 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   const title = params.optionalString("title")?.trim() ?? "";
   const text = params.optionalString("prompt") ?? "";
   noImages(params);
-  const mode = optionalApprovalMode(params);
+  // A thread an agent creates has its creator's approvals (DMN-956).
+  const mode =
+    optionalApprovalMode(params, call) ??
+    (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
   const fresh = target.optionalObject("new");
   let created: WorkspaceRuntime | undefined;
   if (fresh !== undefined) {

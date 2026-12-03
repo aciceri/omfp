@@ -65,14 +65,18 @@ export async function untilThread(
   }
 }
 
-/** Waits until the thread's host runs and its agent settled after `messages` transcript messages. */
-export function answered(k: KernelContext, thread: ThreadRuntime, messages: number): Promise<void> {
-  return untilThread(
+/**
+ * Waits until the thread's host runs and its agent settled after `messages` transcript messages, then until no call of
+ * its host is in flight (the first message's title request among them): the thread's last use is behind it.
+ */
+export async function answered(k: KernelContext, thread: ThreadRuntime, messages: number): Promise<void> {
+  await untilThread(
     k,
     thread,
     `${messages} messages`,
     (t) => t.hostState === "running" && t.state.settled && t.state.transcript.length === messages,
   );
+  await within("the host's calls to end", thread.callsDone());
 }
 
 /** The role and text of every message of the thread's transcript. */

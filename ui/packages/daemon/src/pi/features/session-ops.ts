@@ -13,7 +13,8 @@
  * response meant for their thread.
  */
 
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import type { AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AvailableSlashCommand } from "@omfp/core";
 import { RpcFailure } from "../../rpc.ts";
 import { historyEvent, type PiMessage } from "../adapter.ts";
@@ -227,11 +228,19 @@ async function titleModel(host: ThreadHostContext): Promise<TitleModel | undefin
     if (module.default?.titles !== true) return undefined;
   }
   const session = host.session();
-  const runtime = session.modelRuntime;
   const current = session.model;
-  if (current === undefined || (await runtime.checkAuth(current.provider)) === undefined) return undefined;
-  const model = smallModel(runtime.getModels(current.provider)) ?? current;
-  return (context) => complete(session, model, context);
+  const model = current === undefined ? undefined : await titleModelFor(session.modelRuntime, current);
+  return model === undefined ? undefined : (context) => complete(session, model, context);
+}
+
+/**
+ * The model that titles a thread running `current`: a small model of its provider, else `current`; `undefined` when
+ * the provider has no credentials. Asks pi's `checkAuth`: the runtime's availability snapshot (`hasConfiguredAuth`)
+ * stays empty, as the daemon's runtimes never refresh it.
+ */
+export async function titleModelFor(runtime: ModelRuntime, current: Model<Api>): Promise<Model<Api> | undefined> {
+  if ((await runtime.checkAuth(current.provider)) === undefined) return undefined;
+  return smallModel(runtime.getModels(current.provider)) ?? current;
 }
 
 /** The provider's small model most wanted (the newest id of the first kind found), if any. */

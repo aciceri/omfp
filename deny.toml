@@ -18,6 +18,8 @@ allow = [
   "CC0-1.0",
   "ISC",
   "MIT",
+  # File-level copyleft, unmodified upstream use only: cssparser and selectors (via Tauri's dom_query).
+  "MPL-2.0",
   "Unicode-3.0",
   "Unlicense",
   "Zlib",

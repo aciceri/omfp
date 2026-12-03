@@ -6,7 +6,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JobsState, ServerFrame } from "@omfp/protocol";
+import type { JobsState } from "@omfp/protocol";
 import type { DaemonOptions } from "../../src/index.ts";
 import type { EventLog } from "../../src/kernel/event-log.ts";
 import type { ThreadRuntime } from "../../src/kernel/threads.ts";
@@ -63,18 +63,8 @@ test("a reaped host resumes its session; a restart resumes threads on demand and
   };
   const life = await lifecycle(real);
   const firstService = await serviceRuns(life);
-  resultOf(await life.raw.request("subscribe", { topic: "index" }));
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);
-  // The first message asks for a title: a call of the host the reaper waits for.
-  const titled = (frame: ServerFrame) =>
-    frame.type === "event" &&
-    frame.topic === "index" &&
-    frame.event.kind === "thread_upserted" &&
-    frame.event.thread.id === thread.id &&
-    frame.event.thread.titleSource === "generated";
-  await life.raw.next("the generated title", titled);
-
   life.clock.set(ORIGIN + IDLE_MS);
   expect(thread.hostState).toBe("stopped");
   await prompt(life, thread, "again", 4);

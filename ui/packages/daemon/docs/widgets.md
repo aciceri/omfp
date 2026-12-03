@@ -263,7 +263,7 @@ export default function apply(ctx: Context) {
 | `ctx.` | What it declares |
 | --- | --- |
 | `methods.define(name, handler)` | A method widgets and scripts call with `workspace.call { workspaceId, method, params }` (`useMethod(name)` in a widget); `handler(params)` returns (or resolves to) plain data. |
-| `views.define(id, { title, layout })` | A view; `layout` is a layout node (see Files). The first view declared is the default. |
+| `views.define(id, { title, layout })` | A view; `layout` is a layout node (see Files). Views are listed by id; the view with id `default` opens first, else the first by id. |
 | `widgets.define(name, path)` | A widget: the module at `path` (relative to the declaring file), used by `name` in layouts. |
 | `keys.bind(keys, command, ...args)`, `keys.bindIn(mode, …)` | A key binding (see Keys). |
 | `jobs.define(name, spec)` | A declared job (see Declared jobs). |

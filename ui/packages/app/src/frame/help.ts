@@ -98,6 +98,8 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "workspace.new": commandTitles.newWorkspace,
   "workspace.rescan": commandTitles.rescan,
   "workspace.reloadInit": commandTitles.reloadInit,
+  "workspace.import": commandTitles.importWorkspace,
+  "settings.import": commandTitles.importSettings,
   "thread.rename": commandTitles.rename,
   "thread.archive": commandTitles.archive,
   "thread.unarchive": commandTitles.unarchive,

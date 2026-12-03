@@ -157,6 +157,20 @@ hosts and their supervision (D-24), persistence (D-27), workspaces as `init.ts` 
 | DMN-027 | The daemon MUST expose which threads live in each workspace. It MUST NOT forbid two workspaces holding the same files. |
 | DMN-028 | Removing a workspace MUST refuse while it has threads, deleted ones still being removed included (DMN-039), then delete its folder; links in it are removed, never followed. Nothing outside the workspace folder is ever deleted. |
 
+### Importing the old omfp
+
+The old (Rust) omfp keeps running beside omfp-next: an import only reads its files and leaves its daemon's work to it.
+
+| ID | Requirement |
+| --- | --- |
+| DMN-1140 | **`workspaces.import { path, name? }`** MUST make a new workspace as `workspaces.create` does (DMN-925; `name`, else the old folder's name made unique; a taken `name` is `conflict`, a `path` that is no directory `bad_request`, and nothing is made) whose folder holds a symlink to the resolved target of every visible top-level entry of the old folder (folders and files, e.g. `AGENTS.md`; hidden ones skipped) and a generated `.omfp/init.ts`, and answer `{ workspace, imported, skipped }`, one line per thing it imported or left. A failure removes the new folder. |
+| DMN-1141 | **Views, keys and widgets**: the generated `init.ts` MUST declare every view of the old `.omfp/views.json` (`ctx.views.define`, layouts unchanged), its panels in a window module `.omfp/panels.ts` (`omfp.panel`), every binding of `.omfp/keymap.json` (`ctx.keys.bind`/`bindIn`), and each `.omfp/widgets/<name>/` with an entry file, copied without its mount marker (`ctx.widgets.define(name, "./widgets/<name>/<entry>")`). An old default view that omfp-next would not open first is reported as skipped. |
+| DMN-1142 | **Jobs, disabled**: every job of the old `.omfp/jobs.json` MUST be declared with `ctx.jobs.define` with its fields (a service's restart policy `always` when unset, the old default), and every `schedule` or `service` job declared `enabled: false` with a comment saying the old daemon still runs it; the `.omfp/prompts/<file>` its prompt or command names are copied, the others reported as skipped. |
+| DMN-1143 | **Old window code**: the old `.omfp/init.ts` (window code) MUST be copied as `.omfp/window.ts` and loaded with `ctx.window.load`, the load commented out (and reported) when the file imports relative files the import did not copy. |
+| DMN-1144 | **Read only**: an import MUST NOT write into the old folder, and MUST leave the old `.omfp/data/` and `.omfp/drafts/` (reported as skipped). |
+| DMN-1145 | **`settings.import { from? }`** MUST copy each `[ui]` key and `[keymap]` binding of `<from>/config.toml` (default `$XDG_CONFIG_HOME/omfp`, else `~/.config/omfp`) that this daemon accepts and its config does not set (through `settings.set`), and `<from>/theme.css` while this daemon has no theme (through `theme.set`), answering `{ imported, skipped }`; other tables, unknown or invalid keys and what is set already are skipped. `from` being this daemon's own config folder is `bad_request`. |
+| DMN-1146 | **A window's only**: `workspaces.import` and `settings.import` MUST be `unauthorized` for an agent or a workspace's code, and left out of the method catalogue (AGT-042). |
+
 ## Agent supervision
 
 ### Process states

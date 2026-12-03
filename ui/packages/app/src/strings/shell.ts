@@ -801,6 +801,16 @@ export const shell = {
     failed: (file: string, message: string, more: number) =>
       `${file} failed to load: ${message}${more > 0 ? ` (and ${more} more)` : ""}`,
   },
+  importOld: {
+    /** `:import-workspace` without a folder (UI-1040). */
+    needsPath: "Usage: :import-workspace <folder of an old omfp workspace>",
+    /** The new workspace, how many things came over and what did not (UI-1040). */
+    workspaceDone: (name: string, imported: number, skipped: readonly string[]) =>
+      `Imported workspace ${name}: ${imported} item${imported === 1 ? "" : "s"}${skipped.length > 0 ? `; skipped ${skipped.join("; ")}` : ""}`,
+    /** What `:import-settings` copied and what it left (UI-1041). */
+    settingsDone: (imported: number, skipped: readonly string[]) =>
+      `Imported ${imported} setting${imported === 1 ? "" : "s"} of the old omfp${skipped.length > 0 ? `; skipped ${skipped.join("; ")}` : ""}`,
+  },
   settings: {
     setUsage:
       "Usage: :set <key>=<value> (density, font_size, motion, notifications, theme, skin, recent_threads, live_voice, fonts.prose|ui|code, delete_archived_after, keymap[.<mode>].<keys>)",
@@ -906,6 +916,8 @@ export const shell = {
     newWorkspace: "New workspace",
     rescan: "Rescan the current workspace",
     reloadInit: "Evaluate the init files again (the current workspace; `all`: every workspace)",
+    importWorkspace: "Import a workspace of the old omfp as a new workspace (:import-workspace <folder>)",
+    importSettings: "Import the old omfp's [ui] and [keymap] settings and theme where none are set",
     archive: "Archive the thread",
     unarchive: "Unarchive the thread",
     delete: "Delete thread now",

@@ -539,6 +539,31 @@ export type HelloResult = {
   widgetBase: string;
 };
 
+/** `workspaces.import` params (DMN-1140): a workspace folder of the old (Rust) omfp, only read. */
+export type ImportWorkspaceParams = {
+  /** The old workspace's folder (`~` expanded). */
+  path: string;
+  /** The new workspace's name; default: the old folder's name, made unique. */
+  name?: string | null;
+};
+
+/** What an import did (DMN-1140, DMN-1145): one line per thing, in the order it was looked at. */
+export type ImportReport = {
+  imported: string[];
+  skipped: string[];
+};
+
+/** `workspaces.import` result: the new workspace and the report. */
+export type ImportedWorkspace = ImportReport & {
+  workspace: Workspace;
+};
+
+/** `settings.import` params (DMN-1145). */
+export type ImportSettingsParams = {
+  /** The old omfp's config folder; default `$XDG_CONFIG_HOME/omfp`, else `~/.config/omfp`. */
+  from?: string | null;
+};
+
 /** Change on the `index` topic. */
 export type IndexEvent =
   | {
@@ -2518,6 +2543,7 @@ export interface Methods {
   "workspaces.update": { params: UpdateWorkspaceParams; result: Workspace };
   "workspaces.remove": { params: RemoveWorkspaceParams; result: Empty };
   "workspaces.rescan": { params: WorkspaceRef; result: Workspace };
+  "workspaces.import": { params: ImportWorkspaceParams; result: ImportedWorkspace };
   "workspaces.read_file": { params: ReadFileParams; result: FileContent };
   "workspaces.find_file": { params: FindFileParams; result: FileCandidates };
   "workspaces.write_file": { params: WriteFileParams; result: FileWritten };
@@ -2568,6 +2594,7 @@ export interface Methods {
   "theme.set": { params: Theme; result: Empty };
   "settings.get": { params: Empty; result: Settings };
   "settings.set": { params: SetSettingsParams; result: Settings };
+  "settings.import": { params: ImportSettingsParams; result: ImportReport };
   "views.set": { params: SetViewsParams; result: Empty };
   "widgets.copy": { params: CopyWidgetParams; result: WidgetCopied };
   "widgets.state_set": { params: SetWidgetStateParams; result: Empty };
@@ -2640,6 +2667,7 @@ export const METHODS: readonly MethodName[] = [
   "workspaces.update",
   "workspaces.remove",
   "workspaces.rescan",
+  "workspaces.import",
   "workspaces.read_file",
   "workspaces.find_file",
   "workspaces.write_file",
@@ -2690,6 +2718,7 @@ export const METHODS: readonly MethodName[] = [
   "theme.set",
   "settings.get",
   "settings.set",
+  "settings.import",
   "views.set",
   "widgets.copy",
   "widgets.state_set",

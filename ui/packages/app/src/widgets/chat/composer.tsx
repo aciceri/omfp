@@ -989,7 +989,7 @@ export const Composer = memo(function Composer({
       (error: unknown) => {
         ended();
         setDraft((previous) => restoreFailedPrompt(previous, sent));
-        // Why it failed, back in the draft (UI-979); a command omp refused says which.
+        // Why it failed, back in the draft (UI-1080); a command omp refused says which.
         reportError(
           slash.command === undefined
             ? text.notSent(errorMessage(error))

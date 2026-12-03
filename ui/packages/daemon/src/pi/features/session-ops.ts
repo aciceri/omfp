@@ -1,6 +1,7 @@
 /**
  * Session operations of a thread host (#396): the host's side of `thread.abort` (aborting gives the queued messages
- * back), `thread.queue.remove` / `thread.queue.promote`, `thread.compact`, `thread.tree`, `thread.navigate`, `thread.label`, `thread.commands`, `thread.bash` (the
+ * back), `thread.queue.remove` / `thread.queue.promote` (the queued messages keep their images, DMN-1251),
+ * `thread.compact`, `thread.tree`, `thread.navigate`, `thread.label`, `thread.commands`, `thread.bash` (the
  * composer's `!command`), `thread.session` (the session's facts and usage) and thread titles (one cheap model call,
  * DMN-073), answered with pi's `AgentSession` and `SessionManager` (`features/threads.ts`, `features/titles.ts` in the
  * kernel). At start the host sends the thread's slash commands as a `commands` event.
@@ -13,7 +14,7 @@
  * response meant for their thread.
  */
 
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AvailableSlashCommand } from "@omfp/core";
 import { RpcFailure } from "../../rpc.ts";
@@ -38,13 +39,23 @@ export const sessionOps: ThreadFeature = {
   name: "session-ops",
   attach(host) {
     const endpoint = host.endpoint;
+    // The queue delivers from its front: the images noted for it are the last ones.
+    host.session().subscribe((event) => {
+      const noted = QUEUED_IMAGES.get(host.session());
+      if (event.type !== "queue_update" || noted === undefined) return;
+      noted.steering = noted.steering.slice(Math.max(0, noted.steering.length - event.steering.length));
+      noted.followUp = noted.followUp.slice(Math.max(0, noted.followUp.length - event.followUp.length));
+    });
     endpoint.handle(SessionOps.abort, async (): Promise<RestoredQueue> => {
       const session = host.session();
-      const { steering, followUp } = session.clearQueue();
+      const { steering, followUp } = takeQueue(session);
       await session.abort();
       // The user's own `!command` is no run of the agent: pi aborts it apart (DMN-1190).
       session.abortBash();
-      return { steering: steering.map((text) => ({ text })), followUp: followUp.map((text) => ({ text })) };
+      return {
+        steering: steering.map(({ text }) => ({ text })),
+        followUp: followUp.map(({ text }) => ({ text })),
+      };
     });
     endpoint.handle(SessionOps.queueRemove, async (params) => {
       const { message, queue } = params as QueueEdit;
@@ -53,7 +64,7 @@ export const sessionOps: ThreadFeature = {
     });
     endpoint.handle(SessionOps.queuePromote, async (params) => {
       const { message } = params as QueueEdit;
-      await editQueue(host.session(), "followUp", message, (queued) => queued.steering.push(message));
+      await editQueue(host.session(), "followUp", message, (queued, taken) => queued.steering.push(taken));
       return { promoted: true };
     });
     endpoint.handle(SessionOps.compact, async (params) => {
@@ -101,25 +112,63 @@ export const sessionOps: ThreadFeature = {
   },
 };
 
+/** A queued message: its text as pi queued it, and its images. */
+interface Queued {
+  text: string;
+  images: ImageContent[] | undefined;
+}
+
 /**
- * Takes the first `message` out of `queue` and queues the messages again, `change` applied (pi's queue has no edit:
- * it is cleared and filled again in order); `not_found`, the queue unchanged, when `message` is not queued there.
+ * The images of each session's queued messages, one entry per message queued (`undefined`: none), oldest first: pi's
+ * queue gives back texts only (`clearQueue`). Trimmed to the queue's length at each `queue_update`.
+ */
+const QUEUED_IMAGES = new WeakMap<AgentSession, Record<QueueEdit["queue"], (ImageContent[] | undefined)[]>>();
+
+/** Notes the images of the message `session` just queued in `queue` (pi answered `queued`). */
+export function noteQueued(session: AgentSession, queue: QueueEdit["queue"], images: ImageContent[] | undefined): void {
+  let noted = QUEUED_IMAGES.get(session);
+  if (noted === undefined) {
+    noted = { steering: [], followUp: [] };
+    QUEUED_IMAGES.set(session, noted);
+  }
+  noted[queue].push(images);
+}
+
+/** Clears `session`'s queue and answers its messages with their images, in order. */
+function takeQueue(session: AgentSession): Record<QueueEdit["queue"], Queued[]> {
+  const noted = QUEUED_IMAGES.get(session) ?? { steering: [], followUp: [] };
+  QUEUED_IMAGES.delete(session);
+  const texts = session.clearQueue();
+  // A message queued some other way (an extension) noted nothing: the notes are the queue's last messages.
+  const paired = (queue: QueueEdit["queue"]) =>
+    texts[queue].map((text, at) => ({ text, images: noted[queue][at - (texts[queue].length - noted[queue].length)] }));
+  return { steering: paired("steering"), followUp: paired("followUp") };
+}
+
+/**
+ * Takes the first `message` out of `queue` and queues the messages again with their images, `change` applied to the
+ * rest with the message taken (pi's queue has no edit: it is cleared and filled again in order); `not_found`, the
+ * queue unchanged, when `message` is not queued there.
  */
 async function editQueue(
   session: AgentSession,
   queue: QueueEdit["queue"],
   message: string,
-  change: (queued: { steering: string[]; followUp: string[] }) => void,
+  change: (queued: Record<QueueEdit["queue"], Queued[]>, taken: Queued) => void,
 ): Promise<void> {
-  const queued = session.clearQueue();
-  const at = queued[queue].indexOf(message);
-  if (at >= 0) {
-    queued[queue].splice(at, 1);
-    change(queued);
+  const queued = takeQueue(session);
+  const at = queued[queue].findIndex(({ text }) => text === message);
+  const [taken] = at >= 0 ? queued[queue].splice(at, 1) : [];
+  if (taken !== undefined) change(queued, taken);
+  for (const { text, images } of queued.steering) {
+    await session.steer(text, images);
+    noteQueued(session, "steering", images);
   }
-  for (const text of queued.steering) await session.steer(text);
-  for (const text of queued.followUp) await session.followUp(text);
-  if (at < 0) throw new RpcFailure("not_found", `\`${message}\` is not queued`);
+  for (const { text, images } of queued.followUp) {
+    await session.followUp(text, images);
+    noteQueued(session, "followUp", images);
+  }
+  if (taken === undefined) throw new RpcFailure("not_found", `\`${message}\` is not queued`);
 }
 
 /** `not_found` unless the session has entry `entryId`. */

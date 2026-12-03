@@ -52,7 +52,7 @@ export type SlashRoute =
 
 /** What sending a draft does. */
 export type SlashAction =
-  /** `thread.prompt`: not a command, or one pi runs; `command` names the announced command sent (UI-979). */
+  /** `thread.prompt`: not a command, or one pi runs; `command` names the announced command sent (UI-1080). */
   | { readonly type: "send"; readonly command?: string }
   /** An omfp equivalent runs instead; `name` is the builtin as pi names it. */
   | { readonly type: "route"; readonly name: string; readonly route: SlashRoute }

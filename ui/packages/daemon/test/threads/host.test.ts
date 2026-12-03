@@ -3,7 +3,7 @@
 // given back, generated titles, and turns a daemon stop or a crashing host interrupted, resumed with a notice.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, watch } from "node:fs";
+import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
@@ -232,6 +232,36 @@ test("a message's images reach the model with its text, a first message of image
   expect(await refused([{ type: "image", data: "", mimeType: "text/plain" }])).toContain("each of `images`");
   expect(await refused("a.png")).toContain("`images` must be an array");
   expect(await refused([PNG], "!ls")).toContain("takes no images");
+});
+
+// spec: DMN-1251
+test("queued messages keep their images when the queue is edited", async () => {
+  const { daemon, user, workspaceId } = await setup();
+  const go = join(daemon.dir, "go");
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: `hold ${go}` });
+  user.subscribe(threadTopic(thread.id));
+  await until(user, "the run", (model) => model.thread(thread.id)?.state.settled === false);
+  await user.call("thread.follow_up", { threadId: thread.id, text: "first", images: [PNG] });
+  await user.call("thread.follow_up", { threadId: thread.id, text: "drop me" });
+  await user.call("thread.follow_up", { threadId: thread.id, text: "second", images: [PNG, PNG] });
+  const queue = () => user.model.thread(thread.id)?.state.queue;
+  await until(user, "the queue", () => queue()?.follow_up.length === 3);
+  await user.call("thread.queue.remove", { threadId: thread.id, message: "drop me" });
+  await user.call("thread.queue.promote", { threadId: thread.id, message: "second" });
+  await until(user, "the edits", () => queue()?.follow_up.length === 1 && queue()?.steering.length === 1);
+  writeFileSync(go, "");
+  await until(user, "the queued answers", (model) => {
+    const state = model.thread(thread.id)?.state;
+    return state?.settled === true && state.transcript.length === 6;
+  });
+  expect(transcript(user, thread.id)).toEqual([
+    `user: hold ${go}`,
+    "assistant: held",
+    "user: second",
+    "assistant: you said second and showed image/png, image/png",
+    "user: first",
+    "assistant: you said first and showed image/png",
+  ]);
 });
 
 // spec: DMN-1070

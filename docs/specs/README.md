@@ -52,7 +52,8 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   as child pi sessions in their thread's worker, gone with child threads), UI-870..UI-873 (the built-in
   `omfp:browser` widget reading omp's browser calls, replaced by the `@omfp/browser` plugin), DMN-110, DMN-948,
   PRT-050, PRT-052, PRT-053 and UI-189 (live voice's protocol methods, thread events, levels and daemon-side audio,
-  gone with live voice moving to the flavor's `live` part).
+  gone with live voice moving to the flavor's `live` part), UI-979 (a refused message other than a `/` command stayed
+  quiet; now every refusal says why).
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,

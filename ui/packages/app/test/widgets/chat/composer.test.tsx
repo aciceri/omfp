@@ -244,7 +244,7 @@ describe("composer", () => {
     expect(input().value).toBe("/settings");
   });
 
-  // spec: UI-979
+  // spec: UI-1080
   test("a refused command or message says why and comes back into the draft", async () => {
     const { client, host } = renderThread(<ComposerWidget />, withCommands());
     await userEvent.click(input());

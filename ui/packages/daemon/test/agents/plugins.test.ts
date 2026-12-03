@@ -3,8 +3,8 @@
 // the agent's workspace host.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, watch } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentCall } from "../../src/contracts.ts";
 import { within } from "../kernel/support.ts";
 import { type Agents, agents, callRaw, callTool, newThread } from "./support.ts";
@@ -23,7 +23,7 @@ async function started(...args: Parameters<typeof agents>): Promise<Agents> {
 
 /**
  * The user's init file: a plugin `recorder` appending every `agent/call` it hears to `calls.jsonl` in its
- * `ctx.dataDir`, in both hosts; in workspaces also `counter.next` (a count kept in its folder) and `anon.dir` (what
+ * `ctx.dataDir`, in both hosts, then telling it as the `recorded` signal `{ file, method }` on the agent's thread; in workspaces also `counter.next` (a count kept in its folder) and `anon.dir` (what
  * the init file's own code gets of `ctx.dataDir`).
  */
 const USER_INIT = `
@@ -34,7 +34,10 @@ const recorder = {
   name: "recorder",
   apply(ctx) {
     const file = join(ctx.dataDir, "calls.jsonl");
-    ctx.on("agent/call", (call) => appendFileSync(file, JSON.stringify(call) + "\\n"));
+    ctx.on("agent/call", (call) => {
+      appendFileSync(file, JSON.stringify(call) + "\\n");
+      void ctx.threads.signal(call.threadId, "recorded", { file, method: call.method });
+    });
   },
 };
 
@@ -61,27 +64,12 @@ export default (ctx) => {
 };
 `;
 
-/** The calls `file` holds once `check` holds for them: read again at each change of its folder. */
-async function callsOnce(file: string, check: (calls: AgentCall[]) => boolean): Promise<AgentCall[]> {
-  const read = (): AgentCall[] =>
-    existsSync(file)
-      ? readFileSync(file, "utf8")
-          .split("\n")
-          .filter((line) => line !== "")
-          .map((line) => JSON.parse(line) as AgentCall)
-      : [];
-  const { promise, resolve } = Promise.withResolvers<AgentCall[]>();
-  const watcher = watch(dirname(file), () => {
-    const calls = read();
-    if (check(calls)) resolve(calls);
-  });
-  try {
-    const calls = read();
-    if (check(calls)) return calls;
-    return await within(file, promise, () => JSON.stringify(read()));
-  } finally {
-    watcher.close();
-  }
+/** The calls `file` holds. */
+function calls(file: string): AgentCall[] {
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as AgentCall);
 }
 
 // spec: DMN-1223
@@ -104,6 +92,19 @@ test("a named plugin's ctx.dataDir is its own folder per workspace, made on firs
 test("agent/call tells the user host and the agent's workspace host each agent call, params cut, never a window's", async () => {
   const a = await started({}, { userInit: USER_INIT });
   const thread = await newThread(a);
+  const workspaceFile = join(a.test.dataDir, "workspaces", a.workspaceId, "plugins", "recorder", "calls.jsonl");
+  const userFile = join(a.test.dataDir, "plugins", "recorder", "calls.jsonl");
+  // Both recorders told the two calls below (each after writing it down): their files are complete.
+  const told = new Set<string>();
+  const { promise: recorded, resolve } = Promise.withResolvers<void>();
+  const stop = a.client.onTransient(({ event }) => {
+    if (event.kind !== "signal" || event.name !== "recorded") return;
+    // The recorder's payload.
+    const { file, method } = event.data as { file: string; method: string };
+    told.add(`${file} ${method}`);
+    const files = [workspaceFile, userFile];
+    if (files.every((each) => told.has(`${each} threads.update`) && told.has(`${each} threads.archive`))) resolve();
+  });
   const target = await a.client.call("threads.create", { workspace: { id: a.workspaceId }, title: "target" });
   // A window's own call is not an agent's.
   await a.client.call("threads.update", { threadId: target.id, title: "by the user" });
@@ -136,8 +137,8 @@ test("agent/call tells the user host and the agent's workspace host each agent c
       error: "no thread `missing`",
     },
   ];
-  const workspaceFile = join(a.test.dataDir, "workspaces", a.workspaceId, "plugins", "recorder", "calls.jsonl");
-  expect(updates(await callsOnce(workspaceFile, (calls) => updates(calls).length >= 2))).toEqual(expected);
-  const userFile = join(a.test.dataDir, "plugins", "recorder", "calls.jsonl");
-  expect(updates(await callsOnce(userFile, (calls) => updates(calls).length >= 2))).toEqual(expected);
+  await within("the recorders", recorded, () => JSON.stringify([...told]));
+  stop();
+  expect(updates(calls(workspaceFile))).toEqual(expected);
+  expect(updates(calls(userFile))).toEqual(expected);
 });

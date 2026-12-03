@@ -4,16 +4,16 @@
 // `daemon/stopping`.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ServerFrame } from "@omfp/protocol";
 import { authFile } from "../../src/pi/models.ts";
-import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon, within } from "./support.ts";
+import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "./support.ts";
 
 const WORKSPACE_HOST = new URL("../../src/hosts/workspace.ts", import.meta.url);
 
-/** What a host's plugin wrote to the log. */
+/** What a host's plugin heard: a `log` signal on the probe thread, or a line of the stop log. */
 interface Logged {
   host: string;
   event: string;
@@ -22,32 +22,39 @@ interface Logged {
 
 /**
  * The user's init file: `user-side` (user host only, `inject: ["auth"]`) and `workspace-side` (workspace hosts only)
- * log each lifecycle event and the events of the threads they follow to `log` as `{ host, event, value }` lines (`host`
- * `user` or the workspace's id), and define the `probe.*` methods the tests call.
+ * tell each lifecycle event and the events of the threads they follow as `{ host, event, value }` (`host` `user` or
+ * the workspace's id): a `log` signal on the probe thread (`probe.listen`), which the test's window follows, and
+ * `daemon/stopping`, once no window is left, a line of `stopLog`. They define the `probe.*` methods the tests call.
  */
-const userInit = (log: string) => `
+const userInit = (stopLog: string) => `
 import { appendFileSync } from "node:fs";
 
-const log = (host, event, value) => appendFileSync(${JSON.stringify(log)}, JSON.stringify({ host, event, value }) + "\\n");
-
 function common(ctx, host) {
+  let probe;
+  const log = (event, value) => {
+    if (probe !== undefined) void ctx.threads.signal(probe, "log", { host, event, value });
+  };
+  ctx.methods.define("probe.listen", ({ threadId }) => {
+    probe = threadId;
+    return {};
+  });
   ctx.methods.define("probe.caller", (_params, caller) => caller);
   ctx.methods.define("probe.follow", async ({ threadId }) => {
-    const followed = await ctx.threads.follow(threadId, (event) => log(host, "followed", event.kind));
+    const followed = await ctx.threads.follow(threadId, (event) => log("followed", event.kind));
     return { title: followed.summary.title, workspaceId: followed.summary.workspaceId };
   });
   ctx.methods.define("probe.signal", async ({ threadId, data }) => {
     await ctx.threads.signal(threadId, "probe", data);
     return {};
   });
-  ctx.on("window/closed", (windowId) => log(host, "window/closed", windowId));
-  ctx.on("thread/stopped", (threadId) => log(host, "thread/stopped", threadId));
+  ctx.on("window/closed", (windowId) => log("window/closed", windowId));
+  ctx.on("thread/stopped", (threadId) => log("thread/stopped", threadId));
   ctx.on("daemon/stopping", async () => {
     // A listener that awaits a timer: the daemon waits for it before it terminates the host.
     const { promise, resolve } = Promise.withResolvers();
     setTimeout(resolve, 20);
     await promise;
-    log(host, "daemon/stopping");
+    appendFileSync(${JSON.stringify(stopLog)}, JSON.stringify({ host, event: "daemon/stopping" }) + "\\n");
   });
 }
 
@@ -79,15 +86,15 @@ export default (ctx) => {
 let daemon: TestDaemon;
 let socket: RawSocket;
 let configDir: string;
-let log: string;
+let stopLog: string;
 let alpha: string;
 let beta: string;
 
 beforeEach(async () => {
   configDir = realpathSync(mkdtempSync(join(tmpdir(), "omfp-plugin-hosts-")));
-  log = join(configDir, "events.jsonl");
+  stopLog = join(configDir, "stopping.jsonl");
   const init = join(configDir, "init.ts");
-  writeFileSync(init, userInit(log));
+  writeFileSync(init, userInit(stopLog));
   daemon = await testDaemon({ workspaceHost: WORKSPACE_HOST, configDir, userInit: init });
   socket = await RawSocket.ready(daemon.daemon);
   const { workspaces } = resultOf(await socket.request("workspaces.list", {})) as {
@@ -113,28 +120,45 @@ async function createThread(workspaceId: string): Promise<string> {
   return id;
 }
 
+/**
+ * Makes a new thread of alpha the probe thread of the user host and alpha's host, followed by the test's window: the
+ * plugins' `log` signals arrive there.
+ */
+async function listen(): Promise<string> {
+  const probe = await createThread(alpha);
+  resultOf(await socket.request("subscribe", { topic: `thread/${probe}` }));
+  resultOf(await userCall("probe.listen", { threadId: probe }));
+  resultOf(await workspaceCall(alpha, "probe.listen", { threadId: probe }));
+  return probe;
+}
+
+/** What `frame` tells, if it is a plugin's `log` signal. */
+function loggedIn(frame: ServerFrame): Logged | undefined {
+  if (frame.type !== "transient" || frame.event.kind !== "signal" || frame.event.name !== "log") return undefined;
+  // The probe plugins' payload.
+  const entry = frame.event.data as Logged;
+  return entry;
+}
+
+/** What the plugins told so far. */
 function logged(): Logged[] {
-  if (!existsSync(log)) return [];
-  return readFileSync(log, "utf8")
+  return socket.frames.flatMap((frame) => loggedIn(frame) ?? []);
+}
+
+/** Waits until a plugin told `event` (of `value`, when given) from `host`, received already or awaited. */
+async function heard(host: string, event: string, value?: unknown): Promise<void> {
+  await socket.next(`${host}'s ${event}`, (frame) => {
+    const entry = loggedIn(frame);
+    return entry !== undefined && has(host, event, value)([entry]);
+  });
+}
+
+/** The lines of the stop log. */
+function stopLogged(): Logged[] {
+  return readFileSync(stopLog, "utf8")
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line) as Logged);
-}
-
-/** The log once `check` holds for it: read again at each change of its folder. */
-async function loggedOnce(check: (entries: Logged[]) => boolean): Promise<Logged[]> {
-  const { promise, resolve } = Promise.withResolvers<Logged[]>();
-  const watcher = watch(dirname(log), () => {
-    const entries = logged();
-    if (check(entries)) resolve(entries);
-  });
-  try {
-    const entries = logged();
-    if (check(entries)) return entries;
-    return await within(log, promise, () => JSON.stringify(logged()));
-  } finally {
-    watcher.close();
-  }
 }
 
 const has = (host: string, event: string, value?: unknown) => (entries: Logged[]) =>
@@ -181,6 +205,7 @@ test("ctx.auth.token reads omfp's pi auth store in the user host", async () => {
 
 // spec: DMN-1226
 test("a plugin follows a thread's events and signals the windows following it", async () => {
+  await listen();
   const thread = await createThread(alpha);
   resultOf(await socket.request("subscribe", { topic: `thread/${thread}` }));
   expect(resultOf(await userCall("probe.follow", { threadId: thread }))).toEqual({ title: "", workspaceId: alpha });
@@ -188,7 +213,8 @@ test("a plugin follows a thread's events and signals the windows following it", 
     workspaceId: alpha,
   });
   resultOf(await socket.request("thread.prompt", { threadId: thread, text: "hello" }));
-  await loggedOnce((entries) => has("user", "followed", "pi")(entries) && has(alpha, "followed", "pi")(entries));
+  await heard("user", "followed", "pi");
+  await heard(alpha, "followed", "pi");
   // A workspace host follows its own workspace's threads only.
   const elsewhere = await createThread(beta);
   expect(await workspaceCall(alpha, "probe.follow", { threadId: elsewhere })).toMatchObject({
@@ -199,7 +225,8 @@ test("a plugin follows a thread's events and signals the windows following it", 
   resultOf(await userCall("probe.signal", { threadId: thread, data: { level: 3 } }));
   const signal = await socket.next(
     "the signal",
-    (frame: ServerFrame) => frame.type === "transient" && frame.topic === `thread/${thread}`,
+    (frame: ServerFrame) =>
+      frame.type === "transient" && frame.topic === `thread/${thread}` && frame.event.name === "probe",
   );
   expect(signal).toEqual({
     type: "transient",
@@ -214,37 +241,32 @@ test("a plugin follows a thread's events and signals the windows following it", 
 
 // spec: DMN-1227
 test("a closed window, a stopped, archived or deleted thread and the daemon stopping reach the plugins", async () => {
+  await listen();
   const caller = resultOf(await userCall("probe.caller", {}, socket)) as { window: number };
   const other = await RawSocket.ready(daemon.daemon);
   const otherCaller = resultOf(await userCall("probe.caller", {}, other)) as { window: number };
-  // The workspace hosts that run hear it too.
-  resultOf(await workspaceCall(alpha, "probe.caller", {}));
   other.close();
-  await loggedOnce(
-    (entries) =>
-      has("user", "window/closed", otherCaller.window)(entries) &&
-      has(alpha, "window/closed", otherCaller.window)(entries),
-  );
+  // The user host and every running workspace host (alpha's runs since `listen`).
+  await heard("user", "window/closed", otherCaller.window);
+  await heard(alpha, "window/closed", otherCaller.window);
   expect(has("user", "window/closed", caller.window)(logged())).toBe(false);
 
   const stopped = await createThread(alpha);
   const archived = await createThread(alpha);
   const deleted = await createThread(alpha);
   const ofBeta = await createThread(beta);
+  // Beta's thread first: alpha's host hears its events in order, so it would have told it before alpha's.
+  resultOf(await socket.request("thread.stop", { threadId: ofBeta }));
   resultOf(await socket.request("thread.stop", { threadId: stopped }));
   resultOf(await socket.request("threads.archive", { threadId: archived }));
   resultOf(await socket.request("threads.delete", { threadId: deleted }));
-  resultOf(await socket.request("thread.stop", { threadId: ofBeta }));
-  const entries = await loggedOnce((all) =>
-    [stopped, archived, deleted, ofBeta].every((threadId) => has("user", "thread/stopped", threadId)(all)),
-  );
-  for (const threadId of [stopped, archived, deleted])
-    expect(has(alpha, "thread/stopped", threadId)(entries)).toBe(true);
+  for (const threadId of [ofBeta, stopped, archived, deleted]) await heard("user", "thread/stopped", threadId);
+  for (const threadId of [stopped, archived, deleted]) await heard(alpha, "thread/stopped", threadId);
   // A workspace host hears of its own threads only.
-  expect(has(alpha, "thread/stopped", ofBeta)(entries)).toBe(false);
+  expect(has(alpha, "thread/stopped", ofBeta)(logged())).toBe(false);
 
   socket.close();
   await daemon.stop();
-  expect(has("user", "daemon/stopping")(logged())).toBe(true);
-  expect(has(alpha, "daemon/stopping")(logged())).toBe(true);
+  expect(has("user", "daemon/stopping")(stopLogged())).toBe(true);
+  expect(has(alpha, "daemon/stopping")(stopLogged())).toBe(true);
 });

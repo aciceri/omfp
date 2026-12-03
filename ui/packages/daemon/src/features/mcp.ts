@@ -160,9 +160,17 @@ export function install(k: KernelContext): void {
     }
   });
 
-  k.onStop(() => {
-    for (const { connection: opened } of open.values()) void opened.close();
+  k.onStop(async () => {
+    const closing = [...open.values()].map(({ connection: opened }) => opened.close());
     open.clear();
+    await Promise.allSettled(closing);
+  });
+  k.workspaces.onRemoved((workspace) => {
+    for (const [key, { connection: opened }] of open) {
+      if (!key.startsWith(`${workspace.id}\0`)) continue;
+      open.delete(key);
+      void opened.close();
+    }
   });
 
   installReload(k, async (workspace) => {

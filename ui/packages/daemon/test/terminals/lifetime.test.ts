@@ -1,0 +1,115 @@
+// What terminals leave behind over a long run (fake hosts, own daemons): finished sessions nobody follows are
+// forgotten beyond a bound, and a daemon stop ends every program with whatever it started, before it resolves.
+
+import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import type { ServerFrame, TerminalEvent, TerminalInfo, TerminalScreen } from "@omfp/protocol";
+import { FINISHED_KEPT } from "../../src/features/terminals.ts";
+import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon, within } from "../kernel/support.ts";
+
+const daemons: TestDaemon[] = [];
+const sockets: RawSocket[] = [];
+
+afterEach(async () => {
+  for (const socket of sockets.splice(0)) socket.close();
+  for (const daemon of daemons.splice(0)) {
+    await daemon.stop();
+    removeDir(daemon);
+  }
+});
+
+async function started(): Promise<{ daemon: TestDaemon; socket: RawSocket; workspaceId: string }> {
+  const daemon = await testDaemon();
+  daemons.push(daemon);
+  const socket = await RawSocket.ready(daemon.daemon);
+  sockets.push(socket);
+  const listed = resultOf(await socket.request("workspaces.list", {})) as { workspaces: { id: string }[] };
+  return { daemon, socket, workspaceId: listed.workspaces[0]?.id ?? "" };
+}
+
+/** Whether process `pid` still runs (a zombie waiting for its reaper does not). */
+function alive(pid: number): boolean {
+  try {
+    return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+// spec: TRM-201
+test("finished sessions nobody follows are forgotten beyond the newest ones; a followed one stays", async () => {
+  const { socket, workspaceId } = await started();
+  const start = async (command: string) =>
+    resultOf(await socket.request("terminals.start", { workspaceId, command, cols: 80, rows: 24 })) as TerminalInfo;
+  /** Waits until terminal `id` exited (or was forgotten already); `false` when it is forgotten. */
+  const finished = async (id: string): Promise<boolean> => {
+    let after: number | undefined;
+    for (;;) {
+      const response = await socket.request("terminals.screen", {
+        terminalId: id,
+        afterRevision: after,
+        waitMs: 5_000,
+      });
+      if (!response.ok) return false;
+      const screen = response.result as TerminalScreen;
+      if (screen.status.state === "exited") return true;
+      after = screen.revision;
+    }
+  };
+
+  const followed = await start("true");
+  resultOf(await socket.request("subscribe", { topic: `terminal/${followed.id}` }));
+  await within("the followed terminal to exit", finished(followed.id));
+  const others: TerminalInfo[] = [];
+  for (let n = 0; n <= FINISHED_KEPT; n++) others.push(await start("true"));
+  for (const other of others) await within("a terminal to exit", finished(other.id));
+
+  const known = await Promise.all(
+    others.map(async (other) => (await socket.request("terminals.screen", { terminalId: other.id })).ok),
+  );
+  // 1 followed + FINISHED_KEPT + 1 others finished: the oldest unfollowed ones beyond the bound are gone.
+  expect(known.filter((kept) => !kept)).toHaveLength(2);
+  expect((await socket.request("terminals.screen", { terminalId: followed.id })).ok).toBe(true);
+});
+
+// spec: TRM-200
+test("a daemon stop ends each program's whole process group, a stubborn one too, before it resolves", async () => {
+  const { daemon, socket, workspaceId } = await started();
+  const children: number[] = [];
+  for (const command of [
+    "sleep 100 & echo child=$!; wait",
+    // Ignores SIGTERM and SIGHUP, as its child does: only SIGKILL ends them.
+    "trap '' TERM HUP; sleep 100 & echo child=$!; wait",
+  ]) {
+    const terminal = resultOf(
+      await socket.request("terminals.start", { workspaceId, command, cols: 80, rows: 24 }),
+    ) as TerminalInfo;
+    const subscribed = resultOf(await socket.request("subscribe", { topic: `terminal/${terminal.id}` })) as {
+      state?: { scrollback: string[] };
+    };
+    const outputOf = () =>
+      [
+        ...(subscribed.state?.scrollback ?? []),
+        ...socket.frames.flatMap((frame: ServerFrame) =>
+          frame.type === "event" && frame.topic === `terminal/${terminal.id}`
+            ? (frame.event as TerminalEvent).kind === "output"
+              ? [(frame.event as Extract<TerminalEvent, { kind: "output" }>).data]
+              : []
+            : [],
+        ),
+      ]
+        .map((chunk) => Buffer.from(chunk, "base64").toString())
+        .join("");
+    await socket.next("the child's pid", () => /child=\d+/.test(outputOf()));
+    children.push(Number(/child=(\d+)/.exec(outputOf())?.[1]));
+  }
+  expect(children.every(alive)).toBe(true);
+
+  socket.close();
+  sockets.splice(0);
+  daemons.splice(0);
+  await daemon.stop();
+  removeDir(daemon);
+
+  expect(children.filter(alive)).toEqual([]);
+}, 10_000);

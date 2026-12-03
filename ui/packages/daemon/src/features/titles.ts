@@ -105,6 +105,15 @@ const policies = new WeakMap<KernelContext, Map<string, RollingTitle>>();
 export function install(k: KernelContext): void {
   const threads = new Map<string, RollingTitle>();
   policies.set(k, threads);
+  // A deleted thread's policy goes with it.
+  k.threads.onStopped((thread, how) => {
+    if (how === "remove") threads.delete(thread.id);
+  });
+}
+
+/** The threads whose title policy the daemon keeps (for tests). */
+export function titledThreads(k: KernelContext): string[] {
+  return [...(policies.get(k)?.keys() ?? [])];
 }
 
 /**

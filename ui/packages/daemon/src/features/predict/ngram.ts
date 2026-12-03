@@ -15,6 +15,13 @@ const MIN_PREFIX = 2;
 const MIN_SUFFIX = 1;
 /** A word seen fewer times than this, never after the previous word, is not offered. */
 const MIN_COUNT = 2;
+/**
+ * At most this many words are kept, so memory and a completion's scan stay bounded whatever the user types (random
+ * identifiers, pasted logs); past it the least used tenth goes (least seen and accepted, the oldest first).
+ */
+export const MAX_WORDS = 10_000;
+/** At most this many words are kept as following one word; past it the least frequent quarter goes. */
+export const MAX_FOLLOWERS = 16;
 
 /** The word at a caret and what comes before it. */
 export interface WordQuery {
@@ -55,6 +62,8 @@ export function wordQueryAt(text: string, cursor: number): WordQuery | undefined
 interface WordStats {
   /** The form the user wrote most recently. */
   form: string;
+  /** When it was last written or given feedback, in the model's own clock. */
+  seen: number;
   count: number;
   accepted: number;
   rejected: number;
@@ -64,6 +73,14 @@ export class WordModel {
   readonly #words = new Map<string, WordStats>();
   /** `previous word → next word → count`, lowercased. */
   readonly #follows = new Map<string, Map<string, number>>();
+  #clock = 0;
+
+  /** How many words and word pairs the model keeps. */
+  get size(): { words: number; pairs: number } {
+    let pairs = 0;
+    for (const next of this.#follows.values()) pairs += next.size;
+    return { words: this.#words.size, pairs };
+  }
 
   /** Learns the words of `text` (a message the user wrote). */
   learn(text: string): void {
@@ -78,10 +95,12 @@ export class WordModel {
           const next = this.#follows.get(previous) ?? new Map<string, number>();
           next.set(key, (next.get(key) ?? 0) + 1);
           this.#follows.set(previous, next);
+          if (next.size > MAX_FOLLOWERS) pruneFollowers(next);
         }
         previous = key;
       }
     }
+    this.#prune();
   }
 
   /** The user accepted (`true`) or typed past (`false`) the completion making `word`. */
@@ -89,6 +108,7 @@ export class WordModel {
     const stats = this.#stats(word.toLowerCase(), word);
     if (accepted) stats.accepted += 1;
     else stats.rejected += 1;
+    this.#prune();
   }
 
   /** Sets the feedback counts kept from earlier runs. */
@@ -96,6 +116,7 @@ export class WordModel {
     const stats = this.#stats(word.toLowerCase(), word);
     stats.accepted = accepted;
     stats.rejected = rejected;
+    this.#prune();
   }
 
   /** The feedback counts of `word`. */
@@ -126,9 +147,29 @@ export class WordModel {
   #stats(key: string, form: string): WordStats {
     let stats = this.#words.get(key);
     if (stats === undefined) {
-      stats = { form, count: 0, accepted: 0, rejected: 0 };
+      stats = { form, seen: 0, count: 0, accepted: 0, rejected: 0 };
       this.#words.set(key, stats);
     }
+    stats.seen = ++this.#clock;
     return stats;
   }
+
+  /** Past {@link MAX_WORDS}, drops the least used tenth and the pairs they start (in batches: amortized). */
+  #prune(): void {
+    if (this.#words.size <= MAX_WORDS) return;
+    const ranked = [...this.#words].sort(
+      ([, a], [, b]) => a.count + a.accepted * 5 - (b.count + b.accepted * 5) || a.seen - b.seen,
+    );
+    for (const [key] of ranked.slice(0, this.#words.size - Math.floor(MAX_WORDS * 0.9))) {
+      this.#words.delete(key);
+      this.#follows.delete(key);
+    }
+  }
+}
+
+/** Drops the least frequent quarter of the words following one word, the oldest first among equals. */
+function pruneFollowers(next: Map<string, number>): void {
+  // A Map iterates in insertion order, and a stable sort keeps it among equal counts.
+  const ranked = [...next].sort(([, a], [, b]) => a - b);
+  for (const [key] of ranked.slice(0, next.size - Math.floor(MAX_FOLLOWERS * 0.75))) next.delete(key);
 }

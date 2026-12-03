@@ -48,7 +48,8 @@ export function installManagement(k: KernelContext): void {
     const params = new Params("threads.archive", raw);
     const thread = k.threads.require(params.string("threadId"));
     closeJobs(k, thread, params, false);
-    thread.stop();
+    // Through the registry, so what the thread's agent left running (its terminals) stops with it.
+    k.threads.stop(thread.id, false);
     if (thread.row.archivedAt === null) k.threads.update(thread.id, { archivedAt: Date.now() });
     return {};
   });

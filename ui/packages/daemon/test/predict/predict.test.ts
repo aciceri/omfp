@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ServerFrame } from "@omfp/protocol";
-import { wordQueryAt } from "../../src/features/predict/ngram.ts";
+import { MAX_FOLLOWERS, MAX_WORDS, WordModel, wordQueryAt } from "../../src/features/predict/ngram.ts";
 import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
 
 let daemon: TestDaemon;
@@ -113,4 +113,18 @@ test("feedback weighs later answers and is kept across restarts", async () => {
   daemon = await testDaemon({}, daemon);
   await connect();
   expect(await predict("we dep")).toEqual({ suffix: "loyment" });
+});
+
+// spec: DMN-957
+test("the word model stays bounded: rare words and rare pairs go, frequent ones stay", () => {
+  const model = new WordModel();
+  model.learn("deployment deployment deployment");
+  model.learn("then refactor then refactor then refactor");
+  // Distinct words the user never repeats (identifiers, pasted output), and many words after "then".
+  for (let i = 0; i < MAX_WORDS * 2; i += 1) model.learn(`zq${i.toString(36)}x then w${i.toString(36)}y`);
+  const { words, pairs } = model.size;
+  expect(words).toBeLessThanOrEqual(MAX_WORDS);
+  expect(pairs).toBeLessThanOrEqual(words * MAX_FOLLOWERS);
+  expect(model.complete({ prefix: "depl", previous: undefined })).toBe("oyment");
+  expect(model.complete({ prefix: "ref", previous: "then" })).toBe("actor");
 });

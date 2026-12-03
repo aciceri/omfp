@@ -9,6 +9,10 @@
  * interrupted (DMN-374) and leaves the thread's jobs and terminals alone; the subscriptions that only keep the thread
  * stay and receive it. The host starts again, resuming its session, when something needs it (DMN-070).
  *
+ * A thread whose host is stopped and that nothing follows (no subscription, no call, nothing needing the user), unused
+ * for the timeout as well, gives its conversation back (DMN-365, `ThreadRuntime.release`): its topic log and reduced
+ * state are dropped, its row and index summary stay, and showing it again reads its session file.
+ *
  * The reaper looks every quarter of the timeout (between 1 s and 1 min) on `DaemonOptions.clock`, as the Rust daemon
  * did, so a host goes at most that much later than its timeout.
  */
@@ -59,11 +63,15 @@ export function install(k: KernelContext): void {
   k.onStop(() => cancel());
 }
 
-/** Stops the hosts idle for `timeout` at `now`. */
+/** Stops the hosts idle for `timeout` at `now`; releases the conversations of threads dormant as long. */
 function reap(k: KernelContext, timeout: number, now: number): void {
   for (const thread of k.threads.list()) {
-    if (thread.watched || now - thread.lastUsed < timeout || !hasNothingToDo(k, thread)) continue;
-    k.log(`thread ${thread.id}: stopping its idle host`);
-    thread.stop();
+    if (thread.watched || now - thread.lastUsed < timeout) continue;
+    if (thread.hostState === "stopped") {
+      thread.release();
+    } else if (hasNothingToDo(k, thread)) {
+      k.log(`thread ${thread.id}: stopping its idle host`);
+      thread.stop();
+    }
   }
 }

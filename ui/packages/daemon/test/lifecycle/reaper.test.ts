@@ -76,6 +76,28 @@ test("a kept subscription holds no host and receives its stop; watching again ho
   await life.raw.next("the kept subscription to receive the stop", stopped);
 });
 
+// spec: DMN-365
+test("a stopped thread nothing follows forgets its conversation a timeout later; its summary stays", async () => {
+  const life = await lifecycle();
+  const followed = await created(life, "hello");
+  const dormant = await created(life, "hello");
+  for (const thread of [followed, dormant]) await answered(life.k, thread, 2);
+  resultOf(await life.raw.request("subscribe", { topic: `thread/${followed.id}`, watch: false }));
+  life.clock.set(ORIGIN + IDLE_MS);
+  expect([followed.hostState, dormant.hostState]).toEqual(["stopped", "stopped"]);
+  const summary = dormant.summary();
+  const log = dormant.log;
+
+  life.clock.set(ORIGIN + 2 * IDLE_MS - 1);
+  expect(dormant.log).toBe(log);
+  life.clock.set(ORIGIN + 2 * IDLE_MS);
+  expect(dormant.log).not.toBe(log);
+  expect(dormant.state.transcript).toEqual([]);
+  expect(dormant.summary()).toEqual(summary);
+  // The kept subscription holds its thread's conversation.
+  expect(transcript(followed)).toEqual(["user: hello", "assistant: echo: hello"]);
+});
+
 // spec: PRT-222
 // spec: PRT-223
 test("`watch` needs a live subscription, and only a thread's can be kept without watching", async () => {

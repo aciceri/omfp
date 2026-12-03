@@ -614,7 +614,7 @@ export type IndexEvent =
 /** State of the `index` topic. */
 export type IndexSnapshot = {
   /**
-   * The version of the user's init file (`~/.config/omfp/init.ts`, PRT-095): a hash of its bytes;
+   * The version of the user's init file (`~/.config/omfp-next/init.ts`, run by the daemon, PRT-095): a hash of its bytes;
    * `null` without one.
    */
   init?: string | null;

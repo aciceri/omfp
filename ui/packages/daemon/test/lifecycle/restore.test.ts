@@ -1,6 +1,7 @@
 // Real thread and workspace hosts (pi sessions on a scripted model, an init.ts declaring a service): a host the idle
-// reaper stopped resumes its session on the next prompt; a restarted daemon shows the thread from its session file
-// without starting its host, resumes it on demand, and runs the workspace's init.ts again, so its service runs again.
+// reaper stopped gives its conversation back a timeout later, shows it again from its session file and resumes its
+// session on the next prompt; a restarted daemon shows the thread from its session file without starting its host,
+// resumes it on demand, and runs the workspace's init.ts again, so its service runs again.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -49,6 +50,7 @@ async function prompt(life: Lifecycle, thread: ThreadRuntime, text: string, mess
 // spec: DMN-032
 // spec: DMN-371
 // spec: DMN-326
+// spec: DMN-365
 test("a reaped host resumes its session; a restart resumes threads on demand and runs services again", async () => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "omfp-lifecycle-")));
   folders.push(folder);
@@ -66,6 +68,11 @@ test("a reaped host resumes its session; a restart resumes threads on demand and
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);
   life.clock.set(ORIGIN + IDLE_MS);
+  expect(thread.hostState).toBe("stopped");
+  life.clock.set(ORIGIN + 2 * IDLE_MS);
+  expect(thread.state.transcript).toEqual([]);
+  resultOf(await life.raw.request("subscribe", { topic: `thread/${thread.id}` }));
+  expect(transcript(thread)).toEqual(["user: hello", "assistant: you said hello"]);
   expect(thread.hostState).toBe("stopped");
   await prompt(life, thread, "again", 4);
   expect(transcript(thread)).toEqual([

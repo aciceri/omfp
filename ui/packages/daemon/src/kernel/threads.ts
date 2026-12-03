@@ -11,7 +11,8 @@
  * For the idle reaper (`features/lifecycle.ts`, DMN-034) a thread knows its subscriptions (PRT-025): watching it, or
  * only keeping it (`watch: false`, PRT-222), when it was last used (an event, a call of its host, a subscription that
  * ended or stopped watching) and how many calls of its host are in flight. Once the daemon shuts down (`close`), its
- * host does not start again.
+ * host does not start again. A thread whose host is stopped and that nothing follows can `release` its conversation
+ * (DMN-365): its topic starts over empty in a new epoch and is hydrated from the session file again when next shown.
  */
 
 import { mkdirSync } from "node:fs";
@@ -71,11 +72,15 @@ export interface ThreadContext {
 
 /** One thread. */
 export class ThreadRuntime {
-  readonly log: EventLog<ThreadEvent, ThreadState>;
+  #log: EventLog<ThreadEvent, ThreadState>;
   #host: Host | undefined;
   /** What the summary showed of the state at the last `changed`. */
   #shown: Shown;
   #hydration: Promise<void> | undefined;
+  /** A hydration reads the session file. */
+  #hydrating = false;
+  /** The conversation was released and nothing was pushed since. */
+  #released = false;
   #workspace: WorkspaceRuntime;
   /** Whether each live subscription watches the thread (PRT-025, PRT-222). */
   readonly #watchers = new Set<{ watching: boolean }>();
@@ -93,10 +98,41 @@ export class ThreadRuntime {
     readonly row: ThreadRow,
     private readonly context: ThreadContext,
   ) {
-    this.log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
+    this.#log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#shown = this.#stateShown();
     this.#workspace = context.workspace;
     this.#lastUsed = context.now();
+  }
+
+  /** The event log of the thread's `thread/<id>` topic; a new one after `release`. */
+  get log(): EventLog<ThreadEvent, ThreadState> {
+    return this.#log;
+  }
+
+  /**
+   * Forgets the thread's conversation (DMN-365) when its host is stopped (not failed), nothing needs the user, no call
+   * of its host or hydration is under way and no subscription follows it: the topic starts over empty in a new epoch,
+   * and the next `hydrate` reads the session file again. The summary stays the same. Answers whether it released.
+   */
+  release(): boolean {
+    const shown = this.#stateShown();
+    if (
+      this.#released ||
+      this.hostState !== "stopped" ||
+      shown.process.state !== "stopped" ||
+      shown.attention ||
+      this.#calls > 0 ||
+      this.#hydrating ||
+      this.#watchers.size > 0 ||
+      this.#log.followers > 0
+    ) {
+      return false;
+    }
+    this.#log = new EventLog(`thread/${this.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
+    this.#hydration = undefined;
+    this.#released = true;
+    this.#shown = this.#stateShown();
+    return true;
   }
 
   /** Whether a subscription watches the thread (PRT-025); those only keeping it do not count (PRT-222). */
@@ -148,12 +184,19 @@ export class ThreadRuntime {
    * window shows of a thread whose host is not running.
    */
   hydrate(): Promise<void> {
-    this.#hydration ??= sessionHistory(this.sessionDir).then(
-      (history) => {
-        if (history !== undefined && this.log.state.session === null) this.push(history);
-      },
-      (error: unknown) => this.context.log(`thread ${this.id}: cannot read its session: ${String(error)}`),
-    );
+    if (this.#hydration === undefined) {
+      this.#hydrating = true;
+      this.#hydration = sessionHistory(this.sessionDir)
+        .then(
+          (history) => {
+            if (history !== undefined && this.#log.state.session === null) this.push(history);
+          },
+          (error: unknown) => this.context.log(`thread ${this.id}: cannot read its session: ${String(error)}`),
+        )
+        .finally(() => {
+          this.#hydrating = false;
+        });
+    }
     return this.#hydration;
   }
 
@@ -215,7 +258,8 @@ export class ThreadRuntime {
 
   /** Applies one event to the thread's topic. */
   push(event: ThreadEvent): void {
-    this.log.push(event);
+    this.#log.push(event);
+    this.#released = false;
     this.#trackCards(event);
     this.#used();
     this.context.event(this, event);

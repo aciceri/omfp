@@ -1,7 +1,7 @@
 /**
  * A tiny MCP server over stdio for the tests (newline-delimited JSON-RPC): it offers `echo` (answers `echo: <text>`,
  * with `structuredContent`) and `fail` (a tool failure, `isError: true`); any other tool is a JSON-RPC error -32602.
- * Run with `bun fixture-server.ts`.
+ * Run with `bun fixture-server.ts`; with `PID_FILE` set it writes its pid there first.
  */
 
 const TOOLS = [
@@ -61,6 +61,9 @@ function handle(request: RpcRequest): void {
       refuse(request.id, -32601, `method not found: ${request.method}`);
   }
 }
+
+// Tells a test which process serves it.
+if (process.env.PID_FILE) await Bun.write(process.env.PID_FILE, String(process.pid));
 
 let buffered = "";
 for await (const chunk of Bun.stdin.stream()) {

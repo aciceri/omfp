@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
 import { deleteExpired, forkTitle } from "../../src/features/threads/manage.ts";
+import { titledThreads } from "../../src/features/titles.ts";
 import { until, within } from "../kernel/support.ts";
 import { cleanup, client, messageEntry, started, workspaceIds, writeSession } from "./support.ts";
 
@@ -104,8 +105,11 @@ test("deleting a thread removes it, its session files and its place", async () =
   const folder = dirname(kernel.threads.require(first.id).sessionDir);
   expect(existsSync(folder)).toBe(true);
   user.subscribe(INDEX_TOPIC);
+  // Its first message started its title policy; the deletion takes it (no growth over a long run).
+  expect(titledThreads(kernel)).toContain(first.id);
   await user.call("threads.delete", { threadId: first.id, jobs: "kill" });
   await until(user, "the removal", (model) => !model.index.threads.has(first.id));
+  expect(titledThreads(kernel)).not.toContain(first.id);
   expect(existsSync(folder)).toBe(false);
   await until(user, "the renumbering", (model) => model.index.threads.get(second.id)?.position === 0);
   expect(await failure(user.call("threads.delete", { threadId: first.id }))).toBe("not_found");

@@ -58,6 +58,11 @@ export class EventLog<E, S> implements TopicSource {
     return this.#state;
   }
 
+  /** How many subscriptions follow the topic now. */
+  get followers(): number {
+    return this.#listeners.size;
+  }
+
   /**
    * Starts a new epoch (a host started again): numbering restarts and earlier positions can no longer be replayed, so
    * a client resuming from one gets a snapshot. The state carries over.

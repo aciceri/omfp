@@ -315,3 +315,16 @@ test("removing a workspace kills and forgets its terminals", async () => {
   await exited(terminal.id);
   expect(await failure("terminals.screen", { terminalId: terminal.id })).toBe("not_found");
 });
+
+// spec: TRM-200
+test("archiving a thread kills the terminals its agent started", async () => {
+  const thread = await call<{ id: string }>("threads.create", { workspace: { id: workspaceId } });
+  await call("subscribe", { topic: `thread/${thread.id}` });
+  await call("thread.prompt", { threadId: thread.id, text: startCall("sleep 100 # archived") });
+  const terminal = await agentSaid<TerminalInfo>(thread.id, "# archived");
+  await follow(terminal.id);
+
+  await call("threads.archive", { threadId: thread.id });
+
+  await exited(terminal.id);
+});

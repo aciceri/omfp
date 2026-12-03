@@ -31,6 +31,10 @@ export const MAX_ROWS = 200;
 export const MAX_SCREEN_WAIT_MS = 30_000;
 /** How long an exited program's last output may take to drain from the PTY before the exit is published. */
 const DRAIN_MS = 200;
+/** Finished sessions kept for late subscribers and `terminals.screen`; older unfollowed ones are forgotten. */
+export const FINISHED_KEPT = 16;
+/** How long a daemon stop waits for its terminals' programs after SIGTERM before it SIGKILLs them. */
+const STOP_GRACE_MS = 2_000;
 
 /** One session. */
 interface Session {
@@ -134,26 +138,28 @@ export function install(k: KernelContext): void {
     let session: Session | undefined;
     const current = () => session as Session;
     const { promise: drained, resolve: drain } = Promise.withResolvers<void>();
-    const terminal = new Bun.Terminal({
-      cols: request.cols,
-      rows: request.rows,
-      name: "xterm-256color",
-      data: (_terminal, data) => {
-        if (session !== undefined) output(session, data);
-      },
-      exit: () => drain(),
-    });
     let process: Bun.Subprocess;
     try {
+      // Terminal options, not a `Bun.Terminal` object: only then does the program lead a session and process group of
+      // its own (with a shared object it stays in the daemon's group), which signals reach whole.
       process = Bun.spawn(["sh", "-c", request.command], {
         cwd,
         env: { ...Bun.env, TERM: "xterm-256color", COLORTERM: "truecolor" },
-        terminal,
+        terminal: {
+          cols: request.cols,
+          rows: request.rows,
+          name: "xterm-256color",
+          data: (_terminal, data) => {
+            if (session !== undefined) output(session, data);
+          },
+          exit: () => drain(),
+        },
       });
     } catch (error) {
-      terminal.close();
       throw new RpcFailure("internal", `terminal I/O failed: ${error instanceof Error ? error.message : error}`);
     }
+    const terminal = process.terminal;
+    if (terminal === undefined) throw new RpcFailure("internal", "terminal I/O failed: no PTY");
     session = {
       workspaceId: request.workspaceId,
       startedBy: call.principal.kind === "agent" ? call.principal.threadId : undefined,
@@ -182,9 +188,24 @@ export function install(k: KernelContext): void {
       terminal.close();
       started.log.push({ kind: "exited", code: process.exitCode, endedAt: Date.now() });
       bump(started);
+      forgetFinished();
     });
     return { ...info, status: { ...info.status } };
   });
+
+  /** Forgets the oldest finished sessions nobody follows beyond the newest `FINISHED_KEPT` finished ones. */
+  const forgetFinished = () => {
+    const finished = [...sessions].filter(([, session]) => !isRunning(session));
+    let excess = finished.length - FINISHED_KEPT;
+    if (excess <= 0) return;
+    finished.sort(([, a], [, b]) => endedAt(a) - endedAt(b));
+    for (const [id, session] of finished) {
+      if (excess === 0) return;
+      if (session.log.followers > 0) continue;
+      sessions.delete(id);
+      excess -= 1;
+    }
+  };
 
   k.topics.define("terminal", (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "`terminal` needs a terminal id: `terminal/<id>`");
@@ -217,7 +238,7 @@ export function install(k: KernelContext): void {
   k.methods.define("terminals.kill", (raw) => {
     const session = require(new Params("terminals.kill", raw).string("terminalId"));
     // A hang-up, as closing its terminal would.
-    if (isRunning(session)) session.process.kill("SIGHUP");
+    if (isRunning(session)) signal(session, "SIGHUP");
     return {};
   });
 
@@ -253,24 +274,46 @@ export function install(k: KernelContext): void {
   // workspace all of its terminals, forgotten as well.
   k.threads.onStopped((thread) => {
     for (const session of sessions.values()) {
-      if (session.startedBy === thread.id && isRunning(session)) session.process.kill("SIGHUP");
+      if (session.startedBy === thread.id && isRunning(session)) signal(session, "SIGHUP");
     }
   });
   k.workspaces.onRemoved((workspace) => {
     for (const [id, session] of sessions) {
       if (session.workspaceId !== workspace.id) continue;
-      if (isRunning(session)) session.process.kill("SIGHUP");
+      if (isRunning(session)) signal(session, "SIGHUP");
       sessions.delete(id);
     }
   });
 
-  k.onStop(() => {
+  // Each program and what it started (its process group) gets SIGTERM, then SIGKILL after a grace period; the stop
+  // resolves once every program exited and every PTY is closed.
+  k.onStop(async () => {
     closed = true;
-    for (const session of sessions.values()) {
-      if (isRunning(session)) session.process.kill("SIGHUP");
-      for (const wake of session.waiters) wake();
-    }
+    const running = [...sessions.values()].filter(isRunning);
+    for (const session of sessions.values()) for (const wake of session.waiters) wake();
+    for (const session of running) signal(session, "SIGTERM");
+    const { promise: grace, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(resolve, STOP_GRACE_MS);
+    await Promise.race([Promise.all(running.map((session) => session.process.exited)), grace]);
+    clearTimeout(timer);
+    for (const session of running) signal(session, "SIGKILL");
+    await Promise.all(running.map((session) => session.process.exited));
+    for (const session of sessions.values()) session.terminal.close();
   });
+}
+
+/** Sends `name` to the session's process group: a PTY's program leads its own, with whatever it started. */
+function signal(session: Session, name: NodeJS.Signals): void {
+  try {
+    process.kill(-session.process.pid, name);
+  } catch {
+    // The group is gone: nothing of the program is left.
+  }
+}
+
+function endedAt(session: Session): number {
+  const { status } = session.log.state.terminal;
+  return status.state === "exited" ? status.endedAt : Number.POSITIVE_INFINITY;
 }
 
 function isRunning(session: Session): boolean {

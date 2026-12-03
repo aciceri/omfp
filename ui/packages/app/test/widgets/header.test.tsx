@@ -26,7 +26,7 @@ import { captureDownloads } from "../support/downloads.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
 import { type FakeClient, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
-import { fixtureEvents, isFrame, priced } from "./chat/fixtures.ts";
+import { fixtureEvents, isEvent } from "./chat/fixtures.ts";
 
 afterEach(cleanup);
 
@@ -50,7 +50,6 @@ function answer(client: FakeClient): void {
     "thread.restart": {},
     "thread.set_model": {},
     "thread.set_thinking": {},
-    "thread.subagents": { subagents: [] },
   };
   for (const [method, result] of Object.entries(answers)) {
     client.answers.set(method as CallMethod, () => result);
@@ -90,13 +89,13 @@ describe("omfp:header", () => {
     const test = setup();
     expect(screen.queryByTestId("background-badge")).toBeNull();
     const events = fixtureEvents("async_bash_tool_call");
-    const ended = events.findIndex(isFrame("tool_execution_end")) + 1;
+    const ended = events.findIndex(isEvent("tool_execution_end")) + 1;
     test.client.thread("t1", events.slice(0, ended));
     test.flush();
     const badge = within(screen.getByTestId("thread-header")).getByTestId("background-badge");
     expect([badge.textContent, badge.getAttribute("aria-label")]).toEqual([
       "1",
-      "1 background command or subagent runs: show them",
+      "1 background command runs: show them",
     ]);
     await test.user.click(badge);
     expect(test.host.window.get(REVEAL_WIDGET)?.reference).toBe("omfp:background");
@@ -106,30 +105,35 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-690, UI-691, UI-692
-  test("the cost: the session's own, then its subagents' while they run and once done, in the ⋯", async () => {
+  test("the cost: the session's own, then what its subagents' results report, in the ⋯", async () => {
     const test = setup();
-    // omp's `get_session_stats` also counts its calls outside the transcript (titles, judgments).
-    test.client.answers.set("thread.session", () => ({ usage: { cost: 2 } }));
-    const events = priced(fixtureEvents("task_tool_call"), { assistant: 0.125, task: 1.25, progress: 0.5 });
-    const started = events.findIndex(isFrame("subagent_lifecycle"));
-    const ended = events.findIndex((event, index) => index > started && isFrame("subagent_lifecycle")(event));
-    test.client.thread("t1", events.slice(0, started));
+    test.client.answers.set("thread.session", () => ({ usage: { cost: 0.125 } }));
+    const user = { role: "user" as const, content: [{ type: "text", text: "go" }], timestamp: 0 };
+    const reply = {
+      role: "assistant" as const,
+      content: [{ type: "text", text: "ok" }],
+      usage: { cost: { total: 0.125 } },
+    };
+    const result = {
+      role: "custom" as const,
+      customType: "subagent_result",
+      content: "Subagent `A` completed",
+      display: true,
+      details: { key: "A", usage: { cost: { total: 1.25 } } },
+    };
+    test.client.thread("t1", [
+      { kind: "pi", event: { type: "message_end", message: user } } as ThreadEvent,
+      { kind: "pi", event: { type: "message_end", message: reply } } as ThreadEvent,
+    ]);
     test.flush();
-    expect(screen.queryAllByTestId("session-cost").length).toBe(0);
     const more = await openMore(test.user);
     const cost = () => within(more).getByTestId("session-cost");
     const label = () => [cost().textContent, cost().getAttribute("aria-label"), cost().getAttribute("title")];
     expect(label()).toEqual(["$0.1250", "Cost: session $0.1250", "Cost: session $0.1250"]);
-    test.client.threadEvents("t1", ...events.slice(started, ended));
+    test.client.threadEvents("t1", { kind: "pi", event: { type: "message_end", message: result } });
     test.flush();
-    const running = "Cost: session $0.1250, subagents $0.5000";
-    expect(label()).toEqual(["$0.1250 (+$0.5000)", running, running]);
-    // Read once the thread settles.
-    expect(test.client.callsTo("thread.session").length).toBe(0);
-    test.client.threadEvents("t1", ...events.slice(ended));
-    test.flush();
-    const done = "Cost: session $0.7500, subagents $1.25";
-    await waitFor(() => expect(label()).toEqual(["$0.7500 (+$1.25)", done, done]));
+    const done = "Cost: session $0.1250, subagents $1.25";
+    await waitFor(() => expect(label()).toEqual(["$0.1250 (+$1.25)", done, done]));
   });
 
   // spec: UI-030
@@ -253,15 +257,15 @@ describe("omfp:header", () => {
     contextAt(10);
     test.client.threadEvents(
       "t1",
-      { kind: "omp", frame: { type: "manual_compaction_start" } },
-      { kind: "omp", frame: { type: "manual_compaction_end", aborted: false } },
+      { kind: "pi", event: { type: "compaction_start", reason: "manual" } },
+      { kind: "pi", event: { type: "compaction_end", reason: "manual", aborted: false, willRetry: false } },
     );
     test.flush();
     await waitFor(() => expect(usage()).toBe("20k/200k"));
     contextAt(30);
     test.client.threadEvents("t1", {
-      kind: "omp",
-      frame: { type: "auto_compaction_end", action: "context-full", aborted: false, willRetry: false },
+      kind: "pi",
+      event: { type: "compaction_end", reason: "threshold", aborted: false, willRetry: false },
     });
     test.flush();
     await waitFor(() => expect(usage()).toBe("60k/200k"));
@@ -337,6 +341,25 @@ describe("omfp:header", () => {
     expect(archive.textContent).toBe("Unarchive");
     await user.click(archive);
     expect(client.callsTo("threads.unarchive")).toHaveLength(1);
+  });
+
+  // spec: UI-1052
+  test("an approval mode other than yolo shows as a chip beside the model, following the summary", async () => {
+    const test = setup(thread("t1", "checkout", "w1", { approvalMode: "always-ask" }));
+    const chip = screen.getByTestId("approval-mode");
+    expect(chip.textContent).toBe("asks: always-ask");
+    expect(chip.getAttribute("title")).toContain("Approval mode always-ask");
+    const header = screen.getByTestId("thread-header");
+    const ids = [...header.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
+    expect(ids.indexOf("approval-mode")).toBe(ids.indexOf("model-select") - 1);
+    act(() => {
+      test.client.indexEvents({
+        kind: "thread_upserted",
+        thread: thread("t1", "checkout", "w1", { approvalMode: "yolo" }),
+      });
+      test.flush();
+    });
+    expect(screen.queryByTestId("approval-mode")).toBeNull();
   });
 
   // spec: UI-482, UI-030
@@ -798,10 +821,10 @@ describe("one meaning of job in the header", () => {
   test("the background badge's tooltip names background commands, not jobs", async () => {
     const test = setup();
     const events = fixtureEvents("async_bash_tool_call");
-    test.client.thread("t1", events.slice(0, events.findIndex(isFrame("tool_execution_end")) + 1));
+    test.client.thread("t1", events.slice(0, events.findIndex(isEvent("tool_execution_end")) + 1));
     test.flush();
     const badge = within(screen.getByTestId("thread-header")).getByTestId("background-badge");
     const tip = badge.querySelector("[title]")?.getAttribute("title");
-    expect(tip).toBe("1 background command or subagent runs: show them");
+    expect(tip).toBe("1 background command runs: show them");
   });
 });

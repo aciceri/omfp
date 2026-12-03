@@ -1,8 +1,9 @@
 /** L1: the daemon's keymap entries over the defaults and the `:set` line (UI-097). */
 
 import { describe, expect, test } from "bun:test";
-import { parseSet, parseTheme, SET_KEYS, themeArgs, VOICES } from "../../src/frame/set.ts";
-import { type Binding, DEFAULT_BINDINGS, keysFor, mergeBindings } from "../../src/keymap/keymap.ts";
+import { parseSet, parseTheme, SET_KEYS, themeArgs } from "../../src/frame/set.ts";
+import { type Binding, keysFor, mergeBindings } from "../../src/keymap/keymap.ts";
+import { DEFAULT_BINDINGS } from "../support/fixtures.ts";
 
 describe("keymap overrides", () => {
   // spec: UI-097, UI-095
@@ -151,43 +152,6 @@ describe(":set", () => {
     expect(parseSet("skin = crush")).toEqual({ ok: true, patch: { ui: { skin: "crush" } } });
     expect(parseSet("skin=orca")).toEqual({ ok: false, error: "Invalid value for skin: orca" });
     expect(SET_KEYS.filter((key) => key.startsWith("skin="))).toEqual(["skin=crush", "skin=boring"]);
-  });
-
-  // spec: UI-999, UI-097
-  test("`live_voice=` takes one of omp's voices, completes them all and refuses others", () => {
-    expect(parseSet("live_voice=juniper")).toEqual({ ok: true, patch: { ui: { liveVoice: "juniper" } } });
-    expect(parseSet("live_voice = 'sol'")).toEqual({ ok: true, patch: { ui: { liveVoice: "sol" } } });
-    expect(parseSet("live_voice=alloy")).toEqual({ ok: false, error: "Invalid value for live_voice: alloy" });
-    expect(parseSet("live_voice=")).toEqual({ ok: false, error: "Invalid value for live_voice: (empty)" });
-    expect(SET_KEYS.filter((key) => key.startsWith("live_voice=")).length).toBe(26);
-    expect(VOICES).toEqual([
-      "arbor",
-      "aube",
-      "breeze",
-      "bubbie",
-      "cove",
-      "ember",
-      "haetsal",
-      "hanul",
-      "himari",
-      "juniper",
-      "leher",
-      "maple",
-      "marin",
-      "miko",
-      "neer",
-      "porto",
-      "rindo",
-      "rio",
-      "rivage",
-      "selva",
-      "sol",
-      "sonna",
-      "spruce",
-      "tinta",
-      "vale",
-      "viola",
-    ]);
   });
 
   // spec: UI-996, UI-097

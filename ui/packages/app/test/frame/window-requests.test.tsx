@@ -173,7 +173,7 @@ describe("commands the daemon runs in the window", () => {
           kind: "not_run",
           reason: "unknown",
           message:
-            'no command "eval": omfp_windows lists the commands init files and widgets add, omfp://keymap the built-ins',
+            'no command "eval": windows.state lists the commands init files and widgets add, omfp://keymap the built-ins',
         },
       },
       { requestId: "r4", answer: { kind: "not_run", reason: "disabled", message: "thread.unarchive is disabled now" } },

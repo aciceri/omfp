@@ -42,9 +42,6 @@ describe("opened URLs", () => {
     ]);
     // A URL without a browser phrase before it is just text (e.g. `/dirs` output, an MCP server's URL).
     expect(openedUrls(output("Added https://example.org/mcp as docs"))).toEqual([]);
-    expect(
-      openedUrls({ type: "notice", data: { level: "info", message: "Open your browser at https://x.y" } }),
-    ).toEqual([]);
   });
 
   // spec: UI-346
@@ -71,7 +68,7 @@ describe("opened URLs", () => {
     expect(urlHost("not a url")).toBe("not a url");
   });
 
-  // spec: UI-761
+  // spec: UI-347
   test("an authorization URL names the loopback callback its sign-in returns to; other URLs none", () => {
     const authorize = (redirect: string) =>
       `https://auth.example.com/authorize?state=s1&redirect_uri=${encodeURIComponent(redirect)}`;

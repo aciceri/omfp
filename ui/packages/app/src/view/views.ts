@@ -7,24 +7,19 @@ import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { type LayoutNode, type LayoutTree, type Parsed, parseLayout, type View } from "./layout.ts";
 
-/** Header over the `main` tabs with the conversation (the slot reserved for opened files), and the `side` tabs on the
- * right holding only the empty canvas, for the agent to fill (UI-1000); the frame renders the threads column itself
- * (UI-100). */
+/** The core's view: the header over the `main` tabs with the conversation (the slot reserved for opened files). A
+ * flavor declares its own (`@omfp/flavor` adds the `side` tabs with the canvas, UI-1000) and fills the shell's slots
+ * (the threads column, UI-100). */
 export const DEFAULT_VIEW: View = {
   id: "default",
   title: strings.shell.frame.defaultView,
-  layout: [
-    "row",
-    { sizes: [3, 1] },
-    ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]],
-    ["tabs", { id: "side" }, "omfp:canvas"],
-  ],
+  layout: ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]],
 };
 
 /**
- * The default manifest (AGT-010): the daemon writes the same one into every workspace (DMN-088,
- * `crates/omfp-daemon/src/widgets/default-views.json`, checked equal by a test); the window falls back to it while
- * `views.json` is missing or invalid, and `:view-reset` writes it (UI-107).
+ * The default manifest (AGT-010): the daemon serves the same one to a workspace that declares no view (DMN-971,
+ * `defaultManifest` in `daemon/src/features/views/manifest.ts`); the window falls back to it while the views are
+ * missing or invalid, and `:view-reset` sets it as the live views (UI-107).
  */
 export const DEFAULT_MANIFEST = {
   $schema: "omfp://schemas/views.json",
@@ -85,6 +80,16 @@ export function resolveViews(manifest: unknown): Views {
   }
   const parsed = parseManifest(manifest);
   return parsed.ok ? parsed.value : { ...DEFAULT_VIEWS, error: parsed.error };
+}
+
+/**
+ * The widget reference filling the shell's slot `slot` (`left`, …) as the workspace declares it (`ctx.shell.slot`,
+ * the manifest's `shell`, UI-905); `undefined` when the shell keeps its own.
+ */
+export function shellSlot(manifest: unknown, slot: string): string | undefined {
+  const shell = isObject(manifest) ? manifest.shell : undefined;
+  const reference = isObject(shell) ? shell[slot] : undefined;
+  return typeof reference === "string" && reference.trim() !== "" ? reference : undefined;
 }
 
 /**

@@ -7,14 +7,7 @@
  */
 import type { BuiltinTheme, Density, Motion, Skin } from "@omfp/protocol";
 import { DENSITIES, MOTIONS, SCHEMES, SKINS, THEMES } from "../frame/set.ts";
-import {
-  type ColorScheme,
-  DEFAULT_DENSITY,
-  DEFAULT_FONT_SIZE,
-  DEFAULT_MOTION,
-  DEFAULT_SKIN,
-  DEFAULT_THEME,
-} from "../sdk/index.ts";
+import { type ColorScheme, DEFAULT_DENSITY, DEFAULT_FONT_SIZE, DEFAULT_MOTION } from "../sdk/index.ts";
 
 /** The fixture user theme over Synth besides `matugen`'s: the user preset the contrast guard fixes (UI-196). */
 export type GalleryFixture = "dux-solarized";
@@ -63,9 +56,10 @@ export function galleryParams(search: string): GalleryParams {
   const accent = query.get("accent")?.toLowerCase() ?? "";
   return {
     scheme: pick(query.get("scheme"), SCHEMES, "system"),
-    theme: pick(query.get("theme"), GALLERY_THEMES, DEFAULT_THEME),
+    // The gallery shows omfp's own look (the flavor's) unless asked otherwise.
+    theme: pick(query.get("theme"), GALLERY_THEMES, "synth"),
     accent: /^#[0-9a-f]{6}$/.test(accent) ? accent : DEFAULT_ACCENT,
-    skin: pick(query.get("skin"), SKINS, DEFAULT_SKIN),
+    skin: pick(query.get("skin"), SKINS, "crush"),
     density: pick(query.get("density"), DENSITIES, DEFAULT_DENSITY),
     motion: pick(query.get("motion"), MOTIONS, DEFAULT_MOTION),
     fontSize: Number.isInteger(size) && size >= MIN_FONT_SIZE && size <= MAX_FONT_SIZE ? size : DEFAULT_FONT_SIZE,

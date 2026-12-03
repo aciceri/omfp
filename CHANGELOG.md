@@ -33,6 +33,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- The docs agents read are split into short topic pages: `omfp://docs` lists them (init files, views, built-in
+  widgets, the SDK, the kit, cards, jobs, keys, settings, the window, checking, troubleshooting, …) and an agent reads
+  only the one it needs, `omfp://docs/<topic>`. `omfp://docs/shell` is now `omfp://docs/window`.
 - The README opens with a one-minute video of omfp: an inbox as a deck of cards, a review room for a pull request and
   a video editor, each built by an agent on request (real views, staged data).
 - Thinking blocks show their section title without opening the block, including OpenAI's short summaries. Open a
@@ -40,6 +43,9 @@ The version's section is also the source of the GitHub release notes.
 - On a phone, a long press on a message or a file no longer opens omfp's menu: it selects text, with the phone's own
   copy and share bar, and on a thread it only starts dragging the thread. Fork from here stays as the message's
   button, a thread's archive, copy and export in its `⋯`; on a computer the right click works as before.
+- Finishing an OAuth sign-in from a browser on another machine: paste the address the browser ended on where pi asks
+  for it (the login's prompt, or `/mcp reauth`'s). The separate "Paste the address your browser ended on" field under
+  opened URLs is gone.
 
 ### Fixed
 
@@ -50,6 +56,19 @@ The version's section is also the source of the GitHub release notes.
 - Live voice's spoken lines wrap instead of being cut at the panel's edge; a long one shows its latest 5 lines.
 - Live voice plays 7 dB louder on phones, levelled so that louder replies do not clip. On Android, Chrome
   plays a call's audio at the call volume: the volume keys during a live call set that one.
+- Killing a terminal, or stopping, archiving or deleting the thread whose agent started it, now ends a program that
+  ignores the hang-up: whatever still runs after 2 s is killed outright. `daemon.terminalHangUpGraceMs` in your init
+  file sets that wait.
+- Opening a long conversation no longer makes the window reload its whole history over and over.
+- Copying a widget your workspace declares, whose file is not named `index`, makes the copy the live widget.
+- Deleting or archiving a thread whose stopped subagent still runs a background job asks what to do with it, instead
+  of deleting the subagent and killing its job.
+- Sending a very large message no longer stalls the daemon while it notes the text for the thread's title.
+- Deleting a thread but keeping its subagents running no longer deletes the `local://` files they share with it; they
+  go with the last of them.
+- A thread whose subagent still runs can no longer be moved to another workspace.
+- A prompt job that reuses its thread starts a new one once you archive the old one, instead of working on in the
+  archive without notifying you.
 
 ## 0.4.11 — 2026-12-01
 

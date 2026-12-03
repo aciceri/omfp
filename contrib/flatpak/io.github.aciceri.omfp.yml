@@ -1,7 +1,6 @@
-# ENV-065: the Linux desktop package, a Flatpak with the window, the daemon, the web bundle and the pinned omp. `just
-# package-flatpak` (contrib/release/package-flatpak.sh) stages this directory with `files/` (the desktop build of
-# `omfp`, the pinned omp's release build, the web bundle, the icon) and builds it with flatpak-builder. omp, git and
-# the shells of jobs run on the host through `flatpak-spawn --host` (ENV-064).
+# The Linux desktop package, a Flatpak with the window and the TypeScript daemon. `just package-flatpak`
+# (contrib/release/package-flatpak.sh) stages this directory with `files/` (the desktop shell `omfp`, the daemon's
+# launcher, Bun, its sources and the web bundle in `daemon/`, the icon) and builds it with flatpak-builder.
 id: io.github.aciceri.omfp
 runtime: org.gnome.Platform
 # WebKitGTK 4.1 (Tauri 2), glibc 2.44: the dev shell's glibc, which the desktop build links against.
@@ -30,16 +29,14 @@ modules:
   - name: omfp
     buildsystem: simple
     no-autogen: true
-    # The binaries come stripped (omfp) or must stay whole (omp: a Bun executable carries its code in the file).
+    # The binaries come stripped (omfp) or must stay whole (Bun).
     build-options:
       strip: false
       no-debuginfo: true
     build-commands:
-      # The binary finds omp and web/ next to itself (DMN-006, DMN-008); /app/bin/omfp sets the data and config
-      # directories first.
+      # The shell finds `omfp-daemon` next to itself; /app/bin/omfp sets the data and config directories first.
       - install -Dm755 files/omfp /app/lib/omfp/omfp
-      - install -Dm755 files/omp /app/lib/omfp/omp
-      - cp -r files/web /app/lib/omfp/web
+      - cp -r files/daemon/. /app/lib/omfp/
       - install -Dm755 omfp.sh /app/bin/omfp
       - install -Dm644 files/icon.png /app/share/icons/hicolor/512x512/apps/io.github.aciceri.omfp.png
       - install -Dm644 io.github.aciceri.omfp.desktop /app/share/applications/io.github.aciceri.omfp.desktop

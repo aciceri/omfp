@@ -162,9 +162,34 @@ export function hasMainSlot(tree: LayoutTree): boolean {
 export type Area = "chat" | "side";
 
 /**
+ * What a widget provides the shell instead of being recognised by name (UI-906): `chat`, the conversation (the cell a
+ * phone shows as its chat area), `interactions`, the selected thread's pending interactions.
+ */
+export type Provision = "chat" | "interactions";
+
+/** What the built-ins provide; any other widget declares it with its node's `provides` prop (`["chat"]`). */
+export const BUILTIN_PROVISIONS: Readonly<Record<string, readonly Provision[]>> = {
+  "omfp:chat": ["chat", "interactions"],
+  "omfp:interactions": ["interactions"],
+};
+
+/** Whether a widget node provides `what`: by its `provides` prop, else as a built-in. */
+function provides(name: string, props: WidgetProps, what: Provision): boolean {
+  const declared = props.provides;
+  return Array.isArray(declared) ? declared.includes(what) : (BUILTIN_PROVISIONS[name]?.includes(what) ?? false);
+}
+
+/** Whether a widget of `tree` provides `what` (UI-906). */
+export function containsProvider(tree: LayoutTree, what: Provision): boolean {
+  return tree.kind === "widget"
+    ? provides(tree.name, tree.props, what)
+    : tree.children.some((child) => containsProvider(child, what));
+}
+
+/**
  * On a phone the view shows one area at a time (UI-204): when its root is a `row` of several cells, the cell with the
- * conversation (the `main` slot, else `omfp:chat`, else the first) is the chat area and the others the side area;
- * `undefined` when the view has no side area.
+ * conversation (the `main` slot, else a widget providing `chat`, UI-906, else the first) is the chat area and the
+ * others the side area; `undefined` when the view has no side area.
  */
 export function chatCell(tree: LayoutTree): number | undefined {
   if (tree.kind !== "row" || tree.children.length < 2) {
@@ -175,7 +200,7 @@ export function chatCell(tree: LayoutTree): number | undefined {
     ? main
     : Math.max(
         0,
-        tree.children.findIndex((child) => containsWidget(child, ["omfp:chat"])),
+        tree.children.findIndex((child) => containsProvider(child, "chat")),
       );
 }
 

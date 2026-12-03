@@ -1,34 +1,32 @@
-//! The command line's protocol client (03-protocol): finds the daemon, opens one WebSocket on `/api/ws`, says
-//! `system.hello` as [`CLIENT_NAME`], then sends requests one at a time.
+//! The command line's protocol client (03-protocol): opens one WebSocket on the daemon's `/api/ws`, says
+//! `system.hello` as [`CLIENT_NAME`], then sends requests one at a time and reads the frames that follow. `omfp theme
+//! set` calls one method with it; the tray of `omfp daemon --tray` follows the `index` topic.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::net::TcpStream;
+use std::path::PathBuf;
 
 use anyhow::{Context as _, bail};
-use futures::{SinkExt as _, StreamExt as _};
-use omfp_daemon::config::default_data_dir;
-use omfp_daemon::paths::DataDir;
-use omfp_protocol::method::SystemHello;
-use omfp_protocol::{ErrorBody, HelloParams, Method, PROTOCOL_VERSION, Request, ServerFrame};
-use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use serde_json::{Value, json};
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Message, WebSocket};
+
+use crate::daemon;
 
 /// Client name announced in `system.hello`, recorded as provenance (PRT-033).
 pub const CLIENT_NAME: &str = "omfp/cli";
+/// The protocol version this client speaks (PRT-004).
+pub const PROTOCOL_VERSION: u64 = 1;
 
-/// Which daemon to talk to: from the command line, else the local daemon of a data directory (DMN-007).
+/// Which daemon to talk to: from the command line, else the local daemon of a data directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq, clap::Args)]
 pub struct DaemonArgs {
-    /// The daemon, e.g. `ws://host:7420/api/ws` or `http://host:7420` [default: the local daemon of the data
-    /// directory].
+    /// The daemon, e.g. `ws://host:7414/api/ws` or `http://host:7414` [default: the local daemon, on 127.0.0.1:7414].
     #[arg(long, value_name = "URL")]
     pub daemon: Option<String>,
     /// Access token (DMN-003) [default: the data directory's token file].
     #[arg(long)]
     pub token: Option<String>,
-    /// Data directory of the local daemon [default: the daemon's, `$XDG_DATA_HOME/omfp`, else `~/.local/share/omfp`,
-    /// on macOS `~/Library/Application Support/omfp`].
+    /// Data directory of the local daemon, which holds its token [default: the daemon's, `~/.local/share/omfp-next`].
     #[arg(long)]
     pub data_dir: Option<PathBuf>,
 }
@@ -41,13 +39,20 @@ pub struct Target {
 }
 
 impl DaemonArgs {
-    /// Resolves the target: `--daemon`, else the daemon `daemon.json` names while it runs; `--token`, else the token
-    /// file of the data directory. The data directory is only needed (and its default only looked up) when one of the
-    /// two is missing.
+    /// Resolves the target: `--daemon`, else the local daemon on its default address when one answers there;
+    /// `--token`, else the token file of the data directory, whose default is only looked up when it is needed.
     pub fn target(&self) -> anyhow::Result<Target> {
-        let url = match &self.daemon {
-            Some(daemon) => websocket_url(daemon),
-            None => format!("ws://{}/api/ws", local_addr(&self.data_dir()?)?),
+        let url = if let Some(daemon) = &self.daemon {
+            websocket_url(daemon)
+        } else {
+            let addr = daemon::reachable(daemon::DEFAULT_LISTEN);
+            if !daemon::answers(addr) {
+                bail!(
+                    "no daemon is running on {addr}: start one with `omfp daemon` or `omfp desktop`, or pass \
+                     --daemon <url>"
+                );
+            }
+            format!("ws://{addr}/api/ws")
         };
         Ok(Target {
             url,
@@ -55,35 +60,22 @@ impl DaemonArgs {
         })
     }
 
-    /// `--data-dir`, else the daemon's default data directory.
-    pub fn data_dir(&self) -> anyhow::Result<PathBuf> {
-        data_dir_or_default(
-            self.data_dir.clone(),
-            std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
-            std::env::var_os("HOME").map(PathBuf::from).as_deref(),
-        )
-    }
-
-    /// `--token`, else the token file of the data directory.
-    pub fn token(&self) -> anyhow::Result<String> {
-        match &self.token {
-            Some(token) => Ok(token.clone()),
-            None => read_token(&self.data_dir()?),
+    /// `--token`, else the token file of `--data-dir` or the default data directory.
+    fn token(&self) -> anyhow::Result<String> {
+        if let Some(token) = &self.token {
+            return Ok(token.clone());
         }
+        let data_dir = self
+            .data_dir
+            .clone()
+            .or_else(|| {
+                daemon::default_data_dir(std::env::var_os("HOME").map(PathBuf::from).as_deref())
+            })
+            .context(
+                "cannot determine the data directory: pass --data-dir or --token, or set HOME",
+            )?;
+        daemon::read_token(&data_dir)
     }
-}
-
-/// `data_dir` (a `--data-dir`), else the daemon's default data directory for these variables.
-pub(crate) fn data_dir_or_default(
-    data_dir: Option<PathBuf>,
-    xdg_data_home: Option<PathBuf>,
-    home: Option<&Path>,
-) -> anyhow::Result<PathBuf> {
-    data_dir
-        .or_else(|| default_data_dir(xdg_data_home, home))
-        .context(
-            "cannot determine the data directory: pass --data-dir, or set XDG_DATA_HOME or HOME",
-        )
 }
 
 /// The WebSocket URL of `--daemon`: `http(s)://` becomes `ws(s)://`, a missing scheme means `ws://`, and a URL
@@ -102,128 +94,89 @@ pub fn websocket_url(daemon: &str) -> String {
     }
 }
 
-/// Where the daemon running for `data_dir` listens (DMN-007); a daemon bound to every interface is reached on
-/// loopback.
-pub fn local_addr(data_dir: &Path) -> anyhow::Result<SocketAddr> {
-    let info = omfp_daemon::discover(data_dir)
-        .with_context(|| format!("cannot read daemon.json in {}", data_dir.display()))?
-        .with_context(|| {
-            format!(
-                "no daemon is running for {}: start one with `omfp daemon`, or pass --daemon <url>",
-                data_dir.display()
-            )
-        })?;
-    Ok(reachable(info.addr))
-}
-
-pub(crate) fn reachable(addr: SocketAddr) -> SocketAddr {
-    match addr.ip() {
-        IpAddr::V4(ip) if ip.is_unspecified() => {
-            SocketAddr::new(Ipv4Addr::LOCALHOST.into(), addr.port())
-        }
-        IpAddr::V6(ip) if ip.is_unspecified() => {
-            SocketAddr::new(Ipv6Addr::LOCALHOST.into(), addr.port())
-        }
-        _ => addr,
-    }
-}
-
-/// The owner's token from `<data-dir>/token` (DMN-003); never created here.
-pub(crate) fn read_token(data_dir: &Path) -> anyhow::Result<String> {
-    let path = DataDir::new(data_dir).token();
-    let token = std::fs::read_to_string(&path).with_context(|| {
-        format!(
-            "cannot read the token file {} (pass --token)",
-            path.display()
-        )
-    })?;
-    let token = token.trim();
-    if token.is_empty() {
-        bail!("the token file {} is empty (pass --token)", path.display());
-    }
-    Ok(token.to_owned())
-}
-
 /// An authenticated connection to a daemon.
 #[derive(Debug)]
 pub struct Connection {
-    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    ws: WebSocket<MaybeTlsStream<TcpStream>>,
     next_id: u64,
 }
 
 impl Connection {
     /// Connects to `target` and says `system.hello` (PRT-001).
-    pub async fn open(target: &Target) -> anyhow::Result<Self> {
-        let (ws, _) = connect_async(target.url.as_str())
-            .await
+    pub fn open(target: &Target) -> anyhow::Result<Self> {
+        let (ws, _) = tungstenite::connect(target.url.as_str())
             .with_context(|| format!("cannot connect to the daemon at {}", target.url))?;
         let mut connection = Self { ws, next_id: 0 };
-        connection
-            .call::<SystemHello>(HelloParams {
-                token: target.token.clone(),
-                protocol: PROTOCOL_VERSION,
-                client: CLIENT_NAME.to_owned(),
-            })
-            .await?;
+        connection.call(
+            "system.hello",
+            &json!({
+                "token": target.token,
+                "protocol": PROTOCOL_VERSION,
+                "client": CLIENT_NAME,
+            }),
+        )?;
         Ok(connection)
     }
 
-    /// Sends one request and waits for its response; event frames in between are skipped (nothing is subscribed).
-    pub async fn call<M: Method>(&mut self, params: M::Params) -> anyhow::Result<M::Result> {
+    /// Sends one request and waits for its response; other frames in between are dropped.
+    pub fn call(&mut self, method: &str, params: &Value) -> anyhow::Result<Value> {
         self.next_id += 1;
         let id = format!("cli-{}", self.next_id);
-        let request = serde_json::to_string(&Request::new(id.clone(), M::call(params)))?;
+        let request = json!({ "type": "request", "id": id, "method": method, "params": params });
         self.ws
-            .send(Message::Text(request.into()))
-            .await
-            .with_context(|| format!("{}: cannot send the request", M::NAME))?;
+            .send(Message::text(request.to_string()))
+            .with_context(|| format!("{method}: cannot send the request"))?;
         loop {
-            let message = self
-                .ws
-                .next()
-                .await
-                .with_context(|| format!("{}: the daemon closed the connection", M::NAME))?
-                .with_context(|| format!("{}: the connection failed", M::NAME))?;
-            let text = match message {
+            let frame = self.frame().with_context(|| method.to_owned())?;
+            if frame["type"] == "response" && frame["id"] == id.as_str() {
+                return if frame["ok"] == true {
+                    Ok(frame["result"].clone())
+                } else {
+                    Err(failure(method, &frame["error"]))
+                };
+            }
+        }
+    }
+
+    /// The next frame from the daemon (an event, a response, …), as JSON.
+    pub fn frame(&mut self) -> anyhow::Result<Value> {
+        loop {
+            let text = match self.ws.read().context("the connection failed")? {
                 Message::Text(text) => text,
                 Message::Close(frame) => {
                     let reason = frame.map(|frame| format!(" ({}: {})", frame.code, frame.reason));
                     bail!(
-                        "{}: the daemon closed the connection{}",
-                        M::NAME,
+                        "the daemon closed the connection{}",
                         reason.unwrap_or_default()
                     );
                 }
                 _ => continue,
             };
-            let frame: ServerFrame = serde_json::from_str(text.as_str())
-                .with_context(|| format!("{}: unexpected frame from the daemon", M::NAME))?;
-            if let ServerFrame::Response(response) = frame
-                && response.id == id
-            {
-                let result = response.result.map_err(|error| failure(M::NAME, &error))?;
-                return serde_json::from_value(result)
-                    .with_context(|| format!("{}: unexpected result from the daemon", M::NAME));
-            }
+            return serde_json::from_str(text.as_str()).context("unexpected frame from the daemon");
         }
     }
 
     /// Closes the connection cleanly.
-    pub async fn close(mut self) -> anyhow::Result<()> {
-        self.ws
-            .close(None)
-            .await
-            .context("cannot close the connection")
+    pub fn close(mut self) -> anyhow::Result<()> {
+        self.ws.close(None).context("cannot close the connection")?;
+        // Reads until the daemon answers the close.
+        loop {
+            match self.ws.read() {
+                Ok(_) => {}
+                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error).context("cannot close the connection"),
+            }
+        }
     }
 }
 
-/// `<method> failed: <message> (<code>)`, with the wire name of the error code (PRT-011).
-fn failure(method: &str, error: &ErrorBody) -> anyhow::Error {
-    let code = serde_json::to_value(error.code)
-        .ok()
-        .and_then(|code| code.as_str().map(str::to_owned))
-        .unwrap_or_default();
-    anyhow::anyhow!("{method} failed: {} ({code})", error.message)
+/// `<method> failed: <message> (<code>)` (PRT-011).
+fn failure(method: &str, error: &Value) -> anyhow::Error {
+    let message = error["message"].as_str().unwrap_or("no message");
+    let code = error["code"].as_str().unwrap_or_default();
+    anyhow::anyhow!("{method} failed: {message} ({code})")
 }
 
 #[cfg(test)]
@@ -234,37 +187,21 @@ mod tests {
     #[test]
     fn daemon_urls_become_websocket_urls_on_api_ws() {
         for (given, expected) in [
-            ("ws://127.0.0.1:7420/api/ws", "ws://127.0.0.1:7420/api/ws"),
-            ("http://127.0.0.1:7420", "ws://127.0.0.1:7420/api/ws"),
-            ("http://127.0.0.1:7420/", "ws://127.0.0.1:7420/api/ws"),
+            ("ws://127.0.0.1:7414/api/ws", "ws://127.0.0.1:7414/api/ws"),
+            ("http://127.0.0.1:7414", "ws://127.0.0.1:7414/api/ws"),
+            ("http://127.0.0.1:7414/", "ws://127.0.0.1:7414/api/ws"),
             ("https://omfp.example.com", "wss://omfp.example.com/api/ws"),
             (
                 "wss://omfp.example.com/proxy/api/ws",
                 "wss://omfp.example.com/proxy/api/ws",
             ),
-            ("localhost:7420", "ws://localhost:7420/api/ws"),
+            ("localhost:7414", "ws://localhost:7414/api/ws"),
         ] {
             assert_eq!(websocket_url(given), expected, "{given}");
         }
     }
 
-    #[test]
-    fn a_daemon_on_every_interface_is_reached_on_loopback() {
-        assert_eq!(
-            reachable("0.0.0.0:7420".parse().unwrap()),
-            "127.0.0.1:7420".parse().unwrap()
-        );
-        assert_eq!(
-            reachable("[::]:7420".parse().unwrap()),
-            "[::1]:7420".parse().unwrap()
-        );
-        assert_eq!(
-            reachable("192.168.1.2:7420".parse().unwrap()),
-            "192.168.1.2:7420".parse().unwrap()
-        );
-    }
-
-    // spec: UI-091, DMN-003
+    // spec: UI-091
     #[test]
     fn the_token_comes_from_the_data_dir_unless_given() {
         let dir = tempfile::tempdir().unwrap();
@@ -274,12 +211,31 @@ mod tests {
             token: None,
             data_dir: Some(dir.path().into()),
         };
-        assert_eq!(args.target().unwrap().token, "abc");
+        assert_eq!(
+            args.target().unwrap(),
+            Target {
+                url: "ws://127.0.0.1:1/api/ws".into(),
+                token: "abc".into()
+            }
+        );
 
         let given = DaemonArgs {
             token: Some("given".into()),
             ..args
         };
         assert_eq!(given.target().unwrap().token, "given");
+    }
+
+    // spec: PRT-011
+    #[test]
+    fn a_failure_names_the_method_the_message_and_the_code() {
+        assert_eq!(
+            failure(
+                "system.hello",
+                &json!({ "code": "unauthorized", "message": "invalid token" })
+            )
+            .to_string(),
+            "system.hello failed: invalid token (unauthorized)"
+        );
     }
 }

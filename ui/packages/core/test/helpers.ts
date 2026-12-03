@@ -1,88 +1,119 @@
-/** Helpers shared by the reducer tests (port of `crates/omfp-core/tests/common/mod.rs`). */
+/** Helpers shared by the reducer tests: event builders and a corpus of pi events shaped as the daemon sends them. */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import {
-  type AgentMessage,
-  type AssistantMessage,
-  type JsonValue,
-  OMP_VERSION,
-  replay,
-  type ThreadEvent,
-  type ThreadState,
-} from "../src/index.ts";
-
-const REPO = join(import.meta.dir, "../../../..");
-
-/** Directory of the recorded thread fixtures of the pinned omp version. */
-export const FIXTURE_DIR = join(REPO, "fixtures/threads", OMP_VERSION);
-
-/** Directory of the golden states rendered by `crates/omfp-core/tests/golden_states.rs`. */
-export const STATE_DIR = join(REPO, "fixtures/states", OMP_VERSION);
-
-/** Names (file stems) of the `*.jsonl` files in `dir`, sorted. */
-export function jsonlNames(dir: string): string[] {
-  return readdirSync(dir)
-    .filter((file) => file.endsWith(".jsonl"))
-    .map((file) => file.slice(0, -".jsonl".length))
-    .sort();
-}
-
-/** Non-blank lines of `dir/<name>.jsonl`. */
-export function jsonlLines(dir: string, name: string): string[] {
-  return readFileSync(join(dir, `${name}.jsonl`), "utf8")
-    .split("\n")
-    .filter((line) => line.trim() !== "");
-}
+import type { AgentMessage, AssistantMessage, JsonObject, JsonValue, ThreadEvent, ThreadState } from "../src/index.ts";
 
 /**
- * A `ThreadEvent` from JSON, as the daemon sends it. Not checked here: `reduce` validates its input at runtime, like
- * the Rust test helper that deserializes it.
+ * A `ThreadEvent` from JSON, as the daemon sends it. Not checked here: `reduce` validates its input at runtime.
  */
 export function event(value: unknown): ThreadEvent {
   return value as ThreadEvent;
 }
 
-/** The recorded reducer inputs of fixture `name`, as JSON. */
-export function fixtureJson(name: string): JsonValue[] {
-  return jsonlLines(FIXTURE_DIR, name).map((line): JsonValue => JSON.parse(line));
+/** A `ThreadEvent` of kind `pi` wrapping the pi session event `value`. */
+export function pi(value: JsonValue): ThreadEvent {
+  return event({ kind: "pi", event: value });
 }
 
-/** The recorded reducer inputs of fixture `name`. */
-export function fixture(name: string): ThreadEvent[] {
-  return fixtureJson(name).map(event);
+export function userMessage(text: string, timestamp = 1): JsonObject {
+  return { role: "user", content: [{ type: "text", text }], timestamp };
 }
 
-/** A `ThreadEvent` of kind `omp` wrapping the omp frame `frame`. */
-export function omp(frame: JsonValue): ThreadEvent {
-  return { kind: "omp", frame };
+export function assistantMessage(text: string, timestamp = 2): JsonObject {
+  return { role: "assistant", content: [{ type: "text", text }], stopReason: "stop", timestamp };
 }
 
-function field(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
+/** A `message_update` carrying `update` as its `assistantMessageEvent`, stripped as the daemon sends it. */
+export function update(assistantEvent: JsonObject): ThreadEvent {
+  return pi({ type: "message_update", assistantMessageEvent: assistantEvent });
 }
 
-/** Index of the `nth` (0-based) event whose `kind`, frame `type` or assistant event `type` equals `type`. */
-export function indexOf(events: readonly ThreadEvent[], type: string, nth: number): number {
-  let seen = 0;
-  for (const [index, item] of events.entries()) {
-    const frame = field(item, "frame");
-    const types = [field(item, "kind"), field(frame, "type"), field(field(frame, "assistantMessageEvent"), "type")];
-    if (types.includes(type)) {
-      if (seen === nth) {
-        return index;
-      }
-      seen += 1;
-    }
-  }
-  throw new Error(`no event #${nth} of type ${type}`);
-}
-
-/** State after applying `events[..=index]`. */
-export function stateThrough(events: readonly ThreadEvent[], index: number): ThreadState {
-  return replay(events.slice(0, index + 1));
+/**
+ * A whole prompt as the daemon forwards pi's events for it: a reply streaming thinking, text and a `bash` call that
+ * becomes a background job, its tool run, the result, a queue change, a retry, a compaction and the final reply.
+ */
+export function conversation(): ThreadEvent[] {
+  const call = { type: "toolCall", id: "call_1", name: "bash", arguments: { command: "make" } };
+  const reply: JsonObject = {
+    role: "assistant",
+    content: [{ type: "thinking", thinking: "Plan" }, { type: "text", text: "Building." }, call],
+    stopReason: "toolUse",
+    timestamp: 10,
+  };
+  const job = (state: string, text: string): JsonObject => ({
+    content: [{ type: "text", text }],
+    details: { async: { state, jobId: "bg_1" } },
+  });
+  return [
+    event({ kind: "process", state: { state: "running" } }),
+    event({ kind: "history", session: { session_id: "s1", resumed: false }, messages: [] }),
+    pi({ type: "agent_start" }),
+    pi({ type: "message_start", message: userMessage("build it", 9) }),
+    pi({ type: "message_end", message: userMessage("build it", 9) }),
+    pi({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending", timestamp: 10 } }),
+    update({ type: "thinking_start", contentIndex: 0, block: { type: "thinking", thinking: "" } }),
+    update({ type: "thinking_delta", contentIndex: 0, delta: "Pl" }),
+    update({ type: "thinking_delta", contentIndex: 0, delta: "an" }),
+    update({ type: "thinking_end", contentIndex: 0, content: "Plan" }),
+    update({ type: "text_start", contentIndex: 1, block: { type: "text", text: "" } }),
+    update({ type: "text_delta", contentIndex: 1, delta: "Build" }),
+    update({ type: "text_delta", contentIndex: 1, delta: "ing." }),
+    update({ type: "text_end", contentIndex: 1, content: "Building." }),
+    update({
+      type: "toolcall_start",
+      contentIndex: 2,
+      block: { type: "toolCall", id: "call_1", name: "bash", arguments: {} },
+    }),
+    update({ type: "toolcall_delta", contentIndex: 2, delta: '{"command":' }),
+    update({ type: "toolcall_delta", contentIndex: 2, delta: '"make"}' }),
+    update({ type: "toolcall_end", contentIndex: 2, toolCall: call }),
+    pi({ type: "message_end", message: reply }),
+    pi({ type: "tool_execution_start", toolCallId: "call_1", toolName: "bash", args: { command: "make" } }),
+    pi({
+      type: "tool_execution_end",
+      toolCallId: "call_1",
+      toolName: "bash",
+      result: job("running", "Background job bg_1 started"),
+      isError: false,
+    }),
+    pi({
+      type: "message_end",
+      message: {
+        role: "toolResult",
+        toolCallId: "call_1",
+        toolName: "bash",
+        content: [{ type: "text", text: "Background job bg_1 started" }],
+        isError: false,
+        timestamp: 11,
+      },
+    }),
+    pi({ type: "queue_update", steering: ["also test"], followUp: [] }),
+    pi({ type: "tool_execution_update", toolCallId: "call_1", toolName: "bash", partialResult: job("running", "cc") }),
+    pi({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 100, errorMessage: "overloaded" }),
+    pi({ type: "auto_retry_end", success: true, attempt: 1 }),
+    pi({ type: "queue_update", steering: [], followUp: [] }),
+    pi({ type: "message_start", message: userMessage("also test", 12) }),
+    pi({ type: "message_end", message: userMessage("also test", 12) }),
+    pi({ type: "compaction_start", reason: "threshold" }),
+    pi({
+      type: "compaction_end",
+      reason: "threshold",
+      result: { summary: "s", firstKeptEntryId: "e1", tokensBefore: 1000 },
+      aborted: false,
+      willRetry: false,
+    }),
+    pi({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending", timestamp: 13 } }),
+    update({ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } }),
+    update({ type: "text_delta", contentIndex: 0, delta: "Done." }),
+    update({ type: "text_end", contentIndex: 0, content: "Done." }),
+    pi({ type: "message_end", message: assistantMessage("Done.", 13) }),
+    pi({
+      type: "tool_execution_update",
+      toolCallId: "call_1",
+      toolName: "bash",
+      partialResult: job("completed", "ok"),
+    }),
+    pi({ type: "agent_settled", aborted: false }),
+  ];
 }
 
 /** Concatenated text blocks of an assistant message. */
@@ -122,7 +153,7 @@ function sorted(value: unknown): unknown {
   return value;
 }
 
-/** Canonical JSON text of `value`: keys sorted, compact; `1.0` and `1` are the same number. */
+/** Canonical JSON text of `value`: keys sorted, compact. */
 export function canonical(value: unknown): string {
   return JSON.stringify(sorted(value));
 }

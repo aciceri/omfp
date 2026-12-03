@@ -3,8 +3,22 @@
 /** What a command of a scope says where it does not run (UI-352, UI-407). */
 const scopedCommand = (name: string, scope: string) => `${name} runs only with the focus in the ${scope} scope`;
 
+/** The rows a thread's toggle hides and shows (UI-1064, UI-1073): `2 subagents and 1 background command`. */
+const nestedRows = (subagents: number, commands: number) =>
+  [
+    subagents === 0 ? "" : subagents === 1 ? "subagent" : `${subagents} subagents`,
+    commands === 0 ? "" : commands === 1 ? "background command" : `${commands} background commands`,
+  ]
+    .filter((part) => part !== "")
+    .join(" and ");
+
 export const shell = {
   untitled: "New thread",
+  /** A widget whose methods the daemon does not offer (`HelloResult.methods`). */
+  unavailable: {
+    title: "Not available",
+    hint: (what: string) => `${what}: this daemon does not offer it.`,
+  },
   status: {
     awaiting: "awaiting input",
     failed: "failed",
@@ -30,6 +44,19 @@ export const shell = {
     deleteThread: (title: string) => `Delete \u201c${title}\u201d`,
     collapse: (name: string) => `Collapse ${name}`,
     expand: (name: string) => `Expand ${name}`,
+    /** A thread's toggle of its child threads and background commands (UI-1064, UI-1073). */
+    collapseChildren: (subagents: number, commands: number, title: string) =>
+      `Hide the ${nestedRows(subagents, commands)} of \u201c${title}\u201d`,
+    expandChildren: (subagents: number, commands: number, title: string) =>
+      `Show the ${nestedRows(subagents, commands)} of \u201c${title}\u201d`,
+    /** A background command of a thread's agent in the column (UI-1070..UI-1072). */
+    agentJob: {
+      /** The row's meta once the job ended. */
+      outcome: (state: "completed" | "failed" | "cancelled", exitCode: number | null) =>
+        state === "cancelled" ? "stopped" : exitCode === null ? "failed" : `exit ${exitCode}`,
+      /** The state mark's accessible name. */
+      state: { running: "running", completed: "done", failed: "failed", cancelled: "stopped" },
+    },
     menu: (name: string) => `Workspace ${name}`,
     rename: "Rename…",
     remove: "Remove…",
@@ -91,8 +118,7 @@ export const shell = {
   },
   header: {
     /** The icon button counting running background work beside the model (UI-274), and its tooltip (UI-747). */
-    inBackground: (count: number) =>
-      `${count} background ${count === 1 ? "command or subagent runs" : "commands and subagents run"}: show them`,
+    inBackground: (count: number) => `${count} background ${count === 1 ? "command runs" : "commands run"}: show them`,
     /** A thread a declared job made (UI-746): its provenance, and the button revealing the jobs. */
     madeByJob: (job: string) => `job ${job}`,
     showJobs: (job: string) => `Made by job ${job}: show the jobs`,
@@ -104,6 +130,10 @@ export const shell = {
     modelPlaceholder: "Model…",
     thinking: "Thinking level",
     thinkingPlaceholder: "Thinking…",
+    /** The chip of a thread whose approval mode is not `yolo` (UI-1052), and its tooltip. */
+    approvals: (mode: string) => `asks: ${mode}`,
+    approvalsDescription: (mode: string) =>
+      `Approval mode ${mode}: some tool calls wait for your answer. Change it with :approvals <mode>.`,
     contextUsage: "Context window usage",
     context: (percent: number, window: string) => `${percent}% of ${window}`,
     /** The session's own cost, then its subagents' when they spent (UI-690), as omp's status line shows them. */
@@ -123,7 +153,7 @@ export const shell = {
     moreTitle: "Thread",
     /** Log in beside a failed start that says omp needs a login, and in an empty model list (UI-387, UI-388). */
     logIn: "Log in",
-    logInHint: "oh-my-pi has no model it can use: log in to a provider",
+    logInHint: "pi has no model it can use: log in to a provider",
     /** The model list's last entry (UI-030). */
     logInAnother: "Log in to a provider…",
     noModels: "No models",
@@ -197,41 +227,21 @@ export const shell = {
     diffLabel: (path: string) => `Diff of ${path}`,
     open: (path: string) => `Open ${path}`,
   },
-  /** The subagent roster and transcripts (`vm/subagents.ts`, UI-081). */
-  subagents: {
-    tools: (count: number) => (count === 1 ? "1 tool" : `${count} tools`),
-    tokens: (count: string) => `${count} tokens`,
-    toolLine: (tool: string, intent: string | undefined) =>
-      intent === undefined ? `→ ${tool}` : `→ ${tool}: ${intent}`,
-  },
-  /** `omfp:background` (UI-271..UI-273, UI-490..UI-492, UI-641..UI-643). */
+  /** `omfp:background` (UI-271..UI-273, UI-641..UI-643). */
   background: {
     label: "Background",
     noThread: "No thread selected",
     none: "Nothing runs in the background",
-    noneHint: "Background commands of the agent and its subagents appear here.",
+    noneHint: "Background commands of the agent appear here; its subagents are threads nested under it.",
     showJob: (id: string) => `Show the card of background command ${id}`,
-    subagent: (name: string) => `Subagent ${name}`,
-    /** What a row is (UI-271): a `bash` call running as a background job, or a subagent. */
-    kind: { job: "command", subagent: "subagent" },
     state: { running: "running", completed: "done", failed: "failed", cancelled: "cancelled" },
     stopRequested: "stop requested",
     stop: "Stop",
-    cancel: "Cancel",
-    transcript: (name: string) => `Transcript of ${name}`,
     /** The finished rows' heading and their Clear finished (UI-641, UI-642). */
     finished: "Finished",
     clearFinished: "Clear finished",
     /** The collapsed group of the older finished rows (UI-641). */
     older: (count: number) => `Finished (${count})`,
-    loading: "Reading the transcript…",
-    empty: "Nothing said yet",
-    more: "Read new messages",
-    steer: "Steer",
-    steerLabel: (name: string) => `Message for ${name}`,
-    steerPlaceholder: "Tell it what to do differently",
-    roleUser: "task",
-    roleAssistant: "subagent",
   },
   /** `omfp:jobs`, the left column's job counts and the job commands (UI-740..UI-745). */
   jobs: {
@@ -321,13 +331,18 @@ export const shell = {
     unknown: (name: string) => `No job ${name} in this workspace`,
     needsName: "Name a job of the current workspace",
   },
-  /** Closing a thread whose agent's commands still run (UI-744). */
+  /** Closing a thread whose agent's commands or subagents still run (UI-744, AGT-424). */
   closeRuns: {
-    title: (title: string) => `\u201c${title}\u201d still runs commands`,
-    message: (count: number) =>
-      count === 1
-        ? "Its agent started a command that still runs. Stop it, or keep it running without the thread?"
-        : `Its agent started ${count} commands that still run. Stop them, or keep them running without the thread?`,
+    title: (title: string, runs: number, children: number) =>
+      `\u201c${title}\u201d still runs ${runs === 0 ? "subagents" : children === 0 ? "commands" : "commands and subagents"}`,
+    message: (runs: number, children: number) => {
+      const commands = runs === 1 ? "a command" : `${runs} commands`;
+      const subagents = children === 1 ? "a subagent" : `${children} subagents`;
+      const what = children === 0 ? commands : runs === 0 ? subagents : `${commands} and ${subagents}`;
+      const one = runs + children === 1;
+      return `Its agent started ${what} that still ${one ? "runs" : "run"}. Stop ${one ? "it" : "them"}, or keep ${one ? "it" : "them"} running without the thread?`;
+    },
+    subagent: "subagent",
     ran: (duration: string) => `running for ${duration}`,
     command: "command",
     stop: "Stop them",
@@ -344,12 +359,13 @@ export const shell = {
     noneHint: (projectConfig: string) =>
       `Add them to this workspace's ${projectConfig}, as ` +
       '{ "mcpServers": { "<name>": { "command": "<program>", "args": [] } } } or ' +
-      '{ "mcpServers": { "<name>": { "type": "http", "url": "<url>" } } }. oh-my-pi also reads the configs of ' +
-      "Claude Code (.claude/), Codex (.codex/config.toml) and OpenCode (opencode.json).",
+      '{ "mcpServers": { "<name>": { "type": "http", "url": "<url>" } } }. pi also reads the workspace\'s mcp.json ' +
+      "and .mcp.json (Claude Code's), the servers its init.ts declares with ctx.mcp.define, and the daemon's own " +
+      "pi-agent/mcp.json.",
     workspaceOnly: "No thread selected: the servers configured for this workspace, not checked.",
     notRunning: "The thread is not running: its servers start with it.",
-    checked: "Checked by the thread's oh-my-pi.",
-    notCheckable: "oh-my-pi checks only the workspace's .omp/mcp.json: it loads this one without a check.",
+    checked: "Checked by the thread's pi session.",
+    notCheckable: "pi loads this server without a check.",
     state: {
       configured: "configured",
       connected: "connected",
@@ -361,42 +377,27 @@ export const shell = {
     openSource: (path: string) => `Open ${path}`,
     checkAgain: "Check again",
     reloadAll: "Reload all",
-    reloadAllHint: "Restarts the thread's oh-my-pi, which connects every MCP server again",
+    reloadAllHint: "Connects every MCP server of the thread's pi session again",
     reconnect: "Reconnect",
-    reconnectLabel: (name: string) => `Reconnect ${name} (restarts the thread's oh-my-pi)`,
-    /** `/mcp reauth <name>` in the thread (UI-348). */
+    reconnectLabel: (name: string) => `Reconnect ${name} in the thread's pi session`,
+    /** `/mcp login <name>` in the thread (UI-348). */
     reauthorize: "Reauthorize",
-    reauthorizeLabel: (name: string) => `Reauthorize ${name} (sends /mcp reauth ${name} to the thread)`,
+    reauthorizeLabel: (name: string) => `Reauthorize ${name} (sends /mcp login ${name} to the thread)`,
     /** The daemon holds a restart while background work runs (UI-349), named by what it loads (PRT-134). */
     restartPending: {
       mcp: {
         label: "Reload to load MCP tools",
-        hint: "The MCP servers changed while background work ran, so the thread's oh-my-pi was not restarted; this restarts it now",
+        hint: "The MCP servers changed while background work ran, so the thread's pi session was not restarted; this restarts it now",
       },
       login: {
         label: "Restart to load new models",
-        hint: "You logged in to a provider while background work ran, so the thread's oh-my-pi was not restarted; this restarts it now to list the provider's models",
+        hint: "You logged in to a provider while background work ran, so the thread's pi session was not restarted; this restarts it now to list the provider's models",
       },
       both: {
         label: "Restart to load new models and MCP tools",
-        hint: "You logged in to a provider and the MCP servers changed while background work ran, so the thread's oh-my-pi was not restarted; this restarts it now",
+        hint: "You logged in to a provider and the MCP servers changed while background work ran, so the thread's pi session was not restarted; this restarts it now",
       },
     },
-  },
-  /** `omfp:browser` (UI-870..UI-873). */
-  browser: {
-    label: "Browser tabs",
-    noThread: "No thread selected",
-    none: "No browser tabs",
-    noneHint: "The tabs the agent opens with oh-my-pi's browser in its eval cells show here.",
-    note: "What the agent's browser calls reported, not the live page.",
-    closed: "closed",
-    noUrl: "No address yet",
-    movedBy: "It may have left this address since",
-    lastAction: "Last action",
-    noScreenshot: "No screenshot yet",
-    screenshot: (name: string) => `Latest screenshot of tab ${name}`,
-    openScreenshot: (name: string) => `Open the latest screenshot of tab ${name} at full size`,
   },
   /** `omfp:debug` (UI-946..UI-950). */
   debug: {
@@ -535,30 +536,27 @@ export const shell = {
     badItem: (item: unknown) =>
       `A context menu item is a command's id or alias, or { command, title? }, not ${JSON.stringify(item)}`,
   },
-  /** Compacting a thread's context on demand (UI-910..UI-913). */
+  /** Compacting a thread's context on demand (UI-910, UI-911). */
   compaction: {
     focus: "Focus of the summary",
     focusPlaceholder: "What to keep (optional)",
     compact: "Compact context",
     compacted: (tokensBefore: string | undefined) =>
       tokensBefore === undefined ? "Compacted the context" : `Compacted the context (it held ${tokensBefore} tokens)`,
-    /** A mode runs as omp's `/compact` prompt; omp reports the outcome in the transcript (UI-913). */
-    started: (mode: string) => `Compacting the context (${mode})`,
     busy: "The thread is working: compact it once its turn ends (Abort ends it now)",
-    noFocus: (mode: string) => `${mode} takes no focus: it keeps the history as images, without a summary`,
   },
   /** `omfp:activity` (UI-241). */
   activity: {
     label: "Activity",
     empty: "No agent activity yet",
-    emptyHint: "What agents do through omfp (threads, workspaces, files, jobs) shows here.",
+    emptyHint: "What this workspace's agents do through omfp (threads, workspaces, files, jobs) shows here.",
+    /** The workspace declares no `activity.list` (no flavor, or its `activity` off). */
+    off: "This workspace keeps no activity log: load @omfp/flavor with its activity part.",
     thisThread: "This thread",
     older: "Load older",
     loading: "Reading the activity log…",
     failed: (message: string) => `failed: ${message}`,
     selectThread: (title: string) => `Select ${title}`,
-    /** Who made an entry of an MCP client outside omfp (AGT-053). */
-    mcpClient: (client: string) => `mcp: ${client}`,
   },
   /** The file viewer and editor (`omfp:file`, UI-110..114). */
   file: {
@@ -703,7 +701,7 @@ export const shell = {
     /** The button of a success toast whose action can be taken back (UI-376). */
     undo: "Undo",
     /** A URL omp opened in a browser (UI-346). */
-    openedUrl: (host: string) => `oh-my-pi opened ${host} in the browser`,
+    openedUrl: (host: string) => `pi opened ${host} in the browser`,
     commandLine: "Command line",
     /** The completion menu's `╭─` title and its key row (UI-168). */
     commandMenu: "commands",
@@ -713,6 +711,11 @@ export const shell = {
     unknownCommand: (name: string) => `Unknown command: ${name}`,
     scopedCommand,
     defaultView: "Default",
+    /** A window whose user init file declares nothing: no flavor loaded. */
+    noFlavor:
+      'No flavor loaded: this is omfp\'s core. Add `ctx.plugin(flavor)` (`import flavor from "@omfp/flavor"`) to ' +
+      "~/.config/omfp-next/init.ts for the threads column, the keys and the widgets, then run :reload-init. ",
+    noFlavorClose: "Hide",
     /** Tab labels of the built-in widgets without a `title` prop (AGT-010). */
     widgetTitles: {
       "omfp:header": "Header",
@@ -733,7 +736,6 @@ export const shell = {
       "omfp:mcp": "MCP servers",
       "omfp:terminal": "Terminal",
       "omfp:web": "Web",
-      "omfp:browser": "Browser",
     } as Readonly<Record<string, string>>,
   },
   /** The narrow and mobile frame (UI-200..UI-205). */
@@ -744,7 +746,8 @@ export const shell = {
     hidePanel: "Hide panel",
     showPanel: "Show panel",
     version: (omfp: string) => `v${omfp}`,
-    versions: (omfp: string, omp: string) => `omfp ${omfp} · oh-my-pi ${omp}`,
+    /** `omp` is the agent's name and version as the daemon reports it (`pi 1.7.0`). */
+    versions: (omfp: string, omp: string) => `omfp ${omfp} · ${omp}`,
     areas: "Areas",
     threads: "Threads",
     chat: "Chat",
@@ -755,7 +758,7 @@ export const shell = {
   /** Answers to the daemon's requests for an agent (UI-352, UI-353): never shown in the window. */
   windowRequests: {
     unknown: (name: string) =>
-      `no command ${JSON.stringify(name)}: omfp_windows lists the commands init files and widgets add, omfp://keymap the built-ins`,
+      `no command ${JSON.stringify(name)}: windows.state lists the commands init files and widgets add, omfp://keymap the built-ins`,
     scoped: (name: string, scope: string) => `${scopedCommand(JSON.stringify(name), scope)}; run a global command`,
     disabled: (id: string) => `${id} is disabled now`,
     noWorkspace: "this window shows no workspace, so it renders no workspace or user widget",
@@ -787,18 +790,34 @@ export const shell = {
   },
   widgetCopy: {
     usage: "Usage: :widget add <reference> | :widget copy <reference> [<name>]",
-    added: (reference: string, view: string) => `Added ${reference} to view ${view}`,
+    /** The live manifest lasts until the next reload (DMN-977): only init files keep a layout (UI-300). */
+    added: (reference: string, view: string) =>
+      `Added ${reference} to view ${view} until the next reload; declare it in .omfp/init.ts to keep it`,
     copied: (name: string) => `Copied to ./widgets/${name}`,
+  },
+  reloadInit: {
+    /** Every init file loaded again (UI-904). */
+    done: (files: number) => `Evaluated ${files} init file${files === 1 ? "" : "s"} again`,
+    /** The first init file that failed, and how many did. */
+    failed: (file: string, message: string, more: number) =>
+      `${file} failed to load: ${message}${more > 0 ? ` (and ${more} more)` : ""}`,
+  },
+  /** `:approvals [mode]` (UI-1050). */
+  approvals: {
+    current: (mode: string) => `This thread's approval mode: ${mode}`,
+    set: (mode: string) => `Approval mode set to ${mode}`,
+    unknown: (mode: string) => `Unknown approval mode ${mode}: use yolo, write, always-ask or always-ask-cached`,
   },
   settings: {
     setUsage:
-      "Usage: :set <key>=<value> (density, font_size, motion, notifications, show_xdev_notices, theme, skin, recent_threads, live_voice, fonts.prose|ui|code, delete_archived_after, keymap[.<mode>].<keys>)",
+      "Usage: :set <key>=<value> (density, font_size, motion, notifications, theme, skin, recent_threads, fonts.prose|ui|code, delete_archived_after, keymap[.<mode>].<keys>)",
     unknownKey: (key: string) => `Unknown setting: ${key}`,
     themeUsage:
       "Usage: :theme [system|light|dark] [<theme>] (synth, catppuccin, gruvbox, tokyo-night, nord, solarized, rose-pine, graphite, paper, clay, primer, accent, matugen: the user theme file, Synth without one)",
     unknownTheme: (word: string) => `Unknown colour scheme or theme: ${word}`,
     invalidValue: (key: string, value: string) => `Invalid value for ${key}: ${value === "" ? "(empty)" : value}`,
-    error: (message: string) => `The config file is invalid, the previous settings stay: ${message}`,
+    /** `Settings.error` (DMN-1205): the user's init file failed to load in the daemon's user host. */
+    error: (message: string) => `Your init.ts failed to load, its settings do not apply: ${message}`,
   },
   /** Logging in to a provider (UI-380..UI-389). */
   login: {
@@ -810,8 +829,8 @@ export const shell = {
     /** The provider picker (UI-382). */
     pickerTitle: "Log in to a provider",
     pickerLabel: "Providers",
-    loadingProviders: "Asking oh-my-pi which providers it can log in to…",
-    noProviders: "oh-my-pi offers no provider to log in to",
+    loadingProviders: "Asking pi which providers it can log in to…",
+    noProviders: "pi offers no provider to log in to",
     providersFailed: (message: string) => `Could not list the providers: ${message}`,
     authenticated: "logged in",
     unavailable: "not available here",
@@ -831,26 +850,19 @@ export const shell = {
     loggedIn: (name: string) => `Logged in to ${name}`,
     removed: (name: string, count: number) =>
       `Logged out of ${name}: removed ${count} stored ${count === 1 ? "credential" : "credentials"}.`,
-    removedNone: (name: string) => `oh-my-pi held no stored credential of ${name}.`,
+    removedNone: (name: string) => `pi held no stored credential of ${name}.`,
     stillAuthenticated: (name: string, source: string) => `${name} still authenticates with ${source}.`,
     logoutUsage: "Usage: :logout <provider>",
-    /** Copying standalone omp's logins (UI-505, UI-506). */
-    imported: (providers: string) => `Copied oh-my-pi's logins: ${providers}`,
-    nothingToImport: "oh-my-pi has no logins to copy",
-    oauthCaveat: "A browser login then lives in both apps: if one of them gets signed out, log in there again.",
   },
   /** The first run's welcome when omp has no usable model (UI-500, UI-501). */
   welcome: {
     title: "Welcome to omfp",
-    why: "oh-my-pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
+    why: "pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
     logIn: "Log in to a provider",
     keysBefore: "Or put an API key, one per line like ANTHROPIC_API_KEY=… (or OPENAI_API_KEY, GEMINI_API_KEY, …), in ",
     keysAfter: ", then:",
     checkAgain: "Check again",
-    stillNone: "Still no model oh-my-pi can use.",
-    /** The offer to copy standalone omp's logins (UI-505). */
-    importLogins: (providers: string) => `Use my oh-my-pi logins (${providers})`,
-    importNote: "Copies only oh-my-pi's logins, nothing else.",
+    stillNone: "Still no model pi can use.",
   },
   /** Notices in the mode line and system notifications (UI-096, UI-192). */
   notices: {
@@ -894,16 +906,21 @@ export const shell = {
     new: "New thread in the current workspace",
     newWorkspace: "New workspace",
     rescan: "Rescan the current workspace",
+    reloadInit: "Evaluate the init files again (the current workspace; `all`: every workspace)",
     archive: "Archive the thread",
     unarchive: "Unarchive the thread",
     delete: "Delete thread now",
     deleteDescription:
       "Immediately removes the thread's history without confirmation; its workspace is kept. Use Archive to keep the conversation.",
     rename: "Rename the thread (:rename <title>, or in place without one)",
+    approvals: "Show or set the thread's approval mode (:approvals [yolo|write|always-ask|always-ask-cached])",
+    /** `:describe-command approvals` (UI-1050). */
+    approvalsDescription:
+      "Which tool calls of the selected thread ask you first: yolo runs every tool; write runs file edits and asks before the other tools that are not read-only (commands, MCP tools, …); always-ask asks before file edits too; always-ask-cached is always-ask whose question can also allow that tool for the rest of the session. Without a mode it says the current one.",
     stop: "Stop process",
     /** `:describe-command stop` (UI-524, UI-747): what Stop process ends, unlike Abort. */
     stopDescription:
-      "Ends the thread's oh-my-pi process, with its background commands and live voice; Restart starts it again. To stop only the running turn, use Abort (ctrl+c).",
+      "Ends the thread's pi session, with its background commands and live voice; Restart starts it again. To stop only the running turn, use Abort (ctrl+c).",
     stopSpawned: "Stop process of the thread and of every thread it spawned",
     spawnedBy: "Show only the threads the selected one spawned (again: every thread)",
     restart: "Restart the thread's process",
@@ -923,10 +940,10 @@ export const shell = {
     /** `:describe-command export` (UI-791). */
     exportDescription:
       "Saves the selected thread's conversation as a Markdown file, the same text :copy copies: the browser downloads it, the desktop window saves it in your Downloads folder.",
-    compact: "Compact the context (:compact [soft|remote|snapcompact] [focus of the summary])",
-    /** `:describe-command compact` (UI-910, UI-913). */
+    compact: "Compact the context (:compact [focus of the summary])",
+    /** `:describe-command compact` (UI-910). */
     compactDescription:
-      "Has oh-my-pi summarize the selected thread's conversation so far and continue from the summary, freeing context. Words after :compact tell the summary what to focus on; a first word soft, remote or snapcompact picks oh-my-pi's method for this once (snapcompact takes no focus). Refused while the thread works; the transcript shows the compaction as a notice.",
+      "Has pi summarize the selected thread's conversation so far and continue from the summary, freeing context. Words after :compact tell the summary what to focus on. Refused while the thread works; the transcript shows the compaction as a notice.",
     nextAttention: "Next thread needing attention",
     nextThread: "Next thread",
     prevThread: "Previous thread",
@@ -943,10 +960,6 @@ export const shell = {
     paneRight: "Focus the pane on the right",
     nextTab: "Next tab of the focused tabs",
     prevTab: "Previous tab of the focused tabs",
-    /** `:mute` (UI-530): this window's live voice session. */
-    liveMute: "Mute or unmute live voice",
-    liveMuteDescription:
-      "Mutes the microphone of this window's live voice session, or unmutes it, like Space on the live panel and its Mute button. Offered only while this window runs a session.",
     /** The job commands (UI-745). */
     jobRun: "Run a job of the current workspace (:job-run <name>)",
     jobKill: "Stop the running run of a job of the current workspace (:job-kill <name>)",
@@ -954,10 +967,9 @@ export const shell = {
     jobDisable: "Disable a job of the current workspace in .omfp/jobs.json (:job-disable <name>)",
     jobList: "Show the jobs of the current workspace (omfp:jobs)",
     theme:
-      "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one)",
-    density: "Density (compact, normal)",
-    voice: "Voice of live sessions (:voice <voice>: one of omp's voices, sol by default)",
-    set: "Change a setting (:set key=value)",
+      "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one); the theme lasts until the daemon restarts",
+    density: "Density (compact, normal), until the daemon restarts",
+    set: "Change a setting until the daemon restarts (:set key=value; to keep it, declare it with ctx.settings in init.ts)",
     cmdline: "Open the command line",
     search: "Search the current conversation",
     pickThread: "Pick a thread (live preview; Escape restores the original)",
@@ -995,10 +1007,6 @@ export const shell = {
     collapseThreads: "Hide or show the left column",
     login: "Log in to a provider (:login [<provider>]; without one, pick it)",
     logout: "Log out of a provider (:logout <provider>)",
-    importLogins: "Copy oh-my-pi's logins (:import-logins)",
-    /** `:describe-command import-logins` (UI-506). */
-    importLoginsDescription:
-      "Copies the provider logins of your standalone oh-my-pi into omfp's, through oh-my-pi's own auth export and import: only model-provider logins, never its configuration or MCP credentials. A browser (OAuth) login then lives in both apps: a provider that rotates its tokens may sign one of them out later, and you log in there again.",
     messages: "Show the notices and toasts that went by (newest first)",
     /** `:model` (UI-980). */
     pickModel: "Pick the thread's model (opens the header's model list)",

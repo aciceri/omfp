@@ -160,7 +160,7 @@ describe("resolveWidget", () => {
     expect(resolveWidget("omfp:header", WS, state, REGISTRY)).toEqual({ kind: "module", widget: header });
     expect(resolveWidget("./widgets/tests", WS, state, REGISTRY)).toEqual({ kind: "module", widget: tests });
     expect(resolveWidget("./widgets/tests", WS, undefined, REGISTRY)).toEqual({ kind: "pending" });
-    for (const reference of ["omfp:nope", "./widgets/clock", "./widgets/", "tests"]) {
+    for (const reference of ["omfp:nope", "./widgets/clock", "./widgets/", "clock", "other:tests", "a/tests"]) {
       expect({ reference, resolved: resolveWidget(reference, WS, state, REGISTRY) }).toEqual({
         reference,
         resolved: { kind: "missing" },
@@ -169,13 +169,24 @@ describe("resolveWidget", () => {
     expect(resolveWidget("./widgets/tests", undefined, undefined, REGISTRY)).toEqual({ kind: "missing" });
   });
 
-  // spec: UI-105
+  // spec: UI-902
+  test("a bare name is the widget the workspace declares", () => {
+    const tests = folder("workspace", "tests", "w1");
+    expect(resolveWidget("tests", WS, views(tests), REGISTRY)).toEqual({ kind: "module", widget: tests });
+    expect(resolveWidget("tests", WS, undefined, REGISTRY)).toEqual({ kind: "pending" });
+  });
+
+  // spec: UI-105, UI-903
   test("widget URLs follow the daemon's scheme", () => {
     expect(widgetUrl(BASE, WS, folder("workspace", "tests", "v1"), "index.tsx")).toBe(
       "/widgets/test/01W/tests/v1/index.tsx",
     );
     expect(widgetUrl(BASE, WS, folder("workspace", "clock", "u 2"), "index.js")).toBe(
       "/widgets/test/01W/clock/u%202/index.js",
+    );
+    // An entry anywhere: its path stays a path, so the browser resolves its relative imports like on disk (UI-903).
+    expect(widgetUrl(BASE, WS, folder("workspace", "clock", "v1"), "home/u/ui/my clock.tsx")).toBe(
+      "/widgets/test/01W/clock/v1/home/u/ui/my%20clock.tsx",
     );
   });
 });

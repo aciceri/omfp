@@ -134,7 +134,7 @@ export interface ReportedError {
 export const ERRORS = windowKey<readonly ReportedError[]>("errors", []);
 
 /** A message of an action that worked (UI-385), e.g. "Logged in to Anthropic"; `key` is unique per window. `info`: a
- * neutral toast, the action was taken but its outcome shows elsewhere (UI-913). `undo`: takes the action back, offered
+ * neutral toast, the action was taken but its outcome shows elsewhere (UI-1054). `undo`: takes the action back, offered
  * as the toast's Undo button (UI-376). */
 export interface Success {
   readonly key: number;
@@ -169,27 +169,22 @@ export interface RevealRequest {
 
 export const REVEAL_WIDGET = windowKey<RevealRequest | undefined>("revealWidget", undefined);
 
-/** A thread close the daemon refused while commands its agent started still run (UI-744, PRT-208): the frame asks
- * what to do with them, then repeats the call. */
+/** A running child thread a refused close lists (`details.children`, AGT-424). */
+export interface ConflictChild {
+  readonly threadId: string;
+  readonly title: string;
+}
+
+/** A thread close the daemon refused while commands its agent started, or its child threads, still run (UI-744,
+ * PRT-208, AGT-424): the frame asks what to do with them, then repeats the call. */
 export interface CloseRequest {
   readonly method: "threads.archive" | "threads.delete";
   readonly threadId: string;
   readonly runs: readonly RunInfo[];
+  readonly children: readonly ConflictChild[];
 }
 
 export const CLOSE_THREAD = windowKey<CloseRequest | undefined>("closeThread", undefined);
-
-/**
- * A request to open a subagent's detail (transcript and steer) under its row of `omfp:background` (UI-492); reveal
- * `omfp:background` with it to show it. `nonce` tells one request from the next.
- */
-export interface OpenSubagentRequest {
-  readonly threadId: string;
-  readonly subagentId: string;
-  readonly nonce: number;
-}
-
-export const OPEN_SUBAGENT = windowKey<OpenSubagentRequest | undefined>("openSubagent", undefined);
 
 /**
  * A request to open a declared job's row (its runs) in `omfp:jobs` showing `workspaceId` (UI-742); reveal `omfp:jobs`
@@ -202,3 +197,16 @@ export interface OpenJobRequest {
 }
 
 export const OPEN_JOB = windowKey<OpenJobRequest | undefined>("openJob", undefined);
+
+/**
+ * A request to show background job `jobId` of thread `threadId` in `omfp:background` (UI-1072): once that thread's
+ * transcript holds the job, its row is opened as a press opens it (the chat scrolls to its card); reveal
+ * `omfp:background` with it to show it. `nonce` tells one request from the next.
+ */
+export interface OpenBackgroundJobRequest {
+  readonly threadId: string;
+  readonly jobId: string;
+  readonly nonce: number;
+}
+
+export const OPEN_BACKGROUND_JOB = windowKey<OpenBackgroundJobRequest | undefined>("openBackgroundJob", undefined);

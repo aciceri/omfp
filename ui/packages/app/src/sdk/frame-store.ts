@@ -24,6 +24,8 @@ export interface Snapshot {
   /** What changed since the previous frame. */
   readonly dirty: Dirty;
   readonly connection: ConnectionStatus;
+  /** The methods the daemon offers (`HelloResult.methods` of the latest hello); `undefined` before the first. */
+  readonly methods: ReadonlySet<string> | undefined;
   readonly index: Index;
   readonly threads: ReadonlyMap<string, ThreadView>;
   /** Views state of followed workspaces (PRT-040), by workspace id. */
@@ -50,6 +52,7 @@ function capture(model: ModelView, dirty: Dirty, frame: number): Snapshot {
     revision: model.revision,
     dirty,
     connection: model.connection,
+    methods: model.methods,
     index: model.index,
     threads: model.threads,
     views: model.views,

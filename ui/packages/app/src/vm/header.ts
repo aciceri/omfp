@@ -1,7 +1,7 @@
 /**
  * The thread header (UI-030): title (placeholder until named, DMN-073), model and thinking options, context usage, the
  * cost with its subagents' (UI-690), and process state with its action; archive
- * state (UI-026); the saved model a failed start could not use (UI-751).
+ * state (UI-026); the saved model a failed start could not use (UI-751); an approval mode other than `yolo` (UI-1052).
  */
 
 import type { ThreadState } from "@omfp/core";
@@ -90,6 +90,8 @@ export interface HeaderView {
   /** `provider/id` of the saved model the failed start could not use, absent from the usable models: the selector
    * shows it as unavailable, offers the usable ones and Log in; nothing changes until the user picks (UI-751). */
   readonly unavailable: string | undefined;
+  /** The thread's approval mode when it is not `yolo` (PRT-450, UI-1052): a chip beside the model shows it. */
+  readonly approvals: { readonly label: string; readonly description: string } | undefined;
 }
 
 /** The header of a thread; the cost comes from {@link threadCost} and {@link costLabel}, so the header does not depend
@@ -146,6 +148,13 @@ export function headerView(summary: ThreadSummary, details: ThreadDetails): Head
       (process.state === "failed" && (needsLogin(process.message) || needsLogin(process.stderr_tail))),
     noModels: details.modelsLoaded && (unavailable === undefined ? models : details.models).length === 0,
     unavailable,
+    approvals:
+      summary.approvalMode === undefined || summary.approvalMode === null || summary.approvalMode === "yolo"
+        ? undefined
+        : {
+            label: strings.shell.header.approvals(summary.approvalMode),
+            description: strings.shell.header.approvalsDescription(summary.approvalMode),
+          },
   };
 }
 
@@ -176,60 +185,61 @@ export interface ThreadCost {
   readonly subagents: number;
 }
 
-/** The costs a transcript reports: its assistant messages', and its completed `task` results'. */
+/** The costs a transcript reports: its assistant messages', and its subagents' results'. */
 interface TranscriptCosts {
   readonly assistant: number;
-  readonly tasks: number;
+  readonly subagents: number;
 }
 
 /** Totals computed per transcript array: the header renders on every event, the transcript changes per message. */
 const COSTS = new WeakMap<ThreadState["transcript"], TranscriptCosts>();
 
-/** `usage.cost.total` of a message's usage or a `task` result's details; 0 when it is not a number. */
+/** `usage.cost.total` of a message's usage or a result record; 0 when it is not a number. */
 function usageCost(usage: unknown): number {
   const total = record(record(usage)?.cost)?.total;
   return typeof total === "number" ? total : 0;
 }
 
-/** What the assistant messages and the `task` results of a transcript cost, as omp's `get_session_stats` counts them:
- * a `task` result carries its subagents' usage in `details.usage`. */
+/** What the result records of `details` cost: one record, or `{ results }` (AGT-382, AGT-383). */
+function resultsCost(details: unknown): number {
+  const found = record(details);
+  const results = Array.isArray(found?.results) ? found.results : [found];
+  return results.reduce<number>((sum, result) => sum + usageCost(record(result)?.usage), 0);
+}
+
+/**
+ * What the assistant messages of a transcript cost, and the subagent results it read: each ended child's result
+ * reaches its parent once (AGT-382), as a `subagent_result` message or a `task_wait` result, with its usage.
+ */
 function transcriptCosts(transcript: ThreadState["transcript"]): TranscriptCosts {
   const known = COSTS.get(transcript);
   if (known !== undefined) {
     return known;
   }
   let assistant = 0;
-  let tasks = 0;
+  let subagents = 0;
   for (const { message } of transcript) {
     if (message.role === "assistant") {
       assistant += usageCost(message.usage);
-    } else if (message.role === "toolResult" && message.toolName === "task") {
-      tasks += usageCost(record(message.details)?.usage);
+    } else if (
+      (message.role === "toolResult" && message.toolName === "task_wait") ||
+      (message.role === "custom" && message.customType === "subagent_result")
+    ) {
+      subagents += resultsCost(message.details);
     }
   }
-  const costs = { assistant, tasks };
+  const costs = { assistant, subagents };
   COSTS.set(transcript, costs);
   return costs;
 }
 
-/** What the subagents' latest progress reports spent so far (`progress.cost`), running ones included. */
-function progressCost(subagents: ThreadState["subagents"]): number {
-  let total = 0;
-  for (const subagent of Object.values(subagents)) {
-    const cost = subagent.progress?.progress.cost;
-    total += typeof cost === "number" ? cost : 0;
-  }
-  return total;
-}
-
 /**
  * What thread `state` spent (UI-690..UI-692): the session's own cost is its assistant messages' plus `untracked`
- * ({@link untrackedCost}); its subagents' is what their `task` results report or, when more, what their progress
- * reports — running subagents included —, as omp's status line takes the larger of the two.
+ * ({@link untrackedCost}); its subagents' is what the results of its ended children it read report.
  */
 export function threadCost(state: ThreadState, untracked = 0): ThreadCost {
-  const { assistant, tasks } = transcriptCosts(state.transcript);
-  return { session: assistant + untracked, subagents: Math.max(tasks, progressCost(state.subagents)) };
+  const { assistant, subagents } = transcriptCosts(state.transcript);
+  return { session: assistant + untracked, subagents };
 }
 
 /**
@@ -237,8 +247,7 @@ export function threadCost(state: ThreadState, untracked = 0): ThreadCost {
  * cost `thread.session` reports, less what the transcript of `state` accounts for; never below 0.
  */
 export function untrackedCost(sessionCost: number, state: ThreadState): number {
-  const { assistant, tasks } = transcriptCosts(state.transcript);
-  return Math.max(0, sessionCost - assistant - tasks);
+  return Math.max(0, sessionCost - transcriptCosts(state.transcript).assistant);
 }
 
 /** The cost to show (UI-690): `$0.3800 (+$1.27)` and its description; `undefined` while nothing was spent. */
@@ -271,9 +280,7 @@ export function compactionsEnded(notices: ThreadState["notices"]): number {
   if (known !== undefined) {
     return known;
   }
-  const count = notices.filter(
-    ({ frame }) => frame.type === "auto_compaction_end" || frame.type === "manual_compaction_end",
-  ).length;
+  const count = notices.filter(({ frame }) => frame.type === "compaction_end").length;
   COMPACTIONS.set(notices, count);
   return count;
 }

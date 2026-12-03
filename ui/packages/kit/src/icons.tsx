@@ -246,6 +246,10 @@ const ICONS = {
     ["circle", { cx: "7", cy: "7", r: "3" }],
   ],
   square: [["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }]],
+  terminal: [
+    ["path", { d: "M12 19h8" }],
+    ["path", { d: "m4 17 6-6-6-6" }],
+  ],
   "trash-2": [
     ["path", { d: "M10 11v6" }],
     ["path", { d: "M14 11v6" }],

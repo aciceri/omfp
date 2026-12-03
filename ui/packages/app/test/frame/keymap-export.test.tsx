@@ -1,6 +1,7 @@
 /**
- * L4: `crates/omfp-daemon/src/widgets/keymap-defaults.json`, which the daemon serves to agents as `omfp://keymap`
- * (UI-305), is the default keymap and the commands a window showing the default view with a thread registers. Run
+ * L4: `ui/packages/daemon/docs/keymap-defaults.json`, which the daemon serves to agents as `omfp://keymap`
+ * (UI-305), is the core's keymap, the default flavor's (`@omfp/flavor`) and the commands a window showing the
+ * flavor's default view with a thread registers. Run
  * with `OMFP_UPDATE_KEYMAP=1` to write it again after changing a binding or a command.
  */
 
@@ -8,8 +9,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, cleanup } from "@testing-library/react";
+import { BINDINGS as FLAVOR_BINDINGS } from "../../../flavor/src/keys.ts";
 import { Frame } from "../../src/frame/frame.tsx";
-import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
+import { CORE_BINDINGS } from "../../src/keymap/keymap.ts";
 import { SELECTED_THREAD } from "../../src/sdk/index.ts";
 import { BUILTIN_WIDGETS } from "../../src/view/registry.ts";
 import { thread, workspace } from "../support/fixtures.ts";
@@ -17,7 +19,7 @@ import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
 
-const FILE = join(import.meta.dir, "../../../../../crates/omfp-daemon/src/widgets/keymap-defaults.json");
+const FILE = join(import.meta.dir, "../../../daemon/docs/keymap-defaults.json");
 
 /** The keymap and commands as the daemon's file holds them. */
 function exported(): string {
@@ -43,29 +45,28 @@ function exported(): string {
       ...(command.description === undefined ? {} : { description: command.description }),
       ...(command.scope === undefined ? {} : { scope: command.scope }),
     }));
-  const bindings = DEFAULT_BINDINGS.map(({ mode, keys, command, args }) => ({
-    mode,
-    keys,
-    command,
-    ...(args === undefined ? {} : { args }),
-  }));
+  const entries = (list: readonly { mode: string; keys: string; command: string; args?: readonly string[] }[]) =>
+    list.map(({ mode, keys, command, args }) => ({ mode, keys, command, ...(args === undefined ? {} : { args }) }));
+  const bindings = { core: entries(CORE_BINDINGS), flavor: entries(FLAVOR_BINDINGS) };
   return `${JSON.stringify({ bindings, commands }, null, 2)}\n`;
 }
 
 describe("the keymap agents read", () => {
   // spec: UI-305
-  test("keymap-defaults.json is the default keymap and the commands of a window", () => {
+  test("keymap-defaults.json is the core's keymap, the flavor's and the commands of a window", () => {
     const current = exported();
     if (process.env.OMFP_UPDATE_KEYMAP === "1") {
       writeFileSync(FILE, current);
     }
     expect(readFileSync(FILE, "utf8")).toBe(current);
-    // Every default binding runs one of the listed commands.
-    const parsed = JSON.parse(current) as { bindings: { command: string }[]; commands: { id: string }[] };
+    // Every core and flavor binding runs one of the listed commands.
+    const parsed = JSON.parse(current) as {
+      bindings: Record<"core" | "flavor", { command: string }[]>;
+      commands: { id: string }[];
+    };
     const ids = new Set(parsed.commands.map((command) => command.id));
-    expect(parsed.bindings.filter((binding) => !ids.has(binding.command)).map((binding) => binding.command)).toEqual(
-      [],
-    );
+    const all = [...parsed.bindings.core, ...parsed.bindings.flavor];
+    expect(all.filter((binding) => !ids.has(binding.command)).map((binding) => binding.command)).toEqual([]);
   });
 
   // spec: UI-525, UI-526, UI-529

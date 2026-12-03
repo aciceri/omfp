@@ -1,0 +1,91 @@
+# Agent tools and hooks from init files
+
+## `ctx.agents.tool`: a tool of the workspace
+
+The tool's code runs in the workspace's host, beside the init file that declares it:
+
+```ts
+ctx.agents.tool({
+  name: "deploy_status",
+  label: "Deploy status",
+  description: "The state of the latest deploy of `env`, and a chart of its error rate.",
+  parameters: { type: "object", properties: { env: { type: "string", enum: ["staging", "prod"] } }, required: ["env"] },
+  readOnly: true,
+  async run({ env }, { signal, update }) {
+    update({ content: [{ type: "text", text: `asking ${env}…` }] });
+    const response = await fetch(`https://deploy.example/${env}`, { signal });
+    const { state, chart } = (await response.json()) as { state: string; chart: string };
+    return { content: [{ type: "text", text: state }, { type: "image", data: chart, mimeType: "image/png" }] };
+  },
+});
+```
+
+| Field | What it is |
+| --- | --- |
+| `name` | What the model calls: letters, digits, `_`, `-`, at most 64. A built-in tool's name (`bash`, `read`, `omfp_call`, `task`, …) or an MCP tool's (`mcp__…`) fails the declaration. |
+| `label` | How the windows name its calls (default: `name`). |
+| `description`, `parameters` | What the model reads; `parameters` is a JSON Schema (a TypeBox `Type.Object(…)` is one). |
+| `readOnly` | `true` when it changes nothing: it then runs without asking in every approval mode; other tools ask outside `yolo`. A function `(args) => boolean` decides per call, run in the workspace's host before each call outside `yolo` (a throw counts as `false`), e.g. `readOnly: ({ action }) => action === "status"`. |
+| `run(args, call)` | `call` = `{ threadId, toolCallId, signal, update(partial) }`. Returns `{ content: [{ type: "text", text } \| { type: "image", data, mimeType }], details? }` (`data` base64), or throws: the model reads the message. `signal` aborts when the user stops the turn or the declaration goes. |
+
+A thread reads its workspace's tools when its pi session starts: a tool declared or removed later reaches a running
+thread once it is idle, by restarting its session. A call has no deadline of its own.
+
+## The browser plugin
+
+`@omfp/browser` gives the workspace's agents a Chromium driven over the DevTools protocol:
+
+```ts
+import browser from "@omfp/browser";
+
+export default (ctx) => {
+  ctx.plugin(browser, { headless: true });
+};
+```
+
+It declares the tool `browser` with actions `open { url }`, `navigate { url }`, `tabs`, `close`, `click { selector |
+text }`, `type { selector, text }`, `press { key }`, `scroll { dy | selector }`, `evaluate { js }`, `screenshot` and
+`wait { selector | ms }`, on the current tab or `tab`. Results give the page's URL, title, headings, links, controls and
+text, so a screenshot is rarely needed. The widget `browser` shows the tabs live
+(`views.mount { id: "browser", widget: "browser" }`); the method `browser.tabs` lists them. `tabs`, `screenshot`,
+`wait` and `scroll` run without asking in every approval mode; the other actions (`evaluate` included: a script can
+change the page, and `open`/`navigate` can act or carry data out) ask outside `yolo`. `readOnlyActions` changes that
+list, e.g. `ctx.plugin(browser, { readOnlyActions: ["tabs", "screenshot", "wait", "scroll", "open", "navigate"] })`.
+
+One Chromium per workspace starts at the first call, shared by its agents, and ends with the plugin (reload, host
+stop, daemon stop). Options: `executable` (default: `chromium`, `chromium-browser` or `google-chrome` from `PATH`;
+without one the plugin declares nothing and logs why), `headless` (default `true`), `args`, and `connect`
+(`"http://127.0.0.1:9222"` or a `ws://…` endpoint) to attach to a running Chromium or CEF, which it then never stops.
+
+## MCP servers
+
+`ctx.mcp.define(name, config)` declares an MCP server with an `mcpServers` entry: `{ command, args?, env?, cwd? }`
+(stdio) or `{ url, headers? }` (HTTP). The workspace's `.pi/mcp.json`, `mcp.json` and `.mcp.json` declare servers too,
+and win on the same name. Threads restart to load a changed server once idle; `omfp:mcp` shows them; widgets call
+them with `useMcp` (omfp://docs/sdk).
+
+## Before a tool call: `tool/before`
+
+```ts
+ctx.on("tool/before", ({ tool, args }) =>
+  tool === "bash" && /git push --force/.test(JSON.stringify(args)) ? { ask: "Force push?" } : undefined,
+);
+```
+
+A hook answers `"allow"`, `"deny"`, `{ ask: question }` or `undefined` (no decision). Hooks run in registration order
+(the user's init file first); the first decision wins.
+
+## What agents load: `ctx.agents.context`
+
+`ctx.agents.context({ agentsFiles, prompt? })`: `agentsFiles` is `"top-level"` (the default: each top-level folder's
+`AGENTS.md`), `"self"` (the workspace folder's only) or a list of files; `prompt` is added to the agents' system prompt.
+Both apply from the agents' next turn.
+
+## Subagents: budget, effort, steering
+
+`task { tasks: [{ task, name?, agent?, model?, interactive?, budget?, effort? }] }`. `budget` softly caps a
+subagent's model requests: at the cap it is told once to wrap up, at 1.5× it is stopped and its result says so (the
+shares are the workspace's `agents.subagents`, omfp://docs/settings). `effort` (`off`, `low`, `medium`, `high`) is its
+thinking level, over the one it would inherit. The `task` card shows both. Steer a running subagent with
+`omfp_call thread.steer { threadId, text }`; read its transcript with `read thread://<id>` and any background job by
+id (yours by name too) with `read job://<id-or-name>` (omfp://docs/jobs).

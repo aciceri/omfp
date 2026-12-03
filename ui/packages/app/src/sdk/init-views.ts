@@ -15,7 +15,7 @@ import { isObject } from "./json.ts";
 
 const text = strings.init.views;
 
-/** Which init file: the user's (`~/.config/omfp/init.ts`) or the current workspace's (`.omfp/init.ts`). */
+/** Which init file: the user's (`~/.config/omfp-next/init.ts`) or the current workspace's (`.omfp/init.ts`). */
 export type InitFile = "user" | "workspace";
 
 /** Where a view comes from: `views.json` (even once init files changed its layout), or the init file that added it. */

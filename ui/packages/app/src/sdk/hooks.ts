@@ -29,7 +29,6 @@ import type { Command } from "./commands.ts";
 import type { ContextMenu } from "./context-menu.ts";
 import type { Snapshot } from "./frame-store.ts";
 import { type OmfpHost, type SdkClient, useHost } from "./host.tsx";
-import type { LiveClient, LiveSnapshot } from "./live.ts";
 import { useSlotReport } from "./reports.ts";
 import { type ResultCache, resultKey } from "./results.ts";
 import { WidgetScope } from "./widget.ts";
@@ -43,6 +42,21 @@ export function useSnapshot<T>(select: (snapshot: Snapshot) => T): T {
 
 export function useConnection(): ConnectionStatus {
   return useSnapshot((snapshot) => snapshot.connection);
+}
+
+/**
+ * Whether the daemon offers `method` (the `methods` of its latest `system.hello`, kept while reconnecting); `true`
+ * before the first hello, as nothing is known yet and a call waits for it. UI that calls a method the daemon lacks is
+ * hidden: the client would not send it anyway.
+ */
+export function supports(host: OmfpHost, method: string): boolean {
+  const methods = host.frames.getSnapshot().methods;
+  return methods === undefined || methods.has(method);
+}
+
+/** {@link supports} for a component: re-renders when the daemon's methods change. */
+export function useSupports(method: string): boolean {
+  return useSnapshot((snapshot) => snapshot.methods === undefined || snapshot.methods.has(method));
 }
 
 /** The `index` topic (the frame follows it for the whole window). */
@@ -262,10 +276,4 @@ export function useContextMenu(menu: ContextMenu): void {
 export function useAnnounce(): (message: string) => void {
   const { announcer } = useHost();
   return useCallback((message: string) => announcer.announce(message), [announcer]);
-}
-
-/** This window's live voice session (UI-180..UI-186) and its latest snapshot. */
-export function useLive(): [LiveClient, LiveSnapshot] {
-  const { live } = useHost();
-  return [live, useSyncExternalStore(live.subscribe, live.getSnapshot)];
 }

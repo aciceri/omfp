@@ -27,9 +27,10 @@ import { DEFAULT_MANIFEST } from "../view/views.ts";
 import { displayTitle } from "../vm/threads.ts";
 
 /**
- * Closing a thread whose agent's commands still run (UI-744, PRT-208): asked once, the dialog lists them (command, how
- * long they ran) and repeats the archive or delete with *Stop them* (`jobs: "kill"`) or *Keep them running*
- * (`jobs: "keep"`); Cancel, which has the focus, leaves the thread as it was.
+ * Closing a thread whose agent's commands or child threads still run (UI-744, PRT-208, AGT-424): asked once, the
+ * dialog lists them (a command and how long it ran, a subagent's title) and repeats the archive or delete with
+ * *Stop them* (`jobs: "kill"`) or *Keep them running* (`jobs: "keep"`); Cancel, which has the focus, leaves the thread
+ * as it was.
  */
 export function CloseThreadDialog(): ReactNode {
   const host = useHost();
@@ -50,7 +51,15 @@ export function CloseThreadDialog(): ReactNode {
           setRequest(undefined);
         }
       }}
-      title={text.title(summary === undefined ? (request?.threadId ?? "") : displayTitle(summary))}
+      title={
+        request === undefined
+          ? ""
+          : text.title(
+              summary === undefined ? request.threadId : displayTitle(summary),
+              request.runs.length,
+              request.children.length,
+            )
+      }
       role="alertdialog"
       data-testid="close-runs-dialog"
     >
@@ -58,10 +67,15 @@ export function CloseThreadDialog(): ReactNode {
         request === undefined ? null : (
           <>
             <div className="omfp-dialog__message">
-              <p>{text.message(request.runs.length)}</p>
+              <p>{text.message(request.runs.length, request.children.length)}</p>
               <ul data-testid="close-runs-list">
                 {request.runs.map((run) => (
                   <ClosedRun key={run.id} run={run} />
+                ))}
+                {request.children.map((child) => (
+                  <li key={child.threadId} data-testid="close-child" data-thread={child.threadId}>
+                    {child.title === "" ? child.threadId : child.title} ({text.subagent})
+                  </li>
                 ))}
               </ul>
             </div>

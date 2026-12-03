@@ -1,0 +1,37 @@
+---
+title: omfp docs
+description: omfp, a workspace your agents can reshape. How to run it and how it works, for humans; the full reference, for agents.
+template: splash
+editUrl: false
+hero:
+  title: A workspace your agents can reshape
+  tagline: omfp runs pi coding agents in parallel, in your browser, on your phone or as a desktop app, and lets them shape the interface around the work.
+  image:
+    dark: ../../../../../../docs/brand/screenshot-dark.png
+    light: ../../../../../../docs/brand/screenshot-light.png
+  actions:
+    - text: Start here
+      link: /docs/humans/what-is-omfp/
+      icon: right-arrow
+    - text: Install
+      link: /docs/humans/install/
+      variant: secondary
+    - text: Docs for agents
+      link: /docs/agents/
+      variant: minimal
+---
+
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+<CardGrid>
+  <LinkCard
+    title="For humans"
+    description="Short pages: what omfp is, installing it, its architecture and its ideas, with diagrams."
+    href="/docs/humans/what-is-omfp/"
+  />
+  <LinkCard
+    title="For agents"
+    description="The complete reference the daemon serves agents at omfp://docs: init files, widgets, the window, every protocol method."
+    href="/docs/agents/"
+  />
+</CardGrid>

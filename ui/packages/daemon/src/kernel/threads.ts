@@ -1,0 +1,439 @@
+/**
+ * One thread in the kernel: its row, the event log of its `thread/<id>` topic (the `ThreadEvent`s its host sends,
+ * folded by the `@omfp/core` reducer), and its supervised thread host (`hosts/thread.ts`, one pi session), started on
+ * demand. The kernel owns the `process` events: `starting` before a start, `running` once the host's `init` answered,
+ * `failed` (then `starting` again when the supervisor restarts it) when it went away, `stopped` on `thread.stop`. Every
+ * successful start begins a new epoch of the topic. Before its host ever ran, the topic is hydrated once from the
+ * thread's newest session file (`history.ts`). The host's `kernel.workspace_eval` calls go to the thread's workspace
+ * host. Whenever the reducer changes what the thread's `ThreadSummary` shows (process, settled, needs attention: a
+ * pending dialog or an `omfp_card` call waiting for its answer, DMN-911), the kernel hears it to update the index.
+ *
+ * For the idle reaper (`features/lifecycle.ts`, DMN-034) a thread knows its subscriptions (PRT-025): watching it, or
+ * only keeping it (`watch: false`, PRT-222), when it was last used (an event, a call of its host, a subscription that
+ * ended or stopped watching) and how many calls of its host are in flight. Once the daemon shuts down (`close`), its
+ * host does not start again. A thread whose host is stopped and that nothing follows can `release` its conversation
+ * (DMN-365): its topic starts over empty in a new epoch and is hydrated from the session file again when next shown.
+ */
+
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { emptyThreadState, isObject, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
+import type { ThreadSummary } from "@omfp/protocol";
+import {
+  type EvalParams,
+  type KernelCall,
+  KernelMethodsForThreads,
+  type ModelChoice,
+  type PromptAccepted,
+  type PromptParams,
+  type ThreadInit,
+  ThreadMethods,
+  ThreadNotices,
+} from "../contracts.ts";
+import { RpcFailure } from "../rpc.ts";
+import { Host } from "../supervisor.ts";
+import { hostSettings } from "../workspace/settings.ts";
+import { hostFailure } from "./errors.ts";
+import { EventLog } from "./event-log.ts";
+import { sessionHistory } from "./history.ts";
+import { secret } from "./ids.ts";
+import type { ThreadRow } from "./store.ts";
+import type { HostTiming, WorkspaceRuntime } from "./workspaces.ts";
+
+/** A subscription to a thread's topic (PRT-025): it watches the thread, or only keeps it (PRT-222), until closed. */
+export interface ThreadWatch {
+  /** Whether it watches the thread (PRT-223); one that stops watching counts as a use (DMN-034). */
+  set(watching: boolean): void;
+  /** The subscription ended: a use of the thread (DMN-034). */
+  close(): void;
+}
+
+/** Events of a thread kept for replay. */
+const THREAD_CAPACITY = 4096;
+
+/**
+ * The deadline of a call of a thread's host that waits on a model, the agent's settling or a user's command (a prompt's
+ * acceptance, which may run an extension command or refresh a login; a compaction; a navigation with a summary; an
+ * abort; a login check; an MCP reconnect): ten minutes, where the host's usual deadline is seconds. A dead host is
+ * caught by its heartbeat, not by this deadline.
+ */
+export const LONG_CALL_DEADLINE_MS = 10 * 60_000;
+
+/** What a thread needs from the kernel. */
+export interface ThreadContext {
+  dataDir: string;
+  model: ModelChoice | undefined;
+  entry: URL | string;
+  timing: HostTiming;
+  workspace: WorkspaceRuntime;
+  /** The thread's summary may have changed. */
+  changed(thread: ThreadRuntime): void;
+  /** An event was pushed to the thread's topic. */
+  event(thread: ThreadRuntime, event: ThreadEvent): void;
+  /** The host's `kernel.call`: a protocol method run with the thread's agent as principal. */
+  callKernel(thread: ThreadRuntime, method: string, params: unknown): Promise<unknown>;
+  log(line: string): void;
+  /** The time of the daemon (`DaemonOptions.clock`), in Unix ms. */
+  now(): number;
+  /** The summary fields features add (`ThreadRegistry.extend`). */
+  parts(thread: ThreadRuntime): Partial<ThreadSummary>;
+  /** The host init fields features add (`ThreadRegistry.extendInit`). */
+  initParts(thread: ThreadRuntime): Partial<ThreadInit>;
+}
+
+/** One thread. */
+export class ThreadRuntime {
+  #log: EventLog<ThreadEvent, ThreadState>;
+  #host: Host | undefined;
+  /** What the summary showed of the state at the last `changed`. */
+  #shown: Shown;
+  #hydration: Promise<void> | undefined;
+  /** A hydration reads the session file. */
+  #hydrating = false;
+  /** The conversation was released and nothing was pushed since. */
+  #released = false;
+  #workspace: WorkspaceRuntime;
+  /** Whether each live subscription watches the thread (PRT-025, PRT-222). */
+  readonly #watchers = new Set<{ watching: boolean }>();
+  #lastUsed: number;
+  #calls = 0;
+  /** Resolved once {@link calls} is back to 0. */
+  #callsDone: { promise: Promise<void>; resolve: () => void } | undefined;
+  /** Why the host never starts again: the daemon shuts down, or the thread was deleted. */
+  #closed: RpcFailure | undefined;
+  /** The `omfp_card` calls waiting for `card.answer` (DMN-911), by tool call id: from their `{ status: "waiting" }`
+   * partial result to their end, or until their host stops running. */
+  readonly #waitingCards = new Set<string>();
+
+  constructor(
+    readonly row: ThreadRow,
+    private readonly context: ThreadContext,
+  ) {
+    this.#log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
+    this.#shown = this.#stateShown();
+    this.#workspace = context.workspace;
+    this.#lastUsed = context.now();
+  }
+
+  /** The event log of the thread's `thread/<id>` topic; a new one after `release`. */
+  get log(): EventLog<ThreadEvent, ThreadState> {
+    return this.#log;
+  }
+
+  /**
+   * Forgets the thread's conversation (DMN-365) when its host is stopped (not failed), nothing needs the user, no call
+   * of its host or hydration is under way and no subscription follows it: the topic starts over empty in a new epoch,
+   * and the next `hydrate` reads the session file again. The summary stays the same. Answers whether it released.
+   */
+  release(): boolean {
+    const shown = this.#stateShown();
+    if (
+      this.#released ||
+      this.hostState !== "stopped" ||
+      shown.process.state !== "stopped" ||
+      shown.attention ||
+      this.#calls > 0 ||
+      this.#hydrating ||
+      this.#watchers.size > 0 ||
+      this.#log.followers > 0
+    ) {
+      return false;
+    }
+    this.#log = new EventLog(`thread/${this.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
+    this.#hydration = undefined;
+    this.#released = true;
+    this.#shown = this.#stateShown();
+    return true;
+  }
+
+  /** Whether a subscription watches the thread (PRT-025); those only keeping it do not count (PRT-222). */
+  get watched(): boolean {
+    for (const watcher of this.#watchers) if (watcher.watching) return true;
+    return false;
+  }
+
+  /** When the thread was last used: its last event, call of its host, or subscription that ended or stopped watching. */
+  get lastUsed(): number {
+    return this.#lastUsed;
+  }
+
+  /** Calls of the thread's host in flight. */
+  get calls(): number {
+    return this.#calls;
+  }
+
+  /** Resolves once no call of the thread's host is in flight (a test moving a manual clock waits on it). */
+  callsDone(): Promise<void> {
+    if (this.#calls === 0) return Promise.resolve();
+    this.#callsDone ??= Promise.withResolvers<void>();
+    return this.#callsDone.promise;
+  }
+
+  /** Counts a subscription to the thread's topic until it is closed (PRT-025, PRT-222). */
+  watch(watching: boolean): ThreadWatch {
+    const watcher = { watching };
+    this.#watchers.add(watcher);
+    return {
+      set: (watching) => {
+        if (!this.#watchers.has(watcher)) return;
+        watcher.watching = watching;
+        if (!watching) this.#used();
+      },
+      close: () => {
+        if (this.#watchers.delete(watcher)) this.#used();
+      },
+    };
+  }
+
+  /** The thread's own pi session directory. */
+  get sessionDir(): string {
+    return join(this.context.dataDir, "threads", this.id, "sessions");
+  }
+
+  /**
+   * Fills the topic with the newest session's transcript, once, unless the host already sent its own history: what a
+   * window shows of a thread whose host is not running.
+   */
+  hydrate(): Promise<void> {
+    if (this.#hydration === undefined) {
+      this.#hydrating = true;
+      this.#hydration = sessionHistory(this.sessionDir)
+        .then(
+          (history) => {
+            if (history !== undefined && this.#log.state.session === null) this.push(history);
+          },
+          (error: unknown) => this.context.log(`thread ${this.id}: cannot read its session: ${String(error)}`),
+        )
+        .finally(() => {
+          this.#hydrating = false;
+        });
+    }
+    return this.#hydration;
+  }
+
+  get id(): string {
+    return this.row.id;
+  }
+
+  get workspace(): WorkspaceRuntime {
+    return this.#workspace;
+  }
+
+  /**
+   * Moves the thread to `workspace` (the kernel's `threads.move`): its host stops, and its next start runs in the new
+   * workspace's folder; its topic log and session stay.
+   */
+  rebind(workspace: WorkspaceRuntime): void {
+    this.stop();
+    this.#host = undefined;
+    this.#workspace = workspace;
+    this.row.workspaceId = workspace.id;
+  }
+
+  /** The reducer's state of the thread's topic. */
+  get state(): ThreadState {
+    return this.log.state;
+  }
+
+  /** Where the thread's host is in its life; `stopped` before it ever started. */
+  get hostState(): Host["state"] {
+    return this.#host?.state ?? "stopped";
+  }
+
+  /** Whether the thread needs the user (DMN-911): a pending dialog or an `omfp_card` call waiting for its answer. */
+  get needsAttention(): boolean {
+    return this.#stateShown().attention;
+  }
+
+  /** The thread as the `index` topic shows it. */
+  summary(): ThreadSummary {
+    const { process, settled, attention } = this.#stateShown();
+    return {
+      id: this.id,
+      title: this.row.title,
+      titleSource: this.row.titleSource,
+      workspaceId: this.row.workspaceId,
+      process,
+      settled,
+      needsAttention: attention,
+      provenance: { createdBy: this.row.createdBy, client: this.row.client },
+      createdAt: this.row.createdAt,
+      updatedAt: this.row.updatedAt,
+      position: this.row.position,
+      ...(this.row.archivedAt === null ? {} : { archivedAt: this.row.archivedAt }),
+      ...(this.row.interruptedAt === null ? {} : { interruptedAt: this.row.interruptedAt }),
+      ...(this.row.forkedFrom === null ? {} : { forkedFrom: this.row.forkedFrom }),
+      ...(this.row.parentThreadId === null
+        ? {}
+        : {
+            parentThreadId: this.row.parentThreadId,
+            depth: this.row.depth,
+            ...(this.row.readOnly && { readOnly: true }),
+          }),
+      ...this.context.parts(this),
+    };
+  }
+
+  /** Applies one event to the thread's topic. */
+  push(event: ThreadEvent): void {
+    this.#log.push(event);
+    this.#released = false;
+    this.#trackCards(event);
+    this.#used();
+    this.context.event(this, event);
+    const shown = this.#stateShown();
+    const before = this.#shown;
+    if (shown.process !== before.process || shown.settled !== before.settled || shown.attention !== before.attention) {
+      this.#shown = shown;
+      this.context.changed(this);
+    }
+  }
+
+  /** Starts the thread's host unless it runs; fails with `thread_failed` when it cannot start. */
+  async start(): Promise<Host> {
+    if (this.#closed !== undefined) throw this.#closed;
+    const model = this.context.model;
+    if (model === undefined) {
+      throw new RpcFailure("thread_failed", "no model configured: start the daemon with --model or --faux");
+    }
+    const host = this.#host ?? this.#createHost(model);
+    this.#host = host;
+    if (host.state === "running") return host;
+    if (host.state !== "starting") this.#process({ state: "starting" });
+    try {
+      await host.start();
+    } catch (error) {
+      throw new RpcFailure("thread_failed", error instanceof Error ? error.message : String(error));
+    }
+    return host;
+  }
+
+  /** Sends a prompt to the thread's host, started first when needed. */
+  async prompt(params: PromptParams): Promise<PromptAccepted> {
+    // Accepting may first run an extension command or refresh the model's login.
+    return (await this.call(ThreadMethods.prompt, params, LONG_CALL_DEADLINE_MS)) as PromptAccepted;
+  }
+
+  /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
+  async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    const host = await this.start();
+    this.#calls++;
+    this.#used();
+    try {
+      return await host.call(method, params, deadlineMs);
+    } catch (error) {
+      throw hostFailure(error, "thread_failed");
+    } finally {
+      this.#calls--;
+      this.#used();
+      if (this.#calls === 0) {
+        this.#callsDone?.resolve();
+        this.#callsDone = undefined;
+      }
+    }
+  }
+
+  /** Sends a one-way notice to the thread's host while it runs (an agent tool's partial result). */
+  notify(name: string, payload: unknown): void {
+    if (this.#host?.state === "running") this.#host.notify(name, payload);
+  }
+
+  /** Terminates the thread's host, if any runs, once it ended its shell commands; resolves when it is gone. */
+  stop(): Promise<void> {
+    const host = this.#host;
+    if (host === undefined || host.state === "stopped") return Promise.resolve();
+    const stopped = host.stop();
+    this.#process({ state: "stopped" });
+    return stopped;
+  }
+
+  /**
+   * Terminates the thread's host and refuses to start it again, failing a start with `reason`: the daemon shuts down
+   * (DMN-370), or the thread was deleted and a call still waiting for it (`thread.state` hydrating) must not bring it
+   * back.
+   */
+  close(reason = new RpcFailure("internal", "the daemon is shutting down")): Promise<void> {
+    this.#closed ??= reason;
+    return this.stop();
+  }
+
+  #used(): void {
+    this.#lastUsed = this.context.now();
+  }
+
+  #createHost(model: ModelChoice): Host {
+    const sessionDir = this.sessionDir;
+    mkdirSync(sessionDir, { recursive: true });
+    // Read at every start of the host: a reloaded init file's `agents.maxDepth`, `agents.codemode`,
+    // `agents.compaction` and `agents.retry` reach the next start (AGT-411, AGT-412, AGT-434, AGT-435), which a change
+    // brings about once the thread is idle (`features/settings.ts`).
+    const init = (): ThreadInit => ({
+      threadId: this.id,
+      workspaceId: this.row.workspaceId,
+      cwd: this.#workspace.path,
+      sessionDir,
+      agentDir: join(this.context.dataDir, "pi-agent"),
+      model,
+      ...hostSettings(this.#workspace.settings().agents),
+      depth: this.row.depth,
+      localDir: join(sessionDir, "local"),
+      ...this.context.initParts(this),
+    });
+    return new Host(
+      { name: `thread/${this.id}`, entry: this.context.entry, init, ...this.context.timing },
+      {
+        attach: (endpoint) => {
+          endpoint.onNotice(ThreadNotices.event, (payload) => this.push(payload as ThreadEvent));
+          endpoint.handle(KernelMethodsForThreads.eval, (params) => this.#workspace.eval(params as EvalParams));
+          endpoint.handle(KernelMethodsForThreads.call, (params) => {
+            const { method, params: callParams } = params as KernelCall;
+            return this.context.callKernel(this, method, callParams);
+          });
+        },
+        started: () => {
+          // A new process: positions of the previous one cannot be resumed.
+          this.log.newEpoch(secret(12));
+          this.#process({ state: "running" });
+        },
+        exited: (exit, willRestart) => {
+          this.#process({ state: "failed", message: exit.message });
+          if (willRestart) this.#process({ state: "starting" });
+        },
+      },
+    );
+  }
+
+  #process(state: ProcessState): void {
+    this.push({ kind: "process", state });
+  }
+
+  /** A pending dialog or a waiting card needs the user (DMN-911). */
+  #stateShown(): Shown {
+    const { process, settled, interactions } = this.log.state;
+    return { process, settled, attention: interactions.length > 0 || this.#waitingCards.size > 0 };
+  }
+
+  #trackCards(event: ThreadEvent): void {
+    if (event.kind === "process") {
+      if (event.state.state !== "running") this.#waitingCards.clear();
+      return;
+    }
+    if (event.kind !== "pi") return;
+    const { event: pi } = event;
+    if (pi.type === "tool_execution_update" && pi.toolName === "omfp_card") {
+      const partial = pi.partialResult;
+      if (isObject(partial) && isObject(partial.details) && partial.details.status === "waiting") {
+        this.#waitingCards.add(pi.toolCallId);
+      }
+    } else if (pi.type === "tool_execution_end") {
+      this.#waitingCards.delete(pi.toolCallId);
+    }
+  }
+}
+
+/** The parts of a thread's state its summary shows; the reducer replaces `process` only when it changes. */
+interface Shown {
+  process: ProcessState;
+  settled: boolean;
+  attention: boolean;
+}

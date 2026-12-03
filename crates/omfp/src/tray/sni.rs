@@ -2,19 +2,16 @@
 //! (DMN-128..130).
 
 use std::collections::HashMap;
-use std::process::Command;
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
-use futures::channel::oneshot;
-use futures::future::{self, Either};
+use futures_channel::oneshot;
 use gio::glib::{self, Variant, VariantTy, variant::ToVariant as _};
 use gio::prelude::*;
-use omfp_daemon::DaemonHandle;
-use omfp_protocol::ThreadSummary;
 
-use super::{Action, Daemon, MenuItem, ThreadIds, TrayIcon, TrayStatus, menu, spawn_detached};
+use super::{
+    Action, Daemon, MenuItem, RECONNECT, ThreadIds, ThreadSummary, TrayIcon, TrayStatus, menu,
+};
 
 /// The `a(iiay)` pixmaps of an icon: every rendered size, ARGB32 in network byte order (built by build.rs).
 #[must_use]
@@ -181,32 +178,9 @@ const MENU_XML: &str = r#"<node>
 
 /// Runs a menu action; the browser opens through the desktop portal on the tray's `connection`, else `xdg-open`.
 fn act(daemon: &Daemon, connection: &gio::DBusConnection, action: &Action) {
-    daemon.act(action, "tray", |url| open_uri(connection, url.to_owned()));
-}
-
-/// Opens `url` through the desktop portal's `OpenURI`, else `xdg-open` (UI-218, DMN-182).
-pub(super) fn open_uri(connection: &gio::DBusConnection, url: String) {
-    let options: HashMap<String, Variant> = HashMap::new();
-    connection.call(
-        Some("org.freedesktop.portal.Desktop"),
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.OpenURI",
-        "OpenURI",
-        Some(&("", url.as_str(), options).to_variant()),
-        None,
-        gio::DBusCallFlags::NONE,
-        -1,
-        None::<&gio::Cancellable>,
-        move |reply| {
-            if reply.is_err() {
-                spawn_detached(
-                    Command::new("xdg-open").arg(&url),
-                    "xdg-open",
-                    "omfp daemon",
-                );
-            }
-        },
-    );
+    daemon.act(action, |url| {
+        crate::browser::open_uri(connection, url.to_owned(), "omfp daemon");
+    });
 }
 
 /// The tray's state, read by the D-Bus handlers and replaced on every index change.
@@ -290,8 +264,50 @@ impl State {
     }
 }
 
-fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The daemon's thread index as the tray last saw it and the registration showing it now; the index follower
+/// updates it from its own thread.
+#[derive(Debug, Default)]
+pub struct Index(Mutex<Shown>);
+
+#[derive(Debug, Default)]
+struct Shown {
+    threads: Vec<ThreadSummary>,
+    /// The connection and state of the registration on the bus now, if any.
+    current: Option<(gio::DBusConnection, Arc<Mutex<State>>)>,
+}
+
+impl Index {
+    /// Takes the daemon's new thread list and shows it.
+    pub fn update(&self, threads: Vec<ThreadSummary>) {
+        let mut shown = lock(&self.0);
+        if let Some((connection, state)) = &shown.current {
+            follow(connection, state, &threads);
+        }
+        shown.threads = threads;
+    }
+
+    /// Shows the index with `state` on `connection` from now on.
+    fn attach(&self, connection: &gio::DBusConnection, state: &Arc<Mutex<State>>) {
+        let mut shown = lock(&self.0);
+        *lock(state) = State::new(&shown.threads);
+        shown.current = Some((connection.clone(), Arc::clone(state)));
+    }
+
+    /// Stops showing it on `connection`.
+    fn detach(&self, connection: &gio::DBusConnection) {
+        let mut shown = lock(&self.0);
+        if shown
+            .current
+            .as_ref()
+            .is_some_and(|(current, _)| current == connection)
+        {
+            shown.current = None;
+        }
+    }
 }
 
 /// The tray of a running daemon; dropping it removes the icon.
@@ -306,13 +322,11 @@ impl Tray {
     /// Shows the daemon in the tray (DMN-128) on a thread of its own running a `GLib` main loop; `None` (said once in
     /// the log) when there is no session bus.
     #[must_use]
-    pub fn start(daemon: &DaemonHandle) -> Option<Self> {
-        let target = Daemon::of(daemon, "tray icon")?;
-        let threads = daemon.threads();
+    pub fn start(daemon: Daemon, index: Arc<Index>) -> Option<Self> {
         let (ready, started) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("omfp-tray".into())
-            .spawn(move || run(&target, threads, &ready))
+            .spawn(move || run(&daemon, &index, &ready))
             .ok()?;
         if let Ok(Some((context, main_loop))) = started.recv() {
             Some(Self {
@@ -338,23 +352,21 @@ impl Drop for Tray {
     }
 }
 
-/// How long the tray waits between two looks for a session bus once its bus closed (DMN-128).
-const RECONNECT: Duration = Duration::from_secs(2);
-
 /// The tray thread: registers the item and the menu, owns `org.kde.StatusNotifierItem-<pid>-1`, registers with every
-/// `StatusNotifierWatcher` that appears, and follows `threads` until the main loop quits.
+/// `StatusNotifierWatcher` that appears, and shows `index` until the main loop quits.
 fn run(
     daemon: &Daemon,
-    threads: tokio::sync::watch::Receiver<Vec<ThreadSummary>>,
+    index: &Arc<Index>,
     ready: &mpsc::Sender<Option<(glib::MainContext, glib::MainLoop)>>,
 ) {
     let context = glib::MainContext::new();
     let inner = context.clone();
-    let result = context.with_thread_default(move || match Registration::new(daemon, &threads) {
+    let result = context.with_thread_default(move || match Registration::new(daemon, index) {
         Ok(registration) => {
             let context = inner;
             let main_loop = glib::MainLoop::new(Some(&context), false);
-            let serving = context.spawn_local(serve(registration, daemon.clone(), threads));
+            let serving =
+                context.spawn_local(serve(registration, daemon.clone(), Arc::clone(index)));
             let _ = ready.send(Some((context.clone(), main_loop.clone())));
             main_loop.run();
             // Drops the registration here, on the thread that made it, before the daemon goes on shutting down.
@@ -374,23 +386,10 @@ fn run(
 
 /// Serves the tray on `registration`'s bus. When that bus goes away the daemon keeps running: the tray says so once,
 /// then looks for a session bus every [`RECONNECT`] and registers again on the first one that answers.
-async fn serve(
-    mut registration: Registration,
-    daemon: Daemon,
-    threads: tokio::sync::watch::Receiver<Vec<ThreadSummary>>,
-) {
+async fn serve(mut registration: Registration, daemon: Daemon, index: Arc<Index>) {
     loop {
         if let Some(closed) = registration.closed.take() {
-            let following = follow(
-                registration.connection.clone(),
-                Arc::clone(&registration.state),
-                threads.clone(),
-            );
-            futures::pin_mut!(following);
-            // `follow` ends early only when the daemon's index ends; the bus can still close after that.
-            if let Either::Right(((), closed)) = future::select(closed, following).await {
-                let _ = closed.await;
-            }
+            let _ = closed.await;
         }
         drop(registration);
         note!(
@@ -398,7 +397,7 @@ async fn serve(
         );
         registration = loop {
             glib::timeout_future(RECONNECT).await;
-            if let Ok(next) = Registration::new(&daemon, &threads) {
+            if let Ok(next) = Registration::new(&daemon, &index) {
                 break next;
             }
         };
@@ -406,47 +405,40 @@ async fn serve(
     }
 }
 
-/// Updates the state on every index change and tells the host: `LayoutUpdated` for the menu, `NewIcon`,
-/// `NewAttentionIcon` and `NewStatus` when the icon changes, `NewToolTip` for the counts.
-async fn follow(
-    connection: gio::DBusConnection,
-    state: Arc<Mutex<State>>,
-    mut threads: tokio::sync::watch::Receiver<Vec<ThreadSummary>>,
-) {
-    while threads.changed().await.is_ok() {
-        let list = threads.borrow_and_update().clone();
-        let (changed, icon_before, revision, status) = {
-            let mut state = lock(&state);
-            let (changed, icon_before) = state.update(&list);
-            (changed, icon_before, state.revision, state.sni_status())
-        };
-        if !changed {
-            continue;
+/// Updates `state` to `threads` and tells the host: `LayoutUpdated` for the menu, `NewIcon`, `NewAttentionIcon` and
+/// `NewStatus` when the icon changes, `NewToolTip` for the counts (DMN-129).
+fn follow(connection: &gio::DBusConnection, state: &Mutex<State>, threads: &[ThreadSummary]) {
+    let (changed, icon_before, revision, status) = {
+        let mut state = lock(state);
+        let (changed, icon_before) = state.update(threads);
+        (changed, icon_before, state.revision, state.sni_status())
+    };
+    if !changed {
+        return;
+    }
+    let emit = |path: &str, interface: &str, signal: &str, parameters: Option<Variant>| {
+        if let Err(error) =
+            connection.emit_signal(None, path, interface, signal, parameters.as_ref())
+        {
+            note!("omfp daemon: tray signal {signal} failed: {error}");
         }
-        let emit = |path: &str, interface: &str, signal: &str, parameters: Option<Variant>| {
-            if let Err(error) =
-                connection.emit_signal(None, path, interface, signal, parameters.as_ref())
-            {
-                note!("omfp daemon: tray signal {signal} failed: {error}");
-            }
-        };
+    };
+    emit(
+        MENU_PATH,
+        MENU_INTERFACE,
+        "LayoutUpdated",
+        Some((revision, 0i32).to_variant()),
+    );
+    emit(ITEM_PATH, ITEM_INTERFACE, "NewToolTip", None);
+    if icon_before.is_some() {
+        emit(ITEM_PATH, ITEM_INTERFACE, "NewIcon", None);
+        emit(ITEM_PATH, ITEM_INTERFACE, "NewAttentionIcon", None);
         emit(
-            MENU_PATH,
-            MENU_INTERFACE,
-            "LayoutUpdated",
-            Some((revision, 0i32).to_variant()),
+            ITEM_PATH,
+            ITEM_INTERFACE,
+            "NewStatus",
+            Some((status,).to_variant()),
         );
-        emit(ITEM_PATH, ITEM_INTERFACE, "NewToolTip", None);
-        if icon_before.is_some() {
-            emit(ITEM_PATH, ITEM_INTERFACE, "NewIcon", None);
-            emit(ITEM_PATH, ITEM_INTERFACE, "NewAttentionIcon", None);
-            emit(
-                ITEM_PATH,
-                ITEM_INTERFACE,
-                "NewStatus",
-                Some((status,).to_variant()),
-            );
-        }
     }
 }
 
@@ -458,7 +450,7 @@ async fn follow(
 /// the Rust bindings unwrap inside a C callback (an abort). Closing a private connection also releases the name.
 struct Registration {
     connection: gio::DBusConnection,
-    state: Arc<Mutex<State>>,
+    index: Arc<Index>,
     objects: Vec<gio::RegistrationId>,
     /// `NameOwnerChanged` of the `StatusNotifierWatcher`.
     watcher: Option<gio::SignalSubscription>,
@@ -468,10 +460,7 @@ struct Registration {
 }
 
 impl Registration {
-    fn new(
-        daemon: &Daemon,
-        threads: &tokio::sync::watch::Receiver<Vec<ThreadSummary>>,
-    ) -> anyhow::Result<Self> {
+    fn new(daemon: &Daemon, index: &Arc<Index>) -> anyhow::Result<Self> {
         let no_bus = |error: glib::Error| anyhow::anyhow!("no session bus ({error})");
         let address =
             gio::dbus_address_get_for_bus_sync(gio::BusType::Session, None::<&gio::Cancellable>)
@@ -495,11 +484,11 @@ impl Registration {
                 let _ = on_close.send(());
             }
         });
-        let state = Arc::new(Mutex::new(State::new(&threads.borrow())));
+        let state = Arc::new(Mutex::new(State::new(&[])));
         let menu_path = glib::variant::ObjectPath::try_from(MENU_PATH.to_owned())?.to_variant();
         let mut registration = Self {
             connection: connection.clone(),
-            state: Arc::clone(&state),
+            index: Arc::clone(index),
             objects: Vec::new(),
             watcher: None,
             closed: Some(closed),
@@ -553,6 +542,7 @@ impl Registration {
                 .build()?,
         );
 
+        index.attach(&connection, &state);
         registration.watcher = own_and_watch(&connection);
         Ok(registration)
     }
@@ -635,6 +625,7 @@ const NAME_PRIMARY_OWNER: u32 = 1;
 
 impl Drop for Registration {
     fn drop(&mut self) {
+        self.index.detach(&self.connection);
         // Unsubscribes from the watcher's `NameOwnerChanged`.
         drop(self.watcher.take());
         if let Some(on_closed) = self.on_closed.take() {
@@ -811,8 +802,6 @@ fn clicks(
 
 #[cfg(test)]
 mod tests {
-    use omfp_core::ProcessState;
-
     use super::*;
     use crate::tray::tests::{thread, waiting, working};
 
@@ -851,14 +840,11 @@ mod tests {
         let mut state = State::new(&[]);
         assert_eq!((state.revision, state.sni_status()), (1, "Active"));
         // One more thread: a new layout, the same icon.
-        assert_eq!(
-            state.update(&[thread("s", "s", ProcessState::Stopped)]),
-            (true, None)
-        );
+        assert_eq!(state.update(&[thread("s", "s", "stopped")]), (true, None));
         assert_eq!(state.revision, 2);
         // Nothing the tray shows changed (a stopped thread's title): no signal.
         assert_eq!(
-            state.update(&[thread("s", "renamed", ProcessState::Stopped)]),
+            state.update(&[thread("s", "renamed", "stopped")]),
             (false, None)
         );
         assert_eq!(state.revision, 2);

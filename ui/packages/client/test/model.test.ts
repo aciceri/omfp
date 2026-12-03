@@ -200,7 +200,7 @@ describe("model", () => {
     expect([...index.workspaces.keys()]).toEqual(["01W1"]);
   });
 
-  // spec: DMN-075
+  // spec: DMN-1073
   test("the index carries the user's theme and follows theme changes", () => {
     const model = new Model();
     expect(model.index.theme).toEqual({ css: null });
@@ -217,7 +217,7 @@ describe("model", () => {
     expect(model.takeDirty().index).toBe(true);
   });
 
-  // spec: DMN-075
+  // spec: DMN-1073
   test("a snapshot without a theme has the built-in themes only", () => {
     const model = new Model();
     model.track(INDEX_TOPIC);
@@ -230,7 +230,7 @@ describe("model", () => {
     expect(model.applySubscribed(INDEX_TOPIC, snapshot("i2", 1, broken)).ok).toBe(false);
   });
 
-  // spec: DMN-009, UI-097
+  // spec: PRT-453, UI-097
   test("the index carries the UI settings and follows settings changes", () => {
     const model = new Model();
     expect(model.index.settings).toEqual({ ui: {}, keymap: [], error: null });
@@ -242,8 +242,9 @@ describe("model", () => {
 
     const settings = {
       ui: { density: "normal", fonts: { prose: "Literata, serif" } },
-      keymap: [{ mode: "normal", keys: "Space t", command: "theme.set" }],
-      error: "config.toml: unknown field `densty`",
+      keymap: [{ mode: "normal", keys: "Space t", command: "view.switch", args: ["review"] as string[] }],
+      agents: { maxDepth: 3 },
+      error: "/home/u/.config/omfp-next/init.ts: settings: unknown key `ui.densty`",
     } as const;
     const changed = indexFrame("i1", 2, {
       kind: "settings_changed",
@@ -321,6 +322,7 @@ describe("model", () => {
       keymap: [],
       keymapError: null,
       init: null,
+      methods: [],
     };
     expect(model.applySubscribed(topic, snapshot("v1", 0, state))).toEqual({ ok: true, mode: "snapshot" });
     expect(model.views.get("01W")).toEqual(state);
@@ -346,6 +348,7 @@ describe("model", () => {
       keymap: [],
       keymapError: null,
       init: null,
+      methods: [],
     });
     expect([...model.takeDirty().views]).toEqual(["01W"]);
 
@@ -369,7 +372,7 @@ describe("model", () => {
     model.track(topic);
     const older = { manifest: null, error: null, widgets: [], stored: {} };
     expect(model.applySubscribed(topic, snapshot("v1", 0, older))).toEqual({ ok: true, mode: "snapshot" });
-    expect(model.views.get("01W")).toEqual({ ...older, keymap: [], keymapError: null, init: null });
+    expect(model.views.get("01W")).toEqual({ ...older, keymap: [], keymapError: null, init: null, methods: [] });
 
     const keymap: WorkspaceBinding[] = [
       { mode: "normal", keys: "g t", command: "tests.run", args: ["unit"] },

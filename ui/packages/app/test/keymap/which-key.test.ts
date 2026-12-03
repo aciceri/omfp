@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { createKeyHandler } from "../../src/keymap/handler.ts";
-import { type Binding, DEFAULT_BINDINGS, KeymapMatcher, SEQUENCE_TIMEOUT_MS } from "../../src/keymap/keymap.ts";
+import { type Binding, KeymapMatcher, SEQUENCE_TIMEOUT_MS } from "../../src/keymap/keymap.ts";
 import {
   commandGroup,
   type PendingKeys,
@@ -11,6 +11,7 @@ import {
   whichKeySections,
 } from "../../src/keymap/which-key.ts";
 import { CommandRegistry } from "../../src/sdk/index.ts";
+import { DEFAULT_BINDINGS } from "../support/fixtures.ts";
 
 afterEach(() => {
   document.body.innerHTML = "";

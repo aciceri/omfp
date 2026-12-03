@@ -28,7 +28,7 @@ import type { DataAttributes } from "./field.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { Kbd } from "./kbd.tsx";
 import { LogoMark, Wordmark } from "./logo.tsx";
-import { StateMark, type ThreadState } from "./marks.tsx";
+import { type MarkState, StateMark, type ThreadState } from "./marks.tsx";
 import { useMarquee } from "./marquee.ts";
 
 /** The keymap modes (UI-098), and vim's `normal` while a file editor has the focus (UI-112). */
@@ -447,7 +447,8 @@ export function RowList({ className, ...props }: RowListProps) {
 }
 
 export interface ThreadRowProps extends Omit<HTMLAttributes<HTMLLIElement>, "title" | "onSelect"> {
-  state: ThreadState;
+  /** A thread's state; `done` for a row of finished work under a thread (a background command, UI-1071). */
+  state: MarkState;
   /** The state mark's accessible name (the thread's status in words). */
   stateLabel?: string;
   /** Props of the state mark: data attributes. */
@@ -467,6 +468,10 @@ export interface ThreadRowProps extends Omit<HTMLAttributes<HTMLLIElement>, "tit
   archived?: boolean;
   /** What a filter matched in its conversation, on a second line. */
   snippet?: ReactNode;
+  /** How deep it nests under other rows (a child thread, UI-1063): indented one step per level; 0 by default. */
+  depth?: number;
+  /** Before the select button: a child list's expand toggle (UI-1064). */
+  lead?: ReactNode;
   /** Selects the thread: the row's button. */
   onSelect?: () => void;
   /** Props of the select button: a test id, data attributes. */
@@ -481,8 +486,9 @@ export interface ThreadRowProps extends Omit<HTMLAttributes<HTMLLIElement>, "tit
 }
 
 /**
- * A thread in the left column (UI-169, UI-442), a list item of a {@link RowList}: its select button (state mark, title,
- * time or delete, the filter's snippet), then its actions and the delete `×`; selected shows the gradient bar.
+ * A thread in the left column (UI-169, UI-442, UI-1063), a list item of a {@link RowList}: its lead (a toggle), its
+ * select button (state mark, title, time or delete, the filter's snippet), then its actions and the delete `×`;
+ * selected shows the gradient bar; a nested one is indented by its depth.
  */
 export function ThreadRow({
   state,
@@ -497,6 +503,8 @@ export function ThreadRow({
   unreadLabel,
   archived = false,
   snippet,
+  depth = 0,
+  lead,
   onSelect,
   selectProps,
   actions,
@@ -516,7 +524,9 @@ export function ThreadRow({
       data-fresh={fresh || undefined}
       data-archived={archived || undefined}
       data-snippet={snippet !== undefined || undefined}
+      data-depth={depth === 0 ? undefined : depth}
     >
+      {lead}
       <button
         {...selectProps}
         type="button"

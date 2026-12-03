@@ -4,9 +4,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { GlobalCommands } from "../../src/frame/commands.tsx";
-import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { NOTICES, SELECTED_THREAD, SUCCESSES } from "../../src/sdk/index.ts";
-import { thread, workspace } from "../support/fixtures.ts";
+import { DEFAULT_BINDINGS, thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);

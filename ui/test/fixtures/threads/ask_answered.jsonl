@@ -1,0 +1,139 @@
+{"kind":"history","messages":[],"session":{"resumed":false,"session_file":"<root>/sessions/<time>_<uuid>.jsonl","session_id":"<uuid>"}}
+{"kind":"process","state":{"state":"running"}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_start"}}
+{"kind":"pi","event":{"type":"message_start","message":{"attribution":"user","content":[{"text":"set it up","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_end","message":{"attribution":"user","content":[{"text":"set it up","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_start","message":{"api":"openai-completions","content":[{"arguments":{},"id":"call_ask_1","name":"ask","partialArgs":"{\"html\":\"<form>\\","streamIndex":0,"type":"toolCall"}],"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-1","role":"assistant","stopReason":"stop","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"block":{"arguments":{},"id":"call_ask_1","name":"ask","partialArgs":"{\"html\":\"<form>\\n  <p>Th","streamIndex":0,"type":"toolCall"},"contentIndex":0,"type":"toolcall_start"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"{\"html\":","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\"<form>\\","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"n  <p>Th","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"e servic","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"e stores","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" <strong","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":">orders<","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"/strong>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" and nee","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ds a dat","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"abase.</","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"p>\\n  <f","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ieldset>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"<legend>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"Which da","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"tabase?<","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"/legend>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\n    <l","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"abel><in","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"put type","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"=\\\"radio","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\" name=","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\"db\\\" v","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"alue=\\\"p","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ostgres\\","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\"> Postg","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"res</lab","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"el>\\n   ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" <label>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"<input t","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ype=\\\"ra","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"dio\\\" na","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"me=\\\"db\\","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\" value=","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\"sqlite","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\" check","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ed> SQLi","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"te</labe","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"l>\\n  </","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"fieldset","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":">\\n  <fi","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"eldset><","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"legend>W","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"hich fea","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"tures?</","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"legend>\\","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"n    <la","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"bel><inp","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ut type=","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\"checkb","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ox\\\" nam","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"e=\\\"feat","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ures\\\" v","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"alue=\\\"a","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"uth\\\"> A","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"uth</lab","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"el>\\n   ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" <label>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"<input t","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ype=\\\"ch","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"eckbox\\\"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" name=\\\"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"features","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\" value","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"=\\\"billi","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ng\\\"> Bi","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"lling</l","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"abel>\\n ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"   <labe","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"l><input","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" type=\\\"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"checkbox","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\" name=","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\"featur","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"es\\\" val","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ue=\\\"sea","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"rch\\\"> S","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"earch</l","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"abel>\\n ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" </field","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"set>\\n  ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"<label>S","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ervice n","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ame <inp","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ut type=","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\"text\\\"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" name=\\\"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"service\\","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\" requir","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ed></lab","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"el>\\n  <","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"label>Re","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"plicas <","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"input ty","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"pe=\\\"num","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ber\\\" na","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"me=\\\"rep","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"licas\\\" ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"min=\\\"1\\","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\" max=\\\"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"5\\\" valu","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"e=\\\"1\\\">","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"</label>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\n</form","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":">\"}","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"toolCall":{"arguments":{"html":"<form>\n  <p>The service stores <strong>orders</strong> and needs a database.</p>\n  <fieldset><legend>Which database?</legend>\n    <label><input type=\"radio\" name=\"db\" value=\"postgres\"> Postgres</label>\n    <label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>\n  </fieldset>\n  <fieldset><legend>Which features?</legend>\n    <label><input type=\"checkbox\" name=\"features\" value=\"auth\"> Auth</label>\n    <label><input type=\"checkbox\" name=\"features\" value=\"billing\"> Billing</label>\n    <label><input type=\"checkbox\" name=\"features\" value=\"search\"> Search</label>\n  </fieldset>\n  <label>Service name <input type=\"text\" name=\"service\" required></label>\n  <label>Replicas <input type=\"number\" name=\"replicas\" min=\"1\" max=\"5\" value=\"1\"></label>\n</form>"},"id":"call_ask_1","name":"ask","partialArgs":"{\"html\":\"<form>\\n  <p>The service stores <strong>orders</strong> and needs a database.</p>\\n  <fieldset><legend>Which database?</legend>\\n    <label><input type=\\\"radio\\\" name=\\\"db\\\" value=\\\"postgres\\\"> Postgres</label>\\n    <label><input type=\\\"radio\\\" name=\\\"db\\\" value=\\\"sqlite\\\" checked> SQLite</label>\\n  </fieldset>\\n  <fieldset><legend>Which features?</legend>\\n    <label><input type=\\\"checkbox\\\" name=\\\"features\\\" value=\\\"auth\\\"> Auth</label>\\n    <label><input type=\\\"checkbox\\\" name=\\\"features\\\" value=\\\"billing\\\"> Billing</label>\\n    <label><input type=\\\"checkbox\\\" name=\\\"features\\\" value=\\\"search\\\"> Search</label>\\n  </fieldset>\\n  <label>Service name <input type=\\\"text\\\" name=\\\"service\\\" required></label>\\n  <label>Replicas <input type=\\\"number\\\" name=\\\"replicas\\\" min=\\\"1\\\" max=\\\"5\\\" value=\\\"1\\\"></label>\\n</form>\"}","streamIndex":0,"type":"toolCall"},"type":"toolcall_end"}}}
+{"kind":"pi","event":{"type":"message_end","message":{"api":"openai-completions","completedAt":0,"content":[{"arguments":{"html":"<form>\n  <p>The service stores <strong>orders</strong> and needs a database.</p>\n  <fieldset><legend>Which database?</legend>\n    <label><input type=\"radio\" name=\"db\" value=\"postgres\"> Postgres</label>\n    <label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>\n  </fieldset>\n  <fieldset><legend>Which features?</legend>\n    <label><input type=\"checkbox\" name=\"features\" value=\"auth\"> Auth</label>\n    <label><input type=\"checkbox\" name=\"features\" value=\"billing\"> Billing</label>\n    <label><input type=\"checkbox\" name=\"features\" value=\"search\"> Search</label>\n  </fieldset>\n  <label>Service name <input type=\"text\" name=\"service\" required></label>\n  <label>Replicas <input type=\"number\" name=\"replicas\" min=\"1\" max=\"5\" value=\"1\"></label>\n</form>"},"id":"call_ask_1","name":"ask","partialArgs":"{\"html\":\"<form>\\n  <p>The service stores <strong>orders</strong> and needs a database.</p>\\n  <fieldset><legend>Which database?</legend>\\n    <label><input type=\\\"radio\\\" name=\\\"db\\\" value=\\\"postgres\\\"> Postgres</label>\\n    <label><input type=\\\"radio\\\" name=\\\"db\\\" value=\\\"sqlite\\\" checked> SQLite</label>\\n  </fieldset>\\n  <fieldset><legend>Which features?</legend>\\n    <label><input type=\\\"checkbox\\\" name=\\\"features\\\" value=\\\"auth\\\"> Auth</label>\\n    <label><input type=\\\"checkbox\\\" name=\\\"features\\\" value=\\\"billing\\\"> Billing</label>\\n    <label><input type=\\\"checkbox\\\" name=\\\"features\\\" value=\\\"search\\\"> Search</label>\\n  </fieldset>\\n  <label>Service name <input type=\\\"text\\\" name=\\\"service\\\" required></label>\\n  <label>Replicas <input type=\\\"number\\\" name=\\\"replicas\\\" min=\\\"1\\\" max=\\\"5\\\" value=\\\"1\\\"></label>\\n</form>\"}","streamIndex":0,"type":"toolCall"}],"duration":0,"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-1","role":"assistant","stopReason":"toolUse","timestamp":0,"ttft":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":209,"totalTokens":0}}}}
+{"kind":"interaction","request":{"html":"<form>\n  <p>The service stores <strong>orders</strong> and needs a database.</p>\n  <fieldset><legend>Which database?</legend>\n    <label><input type=\"radio\" name=\"db\" value=\"postgres\"> Postgres</label>\n    <label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>\n  </fieldset>\n  <fieldset><legend>Which features?</legend>\n    <label><input type=\"checkbox\" name=\"features\" value=\"auth\"> Auth</label>\n    <label><input type=\"checkbox\" name=\"features\" value=\"billing\"> Billing</label>\n    <label><input type=\"checkbox\" name=\"features\" value=\"search\"> Search</label>\n  </fieldset>\n  <label>Service name <input type=\"text\" name=\"service\" required></label>\n  <label>Replicas <input type=\"number\" name=\"replicas\" min=\"1\" max=\"5\" value=\"1\"></label>\n</form>","id":"<id>","method":"form"}}
+{"id":"<id>","kind":"interaction_resolved","resolution":{"by":"client","client":"contract-test"}}
+{"kind":"pi","event":{"args":{"html":"<form>\n  <p>The service stores <strong>orders</strong> and needs a database.</p>\n  <fieldset><legend>Which database?</legend>\n    <label><input type=\"radio\" name=\"db\" value=\"postgres\"> Postgres</label>\n    <label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>\n  </fieldset>\n  <fieldset><legend>Which features?</legend>\n    <label><input type=\"checkbox\" name=\"features\" value=\"auth\"> Auth</label>\n    <label><input type=\"checkbox\" name=\"features\" value=\"billing\"> Billing</label>\n    <label><input type=\"checkbox\" name=\"features\" value=\"search\"> Search</label>\n  </fieldset>\n  <label>Service name <input type=\"text\" name=\"service\" required></label>\n  <label>Replicas <input type=\"number\" name=\"replicas\" min=\"1\" max=\"5\" value=\"1\"></label>\n</form>"},"toolCallId":"call_ask_1","toolName":"ask","type":"tool_execution_start"}}
+{"kind":"pi","event":{"isError":false,"result":{"content":[{"text":"User answers:\n{\n  \"db\": \"postgres\",\n  \"features\": [\n    \"auth\",\n    \"Elasticsearch\"\n  ],\n  \"service\": \"orders\",\n  \"replicas\": 3\n}","type":"text"}],"details":{"answers":[{"answer":"Postgres","name":"db","question":"Which database?"},{"answer":"Auth, Other: Elasticsearch","name":"features","question":"Which features?"},{"answer":"orders","name":"service","question":"Service name"},{"answer":"3","name":"replicas","question":"Replicas"}]}},"toolCallId":"call_ask_1","toolName":"ask","type":"tool_execution_end"}}
+{"kind":"pi","event":{"type":"message_start","message":{"content":[{"text":"User answers:\n{\n  \"db\": \"postgres\",\n  \"features\": [\n    \"auth\",\n    \"Elasticsearch\"\n  ],\n  \"service\": \"orders\",\n  \"replicas\": 3\n}","type":"text"}],"details":{"answers":[{"answer":"Postgres","name":"db","question":"Which database?"},{"answer":"Auth, Other: Elasticsearch","name":"features","question":"Which features?"},{"answer":"orders","name":"service","question":"Service name"},{"answer":"3","name":"replicas","question":"Replicas"}]},"isError":false,"role":"toolResult","timestamp":0,"toolCallId":"call_ask_1","toolName":"ask"}}}
+{"kind":"pi","event":{"type":"message_end","message":{"content":[{"text":"User answers:\n{\n  \"db\": \"postgres\",\n  \"features\": [\n    \"auth\",\n    \"Elasticsearch\"\n  ],\n  \"service\": \"orders\",\n  \"replicas\": 3\n}","type":"text"}],"details":{"answers":[{"answer":"Postgres","name":"db","question":"Which database?"},{"answer":"Auth, Other: Elasticsearch","name":"features","question":"Which features?"},{"answer":"orders","name":"service","question":"Service name"},{"answer":"3","name":"replicas","question":"Replicas"}]},"isError":false,"role":"toolResult","timestamp":0,"toolCallId":"call_ask_1","toolName":"ask"}}}
+{"kind":"pi","event":{"type":"message_start","message":{"api":"openai-completions","content":[{"text":"Using Po","type":"text"}],"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-2","role":"assistant","stopReason":"stop","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"block":{"text":"","type":"text"},"contentIndex":0,"type":"text_start"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"Usin","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"g Po","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"stgr","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"es w","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ith ","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"Auth","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" and","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" Ela","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"stic","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"sear","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ch.","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"content":"Using Postgres with Auth and Elasticsearch.","contentIndex":0,"type":"text_end"}}}
+{"kind":"pi","event":{"type":"message_end","message":{"api":"openai-completions","completedAt":0,"content":[{"text":"Using Postgres with Auth and Elasticsearch.","type":"text"}],"duration":0,"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-2","role":"assistant","stopReason":"stop","timestamp":0,"ttft":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":11,"totalTokens":0}}}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_settled","aborted":false}}

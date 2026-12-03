@@ -1,13 +1,14 @@
-//! Tauri's build step (context, ACL manifests) for the `desktop` feature only (M7), the daemon's tray pixmaps
+//! Tauri's build step (context, ACL manifests) for the `desktop` feature only (M7), on Linux the daemon's tray pixmaps
 //! (UI-219): `icons/tray-<state>-<size>.png` (rendered from `icons/tray.html`) as the big-endian ARGB32 rows of a
 //! `StatusNotifierItem` `IconPixmap`, in `$OUT_DIR/tray-<state>-<size>.argb`, and on macOS the embedded Info.plist.
 fn main() {
     #[cfg(feature = "desktop")]
     {
         tauri_build::build();
-        tray::pixmaps();
-        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-            info_plist();
+        match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+            Ok("linux") => tray::pixmaps(),
+            Ok("macos") => info_plist(),
+            _ => {}
         }
     }
 }
@@ -36,7 +37,7 @@ mod tray {
     use std::io::BufReader;
     use std::path::Path;
 
-    /// The tray icon states and pixel sizes; `src/tray.rs` includes every combination.
+    /// The tray icon states and pixel sizes; `src/tray/sni.rs` includes every combination.
     const STATES: [&str; 3] = ["idle", "running", "attention"];
     const SIZES: [u32; 2] = [32, 64];
 

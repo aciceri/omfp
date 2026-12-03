@@ -1,13 +1,12 @@
 /**
- * omp's own bookkeeping in the transcript (UI-043): `custom` records omp keeps out of its own transcript
- * (`display: false`, e.g. the `<system-notice>` tool inventory it sends the model at startup) or that wrap a
- * `<system-notice>`, and its info notices about its own setup (the `toolCommands` mount notice, `xdev` in sessions recorded by omp 18.x, hidden unless opted in).
- * When visible, each renders as one muted `system` row: its first line, expandable to the whole text when there is more.
- * The spoken conversation of an ended live session (`omfp-voice`, DMN-113) is such a row too (UI-199): `Voice
- * conversation · N turns`, expandable to its turns.
+ * The agent's own bookkeeping in the transcript (UI-043): `custom` records kept out of the model's view of the
+ * transcript (`display: false`), that wrap a `<system-notice>`, or that tell the agent a background job ended
+ * (`omfp_job`, the follow-up that woke it) or deliver a subagent's result (`subagent_result`, AGT-387). Each renders as one muted `system` row: its first line, expandable to the
+ * whole text when there is more. The spoken conversation of an ended live session (`omfp-voice`, DMN-113) is such a
+ * row too (UI-199): `Voice conversation · N turns`, expandable to its turns.
  */
 
-import type { AgentMessage, NoticeFrame } from "@omfp/core";
+import type { AgentMessage } from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
 
 export interface SystemRow {
@@ -17,17 +16,21 @@ export interface SystemRow {
   readonly text: string | undefined;
 }
 
-/** Sources of the omp notices that only report omp's own setup. */
-const SYSTEM_NOTICE_SOURCES: readonly string[] = ["xdev", "toolCommands"];
-
 /** The `customType` of the spoken conversation of an ended live session (DMN-113). */
 const VOICE_LOG = "omfp-voice";
 
+/** The `customType` of the message that tells the agent one of its background jobs ended (PRT-100). */
+const JOB_ENDED = "omfp_job";
+
+/** The `customType` of the message that delivers a subagent's result to the session that started it (AGT-382). */
+const SUBAGENT_RESULT = "subagent_result";
+
 /** A `<system-notice>` opening tag, with or without attributes (`<system-notice id="mcp-instructions">`). */
 const SYSTEM_NOTICE_OPEN = /^<system-notice[\s>]/;
-const SYSTEM_NOTICE_TAGS = /<\/?system-notice\b[^>]*>/g;
+/** The wrapping tags a row leaves out: `<system-notice>`s and `<system-reminder>`s (the todo reminder, AGT-403). */
+const SYSTEM_TAGS = /<\/?system-(?:notice|reminder)\b[^>]*>/g;
 
-/** The system row of `message`, `undefined` when it is not omp's bookkeeping. */
+/** The system row of `message`, `undefined` when it is not bookkeeping. */
 export function systemMessage(message: AgentMessage): SystemRow | undefined {
   if (message.role !== "custom") {
     return undefined;
@@ -36,22 +39,12 @@ export function systemMessage(message: AgentMessage): SystemRow | undefined {
   if (message.customType === VOICE_LOG) {
     return voiceRow(raw, message.details);
   }
-  if (message.display !== false && !SYSTEM_NOTICE_OPEN.test(raw.trimStart())) {
+  const bookkeeping = message.customType === JOB_ENDED || message.customType === SUBAGENT_RESULT;
+  if (message.display !== false && !bookkeeping && !SYSTEM_NOTICE_OPEN.test(raw.trimStart())) {
     return undefined;
   }
-  const text = raw.replace(SYSTEM_NOTICE_TAGS, "").trim();
+  const text = raw.replace(SYSTEM_TAGS, "").trim();
   return systemRow(text === "" && typeof message.customType === "string" ? message.customType : text);
-}
-
-/** The system row of a notice frame, `undefined` when it is not omp's bookkeeping. */
-export function systemNotice(frame: NoticeFrame): SystemRow | undefined {
-  if (frame.type !== "notice") {
-    return undefined;
-  }
-  const { level, message, source } = frame.data;
-  return level === "info" && source !== undefined && SYSTEM_NOTICE_SOURCES.includes(source)
-    ? systemRow(message)
-    : undefined;
 }
 
 function systemRow(text: string): SystemRow {

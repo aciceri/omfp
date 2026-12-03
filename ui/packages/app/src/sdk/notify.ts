@@ -1,6 +1,6 @@
 /**
  * Notices (UI-096, UI-192, UI-194, UI-215): how the window tells the user something — a thread that starts needing the
- * user, fails or finishes a turn, and the notifications of agents (`omfp_notify`), widgets (`useNotify`), init files
+ * user, fails or finishes a turn, and the notifications of agents (`agents.notify`), widgets (`useNotify`), init files
  * and scripts. Widgets and init files send theirs through the daemon (`notify.send`, {@link sendNotify}, UI-1017),
  * which shows it in the user's focused window (else the most recently focused one) and pushes it to the user's phones
  * while no window has the focus; a window that cannot reach the daemon shows it itself.

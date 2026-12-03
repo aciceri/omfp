@@ -1,0 +1,204 @@
+// Workspaces through the protocol against a real daemon (fake hosts, port 0, a temporary directory with a workspaces
+// root): creating one as a new folder (directly or for a new thread), renaming, reordering, rescanning and removing,
+// and what of it a restart keeps.
+
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { INDEX_TOPIC } from "@omfp/protocol";
+import { CallError, type Client } from "../../../client/src/index.ts";
+import type { DaemonOptions } from "../../src/index.ts";
+import { removeDir, type TestDaemon, testDaemon, until, client as wsClient } from "./support.ts";
+
+const running: TestDaemon[] = [];
+const clients: Client[] = [];
+
+afterEach(async () => {
+  for (const client of clients.splice(0)) client.close();
+  for (const test of running.splice(0)) {
+    await test.stop();
+    removeDir(test);
+  }
+});
+
+/** A daemon whose workspaces root is `<dir>/home`, beside the command line's `alpha` and `beta`. */
+async function started(overrides: Partial<DaemonOptions> = {}, reuse?: TestDaemon): Promise<TestDaemon> {
+  const first = reuse ?? (await testDaemon());
+  if (reuse === undefined) await first.stop();
+  const test = await testDaemon({ home: join(first.dir, "home"), ...overrides }, first);
+  running.push(test);
+  return test;
+}
+
+/** Stops `test` and starts it again on the same data. */
+async function restarted(test: TestDaemon): Promise<TestDaemon> {
+  await test.stop();
+  running.splice(running.indexOf(test), 1);
+  return started({}, test);
+}
+
+function client(test: TestDaemon): Client {
+  const created = wsClient(test.daemon);
+  clients.push(created);
+  return created;
+}
+
+/** The failure of a call that must fail. */
+async function failure(call: Promise<unknown>): Promise<unknown> {
+  return call.then(
+    () => undefined,
+    (error: unknown) => (error instanceof CallError ? error.failure : error),
+  );
+}
+
+async function names(user: Client): Promise<string[]> {
+  return (await user.call("workspaces.list", {})).workspaces.map(({ name }) => name);
+}
+
+// spec: DMN-930
+test("a new workspace is a new folder under the workspaces root, with unique names and an optional link", async () => {
+  const test = await started();
+  const user = client(test);
+  const home = join(test.dir, "home");
+  const project = await user.call("workspaces.create", { name: "My Project!" });
+  expect(project).toMatchObject({ name: "My Project!", path: join(home, "my-project"), folders: [], threadIds: [] });
+  expect(lstatSync(project.path).isDirectory()).toBe(true);
+  expect(await failure(user.call("workspaces.create", { name: "My Project!" }))).toMatchObject({
+    error: { code: "conflict" },
+  });
+
+  const first = await user.call("workspaces.create", {});
+  const second = await user.call("workspaces.create", {});
+  expect([first.name, first.path, second.name, second.path]).toEqual([
+    "workspace",
+    join(home, "workspace"),
+    "workspace 2",
+    join(home, "workspace-2"),
+  ]);
+
+  const outside = join(test.dir, "outside");
+  const linked = await user.call("workspaces.create", { link: outside });
+  expect(linked.name).toBe("outside");
+  expect(linked.folders).toEqual([{ name: "outside", path: join(linked.path, "outside"), target: outside }]);
+  expect(readlinkSync(join(linked.path, "outside"))).toBe(outside);
+
+  // A bad link is refused before anything is made.
+  expect(
+    await failure(user.call("workspaces.create", { name: "nope", link: join(test.dir, "missing") })),
+  ).toMatchObject({
+    error: { code: "bad_request" },
+  });
+  expect(existsSync(join(home, "nope"))).toBe(false);
+
+  const thread = await user.call("threads.create", { workspace: { new: {} }, title: "Fresh idea" });
+  const [made] = (await user.call("workspaces.list", {})).workspaces.filter(({ id }) => id === thread.workspaceId);
+  expect(made).toMatchObject({ name: "Fresh idea", path: join(home, "fresh-idea"), threadIds: [thread.id] });
+});
+
+// spec: DMN-211
+test("a thread whose host cannot start takes the workspace made for it along", async () => {
+  const test = await started({ model: { provider: "fake", id: "fail-init" } });
+  const user = client(test);
+  const before = await names(user);
+  expect(
+    await failure(user.call("threads.create", { workspace: { new: { name: "doomed" } }, prompt: "hello" })),
+  ).toMatchObject({ error: { code: "thread_failed" } });
+  expect(await names(user)).toEqual(before);
+  expect(existsSync(join(test.dir, "home", "doomed"))).toBe(false);
+});
+
+// spec: DMN-933
+test("a workspace is renamed in place, uniquely, and keeps its name after a restart", async () => {
+  const test = await started();
+  const user = client(test);
+  const created = await user.call("workspaces.create", { name: "first" });
+  await user.call("workspaces.create", { name: "second" });
+  const renamed = await user.call("workspaces.update", { workspaceId: created.id, name: "  renamed " });
+  expect(renamed).toMatchObject({ name: "renamed", path: created.path });
+  expect(await failure(user.call("workspaces.update", { workspaceId: created.id, name: "second" }))).toMatchObject({
+    error: { code: "conflict" },
+  });
+  expect(await failure(user.call("workspaces.update", { workspaceId: created.id, name: " " }))).toMatchObject({
+    error: { code: "bad_request" },
+  });
+  const again = client(await restarted(test));
+  expect(await names(again)).toContain("renamed");
+});
+
+// spec: DMN-281, DMN-934
+test("workspaces are reordered and keep their places after a restart, new folders going last", async () => {
+  const test = await started();
+  const user = client(test);
+  const [alpha, beta] = (await user.call("workspaces.list", {})).workspaces;
+  const gamma = await user.call("workspaces.create", { name: "gamma" });
+  expect(await names(user)).toEqual(["alpha", "beta", "gamma"]);
+  await user.call("workspaces.reorder", { workspaceId: gamma.id, beforeId: alpha?.id ?? "" });
+  expect(await names(user)).toEqual(["gamma", "alpha", "beta"]);
+  await user.call("workspaces.reorder", { workspaceId: alpha?.id ?? "" });
+  const listed = (await user.call("workspaces.list", {})).workspaces;
+  expect(listed.map(({ name, position }) => [name, position])).toEqual([
+    ["gamma", 0],
+    ["beta", 1],
+    ["alpha", 2],
+  ]);
+  expect(
+    await failure(user.call("workspaces.reorder", { workspaceId: beta?.id ?? "", beforeId: beta?.id ?? "" })),
+  ).toMatchObject({ error: { code: "bad_request" } });
+  expect(await failure(user.call("workspaces.reorder", { workspaceId: "nope" }))).toMatchObject({
+    error: { code: "not_found" },
+  });
+
+  mkdirSync(join(test.dir, "home", "delta"));
+  const again = client(await restarted(test));
+  expect(await names(again)).toEqual(["gamma", "beta", "alpha", "delta"]);
+});
+
+// spec: DMN-932
+test("a rescan finds the workspace's new top-level folders and publishes them", async () => {
+  const test = await started();
+  const user = client(test);
+  const created = await user.call("workspaces.create", { name: "scanned" });
+  user.subscribe(INDEX_TOPIC);
+  await until(user, "the index", (model) => model.topic(INDEX_TOPIC)?.sync.kind === "live");
+  mkdirSync(join(created.path, "repo"));
+  mkdirSync(join(created.path, ".hidden"));
+  const rescanned = await user.call("workspaces.rescan", { workspaceId: created.id });
+  expect(rescanned.folders).toEqual([{ name: "repo", path: join(created.path, "repo") }]);
+  await until(user, "the published folders", (model) => model.index.workspaces.get(created.id)?.folders.length === 1);
+});
+
+// spec: DMN-931
+test("removing a workspace forgets it for good and leaves its folder; one with threads is refused", async () => {
+  const test = await started();
+  const user = client(test);
+  const busy = await user.call("workspaces.create", { name: "busy" });
+  await user.call("threads.create", { workspace: { id: busy.id } });
+  expect(await failure(user.call("workspaces.remove", { workspaceId: busy.id }))).toMatchObject({
+    error: { code: "conflict" },
+  });
+  const idle = await user.call("workspaces.create", { name: "idle" });
+  expect(await user.call("workspaces.remove", { workspaceId: idle.id })).toEqual({});
+  expect(await names(user)).not.toContain("idle");
+  expect(lstatSync(idle.path).isDirectory()).toBe(true);
+  const again = client(await restarted(test));
+  expect(await names(again)).toEqual(["alpha", "beta", "busy"]);
+});
+
+// spec: DMN-022
+test("a link that cannot be followed is skipped, in the workspaces root and in a workspace, without stopping the rest", async () => {
+  const first = await testDaemon();
+  await first.stop();
+  const home = join(first.dir, "home");
+  mkdirSync(join(home, "real"), { recursive: true });
+  symlinkSync("loop", join(home, "loop"));
+  symlinkSync(join(first.dir, "missing"), join(home, "dangling"));
+  const test = await started({}, first);
+  const user = client(test);
+  expect(await names(user)).toEqual(["alpha", "beta", "real"]);
+  const real = join(home, "real");
+  mkdirSync(join(real, "repo"));
+  symlinkSync("cycle", join(real, "cycle"));
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces.filter(({ name }) => name === "real");
+  const rescanned = await user.call("workspaces.rescan", { workspaceId: workspace?.id ?? "" });
+  expect(rescanned.folders).toEqual([{ name: "repo", path: join(real, "repo") }]);
+});

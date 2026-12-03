@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type JsonObject, replay, type ToolRun } from "@omfp/core";
+import { type AgentMessage, emptyThreadState, type JsonObject, replay, type ToolRun } from "@omfp/core";
 import type { DiffLine } from "@omfp/kit";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,13 +14,14 @@ import { type ReactNode, useState } from "react";
 import { findRule, parseCss } from "../../../../kit/test/support/css.ts";
 import { type OmfpHost, OPEN_FILES, SELECTED_THREAD, strings } from "../../../src/sdk/index.ts";
 import { type CardStatus, type ToolCard, toolCard } from "../../../src/vm/tool.ts";
-import type { MessageView } from "../../../src/vm/transcript.ts";
+import type { SubagentRun } from "../../../src/vm/tool-view.ts";
+import { type MessageView, messageView } from "../../../src/vm/transcript.ts";
 import { MessageRow, ToolCardView } from "../../../src/widgets/chat/message.tsx";
 import { type Clock, ClockContext } from "../../../src/widgets/chat/state.ts";
 import { card, cards, composingCard, lspCard, streaming } from "../../support/cards.ts";
 import { folder, thread, workspace } from "../../support/fixtures.ts";
 import { renderWithHost, type TestHost, testHost } from "../../support/host.tsx";
-import { fixtureEvents, isFrame } from "./fixtures.ts";
+import { fixtureEvents, isEvent } from "./fixtures.ts";
 import { ManualClock } from "./harness.tsx";
 
 const text = strings.chat.tool;
@@ -96,9 +97,9 @@ function jobCard(count: number): ToolCard {
 
 describe("background bash card", () => {
   const events = fixtureEvents("async_bash_tool_call");
-  const ended = events.findIndex(isFrame("tool_execution_end")) + 1;
+  const ended = events.findIndex(isEvent("tool_execution_end")) + 1;
   /** Up to the job's completed frame: its last running frame has output. */
-  const output = events.findLastIndex(isFrame("tool_execution_update"));
+  const output = events.findLastIndex(isEvent("tool_execution_update"));
 
   // spec: UI-270
   test("while the job runs: running, marked background, its last output line, no exit code", async () => {
@@ -182,6 +183,31 @@ describe("bash card", () => {
     expect(byTestId(element, "tool-output").textContent).toStartWith("oops\n");
     expect(byTestId(element, "tool-exit").textContent).toBe("exit 3");
     expect(byTestId(element, "tool-exit").dataset.ok).toBe("false");
+  });
+
+  // spec: UI-1060
+  test("an aborted !command: neutral and collapsed, saying interrupted, then its output so far without an exit code", async () => {
+    const message: AgentMessage = {
+      role: "bashExecution",
+      command: "sleep 9",
+      output: "partial\n",
+      cancelled: true,
+      timestamp: 5,
+    };
+    const [block] = messageView({ ...emptyThreadState(), transcript: [{ message_id: null, message }] }, 0).blocks;
+    if (block?.type !== "tool") {
+      throw new Error("no tool card");
+    }
+    const element = show(block.card);
+    expect(element.dataset.status).toBe("interrupted");
+    expect(element.querySelector(".omfp-tool")?.getAttribute("data-status")).toBe("interrupted");
+    expect(element.querySelector(".omfp-state-mark")?.getAttribute("data-state")).toBe("idle");
+    const status = byTestId(element, "tool-status");
+    expect([status.textContent, status.classList.contains("omfp-visually-hidden")]).toEqual(["interrupted", false]);
+    expect(within(element).queryByTestId("tool-output")).toBeNull();
+    await userEvent.click(byTestId(element, "toggle"));
+    expect(byTestId(element, "tool-output").textContent).toBe("partial\n");
+    expect(within(element).queryByTestId("tool-exit")).toBeNull();
   });
 
   // spec: UI-050
@@ -276,17 +302,11 @@ describe("fetch card", () => {
 
 describe("edit card", () => {
   // spec: UI-050, UI-051, UI-055, UI-695
-  test("streaming: the file and omp's preview of the diff are open without another click", () => {
+  test("streaming: the file and the edit as written are open without another click", () => {
     const element = show(streaming("edit_tool_calls", "call_edit_1"));
     expect(byTestId(element, "toggle").getAttribute("aria-expanded")).toBe("true");
     expect(byTestId(element, "tool-path").textContent).toBe("src/lib.rs");
-    const diff = byTestId(element, "tool-diff");
-    // As much of the edit as omp's preview worker had parsed (omp 19.4): the added line or a prefix of it.
-    const added = [...diff.querySelectorAll("[data-kind=add]")].map((row) => row.textContent ?? "");
-    expect(added.map((row) => "4+    left.saturating_add(right)".startsWith(row) && row.startsWith("4+"))).toEqual(
-      added.map(() => true),
-    );
-    expect(within(element).queryByTestId("tool-input")).toBeNull();
+    expect(byTestId(element, "tool-input").textContent).toContain("+    left.saturating_add(right)");
   });
 
   // spec: UI-054, UI-055, UI-056, UI-116
@@ -329,9 +349,9 @@ describe("edit card", () => {
   // spec: UI-695, UI-055
   test("an explicit collapse of a live edit wins when the card settles", async () => {
     renderWithHost(<EditLifecycleCard />, threadHost());
-    expect(screen.getAllByTestId("tool-diff").length).toBe(1);
+    expect(screen.getAllByTestId("tool-input").length).toBe(1);
     await userEvent.click(screen.getByTestId("toggle"));
-    expect(screen.queryByTestId("tool-diff")).toBeNull();
+    expect(screen.queryByTestId("tool-input")).toBeNull();
     await userEvent.click(screen.getByTestId("settle-card"));
     expect(screen.getByTestId("toggle").getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByTestId("tool-diff")).toBeNull();
@@ -580,7 +600,13 @@ describe("bounded bodies", () => {
     ]);
     expect(byTestId(fallback, "tool-result").textContent).toBe(numbered(12).trimEnd());
     cleanup();
-    const update = await open(ended("omfp_ui_update", { id: "board", props: fields }, 'Updated "board".'));
+    const update = await open(
+      ended(
+        "omfp_call",
+        { method: "views.mount_update", params: { id: "board", props: fields } },
+        JSON.stringify({ id: "board" }),
+      ),
+    );
     // 20 props and the braces: 22 lines.
     expect(byTestId(update, "tool-more").textContent).toBe("… 10 more lines");
   });
@@ -653,28 +679,61 @@ describe("bounded bodies", () => {
     ]);
   });
 
+  /** The recorded `task` card with `agents` as its subagents. */
+  function taskCard(agents: SubagentRun[]): ToolCard {
+    const task = card("task_tool_call", "call_task_1");
+    if (task.view.kind !== "task") throw new Error(`a ${task.view.kind} card`);
+    return { ...task, view: { ...task.view, agents } };
+  }
+
+  const subagent = (name: string, status: string, output: string, threadId?: string): SubagentRun => ({
+    name,
+    agent: "task",
+    task: `Do ${name}`,
+    threadId,
+    status,
+    activity: undefined,
+    tools: 0,
+    output,
+    budget: undefined,
+    effort: undefined,
+  });
+
   // spec: UI-935
   test("a task: its first 4 subagents; a running one's output in a window following its last lines", async () => {
-    const task = card("task_tool_call", "call_task_1");
-    const agent = (name: string, status: string, output: string) => ({
-      name,
-      agent: "task",
-      task: `Do ${name}`,
-      status,
-      activity: undefined,
-      tools: 0,
-      output,
-    });
     const agents = [
-      agent("A", "running", numbered(20)),
-      ...["B", "C", "D", "E"].map((name) => agent(name, "completed", "done")),
+      subagent("A", "running", numbered(20)),
+      ...["B", "C", "D", "E"].map((name) => subagent(name, "completed", "done")),
     ];
-    const element = await open({ ...task, view: { ...task.view, agents } as ToolCard["view"] });
+    const element = await open(taskCard(agents));
     expect(texts(element, "subagent").length).toBe(4);
     expect(byTestId(element, "tool-more").textContent).toBe(text.more(1, text.nouns.agent));
     const [running] = within(element).getAllByTestId("subagent-output");
     expect(running?.closest("[data-testid=tool-window]")).not.toBeNull();
     expect(byTestId(element, "tool-earlier").textContent).toBe("… 8 earlier lines");
+  });
+
+  // spec: UI-1066
+  test("a task's subagent names its child thread as a button that selects it, once the card reports it", async () => {
+    const element = await open(
+      taskCard([subagent("A", "completed", "done", "t2"), subagent("B", "running", "working")]),
+    );
+    const links = within(element).getAllByTestId("subagent-thread");
+    expect(links.map((link) => [link.dataset.threadId, link.textContent])).toEqual([["t2", "A"]]);
+    await userEvent.click(links[0] ?? element);
+    expect(shownHost?.window.get(SELECTED_THREAD)).toBe("t2");
+  });
+
+  // spec: UI-1077
+  test("a task's subagent shows its requests against its budget and its effort, when its item gave them", async () => {
+    const element = await open(
+      taskCard([
+        { ...subagent("A", "running", "working"), budget: { requests: 7, budget: 20 }, effort: "high" },
+        subagent("B", "running", "working"),
+      ]),
+    );
+    expect(texts(element, "subagent-budget")).toEqual([text.budget(7, 20)]);
+    expect(texts(element, "subagent-effort")).toEqual([text.effort("high")]);
   });
 
   // spec: UI-935, UI-163
@@ -1020,21 +1079,22 @@ describe("task card", () => {
 });
 
 describe("widget mount card", () => {
-  // spec: UI-054, UI-695
+  // spec: UI-054, UI-695, UI-1061
   test("while the model writes a mount, its id and code show as written, open; once mounted, the daemon's answer", async () => {
-    const partialArgs = '{"id": "chart", "code": "export default function Chart() {';
-    const call = { type: "toolCall" as const, name: "omfp_ui_mount", arguments: {}, partialArgs };
+    const partialArgs =
+      '{"method": "views.mount", "params": {"id": "chart", "code": "export default function Chart() {';
+    const call = { type: "toolCall" as const, name: "omfp_call", arguments: {}, partialArgs };
     const live = show(toolCard("c-mount", call, undefined, undefined, undefined));
     expect([live.dataset.status, live.dataset.view]).toEqual(["composing", "mount"]);
     expect(byTestId(live, "toggle").getAttribute("aria-expanded")).toBe("true");
     expect(byTestId(live, "tool-subject").textContent).toBe("chart");
     expect(byTestId(live, "tool-content").textContent).toBe("export default function Chart() {");
     cleanup();
-    const answer = 'Mounted ./widgets/chart as "chart" in the side tabs; open windows show it now.';
+    const answer = JSON.stringify({ id: "chart", reference: "./widgets/chart", view: "default" }, null, 2);
     const run: ToolRun = {
       tool_call_id: "c-mounted",
-      tool_name: "omfp_ui_mount",
-      args: { id: "chart", widget: "./widgets/chart", place: "side_tab" },
+      tool_name: "omfp_call",
+      args: { method: "views.mount", params: { id: "chart", widget: "./widgets/chart", place: "side_tab" } },
       intent: null,
       status: "succeeded",
       partial_result: null,
@@ -1043,28 +1103,44 @@ describe("widget mount card", () => {
       background: null,
     };
     const mounted = toolCard("c-mounted", undefined, run, undefined, undefined);
-    expect(mounted.summary).toBe("place: side_tab");
+    expect(mounted.summary).toBe("views.mount place: side_tab");
     const element = await open(mounted);
     expect(byTestId(element, "tool-subject").textContent).toBe("chart");
     expect(byTestId(element, "tool-result").textContent).toBe(answer);
   });
 
-  // spec: UI-050
+  // spec: UI-050, UI-1061
   test("an update shows the props it sets", async () => {
     const run: ToolRun = {
       tool_call_id: "c-update",
-      tool_name: "omfp_ui_update",
-      args: { id: "board", props: { rows: 2, title: null } },
+      tool_name: "omfp_call",
+      args: { method: "views.mount_update", params: { id: "board", props: { rows: 2, title: null } } },
       intent: null,
       status: "succeeded",
       partial_result: null,
       preview: null,
-      result: { content: [{ type: "text", text: 'Updated "board".' }] },
+      result: { content: [{ type: "text", text: '{ "id": "board" }' }] },
       background: null,
     };
     const element = await open(toolCard("c-update", undefined, run, undefined, undefined));
     expect(byTestId(element, "tool-subject").textContent).toBe("board");
     expect(byTestId(element, "tool-props").textContent).toBe('{\n  "rows": 2,\n  "title": null\n}');
+  });
+
+  // spec: UI-050, UI-1061
+  test("any other omfp_call is a generic card summarized by its method and scalar params", () => {
+    const call = {
+      type: "toolCall" as const,
+      id: "c-notify",
+      name: "omfp_call",
+      arguments: { method: "agents.notify", params: { title: "Tests", body: "All pass.", extra: { deep: 1 } } },
+    };
+    const notified = toolCard("c-notify", call, undefined, undefined, undefined);
+    expect(notified.view.kind).toBe("generic");
+    expect(notified.summary).toBe("agents.notify body: All pass., title: Tests");
+    const bareCall = { ...call, id: "c-bare", arguments: { method: "threads.list" } };
+    const bare = toolCard("c-bare", bareCall, undefined, undefined, undefined);
+    expect(bare.summary).toBe("threads.list");
   });
 });
 

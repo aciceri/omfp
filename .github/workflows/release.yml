@@ -24,7 +24,7 @@ env:
 
 jobs:
   linux:
-    name: Linux x86_64 (headless)
+    name: Linux x86_64 (daemon)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -48,6 +48,7 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          rust: "true"
       # flatpak-builder and `flatpak run` sandbox with bubblewrap, which needs the unprivileged user namespaces
       # Ubuntu's AppArmor restricts by default.
       - name: Allow unprivileged user namespaces
@@ -71,6 +72,7 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          rust: "true"
       # Without the Apple secrets the app is signed ad-hoc (ENV-063).
       - run: nix develop -c just package-macos
         env:

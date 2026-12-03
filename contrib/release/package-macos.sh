@@ -3,9 +3,12 @@
 # release's `install.sh` (ENV-066) for that version; `omfp.app` without a Nix store path:
 #
 #   Contents/Info.plist          crates/omfp/Info.plist with the version (bundle id, NSMicrophoneUsageDescription)
-#   Contents/MacOS/omfp          the desktop build; run without arguments it opens `omfp desktop`
-#   Contents/MacOS/omp           the pinned omp's release build (DMN-006, ENV-061)
-#   Contents/Resources/web/      the web bundle (DMN-008)
+#   Contents/MacOS/omfp          the desktop shell; run without arguments it opens `omfp desktop`
+#   Contents/MacOS/bun           Bun's official build, the daemon's runtime
+#   Contents/Resources/omfp-daemon  the TypeScript daemon's launcher, which `omfp desktop` starts (an app's scripts
+#                                belong to its resources)
+#   Contents/Resources/lib/      the daemon's sources with their dependencies
+#   Contents/Resources/web/      the web bundle
 #   Contents/Resources/omfp.icns the icon
 #
 # Signed ad-hoc, or with a Developer ID under the hardened runtime when one is given, then notarized and stapled when
@@ -46,7 +49,9 @@ app="$stage/omfp.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m 0755 "$bin" "$contents/MacOS/omfp"
-fetch_omp omp-darwin-arm64 "$contents/MacOS/omp"
+fetch_bun bun-darwin-aarch64 "$contents/MacOS/bun"
+stage_daemon "$contents/Resources/lib"
+write_launcher "$contents/Resources/omfp-daemon" ../MacOS/bun lib web
 cp -R "$web" "$contents/Resources/web"
 # The bundle comes from the Nix store, read-only: writable files let the user's `xattr -dr com.apple.quarantine` (the
 # unnotarized app's documented first start) clear every file without a `Permission denied` for each of them.
@@ -73,7 +78,7 @@ while read -r lib; do
         /nix/store/*) die "omfp links $lib, which macOS does not ship" ;;
     esac
 done < <(/usr/bin/otool -L "$contents/MacOS/omfp" | awk 'NR > 1 { print $1 }')
-for code in "$contents/MacOS/omfp" "$contents/MacOS/omp"; do
+for code in "$contents/MacOS/omfp" "$contents/MacOS/bun"; do
     if /usr/bin/otool -l "$code" | grep -q /nix/store || /usr/bin/otool -L "$code" | grep -q /nix/store; then
         die "$code refers to /nix/store"
     fi
@@ -97,19 +102,19 @@ if [[ -n ${APPLE_CERTIFICATE:-} ]]; then
     [[ -n $identity ]] || die "APPLE_CERTIFICATE holds no Developer ID Application identity"
 fi
 
-# Nested code first (omp), then the bundle, whose signature seals the executable, the Info.plist and the resources.
+# Nested code first (Bun), then the bundle, whose signature seals the executable, the Info.plist and the resources.
 if [[ -n $identity ]]; then
     sign=(/usr/bin/codesign --force --timestamp --options runtime --sign "$identity")
-    "${sign[@]}" --entitlements "$root/contrib/release/omp.entitlements" "$contents/MacOS/omp"
+    "${sign[@]}" --entitlements "$root/contrib/release/bun.entitlements" "$contents/MacOS/bun"
     "${sign[@]}" --entitlements "$root/contrib/release/omfp.entitlements" "$app"
 else
     echo "warning: no Developer ID: signing ad-hoc (Gatekeeper asks the user to allow the app)" >&2
-    /usr/bin/codesign --force --sign - "$contents/MacOS/omp"
+    /usr/bin/codesign --force --sign - "$contents/MacOS/bun"
     /usr/bin/codesign --force --sign - "$app"
 fi
 /usr/bin/codesign --verify --deep --strict "$app"
 "$contents/MacOS/omfp" --version > /dev/null
-"$contents/MacOS/omp" --version > /dev/null
+"$contents/MacOS/bun" --version > /dev/null
 unwritable=$(find "$app" ! -perm -u+w -print -quit)
 [[ -z $unwritable ]] || die "$unwritable is read-only: \`xattr -dr com.apple.quarantine\` would fail on it"
 

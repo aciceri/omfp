@@ -10,6 +10,7 @@ import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { parsePartialJson } from "./partial-json.ts";
 import {
+  calledMethod,
   deviceCall,
   quietFailure,
   type ResultImage,
@@ -49,8 +50,8 @@ export function prettyJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? "null";
 }
 
-/** Progress shown on a card. */
-export type CardStatus = "composing" | "pending" | "running" | "succeeded" | "failed";
+/** Progress shown on a card; `interrupted`: the user stopped it (an aborted `!command`, UI-1060), neither ok nor error. */
+export type CardStatus = "composing" | "pending" | "running" | "succeeded" | "failed" | "interrupted";
 
 /** Everything a tool card shows. */
 export interface ToolCard {
@@ -68,6 +69,59 @@ export interface ToolCard {
   readonly images: readonly CardImage[];
   /** The specialized view of the tool (`generic` for the fallback card). */
   readonly view: ToolView;
+  /** The calls the tool made itself (a `codemode` script's), in call order, each a card of its own (UI-1064). */
+  readonly nested: readonly ToolCard[];
+}
+
+/** The runs of the calls each tool call made itself (PRT-454), by the id of the call that made them. */
+export type NestedRuns = ReadonlyMap<string, readonly ToolRun[]>;
+
+const NO_NESTED_RUNS: NestedRuns = new Map();
+const NO_NESTED: readonly ToolCard[] = [];
+
+/** pi's status of a call recorded in a tool result's `nestedCalls`. */
+const RECORDED_STATUS: Readonly<Record<string, CardStatus>> = {
+  ok: "succeeded",
+  error: "failed",
+  unfinished: "interrupted",
+};
+
+/**
+ * The cards of the calls a tool result records (pi's `nestedCalls { calls, complete }`, kept with the session): what a
+ * call shows once no run of it is known (a restarted daemon): its tool, arguments, status, duration and error
+ * (UI-1064).
+ */
+function recordedCalls(result: ToolResultMessage | undefined): readonly ToolCard[] {
+  const record = result?.nestedCalls;
+  const calls = isObject(record) ? record.calls : undefined;
+  if (!Array.isArray(calls)) {
+    return NO_NESTED;
+  }
+  return calls.flatMap((call: unknown): ToolCard[] => {
+    if (!isObject(call) || typeof call.id !== "string" || typeof call.name !== "string") {
+      return [];
+    }
+    const error = typeof call.error === "string" ? call.error : undefined;
+    const run: ToolRun = {
+      tool_call_id: call.id,
+      tool_name: call.name,
+      args: isObject(call.arguments) ? (call.arguments as JsonValue) : null,
+      intent: null,
+      status: call.status === "ok" ? "succeeded" : "failed",
+      partial_result: null,
+      preview: null,
+      result: error === undefined ? null : { content: [{ type: "text", text: error }] },
+      background: null,
+    };
+    const card = toolCard(call.id, undefined, run, undefined, undefined);
+    return [
+      {
+        ...card,
+        status: RECORDED_STATUS[String(call.status)] ?? card.status,
+        durationMs: typeof call.durationMs === "number" ? call.durationMs : undefined,
+      },
+    ];
+  });
 }
 
 /** An image of a call's result with its alt text, which names the tool and what it worked on (UI-472). */
@@ -82,24 +136,30 @@ export interface CardImage extends ResultImage {
 export type Turn = "open" | "latest" | "past";
 
 /**
- * Failed cards and live file mutations (an `edit`, a `write`, a widget mount's code) start open; successful history
- * starts collapsed (UI-052, UI-695). A card of `omfp_card` is open while it runs and while no user message follows its
- * message (`turn` not `past`); a waiting card only while its thread still works on that turn (`open`), so an answered
- * question makes way (UI-922). Otherwise collapsed, failed or not.
+ * Failed cards, live file mutations (an `edit`, a `write`, a widget mount's code) and live `codemode` scripts start
+ * open; successful history starts collapsed (UI-052, UI-695, UI-1063). A card of `omfp_card` is open while it runs and
+ * while no user message follows its message (`turn` not `past`); a waiting card only while its thread still works on
+ * that turn (`open`), so an answered question makes way (UI-922). Otherwise collapsed, failed or not.
  */
 export function expandedByDefault(card: ToolCard, turn: Turn = "past"): boolean {
   const active = card.status === "composing" || card.status === "pending" || card.status === "running";
   if (card.view.kind === "card") {
     return active || turn === "open" || (turn === "latest" && !card.view.wait);
   }
-  const mutation = card.view.kind === "edit" || card.view.kind === "write" || card.view.kind === "mount";
+  const mutation =
+    card.view.kind === "edit" ||
+    card.view.kind === "write" ||
+    card.view.kind === "mount" ||
+    card.view.kind === "codemode";
   return card.status === "failed" || (active && mutation);
 }
 
 /**
  * The card of one tool call. `call` is the assistant's tool-call block (absent when only the run is known), `run` the
  * execution tracked by the reducer, `result` the transcript's tool result message, `calledAt` the calling message's
- * completion timestamp. A `bash` call running one tool command (or an 18.x `write` to an `xd://` device) is the card of that tool (UI-915).
+ * completion timestamp, `nested` the runs of the calls tools made (the card's own become its `nested` cards, else
+ * those its result records). A `bash` call running one tool command (or an 18.x `write` to an `xd://` device) is the
+ * card of that tool (UI-915).
  * While the model writes the arguments, the block's `arguments` are `{}` (or missing) beside their text so far
  * (`partialArgs`): the card is built from that text, parsed (UI-054).
  */
@@ -109,6 +169,7 @@ export function toolCard(
   run: ToolRun | undefined,
   result: ToolResultMessage | undefined,
   calledAt: number | undefined,
+  nested: NestedRuns = NO_NESTED_RUNS,
 ): ToolCard {
   const called = call?.name ?? run?.tool_name ?? result?.toolName ?? strings.chat.tool.fallbackName;
   const partial = call?.partialArgs;
@@ -124,13 +185,14 @@ export function toolCard(
   const intent =
     call?.intent ?? run?.intent ?? streamed?.intent ?? (typeof intentField === "string" ? intentField : undefined);
   const finishedAt = result?.timestamp;
-  const value = run?.result ?? run?.partial_result ?? null;
+  const job = run?.background ?? null;
+  // A background job's updates come after the call's own result and are newer (a `task` card's subagents, AGT-388).
+  const value = (job === null ? null : run?.partial_result) ?? run?.result ?? run?.partial_result ?? null;
   const returned = toolOutput(value ?? result);
   const device = deviceCall(called, written, returned);
   const name = device?.name ?? called;
   const args: unknown = device === undefined ? written : device.args;
   const output = device === undefined ? returned : device.output;
-  const job = run?.background ?? null;
   // A background job's state is the card's (UI-270): the call itself ended when the job started.
   const status = job === null ? statusOf(composing, run, result) : JOB_STATUS[job.state];
   const summary = summaryOf(name, intent, args);
@@ -165,6 +227,11 @@ export function toolCard(
     images: cardImages(output?.images ?? [], name, subjectOf(args) ?? summary),
     // omp's preview of the call (an `edit`'s diff) stands for its result until the call ends (UI-055).
     view: toolView(name, args, output, status === "succeeded", job, ended, ended ? null : (run?.preview ?? null)),
+    nested:
+      nested
+        .get(toolCallId)
+        ?.map((child) => toolCard(child.tool_call_id, undefined, child, undefined, undefined, nested)) ??
+      recordedCalls(result),
   };
 }
 
@@ -247,11 +314,17 @@ const JOB_STATUS: Readonly<Record<JobState, CardStatus>> = {
 
 /**
  * The header's one-line summary: the intent, else the arguments the card does not show elsewhere (`shownArguments`),
- * those parsed so far while the model writes them (UI-054).
+ * those parsed so far while the model writes them (UI-054); for an `omfp_call`, its method and then its params but
+ * those its card shows (UI-050).
  */
 function summaryOf(name: string, intent: string | undefined, args: unknown): string {
   if (intent !== undefined) {
     return oneLine(intent, SUMMARY_CHARS);
+  }
+  const called = calledMethod(name, args);
+  if (called !== undefined) {
+    const params = summarize(called.params, called.shown);
+    return oneLine(params === "" ? called.method : `${called.method} ${params}`, SUMMARY_CHARS);
   }
   return isObject(args) ? summarize(args, shownArguments(name) ?? []) : "";
 }

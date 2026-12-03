@@ -1,8 +1,9 @@
 /**
- * UI settings kept by the daemon (DMN-009, UI-097): `[ui]` density, font size, motion, notifications, tool command mount notice
- * visibility (MCP and extension tools mounted or unmounted as commands), fonts, theme (UI-510), skin (UI-794) and kept threads (UI-996), and `[keymap]` entries, pushed on `index`
- * so windows apply changes live.
- * `settings.set` merges a patch into the config file.
+ * UI settings of the daemon (UI-097, DMN-1205): `ui` density, font size, motion, notifications, tool command mount
+ * notice visibility (MCP and extension tools mounted or unmounted as commands), fonts, theme (UI-510), skin (UI-794)
+ * and kept threads (UI-996), and the keymap entries over the defaults, pushed on `index` so windows apply changes live.
+ * The user's init.ts declares them (`ctx.settings`, `ctx.keys.bind`); `settings.set` changes them until the daemon
+ * restarts or the init files reload, writing nothing (DMN-1206).
  */
 
 import type {
@@ -30,10 +31,11 @@ export const FONT_SIZE_MAX = 28;
 export const DEFAULT_MOTION: Motion = "full";
 /** Without a `[ui]` notifications mode: only while the window has no focus (UI-096). */
 export const DEFAULT_NOTIFICATIONS: NotificationMode = "background";
-/** Without a `[ui]` theme: Synth, omfp's own palette (UI-139, UI-510). */
-export const DEFAULT_THEME: BuiltinTheme = "synth";
-/** Without a `[ui]` skin: Crush, omfp's own look (UI-120, UI-794). */
-export const DEFAULT_SKIN: Skin = "crush";
+/** Without a `[ui]` theme: Graphite, calm and neutral; `@omfp/flavor` declares Synth, omfp's own palette (UI-139,
+ * UI-510). */
+export const DEFAULT_THEME: BuiltinTheme = "graphite";
+/** Without a `[ui]` skin: Boring; `@omfp/flavor` declares Crush, omfp's own look (UI-120, UI-794). */
+export const DEFAULT_SKIN: Skin = "boring";
 /** The accepted `[ui]` recent_threads values, 0..=this, as the daemon checks them (UI-996). */
 export const RECENT_THREADS_MAX = 100;
 

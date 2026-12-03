@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
-import { HelpRow, LivePanel, WhichKeyItem } from "../src/index.ts";
+import { HelpRow, WhichKeyItem } from "../src/index.ts";
 import { KIT_SRC, parseCss } from "./support/css.ts";
 
 afterEach(cleanup);
@@ -21,29 +21,6 @@ describe("KeyHint", () => {
     expect(hidden.length).toBe(1);
     expect(hidden[0]?.declarations.get("display")).toBe("none");
     expect(hidden[0]?.selector).toContain('.omfp-kbd[aria-hidden="true"]');
-  });
-
-  // spec: UI-418
-  test("the live panel's key hints carry the marker with their separator and label; the status stays", () => {
-    render(
-      <LivePanel
-        title="Live voice"
-        status="listening"
-        statusLabel="listening"
-        lines={[]}
-        hints={[
-          { keys: "spc", label: "mute" },
-          { keys: "esc", label: "end" },
-        ]}
-        data-testid="live"
-      />,
-    );
-    const panel = screen.getByTestId("live");
-    const hints = [...panel.querySelectorAll("span.omfp-keyhint")];
-    expect(hints.map((hint) => hint.textContent)).toEqual(["·spc mute", "·esc end"]);
-    expect(panel.querySelectorAll(".omfp-keyhint .omfp-live__sep").length).toBe(2);
-    expect(panel.querySelector(".omfp-live__status")?.textContent).toBe("●listening·spc mute·esc end");
-    expect(panel.querySelector(".omfp-keyhint .omfp-live__dot")).toBeNull();
   });
 
   // spec: UI-418

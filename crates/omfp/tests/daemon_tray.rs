@@ -1,17 +1,21 @@
-//! The daemon's tray icon (TST-061): `omfp daemon --tray` on a private session bus (`dbus-daemon`, never the user's)
-//! with a stub `org.kde.StatusNotifierWatcher`: the item registers, its menu is read over dbusmenu `GetLayout`, and
-//! `Event clicked` on `Quit daemon` stops the daemon. No display is needed.
+//! The daemon's tray icon (TST-061): `omfp daemon --tray` running the TypeScript daemon (`OMFP_DAEMON_BIN`, set by
+//! `just test-desktop` to the daemon's sources) on a private session bus (`dbus-daemon`, never the user's) with a stub
+//! `org.kde.StatusNotifierWatcher`: the item registers, its menu is read over dbusmenu `GetLayout`, it follows the
+//! daemon's thread index, and `Event clicked` on `Quit daemon` stops the daemon. No display is needed.
 #![cfg(all(feature = "desktop", target_os = "linux"))]
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gio::glib::{self, Variant, variant::ToVariant as _};
+use omfp::remote::{Connection, Target};
 use rustix::process::{Pid, Signal, kill_process};
+use serde_json::json;
 
 const DEADLINE: Duration = Duration::from_secs(60);
 
@@ -141,27 +145,30 @@ fn watcher(bus: &Bus) -> mpsc::Receiver<(String, String)> {
     registrations
 }
 
-/// `omfp daemon --tray` with a temporary home and data directory on `bus_address`; its output lines are collected.
+/// `omfp daemon --tray` with a temporary home, data, workspaces and config folders on `bus_address`, listening on a
+/// random port; its output lines are collected.
 struct Daemon {
     child: Child,
     lines: mpsc::Receiver<String>,
     seen: Vec<String>,
-    data: std::path::PathBuf,
+    /// The daemon's address and token, from the line it printed.
+    target: Target,
+    addr: SocketAddr,
     _dir: tempfile::TempDir,
 }
 
 impl Daemon {
     fn start(bus_address: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
         let mut child = Command::new(env!("CARGO_BIN_EXE_omfp"))
-            .args(["daemon", "--tray", "--bind", "127.0.0.1:0", "--data-dir"])
-            .arg(&data)
-            .arg("--workspaces-root")
+            .args(["daemon", "--tray", "--data"])
+            .arg(dir.path().join("data"))
+            .arg("--home")
             .arg(dir.path().join("workspaces"))
+            .arg("--config")
+            .arg(dir.path().join("config"))
+            .args(["--listen", "127.0.0.1:0"])
             .env("HOME", dir.path())
-            .env_remove("XDG_DATA_HOME")
-            .env_remove("XDG_CONFIG_HOME")
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
             .env("DBUS_SESSION_BUS_ADDRESS", bus_address)
@@ -170,9 +177,14 @@ impl Daemon {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut ready = String::new();
+        stdout.read_line(&mut ready).unwrap();
+        let (addr, token) = omfp::daemon::parse_ready(&ready)
+            .unwrap_or_else(|| panic!("the daemon printed {ready:?}"));
         let (sender, lines) = mpsc::channel();
         for stream in [
-            Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>,
+            Box::new(stdout) as Box<dyn Read + Send>,
             Box::new(child.stderr.take().unwrap()),
         ] {
             let sender = sender.clone();
@@ -182,15 +194,17 @@ impl Daemon {
                 }
             });
         }
-        let mut daemon = Self {
+        Self {
             child,
             lines,
             seen: Vec::new(),
-            data,
+            target: Target {
+                url: format!("ws://{addr}/api/ws"),
+                token,
+            },
+            addr,
             _dir: dir,
-        };
-        daemon.wait_line("omfp daemon listening on");
-        daemon
+        }
     }
 
     /// Waits for an output line containing `text`.
@@ -308,9 +322,37 @@ fn entries(reply: &Variant) -> Vec<(i32, String)> {
         .collect()
 }
 
-// spec: TST-061, DMN-128, DMN-130, UI-217, UI-218
+/// The whole menu of the item `service`, dbusmenu `GetLayout` on its `menu` path.
+fn get_layout(connection: &gio::DBusConnection, service: &str, menu: &str) -> Variant {
+    call(
+        connection,
+        service,
+        menu,
+        "com.canonical.dbusmenu",
+        "GetLayout",
+        &(0i32, -1i32, Vec::<String>::new()).to_variant(),
+    )
+}
+
+/// The tooltip's status line once it starts with `prefix`, waiting while the tray follows the index.
+fn wait_status(connection: &gio::DBusConnection, service: &str, prefix: &str) -> String {
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        let status = property(connection, service, "ToolTip")
+            .child_value(3)
+            .get::<String>()
+            .unwrap();
+        if status.starts_with(prefix) {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "the tray still shows {status:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+// spec: TST-061, DMN-128, DMN-129, DMN-130, UI-217, UI-218
 #[test]
-fn the_tray_registers_shows_its_menu_and_quits_the_daemon() {
+fn the_tray_registers_shows_its_menu_follows_the_threads_and_quits_the_daemon() {
     let bus = Bus::start();
     let registrations = watcher(&bus);
     let mut daemon = Daemon::start(&bus.address);
@@ -343,14 +385,7 @@ fn the_tray_registers_shows_its_menu_and_quits_the_daemon() {
     let menu = property(&connection, &service, "Menu");
     let menu = menu.str().unwrap().to_owned();
 
-    let layout = call(
-        &connection,
-        &service,
-        &menu,
-        "com.canonical.dbusmenu",
-        "GetLayout",
-        &(0i32, -1i32, Vec::<String>::new()).to_variant(),
-    );
+    let layout = get_layout(&connection, &service, &menu);
     let entries = entries(&layout);
     let labels: Vec<&str> = entries.iter().map(|(_, label)| label.as_str()).collect();
     assert_eq!(
@@ -363,6 +398,25 @@ fn the_tray_registers_shows_its_menu_and_quits_the_daemon() {
             "---",
             "Quit daemon"
         ]
+    );
+
+    // A thread created over the protocol reaches the tray through the daemon's `index` topic (DMN-129).
+    let mut client = Connection::open(&daemon.target).unwrap();
+    client
+        .call(
+            "threads.create",
+            &json!({ "workspace": { "new": { "name": "w" } }, "title": "fix_it" }),
+        )
+        .unwrap();
+    client.close().unwrap();
+    let status = wait_status(&connection, &service, "1 thread · ");
+    let layout = get_layout(&connection, &service, &menu);
+    assert!(layout.child_value(0).get::<u32>().unwrap() > 1);
+    assert!(
+        crate::entries(&layout)
+            .iter()
+            .any(|(_, label)| label.starts_with("(1 thread · ")),
+        "{status}"
     );
 
     let quit = entries
@@ -386,8 +440,11 @@ fn the_tray_registers_shows_its_menu_and_quits_the_daemon() {
     assert!(daemon.wait_exit(), "{}", daemon.output());
     let output = daemon.output();
     assert!(output.contains("quit from the tray"), "{output}");
-    assert!(output.contains("daemon stopped"), "{output}");
-    assert_eq!(omfp_daemon::discover(&daemon.data).unwrap(), None);
+    assert!(
+        output.contains("the daemon stopped (exit status: 0)"),
+        "{output}"
+    );
+    assert!(!omfp::daemon::answers(daemon.addr));
 }
 
 // spec: TST-061, DMN-128
@@ -436,7 +493,7 @@ fn the_daemon_outlives_its_session_bus_and_registers_again_on_the_next_one() {
         "the daemon died with its bus:\n{}",
         daemon.output()
     );
-    assert!(omfp_daemon::discover(&daemon.data).unwrap().is_some());
+    assert!(omfp::daemon::answers(daemon.addr));
 
     let bus = Bus::start_at(&socket);
     let registrations = watcher(&bus);
@@ -457,7 +514,7 @@ fn the_daemon_outlives_its_session_bus_and_registers_again_on_the_next_one() {
     )
     .unwrap();
     assert!(daemon.wait_exit(), "{}", daemon.output());
-    assert_eq!(omfp_daemon::discover(&daemon.data).unwrap(), None);
+    assert!(!omfp::daemon::answers(daemon.addr));
 }
 
 // spec: DMN-128
@@ -474,5 +531,5 @@ fn without_a_session_bus_the_daemon_runs_without_a_tray() {
     )
     .unwrap();
     assert!(daemon.wait_exit(), "{}", daemon.output());
-    assert_eq!(omfp_daemon::discover(&daemon.data).unwrap(), None);
+    assert!(!omfp::daemon::answers(daemon.addr));
 }

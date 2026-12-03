@@ -1,5 +1,5 @@
 /**
- * L4: the notifications the daemon sends the window: an agent's `omfp_notify` (UI-215, DMN-125) and `notify` window
+ * L4: the notifications the daemon sends the window: an agent's `agents.notify` (UI-215, DMN-125) and `notify` window
  * requests (UI-936, UI-1019), and presses of notifications the service worker reports (UI-1020), over a fake client.
  */
 

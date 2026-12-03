@@ -1,12 +1,22 @@
 /** L4: `omfp:threads`, the left column, over a fake client (with the frame's workspace delete dialog). */
 
-import { afterEach, describe, expect, test } from "bun:test";
-import type { IndexSnapshot } from "@omfp/protocol";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { AgentJob, IndexSnapshot } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { DeleteWorkspaceDialog } from "../../src/frame/dialogs.tsx";
-import { DELETE_WORKSPACE, DRAFT_MESSAGE, DRAFT_THREAD, draftKey, SELECTED_THREAD } from "../../src/sdk/index.ts";
+import {
+  DELETE_WORKSPACE,
+  DRAFT_MESSAGE,
+  DRAFT_THREAD,
+  draftKey,
+  type KeyValueStorage,
+  OPEN_BACKGROUND_JOB,
+  REVEAL_WIDGET,
+  SELECTED_THREAD,
+} from "../../src/sdk/index.ts";
+import { FINISHED_SHOWN_MS } from "../../src/vm/agent-jobs.ts";
 import {
   ARCHIVED_OPEN,
   COLLAPSED_WORKSPACES,
@@ -15,7 +25,7 @@ import {
   ThreadsWidget,
 } from "../../src/widgets/threads/index.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
-import { renderWithHost } from "../support/host.tsx";
+import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
 
@@ -781,5 +791,191 @@ describe("a fork's row", () => {
     const row = marks[0]?.closest<HTMLElement>("[data-testid=thread-row]");
     expect(row?.dataset.threadId).toBe("t4");
     expect(marks[0]?.textContent).toBe("Forked from checkout-v2 at \u201cFix it\u201d");
+  });
+});
+
+describe("child threads in the column", () => {
+  /** A window whose storage outlives its mounts: a reload. */
+  function memoryStorage(): KeyValueStorage {
+    const stored = new Map<string, string>();
+    return { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value) };
+  }
+
+  /** The column over three levels: `root` › `child` › `grand`, and `sibling` beside `child`. */
+  function tree(storage: KeyValueStorage) {
+    const test = renderWithHost(<ThreadsWidget />, testHost(undefined, { storage }));
+    test.client.connected();
+    test.client.index({
+      workspaces: [workspace("w1")],
+      threads: [
+        thread("root", "root", "w1", { position: 0 }),
+        thread("child", "child", "w1", { position: 1, parentThreadId: "root", depth: 1, readOnly: true }),
+        thread("grand", "grand", "w1", { position: 2, parentThreadId: "child", depth: 2, readOnly: true }),
+        thread("sibling", "sibling", "w1", { position: 3, parentThreadId: "root", depth: 1 }),
+        thread("other", "other", "w1", { position: 4 }),
+      ],
+    });
+    test.flush();
+    return { ...test, user: userEvent.setup() };
+  }
+
+  /** Each listed row with its depth. */
+  const listed = () =>
+    rows().map((id) => {
+      const row = screen.getAllByTestId("thread-row").find((candidate) => candidate.dataset.threadId === id);
+      return [id, row?.closest<HTMLElement>(".omfp-thread")?.dataset.depth ?? "0"];
+    });
+  const toggle = (id: string) => {
+    const found = screen.getAllByTestId("thread-children-toggle").find((button) => button.dataset.threadId === id);
+    if (found === undefined) throw new Error(`no toggle on ${id}`);
+    return found;
+  };
+
+  // spec: UI-1063, UI-1064
+  test("three levels nest by depth; a parent's toggle hides its whole subtree, a child's only its own; collapsed parents survive a reload", async () => {
+    const storage = memoryStorage();
+    const { user } = tree(storage);
+    expect(listed()).toEqual([
+      ["root", "0"],
+      ["child", "1"],
+      ["grand", "2"],
+      ["sibling", "1"],
+      ["other", "0"],
+    ]);
+    // Only threads with children listed get a toggle.
+    expect(screen.getAllByTestId("thread-children-toggle").map((button) => button.dataset.threadId)).toEqual([
+      "root",
+      "child",
+    ]);
+    expect(toggle("root").getAttribute("aria-expanded")).toBe("true");
+
+    await user.click(toggle("child"));
+    expect(rows()).toEqual(["root", "child", "sibling", "other"]);
+    expect(toggle("child").getAttribute("aria-expanded")).toBe("false");
+    await user.click(toggle("root"));
+    expect(rows()).toEqual(["root", "other"]);
+    await user.click(toggle("root"));
+    // The child stays collapsed under its expanded parent.
+    expect(rows()).toEqual(["root", "child", "sibling", "other"]);
+
+    cleanup();
+    tree(storage);
+    expect(rows()).toEqual(["root", "child", "sibling", "other"]);
+    expect(toggle("child").getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("background commands in the column", () => {
+  /** The window's monotonic clock, driven by the tests (UI-681). */
+  let clock = 1_000;
+  let restore = () => {};
+  beforeEach(() => {
+    clock = 1_000;
+    const spy = spyOn(performance, "now").mockImplementation(() => clock);
+    restore = () => spy.mockRestore();
+  });
+  afterEach(() => restore());
+
+  const job = (state: AgentJob["state"] = "running", exitCode: number | null = null): AgentJob => ({
+    jobId: "j1",
+    command: "bun run build --watch",
+    state,
+    exitCode,
+  });
+  const root = (agentJobs: AgentJob[]) => thread("root", "build", "w1", { position: 0, agentJobs });
+
+  /** The column with `root` (its agent running `j1`), its child `scout` and `other`. */
+  function column(jobs: AgentJob[] = [job()]) {
+    const test = renderWithHost(<ThreadsWidget />);
+    test.client.connected();
+    test.client.index({
+      workspaces: [workspace("w1")],
+      threads: [
+        root(jobs),
+        thread("child", "scout", "w1", { position: 1, parentThreadId: "root", depth: 1 }),
+        thread("other", "other", "w1", { position: 2 }),
+      ],
+    });
+    test.flush();
+    return { ...test, user: userEvent.setup() };
+  }
+
+  /** The rows in order: threads by id, background commands as `job:<id>@<depth>`. */
+  const listed = () =>
+    [...section("w1").querySelectorAll<HTMLElement>('[data-testid="thread-row"], [data-testid="agent-job"]')].map(
+      (row) =>
+        row.dataset.testid === "agent-job" ? `job:${row.dataset.jobId}@${row.dataset.depth}` : row.dataset.threadId,
+    );
+  const meta = () => screen.getByTestId("agent-job-meta").textContent;
+  const toggle = () => screen.getAllByTestId("thread-children-toggle")[0] ?? document.body;
+
+  // spec: UI-1070, UI-1071, UI-1073
+  test("a running command nests after the thread's children with its time, shows its outcome, then goes", async () => {
+    const { client, flush, user } = column();
+    expect(listed()).toEqual(["root", "child", "job:j1@1", "other"]);
+    const open = screen.getByTestId("agent-job-open");
+    expect(open.getAttribute("title")).toBe("bun run build --watch");
+    expect(screen.getByTestId("agent-job-command").textContent).toBe("bun run build --watch");
+    expect(within(screen.getByTestId("agent-job")).getByTestId("thread-status").getAttribute("aria-label")).toBe(
+      "running",
+    );
+    expect(meta()).toBe("0 ms");
+    clock = 3_500;
+    client.indexEvents({
+      kind: "thread_upserted",
+      thread: thread("other", "other", "w1", { position: 2, updatedAt: 2 }),
+    });
+    flush();
+    expect(meta()).toBe("2.5 s");
+
+    clock = 5_000;
+    client.indexEvents({ kind: "thread_upserted", thread: root([job("completed", 0)]) });
+    flush();
+    expect(screen.getByTestId("agent-job").dataset.state).toBe("done");
+    expect([
+      within(screen.getByTestId("agent-job")).getByTestId("thread-status").getAttribute("aria-label"),
+      meta(),
+    ]).toEqual(["done", "exit 0"]);
+
+    // The thread's toggle hides it with its child.
+    expect(toggle().getAttribute("aria-label")).toBe("Hide the subagent and background command of \u201cbuild\u201d");
+    await user.click(toggle());
+    expect(listed()).toEqual(["root", "other"]);
+    await user.click(toggle());
+    expect(listed()).toEqual(["root", "child", "job:j1@1", "other"]);
+
+    clock = 5_000 + FINISHED_SHOWN_MS;
+    client.indexEvents({
+      kind: "thread_upserted",
+      thread: thread("other", "other", "w1", { position: 2, updatedAt: 3 }),
+    });
+    flush();
+    expect(listed()).toEqual(["root", "child", "other"]);
+    expect(toggle().getAttribute("aria-label")).toBe("Hide the subagent of \u201cbuild\u201d");
+  });
+
+  // spec: UI-1076
+  test("a named command shows its name, then its command, whole in the tooltip", () => {
+    column([{ ...job(), name: "watch" }]);
+    expect(screen.getByTestId("agent-job-name").textContent).toBe("watch");
+    expect(screen.getByTestId("agent-job-command").textContent).toBe("bun run build --watch");
+    expect(screen.getByTestId("agent-job-open").getAttribute("title")).toBe("bun run build --watch");
+  });
+
+  // spec: UI-1072
+  test("a press, or Enter on the focused row, opens its thread and reveals the job in omfp:background", async () => {
+    const { host, user } = column();
+    await user.click(screen.getByTestId("agent-job-open"));
+    expect(host.window.get(SELECTED_THREAD)).toBe("root");
+    expect(host.window.get(OPEN_BACKGROUND_JOB)).toMatchObject({ threadId: "root", jobId: "j1" });
+    expect(host.window.get(REVEAL_WIDGET)?.reference).toBe("omfp:background");
+    act(() => {
+      host.window.set(SELECTED_THREAD, "other");
+      host.window.set(OPEN_BACKGROUND_JOB, undefined);
+    });
+    act(() => screen.getByTestId("agent-job-open").focus());
+    await user.keyboard("{Enter}");
+    expect(host.window.get(SELECTED_THREAD)).toBe("root");
+    expect(host.window.get(OPEN_BACKGROUND_JOB)).toMatchObject({ threadId: "root", jobId: "j1" });
   });
 });

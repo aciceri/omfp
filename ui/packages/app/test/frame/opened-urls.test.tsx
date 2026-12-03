@@ -29,7 +29,7 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>([
 const LOGIN = "https://login.example.com/device?code=1";
 
 const openUrl = (id: string, url: string): ThreadEvent =>
-  ({ kind: "omp", frame: { type: "extension_ui_request", method: "open_url", id, url } }) as ThreadEvent;
+  ({ kind: "presentation", request: { method: "open_url", id, url } }) as ThreadEvent;
 
 /** A frame following `t1` (selected) and `t2`; `t1` already has an opened URL when the window first sees it. */
 function setup() {
@@ -66,10 +66,10 @@ describe("opened URLs", () => {
     if (toast === undefined) {
       throw new Error("no toast");
     }
-    expect([
-      toast.textContent?.startsWith("oh-my-pi opened login.example.com in the browser"),
-      toast.dataset.url,
-    ]).toEqual([true, LOGIN]);
+    expect([toast.textContent?.startsWith("pi opened login.example.com in the browser"), toast.dataset.url]).toEqual([
+      true,
+      LOGIN,
+    ]);
 
     const opened: unknown[][] = [];
     const copied: string[] = [];
@@ -117,34 +117,5 @@ describe("opened URLs", () => {
       "opened-url-toast",
     ]);
     expect(OPENED_URL_MS).toBeGreaterThanOrEqual(60_000);
-  });
-
-  // spec: UI-761
-  test("a toast whose sign-in returns to omp's loopback listener relays the pasted address and goes once omp took it", async () => {
-    const test = setup();
-    test.client.threadEvents("t2", openUrl("n1", LOGIN));
-    const reauth = `https://auth.example.com/authorize?redirect_uri=${encodeURIComponent("http://127.0.0.1:1455/cb")}`;
-    test.client.threadEvents("t2", openUrl("n2", reauth));
-    test.flush();
-    const [device, oauth] = toasts();
-    if (device === undefined || oauth === undefined) {
-      throw new Error("no toasts");
-    }
-    // A device page returns nowhere: nothing to paste.
-    expect(within(device).queryAllByTestId("oauth-callback").length).toBe(0);
-    const pasted = "http://127.0.0.1:1455/cb?code=c0de&state=s1";
-    await test.user.type(within(oauth).getByTestId("oauth-callback-input"), `${pasted}{Enter}`);
-    const [relay] = test.client.callsTo("oauth.callback");
-    expect(relay?.params).toEqual({ threadId: "t2", url: pasted });
-    await act(async () => {
-      relay?.resolve({ status: 200 });
-      await Promise.resolve();
-    });
-    expect(toasts().map((toast) => toast.dataset.url)).toEqual([LOGIN]);
-    await waitFor(() =>
-      expect(screen.getAllByTestId("success").map((success) => success.textContent)).toEqual([
-        "oh-my-pi got the sign-in",
-      ]),
-    );
   });
 });

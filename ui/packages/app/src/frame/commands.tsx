@@ -7,9 +7,11 @@
  * density and `:set` (daemon settings, UI-094, UI-097), the
  * view switch (UI-101), the next and previous view (UI-302) and `:view-reset` (UI-107, UI-430), adding a widget to the view
  * (UI-300), copying a widget into the workspace (UI-106) and
- * the current workspace's declared jobs (UI-745); muting this window's live voice session (UI-530).
+ * the current workspace's declared jobs (UI-745); the selected
+ * thread's approval mode (UI-1050).
  */
 
+import type { ApprovalMode } from "@omfp/protocol";
 import type { ReactNode } from "react";
 import {
   COLOR_SCHEME,
@@ -26,6 +28,7 @@ import {
   reportError,
   reportSuccess,
   SELECTED_THREAD,
+  supports,
   useCommand,
   useConversationActions,
   useHost,
@@ -35,9 +38,8 @@ import {
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
 import { applyUserTheme, effectiveTheme, THEME_ATTRIBUTE, userTheme } from "../theme/theme.ts";
-import { COMPACT_MODES, parseCompact } from "../vm/compaction.ts";
 import { displayTitle, isArchived, nextNeedingAttention, spawnerOf } from "../vm/threads.ts";
-import { DENSITIES, parseSet, parseTheme, SET_KEYS, themeArgs, VOICES } from "./set.ts";
+import { DENSITIES, parseSet, parseTheme, SET_KEYS, themeArgs } from "./set.ts";
 
 /** The path the focused element or its nearest ancestor carries for `:open` (`data-omfp-path`, UI-116). */
 function focusedPath(element: Element | null): { path: string; options: OpenFileOptions } | undefined {
@@ -69,6 +71,13 @@ export interface GlobalCommandsProps {
 
 /** `widget` actions, completed as the first argument of `:widget`. */
 const WIDGET_ACTIONS = ["add", "copy"];
+
+/** The approval modes `:approvals` sets (DMN-952), completed as its argument (UI-1050). */
+const APPROVAL_MODES: readonly ApprovalMode[] = ["yolo", "write", "always-ask", "always-ask-cached"];
+
+function isApprovalMode(mode: string): mode is ApprovalMode {
+  return (APPROVAL_MODES as readonly string[]).includes(mode);
+}
 
 export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: GlobalCommandsProps): ReactNode {
   const host = useHost();
@@ -157,7 +166,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
         return;
       }
       // `navigator.clipboard` is missing outside secure contexts: the throw becomes the rejection. Returned, so an
-      // agent's `omfp_window_run` hears of a refused copy (UI-305).
+      // agent's `windows.run` hears of a refused copy (UI-305).
       return Promise.resolve()
         .then(() => navigator.clipboard.writeText(path))
         .then(
@@ -176,6 +185,36 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
       if (workspaceId !== undefined) {
         host.client.call("workspaces.rescan", { workspaceId }).catch((error: unknown) => reportError(host, error));
       }
+    },
+  });
+  // UI-904: `:reload-init` evaluates the init files again (Emacs' `load-file`): the current workspace's, or with `all`
+  // every workspace's (after an edit of the user's init file). Bound to no key by default.
+  useCommand({
+    id: "workspace.reloadInit",
+    title: titles.reloadInit,
+    aliases: ["reload-init"],
+    args: (before = []) => (before.length === 0 ? ["all"] : []),
+    run: ([scope] = []) => {
+      const workspaceId = scope === "all" ? undefined : currentWorkspaceId(host);
+      if (scope !== "all" && workspaceId === undefined) {
+        reportError(host, strings.shell.layout.noWorkspace);
+        return;
+      }
+      return host.client.call("workspaces.reload_init", workspaceId === undefined ? {} : { workspaceId }).then(
+        ({ workspaces }) => {
+          const failed = workspaces.flatMap((workspace) => workspace.errors);
+          const [first] = failed;
+          if (first === undefined) {
+            reportSuccess(
+              host,
+              strings.shell.reloadInit.done(workspaces.flatMap((workspace) => workspace.loaded).length),
+            );
+          } else {
+            reportError(host, strings.shell.reloadInit.failed(first.file, first.message, failed.length - 1));
+          }
+        },
+        (error: unknown) => reportError(host, error),
+      );
     },
   });
   const hasWorkspace = () => currentWorkspaceId(host) !== undefined;
@@ -277,6 +316,33 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
         args.length > 0 ? actions.rename(threadId, args.join(" ")) : host.window.set(RENAMING_THREAD, threadId),
       )(),
   });
+  // `:approvals [mode]` (UI-1050): without a mode it says the selected thread's, with one it sets it.
+  useCommand({
+    id: "thread.approvals",
+    title: titles.approvals,
+    description: titles.approvalsDescription,
+    aliases: ["approvals"],
+    enabled: live,
+    args: (before) => (before.length === 0 ? [...APPROVAL_MODES] : []),
+    run: ([mode] = []) =>
+      onSelected(async (threadId) => {
+        const text = strings.shell.approvals;
+        try {
+          if (mode === undefined || mode === "") {
+            // The summary carries the mode unless it is the default (PRT-450).
+            const approvalMode = host.frames.getSnapshot().index.threads.get(threadId)?.approvalMode;
+            reportSuccess(host, text.current(approvalMode ?? "yolo"));
+          } else if (!isApprovalMode(mode)) {
+            reportError(host, text.unknown(mode));
+          } else {
+            await host.client.call("threads.update", { threadId, approvalMode: mode });
+            reportSuccess(host, text.set(mode));
+          }
+        } catch (error) {
+          reportError(host, error);
+        }
+      })(),
+  });
   useCommand({
     id: "thread.stop",
     title: titles.stop,
@@ -337,29 +403,14 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     enabled: (args) => targetSummary(args) !== undefined,
     run: onTarget(conversation.export),
   });
-  // `:compact [mode] [focus]`, read as omp's `/compact` reads it; `/compact` runs it too (UI-910, UI-913, UI-976).
+  // `:compact [focus]`: pi's compaction with the words as the summary's focus; `/compact` runs it too (UI-910, UI-976).
   useCommand({
     id: "thread.compact",
     title: titles.compact,
     description: titles.compactDescription,
     aliases: ["compact"],
-    enabled: live,
-    args: (before) => (before.length === 0 ? [...COMPACT_MODES] : []),
-    run: (args) =>
-      onSelected((threadId) => {
-        const { mode, focus } = parseCompact(args.join(" "));
-        return actions.compact(threadId, focus, mode);
-      })(),
-  });
-  // `:mute` (UI-530): Space and the Mute button of the live panel (UI-183), for the `:` line, the phone's commands
-  // sheet (UI-462) and keymap.json.
-  useCommand({
-    id: "live.mute",
-    title: titles.liveMute,
-    description: titles.liveMuteDescription,
-    aliases: ["mute"],
-    enabled: () => host.live.getSnapshot().local.kind === "running",
-    run: () => host.live.toggleMute(),
+    enabled: () => live() && supports(host, "thread.compact"),
+    run: (args) => onSelected((threadId) => actions.compact(threadId, args.join(" ")))(),
   });
   useCommand({
     id: "thread.nextAttention",
@@ -440,21 +491,6 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
       const chosen = DENSITIES.find((candidate) => candidate === density);
       if (chosen !== undefined) {
         void setSettings({ ui: { density: chosen } });
-      }
-    },
-  });
-  useCommand({
-    // UI-999: the voice of the next live sessions, every window's (`[ui] live_voice`).
-    id: "live.voice",
-    title: titles.voice,
-    aliases: ["voice"],
-    args: () => VOICES,
-    run: ([voice = ""]) => {
-      const parsed = parseSet(`live_voice=${voice}`);
-      if (parsed.ok) {
-        void setSettings(parsed.patch);
-      } else {
-        reportError(host, new Error(parsed.error));
       }
     },
   });

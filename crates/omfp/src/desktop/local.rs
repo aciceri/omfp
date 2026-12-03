@@ -1,248 +1,215 @@
-//! Finding or starting the local daemon of a data directory (ARC-003, D-16): the daemon's own command line and config
-//! file decide its data directory and bind address; a daemon holding the data directory's lock is waited for, never
-//! raced; a daemon started here runs detached in the background, in the tray, and exits if another one won the lock
-//! meanwhile (`--no-wait`, DMN-397).
+//! Finding or starting the local daemon of a data directory (ARC-003, D-16, D-36): the TypeScript daemon listening on
+//! the address its command line names (`--listen`, else 127.0.0.1:7414) is reused when it answers there as an omfp
+//! daemon; else one is started detached in the background, and its address and token are read from the line it prints
+//! once it listens. The smoke test's daemon (TST-033) is a child instead, on a random port, stopped with the window.
 
 use std::ffi::OsString;
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::os::unix::process::CommandExt as _;
-use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
-use clap::Parser as _;
-use omfp_daemon::config::{Cli, Config, default_config_file};
-use omfp_daemon::paths::{DataDir, create_private_dir, open_private_log};
 
 use super::Env;
+use crate::daemon::{self, DEFAULT_LISTEN, answers};
 
-/// How long a started daemon, or one found holding the data directory's lock, gets to write `daemon.json`.
-const START_DEADLINE: Duration = Duration::from_secs(30);
-/// How often `daemon.json` is checked while a daemon starts.
+/// How long a started daemon gets to print the line saying it listens.
+const START_DEADLINE: Duration = Duration::from_secs(60);
+/// How often a starting daemon's stdout is read.
 const POLL: Duration = Duration::from_millis(25);
 
-/// How to find or start the daemon of the data directory (ARC-003): the daemon's own command line and config file
-/// decide its data directory and bind address.
+/// How to find or start the daemon of the data directory (ARC-003).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalDaemon {
     /// Absolute data directory.
     pub data_dir: PathBuf,
-    /// The configured or default address (DMN-002).
-    pub bind: SocketAddr,
-    /// `--bind` was passed after `--`: never replaced.
-    pub explicit_bind: bool,
-    /// Arguments for `omfp daemon` (without the subcommand).
+    /// The address the daemon listens on: `--listen` after `--`, else [`DEFAULT_LISTEN`].
+    pub listen: SocketAddr,
+    /// `--listen` was passed after `--`: never replaced.
+    pub explicit_listen: bool,
+    /// Arguments for the daemon after its `--data`.
     pub daemon_args: Vec<OsString>,
+    /// The daemon's program ([`daemon::current_program`]).
+    pub program: PathBuf,
+}
+
+/// A daemon this process started: its address and token, read from the line it printed.
+#[derive(Debug)]
+pub struct Started {
+    pub addr: SocketAddr,
+    pub token: String,
 }
 
 impl LocalDaemon {
-    /// Resolves the daemon's settings like `omfp daemon` would; `data_dir` is `omfp desktop --data-dir`.
+    /// The plan for `omfp desktop --data-dir <data_dir> -- <daemon_args>`.
     pub fn plan(
         data_dir: &Option<PathBuf>,
         daemon_args: &[String],
         env: &Env,
+        program: PathBuf,
     ) -> anyhow::Result<Self> {
-        let mut cli = Cli::try_parse_from(
-            std::iter::once("daemon").chain(daemon_args.iter().map(String::as_str)),
-        )
-        .map_err(|error| anyhow::anyhow!("daemon arguments after `--`: {error}"))?;
-        if data_dir.is_some() && cli.data_dir.is_some() {
-            bail!("--data-dir is given twice: pass it before `--` only");
+        if daemon_args
+            .iter()
+            .any(|arg| arg == "--data" || arg.starts_with("--data="))
+        {
+            bail!("daemon arguments after `--`: pass the data directory as --data-dir before `--`");
         }
-        let mut args: Vec<OsString> = Vec::new();
-        if let Some(dir) = data_dir {
-            cli.data_dir = Some(dir.clone());
+        let data_dir = data_dir
+            .clone()
+            .or_else(|| daemon::default_data_dir(env.home.as_deref()))
+            .context("cannot determine the data directory: pass --data-dir, or set HOME")?;
+        let mut listen = None;
+        let mut args = daemon_args.iter();
+        while let Some(arg) = args.next() {
+            let value = match arg.strip_prefix("--listen") {
+                Some("") => args
+                    .next()
+                    .map(String::as_str)
+                    .context("daemon arguments after `--`: --listen needs host:port")?,
+                Some(rest) if rest.starts_with('=') => &rest[1..],
+                _ => continue,
+            };
+            listen = Some(daemon::parse_address(value).context("daemon arguments after `--`")?);
         }
-        let explicit_bind = cli.bind.is_some();
-        cli.config = cli
-            .config
-            .or_else(|| default_config_file(env.xdg_config_home.clone(), env.home.clone()));
-        let config = Config::from_cli(cli, env.xdg_data_home.clone(), env.home.clone())
-            .map_err(anyhow::Error::msg)?;
-        let data_dir = std::path::absolute(&config.data_dir)?;
-        args.extend(["--data-dir".into(), data_dir.clone().into_os_string()]);
-        args.extend(
-            daemon_args
-                .iter()
-                .scan(false, |skip, arg| {
-                    // The data directory goes first, resolved: drop its `--data-dir` from the passed arguments.
-                    let keep = !*skip && arg != "--data-dir" && !arg.starts_with("--data-dir=");
-                    *skip = arg == "--data-dir";
-                    Some(keep.then(|| OsString::from(arg)))
-                })
-                .flatten(),
-        );
         Ok(Self {
-            data_dir,
-            bind: config.bind,
-            explicit_bind,
-            daemon_args: args,
+            data_dir: std::path::absolute(data_dir)?,
+            listen: listen.unwrap_or(DEFAULT_LISTEN),
+            explicit_listen: listen.is_some(),
+            daemon_args: daemon_args.iter().map(OsString::from).collect(),
+            program,
         })
     }
 
-    /// The config of the smoke test's in-process daemon (TST-033): on a random port unless `--bind` was passed.
-    pub(super) fn in_process_config(&self) -> anyhow::Result<Config> {
-        let mut cli = Cli::try_parse_from(
-            std::iter::once(OsString::from("daemon")).chain(self.daemon_args.iter().cloned()),
-        )?;
-        if !self.explicit_bind {
-            cli.bind = Some(SocketAddr::new(self.bind.ip(), 0));
-        }
-        let env = Env::current();
-        Config::from_cli(cli, env.xdg_data_home, env.home).map_err(anyhow::Error::msg)
-    }
-
-    /// The command line of the background daemon: in the tray (DMN-128), exiting rather than waiting when another
-    /// daemon won the lock (DMN-397).
+    /// The daemon's command line: its data directory, `--listen <listen>` unless one was passed, then the arguments
+    /// after `--`.
     #[must_use]
-    pub fn command_line(&self, bind: Option<SocketAddr>) -> Vec<OsString> {
-        let mut line = vec![OsString::from("daemon"), OsString::from("--tray")];
-        if !self.daemon_args.iter().any(|arg| arg == "--no-wait") {
-            line.push("--no-wait".into());
-        }
-        if let Some(bind) = bind {
-            line.extend(["--bind".into(), bind.to_string().into()]);
+    pub fn command_line(&self, listen: Option<SocketAddr>) -> Vec<OsString> {
+        let mut line = vec![
+            OsString::from("--data"),
+            self.data_dir.clone().into_os_string(),
+        ];
+        if let Some(listen) = listen.filter(|_| !self.explicit_listen) {
+            line.extend(["--listen".into(), listen.to_string().into()]);
         }
         line.extend(self.daemon_args.iter().cloned());
         line
     }
 
-    /// The address of the running daemon, after starting one in the background when none runs: on the configured
-    /// address first, so the window's origin (and its `localStorage`) stays the same across restarts, else on a
-    /// random port (ARC-003). A daemon restarting in place (DMN-392), or holding the lock while it starts, is waited
-    /// for, never replaced.
-    pub fn find_or_start(&self) -> anyhow::Result<SocketAddr> {
-        if let Some(info) = self.find()? {
-            note!(
-                "omfp desktop: found the daemon (pid {}) on {}",
-                info.pid,
-                info.addr
-            );
-            return Ok(info.addr);
+    /// The running daemon's address, or the one started in the background when none answers on [`Self::listen`],
+    /// with its token then.
+    pub fn find_or_start(&self) -> anyhow::Result<(SocketAddr, Option<String>)> {
+        let addr = daemon::reachable(self.listen);
+        if addr.port() != 0 && answers(addr) {
+            note!("omfp desktop: found the daemon on {addr}");
+            return Ok((addr, None));
         }
-        // The configured port taken by another program: straight to a random port, so the daemon's log holds no
-        // `cannot listen` error of a start that could only fail.
-        let mut bind = fallback_bind(self.bind, self.explicit_bind, port_in_use(self.bind));
-        if let Some(fallback) = bind {
-            note!(
-                "omfp desktop: {} is taken, starting the daemon on {fallback}",
-                self.bind
-            );
-        }
-        loop {
-            match self.start(bind)? {
-                Started::Ready(addr) => return Ok(addr),
-                Started::Exited(status) => {
-                    // Taken meanwhile, between the check and the daemon's bind.
-                    if bind.is_none()
-                        && let Some(fallback) =
-                            fallback_bind(self.bind, self.explicit_bind, port_in_use(self.bind))
-                    {
-                        note!(
-                            "omfp desktop: {} is taken, starting the daemon on {fallback}",
-                            self.bind
-                        );
-                        bind = Some(fallback);
-                        continue;
-                    }
-                    bail!(
-                        "omfp daemon exited ({status}), see {}",
-                        self.log().display()
-                    );
-                }
+        let started = self.start()?;
+        Ok((started.addr, Some(started.token)))
+    }
+
+    /// The smoke test's daemon (TST-033): a child of this process, on a random port of [`Self::listen`]'s interface
+    /// unless `--listen` was passed, which the caller stops with the window.
+    pub fn start_child(&self) -> anyhow::Result<(Child, Started)> {
+        let mut child = self.spawn(Some(SocketAddr::new(self.listen.ip(), 0)), false)?;
+        match self.wait_ready(&mut child) {
+            Ok(started) => Ok((child, started)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(error)
             }
         }
     }
 
-    /// The running daemon, waiting (at most [`START_DEADLINE`]) for one that holds the data directory's lock but does
-    /// not listen yet, and through a restart in place (DMN-392); `None` only when nothing holds the lock.
-    fn find(&self) -> anyhow::Result<Option<omfp_daemon::DaemonInfo>> {
-        let deadline = Instant::now() + START_DEADLINE;
-        let mut waiting = false;
-        loop {
-            if let Some(info) = omfp_daemon::discover_through_restart(
-                &self.data_dir,
-                omfp_daemon::RESTART_DEADLINE,
-            )? {
-                return Ok(Some(info));
-            }
-            if !omfp_daemon::lock_held(&self.data_dir)? {
-                return Ok(None);
-            }
-            if !waiting {
-                note!(
-                    "omfp desktop: a daemon is starting for {}, waiting for it",
-                    self.data_dir.display()
-                );
-                waiting = true;
-            }
-            if Instant::now() > deadline {
-                bail!(
-                    "the omfp daemon holding {} did not start in {} s, see {}",
-                    self.data_dir.display(),
-                    START_DEADLINE.as_secs(),
-                    self.log().display()
-                );
-            }
-            std::thread::sleep(POLL);
-        }
-    }
-
-    fn log(&self) -> PathBuf {
-        DataDir::new(&self.data_dir).daemon_log()
-    }
-
-    /// Starts `omfp daemon` detached (D-16): its own process group (no terminal signals), stdin `/dev/null`, output
-    /// appended to `<data-dir>/daemon.log`, reaped by a thread of this process while it lives. Waits until a daemon
-    /// runs for the data directory (this one, or another that won a start race).
-    fn start(&self, bind: Option<SocketAddr>) -> anyhow::Result<Started> {
-        if let Some(mode) = create_private_dir(&self.data_dir)
-            .with_context(|| format!("cannot create {}", self.data_dir.display()))?
-        {
-            note!(
-                "omfp desktop: {} was open to other users (mode {mode:o}): its mode is now 0700",
-                self.data_dir.display()
-            );
-        }
-        let path = self.log();
-        let log =
-            open_private_log(&path).with_context(|| format!("cannot open {}", path.display()))?;
-        let mut child = Command::new(std::env::current_exe()?)
-            .args(self.command_line(bind))
-            .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .process_group(0)
-            .spawn()
-            .context("cannot start omfp daemon")?;
+    /// Starts the daemon detached (D-16): its own process group, stdin `/dev/null`, stdout in `daemon.out` and stderr
+    /// appended to `daemon.log` of the data directory, reaped by a thread of this process while it lives. On Linux it
+    /// runs under `omfp daemon --tray` (this executable), which shows it in the system tray (DMN-128).
+    fn start(&self) -> anyhow::Result<Started> {
+        let mut child = self.spawn(None, true)?;
         note!(
             "omfp desktop: started the daemon (pid {}), log in {}",
             child.id(),
-            path.display()
+            daemon::log_file(&self.data_dir).display()
         );
         let started = self.wait_ready(&mut child);
         std::thread::spawn(move || child.wait());
         started
     }
 
+    fn spawn(&self, listen: Option<SocketAddr>, detached: bool) -> anyhow::Result<Child> {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.data_dir)
+            .with_context(|| format!("cannot create {}", self.data_dir.display()))?;
+        let open = |path: &Path, append: bool| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(append)
+                .truncate(!append)
+                .mode(0o600)
+                .open(path)
+                .with_context(|| format!("cannot open {}", path.display()))
+        };
+        let out = open(&daemon::ready_file(&self.data_dir), false)?;
+        let log = open(&daemon::log_file(&self.data_dir), true)?;
+        // The tray (Linux): `omfp daemon --tray` runs the daemon's program as its child and passes its line on.
+        let tray = if cfg!(target_os = "linux") && detached {
+            std::env::current_exe().ok()
+        } else {
+            None
+        };
+        let mut command = match tray {
+            Some(exe) => {
+                let mut command = Command::new(exe);
+                command
+                    .args(["daemon", "--tray"])
+                    .env(daemon::PROGRAM_VARIABLE, &self.program);
+                command
+            }
+            None => Command::new(&self.program),
+        };
+        command
+            .args(self.command_line(listen))
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(log);
+        if detached {
+            command.process_group(0);
+        }
+        command
+            .spawn()
+            .with_context(|| format!("cannot start the daemon {}", self.program.display()))
+    }
+
+    /// Waits until the started daemon prints its line, or fails when it exits first or takes too long.
     fn wait_ready(&self, child: &mut Child) -> anyhow::Result<Started> {
         let deadline = Instant::now() + START_DEADLINE;
+        let ready = daemon::ready_file(&self.data_dir);
+        let log = daemon::log_file(&self.data_dir);
         loop {
-            if let Some(info) = omfp_daemon::discover(&self.data_dir)? {
-                return Ok(Started::Ready(info.addr));
+            let text = std::fs::read_to_string(&ready).unwrap_or_default();
+            if let Some(line) = text.lines().next().filter(|_| text.contains('\n')) {
+                let (addr, token) = daemon::parse_ready(line).with_context(|| {
+                    format!("the daemon printed {line:?}, see {}", log.display())
+                })?;
+                return Ok(Started {
+                    addr: daemon::reachable(addr),
+                    token,
+                });
             }
-            // A child that lost a start race exits while the winner, which holds the lock, is still starting.
-            if let Some(status) = child.try_wait()?
-                && !omfp_daemon::lock_held(&self.data_dir)?
-            {
-                return Ok(Started::Exited(status));
+            if let Some(status) = child.try_wait()? {
+                bail!("the daemon exited ({status}), see {}", log.display());
             }
             if Instant::now() > deadline {
                 bail!(
-                    "omfp daemon did not start in {} s, see {}",
+                    "the daemon did not start in {} s, see {}",
                     START_DEADLINE.as_secs(),
-                    self.log().display()
+                    log.display()
                 );
             }
             std::thread::sleep(POLL);
@@ -250,91 +217,100 @@ impl LocalDaemon {
     }
 }
 
-enum Started {
-    Ready(SocketAddr),
-    Exited(ExitStatus),
-}
-
-/// Where to retry a background daemon that exited without starting (ARC-003): on a random port of the same
-/// interface when the configured port is taken; never when `--bind` was given or the port was already random.
-#[must_use]
-pub fn fallback_bind(bind: SocketAddr, explicit: bool, in_use: bool) -> Option<SocketAddr> {
-    (!explicit && bind.port() != 0 && in_use).then(|| SocketAddr::new(bind.ip(), 0))
-}
-
-fn port_in_use(bind: SocketAddr) -> bool {
-    TcpListener::bind(bind).is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // spec: ARC-003
-    #[test]
-    fn a_taken_configured_port_falls_back_to_a_random_one() {
-        let default = omfp_daemon::config::DEFAULT_BIND;
-        assert_eq!(
-            fallback_bind(default, false, true),
-            Some("127.0.0.1:0".parse().unwrap())
-        );
-        assert_eq!(
-            fallback_bind("0.0.0.0:7420".parse().unwrap(), false, true),
-            Some("0.0.0.0:0".parse().unwrap())
-        );
-        // Another reason to exit, an explicit `--bind`, or a random port already: no retry.
-        assert_eq!(fallback_bind(default, false, false), None);
-        assert_eq!(fallback_bind(default, true, true), None);
-        assert_eq!(
-            fallback_bind("127.0.0.1:0".parse().unwrap(), false, true),
-            None
-        );
-
-        let taken = TcpListener::bind("127.0.0.1:0").unwrap();
-        assert!(port_in_use(taken.local_addr().unwrap()));
-        let free = taken.local_addr().unwrap();
-        drop(taken);
-        assert!(!port_in_use(free));
+    fn plan(data_dir: Option<&str>, args: &[&str]) -> anyhow::Result<LocalDaemon> {
+        let env = Env {
+            home: Some("/home/u".into()),
+        };
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        LocalDaemon::plan(
+            &data_dir.map(PathBuf::from),
+            &args,
+            &env,
+            "omfp-daemon".into(),
+        )
     }
 
-    // spec: ARC-003, DMN-397
+    fn strings(line: &[OsString]) -> Vec<String> {
+        line.iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    // spec: ARC-003
     #[test]
-    fn a_daemon_holding_the_lock_is_waited_for_not_raced() {
+    fn the_daemon_gets_the_data_directory_and_the_arguments_after_the_separator() {
+        let default = plan(None, &[]).unwrap();
+        assert_eq!(
+            default.data_dir,
+            PathBuf::from("/home/u/.local/share/omfp-next")
+        );
+        assert_eq!(default.listen, DEFAULT_LISTEN);
+        assert!(!default.explicit_listen);
+        assert_eq!(
+            strings(&default.command_line(Some("127.0.0.1:0".parse().unwrap()))),
+            [
+                "--data",
+                "/home/u/.local/share/omfp-next",
+                "--listen",
+                "127.0.0.1:0"
+            ]
+        );
+
+        let given = plan(Some("/d"), &["--web", "/web", "--listen=127.0.0.1:7500"]).unwrap();
+        assert_eq!(given.listen, "127.0.0.1:7500".parse().unwrap());
+        assert!(given.explicit_listen);
+        // An explicit --listen is never replaced.
+        assert_eq!(
+            strings(&given.command_line(Some("127.0.0.1:0".parse().unwrap()))),
+            ["--data", "/d", "--web", "/web", "--listen=127.0.0.1:7500"]
+        );
+        assert_eq!(
+            plan(Some("/d"), &["--listen", "[::1]:7600"])
+                .unwrap()
+                .listen,
+            "[::1]:7600".parse().unwrap()
+        );
+
+        assert!(plan(Some("/d"), &["--data", "/e"]).is_err());
+        assert!(plan(Some("/d"), &["--listen"]).is_err());
+        assert!(plan(Some("/d"), &["--listen", "nowhere"]).is_err());
+    }
+
+    // spec: ARC-003, UI-1004
+    #[test]
+    fn a_started_daemon_is_read_from_its_line_and_one_that_exits_fails_with_its_log() {
         let dir = tempfile::tempdir().unwrap();
-        let plan = LocalDaemon {
-            data_dir: dir.path().to_owned(),
-            bind: "127.0.0.1:0".parse().unwrap(),
-            explicit_bind: false,
-            daemon_args: Vec::new(),
+        let script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+            path
         };
-        // Nothing holds the lock: a daemon is to be started.
-        assert_eq!(plan.find().unwrap(), None);
+        let data = dir.path().join("data");
+        let mut daemon = plan(Some(data.to_str().unwrap()), &[]).unwrap();
 
-        // A daemon that holds the lock but does not listen yet (no daemon.json): waited for until it does.
-        let lock = std::fs::File::create(dir.path().join("daemon.lock")).unwrap();
-        lock.lock().unwrap();
-        let finding = std::thread::spawn({
-            let plan = plan.clone();
-            move || plan.find()
-        });
-        let written = dir.path().join("daemon.json.tmp");
-        std::fs::write(
-            &written,
-            format!(r#"{{"addr":"127.0.0.1:9","pid":{}}}"#, std::process::id()),
-        )
-        .unwrap();
-        std::fs::rename(&written, dir.path().join("daemon.json")).unwrap();
-        let found = finding
-            .join()
-            .unwrap()
-            .unwrap()
-            .expect("the daemon holding the lock");
-        assert_eq!(found.addr, "127.0.0.1:9".parse().unwrap());
+        daemon.program = script(
+            "ready",
+            r#"echo "ws://127.0.0.1:7999/api/ws t0k $1" >&2; echo "ws://127.0.0.1:7999/api/ws t0k"; sleep 30"#,
+        );
+        let (mut child, started) = daemon.start_child().unwrap();
+        assert_eq!(started.addr, "127.0.0.1:7999".parse().unwrap());
+        assert_eq!(started.token, "t0k");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let log = std::fs::read_to_string(daemon::log_file(&data)).unwrap();
+        assert!(log.contains("t0k --data"), "{log}");
 
-        // One that exits without ever listening leaves nothing to wait for.
-        std::fs::remove_file(dir.path().join("daemon.json")).unwrap();
-        let finding = std::thread::spawn(move || plan.find());
-        drop(lock);
-        assert_eq!(finding.join().unwrap().unwrap(), None);
+        daemon.program = script("fails", "echo 'cannot listen' >&2; exit 3");
+        let error = daemon.start_child().unwrap_err().to_string();
+        assert!(
+            error.contains("exited") && error.contains("daemon.log"),
+            "{error}"
+        );
     }
 }

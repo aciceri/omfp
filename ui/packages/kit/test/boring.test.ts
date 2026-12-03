@@ -117,7 +117,7 @@ describe("the boring skin", () => {
     const filled = boringRules
       .filter((rule) => /var\(--omfp-(?:primary|tertiary)\)/.test(rule.declarations.get("background") ?? ""))
       .map((rule) => rule.selector);
-    expect(filled).toEqual([`${SKIN} .omfp-voice-meter[data-voice="user"] .omfp-voice-meter__fill`]);
+    expect(filled).toEqual([]);
   });
 
   // spec: UI-795, UI-796, UI-187

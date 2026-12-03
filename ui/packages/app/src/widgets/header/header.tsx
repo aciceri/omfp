@@ -14,6 +14,7 @@ import {
   Button,
   ChatHeader,
   ChatTitle,
+  Chip,
   DialogTrigger,
   Icon,
   IconButton,
@@ -62,6 +63,7 @@ import {
   useReportError,
   useRunningInBackground,
   useSnapshot,
+  useSupports,
   useThreadActions,
   useThreadCost,
   useThreadSummary,
@@ -140,6 +142,7 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
       <PendingRestart threadId={summary.id} view={view} />
       {/* Only while background work runs: the one way to it now that the default view has no Background tab. */}
       <BackgroundBadge threadId={summary.id} />
+      <ApprovalsChip view={view} />
       <ModelSelect
         threadId={summary.id}
         view={view}
@@ -304,6 +307,8 @@ function More({
             {!view.archived && <Compaction threadId={threadId} onDone={close} />}
             {model}
             <ThinkingSelect threadId={threadId} view={view} onChanged={onChanged} />
+            {/* Where the popover stands in for the header (a phone's mode line), it shows the approval mode too. */}
+            {model !== undefined && <ApprovalsChip view={view} />}
             <Chips summary={summary} onDone={close} />
             <div className="omfp-thread-header__actions">
               <Usage threadId={threadId} view={view} />
@@ -867,8 +872,9 @@ function ProcessAction({ threadId, view, onDone }: { threadId: string; view: Hea
 function PendingRestart({ threadId, view }: { threadId: string; view: HeaderView }): ReactNode {
   const call = useCall();
   const report = useReportError();
+  const supported = useSupports("thread.mcp_reconnect");
   const [pending, setPending] = useState(false);
-  if (view.restart === undefined) {
+  if (view.restart === undefined || !supported) {
     return null;
   }
   return (
@@ -888,6 +894,24 @@ function PendingRestart({ threadId, view }: { threadId: string; view: HeaderView
     >
       {view.restart.label}
     </Button>
+  );
+}
+
+/** The thread's approval mode when it is not `yolo` (UI-1052): some tool calls wait for the user. */
+function ApprovalsChip({ view }: { view: HeaderView }): ReactNode {
+  if (view.approvals === undefined) {
+    return null;
+  }
+  return (
+    <Chip
+      tone="warning"
+      icon={<Icon name="circle-alert" />}
+      title={view.approvals.description}
+      aria-label={view.approvals.description}
+      data-testid="approval-mode"
+    >
+      {view.approvals.label}
+    </Chip>
   );
 }
 
@@ -922,11 +946,16 @@ function ConversationActions({ threadId, onDone }: { threadId: string; onDone: (
   );
 }
 
-/** Compact the context, with the summary's focus when the field has one (UI-912), as `:compact` does (UI-910). */
+/** Compact the context, with the summary's focus when the field has one (UI-912), as `:compact` does (UI-910); nothing
+ * when the daemon has no `thread.compact`. */
 function Compaction({ threadId, onDone }: { threadId: string; onDone: () => void }): ReactNode {
   const actions = useThreadActions();
+  const supported = useSupports("thread.compact");
   const [focus, setFocus] = useState("");
   const labels = strings.shell.compaction;
+  if (!supported) {
+    return null;
+  }
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onDone();

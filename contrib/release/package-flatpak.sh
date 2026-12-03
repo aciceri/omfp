@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ENV-065: the Linux desktop download, `omfp-<version>-linux-x86_64.flatpak` (a single-file bundle) in the directory
-# `$1`: contrib/flatpak/io.github.aciceri.omfp.yml on the GNOME 51 runtime, with the desktop build of `omfp` (linked in
-# the dev shell against the runtime's glibc 2.44 and WebKitGTK 4.1 sonames, then pointed at the runtime's loader), the
-# pinned omp's release build (ENV-061) and the web bundle. flatpak-builder and its runtimes use a Flatpak installation
+# `$1`: contrib/flatpak/io.github.aciceri.omfp.yml on the GNOME 51 runtime, with the desktop shell `omfp` (linked in
+# the dev shell against the runtime's glibc 2.44 and WebKitGTK 4.1 sonames, then pointed at the runtime's loader) and
+# beside it the TypeScript daemon: its launcher `omfp-daemon`, Bun's official build, its sources and the web bundle. flatpak-builder and its runtimes use a Flatpak installation
 # of their own, target/flatpak/user (or FLATPAK_USER_DIR when set), never the user's. Inside the dev shell on x86_64
 # Linux (`just package-flatpak`).
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -24,8 +24,12 @@ build_omfp build --features desktop
 install -m 0755 "$root/target/package/release/omfp" "$stage/files/omfp"
 # The runtime's loader and libraries, not the dev shell's store paths.
 patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 --remove-rpath "$stage/files/omfp"
-fetch_omp omp-linux-x64 "$stage/files/omp"
-build_web "$stage/files/web"
+daemon="$stage/files/daemon"
+mkdir -p "$daemon"
+fetch_bun bun-linux-x64 "$daemon/bun"
+stage_daemon "$daemon/lib"
+build_web "$daemon/web"
+write_launcher "$daemon/omfp-daemon" bun lib web
 cp "$root/crates/omfp/icons/icon.png" "$stage/files/icon.png"
 
 flatpak remote-add --user --if-not-exists flathub "$flathub"

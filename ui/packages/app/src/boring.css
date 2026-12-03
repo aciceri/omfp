@@ -35,28 +35,19 @@
   :root[data-skin="boring"]
     :is(
       .omfp-threads__spawned-filter,
-      .omfp-subagents,
+      .omfp-background,
       .omfp-todos,
       .omfp-jobs,
       .omfp-tree,
       .omfp-activity,
       .omfp-mcp,
       .omfp-changes,
-      .omfp-workspace,
-      .omfp-browser
+      .omfp-workspace
     ) {
     font-family: var(--omfp-font-ui);
   }
 
-  :root[data-skin="boring"]
-    :is(
-      .omfp-jobs__action,
-      .omfp-jobs__output,
-      .omfp-mcp__command,
-      .omfp-mcp__path,
-      .omfp-browser__url,
-      .omfp-browser__action code
-    ) {
+  :root[data-skin="boring"] :is(.omfp-jobs__action, .omfp-jobs__output, .omfp-mcp__command, .omfp-mcp__path) {
     font-family: var(--omfp-font-code);
   }
 

@@ -1,0 +1,4 @@
+{"kind":"history","messages":[],"session":{"resumed":false,"session_file":"<root>/sessions/<time>_<uuid>.jsonl","session_id":"<uuid>"}}
+{"kind":"process","state":{"state":"running"}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"command_output","text":"Workspace directories:\n  <root>/workspace (working directory)"}

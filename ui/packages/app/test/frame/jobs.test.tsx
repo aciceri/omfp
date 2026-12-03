@@ -7,8 +7,8 @@ import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { Frame } from "../../src/frame/frame.tsx";
 import { initUrl } from "../../src/frame/init.tsx";
-import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import {
+  DRAFT_THREAD,
   ERRORS,
   type InitApi,
   OPEN_FILES,
@@ -20,7 +20,7 @@ import {
 } from "../../src/sdk/index.ts";
 import { strings } from "../../src/strings/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
-import { jobView, runInfo, thread, workspace } from "../support/fixtures.ts";
+import { DEFAULT_BINDINGS, jobView, runInfo, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
@@ -399,7 +399,7 @@ describe("jobs in the left column", () => {
 });
 
 describe("closing a thread with its runs", () => {
-  // spec: UI-744
+  // spec: UI-744, UI-1023
   test("a conflict listing runs asks once, then repeats the call with the choice; Cancel changes nothing", async () => {
     const test = setup(["widgets.report"]);
     const conflict = new CallError({
@@ -429,6 +429,8 @@ describe("closing a thread with its runs", () => {
       await Promise.resolve();
     });
     expect(test.host.window.get(SELECTED_THREAD)).toBeUndefined();
+    // `t1` was the workspace's only row (`t2` sits under its job): its draft thread keeps the workspace (UI-1023).
+    expect(test.host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w1");
 
     // The row's ×: Keep them running (the job's thread `t2` is under its job, UI-992: `t1` is the only row).
     await test.user.click(screen.getAllByTestId("row-archive-thread")[0] ?? document.body);
@@ -462,6 +464,32 @@ describe("closing a thread with its runs", () => {
     });
     expect(screen.queryByTestId("close-runs-dialog")).toBeNull();
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["busy (conflict)"]);
+  });
+
+  // spec: UI-744
+  test("a conflict listing running subagents asks the same way, naming them", async () => {
+    const test = setup(["widgets.report"]);
+    const conflict = new CallError({
+      kind: "daemon",
+      error: {
+        code: "conflict",
+        message: "runs",
+        details: { runs: [], children: [{ threadId: "c1", title: "Scout" }] },
+      },
+    });
+    act(() => {
+      test.host.commands.run("delete");
+    });
+    await act(async () => {
+      test.client.callsTo("threads.delete")[0]?.reject(conflict);
+      await Promise.resolve();
+    });
+    const dialog = await screen.findByTestId("close-runs-dialog");
+    expect(within(dialog).getByTestId("close-child").textContent).toBe("Scout (subagent)");
+    expect(within(dialog).queryByTestId("close-run")).toBeNull();
+    expect(dialog.textContent).toContain("Its agent started a subagent that still runs.");
+    await test.user.click(within(dialog).getByTestId("close-runs-keep"));
+    expect(test.client.callsTo("threads.delete")[1]?.params).toEqual({ threadId: "t1", jobs: "keep" });
   });
 });
 

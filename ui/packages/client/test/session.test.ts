@@ -239,26 +239,23 @@ describe("session", () => {
     expect(rig.client.model.thread(THREAD)?.state).toEqual(state);
   });
 
-  // spec: PRT-054, DMN-110
+  // spec: PRT-054
   test("transient frames of a followed topic reach their listeners and never the model", () => {
     const [rig, server] = following();
     const seen: unknown[] = [];
     const stop = rig.client.onTransient((frame) => seen.push(frame));
     const revision = rig.client.model.revision;
-    const levels = (topic: string, input: unknown) => ({
-      type: "transient",
-      topic,
-      event: { kind: "live_levels", input, output: 0.5 },
-    });
+    const signal = (topic: string, event: unknown) => ({ type: "transient", topic, event });
+    const live = { kind: "signal", name: "live", data: { phase: "listening" } };
 
-    server.send(levels(THREAD_TOPIC, 0.25));
-    server.send(levels(threadTopic("01OTHER"), 0.25));
-    server.send(levels(THREAD_TOPIC, 3));
-    server.send({ type: "transient", topic: INDEX_TOPIC, event: { kind: "live_levels", input: 0, output: 0 } });
+    server.send(signal(THREAD_TOPIC, live));
+    server.send(signal(threadTopic("01OTHER"), live));
+    server.send(signal(THREAD_TOPIC, { kind: "signal", data: 3 }));
+    server.send(signal(INDEX_TOPIC, live));
     stop();
-    server.send(levels(THREAD_TOPIC, 0.75));
+    server.send(signal(THREAD_TOPIC, { ...live, data: null }));
 
-    expect(seen).toEqual([levels(THREAD_TOPIC, 0.25)]);
+    expect(seen).toEqual([signal(THREAD_TOPIC, live)]);
     expect(rig.client.model.revision).toBe(revision);
     expect(subscribes(server.frames())).toEqual([]);
   });

@@ -200,8 +200,7 @@
     min-inline-size: 0;
   }
 
-  /* The first run's welcome in place of the view (UI-500): centred, one primary action (and the secondary copy of
-     standalone omp's logins, UI-505). */
+  /* The first run's welcome in place of the view (UI-500): centred, one primary action. */
   .omfp-welcome {
     flex: 1 1 auto;
     display: flex;
@@ -228,7 +227,6 @@
   }
 
   .omfp-welcome__why,
-  .omfp-welcome__note,
   .omfp-welcome__keys {
     margin: 0;
     max-inline-size: 36rem;
@@ -260,7 +258,6 @@
     margin-block-start: var(--omfp-s2);
   }
 
-  .omfp-welcome__note,
   .omfp-welcome__keys,
   .omfp-login__note {
     font-size: var(--omfp-fs-xs);
@@ -313,22 +310,6 @@
     overflow-y: auto;
     color: var(--omfp-on-surface-variant);
     font-size: var(--omfp-fs-xs);
-  }
-
-  /* The field of an OAuth sign-in's callback address (UI-761), in the command-output card and the opened-URL toast:
-   * a whole line of its own, the field growing, Send beside it (under it when narrow). */
-  .omfp-oauth-callback {
-    display: flex;
-    flex: 1 0 100%;
-    flex-wrap: wrap;
-    gap: var(--omfp-s2);
-    align-items: end;
-    margin-block-start: var(--omfp-s1);
-  }
-
-  .omfp-oauth-callback .omfp-field {
-    flex: 1 1 16rem;
-    min-inline-size: 0;
   }
 
   /* A link to a thread (UI-046): the state mark before the title sits on the text's line, the title underlined only. */
@@ -1080,6 +1061,27 @@
     vertical-align: middle;
   }
 
+  /* A background command of a thread's agent (UI-1070): small and muted under its thread, the command in code type. */
+  .omfp-threads__job {
+    font-size: var(--omfp-fs-xs);
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-threads__job-icon {
+    margin-inline-end: var(--omfp-s1);
+    vertical-align: middle;
+  }
+
+  .omfp-threads__job-command {
+    font-family: var(--omfp-font-code);
+  }
+
+  /* A named job: its name first, its command after it as secondary text (UI-1076). */
+  .omfp-threads__job-name + .omfp-threads__job-command {
+    margin-inline-start: var(--omfp-s2);
+    color: var(--omfp-on-surface-variant);
+  }
+
   .omfp-threads__spawned-filter[aria-pressed="true"] {
     color: var(--omfp-primary);
   }
@@ -1101,12 +1103,10 @@
     white-space: nowrap;
   }
 
-  /* The subagent roster of omfp:background (UI-271, UI-490): a row per subagent (state mark, name, status, duration,
-   * task, activity), the opened one's transcript in a border box (UI-187) under it with its steer field. */
-  .omfp-subagents,
+  /* omfp:background (UI-271): a row per background job (state mark, id, status, duration, command, last line). */
+  .omfp-background,
   .omfp-todos,
   .omfp-debug,
-  .omfp-browser,
   .omfp-mcp,
   .omfp-changes {
     display: flex;
@@ -1116,7 +1116,7 @@
     font-family: var(--omfp-font-code);
   }
 
-  .omfp-subagents__list,
+  .omfp-background__list,
   .omfp-tree__rows,
   .omfp-activity__list,
   .omfp-changes__files,
@@ -1128,7 +1128,7 @@
     list-style: none;
   }
 
-  .omfp-subagents__row,
+  .omfp-background__row,
   .omfp-jobs__row {
     display: grid;
     align-items: baseline;
@@ -1144,12 +1144,12 @@
     cursor: pointer;
   }
 
-  .omfp-subagents__row {
+  .omfp-background__row {
     grid-template-columns: auto auto auto 1fr;
     inline-size: 100%;
   }
 
-  /* omfp:background (UI-271, UI-490): a row and its stop or cancel button side by side, a subagent's detail under them. */
+  /* omfp:background (UI-271): a row and its stop button side by side. */
   .omfp-background__item,
   .omfp-jobs__item {
     display: flex;
@@ -1163,17 +1163,9 @@
     gap: var(--omfp-s2);
   }
 
-  .omfp-background__head > .omfp-subagents__row {
+  .omfp-background__head > .omfp-background__row {
     flex: 1;
     min-inline-size: 0;
-  }
-
-  .omfp-background__subagent {
-    margin-block-end: var(--omfp-s2);
-  }
-
-  .omfp-background__use {
-    margin: 0 0 var(--omfp-s2);
   }
 
   /* The finished rows' heading with Clear finished, the older ones collapsed under it (UI-641, UI-642). */
@@ -1230,23 +1222,15 @@
 
   .omfp-jobs__row:hover,
   .omfp-jobs__row[aria-expanded="true"],
-  .omfp-subagents__row:hover,
-  .omfp-subagents__row[aria-expanded="true"],
+  .omfp-background__row:hover,
   .omfp-tree__row:hover {
     background: var(--omfp-hover);
   }
 
   .omfp-jobs__name,
-  .omfp-subagents__name {
+  .omfp-background__name {
     font-weight: var(--omfp-fw-strong);
     color: var(--omfp-primary);
-  }
-
-  /* What a background row is (UI-274): `command` or `subagent`, after its id. */
-  .omfp-subagents__name {
-    display: inline-flex;
-    align-items: baseline;
-    gap: var(--omfp-s1);
   }
 
   .omfp-jobs__trigger,
@@ -1261,12 +1245,9 @@
   .omfp-jobs__trigger,
   .omfp-jobs__last,
   .omfp-jobs__muted,
-  .omfp-background__use,
-  .omfp-subagents__status,
-  .omfp-subagents__meta,
-  .omfp-subagents__activity,
-  .omfp-subagents__empty,
-  .omfp-subagents__tool {
+  .omfp-background__status,
+  .omfp-background__meta,
+  .omfp-background__activity {
     font-size: var(--omfp-fs-2xs);
     color: var(--omfp-on-surface-variant);
   }
@@ -1323,34 +1304,19 @@
     color: var(--omfp-on-surface-variant);
   }
 
-  .omfp-subagents__row[data-status="failed"] .omfp-subagents__status {
+  .omfp-background__row[data-status="failed"] .omfp-background__status {
     color: var(--omfp-error);
   }
 
-  .omfp-subagents__task,
-  .omfp-subagents__activity,
-  .omfp-subagents__meta {
+  .omfp-background__task,
+  .omfp-background__activity,
+  .omfp-background__meta {
     grid-column: 2 / -1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .omfp-subagents__lines {
-    display: flex;
-    flex-direction: column;
-    gap: var(--omfp-s2);
-    max-block-size: 24rem;
-    overflow: auto;
-  }
-
-  .omfp-subagents__tool,
-  .omfp-subagents__empty {
-    margin: 0;
-  }
-
-  .omfp-subagents__actions,
-  .omfp-subagents__steer,
   .omfp-tree__label-form {
     display: flex;
     flex-wrap: wrap;
@@ -1359,15 +1325,19 @@
     margin-block-start: var(--omfp-s2);
   }
 
-  .omfp-subagents__steer {
-    flex: 1;
-    margin: 0;
-  }
-
-  .omfp-subagents__steer > .omfp-field,
   .omfp-tree__label-form > .omfp-field {
     flex: 1;
     min-inline-size: 10rem;
+  }
+
+  /* A read-only child's note in place of its composer, with Stop (UI-1065). */
+  .omfp-composer--read-only {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--omfp-s2);
+    color: var(--omfp-on-surface-variant);
+    font-size: var(--omfp-fs-xs);
   }
 
   /* omfp:todos (UI-082): the goal, then a border box per phase (UI-187) holding the kit's todo list (UI-447). */
@@ -1388,43 +1358,10 @@
     color: var(--omfp-primary);
   }
 
-  /* omfp:browser (UI-870..UI-872): a note, then a border box per tab (UI-187): its address and last action on one
-   * line each, cut with an ellipsis, then its latest screenshot as a 10rem thumbnail that opens at full size. */
-  .omfp-browser__note,
-  .omfp-browser__meta,
   .omfp-tree__empty {
     margin: 0;
     font-size: var(--omfp-fs-2xs);
     color: var(--omfp-on-surface-variant);
-  }
-
-  .omfp-browser__url,
-  .omfp-browser__action {
-    display: block;
-    margin: 0 0 var(--omfp-s1);
-    overflow: hidden;
-    font-size: var(--omfp-fs-sm);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .omfp-button.omfp-browser__thumb {
-    block-size: 10rem;
-    min-inline-size: 6rem;
-    max-inline-size: 100%;
-    margin-block-start: var(--omfp-s1);
-    padding: var(--omfp-s1);
-    border-color: var(--omfp-rule);
-    border-radius: var(--omfp-r-card);
-    background: var(--omfp-ctl-bg);
-    cursor: zoom-in;
-  }
-
-  .omfp-browser__img {
-    display: block;
-    max-inline-size: 100%;
-    max-block-size: 100%;
-    object-fit: contain;
   }
 
   /* omfp:debug (UI-946..UI-950): a border box per part of the session; places are path links, values in code. */

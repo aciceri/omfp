@@ -1,0 +1,139 @@
+/**
+ * Models of a thread, kernel side (DMN-943..DMN-945): `thread.models`, `thread.set_model`, `thread.thinking_levels` and
+ * `thread.set_thinking` go to the thread's host (started when needed, `pi/features/models.ts`); a model or thinking level
+ * the host applied is stored (only what was set: a thread never set keeps following the daemon's default model) in the
+ * table `thread_models`, which the host reads back when it starts (`models.thread_choice`, its own thread only), so a
+ * thread keeps its choice across restarts. `threads.create`'s `model` and `thinkingLevel` are stored the same way
+ * before the new thread's host starts (`createdChoice`, `rememberCreatedChoice`), so its first prompt uses them.
+ */
+
+import { join } from "node:path";
+import type { AvailableModels, Empty } from "@omfp/protocol";
+import type { KernelContext } from "../../kernel/context.ts";
+import { Params } from "../../kernel/errors.ts";
+import { LONG_CALL_DEADLINE_MS } from "../../kernel/threads.ts";
+import {
+  isLevel,
+  type ModelChoiceState,
+  ModelHostMethods,
+  STORED_CHOICE_METHOD,
+  type StoredModelChoice,
+} from "../../pi/features/models.ts";
+import { createModelRuntime } from "../../pi/models.ts";
+import { RpcFailure } from "../../rpc.ts";
+
+const MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS thread_models (
+    thread_id TEXT PRIMARY KEY,
+    provider TEXT,
+    model_id TEXT,
+    thinking_level TEXT
+  )`,
+];
+
+/** `threads.create`'s `model` (`provider/id` of pi's catalog) and `thinkingLevel`, checked; `undefined` fields absent. */
+export async function createdChoice(k: KernelContext, params: Params): Promise<Partial<StoredModelChoice>> {
+  const choice: Partial<StoredModelChoice> = {};
+  const model = params.optionalString("model");
+  if (model !== undefined) {
+    const slash = model.indexOf("/");
+    const provider = model.slice(0, slash);
+    const modelId = model.slice(slash + 1);
+    if (slash <= 0 || modelId === "") throw params.invalid("`model` must be `provider/id`");
+    const runtime = await createModelRuntime(join(k.paths.dataDir, "pi-agent"));
+    if (runtime.getModel(provider, modelId) === undefined) throw params.invalid(`unknown model \`${model}\``);
+    choice.provider = provider;
+    choice.modelId = modelId;
+  }
+  const level = params.raw("thinkingLevel");
+  if (level !== undefined && level !== null) {
+    if (typeof level !== "string" || !isLevel(level))
+      throw params.invalid(`unknown thinking level \`${String(level)}\``);
+    choice.thinkingLevel = level;
+  }
+  return choice;
+}
+
+/**
+ * Stores the choice of a thread just created, which its host applies when it starts; a choice without a thinking
+ * level keeps the one the thread already has (a child's, copied from its parent).
+ */
+export function rememberCreatedChoice(k: KernelContext, threadId: string, choice: Partial<StoredModelChoice>): void {
+  if (choice.modelId === undefined && choice.thinkingLevel === undefined) return;
+  k.store.db
+    .query(
+      `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (thread_id) DO UPDATE SET provider = ?2, model_id = ?3, thinking_level = COALESCE(?4, thinking_level)`,
+    )
+    .run(threadId, choice.provider ?? null, choice.modelId ?? null, choice.thinkingLevel ?? null);
+}
+
+/** Gives thread `to`, just created, the stored choice of thread `from`, if any: a child runs its creator's model. */
+export function copyStoredChoice(k: KernelContext, from: string, to: string): void {
+  k.store.db
+    .query(
+      `INSERT OR REPLACE INTO thread_models (thread_id, provider, model_id, thinking_level)
+       SELECT ?2, provider, model_id, thinking_level FROM thread_models WHERE thread_id = ?1`,
+    )
+    .run(from, to);
+}
+
+/** Gives thread `threadId`, just created, thinking level `level` over the choice it got, which its host applies. */
+export function rememberCreatedThinking(k: KernelContext, threadId: string, level: string): void {
+  k.store.db
+    .query(
+      `INSERT INTO thread_models (thread_id, thinking_level) VALUES (?1, ?2)
+       ON CONFLICT (thread_id) DO UPDATE SET thinking_level = ?2`,
+    )
+    .run(threadId, level);
+}
+
+export function installThreadModels(k: KernelContext): void {
+  k.store.migrate("models", MIGRATIONS);
+  const db = k.store.db;
+  const select = db.query<StoredModelChoice, [string]>(
+    "SELECT provider, model_id AS modelId, thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?",
+  );
+  const storeModel = db.query<unknown, [string, string, string, string]>(
+    `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT (thread_id) DO UPDATE SET provider = ?2, model_id = ?3, thinking_level = ?4`,
+  );
+  const storeThinking = db.query<unknown, [string, string]>(
+    `INSERT INTO thread_models (thread_id, thinking_level) VALUES (?1, ?2)
+     ON CONFLICT (thread_id) DO UPDATE SET thinking_level = ?2`,
+  );
+
+  k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
+    const thread = k.threads.require(new Params("thread.models", params).string("threadId"));
+    // Listing checks every provider's login, which may refresh a token over the network.
+    return (await thread.call(ModelHostMethods.list, null, LONG_CALL_DEADLINE_MS)) as AvailableModels;
+  });
+  k.methods.define("thread.set_model", async (params): Promise<Empty> => {
+    const checked = new Params("thread.set_model", params);
+    const thread = k.threads.require(checked.string("threadId"));
+    const choice = { provider: checked.string("provider"), modelId: checked.string("modelId") };
+    const state = (await thread.call(ModelHostMethods.set, choice, LONG_CALL_DEADLINE_MS)) as ModelChoiceState;
+    // Switching models may clamp the thinking level: both are kept as the host applied them.
+    storeModel.run(thread.id, choice.provider, choice.modelId, state.thinkingLevel);
+    return {};
+  });
+  k.methods.define("thread.thinking_levels", async (params) => {
+    const thread = k.threads.require(new Params("thread.thinking_levels", params).string("threadId"));
+    return thread.call(ModelHostMethods.levels, null);
+  });
+  k.methods.define("thread.set_thinking", async (params): Promise<Empty> => {
+    const checked = new Params("thread.set_thinking", params);
+    const thread = k.threads.require(checked.string("threadId"));
+    const level = checked.string("level");
+    const state = (await thread.call(ModelHostMethods.setThinking, { level })) as ModelChoiceState;
+    storeThinking.run(thread.id, state.thinkingLevel);
+    return {};
+  });
+  k.methods.define(STORED_CHOICE_METHOD, (params, call): StoredModelChoice | null => {
+    const threadId = new Params(STORED_CHOICE_METHOD, params).string("threadId");
+    if (call.principal.kind !== "agent" || call.principal.threadId !== threadId) {
+      throw new RpcFailure("unauthorized", `${STORED_CHOICE_METHOD} is for the thread's own host`);
+    }
+    return select.get(threadId);
+  });
+}

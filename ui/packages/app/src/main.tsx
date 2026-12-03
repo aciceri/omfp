@@ -30,7 +30,7 @@ import { isGalleryPath } from "./gallery/params.ts";
 import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
 import { appRoute, takeLaunch } from "./vm/launch.ts";
-import { fragmentLocal, TOKEN_KEY, takeToken } from "./vm/token.ts";
+import { TOKEN_KEY, takeToken } from "./vm/token.ts";
 
 /** The client name recorded as provenance (PRT-033). */
 const CLIENT_NAME = "omfp/web";
@@ -96,9 +96,7 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
 function openHost(token: string): { host: OmfpHost; client: Client } {
   const client = connect({ connector: webSocketConnector(socketUrl()), token, client: CLIENT_NAME });
   const storage = pageStorage();
-  // `#local=1`: this window runs on the daemon's machine (`omfp desktop`, UI-188).
-  const local = fragmentLocal(window.location.hash);
-  const host = createHost(client, storage === undefined ? { local } : { storage, local });
+  const host = createHost(client, storage === undefined ? {} : { storage });
   // `#thread=`, `#workspace=`, `#view=`, `#prompt=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
   // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).
   const launch = takeLaunch({ location: window.location, history: window.history });

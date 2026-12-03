@@ -61,7 +61,7 @@ import {
   useCommand,
   useConversationActions,
   useReportError,
-  useSettings,
+  useSupports,
   useThreadActions,
   useVirtualizer,
   useWindowState,
@@ -201,7 +201,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   /** The view is unpinned far enough above the end to offer jumping back to it (UI-044). */
   const [far, setFar] = useState(false);
   // The same list (and so the same item keys) while only the streaming reply changes (UI-191).
-  const rows = items(state, useSettings().ui.showXdevNotices === true);
+  const rows = items(state);
   const pattern = useMemo(() => searchPattern(query), [query]);
   const matches = useMemo(
     () =>
@@ -254,6 +254,10 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   useSettledAnnouncements(state.settled);
   const threadActions = useThreadActions();
   const reportError = useReportError();
+  // A fork finds its entry in the session tree, then forks there.
+  const forksThreads = useSupports("threads.fork");
+  const readsTree = useSupports("thread.tree");
+  const canFork = forksThreads && readsTree;
   const latestState = useRef(state);
   latestState.current = state;
   // One stable function for every row, so a render does not render the rows again (UI-191).
@@ -301,7 +305,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     aliases: ["fork"],
     scope: "transcript",
     // A context menu offers it on the messages it forks from only (UI-316).
-    enabled: (args) => args === undefined || args.length === 0 || forkable(targetRow(args)) !== undefined,
+    enabled: (args) => canFork && (args === undefined || args.length === 0 || forkable(targetRow(args)) !== undefined),
     run: (args) => {
       const index = forkable(targetRow(args));
       if (index === undefined) {
@@ -820,7 +824,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
                       threadId={threadId}
                       cardKey={`${threadId}/${row.key}`}
                       content={content}
-                      forkIndex={forkIndex(state, row)}
+                      forkIndex={canFork ? forkIndex(state, row) : undefined}
                       turn={turnOf(state, row)}
                       onFork={forkAt}
                       {...(row.kind.type === "message" && row.kind.day !== undefined
@@ -971,6 +975,6 @@ function rowBody(
     case "system":
       return <SystemRowView cardKey={cardKey} row={content.row} />;
     case "notice":
-      return <NoticeRowView threadId={threadId} cardKey={cardKey} row={content.row} />;
+      return <NoticeRowView cardKey={cardKey} row={content.row} />;
   }
 }

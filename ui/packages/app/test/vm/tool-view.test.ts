@@ -5,13 +5,12 @@
 
 import { describe, expect, test } from "bun:test";
 import { type JsonObject, replay, type ThreadEvent, type ToolRun } from "@omfp/core";
-import { isObject } from "../../src/sdk/json.ts";
 import { astMatches } from "../../src/vm/code-intel.ts";
 import { expandedByDefault, type ToolCard, toolCard } from "../../src/vm/tool.ts";
 import { deviceCall, folderPath, ompDiffLines, quietFailure, type ToolView, toolView } from "../../src/vm/tool-view.ts";
 import { card, cards, deviceCard, lspCard, omfpCard, streaming } from "../support/cards.ts";
 import { folder, workspace } from "../support/fixtures.ts";
-import { fixtureEvents, isFrame } from "../widgets/chat/fixtures.ts";
+import { fixtureEvents, isEvent } from "../widgets/chat/fixtures.ts";
 
 function view<K extends ToolView["kind"]>(found: ToolCard, kind: K): Extract<ToolView, { kind: K }> {
   expect(found.view.kind).toBe(kind);
@@ -20,13 +19,11 @@ function view<K extends ToolView["kind"]>(found: ToolCard, kind: K): Extract<Too
 
 /** The `toolcall_end` of call `id`: the model finished writing its arguments. */
 function argumentsEnd(id: string): (event: ThreadEvent) => boolean {
-  return (event) => {
-    if (event.kind !== "omp" || !isFrame("message_update", "toolcall_end")(event) || !isObject(event.frame)) {
-      return false;
-    }
-    const update = event.frame.assistantMessageEvent;
-    return isObject(update) && isObject(update.toolCall) && update.toolCall.id === id;
-  };
+  return (event) =>
+    event.kind === "pi" &&
+    event.event.type === "message_update" &&
+    event.event.assistantMessageEvent.type === "toolcall_end" &&
+    event.event.assistantMessageEvent.toolCall?.id === id;
 }
 
 describe("bash card", () => {
@@ -133,26 +130,14 @@ describe("fetch card (read of a URL)", () => {
 
 describe("edit card", () => {
   // spec: UI-050, UI-051, UI-055
-  test("streaming: the target file from the edit's header, the edit itself and omp's preview of its diff", () => {
+  test("streaming: the target file from the edit's header and the edit itself", () => {
     const running = streaming("edit_tool_calls", "call_edit_1");
     expect(running.status).toBe("running");
     const edit = view(running, "edit");
     expect([edit.path, edit.diff, edit.language]).toEqual(["src/lib.rs", undefined, "rust"]);
     expect(edit.input).toContain("PUT 4.=4:");
-    // omp previews as much of the edit as its preview worker had parsed (omp 19.4 stops previewing once the edit
-    // applies), so the recorded preview's added line is the edit's own line or a prefix of it.
-    const [file] = edit.preview;
-    expect([edit.preview.length, file?.path, file?.rename, file?.error, file?.language]).toEqual([
-      1,
-      "src/lib.rs",
-      undefined,
-      undefined,
-      "rust",
-    ]);
-    expect(file?.diff?.[0]).toEqual({ kind: "del", text: "    left + right", oldLine: 4 });
-    for (const row of file?.diff?.slice(1) ?? []) {
-      expect([row.kind, row.newLine, "    left.saturating_add(right)".startsWith(row.text)]).toEqual(["add", 4, true]);
-    }
+    // No pi event carries a preview of the diff.
+    expect(edit.preview).toEqual([]);
   });
 
   // spec: UI-054, UI-055, UI-051
@@ -180,16 +165,6 @@ describe("edit card", () => {
       path: "src/lib.rs",
       input: "[src/lib.rs#72CA]\nPUT 4.=4:\n+    left.saturating_add(right)\n",
     });
-  });
-
-  // spec: UI-055, UI-051
-  test("recorded: omp's preview shows while the call runs; once it ended, its result replaces the preview", () => {
-    // A refused edit: omp 19.4 previews its diff while it streams; the refusal comes with the result, or with omp's
-    // final preview when that runs before the edit applies.
-    const edit = view(streaming("edit_tool_calls", "call_edit_2"), "edit");
-    expect(edit.preview.map((file) => file.path)).toEqual(["src/lib.rs"]);
-    expect(view(card("edit_tool_calls", "call_edit_2"), "edit").preview).toEqual([]);
-    expect(view(card("edit_tool_calls", "call_edit_1"), "edit").preview).toEqual([]);
   });
 
   // spec: UI-055
@@ -374,7 +349,7 @@ describe("tool commands", () => {
   // spec: UI-915, UI-051, UI-054
   test("recorded: while the model writes the command it is a bash call; the dispatch in its result makes it the tool's", () => {
     const events = fixtureEvents("code_intel_tool_calls");
-    const end = events.findIndex(isFrame("message_update", "toolcall_end"));
+    const end = events.findIndex(isEvent("message_update", "toolcall_end"));
     const [composing] = cards(replay(events.slice(0, end)));
     expect([composing?.toolCallId, composing?.name, composing?.summary]).toEqual([
       "call_ast_grep_1",
@@ -978,7 +953,7 @@ describe("task card", () => {
   // spec: UI-050, UI-051
   test("streaming: each subagent's name, task and live progress", () => {
     const events = fixtureEvents("task_tool_call");
-    const updates = events.flatMap((event, index) => (isFrame("tool_execution_update")(event) ? [index] : []));
+    const updates = events.flatMap((event, index) => (isEvent("tool_execution_update")(event) ? [index] : []));
     const at = (count: number) => {
       const found = cards(replay(events.slice(0, count))).find((candidate) => candidate.toolCallId === "call_task_1");
       return view(found ?? card("task_tool_call", "missing"), "task");
@@ -991,10 +966,13 @@ describe("task card", () => {
         name: "Counter",
         agent: "task",
         task: "Count the functions in src/lib.rs",
+        threadId: undefined,
         status: "pending",
         activity: undefined,
         tools: 0,
         output: undefined,
+        budget: undefined,
+        effort: undefined,
       },
     ]);
     // While its first tool runs, then once it wrote its output.
@@ -1005,6 +983,27 @@ describe("task card", () => {
       tools: 1,
       output: "src/lib.rs defines 2 functions: add and greet.",
     });
+  });
+
+  // spec: UI-1077
+  test("a subagent's budget and effort: the item's until the daemon's progress counts its requests", () => {
+    const args = {
+      tasks: [
+        { name: "A", agent: "task", task: "a", budget: 20, effort: "high" },
+        { name: "B", agent: "task", task: "b" },
+      ],
+    };
+    const given = toolView("task", args, undefined, false);
+    if (given.kind !== "task") throw new Error(given.kind);
+    expect(given.agents.map((agent) => [agent.budget, agent.effort])).toEqual([
+      [{ requests: 0, budget: 20 }, "high"],
+      [undefined, undefined],
+    ]);
+    const progress = [{ id: "A", status: "running", budget: 20, requests: 7, effort: "high" }, { id: "B" }];
+    const output = { text: undefined, images: [], details: { progress } };
+    const live = toolView("task", args, output, false);
+    if (live.kind !== "task") throw new Error(live.kind);
+    expect(live.agents[0]).toMatchObject({ budget: { requests: 7, budget: 20 }, effort: "high" });
   });
 
   // spec: UI-050, UI-051

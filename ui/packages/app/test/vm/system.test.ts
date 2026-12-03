@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { systemMessage, systemNotice } from "../../src/vm/system.ts";
+import { systemMessage } from "../../src/vm/system.ts";
 
 /** The device inventory omp sends the model at startup (`prompts/system/xdev-mount-notice.md`). */
 const INVENTORY = [
@@ -11,6 +11,25 @@ const INVENTORY = [
 ].join("\n");
 
 describe("system records", () => {
+  // spec: AGT-403
+  test("the todo reminder's row starts with what it says, not its <system-reminder> tag", () => {
+    const text = [
+      "<system-reminder>",
+      "You stopped with 2 incomplete todo item(s):",
+      "- Todos",
+      "  - write a test",
+      "</system-reminder>",
+    ].join("\n");
+    const row = systemMessage({
+      role: "custom",
+      customType: "todo_reminder",
+      content: [{ type: "text", text }],
+      display: false,
+    });
+    expect(row?.summary).toBe("You stopped with 2 incomplete todo item(s):");
+    expect(row?.text?.includes("system-reminder")).toBe(false);
+  });
+
   // spec: UI-043
   test("a custom record omp keeps out of its transcript is its first line, the whole text on demand", () => {
     const row = systemMessage({
@@ -92,24 +111,35 @@ describe("system records", () => {
     });
   });
 
-  // spec: UI-043
-  test("omp's tool command mount notice (xdev in 18.x) is a system record; other notices are not", () => {
-    const mounted = systemNotice({
-      type: "notice",
-      data: { level: "info", message: "xd://: mounted ast_edit, debug", source: "xdev" },
+  // spec: UI-043, PRT-100
+  test("the message that tells the agent a background job ended is a system row, shown though it is displayed", () => {
+    const row = systemMessage({
+      role: "custom",
+      customType: "omfp_job",
+      display: true,
+      content: [{ type: "text", text: "Background job j1 (make) completed, exit 0\nbuilt in 3 s" }],
+      details: { jobId: "j1", command: "make", state: "completed", exitCode: 0 },
+      timestamp: 1,
     });
-    expect(mounted).toEqual({ summary: "xd://: mounted ast_edit, debug", text: undefined });
-    expect(systemNotice({ type: "notice", data: { level: "error", message: "mount failed", source: "xdev" } })).toBe(
-      undefined,
-    );
-    const commands = systemNotice({
-      type: "notice",
-      data: { level: "info", message: "Tool commands: added mcp__a; removed mcp__b", source: "toolCommands" },
+    expect(row).toEqual({
+      summary: "Background job j1 (make) completed, exit 0",
+      text: "Background job j1 (make) completed, exit 0\nbuilt in 3 s",
     });
-    expect(commands).toEqual({ summary: "Tool commands: added mcp__a; removed mcp__b", text: undefined });
-    expect(
-      systemNotice({ type: "notice", data: { level: "info", message: "joined", source: "collab" } }),
-    ).toBeUndefined();
-    expect(systemNotice({ type: "manual_compaction_start", data: {} })).toBeUndefined();
+  });
+
+  // spec: AGT-387
+  test("the message that delivers a subagent's result is a system row, expandable to its output", () => {
+    const row = systemMessage({
+      role: "custom",
+      customType: "subagent_result",
+      display: true,
+      content: "Subagent `Alpha` (task) completed in 1.2s:\n\nalpha",
+      details: { id: "Alpha", status: "completed", output: "alpha" },
+      timestamp: 1,
+    });
+    expect(row).toEqual({
+      summary: "Subagent `Alpha` (task) completed in 1.2s:",
+      text: "Subagent `Alpha` (task) completed in 1.2s:\n\nalpha",
+    });
   });
 });

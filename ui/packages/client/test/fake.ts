@@ -5,7 +5,7 @@
  */
 
 import { OMP_VERSION } from "@omfp/core";
-import type { HelloResult, MethodName, ParamsOf } from "@omfp/protocol";
+import { type HelloResult, METHODS, type MethodName, type ParamsOf } from "@omfp/protocol";
 import {
   type CallError,
   type CallMethod,
@@ -198,6 +198,7 @@ export function hello(): HelloResult {
     warnings: [],
     widgetBase: "/widgets/test",
     fileBase: "/files/test",
+    methods: [...METHODS],
     connection: 1,
   };
 }

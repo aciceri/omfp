@@ -6,9 +6,8 @@ import type { ThreadSummary } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { GlobalCommands } from "../../src/frame/commands.tsx";
 import { Toasts } from "../../src/frame/status.tsx";
-import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { ERRORS, type OmfpHost, SELECTED_THREAD, SUCCESSES } from "../../src/sdk/index.ts";
-import { thread, workspace } from "../support/fixtures.ts";
+import { DEFAULT_BINDINGS, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
@@ -61,28 +60,20 @@ describe(":compact", () => {
     expect(test.client.callsTo("thread.compact").map((call) => call.params)).toEqual([{ threadId: "t1" }]);
   });
 
-  // spec: UI-913
-  test("a first word naming a mode sends omp's /compact with it and a neutral toast; snapcompact refuses a focus", async () => {
+  // spec: UI-910
+  test("pi has no compaction modes: every word, omp's mode names too, is the summary's focus", async () => {
     const test = setup();
-    test.client.answers.set("thread.prompt", () => ({ promptId: "req_1", agentInvoked: false }));
-    act(() => {
-      test.host.commands.run("compact", ["Soft", "keep", "the", "plan"]);
-    });
-    await waitFor(() => expect(successes(test.host)).toEqual(["Compacting the context (soft)"]));
-    // omp reports the outcome in the transcript (a skipped compaction too): the toast marks no success.
-    expect(screen.getByTestId("success").dataset.tone).toBe("info");
-    expect(test.client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
-      { threadId: "t1", text: "/compact soft keep the plan" },
-    ]);
+    test.client.answers.set("thread.compact", () => ({ summary: "", firstKeptEntryId: "", tokensBefore: 10 }));
     act(() => {
       test.host.commands.run("compact", ["snapcompact", "the", "plan"]);
     });
-    expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "snapcompact takes no focus: it keeps the history as images, without a summary",
+    await waitFor(() => expect(successes(test.host)).toEqual(["Compacted the context (it held 10 tokens)"]));
+    expect(test.client.callsTo("thread.compact").map((call) => call.params)).toEqual([
+      { threadId: "t1", instructions: "snapcompact the plan" },
     ]);
-    expect(test.client.callsTo("thread.prompt").length).toBe(1);
-    expect(test.client.callsTo("thread.compact")).toEqual([]);
-    expect(test.host.commands.resolve("compact")?.args?.([])).toEqual(["soft", "remote", "snapcompact"]);
+    expect(test.client.callsTo("thread.prompt")).toEqual([]);
+    // The `:` line completes no mode.
+    expect(test.host.commands.resolve("compact")?.args?.([]) ?? []).toEqual([]);
   });
 
   // spec: UI-910
@@ -99,7 +90,21 @@ describe(":compact", () => {
   });
 
   // spec: UI-911
-  test("omp's refusal is an error toast", async () => {
+  test("pi's refusal is an error toast", async () => {
+    const test = setup();
+    act(() => {
+      test.host.commands.run("compact", []);
+    });
+    const [call] = test.client.callsTo("thread.compact");
+    call?.reject(new CallError({ kind: "daemon", error: { code: "internal", message: "the model is overloaded" } }));
+    await waitFor(() =>
+      expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["the model is overloaded (internal)"]),
+    );
+    expect(successes(test.host)).toEqual([]);
+  });
+
+  // spec: UI-1054
+  test("nothing to compact is a neutral toast saying it was skipped, no error", async () => {
     const test = setup();
     act(() => {
       test.host.commands.run("compact", []);
@@ -108,15 +113,14 @@ describe(":compact", () => {
     call?.reject(
       new CallError({
         kind: "daemon",
-        error: { code: "omp_error", message: "Nothing to compact (session too small)" },
+        error: { code: "internal", message: "Nothing to compact (session too small)" },
       }),
     );
     await waitFor(() =>
-      expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-        "Nothing to compact (session too small) (omp_error)",
-      ]),
+      expect(successes(test.host)).toEqual(["Compaction skipped: Nothing to compact (session too small)"]),
     );
-    expect(successes(test.host)).toEqual([]);
+    expect(screen.getByTestId("success").dataset.tone).toBe("info");
+    expect(test.host.window.get(ERRORS)).toEqual([]);
   });
 
   // spec: UI-910

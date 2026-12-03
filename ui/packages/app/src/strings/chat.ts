@@ -17,6 +17,8 @@ export const chat = {
   roleUser: "You",
   roleAssistant: "Assistant",
   steeringMark: "steering",
+  /** Under a reply the user aborted (pi's `aborted` stop), in place of an error. */
+  interruptedReply: "Interrupted",
   thinkingLive: "Thinking…",
   thought: "Thought",
   redactedThinking: "(redacted by the provider)",
@@ -57,6 +59,7 @@ export const chat = {
       running: "running",
       succeeded: "done",
       failed: "failed",
+      interrupted: "interrupted",
     },
     image: "[image]",
     /** The alt text of a result's image (UI-472): `Image 1 of 2 from read /w/plot.png`. */
@@ -81,6 +84,8 @@ export const chat = {
     cwd: (cwd: string) => `in ${cwd}`,
     output: "Output",
     noOutput: "No output",
+    /** The calls a tool made itself (a `codemode` script's, UI-1064): the list's rule and its accessible name. */
+    nestedCalls: (count: number) => (count === 1 ? "1 tool call" : `${count} tool calls`),
     error: "Error",
     edit: "Edit",
     content: "Content",
@@ -118,6 +123,12 @@ export const chat = {
     noAnswer: "no answer",
     noLinks: "No results",
     tools: (count: number) => `${count} ${count === 1 ? "tool call" : "tool calls"}`,
+    /** A `task`'s subagent's model requests against its budget (UI-1077). */
+    budget: (requests: number, budget: number) => `${requests}/${budget} requests`,
+    /** A `task`'s subagent's thinking level (UI-1077). */
+    effort: (effort: string) => `effort ${effort}`,
+    /** A `task`'s subagent opens its child thread (UI-1066). */
+    openThread: (name: string) => `Open the thread of subagent ${name}`,
     context: "Context",
     failed: "The call failed.",
     /** An `ast_edit` with several rewrites: the first one's pattern and how many more (UI-917). */
@@ -129,7 +140,7 @@ export const chat = {
     noIssues: "No issues",
     /** Where omp looks for language servers (UI-918). */
     serverEnvironment:
-      "oh-my-pi starts language servers from the omfp daemon's environment (its PATH), not from your shell: install the server where the daemon runs.",
+      "Language servers start from the omfp daemon's environment (its PATH), not from your shell: install the server where the daemon runs.",
     commands: "Commands run",
     notApplied: "Preview: nothing was changed",
     /** A symbol rename whose call named no old name (UI-919). */
@@ -146,26 +157,38 @@ export const chat = {
     minutes: (minutes: number, seconds: number) => `${minutes.toFixed(0)} min ${seconds.toFixed(0)} s`,
   },
   notice: {
-    compacting: (reason: string, action: string) => `Compacting the context (${reason}, ${action})`,
-    compactingManual: "Compacting the context",
+    /** A compaction under way, by why it started (UI-1074). */
+    compacting: {
+      manual: "Compacting context…",
+      threshold: "Compacting context…",
+      overflow: "Context overflowed, compacting…",
+    },
     compactionFailed: (error: string) => `Compaction failed: ${error}`,
+    /** pi refused a compaction with nothing to do (UI-911). */
+    compactionSkipped: (reason: string) => `Compaction skipped: ${reason}`,
     compactionAborted: "Compaction aborted",
-    compactionSkipped: "Compaction skipped",
-    compactionSkippedBecause: (reason: string) => `Compaction skipped: ${reason}`,
-    compacted: "Context compacted",
-    retrying: (attempt: number, max: number, seconds: number, error: string) =>
-      `Retrying (${attempt}/${max}) in ${seconds.toFixed(1)} s: ${error}`,
-    retrySucceeded: (attempt: number) => `Retry succeeded (attempt ${attempt})`,
-    retryFailed: (attempt: number, error: string) => `Retry failed after ${attempt} attempts: ${error}`,
+    /** A compaction done, with the context's size before and, when pi estimated it, after (compact numbers). */
+    compacted: (before?: string, after?: string) =>
+      before === undefined
+        ? "Context compacted"
+        : after === undefined
+          ? `Context compacted (from ${before} tokens)`
+          : `Context compacted (${before} → ${after} tokens)`,
+    /** The disclosure of a compaction's summary. */
+    compactionSummary: "Summary",
+    /** A transient provider error pi retries (UI-1075). */
+    retrying: (seconds: number, attempt: number, max: number, error: string) =>
+      `Provider error, retrying in ${Number(seconds.toFixed(1))}s (attempt ${attempt}/${max}): ${error}`,
+    retrySucceeded: (attempt: number) =>
+      `Provider error, recovered after ${attempt} ${attempt === 1 ? "retry" : "retries"}`,
+    retryFailed: (attempt: number, error: string) =>
+      `Provider error, gave up after ${attempt} ${attempt === 1 ? "retry" : "retries"}: ${error}`,
     unknownError: "unknown error",
-    sourced: (source: string, message: string) => `${source}: ${message}`,
     extensionError: (path: string, event: string, error: string) => `Extension ${path} failed on ${event}: ${error}`,
-    frameErrorOf: (kind: string, error: string) => `oh-my-pi rejected a ${kind} frame: ${error}`,
-    frameError: (error: string) => `oh-my-pi rejected a frame: ${error}`,
-    unrecognizedOf: (kind: string) => `Unrecognized ${kind} frame`,
-    unrecognized: "Unrecognized frame",
+    unrecognizedOf: (kind: string) => `Unrecognized ${kind} event`,
+    unrecognized: "Unrecognized event",
     /** An `open_url` request without instructions (UI-345). */
-    openUrl: "oh-my-pi asks to open this page in a browser",
+    openUrl: "The agent asks to open this page in a browser",
     /** The command-output card (UI-345) and its opened URLs (UI-347). */
     commandOutput: "Command output",
     openedUrl: "Opened in the browser",
@@ -177,18 +200,16 @@ export const chat = {
     loopbackNote:
       "OAuth sign-ins send the browser back to a loopback address (localhost) on the daemon's host: if the daemon " +
       "runs on another machine, finish the last step in a browser on that machine.",
-    /** UI-347 when a URL's sign-in returns to omp's loopback listener: its address can be pasted (UI-761). */
-    relayNote:
+    /** UI-347 when a URL's sign-in returns to a loopback listener: pi's sign-in prompt takes its address. */
+    pasteNote:
       "OAuth sign-ins send the browser back to a loopback address (localhost) on the daemon's host: if the daemon " +
-      "runs on another machine, that last page fails to load. Paste its address below and omfp hands it to oh-my-pi.",
-    /** The field of a sign-in's callback address (UI-761). */
-    relayLabel: "Paste the address your browser ended on",
-    relayPlaceholder: (callback: string) => `${callback}?code=…`,
-    relayAction: "Send",
-    relayed: "oh-my-pi got the sign-in",
+      "runs on another machine, that last page fails to load. Paste its address where pi asks for it.",
   },
   composer: {
     label: "Message",
+    /** A read-only child's note in place of the composer, before its parent (UI-1065). */
+    readOnly: "read-only: started by",
+    stopReadOnly: "Stop",
     placeholderIdle: "Message (/ for commands)",
     placeholderBusy: "Steer the agent (ctrl+enter queues, ctrl+c interrupts)",
     /** A touch screen has none of those keys (UI-423). */
@@ -202,6 +223,8 @@ export const chat = {
       working: "Working…",
       tool: (name: string) => `Running ${name}`,
       running: "Agent working",
+      /** A question (an approval, `ask`, …) waits for the user (UI-1051), as the header's state says. */
+      awaiting: "Awaiting input",
     },
     /** Composer bar hints after their key chips (UI-148, UI-172). */
     hint: { newline: "newline", leave: "view", interrupt: "interrupt", restore: "restore Ctrl-C draft" },
@@ -248,78 +271,41 @@ export const chat = {
     },
     /** After the `ctrl+c` key chip. */
     interruptHint: "again to abort",
-    /** `/` commands over omp's RPC (UI-975..UI-980). */
+    /** `/` commands of a pi thread (UI-975..UI-980). */
     slash: {
-      /** A routed command's description in the suggestions, by omp's name (UI-976, UI-978). */
+      /** A routed builtin's description in the suggestions, by pi's name (UI-976, UI-978). */
       routed: {
         login: "Log in to a provider (:login)",
         logout: "Log out of a provider (:logout)",
         model: "Pick the thread's model in the header (:model)",
-        compact:
-          "Compact the conversation (:compact), focused on what follows; first soft, remote or snapcompact for that method",
+        compact: "Compact the conversation (:compact), focused on what follows",
         fork: "Fork this conversation into a new thread",
         copy: "Copy the conversation as Markdown (:copy)",
-        export: "Export the conversation as a Markdown file (:export); with a path, oh-my-pi writes HTML on its host",
+        export: "Export the conversation as a Markdown file (:export)",
+        name: "Rename the thread (:rename), to what follows",
         new: "New thread in the current workspace (:new)",
         hotkeys: "Show every key and command (:help)",
         resume: "Pick another thread (:threads)",
-        live: "Start or end live voice on this thread (:live)",
       } as Readonly<Record<string, string>>,
-      /** The argument hints of the routed commands omp does not announce. */
-      routedHints: { login: "[<provider>]", logout: "[<provider>]" } as Readonly<Record<string, string>>,
-      tuiOnly: "Needs oh-my-pi's terminal UI",
-      /** The omfp way, after `tuiOnly`, by omp's name. */
+      /** The argument hints of the routed builtins. */
+      routedHints: { login: "[<provider>]", logout: "[<provider>]", name: "[<title>]" } as Readonly<
+        Record<string, string>
+      >,
+      tuiOnly: "Needs pi's terminal UI",
+      /** The omfp way, after `tuiOnly`, by pi's name. */
       hints: {
-        setup: ":login logs in to a provider",
-        branch: "omfp:tree navigates the session tree",
         tree: "omfp:tree navigates the session tree",
-        delete: ":delete deletes the thread",
-        exit: ":stop stops the thread's process",
-        quit: ":stop stops the thread's process",
-        restart: ":stop then :restart restarts the thread's process",
+        thinking: "the header's menu sets the thinking level",
+        clone: "omfp:tree forks from any message",
+        quit: ":stop stops the thread",
       } as Readonly<Record<string, string>>,
       refused: (name: string, reason: string) => `/${name} was not sent: ${reason}`,
       noArguments: (name: string) => `/${name} was not sent: omfp runs it without arguments`,
       /** A routed command whose window command nothing registered or enabled (no header in the view). */
       unavailable: (name: string) => `/${name}: nothing in this window runs it now`,
-      /** omp answered a `/` prompt with an error (UI-979). */
+      /** pi refused a `/` prompt (UI-979). */
       failed: (name: string, error: string) => `/${name} failed: ${error}`,
     },
-  },
-  /** Live voice (UI-180..UI-189). */
-  live: {
-    start: "Start live voice",
-    end: "End live voice",
-    /** `:live` (UI-108). */
-    toggle: "Start or end live voice (:live)",
-    panel: "Live voice",
-    level: "Voice level",
-    status: {
-      idle: "off",
-      connecting: "connecting",
-      listening: "listening",
-      working: "working",
-      speaking: "speaking",
-      muted: "muted",
-      error: "error",
-    },
-    /** Status line hints after their key chips. */
-    hint: { mute: "mute", unmute: "unmute", end: "end", dismiss: "dismiss" },
-    elsewhere: (client: string) => `in another window (${client})`,
-    /** A prompt was typed in the chat since the session started: the voice does not know it (UI-199). */
-    behind: "chat changed since start",
-    endButton: "End",
-    /** The own panel's mute toggle (UI-182, UI-183): one name, its pressed state says whether it is muted. */
-    mute: "Mute",
-    dismiss: "Dismiss",
-    /** Why the mic button cannot start a session (UI-180). */
-    insecure:
-      "live voice needs a secure page: the browser gives the microphone only to localhost, 127.0.0.1 or HTTPS; open omfp on one of those",
-    unsupported:
-      "live voice needs WebRTC and a microphone, which this window does not offer; live voice in the desktop app needs the daemon on this machine",
-    microphone: (reason: string) => `live voice could not open the microphone: ${reason}`,
-    peer: (reason: string) => `live voice could not set up the call: ${reason}`,
-    stopFailed: (reason: string) => `live voice could not end the session: ${reason}`,
   },
   queue: {
     label: "Queued messages",
@@ -357,7 +343,7 @@ export const chat = {
     recommended: "recommended",
     answerRequired: (question: string) => `Answer \u201c${question}\u201d`,
     answeredElsewhere: (client: string) => `Answered elsewhere by ${client}`,
-    closedByOmp: "Closed by oh-my-pi (timed out or cancelled)",
+    closedByAgent: "Closed by the agent (timed out or cancelled)",
     timeLeft: "Time left",
     dismissClosed: "Dismiss",
   },

@@ -77,8 +77,8 @@ export function BoxRule({ label, level = 3, className, ...props }: BoxRuleProps)
   );
 }
 
-/** Where a tool call is. */
-export type ToolStatus = "running" | "done" | "failed";
+/** Where a tool call is; `interrupted` is a call the user stopped, drawn neutral (`○`), neither ok nor error. */
+export type ToolStatus = "running" | "done" | "failed" | "interrupted";
 
 export interface ToolCardProps extends Omit<HTMLAttributes<HTMLElement>, "title"> {
   status: ToolStatus;
@@ -124,7 +124,7 @@ export function ToolCard({
   const head = (
     <>
       <span className={cx("omfp-tool__label", boxed && "omfp-bbox__label")}>
-        <StateMark state={status} spinner="status" />
+        <StateMark state={status === "interrupted" ? "idle" : status} spinner="status" />
         <span className="omfp-tool__name">{name}</span>
         {arg !== undefined && <span className="omfp-tool__arg">{arg}</span>}
         {meta !== undefined && <span className="omfp-tool__meta">{meta}</span>}

@@ -18,6 +18,8 @@ export function renderThread(ui: ReactNode, events: readonly ThreadEvent[], cloc
   test.host.window.set(SELECTED_THREAD, THREAD);
   const rendered = renderWithHost(clock === undefined ? ui : <ClockContext value={clock}>{ui}</ClockContext>, test);
   test.client.thread(THREAD, events);
+  // The thread's workspace, with the default flavor's methods (word completion).
+  test.client.views(summary(THREAD).workspaceId);
   test.flush();
   return rendered;
 }

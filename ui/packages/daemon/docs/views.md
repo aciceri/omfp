@@ -1,0 +1,74 @@
+# Views and layouts
+
+The window shows one **view** at a time: a layout of widgets declared with `ctx.views.define(id, { title, layout })`
+(omfp://docs/init). Without a declared view the window shows the core's, the header over the chat:
+
+```json
+["col", {}, "omfp:header", ["tabs", { "id": "main" }, "omfp:chat"]]
+```
+
+The default flavor (omfp://docs/flavor) declares a `default` view with `side` tabs holding the empty canvas:
+
+```json
+["row", { "sizes": [3, 1] }, ["col", {}, "omfp:header", ["tabs", { "id": "main" }, "omfp:chat"]], ["tabs", { "id": "side" }, "omfp:canvas"]]
+```
+
+A layout node is a reference (`"omfp:chat"`, a declared widget's name), `[reference, props]`, or
+`[container, props, ...children]` with container `row`, `col`, `tabs` or `stack`; `props.sizes` (optional) gives one
+positive flex weight per child. omfp://schemas/views.json is the manifest's JSON Schema.
+
+## Slots
+
+- **Keep the main slot**, `["tabs", { "id": "main" }, …, "omfp:chat"]`, in every view: the files the user opens and
+  the widgets something reveals become its tabs, after its children. Without it they float in a panel.
+- `["tabs", { "id": "side" }, …]` is where `:widget add` and `views.mount` put side tabs; a view without it gets
+  them at the end of its root container.
+
+## Props every node takes
+
+- `title`: the tab's label (default: the built-in's name, else the reference).
+- `instance`: names the node's state. `useStored` and `useJob` keep state per workspace, instance and key (default
+  instance: the reference), so two nodes of one widget share it unless each gets its own
+  (`["tests", { "instance": "tests-api" }]`). It also names the node in `windows.check_widget`'s report.
+
+## Switching views
+
+The mode line shows the views as tabs (`Default · Review · Ops`); a click, `:view <id>`, `Space v` (fuzzy picker) or
+`] v` / `[ v` switch. The window remembers the view per thread; a new thread and a draft open on the default view.
+From code: `windows.run { command: "view.switch", args: ["<id>"] }`, or `chooseView(host, id)` in a widget.
+
+**Hidden views stay mounted**: the window keeps the 2 views shown most recently before the current one, hidden. Their
+widgets keep React state and DOM, but their effects are cleaned up as on unmount (subscriptions, `useFile` polls,
+timers, `useCommand` commands) and run again when the view shows. Write effects that clean up after themselves and
+refresh when they run again; never rely on an unmount to reset state.
+
+## Live changes
+
+What the user or an agent changes in the layout (`:widget add`, closing a tab, `views.mount`, `views.set`) is a **live
+change**, shown by every window until the init files reload or change their views. Declarations are owned by code:
+what should stay goes into `.omfp/init.ts`. `:view-reset` drops the live changes. Splitters resize for this window
+only.
+
+## Mounts: showing a widget now
+
+Without editing the init file, through `omfp_call` (`workspaceId` defaults to your workspace):
+
+```text
+views.mount { id: "preview", widget: "omfp:web", props: { url: "http://localhost:5173/" } }
+views.mount_update { id: "preview", props: { url: "http://localhost:5173/docs" } }
+views.unmount { id: "preview" }
+```
+
+- `widget` is a reference; `code` is a component's source instead (it becomes the widget `<id>`).
+- `view` picks the view (default: the default view; a new id creates a view showing only the mount — a dashboard).
+- `place`: `side_tab` (last tab of `side`), `main_tab` (last tab of `main`) or `end` (end of the root container);
+  without one, `side_tab` when the view has `side` tabs, else `end`. `panel: true` floats it over every view instead.
+- Mounting an id again replaces it. `views.mount_update` merges `props` (`null` deletes one) or replaces `code`; the
+  widget re-renders in place with its state, so drive a progress or a status this way.
+- The node gets `instance: <id>`. A mount is a live change: declare in `.omfp/init.ts` what should stay; content of one
+  moment of the conversation goes in a card (omfp://docs/cards).
+
+## Reveals
+
+`REVEAL_WIDGET` (omfp://docs/sdk) shows a widget: the view's tab holding it is selected; a view without it opens it as
+a closable tab of the `main` slot after the open files; only a view without a `main` slot floats it in a panel.

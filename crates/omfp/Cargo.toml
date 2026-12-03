@@ -1,13 +1,13 @@
 [package]
 name = "omfp"
-description = "The `omfp` binary (D-15): `omfp daemon` runs the daemon, `omfp theme set` sets the UI theme, `omfp desktop` opens a desktop window."
+description = "The `omfp` desktop shell (D-25): `omfp desktop` opens a window on the TypeScript daemon, `omfp daemon` runs that daemon (`--tray`: in the system tray), `omfp theme set` sets its UI theme."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# The command line's library: the protocol client and the subcommands, used by the binary and its tests.
+# The command line's library, used by the binary and its tests.
 [lib]
 name = "omfp"
 path = "src/lib.rs"
@@ -19,18 +19,21 @@ path = "src/main.rs"
 doc = false
 
 [features]
-# `omfp desktop` (M7): links WebKitGTK (Linux) or WKWebView (macOS, M11) through Tauri; daemon-only builds leave it
-# off. Also `omfp daemon --tray`.
+# `omfp desktop` (M7): links WebKitGTK (Linux) or WKWebView (macOS, M11) through Tauri; a build without it only runs
+# the daemon and talks to it. Also `omfp daemon --tray` (Linux).
 desktop = [
   "dep:tauri",
   "dep:tauri-build",
   "dep:gio",
   "dep:webkit2gtk",
   "dep:gtk",
+  "dep:futures-channel",
+  "dep:rustix",
+  "dep:signal-hook",
+  "dep:png",
   "dep:objc2",
   "dep:objc2-app-kit",
   "dep:objc2-foundation",
-  "dep:png",
   "dep:rusqlite",
   "dep:serde",
 ]
@@ -38,37 +41,30 @@ desktop = [
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-futures.workspace = true
-omfp-core.workspace = true
-omfp-daemon.workspace = true
-omfp-protocol.workspace = true
-# The exchange of `omfp desktop` with the process showing its data directory's windows (UI-225).
+# The exchange of `omfp desktop` with the process showing its data directory's windows (UI-225), the threads of the
+# tray's index.
 serde = { workspace = true, optional = true }
 serde_json.workspace = true
 tauri = { workspace = true, optional = true }
-tokio.workspace = true
-tokio-tungstenite.workspace = true
+tungstenite.workspace = true
 
-# Linux: the settings portal's colour scheme and the status notifier tray over gio's D-Bus API; the page zoom of the
-# window through its WebKitGTK web view (UI-283); web pages as native views over the window's page (UI-682).
+# Linux: the settings portal's colour scheme, the system browser through the desktop portal and the status notifier
+# tray (DMN-128) over gio's D-Bus API; the page zoom of the window through its WebKitGTK web view (UI-283); web pages as
+# native views over the window's page (UI-682); the tray's daemon child, its stop signals and its bus-closed notice.
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-channel = { workspace = true, optional = true }
 gio = { workspace = true, optional = true }
 gtk = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true }
+signal-hook = { workspace = true, optional = true }
 webkit2gtk = { workspace = true, optional = true }
-# The binary's allocator (DMN-366): jemalloc with its background threads gives freed memory back to the system while
-# the daemon idles; glibc's malloc keeps it in its arenas.
-tikv-jemallocator.workspace = true
 
-# macOS (M11, S-15): the menu bar item through Tauri's tray (tray-icon, AppKit's NSStatusItem); the child webviews of
-# the native web views through Tauri's `unstable` API (UI-686; macOS only: on Linux it would move the window's page out
-# of the box the GTK web views overlay, UI-682); the page's notifications through Foundation's user notification center
-# (UI-252); the app icon through AppKit (UI-222); the wait for WebKit's `localStorage` commit at exit through SQLite
-# (UI-250, the daemon's rusqlite).
+# macOS (M11, S-15): the child webviews of the native web views through Tauri's `unstable` API (UI-686; macOS only: on
+# Linux it would move the window's page out of the box the GTK web views overlay, UI-682); the page's notifications
+# through Foundation's user notification center (UI-252); the app icon through AppKit (UI-222); the wait for WebKit's
+# `localStorage` commit at exit through SQLite (UI-250).
 [target.'cfg(target_os = "macos")'.dependencies]
-tauri = { workspace = true, optional = true, features = [
-  "tray-icon",
-  "unstable",
-] }
+tauri = { workspace = true, optional = true, features = ["unstable"] }
 objc2 = { workspace = true, optional = true }
 objc2-app-kit = { workspace = true, optional = true }
 objc2-foundation = { workspace = true, optional = true }
@@ -79,8 +75,8 @@ png = { workspace = true, optional = true }
 tauri-build = { workspace = true, optional = true }
 
 [dev-dependencies]
-rustix.workspace = true
 rusqlite.workspace = true
+rustix.workspace = true
 tempfile.workspace = true
 
 [lints]

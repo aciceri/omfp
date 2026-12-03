@@ -71,9 +71,10 @@ export type ConnectionStatus =
 
 /** The `index` topic: workspaces and thread summaries keyed by id, in id order (ids are ULIDs, so this
  * is creation order), the user's theme (DMN-075; `{ css: null }` until the daemon sends one) and the UI settings of
- * the daemon's config file (DMN-009, UI-097; `{ ui: {}, keymap: [], error: null }` until the daemon sends them), the
- * version of the user's init file (PRT-095; `null` without one), how many models omp can use (PRT-141; `null`
- * until the daemon checked, which `auth.status` asks for) and the running login (DMN-290; `null` when none runs). */
+ * the daemon (UI-097, DMN-1205: what the user's init.ts declares with `settings.set`'s runtime changes; `{ ui: {},
+ * keymap: [], error: null }` until the daemon sends them), the version of the user's init file (PRT-095; `null`
+ * without one), how many models omp can use (PRT-141; `null` until the daemon checked, which `auth.status` asks for)
+ * and the running login (DMN-290; `null` when none runs). */
 export interface Index {
   readonly workspaces: ReadonlyMap<string, Workspace>;
   readonly threads: ReadonlyMap<string, ThreadSummary>;
@@ -219,6 +220,13 @@ export type Subscribed = { ok: true; mode: StartMode } | { ok: false; error: Sub
 /** Read access to the model, as the client exposes it. */
 export interface ModelView {
   readonly connection: ConnectionStatus;
+  /**
+   * The methods the latest `system.hello` listed (`HelloResult.methods`), kept while reconnecting; `undefined` before
+   * the first hello. A host hides what calls a method missing here; the client never sends one.
+   */
+  readonly methods: ReadonlySet<string> | undefined;
+  /** Whether the latest `system.hello` listed `method`; `true` before the first (calls wait for it, then are checked). */
+  supports(method: string): boolean;
   /** The `index` topic's state (empty until its snapshot arrives). */
   readonly index: Index;
   /** Subscribed threads that received their snapshot. */
@@ -328,6 +336,8 @@ function applyViewsEvent(views: ViewsState, event: ViewsEvent): ViewsState {
       return { ...views, manifest: event.manifest ?? null, error: event.error ?? null };
     case "views_widgets":
       return { ...views, widgets: event.widgets };
+    case "views_methods":
+      return { ...views, methods: event.methods };
     case "views_keymap":
       return { ...views, keymap: event.keymap, keymapError: event.error ?? null };
     case "views_init":
@@ -459,6 +469,7 @@ const SNAPSHOTS: { [K in KeyedKind]: (state: unknown, previous: Keyed[K] | undef
 /** The client's state. Mutated only by the session (and by tests); hosts read it through {@link ModelView}. */
 export class Model implements ModelView {
   #connection: ConnectionStatus = { kind: "connecting" };
+  #methods: ReadonlySet<string> | undefined;
   #index: Index = EMPTY_INDEX;
   readonly #data: { [K in KeyedKind]: ReadonlyMap<string, Keyed[K]> } = {
     thread: new Map(),
@@ -528,9 +539,20 @@ export class Model implements ModelView {
     return dirty;
   }
 
+  get methods(): ReadonlySet<string> | undefined {
+    return this.#methods;
+  }
+
+  supports(method: string): boolean {
+    return this.#methods === undefined || this.#methods.has(method);
+  }
+
   setConnection(status: ConnectionStatus): void {
     if (!jsonEqual(this.#connection, status)) {
       this.#connection = status;
+      if (status.kind === "connected" && !sameMethods(this.#methods, status.hello.methods)) {
+        this.#methods = new Set(status.hello.methods);
+      }
       this.#dirty.connection = true;
       this.#revision += 1;
     }
@@ -742,6 +764,7 @@ export class Model implements ModelView {
         break;
       case "views_manifest":
       case "views_widgets":
+      case "views_methods":
       case "views_keymap":
       case "views_init":
       case "widget_stored":
@@ -789,4 +812,9 @@ export class Model implements ModelView {
     this.#revision += 1;
     return "applied";
   }
+}
+
+/** Whether `known` holds exactly `listed`. */
+function sameMethods(known: ReadonlySet<string> | undefined, listed: readonly string[]): boolean {
+  return known !== undefined && known.size === new Set(listed).size && listed.every((method) => known.has(method));
 }

@@ -81,8 +81,6 @@ export type KeyGroup = (typeof KEY_GROUPS)[number];
 const COMMAND_GROUPS: Readonly<Record<string, KeyGroup>> = {
   "threads.toggle": "views",
   "threads.collapse": "views",
-  "live.voice": "commands",
-  "live.toggle": "threads",
   "view.focus": "navigation",
   "view.leave": "navigation",
 };

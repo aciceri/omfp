@@ -1,0 +1,114 @@
+/**
+ * One pi agent session for a thread host (#396), built from its `ThreadInit`: the model runtime reads the credentials
+ * of the daemon's `agentDir` only (no `models.json`, no catalog refresh), settings live in memory (pi's automatic
+ * compaction and retries as the init says, AGT-434, AGT-435), and the session resumes the newest file of the thread's
+ * own session directory or starts one there. An inline extension `omfp` installs the thread features (`feature.ts`,
+ * `features/index.ts`): their tools, commands and hooks. A child thread `task` started (AGT-422) gets its agent kind's
+ * prompt appended to pi's system prompt, and the kind's `tools` as its whole tool set when it lists them.
+ */
+
+import { existsSync } from "node:fs";
+import {
+  type AgentSession,
+  createAgentSession,
+  createCodemodeExtension,
+  DefaultResourceLoader,
+  type ExtensionError,
+  type ExtensionUIContext,
+  type ModelRuntime,
+  SessionManager,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import type { ModelChoice, ThreadReady } from "../contracts.ts";
+import { loadFauxModel } from "./faux.ts";
+import type { ThreadFeature, ThreadHostContext } from "./feature.ts";
+import { createModelRuntime } from "./models.ts";
+
+/** A created session, not bound to its host UI yet (see `bindThreadSession`). */
+export interface ThreadSession {
+  session: AgentSession;
+  ready: ThreadReady;
+}
+
+/**
+ * pi's search tools (AGT-410), added to its default tools (`read`, `bash`, `edit`, `write`) of a thread's session,
+ * also a child's whose agent kind lists no tools; as modifiers, they also reach a resumed session whose recorded
+ * tools lack them. They run `rg` and `fd` from `PATH`: with `PI_OFFLINE` pi never downloads them.
+ */
+export const SEARCH_TOOLS: readonly string[] = ["+grep", "+find", "+ls"];
+
+/**
+ * pi's `codemode` tool (AGT-412): a script calling the session's other tools, each call through the session's hooks
+ * (approvals included). pi registers it inactive; this modifier activates it, as `SEARCH_TOOLS` do theirs.
+ */
+const CODEMODE_TOOL = "+codemode";
+
+/** Creates the session of `host.init`, its inline extension installing `features` in order. */
+export async function createThreadSession(
+  host: ThreadHostContext,
+  features: readonly ThreadFeature[],
+): Promise<ThreadSession> {
+  const init = host.init;
+  const modelRuntime = await createModelRuntime(init.agentDir);
+  const model = await resolveModel(modelRuntime, init.model);
+  const { maxDelayMs, ...retry } = init.retry;
+  const settingsManager = SettingsManager.inMemory({
+    compaction: init.compaction,
+    retry: maxDelayMs === undefined ? retry : { ...retry, maxAgentDelayMs: maxDelayMs },
+  });
+  const resourceLoader = new DefaultResourceLoader({
+    cwd: init.cwd,
+    agentDir: init.agentDir,
+    settingsManager,
+    extensionFactories: [
+      // Only with `agents.codemode`: unregistered, a resumed session that had it activated cannot keep it.
+      ...(init.codemode ? [{ name: "codemode", factory: createCodemodeExtension() }] : []),
+      {
+        name: "omfp",
+        factory: (pi) => {
+          for (const feature of features) feature.extension?.(pi, host);
+        },
+      },
+    ],
+    ...(init.agent === undefined || init.agent.prompt === ""
+      ? {}
+      : { appendSystemPromptOverride: (base: string[]) => [...base, init.agent?.prompt ?? ""] }),
+  });
+  await resourceLoader.reload();
+  const sessionManager = SessionManager.continueRecent(init.cwd, init.sessionDir);
+  const sessionFile = sessionManager.getSessionFile();
+  if (sessionFile === undefined) throw new Error(`no session file in ${init.sessionDir}`);
+  // pi writes a new session's file with its first message, so an existing file is a resumed session.
+  const resumed = existsSync(sessionFile);
+  const { session } = await createAgentSession({
+    cwd: init.cwd,
+    agentDir: init.agentDir,
+    modelRuntime,
+    model,
+    settingsManager,
+    resourceLoader,
+    sessionManager,
+    tools: init.agent?.tools ?? [...SEARCH_TOOLS, ...(init.codemode ? [CODEMODE_TOOL] : [])],
+  });
+  return { session, ready: { sessionId: session.sessionId, sessionFile, resumed } };
+}
+
+/**
+ * Binds the session's extensions to the host, which emits `session_start` to them. Dialogs are not wired to the
+ * windows yet: they answer what pi's own no-op context answers (cancelled), presentation calls do nothing.
+ */
+export async function bindThreadSession(
+  session: AgentSession,
+  onError: (error: ExtensionError) => void,
+): Promise<void> {
+  // Before binding, the runner holds pi's no-op context; a copy of it, theme included, is the host's context.
+  const uiContext: ExtensionUIContext = { ...session.extensionRunner.getUIContext() };
+  await session.bindExtensions({ uiContext, mode: "rpc", onError });
+}
+
+async function resolveModel(runtime: ModelRuntime, choice: ModelChoice) {
+  if ("faux" in choice) return loadFauxModel(runtime, choice.faux);
+  const model = runtime.getModel(choice.provider, choice.id);
+  if (model === undefined) throw new Error(`unknown model ${choice.provider}/${choice.id}`);
+  return model;
+}

@@ -8,10 +8,10 @@ import { compactNumber } from "@omfp/kit";
 import type { CloseJobs, RunInfo } from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
-import { type CompactMode, compactPrompt, tokensBefore, UNFOCUSED_MODE } from "../vm/compaction.ts";
+import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
 import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
-import { displayTitle } from "../vm/threads.ts";
+import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
 import { messageEntryId } from "../vm/tree.ts";
 import { adoptDraftView, dropDraftView } from "../vm/view-choices.ts";
 import { currentWorkspaceId as workspaceOf } from "../vm/workspaces.ts";
@@ -49,13 +49,12 @@ export interface ThreadActions {
    * for retry. */
   sendDraft(): Promise<boolean>;
   /**
-   * The draft thread's mic (UI-023, UI-180): opens the microphone at once, then, once `ready` resolves (the images
-   * being read are in), creates the daemon thread as {@link ThreadActions.sendDraft} does — the draft's message, if
-   * any, its first one — and starts a live session on it (`useLive`'s `start`). A draft left or replaced by another
-   * workspace's meanwhile creates nothing. A failure before the thread exists is reported and keeps the draft; once it
-   * exists, the thread's live panel shows it (UI-186).
+   * Creates the daemon thread as {@link ThreadActions.sendDraft} does — the draft's message, if any, its first one,
+   * an empty draft too — then selects it; resolves to its id, `undefined` when that failed (reported, the draft kept).
+   * `created` hears of the thread before it is selected. A window module's draft button uses it (the live voice's mic
+   * makes the thread to talk to, UI-023).
    */
-  startDraftLive(ready?: Promise<unknown>): Promise<void>;
+  createDraft(created?: (threadId: string) => void): Promise<string | undefined>;
   archive(threadId: string): Promise<void>;
   unarchive(threadId: string): Promise<void>;
   /** Immediately deletes the thread and its history, keeping its workspace (UI-026). */
@@ -78,14 +77,11 @@ export interface ThreadActions {
    */
   forkAtMessage(threadId: string, message: { role: string; timestamp?: number | null }): Promise<string | undefined>;
   /**
-   * Has omp compact the thread's context, with `instructions` (trimmed; blank: none) as the focus of its summary, then
-   * shows a success toast (UI-910, UI-911). Without `mode` through `thread.compact`; with one (`soft`, `remote`,
-   * `snapcompact`, which takes no focus) by sending omp's `/compact <mode> [focus]` as a prompt, whose outcome omp
-   * reports in the transcript: a neutral toast then says it started (UI-913). Refused with an error toast while the
-   * thread works (its summary is not settled); a failure is reported. Resolves to whether omp compacted (with a mode:
-   * took the command).
+   * Has pi compact the thread's context (`thread.compact`), with `instructions` (trimmed; blank: none) as the focus of
+   * its summary, then shows a success toast (UI-910, UI-911). Refused with an error toast while the thread works (its
+   * summary is not settled); a failure is reported. Resolves to whether pi compacted.
    */
-  compact(threadId: string, instructions?: string, mode?: CompactMode): Promise<boolean>;
+  compact(threadId: string, instructions?: string): Promise<boolean>;
 }
 
 /** The message of a failed call or any thrown value; a daemon error carrying omp's stderr tail (a failed start,
@@ -96,6 +92,14 @@ export function errorMessage(error: unknown): string {
   }
   const tail = error instanceof CallError ? stderrTail(error) : undefined;
   return tail === undefined ? error.message : `${error.message}\n${tail}`;
+}
+
+/** The daemon's own message of a failed call, without its code; any other error's message. */
+export function daemonMessage(error: unknown): string {
+  if (error instanceof CallError && error.failure.kind === "daemon") {
+    return error.failure.error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** The `stderrTail` of a daemon error's details, trimmed; `undefined` when it has none. */
@@ -113,6 +117,10 @@ let lastErrorKey = 0;
 
 /** Adds `error` to the window's error list, as its own entry even when the message repeats, and its messages (UI-521). */
 export function reportError(host: OmfpHost, error: unknown): void {
+  // A call the daemon does not offer was never sent: nothing went wrong that the user could act on.
+  if (error instanceof CallError && error.failure.kind === "unsupported") {
+    return;
+  }
   const text = errorMessage(error);
   lastErrorKey += 1;
   const key = lastErrorKey;
@@ -133,7 +141,7 @@ export function reportSuccess(host: OmfpHost, text: string, undo?: () => void): 
   host.notices.remember("success", text);
 }
 
-/** A user action omp took whose outcome shows elsewhere (UI-913): as {@link reportSuccess}, but a neutral toast. */
+/** A user action taken whose outcome shows elsewhere (UI-1054): as {@link reportSuccess}, but a neutral toast. */
 export function reportTaken(host: OmfpHost, text: string): void {
   host.window.set(SUCCESSES, (shown) => [...shown, { key: (shown.at(-1)?.key ?? 0) + 1, text, tone: "info" as const }]);
   host.announcer.announce(text);
@@ -156,18 +164,13 @@ export function useReportSuccess(): (text: string) => void {
   return useMemo(() => (text: string) => reportSuccess(host, text), [host]);
 }
 
-/** Opening and copying a URL omp opened on the daemon's host (UI-346, UI-347), and relaying the address its OAuth
- * sign-in ended on (UI-761). */
+/** Opening and copying a URL omp opened on the daemon's host (UI-346, UI-347). */
 export interface UrlActions {
   /** Opens `url` in a new tab of this browser, without access to this window. */
   open(url: string): void;
   /** Copies `url` to the clipboard with a success toast (UI-520); a refusal (or no clipboard: a page served over plain
    * HTTP from another machine) goes to the error list. */
   copy(url: string): void;
-  /** Hands `pasted`, the address a browser ended on after an OAuth sign-in omp started (thread `threadId`'s, else the
-   * running login's), to omp's loopback listener through the daemon (`oauth.callback`, PRT-212): `true` with a
-   * success toast once omp took it, else `false` with the daemon's refusal in the error list. */
-  relay(threadId: string | undefined, pasted: string): Promise<boolean>;
 }
 
 export function useUrlActions(): UrlActions {
@@ -192,17 +195,6 @@ export function useUrlActions(): UrlActions {
             (error: unknown) => reportError(host, error),
           );
       },
-      relay: (threadId, pasted) =>
-        host.client.call("oauth.callback", threadId === undefined ? { url: pasted } : { threadId, url: pasted }).then(
-          () => {
-            reportSuccess(host, strings.chat.notice.relayed);
-            return true;
-          },
-          (error: unknown) => {
-            reportError(host, error);
-            return false;
-          },
-        ),
     }),
     [host],
   );
@@ -244,12 +236,25 @@ function discardDraft(host: OmfpHost): void {
   }
 }
 
+/** {@link ThreadActions.openDraft}. */
+function openDraft(host: OmfpHost, workspaceId: string): void {
+  const { window } = host;
+  const current = window.get(DRAFT_THREAD);
+  // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
+  if (current?.workspaceId !== workspaceId) {
+    window.set(VIEW_CHOICES, dropDraftView);
+  }
+  // A new object each time: the draft's composer takes the focus again.
+  window.set(DRAFT_THREAD, { ...current, workspaceId });
+  window.set(SELECTED_THREAD, undefined);
+}
+
 /**
  * Creates the daemon thread of the draft with its message (text, images or both) as the first one, then selects it;
- * resolves to its id. Without a message nothing is created, unless `empty` (the draft's mic). A failed creation keeps
- * the draft; a failed first prompt carrying a surviving thread ID transfers the unsent draft there for retry. Failures
- * are reported. {@link DRAFT_CREATING} holds the draft read-only meanwhile, also once the mic's live start ended.
- * `created` hears of the thread before it is selected (the mic's start keeps its session for it).
+ * resolves to its id. Without a message nothing is created, unless `empty` ({@link ThreadActions.createDraft}). A
+ * failed creation keeps the draft; a failed first prompt carrying a surviving thread ID transfers the unsent draft
+ * there for retry. Failures are reported. {@link DRAFT_CREATING} holds the draft read-only meanwhile. `created` hears
+ * of the thread before it is selected.
  */
 async function createFromDraft(
   host: OmfpHost,
@@ -312,22 +317,32 @@ function adoptView(host: OmfpHost, draft: DraftThread, threadId: string): void {
   }
 }
 
-/** The runs a `conflict` of `threads.archive` or `threads.delete` lists (PRT-208); `undefined` for another failure. */
-function conflictRuns(error: unknown): readonly RunInfo[] | undefined {
+/**
+ * The runs and the running child threads a `conflict` of `threads.archive` or `threads.delete` lists (PRT-208,
+ * AGT-424); `undefined` for another failure, or a conflict listing neither.
+ */
+function conflictWork(error: unknown): Pick<CloseRequest, "runs" | "children"> | undefined {
   if (!(error instanceof CallError) || error.failure.kind !== "daemon" || error.failure.error.code !== "conflict") {
     return undefined;
   }
   const { details } = error.failure.error;
-  const runs = isObject(details) ? details.runs : undefined;
+  if (!isObject(details)) return undefined;
   // The daemon's `RunInfo`s (PRT-208).
-  return Array.isArray(runs) && runs.length > 0 ? (runs as RunInfo[]) : undefined;
+  const runs = Array.isArray(details.runs) ? (details.runs as RunInfo[]) : [];
+  const children = (Array.isArray(details.children) ? details.children : []).flatMap((child) =>
+    isObject(child) && typeof child.threadId === "string"
+      ? [{ threadId: child.threadId, title: typeof child.title === "string" ? child.title : "" }]
+      : [],
+  );
+  return runs.length > 0 || children.length > 0 ? { runs, children } : undefined;
 }
 
 /**
  * Archives or deletes `threadId` (UI-026) — every entry point goes through here — with `jobs` saying what becomes of
- * the commands its agent started (PRT-208). Without `jobs`, a `conflict` listing them asks the frame's dialog
- * ({@link CLOSE_THREAD}, UI-744), which calls again with the choice; any other failure is reported. The window forgets
- * the thread once it is closed.
+ * the commands its agent started and its running child threads (PRT-208, AGT-424). Without `jobs`, a `conflict`
+ * listing them asks the frame's dialog ({@link CLOSE_THREAD}, UI-744), which calls again with the choice; any other
+ * failure is reported. The window forgets the thread once it is closed; when the window showed it, it shows the next
+ * thread of its workspace instead, else the workspace's draft thread, so the workspace and its view stay (UI-1023).
  */
 export async function closeThread(
   host: OmfpHost,
@@ -335,15 +350,25 @@ export async function closeThread(
   threadId: string,
   jobs?: CloseJobs,
 ): Promise<void> {
+  const { index } = host.frames.getSnapshot();
+  const workspaceId = index.threads.get(threadId)?.workspaceId;
+  // From the index before the call: the closed thread's place in its workspace.
+  const next = selectionAfterClosing(index.threads.values(), threadId);
   try {
     await host.client.call(method, jobs === undefined ? { threadId } : { threadId, jobs });
+    const shown = host.window.get(SELECTED_THREAD) === threadId;
     forget(host, threadId);
+    if (shown && next !== undefined) {
+      host.window.set(SELECTED_THREAD, next);
+    } else if (shown && workspaceId !== undefined && host.window.get(DRAFT_THREAD) === undefined) {
+      openDraft(host, workspaceId);
+    }
   } catch (error) {
-    const runs = jobs === undefined ? conflictRuns(error) : undefined;
-    if (runs === undefined) {
+    const work = jobs === undefined ? conflictWork(error) : undefined;
+    if (work === undefined) {
       reportError(host, error);
     } else {
-      host.window.set(CLOSE_THREAD, { method, threadId, runs });
+      host.window.set(CLOSE_THREAD, { method, threadId, ...work });
     }
   }
 }
@@ -390,31 +415,10 @@ export function threadActions(host: OmfpHost): ThreadActions {
       }
       window.set(SELECTED_THREAD, threadId);
     },
-    openDraft: (workspaceId) => {
-      const current = window.get(DRAFT_THREAD);
-      // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
-      if (current?.workspaceId !== workspaceId) {
-        window.set(VIEW_CHOICES, dropDraftView);
-      }
-      // A new object each time: the draft's composer takes the focus again.
-      window.set(DRAFT_THREAD, { ...current, workspaceId });
-      window.set(SELECTED_THREAD, undefined);
-    },
+    openDraft: (workspaceId) => openDraft(host, workspaceId),
     discardDraft: () => discardDraft(host),
     sendDraft: async () => (await createFromDraft(host, false)) !== undefined,
-    startDraftLive: (ready) => {
-      const workspaceId = window.get(DRAFT_THREAD)?.workspaceId;
-      return host.live.start({
-        create: async ({ running, created }) => {
-          await ready;
-          // A start ended meanwhile (the mic pressed again, another thread or draft shown, the page left) creates nothing.
-          return running() ? createFromDraft(host, true, created) : undefined;
-        },
-        fail: (message) => reportError(host, message),
-        // The draft the mic was pressed in: not another workspace's opened since, nor dismissed.
-        shown: () => workspaceId !== undefined && window.get(DRAFT_THREAD)?.workspaceId === workspaceId,
-      });
-    },
+    createDraft: (created) => createFromDraft(host, true, created),
     archive: (threadId) => closeThread(host, "threads.archive", threadId),
     unarchive: (threadId) => attempt(() => client.call("threads.unarchive", { threadId })),
     remove: (threadId) => closeThread(host, "threads.delete", threadId),
@@ -440,7 +444,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
         return undefined;
       }
     },
-    compact: (threadId, instructions, mode) => compactThread(host, threadId, instructions, mode),
+    compact: (threadId, instructions) => compactThread(host, threadId, instructions),
   };
 }
 
@@ -456,30 +460,15 @@ async function forkThread(host: OmfpHost, threadId: string, entryId: string | un
   }
 }
 
-async function compactThread(
-  host: OmfpHost,
-  threadId: string,
-  instructions: string | undefined,
-  mode: CompactMode | undefined,
-): Promise<boolean> {
+async function compactThread(host: OmfpHost, threadId: string, instructions: string | undefined): Promise<boolean> {
   const text = strings.shell.compaction;
-  // omp would abort the running turn and resume it after the summary: the window leaves the turn alone (UI-910).
+  // Compacting would abort the running turn: the window leaves the turn alone (UI-910).
   if (host.frames.getSnapshot().index.threads.get(threadId)?.settled === false) {
     reportError(host, text.busy);
     return false;
   }
   const focus = instructions?.trim() ?? "";
-  if (mode === UNFOCUSED_MODE && focus !== "") {
-    reportError(host, text.noFocus(mode));
-    return false;
-  }
   try {
-    if (mode !== undefined) {
-      // omp's RPC `compact` takes no mode; its `/compact` builtin, sent as a prompt, does (UI-913).
-      await host.client.call("thread.prompt", { threadId, text: compactPrompt(mode, focus) });
-      reportTaken(host, text.started(mode));
-      return true;
-    }
     const result = await host.client.call("thread.compact", {
       threadId,
       ...(focus === "" ? {} : { instructions: focus }),
@@ -488,7 +477,13 @@ async function compactThread(
     reportSuccess(host, text.compacted(before === undefined ? undefined : compactNumber(before)));
     return true;
   } catch (error) {
-    reportError(host, error);
+    // Nothing to compact is pi's skip, not a failure (UI-911): a neutral toast, the transcript's row says it too.
+    const reason = error instanceof CallError && error.failure.kind === "daemon" ? error.failure.error.message : "";
+    if (isSkippedCompaction(reason)) {
+      reportTaken(host, strings.chat.notice.compactionSkipped(reason));
+    } else {
+      reportError(host, error);
+    }
     return false;
   }
 }

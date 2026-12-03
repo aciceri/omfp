@@ -19,6 +19,7 @@ import { flushSync } from "react-dom";
 import { THREADS_ATTRIBUTE } from "../keymap/handler.ts";
 import {
   DRAFT_THREAD,
+  REVEAL_WIDGET,
   SELECTED_THREAD,
   useCommand,
   useHost,
@@ -78,21 +79,27 @@ function focusColumn(column: HTMLElement | null): void {
   }
 }
 /**
- * The left column as a drawer (UI-201, UI-204): it closes when a thread or a draft is selected, on Escape, on a press
- * in the frame outside it (overlays such as menus and dialogs are not in the frame), and when the breakpoint changes.
- * Opening moves the focus to the selected thread (else the first row); closing with the focus inside returns it to the
- * strip's toggle.
+ * The left column as a drawer (UI-201, UI-204): it closes when a thread or a draft is selected, when a widget is
+ * revealed (it shows behind the drawer, UI-1072), on Escape, on a press in the frame outside it (overlays such as menus
+ * and dialogs are not in the frame), and when the breakpoint changes. Opening moves the focus to the selected thread
+ * (else the first row); closing with the focus inside returns it to the strip's toggle.
  */
 export function useLeftDrawer(breakpoint: Breakpoint, aside: RefObject<HTMLElement | null>): void {
   const [open, setOpen] = useWindowState(LEFT_OPEN);
   const [, setArea] = useWindowState(MOBILE_AREA);
   const [selected] = useWindowState(SELECTED_THREAD);
   const [draft] = useWindowState(DRAFT_THREAD);
+  const [reveal] = useWindowState(REVEAL_WIDGET);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new selection (or draft) closes the drawer and shows the chat.
   useEffect(() => {
     setOpen(false);
     setArea("chat");
   }, [selected, draft, setOpen, setArea]);
+  useEffect(() => {
+    if (reveal !== undefined) {
+      setOpen(false);
+    }
+  }, [reveal, setOpen]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new breakpoint closes the drawer.
   useEffect(() => setOpen(false), [breakpoint, setOpen]);
   const drawer = open && breakpoint !== "wide";

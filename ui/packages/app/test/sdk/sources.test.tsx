@@ -522,33 +522,55 @@ describe("useTerminal", () => {
     expect(only(test.client.callsTo("terminals.kill")).params).toEqual({ terminalId: "01TERM" });
     expect(test.client.callsTo("terminals.start").length).toBe(1);
   });
+
+  // spec: TRM-105
+  test("a size measured before the session exists reaches the PTY once its snapshot arrived", async () => {
+    const test = testHost();
+    renderWithHost(inScope(<TerminalProbe />), test);
+    test.client.views(WS);
+    test.flush();
+    act(() => screen.getByTestId("terminal-resize").click());
+    await act(async () => only(test.client.callsTo("terminals.start")).resolve(terminalInfo("01TERM")));
+    test.client.viewsEvents(WS, {
+      kind: "widget_stored",
+      instance: "tests",
+      key: "terminal:read secret",
+      value: { id: "01TERM", runs: 1, command: "read secret" },
+    });
+    test.flush();
+    // An id without a snapshot may be one the daemon no longer knows: nothing is sent to it.
+    expect(test.client.callsTo("terminals.resize")).toEqual([]);
+    test.client.terminal({ terminal: terminalInfo("01TERM"), scrollback: [], dropped: 0 });
+    test.flush();
+    expect(only(test.client.callsTo("terminals.resize")).params).toEqual({ terminalId: "01TERM", cols: 100, rows: 40 });
+  });
 });
 
-function omp(frame: { [key: string]: JsonValue }): ThreadEvent {
-  return { kind: "omp", frame };
+function pi(event: { [key: string]: JsonValue }): ThreadEvent {
+  return { kind: "pi", event } as ThreadEvent;
 }
 
-const START = omp({
+const START = pi({
   type: "tool_execution_start",
   toolCallId: "c1",
   toolName: "bash",
   args: { command: "cargo nextest run" },
 });
-const UPDATE = omp({
+const UPDATE = pi({
   type: "tool_execution_update",
   toolCallId: "c1",
   toolName: "bash",
   args: { command: "cargo nextest run" },
   partialResult: { content: [{ type: "text", text: "Starting 3 tests\nPASS a\n" }] },
 });
-const END = omp({
+const END = pi({
   type: "tool_execution_end",
   toolCallId: "c1",
   toolName: "bash",
   result: { content: [{ type: "text", text: "Starting 3 tests\nPASS a\nFAIL b" }] },
   isError: true,
 });
-const OTHER = omp({ type: "tool_execution_start", toolCallId: "c2", toolName: "read", args: { path: "nextest.toml" } });
+const OTHER = pi({ type: "tool_execution_start", toolCallId: "c2", toolName: "read", args: { path: "nextest.toml" } });
 
 function ToolProbe({ target }: { target: ToolRunTarget }) {
   const run = useToolRun(target);

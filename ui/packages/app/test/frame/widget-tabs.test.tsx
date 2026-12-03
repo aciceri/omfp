@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ThreadEvent } from "@omfp/core";
 import type { ViewsState } from "@omfp/protocol";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Frame } from "../../src/frame/frame.tsx";
 import {
@@ -18,10 +18,8 @@ import {
   widgetTabId,
 } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
-import { BackgroundWidget } from "../../src/widgets/background/index.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
-import { fixtureEvents, isFrame } from "../widgets/chat/fixtures.ts";
 
 afterEach(() => {
   cleanup();
@@ -74,7 +72,6 @@ function setup(
     storage,
   });
   base.client.answers.set("widgets.report", () => ({}));
-  base.client.answers.set("thread.subagents", () => ({ subagents: [] }));
   const test = renderWithHost(<Frame registry={options.registry ?? STUBS} now={() => 0} />, base);
   test.client.connected();
   test.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "one", "w1")] });
@@ -202,41 +199,5 @@ describe("revealed widgets as tabs of the main slot", () => {
     expect(within(panel).getByTestId("stub-activity").textContent).toBe("omfp:activity");
     expect(test.host.window.get(OPEN_FILES).w1).toBeUndefined();
     expect(tabs()).toEqual([]);
-  });
-
-  // spec: UI-490, UI-373
-  test("a subagent of omfp:background opens under its row: no tab, no panel", async () => {
-    const task = fixtureEvents("task_tool_call");
-    const started = task.slice(0, task.findIndex(isFrame("subagent_progress")) + 1);
-    const registry: WidgetRegistry = new Map<string, WidgetComponent>([
-      ...STUBS,
-      ["omfp:background", BackgroundWidget],
-    ]);
-    const test = setup({
-      registry,
-      events: started,
-      views: {
-        manifest: {
-          default: "work",
-          views: { work: { layout: ["row", {}, ["tabs", { id: "main" }, "omfp:chat"], "omfp:background"] } },
-        },
-      },
-    });
-    test.client.answers.set("thread.subagent_messages", () => ({
-      sessionFile: "s",
-      fromByte: 0,
-      nextByte: 10,
-      reset: false,
-      entries: [],
-      messages: [{ role: "user", content: [{ type: "text", text: "Count the functions" }], timestamp: 0 }],
-    }));
-    await test.user.click(await screen.findByRole("button", { name: "Subagent Counter" }));
-    test.flush();
-    const detail = screen.getByTestId("background-subagent");
-    await waitFor(() =>
-      expect(within(detail).getAllByTestId("subagent-line")[0]?.textContent).toBe("taskCount the functions"),
-    );
-    expect(tabs()).toEqual([]);
-    expect(screen.queryAllByTestId("floating-widget").length).toBe(0);
   });
 });

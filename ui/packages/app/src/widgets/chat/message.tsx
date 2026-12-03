@@ -23,7 +23,6 @@ import {
   lastOutputLine,
   loopbackCallback,
   markdownChunks,
-  OAuthCallbackField,
   strings,
   ThreadLink,
   useFileUrl,
@@ -109,6 +108,9 @@ export function MessageRow({
       name={name}
       continues={continues}
       error={error}
+      note={
+        view.interrupted === true ? <span data-testid="message-interrupted">{text.interruptedReply}</span> : undefined
+      }
       {...(actions === undefined ? {} : { actions })}
     >
       {blocks}
@@ -306,7 +308,8 @@ function markStatus(status: Card["status"]): ToolStatus {
     case "succeeded":
       return "done";
     case "failed":
-      return "failed";
+    case "interrupted":
+      return status;
     default:
       return "running";
   }
@@ -315,21 +318,24 @@ function markStatus(status: Card["status"]): ToolStatus {
 /** A tool card of thread `threadId` (UI-050, UI-163): collapsible, failed cards distinct and expanded by default
  * (UI-052); tools with a recorded shape show their specialized body, others the fallback's arguments and result. The
  * result's images show under it, open or not (UI-473). In a read group (`grouped`) a read's head adds its path's
- * selector (UI-765). An `omfp_card` call's card stays open while `turn` allows it (UI-922). */
+ * selector (UI-765). An `omfp_card` call's card stays open while `turn` allows it (UI-922). The calls the tool made
+ * itself follow its body as cards of their own, collapsed to one row (`nested`) until opened (UI-1064). */
 export function ToolCardView({
   threadId,
   cardKey,
   card,
   grouped = false,
   turn = "past",
+  nested = false,
 }: {
   threadId: string;
   cardKey: string;
   card: Card;
   grouped?: boolean;
   turn?: Turn;
+  nested?: boolean;
 }) {
-  const [expanded, setExpanded] = useExpanded(cardKey, expandedByDefault(card, turn));
+  const [expanded, setExpanded] = useExpanded(cardKey, !nested && expandedByDefault(card, turn));
   // `:open` on the focused card opens its file (UI-116).
   const target = fileTarget(card);
   const exitCode = card.view.kind === "bash" ? card.view.exitCode : undefined;
@@ -372,6 +378,19 @@ export function ToolCardView({
         meta={<ToolMeta card={card} exitCode={exitCode} />}
       >
         <ToolBody threadId={threadId} card={card} />
+        {card.nested.length > 0 && (
+          <ul
+            className="omfp-tool-card__nested"
+            aria-label={text.tool.nestedCalls(card.nested.length)}
+            data-testid="nested-calls"
+          >
+            {card.nested.map((call) => (
+              <li key={call.toolCallId}>
+                <ToolCardView threadId={threadId} cardKey={`${cardKey}/${call.toolCallId}`} card={call} nested />
+              </li>
+            ))}
+          </ul>
+        )}
       </ToolCard>
       {card.images.length > 0 && <ToolImages card={card} />}
     </div>
@@ -487,7 +506,8 @@ function ToolMeta({ card, exitCode }: { card: Card; exitCode: number | undefined
     job?.state === "running" && card.view.kind === "bash" ? lastOutputLine(card.view.output ?? "") : undefined;
   return (
     <>
-      <span className="omfp-visually-hidden" data-testid="tool-status">
+      {/* An interrupted call says so, as an interrupted reply does (UI-1060); the other states show in the mark. */}
+      <span className={card.status === "interrupted" ? undefined : "omfp-visually-hidden"} data-testid="tool-status">
         {text.tool.status[card.status]}
       </span>
       {lastLine !== undefined && lastLine !== "" && (
@@ -511,12 +531,12 @@ function ToolMeta({ card, exitCode }: { card: Card; exitCode: number | undefined
   );
 }
 
-/** An inline notice row (UI-043); unknown frames expand to their JSON. A command's output and an `open_url` request
- * are cards (UI-345) of thread `threadId`. */
-export function NoticeRowView({ threadId, cardKey, row }: { threadId: string; cardKey: string; row: NoticeRow }) {
+/** An inline notice row (UI-043); unknown frames expand to their JSON, a compaction to its summary (UI-1074). A
+ * command's output and an `open_url` request are cards (UI-345). */
+export function NoticeRowView({ cardKey, row }: { cardKey: string; row: NoticeRow }) {
   const [expanded, setExpanded] = useExpanded(cardKey, false);
   if (row.kind === "command" || row.kind === "open-url") {
-    return <CommandOutputCard threadId={threadId} row={row} />;
+    return <CommandOutputCard row={row} />;
   }
   return (
     <div className="omfp-notice" data-testid="notice" data-kind={row.kind} data-level={row.level}>
@@ -526,6 +546,13 @@ export function NoticeRowView({ threadId, cardKey, row }: { threadId: string; ca
           <Code code={row.json} block data-testid="notice-json" />
         </Disclosure>
       )}
+      {row.summary !== undefined && (
+        <Disclosure title={text.notice.compactionSummary} expanded={expanded} onExpandedChange={setExpanded} level={2}>
+          <div data-testid="notice-summary">
+            <Markdown text={row.summary} />
+          </div>
+        </Disclosure>
+      )}
     </div>
   );
 }
@@ -533,12 +560,11 @@ export function NoticeRowView({ threadId, cardKey, row }: { threadId: string; ca
 /**
  * The output of a local slash command (`/dirs`, `/mcp reauth …`) or omp's `open_url` request as a compact card
  * (UI-345): the text as omp wrote it, then each URL omp opened on the daemon's host, selectable with Open and Copy,
- * where an OAuth sign-in returns to (UI-347) and, when it returns to omp's loopback listener, the field its address is
- * pasted into (UI-761).
+ * and where an OAuth sign-in returns to (UI-347): for a loopback callback, that its address goes into pi's prompt.
  */
-function CommandOutputCard({ threadId, row }: { threadId: string; row: NoticeRow }): ReactNode {
+function CommandOutputCard({ row }: { row: NoticeRow }): ReactNode {
   const urls = useUrlActions();
-  const relayable = row.urls.some((url) => loopbackCallback(url) !== undefined);
+  const loopback = row.urls.some((url) => loopbackCallback(url) !== undefined);
   return (
     <section
       className="omfp-notice omfp-command"
@@ -574,11 +600,10 @@ function CommandOutputCard({ threadId, row }: { threadId: string; row: NoticeRow
           >
             {text.notice.copyUrlAction}
           </Button>
-          <OAuthCallbackField threadId={threadId} url={url} />
         </div>
       ))}
       {row.urls.length > 0 && (
-        <p data-testid="loopback-note">{relayable ? text.notice.relayNote : text.notice.loopbackNote}</p>
+        <p data-testid="loopback-note">{loopback ? text.notice.pasteNote : text.notice.loopbackNote}</p>
       )}
     </section>
   );

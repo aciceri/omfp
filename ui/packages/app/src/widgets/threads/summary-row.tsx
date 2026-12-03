@@ -1,9 +1,10 @@
 /**
  * One thread of a workspace section (UI-020): the kit's thread row (UI-169, UI-442) for a thread summary, with its
  * unarchive action, the spawned-by filter (UI-240) and a fork's mark naming its source (UI-665); a row that drags
- * carries its place in a drag (UI-621, UI-627).
+ * carries its place in a drag (UI-621, UI-627); a child thread is indented by its depth, and a parent's toggle shows
+ * or hides its children and its background commands (UI-1063, UI-1064, UI-1073).
  */
-import { Button, Icon, ThreadRow } from "@omfp/kit";
+import { Button, Icon, IconButton, ThreadRow } from "@omfp/kit";
 import type { ThreadSummary } from "@omfp/protocol";
 import type { MouseEvent, PointerEventHandler, ReactNode } from "react";
 import { useThreadActions, useThreads, useWindowState } from "../../sdk/index.ts";
@@ -25,6 +26,15 @@ export interface RowReorder {
   readonly dropBefore: boolean;
 }
 
+/** A parent's children and background commands in the column (UI-1064, UI-1073): how many of each, whether they
+ * show, and the toggle. */
+export interface RowChildren {
+  readonly count: number;
+  readonly jobs: number;
+  readonly expanded: boolean;
+  readonly toggle: () => void;
+}
+
 export function SummaryRow({
   thread,
   selected,
@@ -32,6 +42,8 @@ export function SummaryRow({
   snippet,
   spawned,
   archived = false,
+  depth = 0,
+  subthreads,
   reorder,
 }: {
   thread: ThreadSummary;
@@ -41,7 +53,11 @@ export function SummaryRow({
   /** How many threads it spawned, transitively; `undefined` for none (UI-240). */
   spawned: number | undefined;
   archived?: boolean;
-  /** Absent: the row does not drag (an archived one). */
+  /** How deep it nests under its parents in the column (UI-1063). */
+  depth?: number;
+  /** Absent: it has no children nor background commands listed. */
+  subthreads?: RowChildren;
+  /** Absent: the row does not drag (an archived one, a child). */
   reorder?: RowReorder;
 }): ReactNode {
   const actions = useThreadActions();
@@ -96,6 +112,24 @@ export function SummaryRow({
       unreadLabel={text.unread}
       archived={archived}
       snippet={snippet}
+      depth={depth}
+      {...(subthreads !== undefined && {
+        lead: (
+          <IconButton
+            className="omfp-thread__toggle"
+            label={
+              subthreads.expanded
+                ? text.collapseChildren(subthreads.count, subthreads.jobs, title)
+                : text.expandChildren(subthreads.count, subthreads.jobs, title)
+            }
+            icon={<Icon name={subthreads.expanded ? "chevron-down" : "chevron-right"} />}
+            aria-expanded={subthreads.expanded}
+            data-testid="thread-children-toggle"
+            data-thread-id={thread.id}
+            onPress={subthreads.toggle}
+          />
+        ),
+      })}
       onSelect={() => actions.select(thread.id)}
       selectProps={{
         "data-testid": "thread-row",

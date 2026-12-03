@@ -1,13 +1,15 @@
-//! `omfp theme set <file>` (UI-091): sends a CSS file overriding the theme tokens to a daemon's `theme.set`, which
-//! pushes it to every window; the windows show it with the `matugen` theme (DMN-240).
+//! `omfp theme set <file>` (UI-091): sends a CSS file overriding the theme tokens to a daemon's `theme.set`
+//! (DMN-1073), which keeps it and pushes it to every window; the windows show it with the `matugen` theme (DMN-240).
+//! Also the theme push of `omfp desktop --connect` (UI-091): a daemon on another machine cannot follow the theme file
+//! of this one.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Context as _;
-use omfp_protocol::Theme;
-use omfp_protocol::method::ThemeSet;
+use serde_json::json;
 
-use crate::remote::{Connection, DaemonArgs};
+use crate::remote::{Connection, DaemonArgs, Target};
 
 /// `omfp theme …`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Subcommand)]
@@ -27,24 +29,51 @@ pub struct SetArgs {
 }
 
 /// Runs `omfp theme …`; returns what to print on success.
-pub async fn run(command: Command) -> anyhow::Result<String> {
+pub fn run(command: &Command) -> anyhow::Result<String> {
     match command {
-        Command::Set(args) => set(args).await,
+        Command::Set(args) => set(args),
     }
 }
 
-async fn set(args: SetArgs) -> anyhow::Result<String> {
+fn set(args: &SetArgs) -> anyhow::Result<String> {
     let css = std::fs::read_to_string(&args.file)
         .with_context(|| format!("cannot read {}", args.file.display()))?;
     let target = args.daemon.target()?;
-    let mut connection = Connection::open(&target).await?;
-    connection
-        .call::<ThemeSet>(Theme { css: Some(css) })
-        .await?;
-    connection.close().await?;
+    set_theme(&target, Some(&css))?;
     Ok(format!(
         "theme set from {} on {}",
         args.file.display(),
         target.url
     ))
+}
+
+/// Sends `css` (`None`: no user theme) to `target`'s `theme.set` on a connection of its own.
+pub fn set_theme(target: &Target, css: Option<&str>) -> anyhow::Result<()> {
+    let mut connection = Connection::open(target)?;
+    connection.call("theme.set", &json!({ "css": css }))?;
+    connection.close()
+}
+
+/// How often the theme push looks at the theme file, as the daemon polls its own (DMN-1073).
+pub const POLL: Duration = Duration::from_secs(1);
+
+/// Follows `file` (read every `period`) and sends its content to `target`'s `theme.set` at the start and on every
+/// change, its removal as no theme (a file missing from the start leaves the daemon's theme alone); runs until the
+/// process ends. A failure is said (`from` names the command) and tried again on the next change.
+pub fn push_theme(target: &Target, file: &Path, period: Duration, from: &str) -> ! {
+    let mut sent = None;
+    loop {
+        let css = std::fs::read_to_string(file).ok();
+        if css != sent {
+            if let Err(error) = set_theme(target, css.as_deref()) {
+                note!(
+                    "{from}: cannot push the theme {} to {}: {error:#}",
+                    file.display(),
+                    target.url
+                );
+            }
+            sent = css;
+        }
+        std::thread::sleep(period);
+    }
 }

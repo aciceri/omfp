@@ -1,0 +1,121 @@
+/** The flavor plugin (`index.ts`): which parts it loads with which options, and what each declares. */
+
+import { describe, expect, test } from "bun:test";
+import type { Context } from "../../../daemon/src/workspace/api.ts";
+import flavor, {
+  BINDINGS,
+  DEFAULT_LAYOUT,
+  githubPlugin,
+  keysPlugin,
+  layoutPlugin,
+  livePlugin,
+  SLOTS,
+  settingsPlugin,
+  THREADS,
+  UI,
+  WIDGETS,
+  webPlugin,
+  widgetEntry,
+  widgetsPlugin,
+} from "../../src/index.ts";
+
+interface Plugin {
+  name: string;
+  inject?: string[];
+  apply(ctx: Context, options?: unknown): void;
+}
+
+/** The parts whose declarations these tests check; the others (activity, predict, live) are only seen loaded. */
+const APPLIED = new Set([
+  "flavor",
+  "flavor-layout",
+  "flavor-keys",
+  "flavor-settings",
+  "flavor-widgets",
+  "flavor-web",
+  "flavor-github",
+]);
+
+/** What a fake context saw: the plugins loaded with their options, then every declaration as `[kind, …args]`. */
+function load(options?: Parameters<typeof flavor.apply>[1]) {
+  const plugins: [string, unknown][] = [];
+  const declared: unknown[][] = [];
+  const ctx = {
+    plugin(plugin: Plugin, pluginOptions?: unknown) {
+      plugins.push([plugin.name, pluginOptions]);
+      if (APPLIED.has(plugin.name)) plugin.apply(ctx as unknown as Context, pluginOptions);
+    },
+    views: { define: (...args: unknown[]) => declared.push(["view", ...args]) },
+    shell: { slot: (...args: unknown[]) => declared.push(["slot", ...args]) },
+    keys: { bindIn: (...args: unknown[]) => declared.push(["key", ...args]) },
+    settings: (...args: unknown[]) => declared.push(["settings", ...args]),
+    widgets: { define: (...args: unknown[]) => declared.push(["widget", ...args]) },
+    agents: { uri: (scheme: string) => declared.push(["uri", scheme]) },
+    omfp: { path: "/work/w1" },
+  };
+  ctx.plugin(flavor as Plugin, options);
+  const of = (kind: string) => declared.filter(([seen]) => seen === kind).map(([, ...args]) => args);
+  return { plugins: plugins.slice(1), of };
+}
+
+describe("the flavor plugin", () => {
+  // spec: DMN-1219
+  test("by default loads every part with its defaults; the URI parts load in workspace hosts only, live in the user host", () => {
+    const { plugins, of } = load();
+    expect(plugins).toEqual([
+      ["flavor-layout", {}],
+      ["flavor-keys", undefined],
+      ["flavor-settings", undefined],
+      ["flavor-widgets", {}],
+      ["flavor-web", {}],
+      ["flavor-github", {}],
+      ["flavor-activity", {}],
+      ["flavor-predict", {}],
+      ["flavor-live", {}],
+    ]);
+    expect([webPlugin.inject, githubPlugin.inject, livePlugin.inject]).toEqual([["omfp"], ["omfp"], ["auth"]]);
+    expect([layoutPlugin, keysPlugin, settingsPlugin, widgetsPlugin].map((plugin) => "inject" in plugin)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(of("view")).toEqual([["default", { title: "Default", layout: DEFAULT_LAYOUT }]]);
+    expect(of("slot")).toEqual(Object.entries(SLOTS));
+    expect(of("key").length).toBe(BINDINGS.length);
+    expect(of("key")[0]).toEqual(["threads", "j", "thread.next"]);
+    expect(of("settings")).toEqual([[{ ui: UI, threads: THREADS }]]);
+    expect(of("widget")).toEqual(Object.keys(WIDGETS).map((name) => [name, widgetEntry(name)]));
+    expect(of("uri")).toEqual([["https"], ["http"], ["pr"], ["issue"]]);
+  });
+
+  // spec: DMN-1219
+  test("`false` leaves a part out; an object configures it", () => {
+    const { plugins, of } = load({
+      keys: false,
+      settings: false,
+      github: false,
+      activity: false,
+      predict: false,
+      live: false,
+      web: { private: false },
+      widgets: { exclude: ["terminal", "web"] },
+      layout: { title: "Main", slots: { phoneBar: false, main: "omfp:header" } },
+    });
+    expect(plugins.map(([name]) => name)).toEqual(["flavor-layout", "flavor-widgets", "flavor-web"]);
+    expect(plugins.find(([name]) => name === "flavor-web")?.[1]).toEqual({ private: false });
+    expect([of("key"), of("settings")]).toEqual([[], []]);
+    expect(of("uri")).toEqual([["https"], ["http"]]);
+    expect(of("widget").map(([name]) => name)).not.toContain("terminal");
+    expect(of("widget").length).toBe(Object.keys(WIDGETS).length - 2);
+    expect(of("view")).toEqual([["default", { title: "Main", layout: DEFAULT_LAYOUT }]]);
+    expect(of("slot")).toEqual([
+      ["left", "omfp:threads"],
+      ["modeLine", "omfp:views"],
+      ["main", "omfp:header"],
+    ]);
+    // No default view, the slots kept.
+    expect(load({ layout: { view: false } }).of("view")).toEqual([]);
+    expect(load({ layout: false }).of("slot")).toEqual([]);
+  });
+});

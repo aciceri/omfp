@@ -59,10 +59,10 @@ describe("check-workflow", () => {
   test("a job running a recipe `just ci` does not fails", () => {
     const problems = check(
       withWorkflow((workflow) => {
-        workflow.jobs.check?.steps?.push({ run: "nix develop -c just serve" });
+        workflow.jobs.check?.steps?.push({ run: "nix develop -c just serve-next" });
       }),
     );
-    expect(problems).toContain("job check runs `just serve`, which `just ci` does not");
+    expect(problems).toContain("job check runs `just serve-next`, which `just ci` does not");
   });
 
   // spec: TST-112
@@ -88,19 +88,6 @@ describe("check-workflow", () => {
   });
 
   // spec: TST-072
-  test("a mutation job keeping a cargo cache of its own fails", () => {
-    const problems = check(
-      withWorkflow((workflow) => {
-        const setup = workflow.jobs.mutants?.steps?.find((step) => step.uses === "./.github/actions/dev-shell");
-        if (setup?.with !== undefined) delete setup.with["target-cache"];
-      }),
-    );
-    expect(problems).toContain(
-      'job mutants must not keep a cargo cache of its own (target-cache: "false"): cargo mutants builds in copies',
-    );
-  });
-
-  // spec: TST-072
   test("a dev-shell action without the cargo cache report fails", () => {
     const problems = check(
       withSetup((setup) => {
@@ -113,127 +100,48 @@ describe("check-workflow", () => {
   });
 
   // spec: TST-072
-  test("a job without a target cache borrowing from a job that saves none fails", () => {
-    const borrowFrom = (lender: string) =>
-      check(
-        withSetup((setup) => {
-          const rustCache = setup.runs.steps.find((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
-          if (rustCache?.with !== undefined) {
-            rustCache.with["shared-key"] = `\${{ inputs.target-cache == 'false' && '${lender}' || '' }}`;
-          }
-        }),
-      );
+  test("saving the cargo cache off master or restoring it in every job fails", () => {
     const problem =
-      ".github/actions/dev-shell/action.yml must restore a job without a target cache from the cargo cache of a job that saves one";
-    expect(borrowFrom("mutants")).toContain(problem);
-    expect(borrowFrom("package")).toContain(problem);
-    expect(borrowFrom("macos")).toContain(problem);
-    expect(borrowFrom("cov")).not.toContain(problem);
-  });
-
-  // spec: TST-072
-  test("saving the cargo cache of a job without a target cache fails", () => {
-    const problems = check(
+      ".github/actions/dev-shell/action.yml must restore the cargo cache in Rust jobs only and save it on master only";
+    const rustCache = (setup: Action) => setup.runs.steps.find((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
+    const everyRef = check(
       withSetup((setup) => {
-        const rustCache = setup.runs.steps.find((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
-        if (rustCache?.with !== undefined) rustCache.with["save-if"] = "${{ github.ref == 'refs/heads/master' }}";
-      }),
-    );
-    expect(problems).toContain(
-      ".github/actions/dev-shell/action.yml must save the cargo cache on master only, and only for jobs with a target cache",
-    );
-  });
-
-  // spec: TST-072
-  test("a cargo git cache not keyed on Cargo.lock's git sources fails", () => {
-    const problems = check(
-      withSetup((setup) => {
-        const key = setup.runs.steps.find((step) => step.id === "cargo-git");
-        if (key !== undefined)
-          key.run = 'echo "key=cargo-git-$(git hash-object rust-toolchain.toml)" >> "$GITHUB_OUTPUT"';
-      }),
-    );
-    expect(problems).toContain(
-      ".github/actions/dev-shell/action.yml must key the cargo git cache on Cargo.lock's git sources",
-    );
-  });
-
-  // spec: TST-072
-  test("a Rust job not restoring the cargo git cache fails", () => {
-    const problems = check(
-      withSetup((setup) => {
-        const restore = setup.runs.steps.find((step) => step.uses?.startsWith("actions/cache/restore@"));
-        if (restore !== undefined) restore.if = "inputs.fill-cargo-git == 'true'";
-      }),
-    );
-    expect(problems).toContain(
-      ".github/actions/dev-shell/action.yml must restore the cargo git cache in every Rust job",
-    );
-  });
-
-  // spec: TST-072
-  test("saving the cargo git cache off master or from every job fails", () => {
-    const problem =
-      ".github/actions/dev-shell/action.yml must save the cargo git cache on master only, from the job that fills it";
-    const offMaster = check(
-      withSetup((setup) => {
-        const save = setup.runs.steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
-        if (save !== undefined)
-          save.if = "inputs.fill-cargo-git == 'true' && steps.cargo-git-cache.outputs.cache-hit != 'true'";
+        const step = rustCache(setup);
+        if (step?.with !== undefined) step.with["save-if"] = "true";
       }),
     );
     const everyJob = check(
       withSetup((setup) => {
-        const restore = setup.runs.steps.find((step) => step.uses?.startsWith("actions/cache/restore@"));
-        if (restore !== undefined) restore.uses = "actions/cache@v6";
+        const step = rustCache(setup);
+        if (step !== undefined) delete step.if;
       }),
     );
-    expect(offMaster).toContain(problem);
+    expect(everyRef).toContain(problem);
     expect(everyJob).toContain(problem);
   });
 
   // spec: TST-072
-  test("the per-job cargo caches keeping the git checkouts fail", () => {
-    const problem =
-      ".github/actions/dev-shell/action.yml must link CARGO_HOME/git to the cargo git cache after rust-cache, which then leaves it out";
-    const unlinked = check(
-      withSetup((setup) => {
-        setup.runs.steps = setup.runs.steps.filter((step) => !step.run?.includes("ln -sfn"));
-      }),
-    );
-    const linkedBefore = check(
-      withSetup((setup) => {
-        const link = setup.runs.steps.findIndex((step) => step.run?.includes('"$git_dir"') === true);
-        const rustCache = setup.runs.steps.findIndex((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
-        const [step] = setup.runs.steps.splice(link, 1);
-        if (step !== undefined) setup.runs.steps.splice(rustCache, 0, step);
-      }),
-    );
-    expect(unlinked).toContain(problem);
-    expect(linkedBefore).toContain(problem);
-  });
-
-  // spec: TST-072
-  test("filling the cargo git cache in another job than dev-shell fails", () => {
-    const problem = 'job dev-shell, and no other, must fill the cargo git cache (fill-cargo-git: "true")';
+  test("a cargo cache in a job that builds no Rust, or none in one that does, fails", () => {
     const setupOf = (workflow: Workflow, id: string) =>
       workflow.jobs[id]?.steps?.find((step) => step.uses === "./.github/actions/dev-shell");
-    const moved = check(
+    const typescript = check(
       withWorkflow((workflow) => {
-        const shell = setupOf(workflow, "dev-shell");
-        if (shell?.with !== undefined) delete shell.with["fill-cargo-git"];
-        const testTs = setupOf(workflow, "test-ts");
-        if (testTs?.with !== undefined) testTs.with["fill-cargo-git"] = "true";
+        const setup = setupOf(workflow, "test-ts");
+        if (setup?.with !== undefined) setup.with.rust = "true";
       }),
     );
-    const twice = check(
+    const desktop = check(
       withWorkflow((workflow) => {
-        const cov = setupOf(workflow, "cov");
-        if (cov?.with !== undefined) cov.with["fill-cargo-git"] = "true";
+        const setup = setupOf(workflow, "test-desktop");
+        if (setup?.with !== undefined) delete setup.with.rust;
       }),
     );
-    expect(moved).toContain(problem);
-    expect(twice).toContain(problem);
+    expect(typescript).toContain(
+      'job test-ts must restore the cargo cache (rust: "true") exactly when it builds the desktop shell (check, test-desktop)',
+    );
+    expect(desktop).toContain(
+      'job test-desktop must restore the cargo cache (rust: "true") exactly when it builds the desktop shell (check, test-desktop)',
+    );
   });
 
   // spec: TST-118
@@ -247,16 +155,37 @@ describe("check-workflow", () => {
   });
 
   // spec: TST-118
-  test("the required gate waits for every blocking job except mutation testing", () => {
+  test("the required gate waits for every job of `just ci`, mutation testing included", () => {
     const problems = check(
       withWorkflow((workflow) => {
         const required = workflow.jobs.required;
-        if (required !== undefined) required.needs = ["check", "mutants"];
+        if (required !== undefined)
+          required.needs = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package"];
       }),
     );
     expect(problems).toContain(
-      "job required must need exactly check, test-ts, test-contract, test-e2e, test-desktop, package, cov",
+      "job required must need exactly check, test-ts, test-contract, test-e2e, test-desktop, package, mutants",
     );
+  });
+
+  // spec: TST-121
+  test("a mutation gate skipping a shard, or cancelling the others when one fails, fails", () => {
+    const problem =
+      "job mutants must run every shard of mutants-gate to its end: matrix shard 1 to n alone, fail-fast false";
+    const skipped = check(
+      withWorkflow((workflow) => {
+        const matrix = workflow.jobs.mutants?.strategy?.matrix;
+        if (matrix !== undefined) matrix.shard = [1, 3];
+      }),
+    );
+    const cancelling = check(
+      withWorkflow((workflow) => {
+        const strategy = workflow.jobs.mutants?.strategy;
+        if (strategy !== undefined) delete strategy["fail-fast"];
+      }),
+    );
+    expect(skipped).toContain(problem);
+    expect(cancelling).toContain(problem);
   });
 
   // spec: TST-118

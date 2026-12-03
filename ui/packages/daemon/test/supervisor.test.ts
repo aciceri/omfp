@@ -1,0 +1,218 @@
+// The hosts are real workers, so deadlines and heartbeats run on the real clock (fake timers do not reach a worker);
+// the tests await the supervisor's own hooks rather than sleeping.
+
+import { afterEach, expect, test } from "bun:test";
+import { DEADLINE, RpcFailure } from "../src/rpc.ts";
+import { HOST_RESTARTED, Host, type HostExit, type HostSpec } from "../src/supervisor.ts";
+
+const hosts: Host[] = [];
+
+afterEach(() => {
+  for (const host of hosts.splice(0)) host.stop();
+});
+
+function spec(overrides: Partial<HostSpec> = {}): HostSpec {
+  return {
+    name: "test-host",
+    entry: new URL("./fixtures/loop-host.ts", import.meta.url),
+    init: { tag: "t" },
+    deadlineMs: 300,
+    heartbeatMs: 100,
+    maxRestarts: 3,
+    restartWindowMs: 60_000,
+    ...overrides,
+  };
+}
+
+/** A queue of the values a hook produced, awaited one by one. */
+class Signals<T> {
+  private readonly values: T[] = [];
+  private readonly waiters: ((value: T) => void)[] = [];
+
+  push(value: T): void {
+    const waiter = this.waiters.shift();
+    if (waiter) waiter(value);
+    else this.values.push(value);
+  }
+
+  next(): Promise<T> {
+    const value = this.values.shift();
+    if (value !== undefined) return Promise.resolve(value);
+    const { promise, resolve } = Promise.withResolvers<T>();
+    this.waiters.push(resolve);
+    return promise;
+  }
+}
+
+interface Exit {
+  exit: HostExit;
+  willRestart: boolean;
+}
+
+function supervised(overrides: Partial<HostSpec> = {}): { host: Host; starts: Signals<unknown>; exits: Signals<Exit> } {
+  const starts = new Signals<unknown>();
+  const exits = new Signals<Exit>();
+  const host = new Host(spec(overrides), {
+    attach: () => {},
+    started: (value) => starts.push(value),
+    exited: (exit, willRestart) => exits.push({ exit, willRestart }),
+  });
+  hosts.push(host);
+  return { host, starts, exits };
+}
+
+async function rejection(promise: Promise<unknown>): Promise<RpcFailure> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof RpcFailure) return error;
+    throw error;
+  }
+  throw new Error("expected a rejection");
+}
+
+test("a host answers calls once its init answered", async () => {
+  const { host, starts } = supervised();
+  await host.start();
+  expect(host.state).toBe("running");
+  expect(await starts.next()).toEqual({ tag: "t", started: 1 });
+  expect(await host.call("echo", { hi: 1 })).toEqual({ hi: 1 });
+});
+
+test("a call stuck in a synchronous loop fails at its deadline and the host comes back", async () => {
+  const { host, starts, exits } = supervised();
+  await host.start();
+  await starts.next();
+  expect((await rejection(host.call("spin", null, 200))).code).toBe(DEADLINE);
+  expect((await exits.next()).exit.reason).toBe("deadline");
+  expect(await starts.next()).toEqual({ tag: "t", started: 1 });
+  expect(await host.call("echo", "after")).toBe("after");
+});
+
+test("a slow call that yields fails at its deadline and leaves the host running", async () => {
+  const { host, starts, exits } = supervised();
+  await host.start();
+  await starts.next();
+  expect((await rejection(host.call("sleep", 400, 100))).code).toBe(DEADLINE);
+  // Several heartbeats (100 ms) pass while the host sleeps again; none of them misses, so nothing exits.
+  expect(await host.call("sleep", 500, 2000)).toBe("slept");
+  expect(await Promise.race([exits.next(), Bun.sleep(0).then(() => "no exit")])).toBe("no exit");
+  expect(host.state).toBe("running");
+});
+
+test("a loop started after an await is caught by the heartbeat", async () => {
+  const { host, starts, exits } = supervised();
+  await host.start();
+  await starts.next();
+  expect(await host.call("spinLater", null)).toBe("spinning soon");
+  const exit = await exits.next();
+  expect(exit.exit.reason).toBe("deadline");
+  expect(exit.exit.message).toContain("heartbeat");
+  await starts.next();
+  expect(await host.call("echo", 2)).toBe(2);
+});
+
+test("an error thrown at the host's top level restarts it", async () => {
+  const { host, starts, exits } = supervised();
+  await host.start();
+  await starts.next();
+  await host.call("throwTop", null);
+  expect((await exits.next()).exit.reason).toBe("error");
+  await starts.next();
+  expect(await host.call("echo", 3)).toBe(3);
+});
+
+test("calls in flight fail with host_restarted when another call restarts the host", async () => {
+  const { host } = supervised();
+  await host.start();
+  const stuck = host.call("spin", null, 150);
+  const waiting = host.call("echo", "never", 5000);
+  expect((await rejection(stuck)).code).toBe(DEADLINE);
+  expect((await rejection(waiting)).code).toBe(HOST_RESTARTED);
+});
+
+test("a host that keeps failing is left failed", async () => {
+  const { host, starts, exits } = supervised({ maxRestarts: 1 });
+  await host.start();
+  await starts.next();
+  await rejection(host.call("spin", null, 100));
+  expect((await exits.next()).willRestart).toBe(true);
+  await starts.next();
+  await rejection(host.call("spin", null, 100));
+  expect((await exits.next()).willRestart).toBe(false);
+  expect(host.state).toBe("failed");
+});
+
+test("a start after a stop during the previous start spawns a new host", async () => {
+  const { host, starts } = supervised();
+  const first = host.start();
+  host.stop();
+  await first.catch(() => {});
+  await host.start();
+  expect(host.state).toBe("running");
+  expect(await starts.next()).toEqual({ tag: "t", started: 1 });
+  expect(await host.call("echo", "fresh")).toBe("fresh");
+});
+
+test("a host that awaits at its top level after listening still gets its init", async () => {
+  const { host, starts } = supervised({ entry: new URL("./fixtures/slow-start-host.ts", import.meta.url) });
+  await host.start();
+  expect(await starts.next()).toEqual({ tag: "t", started: 1 });
+  expect(await host.call("echo", "late")).toBe("late");
+});
+
+test("a stopped host drains before its worker goes; nothing it sends meanwhile reaches the kernel", async () => {
+  const late: unknown[] = [];
+  const host = new Host(spec({ deadlineMs: 5_000 }), {
+    attach: (endpoint) => endpoint.onNotice("late", (payload) => late.push(payload)),
+  });
+  hosts.push(host);
+  await host.start();
+  await host.call("drainSlowly", 200);
+  const stopping = performance.now();
+  const stopped = host.stop();
+  expect(host.state).toBe("stopped");
+  await stopped;
+  const took = performance.now() - stopping;
+  // Its drain ran to the end, and its answer ended the wait well before the deadline.
+  expect(took).toBeGreaterThanOrEqual(190);
+  expect(took).toBeLessThan(2_500);
+  expect(late).toEqual([]);
+});
+
+test("a host started again while its previous worker drains starts once that worker is gone", async () => {
+  const host = new Host(spec({ deadlineMs: 5_000 }), { attach: () => {} });
+  hosts.push(host);
+  await host.start();
+  await host.call("drainSlowly", 300);
+  let drained = false;
+  const stopped = host.stop().then(() => {
+    drained = true;
+  });
+  await host.start();
+  // The new worker answered its init only after the old one went.
+  expect(drained).toBe(true);
+  expect(host.state).toBe("running");
+  await stopped;
+});
+
+test("a start a stop cancels while the previous worker drains fails, and so does the call waiting for it", async () => {
+  let started = 0;
+  const host = new Host(spec({ deadlineMs: 5_000 }), { attach: () => {}, started: () => started++ });
+  hosts.push(host);
+  await host.start();
+  await host.call("drainSlowly", 300);
+  const drained = host.stop();
+  const starting = host.start();
+  // A prompt sent meanwhile waits for that start.
+  const calling = host.call("echo", "late");
+  await host.stop();
+  expect((await rejection(starting)).code).toBe(HOST_RESTARTED);
+  expect((await rejection(calling)).code).toBe(HOST_RESTARTED);
+  // The cancelled start ran after the drain ended: no worker started for it.
+  await drained;
+  expect(host.state).toBe("stopped");
+  expect(started).toBe(1);
+  await host.start();
+  expect(started).toBe(2);
+});

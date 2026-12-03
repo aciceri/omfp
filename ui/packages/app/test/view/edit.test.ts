@@ -1,6 +1,7 @@
 /** L1: what the window writes into views.json itself (`:widget add`, UI-300) and the splitters' sizes (UI-206). */
 
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_LAYOUT } from "../../../flavor/src/layout.ts";
 import { addWidget, manifestWithoutTab, manifestWithWidget, RESIZE_STEP, resizeSizes } from "../../src/view/edit.ts";
 import { keysAt, type LayoutNode, parseLayout } from "../../src/view/layout.ts";
 import { DEFAULT_VIEW } from "../../src/view/views.ts";
@@ -21,11 +22,20 @@ describe("resize", () => {
 describe("add", () => {
   // spec: UI-300, UI-1000
   test("as the last tab of the side tabs, else at the end of the root container; a root widget becomes a row", () => {
-    expect(addWidget(DEFAULT_VIEW.layout, "./widgets/charts")).toEqual([
+    // The daemon's layout type reads the same JSON as the window's.
+    expect(addWidget(DEFAULT_LAYOUT as LayoutNode, "./widgets/charts")).toEqual([
       "row",
       { sizes: [3, 1] },
       ["col", {}, "omfp:header", MAIN_TABS],
       ["tabs", { id: "side" }, "omfp:canvas", "./widgets/charts"],
+    ]);
+    // The core's view has no side tabs: the widget ends its root column.
+    expect(addWidget(DEFAULT_VIEW.layout, "./widgets/charts")).toEqual([
+      "col",
+      {},
+      "omfp:header",
+      MAIN_TABS,
+      "./widgets/charts",
     ]);
     expect(addWidget(["row", { sizes: [1, 3] }, "a", "b"], "./widgets/tests")).toEqual([
       "row",
@@ -46,7 +56,7 @@ describe("add", () => {
 
 describe("manifest to write", () => {
   // spec: UI-300
-  test("without views.json: a new manifest holding the default view with the widget", () => {
+  test("without views.json: a new manifest holding the core's default view with the widget", () => {
     expect(manifestWithWidget({ manifest: null, error: null }, "default", "omfp:transcript")).toEqual({
       ok: true,
       value: {
@@ -55,12 +65,7 @@ describe("manifest to write", () => {
         views: {
           default: {
             title: "Default",
-            layout: [
-              "row",
-              { sizes: [3, 1] },
-              ["col", {}, "omfp:header", MAIN_TABS],
-              ["tabs", { id: "side" }, "omfp:canvas", "omfp:transcript"],
-            ],
+            layout: ["col", {}, "omfp:header", MAIN_TABS, "omfp:transcript"],
           },
         },
       },

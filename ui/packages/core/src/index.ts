@@ -1,33 +1,29 @@
 /**
- * `@omfp/core`: the thread model and pure reducer over omp events, a port of the Rust `omfp-core` crate. No I/O, no
- * runtime dependencies; the state is the JSON the Rust `ThreadState` serializes to.
+ * `@omfp/core`: the thread model and the pure reducer over pi's session events and the daemon's (`event.ts`). No I/O,
+ * no runtime dependencies.
  */
 
 export { validateAskAnswers } from "./ask.ts";
 export type {
-  LiveOwner,
   NotifyRequest,
   OpenFileRequest,
+  PiEvent,
   ProcessState,
   Resolution,
   SessionInfo,
   ThreadEvent,
 } from "./event.ts";
 export { isObject, type JsonObject, type JsonValue } from "./json.ts";
-export { liveErrorMessage } from "./live.ts";
-export { dialogId, reduce, replay } from "./reducer.ts";
+export { reduce, replay } from "./reducer.ts";
 export {
   type BackgroundJob,
   emptyThreadState,
   type JobState,
-  type LiveLine,
-  type LiveSession,
   type Notice,
   type NoticeFrame,
   type Presentation,
   type QueueState,
   type StreamingMessage,
-  type Subagent,
   type ThreadState,
   type ToolRun,
   type ToolStatus,
@@ -37,7 +33,7 @@ export {
 export type * from "./wire.ts";
 
 /**
- * The omp release whose RPC protocol this build speaks; equals `omfp_core::OMP_VERSION`. The golden-state test replays
- * the fixtures recorded for this version.
+ * The omp release the Rust daemon spoke (`omfp_core::OMP_VERSION`); the client's tests still announce it in their
+ * fake `system.hello`. Nothing in the reducer depends on it.
  */
 export const OMP_VERSION = "19.4.0";

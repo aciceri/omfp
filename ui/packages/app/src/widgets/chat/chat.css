@@ -560,6 +560,7 @@
   .omfp-tool-card__files,
   .omfp-tool-card__links,
   .omfp-tool-card__agents,
+  .omfp-tool-card__nested,
   .omfp-tool-card__matches,
   .omfp-tool-card__diagnostics,
   .omfp-tool-card__locations,
@@ -1211,8 +1212,7 @@
     padding-block-start: var(--omfp-s1);
   }
 
-  /* The live voice panel (UI-182) over the queue, and the kit's queue list (UI-445), over the composer. */
-  .omfp-composer-area > .omfp-live,
+  /* The kit's queue list (UI-445) over the composer. */
   .omfp-composer-area > .omfp-queue {
     margin-block-end: var(--omfp-s2);
   }

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask", "e2e"]
+# Rust is only the desktop shell (D-25): `omfp desktop`, a Tauri window on the TypeScript daemon (ui/packages/daemon).
+members = ["crates/omfp"]
 
 [workspace.package]
 version = "0.4.11"
@@ -10,67 +11,27 @@ publish = false
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
-# Internal crates
-omfp-core = { path = "crates/omfp-core" }
-omfp-protocol = { path = "crates/omfp-protocol" }
-omfp-daemon = { path = "crates/omfp-daemon" }
-fake-llm = { path = "crates/fake-llm" }
-omfp-testkit = { path = "crates/omfp-testkit" }
-
-# omp RPC client: the tag MUST match the oh-my-pi flake input and omfp_core::OMP_VERSION (ENV-010).
-omp-rpc = { git = "https://github.com/can1357/oh-my-pi", tag = "v19.4.0" }
-
-# E2E browser driver
-thirtyfour = "0.38"
-
 anyhow = "1"
-axum = { version = "0.8", features = ["ws"] }
-# File contents (DMN-089): images in base64, hashes in SHA-1; both already in the tree (base64 through reqwest, sha1
-# through tungstenite).
-base64 = "0.23"
 clap = { version = "4", features = ["derive", "string"] }
-futures = "0.3"
-getrandom = "0.4"
-hex = "0.4"
-# `Last-Modified` and `If-Modified-Since` of raw workspace files (DMN-253); already in the tree through hyper.
-httpdate = "1"
-# Cron schedules of declared jobs in the host's local time zone, across daylight-saving changes (DMN-323): its time
-# zones read the system's tz database (MIT OR Unlicense).
-jiff = "1"
-insta = { version = "1", features = ["json"] }
-# Widget modules (DMN-084, DMN-085): TypeScript/JSX → ES modules, checked imports; oxc pinned as validated in S-12.
-oxc_allocator = "=0.161.0"
-oxc_codegen = "=0.161.0"
-oxc_diagnostics = "=0.161.0"
-oxc_parser = "=0.161.0"
-oxc_semantic = "=0.161.0"
-oxc_span = "=0.161.0"
-oxc_syntax = "=0.161.0"
-oxc_transformer = "=0.161.0"
-proptest = "1"
-regex = "1"
-portable-pty = "0.9"
-# SQLite's own byte-range read lock on standalone omp's credential store (DMN-229): rustix locks whole files only and
-# the daemon forbids unsafe code. Only its `fs` feature.
-nix = { version = "0.32", default-features = false, features = ["fs"] }
-# Parses PTY output into the bounded plain-text screen agents inspect (TRM-106).
-vt100 = "0.18"
-reqwest = { version = "0.13", default-features = false, features = [
-  "json",
-  "stream",
-] }
-# Web Push (DMN-920): the VAPID key (ECDSA P-256), the message encryption (ECDH P-256, HKDF, AES-128-GCM); already in
-# the tree through rustls.
-ring = "0.17"
+# The bus-closed notice of the tray (DMN-128), awaited on its GLib main loop.
+futures-channel = "0.3"
+# The tray's pixmaps (UI-219): build.rs decodes the PNGs of `crates/omfp/icons`; the same png Tauri's codegen already
+# builds.
+png = "0.18"
+# The window's web storage of a data directory (UI-250, macOS): waits for WebKit's `localStorage` commit at exit.
 rusqlite = { version = "0.43", features = ["bundled"] }
-# Signals the process group of a job without `unsafe` (DMN-081); already in the tree through tempfile.
+# Signals of `omfp daemon --tray` to its daemon and of the desktop tests, without `unsafe`.
 rustix = { version = "1", features = ["process"] }
-schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha1 = "0.11"
-subtle = "2"
+# The stop signals `omfp daemon --tray` forwards to its daemon (DMN-128).
+signal-hook = "0.3"
 tempfile = "3"
+# The command line's protocol client (`omfp theme set`, the tray's index): a blocking WebSocket on `/api/ws`, plain
+# `ws://` only.
+tungstenite = { version = "0.30", default-features = false, features = [
+  "handshake",
+] }
 # Desktop window (M7, D-15, S-04): Tauri 2 on WebKitGTK 4.1, behind `omfp`'s `desktop` feature. No bundled assets,
 # no IPC: the window loads the daemon's own UI over http. `custom-protocol` is Tauri's production mode (no dev URL);
 # `webview-data-url` the `data:` page saying why the daemon did not start (UI-1004).
@@ -109,30 +70,6 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSString",
   "NSUserNotification",
 ] }
-# The daemon's tray pixmaps (UI-219): build.rs decodes the PNGs rendered from icons/icon.html; the same png Tauri's
-# codegen already builds.
-png = "0.18"
-thiserror = "2"
-# The `omfp` binary's allocator on Linux (DMN-366): its background threads purge freed pages while the daemon idles.
-tikv-jemallocator = { version = "0.7", features = ["background_threads"] }
-tokio = { version = "1", features = [
-  "macros",
-  "rt-multi-thread",
-  "net",
-  "sync",
-  "time",
-  "io-util",
-  "process",
-  "signal",
-] }
-tokio-tungstenite = "0.30"
-toml = "1"
-# Config file write-back keeping comments (DMN-009); already in the tree through proc-macro-crate.
-toml_edit = "0.25"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ulid = { version = "3", features = ["serde"] }
-walkdir = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -145,8 +82,3 @@ module_name_repetitions = "allow"
 similar_names = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
-
-# jemalloc's configure checks fail at -O0 under Nix's fortify hardening (`_FORTIFY_SOURCE requires compiling with
-# optimization`, an error with `-Werror`): dev builds compile its C optimized too (DMN-366).
-[profile.dev.package.tikv-jemalloc-sys]
-opt-level = 1

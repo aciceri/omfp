@@ -26,18 +26,23 @@ export function isBusy(state: ThreadState): boolean {
 }
 /** The compact activity shown over a busy thread's composer (UI-693). */
 export type ThreadActivity =
+  | { readonly key: string; readonly kind: "awaiting" }
   | { readonly key: string; readonly kind: "thinking"; readonly preview?: string }
   | { readonly key: string; readonly kind: "tool"; readonly name: string; readonly intent?: string }
   | { readonly key: "working"; readonly kind: "working" };
 
 /**
- * The most specific live activity known for a busy thread: an executing tool, then its streamed thinking block (with
- * a plain-text preview of its latest line when it has one), otherwise generic work. Settled history has no live
- * activity (UI-693).
+ * The most specific live activity known for a busy thread: a question waiting for the user (an approval, `ask`, …,
+ * UI-1051), then an executing tool, then its streamed thinking block (with a plain-text preview of its latest line
+ * when it has one), otherwise generic work. Settled history has no live activity (UI-693).
  */
 export function activityOf(state: ThreadState): ThreadActivity | undefined {
   if (state.settled) {
     return undefined;
+  }
+  const waiting = state.interactions[0];
+  if (waiting !== undefined) {
+    return { key: `awaiting/${waiting.id}`, kind: "awaiting" };
   }
   for (let index = state.tools.length - 1; index >= 0; index -= 1) {
     const tool = state.tools[index];

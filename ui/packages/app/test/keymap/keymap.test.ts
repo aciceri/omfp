@@ -13,7 +13,6 @@ import {
 import {
   type Binding,
   bindingsIn,
-  DEFAULT_BINDINGS,
   describeKeys,
   type InitBindings,
   KeymapMatcher,
@@ -25,6 +24,7 @@ import {
 } from "../../src/keymap/keymap.ts";
 import { useBindings } from "../../src/keymap/workspace.tsx";
 import { CommandRegistry, SCOPE_ATTRIBUTE } from "../../src/sdk/index.ts";
+import { DEFAULT_BINDINGS } from "../support/fixtures.ts";
 
 function key(
   key: string,

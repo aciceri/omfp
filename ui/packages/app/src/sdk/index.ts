@@ -5,8 +5,8 @@
  * A window creates one {@link OmfpHost} over its protocol client ({@link createHost}) and provides it with
  * {@link OmfpProvider}; widgets then use only the hooks.
  *
- * `crates/omfp-daemon/src/widgets/docs.md` (`omfp://docs/widgets`) is the reference of every hook and component agents
- * use: keep it complete there.
+ * `ui/packages/daemon/docs/sdk.md` (`omfp://docs/sdk`) and `kit.md` (`omfp://docs/kit`) are the references of the
+ * hooks and components agents use: keep them complete there.
  */
 
 // View models, strings and helpers the built-in widgets use (AGT-016, AGT-021): a copied built-in imports them from
@@ -37,7 +37,6 @@ export {
   type WindowScroll,
   wheelScrolls,
 } from "../vm/bounded.ts";
-export { type BrowserScreenshot, type BrowserTab, type BrowserView, browserView } from "../vm/browser.ts";
 export type {
   AstMatch,
   CodeActionItem,
@@ -205,15 +204,6 @@ export {
   lineEdit,
 } from "../vm/line-edit.ts";
 export {
-  draftMicButton,
-  type LivePanelView,
-  type LiveSupport,
-  type LocalLive,
-  livePanelView,
-  type MicButton,
-  micButton,
-} from "../vm/live.ts";
-export {
   loginCompletions,
   logoutCompletions,
   logoutSummary,
@@ -288,14 +278,6 @@ export {
   stepSearch,
 } from "../vm/search.ts";
 export { type SlashRoute, slashAction } from "../vm/slash.ts";
-export {
-  appendTranscriptPage,
-  EMPTY_TRANSCRIPT,
-  type SubagentRow,
-  type SubagentTranscript,
-  type TranscriptLine as SubagentLine,
-  transcriptLines as subagentLines,
-} from "../vm/subagents.ts";
 export type { SystemRow } from "../vm/system.ts";
 export {
   type ForkLineage,
@@ -369,6 +351,7 @@ export { type FolderRow, type WorkspaceRow, workspaceRow } from "../vm/workspace
 export {
   closeThread,
   currentWorkspaceId,
+  daemonMessage,
   errorMessage,
   removeWorkspace,
   reportError,
@@ -386,10 +369,18 @@ export {
 } from "./actions.ts";
 export { chooseView, useActiveView, useViewChoicesUpkeep } from "./active-view.ts";
 export { type Answer, type CardInfoScope, CardScope, useAnswer } from "./answer.ts";
-export { type Background, useBackground, useRunningInBackground, useSubagentRows } from "./background.ts";
+export { type Background, useBackground, useRunningInBackground } from "./background.ts";
 export { CardWidget, type CardWidgetProps, CardWidgetScope } from "./card.tsx";
 export { changeRunsKey, useChangeRuns } from "./change-runs.ts";
 export { type Command, CommandRegistry, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
+export {
+  type ComposerPart,
+  type ComposerPartProps,
+  ComposerParts,
+  type DraftPartProps,
+  useComposerHeld,
+  useComposerParts,
+} from "./composer-parts.ts";
 export {
   CONTEXT_TARGET_KINDS,
   type ContextMenu,
@@ -436,14 +427,15 @@ export type { FrameScheduler, ModelSource, Snapshot } from "./frame-store.ts";
 export {
   type CallState,
   registerCommand,
+  supports,
   useAnnounce,
   useCall,
   useCommand,
   useConnection,
   useContextMenu,
   useIndex,
-  useLive,
   useSnapshot,
+  useSupports,
   useThread,
   useThreadSummary,
   useThreads,
@@ -486,6 +478,7 @@ export {
   type CloseRequest,
   COLOR_SCHEME,
   type ColorScheme,
+  type ConflictChild,
   DELETE_WORKSPACE,
   DRAFT_CREATING,
   DRAFT_MESSAGE,
@@ -501,10 +494,10 @@ export {
   LOGIN,
   type LoginRequest,
   MODEL_CHANGING,
+  OPEN_BACKGROUND_JOB,
   OPEN_JOB,
-  OPEN_SUBAGENT,
+  type OpenBackgroundJobRequest,
   type OpenJobRequest,
-  type OpenSubagentRequest,
   type Paste,
   RENAMING_THREAD,
   RESET_VIEWS,
@@ -515,17 +508,8 @@ export {
   SUCCESSES,
   type Success,
 } from "./keys.ts";
-export {
-  LiveClient,
-  type LiveClientOptions,
-  type LiveCreation,
-  type LiveLink,
-  type LiveMedia,
-  type LiveSnapshot,
-  type LiveTarget,
-  type NewLiveThread,
-} from "./live.ts";
 export { type Mcp, type McpOptions, mcpText, useMcp, useMcpTool } from "./mcp.ts";
+export { callUser, callWorkspace, onThreadSignal, useDeclaresMethod, useMethod } from "./methods.ts";
 export type { Importer, LoadedWidget, WidgetLoadError } from "./modules.ts";
 export {
   MESSAGES,
@@ -543,7 +527,6 @@ export {
   sendNotify,
   useNotify,
 } from "./notify.ts";
-export { OAuthCallbackField } from "./oauth-callback.tsx";
 export { type PathSources, usePathSources } from "./paths.ts";
 export {
   type ReportSink,

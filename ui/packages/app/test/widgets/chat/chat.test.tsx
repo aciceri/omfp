@@ -20,7 +20,7 @@ afterEach(() => {
 describe("chat", () => {
   // spec: UI-070, UI-062
   test("the selected thread's transcript with its requests inline, then queue chips and composer", () => {
-    renderThread(<ChatWidget />, fixtureEvents("follow_up_then_abort").slice(0, 12));
+    renderThread(<ChatWidget />, fixtureEvents("follow_up_then_abort").slice(0, 7));
     const thread = screen.getByTestId("thread");
     expect(thread.dataset.threadId).toBe(THREAD);
     const transcript = within(thread).getByTestId("transcript");

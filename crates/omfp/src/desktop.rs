@@ -1,7 +1,7 @@
-//! `omfp desktop` (M7, spike S-04): a Tauri window on the local daemon of the data directory, found with
-//! [`omfp_daemon::discover`] or started in the background (ARC-003), or with `--connect` on another daemon. The window
-//! loads the daemon's own UI over http: no bundled assets, no Tauri IPC, no capabilities. Its widgets' web pages are
-//! native views over that page (UI-682, `web_views`). Every window of a data directory runs in one process, the first
+//! `omfp desktop` (M7, spike S-04): a Tauri window on the local TypeScript daemon of the data directory, found on its
+//! address or started in the background (ARC-003, `local`), or with `--connect` on another daemon. The window loads
+//! the daemon's own UI over http: no bundled assets, no Tauri IPC, no capabilities. Its widgets' web pages are native
+//! views over that page (UI-682, `web_views`). Every window of a data directory runs in one process, the first
 //! `omfp desktop`'s, so they share one web storage; a later `omfp desktop` waits there for its window to close
 //! (UI-225, `instance`).
 
@@ -16,11 +16,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
-use omfp_daemon::paths::DataDir;
-use omfp_daemon::theme::default_theme_file;
-use omfp_daemon::watch::{self, WatchedFile};
-use omfp_protocol::Theme;
-use omfp_protocol::method::ThemeSet;
 use tauri::webview::{
     DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PageLoadPayload,
     PermissionKind, PermissionResponse,
@@ -29,9 +24,8 @@ use tauri::{
     AppHandle, Manager as _, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::remote::{
-    Connection, Target, data_dir_or_default, reachable, read_token, websocket_url,
-};
+use crate::daemon::{self, reachable, read_token};
+use crate::remote::{Target, websocket_url};
 
 use instance::{Claim, Client, DaemonPage, Primary, Reply, Request, SmokeWait, WindowSpec};
 
@@ -50,28 +44,28 @@ mod web_views;
 #[cfg(target_os = "linux")]
 mod zoom;
 
-pub use local::{LocalDaemon, fallback_bind};
+pub use local::LocalDaemon;
 #[cfg(target_os = "linux")]
 pub use portal::{portal_theme, portal_value, setting_changed};
 
 /// `omfp desktop`.
 #[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
 pub struct Args {
-    /// Opens the window on this daemon (e.g. `https://host:7420`) instead of the local one; the theme file of this
-    /// machine is then pushed to it (UI-091, needs --token).
+    /// Opens the window on this daemon (e.g. `https://host:7414`) instead of the local one.
     #[arg(long, value_name = "URL")]
     pub connect: Option<String>,
-    /// Access token (DMN-003) [default: the data directory's token file].
+    /// Access token (DMN-003) [default: the one of the daemon started here, else the data directory's token file].
     #[arg(long)]
     pub token: Option<String>,
     /// Data directory of the local daemon; also holds the window's web storage (`webview/`) [default: the daemon's,
-    /// `$XDG_DATA_HOME/omfp`, else `~/.local/share/omfp`, on macOS `~/Library/Application Support/omfp`].
+    /// `~/.local/share/omfp-next`].
     #[arg(long)]
     pub data_dir: Option<PathBuf>,
     /// What the window opens on (UI-214).
     #[command(flatten)]
     pub launch: Launch,
-    /// Arguments for `omfp daemon` when the local daemon has to be started, e.g. `-- --static-dir ui/dist`.
+    /// Arguments for the daemon when the local daemon has to be started, e.g. `-- --web ui/packages/app/dist`; its
+    /// program is `omfp-daemon` beside omfp, or `OMFP_DAEMON_BIN`.
     #[arg(last = true, value_name = "DAEMON ARGS")]
     pub daemon_args: Vec<String>,
     /// Only checks that `WebKitGTK` can sandbox a web process here (UI-689): run by `omfp desktop` itself, since
@@ -128,18 +122,13 @@ impl Launch {
 /// The process environment the defaults depend on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Env {
-    pub xdg_data_home: Option<PathBuf>,
-    pub xdg_config_home: Option<PathBuf>,
     pub home: Option<PathBuf>,
 }
 
 impl Env {
     fn current() -> Self {
-        let var = |name| std::env::var_os(name).map(PathBuf::from);
         Self {
-            xdg_data_home: var("XDG_DATA_HOME"),
-            xdg_config_home: var("XDG_CONFIG_HOME"),
-            home: var("HOME"),
+            home: std::env::var_os("HOME").map(PathBuf::from),
         }
     }
 }
@@ -148,7 +137,8 @@ impl Env {
 /// status 1 after [`SMOKE_DEADLINE`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Smoke {
-    /// `OMFP_SMOKE=1`: on an in-process daemon (DMN-004) that stops with the window, so nothing outlives the test.
+    /// `OMFP_SMOKE=1`: on a daemon of its own, a child on a random port that stops with the window, so nothing
+    /// outlives the test.
     InProcess,
     /// `OMFP_SMOKE=local`: on the local daemon, found or started in the background as without the variable.
     Local,
@@ -182,23 +172,23 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
     }
     let smoke = Smoke::parse(std::env::var("OMFP_SMOKE").ok().as_deref())?;
     let env = Env::current();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    let mut in_process = None;
+    let mut own_daemon = None;
     let (window, browser, data_dir) = if let Some(connect) = &args.connect {
         if !args.daemon_args.is_empty() {
             bail!("daemon arguments after `--` need the local daemon; drop them or --connect");
         }
         let base = connect_base(connect)?;
-        let data_dir = data_dir_or_default(
-            args.data_dir.clone(),
-            env.xdg_data_home.clone(),
-            env.home.as_deref(),
-        )?;
+        let data_dir = match &args.data_dir {
+            Some(dir) => dir.clone(),
+            None => daemon::default_data_dir(env.home.as_deref()).ok_or_else(|| {
+                anyhow::anyhow!("cannot determine the data directory: pass --data-dir, or set HOME")
+            })?,
+        };
         match theme_push(&base, args.token.as_deref(), &env) {
             ThemePush::Push { target, file } => {
-                runtime.spawn(push_theme(target, file, watch::POLL));
+                std::thread::spawn(move || {
+                    crate::theme::push_theme(&target, &file, crate::theme::POLL, "omfp desktop")
+                });
             }
             ThemePush::NeedsToken => note!(
                 "omfp desktop: the theme file of this machine is not pushed to {base}: pass --token"
@@ -215,26 +205,30 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
             data_dir,
         )
     } else {
-        let plan = LocalDaemon::plan(&args.data_dir, &args.daemon_args, &env)?;
-        let (addr, token) = if smoke == Some(Smoke::InProcess) {
-            let handle = runtime.block_on(omfp_daemon::start(plan.in_process_config()?))?;
-            let started = (handle.addr(), handle.token().expose().to_owned());
-            in_process = Some(handle);
-            started
+        let plan = LocalDaemon::plan(
+            &args.data_dir,
+            &args.daemon_args,
+            &env,
+            daemon::current_program(),
+        )?;
+        let (addr, started_token) = if smoke == Some(Smoke::InProcess) {
+            let (child, started) = plan.start_child()?;
+            own_daemon = Some(child);
+            (started.addr, Some(started.token))
         } else {
-            let addr = match plan.find_or_start() {
-                Ok(addr) => addr,
+            match plan.find_or_start() {
+                Ok(found) => found,
                 // UI-1004: a launch from the Dock or a launcher has no terminal: the window says what went wrong.
                 Err(error) if smoke.is_none() => {
                     return show_start_failure(&error, &plan.data_dir);
                 }
                 Err(error) => return Err(error),
-            };
-            let token = match &args.token {
-                Some(token) => token.clone(),
-                None => read_token(&plan.data_dir)?,
-            };
-            (addr, token)
+            }
+        };
+        let token = match (&args.token, started_token) {
+            (Some(token), _) => token.clone(),
+            (None, Some(token)) => token,
+            (None, None) => read_token(&plan.data_dir)?,
         };
         let base = local_base(addr)?;
         (
@@ -242,18 +236,50 @@ pub fn run(args: &Args) -> anyhow::Result<i32> {
             BrowserUrl {
                 base,
                 token: Some(token),
-                token_file: Some(DataDir::new(&plan.data_dir).token()),
+                token_file: Some(daemon::token_file(&plan.data_dir)),
             },
             plan.data_dir,
         )
     };
     // UI-004: a browser can attach to the same daemon.
     println!("{}", browser.line(std::io::stdout().is_terminal()));
-    let code = show(window, &data_dir.join("webview"), smoke)?;
-    if let Some(handle) = in_process {
-        runtime.block_on(handle.shutdown())?;
+    let code = show(window, &data_dir.join("webview"), smoke);
+    if let Some(mut child) = own_daemon {
+        let _ = child.kill();
+        let _ = child.wait();
     }
-    Ok(code)
+    code
+}
+
+/// Whether and what to push of the theme file of this machine (UI-091). A local daemon follows that file itself
+/// (DMN-1073); a daemon reached with `--connect` cannot see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThemePush {
+    /// Follow `file` and send it to `target` with `theme.set`.
+    Push { target: Target, file: PathBuf },
+    /// `theme.set` needs the daemon's token.
+    NeedsToken,
+    /// `HOME` is not set.
+    NoThemeFile,
+}
+
+/// The theme push of a window opened with `--connect` on `base`: the theme file of the local daemon's default config
+/// folder (`~/.config/omfp-next/theme.css`).
+#[must_use]
+pub fn theme_push(base: &Url, token: Option<&str>, env: &Env) -> ThemePush {
+    let Some(token) = token else {
+        return ThemePush::NeedsToken;
+    };
+    match daemon::default_config_dir(env.home.as_deref()) {
+        Some(config_dir) => ThemePush::Push {
+            target: Target {
+                url: websocket_url(base.as_str()),
+                token: token.to_owned(),
+            },
+            file: daemon::theme_file(&config_dir),
+        },
+        None => ThemePush::NoThemeFile,
+    }
 }
 
 /// The lines of the daemon's log the start-failure page shows (UI-1004).
@@ -263,7 +289,7 @@ const FAILURE_LOG_LINES: usize = 20;
 /// last lines; the command then ends with status 1 once the window closes.
 fn show_start_failure(error: &anyhow::Error, data_dir: &Path) -> anyhow::Result<i32> {
     note!("omfp desktop: {error:#}");
-    let log = DataDir::new(data_dir).daemon_log();
+    let log = daemon::log_file(data_dir);
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     let tail = lines[lines.len().saturating_sub(FAILURE_LOG_LINES)..].join("\n");
@@ -501,65 +527,6 @@ pub fn permission(kind: PermissionKind, page: &Url, origin: &str) -> PermissionR
         PermissionKind::Microphone => PermissionResponse::Allow,
         _ => PermissionResponse::Default,
     }
-}
-
-/// Whether and what to push of the theme file of this machine (UI-091). A local daemon follows that file itself
-/// (DMN-075); a daemon reached with `--connect` cannot see it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ThemePush {
-    /// Follow `file` and send it to `target` with `theme.set`.
-    Push { target: Target, file: PathBuf },
-    /// `theme.set` needs the daemon's token.
-    NeedsToken,
-    /// Neither `XDG_CONFIG_HOME` nor `HOME` is set.
-    NoThemeFile,
-}
-
-/// The theme push of a window opened with `--connect` on `base`.
-#[must_use]
-pub fn theme_push(base: &Url, token: Option<&str>, env: &Env) -> ThemePush {
-    let Some(token) = token else {
-        return ThemePush::NeedsToken;
-    };
-    match default_theme_file(env.xdg_config_home.clone(), env.home.clone()) {
-        Some(file) => ThemePush::Push {
-            target: Target {
-                url: websocket_url(base.as_str()),
-                token: token.to_owned(),
-            },
-            file,
-        },
-        None => ThemePush::NoThemeFile,
-    }
-}
-
-/// Follows `file` (checked every `period` once it settled, DMN-091) and sends every change to `target`'s
-/// `theme.set`, a removed file as no theme; runs until the process ends. Failures are reported and the next change
-/// is tried again.
-pub async fn push_theme(target: Target, file: PathBuf, period: Duration) {
-    let mut watched = WatchedFile::new(&file);
-    let first = watch::first_read(&mut watched);
-    let (sender, mut changes) = tokio::sync::mpsc::unbounded_channel();
-    if let Some(change) = first {
-        // The receiver is alive: it is dropped only when this function returns.
-        let _ = sender.send(change);
-    }
-    let _watcher = watch::watch(watched, period, sender.clone());
-    while let Some(css) = changes.recv().await {
-        if let Err(error) = set_theme(&target, css).await {
-            note!(
-                "omfp desktop: cannot push the theme {} to {}: {error:#}",
-                file.display(),
-                target.url
-            );
-        }
-    }
-}
-
-async fn set_theme(target: &Target, css: Option<String>) -> anyhow::Result<()> {
-    let mut connection = Connection::open(target).await?;
-    connection.call::<ThemeSet>(Theme { css }).await?;
-    connection.close().await
 }
 
 /// The page state the smoke check polls, a function of `wait` (a CSS selector or `null`): the shell is connected and
@@ -1049,7 +1016,7 @@ fn new_window_handler(
         if let Some(thread) = linked_thread(&url, &origin) {
             windows.open_beside(&label, &Launch::thread(&thread));
         } else if opens_externally(&url, &origin) {
-            crate::tray::open_in_browser(url.as_str());
+            crate::browser::open_in_browser(url.as_str());
         }
         NewWindowResponse::Deny
     }
@@ -1117,7 +1084,7 @@ fn on_page_load(
             PageStart::Stay => {}
             PageStart::Return { browser } => {
                 if let Some(browser) = browser {
-                    crate::tray::open_in_browser(browser.as_str());
+                    crate::browser::open_in_browser(browser.as_str());
                 }
                 if let Err(error) = window.navigate(home.clone()) {
                     note!("omfp desktop: cannot go back to {home}: {error}");
@@ -1332,16 +1299,7 @@ fn seccomp_mode(status: &str) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-    use std::sync::Arc;
-
     use clap::Parser as _;
-    use omfp_daemon::agent::FakeLauncher;
-    use omfp_daemon::config::Config;
-    use omfp_daemon::git::FakeGit;
-    use omfp_daemon::{Ports, start_with};
-    use omfp_protocol::Empty;
-    use omfp_protocol::method::ThemeGet;
 
     use super::*;
 
@@ -1382,119 +1340,32 @@ mod tests {
             .args
     }
 
-    fn env(home: &Path) -> Env {
-        Env {
-            xdg_data_home: None,
-            xdg_config_home: None,
-            home: Some(home.to_path_buf()),
-        }
-    }
-
-    fn strings(args: &[OsString]) -> Vec<String> {
-        args.iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect()
-    }
-
-    // spec: ARC-003, DMN-128
+    // spec: ARC-003
     #[test]
     fn arguments_after_the_separator_go_to_the_daemon() {
         let args = parse(&[
             "--data-dir",
             "/d",
             "--",
-            "--static-dir",
+            "--web",
             "/web",
-            "--bind",
+            "--listen",
             "127.0.0.1:0",
         ]);
         assert_eq!(args.data_dir, Some(PathBuf::from("/d")));
         assert_eq!(
             args.daemon_args,
-            ["--static-dir", "/web", "--bind", "127.0.0.1:0"]
+            ["--web", "/web", "--listen", "127.0.0.1:0"]
         );
         let plan = LocalDaemon::plan(
             &args.data_dir,
             &args.daemon_args,
-            &env(Path::new("/home/u")),
+            &Env::default(),
+            "omfp-daemon".into(),
         )
         .unwrap();
-        assert_eq!(plan.data_dir, PathBuf::from("/d"));
-        assert!(plan.explicit_bind);
-        assert_eq!(
-            strings(&plan.command_line(None)),
-            [
-                "daemon",
-                "--tray",
-                "--no-wait",
-                "--data-dir",
-                "/d",
-                "--static-dir",
-                "/web",
-                "--bind",
-                "127.0.0.1:0"
-            ]
-        );
-        // Passed after `--` already: not twice, which clap would refuse.
-        let no_wait = LocalDaemon::plan(
-            &Some("/d".into()),
-            &["--no-wait".into()],
-            &env(Path::new("/home/u")),
-        )
-        .unwrap();
-        assert_eq!(
-            strings(&no_wait.command_line(None)),
-            ["daemon", "--tray", "--data-dir", "/d", "--no-wait"]
-        );
-        assert!(LocalDaemon::plan(&None, &["--no-such-flag".into()], &Env::default()).is_err());
-    }
-
-    // spec: ARC-003, DMN-002
-    #[test]
-    fn the_daemon_is_planned_like_omfp_daemon_resolves_it() {
-        let home = tempfile::tempdir().unwrap();
-        let plan = LocalDaemon::plan(&None, &[], &env(home.path())).unwrap();
-        let home_data = home.path().join(omfp_daemon::config::HOME_DATA);
-        assert_eq!(plan.data_dir, home_data.join("omfp"));
-        assert_eq!(plan.bind, omfp_daemon::config::DEFAULT_BIND);
-        assert!(!plan.explicit_bind);
-
-        // The daemon's data directory may come after `--` instead, and the config file sets the bind address.
-        let config = home.path().join(".config/omfp");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(
-            config.join("config.toml"),
-            "[daemon]\nbind = \"127.0.0.1:7500\"\n",
-        )
-        .unwrap();
-        let plan = LocalDaemon::plan(
-            &None,
-            &["--data-dir".into(), "/other".into()],
-            &env(home.path()),
-        )
-        .unwrap();
-        assert_eq!(plan.data_dir, PathBuf::from("/other"));
-        assert_eq!(plan.bind, "127.0.0.1:7500".parse().unwrap());
-        assert!(!plan.explicit_bind);
-        assert_eq!(
-            strings(&plan.command_line(Some("127.0.0.1:0".parse().unwrap()))),
-            [
-                "daemon",
-                "--tray",
-                "--no-wait",
-                "--bind",
-                "127.0.0.1:0",
-                "--data-dir",
-                "/other"
-            ]
-        );
-
-        let twice = LocalDaemon::plan(
-            &Some("/d".into()),
-            &["--data-dir".into(), "/e".into()],
-            &env(home.path()),
-        );
-        assert!(twice.unwrap_err().to_string().contains("twice"));
+        assert_eq!(plan.listen, "127.0.0.1:0".parse().unwrap());
+        assert!(plan.explicit_listen);
     }
 
     // spec: ARC-003, UI-004
@@ -1787,19 +1658,18 @@ mod tests {
     // spec: UI-091
     #[test]
     fn only_a_connected_window_with_a_token_pushes_the_theme_file() {
-        let base = connect_base("https://omfp.example.com").unwrap();
+        let base = connect_base("http://omfp.example.com:7414").unwrap();
         let env = Env {
-            xdg_config_home: Some("/xdg".into()),
-            ..env(Path::new("/home/u"))
+            home: Some("/home/u".into()),
         };
         assert_eq!(
             theme_push(&base, Some("t0k"), &env),
             ThemePush::Push {
                 target: Target {
-                    url: "wss://omfp.example.com/api/ws".into(),
+                    url: "ws://omfp.example.com:7414/api/ws".into(),
                     token: "t0k".into()
                 },
-                file: "/xdg/omfp/theme.css".into(),
+                file: "/home/u/.config/omfp-next/theme.css".into(),
             }
         );
         assert_eq!(theme_push(&base, None, &env), ThemePush::NeedsToken);
@@ -1807,58 +1677,6 @@ mod tests {
             theme_push(&base, Some("t0k"), &Env::default()),
             ThemePush::NoThemeFile
         );
-    }
-
-    // spec: UI-091
-    #[tokio::test]
-    async fn the_theme_file_follows_to_the_connected_daemon() {
-        let dir = tempfile::tempdir().unwrap();
-        let ports = Ports::fake(
-            Arc::new(FakeLauncher::new()),
-            Arc::new(FakeGit::new()),
-            Vec::new(),
-        );
-        let daemon = start_with(Config::loopback(&dir.path().join("data"), &[]), ports)
-            .await
-            .unwrap();
-        let target = Target {
-            url: format!("ws://{}/api/ws", daemon.addr()),
-            token: daemon.token().expose().to_owned(),
-        };
-        let file = dir.path().join("theme.css");
-        std::fs::write(&file, ":root { --omfp-primary: #123456; }").unwrap();
-        let pusher = tokio::spawn(push_theme(
-            target.clone(),
-            file.clone(),
-            Duration::from_millis(20),
-        ));
-
-        let theme = |css: Option<&'static str>| {
-            let target = target.clone();
-            async move {
-                loop {
-                    let mut connection = Connection::open(&target).await.unwrap();
-                    let theme = connection.call::<ThemeGet>(Empty {}).await.unwrap();
-                    if theme.css.as_deref() == css {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            }
-        };
-        let within = |future| tokio::time::timeout(Duration::from_secs(10), future);
-        within(theme(Some(":root { --omfp-primary: #123456; }")))
-            .await
-            .unwrap();
-        std::fs::write(&file, ":root { --omfp-primary: #654321; }").unwrap();
-        within(theme(Some(":root { --omfp-primary: #654321; }")))
-            .await
-            .unwrap();
-        std::fs::remove_file(&file).unwrap();
-        within(theme(None)).await.unwrap();
-
-        pusher.abort();
-        daemon.shutdown().await.unwrap();
     }
 
     // spec: UI-281

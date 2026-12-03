@@ -13,7 +13,7 @@ import { type Adjustment, parseCssColor } from "../theme/contrast.ts";
 import { applyContrastGuard } from "../theme/guard.ts";
 import { applyAppearance, applyUserTheme, SYSTEM_ACCENT } from "../theme/theme.ts";
 import { BorderBoxes, Cards, CodeDemo, Diffs, Interactions, ToolCards } from "./cards.tsx";
-import { Composers, LiveVoice, Transcript } from "./chat.tsx";
+import { Composers, Transcript } from "./chat.tsx";
 import { Buttons, Choices, Dialogs, Fields, MenuDemo, PathFields, Selects, TabsDemo } from "./controls.tsx";
 import duxTheme from "./dux-solarized.css" with { type: "text" };
 import { Empties, Logs, Marks, ProgressDemo, Toasts } from "./feedback.tsx";
@@ -157,7 +157,6 @@ export function Gallery({ search }: { search: string }) {
         <ResponsiveParts />
         <Transcript />
         <Composers />
-        <LiveVoice />
         <DensityStrip />
         <TokenSheet guard={guard} onMeasured={() => setMeasured(true)} />
       </div>

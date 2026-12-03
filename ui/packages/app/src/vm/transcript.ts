@@ -23,9 +23,10 @@ import type {
 } from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
-import { type NoticeRow, noticeRow, repeatsSkippedCompaction } from "./notice.ts";
-import { type SystemRow, systemMessage, systemNotice } from "./system.ts";
-import { type CardStatus, oneLine, prettyJson, type ToolCard, type Turn, toolCard } from "./tool.ts";
+import { type NoticeRow, noticeRow } from "./notice.ts";
+import { restoredRun } from "./restored.ts";
+import { type SystemRow, systemMessage } from "./system.ts";
+import { type CardStatus, type NestedRuns, oneLine, prettyJson, type ToolCard, type Turn, toolCard } from "./tool.ts";
 
 /**
  * What an item renders: `state.transcript[index]`, `state.notices[index]` or `state.streaming`. A turn runs from a
@@ -108,9 +109,40 @@ function runsById(tools: readonly ToolRun[]): ReadonlyMap<string, ToolRun> {
   });
 }
 
-/** The run and the result of the tool call `id`. */
-function callInputs(state: ThreadState, id: string): [ToolRun | undefined, ToolResultMessage | undefined] {
-  return [runsById(state.tools).get(id), transcriptIndex(state.transcript).results.get(id)];
+const NESTED_INDEXES = new WeakMap<readonly ToolRun[], Derived<NestedRuns>>();
+
+/** The runs of the calls each tool call made itself (PRT-454), by that call's id, in call order. */
+function nestedRuns(tools: readonly ToolRun[]): NestedRuns {
+  return derive(NESTED_INDEXES, tools, [], () => {
+    const byParent = new Map<string, ToolRun[]>();
+    for (const run of tools) {
+      const parent = run.parent_tool_call_id;
+      if (parent === undefined) {
+        continue;
+      }
+      const siblings = byParent.get(parent);
+      if (siblings === undefined) {
+        byParent.set(parent, [run]);
+      } else {
+        siblings.push(run);
+      }
+    }
+    return byParent;
+  });
+}
+
+const NO_RUNS: readonly ToolRun[] = [];
+
+/**
+ * The run and the result of the tool call `id`, and the runs of the calls it made; a background call of an earlier
+ * process gets a rebuilt run (AGT-389).
+ */
+function callInputs(
+  state: ThreadState,
+  id: string,
+): [ToolRun | undefined, ToolResultMessage | undefined, readonly ToolRun[]] {
+  const run = runsById(state.tools).get(id) ?? restoredRun(state.transcript, id);
+  return [run, transcriptIndex(state.transcript).results.get(id), nestedRuns(state.tools).get(id) ?? NO_RUNS];
 }
 
 /** The last item list built for a transcript array, with the notices and streaming flags it was built for. */
@@ -118,7 +150,6 @@ interface ItemList {
   readonly notices: readonly Notice[];
   readonly streaming: boolean;
   readonly liveReads: boolean;
-  readonly showXdevNotices: boolean;
   readonly items: readonly Item[];
 }
 
@@ -161,15 +192,46 @@ function endsWithRead(message: AssistantMessage): boolean {
 }
 
 /**
- * The transcript's rows in order: each notice goes after the messages that preceded it, tool results shown inside
- * their call's card are left out, and the streaming reply comes last; each message and the streaming reply say
- * whether they continue their turn (UI-470). Informational tool command mount notices are hidden unless opted in (UI-043); omp's
- * `/compact` output repeating the skipped compaction before it always is (UI-911).
+ * Which notice each notice's row shows (UI-1074, UI-1075): an automatic operation's row, at its first notice, shows
+ * how it goes on. A compaction's start shows its end once it came; a retry shows its latest attempt, then its outcome.
+ * `null` for a notice an earlier one's row shows.
+ */
+function shownNotices(notices: readonly Notice[]): (number | null)[] {
+  const shown: (number | null)[] = notices.map((_, index) => index);
+  for (const [start, { frame }] of notices.entries()) {
+    if (shown[start] === null || (frame.type !== "compaction_start" && frame.type !== "auto_retry_start")) {
+      continue;
+    }
+    const retry = frame.type === "auto_retry_start";
+    for (let next = start + 1; next < notices.length; next++) {
+      const type = notices[next]?.frame.type;
+      const ends = type === (retry ? "auto_retry_end" : "compaction_end");
+      if (!ends && type !== frame.type) {
+        continue;
+      }
+      if (!ends && !retry) {
+        // Another compaction started: this one never ended.
+        break;
+      }
+      shown[start] = next;
+      shown[next] = null;
+      if (ends) {
+        break;
+      }
+    }
+  }
+  return shown;
+}
+
+/**
+ * The transcript's rows in order: each notice goes after the messages that preceded it (an operation's later notices
+ * in its first one's row, `shownNotices`), tool results shown inside their call's card are left out, and the streaming
+ * reply comes last; each message and the streaming reply say whether they continue their turn (UI-470).
  * An assistant message showing only reads joins the row before it when that row ends with reads and nothing came
  * between them (a notice, a record, a day separator), and so does the streaming reply (UI-765).
- * The same array while the transcript, notices, streaming flags and visibility setting stay the same.
+ * The same array while the transcript, notices and streaming flags stay the same.
  */
-export function items(state: ThreadState, showXdevNotices = false): readonly Item[] {
+export function items(state: ThreadState): readonly Item[] {
   const streaming = state.streaming !== null;
   const liveReads = state.streaming !== null && onlyReads(state.streaming.message);
   const known = ITEM_LISTS.get(state.transcript);
@@ -177,24 +239,20 @@ export function items(state: ThreadState, showXdevNotices = false): readonly Ite
     known !== undefined &&
     known.notices === state.notices &&
     known.streaming === streaming &&
-    known.liveReads === liveReads &&
-    known.showXdevNotices === showXdevNotices
+    known.liveReads === liveReads
   ) {
     return known.items;
   }
   const { called } = transcriptIndex(state.transcript);
   const result: Item[] = [];
   let notice = 0;
+  const shown = shownNotices(state.notices);
   const noticesUpTo = (position: number) => {
     for (; notice < state.notices.length && (state.notices[notice]?.position ?? 0) <= position; notice++) {
-      const entry = state.notices[notice];
-      if (!showXdevNotices && entry !== undefined && systemNotice(entry.frame) !== undefined) {
-        continue;
+      const index = shown[notice];
+      if (index !== null && index !== undefined) {
+        result.push({ key: `n${notice}`, kind: { type: "notice", index } });
       }
-      if (repeatsSkippedCompaction(state.notices, notice)) {
-        continue;
-      }
-      result.push({ key: `n${notice}`, kind: { type: "notice", index: notice } });
     }
   };
   // Whether the current turn has shown an assistant message (and so its name line) yet.
@@ -245,7 +303,7 @@ export function items(state: ThreadState, showXdevNotices = false): readonly Ite
       kind: { type: "streaming", continues: answered },
     });
   }
-  ITEM_LISTS.set(state.transcript, { notices: state.notices, streaming, liveReads, showXdevNotices, items: result });
+  ITEM_LISTS.set(state.transcript, { notices: state.notices, streaming, liveReads, items: result });
   return result;
 }
 
@@ -344,6 +402,8 @@ export interface MessageView {
   readonly error: string | undefined;
   /** A user message sent as steering. */
   readonly steering: boolean;
+  /** The reply was interrupted (pi's `aborted` stop, an Abort): a neutral note, never an error. */
+  readonly interrupted?: true;
 }
 
 /** A view or block with the inputs it was derived from besides its source object. */
@@ -405,10 +465,59 @@ export function messageView(state: ThreadState, index: number): MessageView {
         };
       case "assistant":
         return assistantView(state, message, entry.message_id);
+      case "bashExecution":
+        return bashView(message);
       default:
         return recordView(message);
     }
   });
+}
+
+/**
+ * The user's own shell command (`!command` in the composer, pi's `bashExecution` message) as the card of a `bash` call:
+ * its command and output, failed on a non-zero exit, interrupted (neutral) when the user aborted it (UI-1060); a record
+ * row, so it starts no turn.
+ */
+function bashView(message: AgentMessage): MessageView {
+  const fields: Readonly<Record<string, unknown>> = message;
+  const command = typeof fields.command === "string" ? fields.command : "";
+  const output = typeof fields.output === "string" ? fields.output : "";
+  const cancelled = fields.cancelled === true;
+  const exitCode = cancelled || typeof fields.exitCode !== "number" ? undefined : fields.exitCode;
+  const timestamp = typeof fields.timestamp === "number" ? fields.timestamp : undefined;
+  const id = `bash-${timestamp ?? command}`;
+  const result: ToolResultMessage = {
+    role: "toolResult",
+    toolCallId: id,
+    toolName: "bash",
+    content: [
+      { type: "text", text: exitCode === undefined || exitCode === 0 ? output : `${output}\n[exit ${exitCode}]` },
+    ],
+    isError: exitCode !== undefined && exitCode !== 0,
+    ...(timestamp === undefined ? {} : { timestamp }),
+  };
+  const called = toolCard(
+    id,
+    { type: "toolCall", id, name: "bash", arguments: { command } },
+    undefined,
+    result,
+    undefined,
+  );
+  // An aborted command has no exit code to show, not even the `0` a result without one gets.
+  const card: ToolCard = cancelled
+    ? {
+        ...called,
+        status: "interrupted",
+        view: called.view.kind === "bash" ? { ...called.view, exitCode: undefined } : called.view,
+      }
+    : called;
+  return {
+    role: "record",
+    label: strings.chat.records.bashExecution ?? "bash",
+    blocks: [{ type: "tool", card }],
+    error: undefined,
+    steering: false,
+  };
 }
 
 /** The view of the reply being streamed, if any; unchanged blocks keep their identity from one delta to the next. */
@@ -427,7 +536,7 @@ function assistantView(state: ThreadState, message: AssistantMessage, messageId:
     role: "assistant",
     label: strings.chat.roleAssistant,
     blocks: groupReads(assistantBlocks(state, message, messageId)),
-    error: message.errorMessage,
+    ...outcome([message]),
     steering: false,
   };
 }
@@ -467,11 +576,11 @@ function assistantBlocks(state: ThreadState, message: AssistantMessage, messageI
         ];
       case "toolCall": {
         const id = block.id ?? "";
-        const [run, result] = callInputs(state, id);
+        const [run, result, nested] = callInputs(state, id);
         return [
-          derive(BLOCKS, block, [run, result, calledAt], () => ({
+          derive(BLOCKS, block, [run, result, nested, calledAt], () => ({
             type: "tool",
-            card: toolCard(id, block, run, result, calledAt),
+            card: toolCard(id, block, run, result, calledAt, nestedRuns(state.tools)),
           })),
         ];
       }
@@ -506,9 +615,19 @@ function joinedView(state: ThreadState, index: number, joined: readonly number[]
     role: "assistant",
     label: strings.chat.roleAssistant,
     blocks: groupReads(parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId))),
-    error: first.message.errorMessage,
+    ...outcome(parts.map(({ message }) => message)),
     steering: false,
   }));
+}
+
+/**
+ * The error or the interruption of a reply made of `messages` (the first's error): pi words an aborted run's stop as an
+ * error ("The operation was aborted."), which is the user's own Abort, not a failure.
+ */
+function outcome(messages: readonly AssistantMessage[]): Pick<MessageView, "error" | "interrupted"> {
+  return messages.some((message) => message.stopReason === "aborted")
+    ? { error: undefined, interrupted: true }
+    : { error: messages[0]?.errorMessage };
 }
 
 type ToolBlock = Extract<Block, { type: "tool" }>;
@@ -558,7 +677,9 @@ function groupReads(blocks: readonly Block[]): Block[] {
 
 function readGroup(reads: readonly ToolBlock[]): Block {
   const cards = reads.map((read) => read.card);
-  const live = cards.some((card) => card.status !== "succeeded" && card.status !== "failed");
+  const live = cards.some(
+    (card) => card.status === "composing" || card.status === "pending" || card.status === "running",
+  );
   const failed = cards.some((card) => card.status === "failed");
   return { type: "readGroup", cards, status: live ? "running" : failed ? "failed" : "succeeded" };
 }
@@ -630,11 +751,7 @@ export function rowContent(state: ThreadState, item: Item): RowContent | undefin
       if (known !== undefined) {
         return known;
       }
-      const system = systemNotice(notice.frame);
-      return rowFor(
-        notice,
-        system === undefined ? { type: "notice", row: noticeRow(notice.frame) } : { type: "system", row: system },
-      );
+      return rowFor(notice, { type: "notice", row: noticeRow(notice.frame) });
     }
     case "streaming": {
       const view = streamingView(state);

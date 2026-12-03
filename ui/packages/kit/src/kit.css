@@ -415,6 +415,13 @@
     block-size: var(--omfp-ic-sm);
   }
 
+  .omfp-msg__note {
+    margin: 0;
+    font-size: var(--omfp-fs-xs);
+    font-style: italic;
+    color: var(--omfp-on-surface-variant);
+  }
+
   .omfp-input-box {
     display: flex;
     align-items: center;
@@ -1376,155 +1383,6 @@
 
   .omfp-bbox__rule-label {
     padding-inline: var(--omfp-s1);
-  }
-
-  /* Live voice (UI-182): the panel, the spectrum (a canvas whose colors script reads from the role tokens) and its
-   * static meter below motion `full`. The user's voice leads with `tertiary`, the assistant's with `primary`. */
-  .omfp-live {
-    --bbox-line: var(--omfp-rule);
-    --bbox-bg: var(--omfp-surface-container-low);
-  }
-
-  .omfp-live__body {
-    --bbox-pad-x: var(--omfp-s4);
-    padding-block: var(--omfp-s1) var(--omfp-s3);
-  }
-
-  .omfp-live[data-status="error"] {
-    --bbox-line: color-mix(in oklab, var(--omfp-error) 45%, transparent);
-  }
-
-  /* Its keys work only while it has the focus (UI-182): a primary border says so. */
-  .omfp-live:focus {
-    --bbox-line: color-mix(in oklab, var(--omfp-primary) 55%, transparent);
-  }
-
-  .omfp-spectrum {
-    position: relative;
-    block-size: 3rem;
-  }
-
-  .omfp-spectrum__canvas {
-    display: block;
-    inline-size: 100%;
-    block-size: 100%;
-  }
-
-  .omfp-spectrum__probe {
-    position: absolute;
-    inline-size: 0;
-    block-size: 0;
-    overflow: hidden;
-  }
-
-  .omfp-voice-meter {
-    display: grid;
-    align-content: center;
-    block-size: 3rem;
-  }
-
-  .omfp-voice-meter__track {
-    display: block;
-    block-size: 0.5rem;
-    overflow: hidden;
-    border-radius: 999px;
-    background: color-mix(in oklab, var(--omfp-on-surface) 10%, transparent);
-  }
-
-  .omfp-voice-meter__fill {
-    display: block;
-    block-size: 100%;
-    border-radius: inherit;
-    background: var(--omfp-grad);
-    transition: inline-size 120ms linear;
-  }
-
-  .omfp-voice-meter[data-voice="user"] .omfp-voice-meter__fill {
-    background: linear-gradient(90deg, var(--omfp-grad-end), var(--omfp-tertiary) 38%, var(--omfp-primary));
-  }
-
-  .omfp-voice-meter[data-status="muted"] .omfp-voice-meter__fill {
-    background: var(--omfp-outline);
-  }
-
-  .omfp-live__lines {
-    display: grid;
-    gap: var(--omfp-s1);
-  }
-
-  /* Wrapped; past 5 lines its start is cut, so the latest words stay in view (UI-534). */
-  .omfp-live__line {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    max-block-size: 5lh;
-    overflow: hidden;
-    margin: 0;
-    color: var(--omfp-on-surface);
-    overflow-wrap: break-word;
-  }
-
-  .omfp-live__line[data-role="user"] {
-    color: var(--omfp-on-surface-variant);
-  }
-
-  .omfp-live__message {
-    margin: 0;
-    font-size: var(--omfp-fs-sm);
-    color: var(--omfp-error);
-  }
-
-  .omfp-live__status {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--omfp-s1);
-    font-size: var(--omfp-fs-xs);
-    color: var(--omfp-on-surface-variant);
-  }
-
-  .omfp-live__dot {
-    color: var(--omfp-outline);
-  }
-
-  .omfp-live[data-status="connecting"] .omfp-live__dot {
-    color: var(--omfp-warn);
-  }
-
-  .omfp-live[data-status="listening"] .omfp-live__dot {
-    color: var(--omfp-primary);
-  }
-
-  .omfp-live[data-status="speaking"] .omfp-live__dot {
-    color: var(--omfp-tertiary);
-  }
-
-  .omfp-live[data-status="working"] .omfp-live__dot {
-    color: var(--omfp-secondary);
-  }
-
-  .omfp-live[data-status="error"] .omfp-live__dot {
-    color: var(--omfp-error);
-  }
-
-  .omfp-live__state {
-    color: var(--omfp-on-surface);
-  }
-
-  .omfp-live__hint {
-    display: inline-flex;
-    align-items: baseline;
-    gap: var(--omfp-s1);
-  }
-
-  .omfp-live__sep {
-    color: var(--omfp-rule-strong);
-  }
-
-  .omfp-live__actions {
-    display: inline-flex;
-    gap: var(--omfp-s2);
-    margin-inline-start: auto;
   }
 
   /* Code (UI-166), logs (UI-159) and diffs (UI-165): the code family. */
@@ -3216,6 +3074,54 @@
     color: var(--omfp-on-surface-variant);
   }
 
+  /* A child thread (UI-1063): one step of a mark and a gap per level of `data-depth`, the archived ones' indent kept. */
+  .omfp-thread[data-depth] {
+    --thread-indent: calc(var(--thread-depth) * (var(--omfp-ic-sm) + var(--omfp-s2)));
+    padding-inline-start: calc(var(--omfp-s2) + var(--thread-indent));
+  }
+
+  .omfp-thread[data-archived][data-depth] {
+    padding-inline-start: calc(var(--omfp-s2) * 2 + var(--omfp-ic-sm) + var(--thread-indent));
+  }
+
+  .omfp-thread[data-depth="1"] {
+    --thread-depth: 1;
+  }
+
+  .omfp-thread[data-depth="2"] {
+    --thread-depth: 2;
+  }
+
+  .omfp-thread[data-depth="3"] {
+    --thread-depth: 3;
+  }
+
+  .omfp-thread[data-depth="4"] {
+    --thread-depth: 4;
+  }
+
+  .omfp-thread[data-depth="5"] {
+    --thread-depth: 5;
+  }
+
+  .omfp-thread[data-depth="6"] {
+    --thread-depth: 6;
+  }
+
+  .omfp-thread[data-depth="7"] {
+    --thread-depth: 7;
+  }
+
+  .omfp-thread[data-depth="8"] {
+    --thread-depth: 8;
+  }
+
+  /* The toggle of a thread's children (UI-1064), before its state mark. */
+  .omfp-thread__toggle {
+    flex: none;
+    margin-inline-start: calc(-1 * var(--omfp-s1));
+  }
+
   .omfp-thread[data-snippet] {
     block-size: auto;
     min-block-size: var(--omfp-row-h);
@@ -4291,13 +4197,11 @@
     .omfp-path-link,
     .omfp-log,
     .omfp-markdown a,
-    .omfp-live,
     .omfp-chat-header__title,
     .omfp-help__list,
     .omfp-focus-ring,
     .omfp-focus-inset
   ):focus-visible,
-  .omfp-live.is-focus,
   .omfp-select.is-focus .omfp-select__button,
   :is(.omfp-checkbox, .omfp-radio):is([data-focus-visible], .is-focus) :is(.omfp-checkbox__box, .omfp-radio__dot) {
     outline: var(--omfp-focus-w) solid var(--omfp-focus-color);

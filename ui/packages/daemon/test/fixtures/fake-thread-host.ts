@@ -1,0 +1,142 @@
+/**
+ * A thread host for the kernel tests and the client transport suite: it implements the thread side of `contracts.ts`
+ * without pi. At `init` it sends a `history` event (an empty transcript, so the thread's state has a session). Each
+ * prompt is accepted at once, then answered with a scripted run of pi events: `agent_start`, the user message, an
+ * assistant message (`message_start`/`message_end`) and `agent_settled`. The assistant says `echo: <text>`, except:
+ *
+ * - `crash`: the host throws at its top level right after accepting, as a crashing worker does;
+ * - `refuse`: the host refuses the prompt with `omp_error`;
+ * - `fail silently`: the reply is an empty assistant message that failed (`stopReason: "error"`), as a provider error
+ *   before any text;
+ * - `eval <code>`: the host runs `<code>` through the kernel's `kernel.workspace_eval` and says its output;
+ * - `call <method> <JSON params>`: the host calls the protocol method through `kernel.call` and says its result as
+ *   JSON, or `error <code>: <message>` followed by ` <details as JSON>` when the failure has details;
+ * - `max depth`: the host says `max depth: <n>`, the `maxDepth` of its init (AGT-411);
+ * - `host settings`: the host says `host settings: <JSON>`, the `maxDepth`, `codemode`, `compaction` and `retry` of its
+ *   init (AGT-411, AGT-412, AGT-434, AGT-435).
+ *
+ * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start; `fail-init-released`
+ * fails it once a file `.release-init` exists in its folder (a test does what it must while the start is pending).
+ */
+
+import type { PiEvent, ThreadEvent } from "@omfp/core";
+import {
+  type EvalResult,
+  type KernelCall,
+  KernelMethodsForThreads,
+  type PromptAccepted,
+  type PromptParams,
+  type ThreadInit,
+  ThreadMethods,
+  ThreadNotices,
+  type ThreadReady,
+} from "../../src/contracts.ts";
+import { RpcFailure } from "../../src/rpc.ts";
+import { serveHost } from "../../src/supervisor.ts";
+
+let prompts = 0;
+/** `ThreadInit.maxDepth` of this start. */
+let maxDepth = 0;
+/** The `agents` settings of this start's init. */
+let hostSettings: Pick<ThreadInit, "maxDepth" | "codemode" | "compaction" | "retry"> | undefined;
+
+const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
+  maxDepth = init.maxDepth;
+  hostSettings = { maxDepth: init.maxDepth, codemode: init.codemode, compaction: init.compaction, retry: init.retry };
+  if ("id" in init.model && init.model.id === "fail-init") throw new Error("the fake cannot start this model");
+  if ("id" in init.model && init.model.id === "fail-init-released") {
+    const release = `${init.cwd}/.release-init`;
+    while (!(await Bun.file(release).exists())) await Bun.sleep(10);
+    throw new Error("the fake cannot start this model");
+  }
+  const ready: ThreadReady = {
+    sessionId: `fake-${init.threadId}`,
+    sessionFile: `${init.sessionDir}/fake.jsonl`,
+    resumed: false,
+  };
+  const history: ThreadEvent = {
+    kind: "history",
+    session: { session_id: ready.sessionId, session_file: ready.sessionFile, resumed: ready.resumed },
+    messages: [],
+  };
+  endpoint.notify(ThreadNotices.event, history);
+  return ready;
+});
+
+function pi(event: PiEvent): void {
+  const notice: ThreadEvent = { kind: "pi", event };
+  endpoint.notify(ThreadNotices.event, notice);
+}
+
+/** What the fake agent says to `text`. */
+async function reply(text: string): Promise<string> {
+  if (text.startsWith("eval ")) {
+    const result = (await endpoint.call(KernelMethodsForThreads.eval, { code: text.slice(5) })) as EvalResult;
+    return result.output;
+  }
+  const call = /^call (\S+) (.*)$/s.exec(text);
+  if (call !== null) {
+    const request: KernelCall = { method: call[1] ?? "", params: JSON.parse(call[2] ?? "null") };
+    try {
+      return JSON.stringify(await endpoint.call(KernelMethodsForThreads.call, request));
+    } catch (error) {
+      if (!(error instanceof RpcFailure)) return String(error);
+      const details = error.details === undefined ? "" : ` ${JSON.stringify(error.details)}`;
+      return `error ${error.code}: ${error.message}${details}`;
+    }
+  }
+  if (text === "max depth") return `max depth: ${maxDepth}`;
+  if (text === "host settings") return `host settings: ${JSON.stringify(hostSettings)}`;
+  return `echo: ${text}`;
+}
+
+async function run(text: string): Promise<void> {
+  const said = await reply(text);
+  const user = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 1 };
+  const assistant =
+    text === "fail silently"
+      ? {
+          role: "assistant" as const,
+          content: [],
+          stopReason: "error" as const,
+          errorMessage: "provider exploded",
+          timestamp: 2,
+        }
+      : {
+          role: "assistant" as const,
+          content: [{ type: "text" as const, text: said }],
+          stopReason: "stop" as const,
+          timestamp: 2,
+        };
+  pi({ type: "agent_start" });
+  pi({ type: "message_start", message: user });
+  pi({ type: "message_end", message: user });
+  pi({ type: "message_start", message: { ...assistant, content: [] } });
+  pi({ type: "message_end", message: assistant });
+  pi({ type: "agent_settled", aborted: false });
+}
+
+endpoint.handle(ThreadMethods.prompt, (params): PromptAccepted => {
+  const { text } = params as PromptParams;
+  prompts++;
+  if (text === "refuse") throw new RpcFailure("omp_error", "the fake refuses this prompt");
+  if (text === "crash") {
+    setTimeout(() => {
+      throw new Error("the fake thread host crashed");
+    }, 0);
+  } else {
+    setTimeout(() => void run(text), 0);
+  }
+  return { promptId: `prompt-${prompts}` };
+});
+
+endpoint.handle(ThreadMethods.abort, () => null);
+
+// A call that stays in flight until `test.release`, as a long `thread.bash` does.
+let held = Promise.withResolvers<null>();
+endpoint.handle("test.hold", () => held.promise);
+endpoint.handle("test.release", () => {
+  held.resolve(null);
+  held = Promise.withResolvers<null>();
+  return null;
+});

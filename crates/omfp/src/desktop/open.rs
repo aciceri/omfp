@@ -56,7 +56,7 @@ pub fn follow_open(window: &WebviewWindow, nonce: &str, origin: String) {
             if let Ok(url) = Url::parse(&value.to_string())
                 && super::opens_externally(&url, &origin)
             {
-                crate::tray::open_in_browser(url.as_str());
+                crate::browser::open_in_browser(url.as_str());
             }
         });
     });

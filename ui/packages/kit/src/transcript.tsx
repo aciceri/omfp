@@ -72,6 +72,8 @@ export interface MessageProps extends HTMLAttributes<HTMLElement> {
   continues?: boolean;
   /** Why the message failed, shown under its body in error. */
   error?: ReactNode;
+  /** A neutral line under its body (e.g. that the user interrupted the reply), never an alert. */
+  note?: ReactNode;
   /** Buttons acting on the message (e.g. fork from here), at the end of its name line; shown on hover and focus. */
   actions?: ReactNode;
   children?: ReactNode;
@@ -86,6 +88,7 @@ export function Message({
   name,
   continues = false,
   error,
+  note,
   actions,
   className,
   children,
@@ -97,6 +100,7 @@ export function Message({
       {!continues && <div className={cx("omfp-msg__name", author === "assistant" && "omfp-grad-text")}>{name}</div>}
       {actions !== undefined && <div className="omfp-msg__actions">{actions}</div>}
       <div className="omfp-msg__body">{children}</div>
+      {note !== undefined && <p className="omfp-msg__note">{note}</p>}
       {error !== undefined && (
         <p className="omfp-msg__error" role="alert">
           <Icon name="circle-alert" />

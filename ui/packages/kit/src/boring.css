@@ -297,11 +297,6 @@
     padding-inline: max(var(--bbox-pad-x), var(--omfp-s3)) var(--omfp-s2);
   }
 
-  /* Live voice (UI-182): the user's meter in solid tertiary. */
-  :root[data-skin="boring"] .omfp-voice-meter[data-voice="user"] .omfp-voice-meter__fill {
-    background: var(--omfp-tertiary);
-  }
-
   /* Code (UI-166) and diagrams (UI-981): a subtle gray surface without a frame; inline code plain on gray. */
   :root[data-skin="boring"] :is(.omfp-code--block, .omfp-diagram__drawing) {
     border: 0;

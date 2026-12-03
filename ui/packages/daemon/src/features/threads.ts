@@ -1,0 +1,340 @@
+/**
+ * Threads: the `thread/<id>` topics (hydrated from the thread's session file before its host ever ran) and the methods
+ * `threads.create` (in an existing workspace, or a new one made as `workspaces.create` makes it, DMN-925, with an
+ * optional title and first prompt), `thread.prompt` (a `!command` runs as the user's bash in the session instead,
+ * `!!command` out of the model's context), `thread.state` (starts the thread's host; with the session's model and
+ * thinking level) and `thread.stop`. A thread whose host cannot start for its first prompt is not created, nor is the
+ * workspace made for it; any other failure of the first prompt keeps it and answers the error with `details.threadId`
+ * (DMN-211). Every message the host admits goes through `admitMessage` (other features sending messages to threads
+ * call it too): the first names an untitled thread (DMN-073, DMN-226), each may ask for a generated title
+ * (`titles.ts`), continues an interrupted turn (DMN-373), and the user's enter the prompt history (DMN-218). Features
+ * hear the prompts started this way, with their `promptId`, through `onPromptAccepted` (`omfp_thread_wait`, AGT-345).
+ *
+ * An agent's `threads.create` may make the new thread a child of its own (`parentThreadId`, AGT-420): in the parent's
+ * workspace, one level deeper, at most `agents.maxDepth` levels down (`checkChildDepth`), read-only unless asked
+ * otherwise. What a window sends a read-only child is refused, and every other message a window sends a thread is
+ * heard by `onWindowMessage` listeners (`checkSender`, AGT-421, AGT-425).
+ *
+ * The other thread methods: `threads/manage.ts` (list, update, archive, delete, reorder, fork), `threads/agent.ts`
+ * (steer, follow-up, abort, compact, tree, navigate, label, bash, commands, session, restart, resume) and
+ * `threads/interrupted.ts` (turns a daemon stop or a crash interrupted).
+ */
+
+import { rm } from "node:fs/promises";
+import { dirname } from "node:path";
+import type { ThreadState } from "@omfp/core";
+import type { PromptBehavior, PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
+import type { PromptParams } from "../contracts.ts";
+import type { CallContext, KernelContext } from "../kernel/context.ts";
+import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
+import type { ThreadRuntime } from "../kernel/threads.ts";
+import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
+import { BASH_CALL_DEADLINE_MS, SessionOps } from "../pi/features/session-ops/api.ts";
+import { RpcFailure } from "../rpc.ts";
+import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
+import { approvalMode, rememberApprovalMode } from "./approvals.ts";
+import { createdChoice, rememberCreatedChoice } from "./auth/models.ts";
+import { recordPrompt } from "./history.ts";
+import { installAgentMethods } from "./threads/agent.ts";
+import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts";
+import { installManagement, optionalApprovalMode } from "./threads/manage.ts";
+import { considerTitle } from "./titles.ts";
+import { createWorkspace } from "./workspaces.ts";
+
+/** The thread host's call answering the session's model and thinking level (`pi/features/models.ts`). */
+const MODELS_CURRENT = "models.current";
+
+/** Words and characters of a first message that make a thread's placeholder title (DMN-073). */
+const PLACEHOLDER_WORDS = 6;
+const PLACEHOLDER_CHARS = 48;
+
+type PromptListener = (thread: ThreadRuntime, promptId: string) => void;
+
+/** The listeners of {@link onPromptAccepted}, per kernel. */
+const promptListeners = new WeakMap<KernelContext, Set<PromptListener>>();
+
+/**
+ * Calls `listener` with every prompt a thread's host accepted for a run of its agent through `thread.prompt`,
+ * `threads.create`'s first message or `thread.resume`, with the `promptId` answered, until the returned function is
+ * called.
+ */
+export function onPromptAccepted(k: KernelContext, listener: PromptListener): () => void {
+  let listeners = promptListeners.get(k);
+  if (listeners === undefined) {
+    listeners = new Set();
+    promptListeners.set(k, listeners);
+  }
+  listeners.add(listener);
+  const registered = listeners;
+  return () => registered.delete(listener);
+}
+
+/** Tells the {@link onPromptAccepted} listeners that `thread`'s host accepted the prompt `promptId`. */
+export function promptAccepted(k: KernelContext, thread: ThreadRuntime, promptId: string): void {
+  for (const listener of promptListeners.get(k) ?? []) listener(thread, promptId);
+}
+
+/** The listeners of {@link onWindowMessage}, per kernel. */
+const windowListeners = new WeakMap<KernelContext, Set<(thread: ThreadRuntime) => void>>();
+
+/** Calls `listener` with every thread a window sends a message, a steer, a follow-up or a command (AGT-425). */
+export function onWindowMessage(k: KernelContext, listener: (thread: ThreadRuntime) => void): void {
+  let listeners = windowListeners.get(k);
+  if (listeners === undefined) {
+    listeners = new Set();
+    windowListeners.set(k, listeners);
+  }
+  listeners.add(listener);
+}
+
+/**
+ * Before a message, steer, follow-up or command reaches `thread`'s agent: a window may send none to a read-only child
+ * (`unauthorized`, AGT-421; its parent's agent and other agents may); `onWindowMessage` listeners hear a window's.
+ */
+export function checkSender(k: KernelContext, thread: ThreadRuntime, call: CallContext): void {
+  if (call.principal.kind !== "window") return;
+  if (thread.row.readOnly) {
+    throw new RpcFailure(
+      "unauthorized",
+      `thread ${thread.id} is read-only: the agent of thread ${thread.row.parentThreadId} started it`,
+    );
+  }
+  for (const listener of windowListeners.get(k) ?? []) listener(thread);
+}
+
+/** `limit_reached` when a child of `parent` would be deeper than its workspace's `agents.maxDepth` (AGT-420). */
+export function checkChildDepth(parent: ThreadRuntime): void {
+  const maxDepth = parent.workspace.settings().agents?.maxDepth ?? DEFAULT_MAX_DEPTH;
+  if (parent.row.depth + 1 > maxDepth) {
+    throw new RpcFailure(
+      "limit_reached",
+      `thread ${parent.id} is ${parent.row.depth} level(s) down: agents.maxDepth ${maxDepth} allows no child of it`,
+    );
+  }
+}
+
+/**
+ * Sends `text` as a prompt to `thread`'s agent (its host started first when needed) and admits it; `onPromptAccepted`
+ * listeners hear it. Answers its `promptId`.
+ */
+export async function promptThread(
+  k: KernelContext,
+  thread: ThreadRuntime,
+  params: PromptParams,
+  call?: CallContext,
+): Promise<string> {
+  const { promptId } = await thread.prompt(params);
+  promptAccepted(k, thread, promptId);
+  admitMessage(k, thread, params.text, call);
+  return promptId;
+}
+
+export function install(k: KernelContext): void {
+  k.topics.define("thread", async (id) => {
+    if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `thread`");
+    const thread = k.threads.require(id);
+    await thread.hydrate();
+    return thread.log;
+  });
+  k.methods.define("threads.create", (params, call) => createThread(k, params, call));
+  k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
+  k.methods.define("thread.state", (params) => threadState(k, params));
+  k.methods.define("thread.stop", (params): ThreadsStopped => {
+    const checked = new Params("thread.stop", params);
+    const cascade = checked.optionalBoolean("cascade") ?? false;
+    return { threadIds: k.threads.stop(checked.string("threadId"), cascade) };
+  });
+  installManagement(k);
+  installAgentMethods(k);
+  installInterruptions(k);
+}
+
+/**
+ * A message the thread's host admitted: the thread was used now; its first message names it while it is still
+ * untitled (DMN-073, DMN-226; a set title is never replaced) and a generated title may follow; an interrupted turn is
+ * continued (DMN-373); the user's message (`call` from a window) enters the prompt history (DMN-218).
+ */
+export function admitMessage(k: KernelContext, thread: ThreadRuntime, text: string, call?: CallContext): void {
+  const untitled = thread.row.titleSource === "placeholder" && thread.row.title === "";
+  const title = untitled ? placeholderTitle(text) : "";
+  k.threads.update(thread.id, title === "" ? { updatedAt: Date.now() } : { title, updatedAt: Date.now() });
+  clearInterrupted(k, thread);
+  if (call !== undefined) recordPrompt(k, call, thread, text);
+  considerTitle(k, thread, text, untitled);
+}
+
+/**
+ * The placeholder title of a first message (port of the Rust daemon's `titles::placeholder`, DMN-073): its first
+ * {@link PLACEHOLDER_WORDS} words, at most {@link PLACEHOLDER_CHARS} characters, `…` when cut; `""` without words.
+ */
+export function placeholderTitle(message: string): string {
+  // Only what the title can show is read: the first words, each cut one character past the most a title keeps, and
+  // whether one more word follows. A huge first message costs no more than a short one.
+  const words: string[] = [];
+  let current = "";
+  let length = 0;
+  for (const char of message) {
+    if (/\s/.test(char)) {
+      if (current === "") continue;
+      words.push(current);
+      current = "";
+      length = 0;
+      if (words.length > PLACEHOLDER_WORDS) break;
+      continue;
+    }
+    // A word this long is cut whatever follows.
+    if (length > PLACEHOLDER_CHARS) break;
+    current += char;
+    length++;
+  }
+  if (current !== "" && words.length <= PLACEHOLDER_WORDS) words.push(current);
+  let title = "";
+  for (const word of words.slice(0, PLACEHOLDER_WORDS)) {
+    const candidate = title === "" ? word : `${title} ${word}`;
+    if ([...candidate].length > PLACEHOLDER_CHARS) {
+      return `${title === "" ? [...word].slice(0, PLACEHOLDER_CHARS).join("") : title}…`;
+    }
+    title = candidate;
+  }
+  return words.length > PLACEHOLDER_WORDS ? `${title}…` : title;
+}
+
+async function createThread(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
+  const params = new Params("threads.create", raw);
+  const parent = parentOf(k, params, call);
+  const target = params.optionalObject("workspace");
+  if (target === undefined && parent === undefined) {
+    throw new RpcFailure(
+      "bad_request",
+      'threads.create requires workspace: use { id: "…" } for an existing workspace or { new: { … } } for a new workspace',
+    );
+  }
+  const title = params.optionalString("title")?.trim() ?? "";
+  const text = params.optionalString("prompt") ?? "";
+  noImages(params);
+  // A thread an agent creates has its creator's approvals (DMN-956).
+  const mode =
+    optionalApprovalMode(params, call) ??
+    (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
+  const choice = await createdChoice(k, params);
+  const fresh = parent === undefined ? target?.optionalObject("new") : undefined;
+  let created: WorkspaceRuntime | undefined;
+  if (fresh !== undefined) {
+    const name = fresh.optionalString("name");
+    const link = fresh.optionalString("link");
+    // Without a name, the new workspace is named after the thread's title, else the first words of its message.
+    const fallbackName = title !== "" ? title : placeholderTitle(text).replace(/…$/, "");
+    created = createWorkspace(k, {
+      ...(name === undefined ? {} : { name }),
+      ...(link === undefined ? {} : { link }),
+      ...(fallbackName === "" ? {} : { fallbackName }),
+    });
+  }
+  const workspaceId = created?.id ?? parent?.row.workspaceId ?? target?.string("id") ?? "";
+  const thread = k.threads.create({
+    workspaceId,
+    ...(title === "" ? {} : { title }),
+    client: call.client,
+    createdBy:
+      call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" },
+    ...(parent === undefined
+      ? {}
+      : { parent: { threadId: parent.id, readOnly: params.optionalBoolean("readOnly") ?? true } }),
+  });
+  if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
+  // Before its host starts: the host applies it, so the first prompt runs on the chosen model.
+  rememberCreatedChoice(k, thread.id, choice);
+  if (text !== "") {
+    try {
+      await thread.start();
+    } catch (error) {
+      // The thread's host never ran for it: the call leaves nothing behind (DMN-211), the folder it made included —
+      // unless someone adopted that workspace meanwhile (another thread there): it is theirs now, and stays.
+      const folder = dirname(thread.sessionDir);
+      k.threads.remove(thread.id);
+      await rm(folder, { recursive: true, force: true });
+      const adopted = created !== undefined && k.threads.list().some((other) => other.row.workspaceId === created.id);
+      if (created !== undefined && !adopted) {
+        k.workspaces.remove(created.id);
+        await rm(created.path, { recursive: true, force: true });
+      }
+      throw error;
+    }
+    try {
+      await promptThread(k, thread, { text }, call);
+    } catch (error) {
+      // The thread exists: say which one, so the client can send the prompt again (DMN-211).
+      const body = toErrorBody(error);
+      const details = typeof body.details === "object" && body.details !== null ? body.details : {};
+      throw new ProtocolError({ ...body, details: { ...details, threadId: thread.id } });
+    }
+  }
+  return thread.summary();
+}
+
+/**
+ * The parent of a child `threads.create` makes (AGT-420): only an agent names one, its own thread, which may have one
+ * more level of children; a child lives in its parent's workspace.
+ */
+function parentOf(k: KernelContext, params: Params, call: CallContext): ThreadRuntime | undefined {
+  const parentId = params.optionalString("parentThreadId");
+  if (parentId === undefined) {
+    if (params.optionalBoolean("readOnly") !== undefined) throw params.invalid("`readOnly` needs `parentThreadId`");
+    return undefined;
+  }
+  if (call.principal.kind !== "agent" || call.principal.threadId !== parentId) {
+    throw new RpcFailure("unauthorized", "only a thread's agent makes a child of its thread (`parentThreadId`)");
+  }
+  const parent = k.threads.require(parentId);
+  const target = params.optionalObject("workspace");
+  if (
+    target !== undefined &&
+    (target.optionalObject("new") !== undefined || target.string("id") !== parent.row.workspaceId)
+  ) {
+    throw params.invalid("a child lives in its parent's workspace: leave `workspace` out");
+  }
+  checkChildDepth(parent);
+  return parent;
+}
+
+async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promise<PromptResult> {
+  const params = new Params("thread.prompt", raw);
+  const thread = k.threads.require(params.string("threadId"));
+  checkSender(k, thread, call);
+  const text = params.string("text");
+  const behavior = params.optionalString("behavior");
+  if (behavior !== undefined && behavior !== "steer" && behavior !== "followUp") {
+    throw params.invalid("`behavior` must be `steer` or `followUp`");
+  }
+  noImages(params);
+  const bash = /^(!!?)(.*)$/s.exec(text);
+  const command = bash?.[2]?.trim() ?? "";
+  if (bash !== null && command !== "") {
+    // The user's `!command`, run in the session as pi's interactive mode runs it; no turn of the agent.
+    // It answers once the command ended, however long it runs.
+    await thread.call(SessionOps.bash, { command, excludeFromContext: bash[1] === "!!" }, BASH_CALL_DEADLINE_MS);
+    recordPrompt(k, call, thread, text);
+    return { agentInvoked: false, promptId: crypto.randomUUID() };
+  }
+  const sent: PromptParams = behavior === undefined ? { text } : { text, behavior: behavior as PromptBehavior };
+  const promptId = await promptThread(k, thread, sent, call);
+  return { agentInvoked: true, promptId };
+}
+
+/** The thread's state, with the session's `model` and `thinkingLevel` (what the chat header shows). */
+async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState> {
+  const thread = k.threads.require(new Params("thread.state", raw).string("threadId"));
+  await thread.hydrate();
+  await thread.start();
+  const choice = await thread.call(MODELS_CURRENT, null).catch((error: unknown) => {
+    k.log(`thread ${thread.id}: cannot read its model: ${String(error)}`);
+    return undefined;
+  });
+  return typeof choice === "object" && choice !== null ? { ...thread.state, ...choice } : thread.state;
+}
+
+/** Images are not supported by this daemon yet. */
+export function noImages(params: Params): void {
+  const images = params.raw("images");
+  if (Array.isArray(images) && images.length > 0) throw params.invalid("images are not supported by this daemon yet");
+}

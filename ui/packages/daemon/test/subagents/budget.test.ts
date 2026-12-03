@@ -1,0 +1,148 @@
+// A `task` item's `budget` and `effort`, through a real daemon (real thread and workspace hosts, the scripted model of
+// `faux-budget.ts`, which has thinking levels): a child past its budget is told once to wrap up, then stopped, its
+// result saying why, at the shares of the budget the workspace's `agents.subagents` sets; a child's effort is the
+// thinking level of its requests; the card shows both.
+
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { isObject, type ThreadState } from "@omfp/core";
+import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
+import { type Client, type ModelView, systemTimer } from "../../../client/src/index.ts";
+import { cleanup, client as connect, started } from "../threads/support.ts";
+
+// Every test starts a parent and its child, each a worker running pi.
+setDefaultTimeout(60_000);
+
+const MODEL = { faux: new URL("./faux-budget.ts", import.meta.url).pathname };
+/** A guard against a hung daemon: the test fails after it, it never waits for it. */
+const GUARD_MS = 30_000;
+
+afterEach(cleanup);
+
+/** A daemon with real hosts on the scripted model, the workspace's `.omfp/init.ts` `init`, and a parent running `prompt`. */
+async function parentRunning(
+  prompt: string,
+  init?: string,
+  thinkingLevel?: string,
+): Promise<{ user: Client; parentId: string }> {
+  const { test } = await started({
+    threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+    workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+    model: MODEL,
+    timing: { deadlineMs: 10_000, heartbeatMs: 1_000, maxRestarts: 0, restartWindowMs: 60_000 },
+  });
+  const user = connect(test);
+  user.subscribe(INDEX_TOPIC);
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces;
+  if (workspace === undefined) throw new Error("no workspace");
+  if (init !== undefined) {
+    const folder = test.workspaces[0] ?? "";
+    mkdirSync(join(folder, ".omfp"), { recursive: true });
+    writeFileSync(join(folder, ".omfp", "init.ts"), init);
+    await user.call("workspaces.reload_init", { workspaceId: workspace.id });
+  }
+  const parent = await user.call("threads.create", {
+    workspace: { id: workspace.id },
+    prompt,
+    ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+  });
+  user.subscribe(threadTopic(parent.id));
+  return { user, parentId: parent.id };
+}
+
+/** Resolves once `check` holds for the client's model; fails after {@link GUARD_MS}, a guard, never a wait. */
+async function until(client: Client, what: string, check: (model: ModelView) => boolean): Promise<void> {
+  const changes = client.changes();
+  const holds = async () => {
+    while (!check(client.model)) await changes.next();
+  };
+  const { promise: timeout, reject } = Promise.withResolvers<never>();
+  const cancel = systemTimer.schedule(GUARD_MS, () => reject(new Error(`timed out waiting for ${what}`)));
+  try {
+    await Promise.race([holds(), timeout]);
+  } finally {
+    cancel();
+  }
+}
+
+/** The text of the last assistant message of `state`. */
+function lastReply(state: ThreadState | undefined): string {
+  const last = state?.transcript.findLast((entry) => entry.message.role === "assistant")?.message;
+  return Array.isArray(last?.content)
+    ? last.content.map((block) => (block.type === "text" ? block.text : "")).join("")
+    : "";
+}
+
+/** The progress entry of the parent's `task` card. */
+function progress(state: ThreadState | undefined): Record<string, unknown> | undefined {
+  const card = state?.tools.find((run) => run.tool_call_id === "call_spawn");
+  const details = isObject(card?.partial_result) ? card.partial_result.details : undefined;
+  const entries = isObject(details) && Array.isArray(details.progress) ? details.progress : [];
+  const [entry] = entries;
+  return isObject(entry) ? entry : undefined;
+}
+
+/**
+ * Runs `spawn spender` (a budget of 2) on a workspace whose init file is `init`, and answers what its parent read and
+ * the wrap-up notices its child got.
+ */
+async function spender(init?: string): Promise<{ said: string; notices: string[]; card: unknown }> {
+  const { user, parentId } = await parentRunning("spawn spender", init);
+  await until(user, "the parent to read the result", (model) =>
+    lastReply(model.thread(parentId)?.state).startsWith("parent saw:"),
+  );
+  const child = [...user.model.index.threads.values()].find((thread) => thread.parentThreadId === parentId)?.id ?? "";
+  user.subscribe(threadTopic(child));
+  await until(user, "the child's transcript", (model) => (model.thread(child)?.state.transcript.length ?? 0) > 0);
+  const notices = (user.model.thread(child)?.state.transcript ?? []).flatMap(({ message }) => {
+    const text = message.role === "user" ? JSON.stringify(message.content) : "";
+    return text.includes("Wrap up now")
+      ? [/You have made \d+ model requests; your budget is \d+\./.exec(text)?.[0] ?? text]
+      : [];
+  });
+  return {
+    said: lastReply(user.model.thread(parentId)?.state),
+    notices,
+    card: progress(user.model.thread(parentId)?.state),
+  };
+}
+
+// spec: AGT-467
+test("a child past its budget is told once to wrap up, then stopped; its result says so", async () => {
+  const { said, notices, card } = await spender();
+  expect(said).toContain("Subagent `Spender`");
+  expect(said).toContain("was stopped after");
+  expect(said).toContain("(stopped after 3 model requests: its budget was 2)");
+  expect(card).toMatchObject({ budget: 2, requests: 3, status: "aborted" });
+  expect(notices).toEqual(["You have made 2 model requests; your budget is 2."]);
+});
+
+// spec: AGT-467
+// spec: DMN-1209
+test("agents.subagents sets the shares of the budget at which a child is told to wrap up and stopped", async () => {
+  const { said, notices } = await spender(
+    "export default (ctx) => { ctx.settings({ agents: { subagents: { budgetNoticePercent: 50, budgetStopPercent: 100 } } }); };",
+  );
+  expect(said).toContain("(stopped after 2 model requests: its budget was 2)");
+  expect(notices).toEqual(["You have made 1 model requests; your budget is 2."]);
+});
+
+// spec: AGT-468
+test("a child's effort is the thinking level of its requests, shown on the card", async () => {
+  const { user, parentId } = await parentRunning("spawn thinker");
+  await until(user, "the parent to read the result", (model) =>
+    lastReply(model.thread(parentId)?.state).startsWith("parent saw:"),
+  );
+  expect(lastReply(user.model.thread(parentId)?.state)).toContain("thought at high");
+  expect(progress(user.model.thread(parentId)?.state)).toMatchObject({ effort: "high", status: "completed" });
+});
+
+// spec: AGT-422
+test("a child given a model but no effort keeps its parent's thinking level", async () => {
+  const { user, parentId } = await parentRunning("spawn modelled", undefined, "high");
+  await until(user, "the parent to read the result", (model) =>
+    lastReply(model.thread(parentId)?.state).startsWith("parent saw:"),
+  );
+  expect(lastReply(user.model.thread(parentId)?.state)).toContain("thought at high");
+});

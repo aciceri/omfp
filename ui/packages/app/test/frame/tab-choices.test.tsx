@@ -166,7 +166,7 @@ describe("tabs per thread", () => {
     switchView(test, "work");
     select(test, "t2");
     switchView(test, "lean");
-    // As the agent's `omfp_open_file` does: select the thread, then open the file, before the frame renders it.
+    // As the agent's `agents.open_file` does: select the thread, then open the file, before the frame renders it.
     act(() => {
       host.window.set(SELECTED_THREAD, "t1");
       openFile(host, "b.rs");

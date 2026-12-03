@@ -1,0 +1,287 @@
+/**
+ * Supervised hosts (#396): each host is a Bun `Worker` the kernel talks to through an `Endpoint`. The kernel pings
+ * every host on a heartbeat and gives every call a deadline. A call past its deadline is followed at once by a ping:
+ * when the host answers it, only that call fails, so a slow operation (a model request) does not take the host's other
+ * work with it. A host that misses that ping or the heartbeat (its event loop is stuck), throws at its top level or
+ * exits is terminated and started again with the same init data, so it rebuilds itself (a thread host resumes its
+ * session file, a workspace host runs `init.ts` again). Calls in flight fail with `host_restarted`. A host that keeps
+ * failing (`maxRestarts` within `restartWindowMs`) stays `failed` until `start` is called again.
+ */
+
+import { isObject } from "@omfp/core";
+import { DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
+
+/** What the kernel needs to start a host and keep it alive. */
+export interface HostSpec {
+  /** For messages and logs, e.g. `thread/01J…`. */
+  name: string;
+  /** The worker's module. */
+  entry: URL | string;
+  /**
+   * Sent to the host's `init` handler at every start; a function is called at every start for it (data read when the
+   * host starts, e.g. a thread's settings).
+   */
+  init: unknown | (() => unknown);
+  /** Deadline of calls without their own, and of the heartbeat (ms). */
+  deadlineMs: number;
+  /** Interval between two pings (ms). */
+  heartbeatMs: number;
+  /** Restarts allowed within `restartWindowMs` before the host is left `failed`. */
+  maxRestarts: number;
+  restartWindowMs: number;
+}
+
+/** Where a host is in its life. */
+export type HostState = "stopped" | "starting" | "running" | "failed";
+
+/** Why a host was restarted or left failed. */
+export interface HostExit {
+  reason: "deadline" | "error" | "exit";
+  message: string;
+}
+
+/** What the owner of a host hears about it. */
+export interface HostHooks {
+  /** Wires the endpoint's handlers before `init` is sent (the host's calls to the kernel, its notices). */
+  attach(endpoint: Endpoint): void;
+  /** The host started (again): `init` answered with `value`. */
+  started?(value: unknown, restarts: number): void;
+  /** The host went away and is being restarted (`willRestart`) or left failed. */
+  exited?(exit: HostExit, willRestart: boolean): void;
+}
+
+/** Error code of the calls that were in flight when their host was restarted. */
+export const HOST_RESTARTED = "host_restarted";
+
+/** A host the kernel owns. */
+export class Host {
+  private worker: Worker | undefined;
+  private endpoint: Endpoint | undefined;
+  private heartbeat: ReturnType<typeof setInterval> | undefined;
+  private restarts: number[] = [];
+  private generation = 0;
+  private current: HostState = "stopped";
+  private starting: Promise<void> | undefined;
+  /** The previous worker's drain (`stop`): a new one starts once it is gone, never beside it. */
+  private drained: Promise<void> = Promise.resolve();
+
+  constructor(
+    readonly spec: HostSpec,
+    private readonly hooks: HostHooks,
+  ) {}
+
+  get state(): HostState {
+    return this.current;
+  }
+
+  /**
+   * Starts the host and waits for its `init` to answer; a second call while starting waits for the same start. The
+   * worker a `stop` let drain goes first: both would otherwise work on the same state (a thread's session file). A
+   * start a `stop` cancelled (while it waited for that drain or spawned) fails with `host_restarted`: what waited for
+   * it must not go on as if the host ran.
+   */
+  start(): Promise<void> {
+    if (this.current === "running") return Promise.resolve();
+    if (this.starting) return this.starting;
+    this.restarts = [];
+    this.current = "starting";
+    const generation = this.generation;
+    return this.track(
+      this.drained.then(async () => {
+        if (generation !== this.generation) throw this.cancelled();
+        await this.spawn();
+      }),
+    );
+  }
+
+  /** The failure of a start a `stop` (or a newer start) took over. */
+  private cancelled(): RpcFailure {
+    return new RpcFailure(HOST_RESTARTED, `${this.spec.name} was stopped while starting`);
+  }
+
+  /** Makes `start` the one later calls wait for, until it settles or a newer start replaces it. */
+  private track(start: Promise<void>): Promise<void> {
+    const tracked = start.finally(() => {
+      if (this.starting === tracked) this.starting = undefined;
+    });
+    this.starting = tracked;
+    return tracked;
+  }
+
+  /**
+   * Calls `method` on the host with the spec's deadline, or `deadlineMs`. A call past its deadline fails with
+   * `deadline` once a ping told whether the host is stuck: if the ping misses too, the host restarts first, so the
+   * caller's next call reaches the new host.
+   */
+  async call(method: string, params: unknown, deadlineMs = this.spec.deadlineMs): Promise<unknown> {
+    if (this.current !== "running") await this.start();
+    const endpoint = this.endpoint;
+    if (!endpoint) throw new RpcFailure(HOST_RESTARTED, `${this.spec.name} is not running`);
+    try {
+      return await endpoint.call(method, params, deadlineMs);
+    } catch (error) {
+      if (error instanceof RpcFailure && error.code === DEADLINE && endpoint === this.endpoint) {
+        const alive = await endpoint.call("ping", null, this.spec.deadlineMs).then(
+          () => true,
+          () => false,
+        );
+        if (!alive && endpoint === this.endpoint) this.fail({ reason: "deadline", message: error.message });
+      }
+      throw error;
+    }
+  }
+
+  /** Sends a one-way notice to the host when it runs. */
+  notify(name: string, payload: unknown): void {
+    this.endpoint?.notify(name, payload);
+  }
+
+  /**
+   * Terminates the host for good; a later `start` spawns a new one. A running host first gets to drain (`onDrain`:
+   * a thread host ends its shell commands, whose processes outlive its worker), within the spec's deadline; nothing
+   * it sends meanwhile reaches the kernel. Resolves once the worker is gone.
+   */
+  stop(): Promise<void> {
+    this.generation++;
+    this.starting = undefined;
+    const draining = this.current === "running" ? this.endpoint : undefined;
+    const worker = this.worker;
+    if (draining !== undefined) {
+      // Before `teardown` closes it: a closed endpoint sends nothing, but still hears `DRAINED`.
+      draining.notify(DRAIN, null);
+      this.worker = undefined;
+    }
+    this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name} stopped` });
+    this.current = "stopped";
+    if (draining === undefined || worker === undefined) return Promise.resolve();
+    const { promise: drained, resolve } = Promise.withResolvers<void>();
+    draining.onNotice(DRAINED, () => resolve());
+    const gone = deadline(drained, this.spec.deadlineMs, `${this.spec.name} did not drain`)
+      .catch(() => {})
+      .finally(() => worker.terminate());
+    this.drained = gone;
+    return gone;
+  }
+
+  private async spawn(): Promise<void> {
+    const generation = ++this.generation;
+    this.current = "starting";
+    const worker = new Worker(this.spec.entry);
+    const endpoint = new Endpoint(worker);
+    this.worker = worker;
+    this.endpoint = endpoint;
+    // A stopped worker drains: only its `DRAINED` reaches the endpoint, whose handlers belong to a host that is gone.
+    worker.addEventListener("message", (event) => {
+      const frame: unknown = event.data;
+      const drained = isObject(frame) && frame.rpc === "notice" && frame.name === DRAINED;
+      if (worker === this.worker || drained) endpoint.receive(frame);
+    });
+    worker.addEventListener("error", (event) => {
+      event.preventDefault();
+      if (generation === this.generation) this.fail({ reason: "error", message: event.message });
+    });
+    worker.addEventListener("close", () => {
+      if (generation === this.generation) this.fail({ reason: "exit", message: `${this.spec.name} exited` });
+    });
+    // The worker announces itself once its module listens: a module that awaits at its top level would miss an `init`
+    // sent at once.
+    const { promise: ready, resolve: announced } = Promise.withResolvers<void>();
+    endpoint.onNotice(READY, () => announced());
+    this.hooks.attach(endpoint);
+    let value: unknown;
+    try {
+      await deadline(ready, this.spec.deadlineMs, `${this.spec.name} did not start within ${this.spec.deadlineMs} ms`);
+      if (generation !== this.generation) throw this.cancelled();
+      const init = typeof this.spec.init === "function" ? await this.spec.init() : this.spec.init;
+      if (generation !== this.generation) throw this.cancelled();
+      value = await endpoint.call("init", init, this.spec.deadlineMs);
+    } catch (error) {
+      if (generation === this.generation) {
+        this.fail({ reason: "error", message: error instanceof Error ? error.message : String(error) });
+      }
+      throw error;
+    }
+    if (generation !== this.generation) throw this.cancelled();
+    this.current = "running";
+    this.heartbeat = setInterval(() => this.ping(generation, endpoint), this.spec.heartbeatMs);
+    this.hooks.started?.(value, this.restarts.length);
+  }
+
+  private ping(generation: number, endpoint: Endpoint): void {
+    endpoint.call("ping", null, this.spec.deadlineMs).catch((error: unknown) => {
+      if (generation !== this.generation) return;
+      const message = error instanceof Error ? error.message : String(error);
+      this.fail({ reason: "deadline", message: `heartbeat: ${message}` });
+    });
+  }
+
+  private fail(exit: HostExit): void {
+    this.generation++;
+    this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name}: ${exit.message}` });
+    const now = Date.now();
+    this.restarts = this.restarts.filter((at) => now - at < this.spec.restartWindowMs);
+    const willRestart = this.restarts.length < this.spec.maxRestarts;
+    this.current = willRestart ? "starting" : "failed";
+    this.hooks.exited?.(exit, willRestart);
+    if (!willRestart) return;
+    this.restarts.push(now);
+    // Whoever waits on `starting` sees this restart's outcome; nobody else has to.
+    this.track(this.spawn()).catch(() => {});
+  }
+
+  private teardown(error: { code: string; message: string }): void {
+    clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+    this.endpoint?.close(error);
+    this.endpoint = undefined;
+    this.worker?.terminate();
+    this.worker = undefined;
+  }
+}
+
+/**
+ * The host side: answers `ping`, runs `setup` on `init` with the kernel's init data, and returns the endpoint so the
+ * host can register its handlers. Call it once at the top of a worker module.
+ */
+export function serveHost<Init>(setup: (endpoint: Endpoint, init: Init) => unknown): Endpoint {
+  const scope = globalThis as unknown as {
+    postMessage(message: unknown): void;
+    addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
+  };
+  const endpoint = new Endpoint(scope);
+  endpoint.handle("ping", () => null);
+  onDrain(endpoint, () => {});
+  endpoint.handle("init", (init) => setup(endpoint, init as Init));
+  scope.addEventListener("message", (event) => endpoint.receive(event.data));
+  endpoint.notify(READY, null);
+  return endpoint;
+}
+
+/** The notice a host sends once it listens for the kernel's messages. */
+const READY = "host.ready";
+/** The kernel's notice to a host it stops, and the host's answer once it drained. */
+const DRAIN = "host.drain";
+const DRAINED = "host.drained";
+
+/** Makes `drain` what the host does when the kernel stops it, before its worker is terminated. */
+export function onDrain(endpoint: Endpoint, drain: () => unknown): void {
+  endpoint.onNotice(DRAIN, () => {
+    void Promise.resolve()
+      .then(drain)
+      .catch(() => {})
+      .finally(() => endpoint.notify(DRAINED, null));
+  });
+}
+
+/** `promise`, or a `DEADLINE` failure after `ms`. */
+async function deadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new RpcFailure(DEADLINE, message)), ms);
+  });
+  try {
+    return await Promise.race([promise, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

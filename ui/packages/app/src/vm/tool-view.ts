@@ -27,12 +27,14 @@ export interface TodoTask {
   readonly status: string;
 }
 
-/** One subagent of a `task` call. */
+/** One subagent of a `task` call: a child thread (AGT-422). */
 export interface SubagentRun {
   readonly name: string;
   /** The agent kind (`task`, `scout`, …). */
   readonly agent: string;
   readonly task: string;
+  /** Its thread, which the card opens (UI-1066); `undefined` until the daemon reports it. */
+  readonly threadId: string | undefined;
   /**
    * `pending` until omp reports it, then omp's status (`running`, `completed`, `failed`, `aborted`, …); `failed` when the
    * call ended without its result.
@@ -44,6 +46,10 @@ export interface SubagentRun {
   readonly tools: number;
   /** Its final output, else its latest output line. */
   readonly output: string | undefined;
+  /** Its model requests so far against the budget its item gave (AGT-467); `undefined` without a budget. */
+  readonly budget: { readonly requests: number; readonly budget: number } | undefined;
+  /** The thinking level its item gave (AGT-468). */
+  readonly effort: string | undefined;
 }
 
 /** What the card of one call shows besides its header. */
@@ -168,14 +174,19 @@ export type ToolView =
     }
   | {
       readonly kind: "mount";
-      /** The mount id of an `omfp_ui_mount` or `omfp_ui_update` call. */
+      /** The mount id of an `omfp_call` of `views.mount` or `views.mount_update`. */
       readonly id: string;
       /** The widget reference it mounts, as given. */
       readonly reference: string | undefined;
       /** The widget's source when given inline, shown as it is written (UI-054). */
       readonly code: string | undefined;
-      /** The props it sets (`omfp_ui_update` merges them, a `null` deleting one). */
+      /** The props it sets (`views.mount_update` merges them, a `null` deleting one). */
       readonly props: Readonly<Record<string, unknown>> | undefined;
+    }
+  | {
+      readonly kind: "codemode";
+      /** The script, shown as it is written (UI-054, UI-1063). */
+      readonly code: string | undefined;
     };
 
 /** Where the answer of a card stands (UI-921), what `useAnswer().state` says. */
@@ -442,6 +453,8 @@ function askQuestions(html: string): string[] {
  */
 const SHOWN_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   bash: ["command"],
+  // Its card is a `bash` card showing the command; the header keeps only the job's `name`.
+  job_start: ["command"],
   read: ["path"],
   edit: ["path", "input"],
   write: ["path", "content"],
@@ -453,13 +466,36 @@ const SHOWN_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   web_search: ["query"],
   ask: ["html"],
   omfp_card: ["widget", "code", "props", "title"],
-  omfp_ui_mount: ["id", "widget", "code", "props"],
-  omfp_ui_update: ["id", "code", "props"],
+  // Its summary is the method and its params (`calledMethod`).
+  omfp_call: ["method", "params"],
+  codemode: ["code"],
 };
 
 /** The arguments of a call of tool `name` its card shows elsewhere than the header's summary; `undefined` if none. */
 export function shownArguments(name: string): readonly string[] | undefined {
   return Object.hasOwn(SHOWN_ARGUMENTS, name) ? SHOWN_ARGUMENTS[name] : undefined;
+}
+
+/** The params of an `omfp_call` of a method that the card shows outside its summary: a mount's (UI-695). */
+const SHOWN_PARAMS: Readonly<Record<string, readonly string[]>> = {
+  "views.mount": ["id", "widget", "code", "props"],
+  "views.mount_update": ["id", "code", "props"],
+};
+
+/** An `omfp_call`'s method and params (those parsed so far, UI-054); `undefined` for another tool or no method yet. */
+export function calledMethod(
+  name: string,
+  args: unknown,
+): { method: string; params: Readonly<Record<string, unknown>>; shown: readonly string[] } | undefined {
+  if (name !== "omfp_call" || !isRecord(args)) {
+    return undefined;
+  }
+  const method = str(args.method)?.trim();
+  if (method === undefined || method === "") {
+    return undefined;
+  }
+  const shown = Object.hasOwn(SHOWN_PARAMS, method) ? (SHOWN_PARAMS[method] ?? []) : [];
+  return { method, params: isRecord(args.params) ? args.params : {}, shown };
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -486,7 +522,9 @@ export function toolView(
   const input = isRecord(args) ? args : {};
   const details = output?.details ?? {};
   switch (name) {
+    // `job_start` runs its `command` as a background job from the start: a `bash` card with its job.
     case "bash":
+    case "job_start":
       return {
         kind: "bash",
         command: str(input.command) ?? "",
@@ -709,15 +747,23 @@ export function toolView(
         answer: cardAnswer(wait, ended, succeeded, output?.text),
       };
     }
-    case "omfp_ui_mount":
-    case "omfp_ui_update":
+    case "omfp_call": {
+      // A mount shows its widget's code and props as a mount card does (UI-695); any other method stays generic.
+      const called = calledMethod(name, input);
+      if (called?.method !== "views.mount" && called?.method !== "views.mount_update") {
+        return { kind: "generic" };
+      }
+      const params = called.params;
       return {
         kind: "mount",
-        id: str(input.id) ?? "",
-        reference: str(input.widget),
-        code: str(input.code),
-        props: isRecord(input.props) ? input.props : undefined,
+        id: str(params.id) ?? "",
+        reference: str(params.widget),
+        code: str(params.code),
+        props: isRecord(params.props) ? params.props : undefined,
       };
+    }
+    case "codemode":
+      return { kind: "codemode", code: str(input.code) };
     default:
       return { kind: "generic" };
   }
@@ -816,12 +862,24 @@ function subagents(
       name,
       agent: str(task.agent) ?? "",
       task: str(task.task) ?? "",
+      threadId: str(result?.threadId) ?? str(live?.threadId),
       status,
       activity: str(live?.currentToolIntent) ?? str(result?.lastIntent) ?? str(live?.lastIntent),
       tools: num(live?.toolCount) ?? list(live?.recentTools).length,
       output: str(result?.output) ?? recentOutput.at(-1),
+      budget: subagentBudget(live, task),
+      effort: str(live?.effort) ?? str(task.effort),
     };
   });
+}
+
+/** A subagent's requests against its budget: the daemon's progress, else none yet against the budget its item gave. */
+function subagentBudget(
+  live: Readonly<Record<string, unknown>> | undefined,
+  task: Readonly<Record<string, unknown>>,
+): SubagentRun["budget"] {
+  const budget = num(live?.budget) ?? num(task.budget);
+  return budget === undefined ? undefined : { requests: num(live?.requests) ?? 0, budget };
 }
 
 function resultStatus(result: Readonly<Record<string, unknown>>): string {

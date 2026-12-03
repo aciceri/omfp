@@ -10,7 +10,6 @@ import { Frame, type FrameProps } from "../../src/frame/frame.tsx";
 import { LOGIN_RUN } from "../../src/frame/login.tsx";
 import type { NotificationPort } from "../../src/frame/notifications.ts";
 import { COARSE_POINTER, SHORT_TOUCH_SCREEN } from "../../src/frame/responsive.ts";
-import { VOICES } from "../../src/frame/set.ts";
 import { Toasts } from "../../src/frame/status.tsx";
 import {
   chooseView,
@@ -25,6 +24,7 @@ import {
   NOTICES,
   type Notice,
   type OmfpHost,
+  OPEN_BACKGROUND_JOB,
   REVEAL_WIDGET,
   reportError,
   SELECTED_THREAD,
@@ -40,7 +40,7 @@ import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { SIDE_COLLAPSED } from "../../src/view/side.ts";
 import { DEFAULT_MANIFEST } from "../../src/view/views.ts";
 import { COLLAPSED_WORKSPACES } from "../../src/widgets/threads/index.ts";
-import { thread, workspace } from "../support/fixtures.ts";
+import { FLAVOR_SETTINGS, thread, workspace } from "../support/fixtures.ts";
 import { type FakeClient, ManualTimers, released, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
 
@@ -323,11 +323,16 @@ describe("frame", () => {
 
   // spec: UI-024, UI-100, UI-303, UI-301
   test("the left column is the frame's; the default view renders its widgets; even one view has its tab", () => {
-    setup();
+    const { client, flush, host } = setup();
     const left = screen.getByTestId("left-column");
     expect(within(left).getByTestId("sidebar")).toBeDefined();
     expect(left.contains(screen.getByTestId("view"))).toBe(false);
     expect(screen.getByTestId("view").dataset.view).toBe("default");
+    // Before a workspace's views arrive, the user's default view (the flavor's, with the canvas on the side) stands in.
+    expect(shownWidgets()).toEqual(["omfp:header", "omfp:chat", "omfp:canvas"]);
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    client.views("w1");
+    flush();
     expect(shownWidgets()).toEqual(["omfp:header", "omfp:chat", "omfp:canvas"]);
     expect(screen.getAllByTestId("mode-view").map((tab) => [tab.textContent, tab.dataset.current])).toEqual([
       ["Default", "true"],
@@ -486,23 +491,6 @@ describe("frame", () => {
     expect(document.head.querySelector("style[data-omfp-theme]")?.textContent).toBe("");
   });
 
-  // spec: UI-999, UI-097
-  test("`:voice` completes omp's voices and sets the daemon's live_voice; an unknown voice is an error", async () => {
-    const { client, host, user } = setup();
-    press(":");
-    const input = screen.getByTestId("command-line-input");
-    await user.type(input, "voice ");
-    expect(screen.getAllByTestId("command-option").map((option) => option.dataset.value)).toEqual(
-      VOICES.map((voice) => `voice ${voice}`),
-    );
-    await user.type(input, "maple{Enter}");
-    expect(client.callsTo("settings.set").map((call) => call.params)).toEqual([{ ui: { liveVoice: "maple" } }]);
-    press(":");
-    await user.type(screen.getByTestId("command-line-input"), "voice alloy{Enter}");
-    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Invalid value for live_voice: alloy"]);
-    expect(client.callsTo("settings.set").length).toBe(1);
-  });
-
   // spec: UI-794, UI-097
   test("`:set skin=boring` goes to the daemon; `<html data-skin>` follows the setting, whatever the theme", async () => {
     const { client, flush, user } = setup();
@@ -517,9 +505,16 @@ describe("frame", () => {
     });
     flush();
     expect([document.documentElement.dataset.skin, document.documentElement.dataset.theme]).toEqual(["boring", "nord"]);
-    client.indexEvents({ kind: "settings_changed", settings: { ui: {}, keymap: [], error: null } });
+    // Unset, the flavor's skin is back; without the flavor, the core's.
+    client.indexEvents({ kind: "settings_changed", settings: FLAVOR_SETTINGS });
     flush();
     expect(document.documentElement.dataset.skin).toBe("crush");
+    client.indexEvents({ kind: "settings_changed", settings: { ui: {}, keymap: [], error: null } });
+    flush();
+    expect([document.documentElement.dataset.skin, document.documentElement.dataset.theme]).toEqual([
+      "boring",
+      "graphite",
+    ]);
   });
 
   // spec: UI-091, UI-510, UI-794
@@ -539,7 +534,7 @@ describe("frame", () => {
       root.style.fontSize,
     ];
     expect(appearance()).toEqual(["system", "graphite", "boring", "normal", "reduced", "20px"]);
-    client.index({ settings: { ui: { theme: "nord" }, keymap: [], error: null } });
+    client.index({ settings: { ...FLAVOR_SETTINGS, ui: { ...FLAVOR_SETTINGS.ui, theme: "nord" } } });
     flush();
     expect(appearance()).toEqual(["system", "nord", "crush", "compact", "full", "17px"]);
   });
@@ -575,7 +570,7 @@ describe("frame", () => {
     }
   });
 
-  // spec: UI-095, UI-026
+  // spec: UI-095, UI-026, UI-1023
   test("`:archive` runs on the selected thread and Escape closes the line, giving the focus back", async () => {
     const { client, host, user } = setup();
     act(() => host.window.set(SELECTED_THREAD, "t1"));
@@ -589,7 +584,8 @@ describe("frame", () => {
     await user.type(screen.getByTestId("command-line-input"), "arch");
     await user.click(screen.getAllByTestId("command-option")[0] ?? document.body);
     expect(client.callsTo("threads.archive").map((call) => call.params)).toEqual([{ threadId: "t1" }]);
-    expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    // The window shows the next thread of the archived one's workspace (UI-1023).
+    expect(host.window.get(SELECTED_THREAD)).toBe("t2");
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "nope{Enter}");
     expect(screen.getByTestId("command-line-error").textContent).toBe("Unknown command: nope");
@@ -681,15 +677,27 @@ describe("frame", () => {
     expect(client.callsTo("workspaces.rescan").map((call) => call.params)).toEqual([{ workspaceId: "w1" }]);
   });
 
-  // spec: UI-026
-  test("`:delete` immediately deletes the thread and clears the selection", async () => {
+  // spec: UI-904
+  test("`:reload-init` evaluates the current workspace's init files again, `:reload-init all` every workspace's", async () => {
+    const { client, host, user } = setup();
+    client.answers.set("workspaces.reload_init", () => ({ workspaces: [] }));
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    press(":");
+    await user.type(screen.getByTestId("command-line-input"), "reload-init{Enter}");
+    press(":");
+    await user.type(screen.getByTestId("command-line-input"), "reload-init all{Enter}");
+    expect(client.callsTo("workspaces.reload_init").map((call) => call.params)).toEqual([{ workspaceId: "w1" }, {}]);
+  });
+
+  // spec: UI-026, UI-1023
+  test("`:delete` immediately deletes the thread and shows the previous one of its workspace, the last one", async () => {
     const { client, host, user } = setup();
     act(() => host.window.set(SELECTED_THREAD, "t2"));
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "delete{Enter}");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(client.callsTo("threads.delete").map((call) => call.params)).toEqual([{ threadId: "t2" }]);
-    expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    expect(host.window.get(SELECTED_THREAD)).toBe("t1");
   });
 
   // spec: UI-091, UI-510, DMN-240
@@ -1041,8 +1049,9 @@ describe("frame", () => {
 });
 
 describe("daemon settings", () => {
+  /** The daemon's settings with `ui` and `keymap`, the flavor's slots kept (the threads column's commands with them). */
   function settings(ui: Settings["ui"], keymap: Settings["keymap"] = [], error: string | null = null): Settings {
-    return { ui, keymap, error };
+    return { ...FLAVOR_SETTINGS, ui, keymap, error };
   }
 
   // spec: UI-097, UI-094, UI-143
@@ -1133,6 +1142,7 @@ describe("daemon settings", () => {
     client.indexEvents({
       kind: "settings_changed",
       settings: settings({}, [
+        ...FLAVOR_SETTINGS.keymap,
         { mode: "normal", keys: "j", command: "" },
         { mode: "normal", keys: "n", command: "thread.new" },
       ]),
@@ -1165,8 +1175,8 @@ describe("daemon settings", () => {
     expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Invalid value for density: huge"]);
   });
 
-  // spec: UI-097
-  test("a config file error shows a banner until the file is valid again", () => {
+  // spec: UI-097, UI-1062
+  test("a failed user init file shows a banner until it loads again", () => {
     const { client, flush } = setup();
     client.indexEvents({ kind: "settings_changed", settings: settings({}, [], "line 3: unknown key `colour`") });
     flush();
@@ -1203,6 +1213,35 @@ describe("daemon settings", () => {
 });
 
 describe("views of the current workspace", () => {
+  // spec: UI-905
+  test("a workspace's left slot replaces the threads column with its widget; omfp:threads keeps the default", () => {
+    const { client, flush, host } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    client.views("w1", { manifest: { ...MANIFEST, shell: { left: "omfp:header" } } });
+    flush();
+    const left = screen.getByTestId("left-column");
+    expect(within(left).getByTestId("stub-header")).toBeDefined();
+    expect(within(left).queryAllByTestId("workspace-section")).toEqual([]);
+    client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, shell: { left: "omfp:threads" } } });
+    flush();
+    expect(within(screen.getByTestId("left-column")).queryByTestId("stub-header")).toBeNull();
+    expect(within(screen.getByTestId("left-column")).queryAllByTestId("workspace-section").length).toBeGreaterThan(0);
+  });
+
+  // spec: UI-905
+  test("the main and modeLine slots replace the view and the view switcher; the command line stays", () => {
+    const { client, flush, host } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    client.views("w1", { manifest: { ...MANIFEST, shell: { main: "omfp:header", modeLine: "omfp:transcript" } } });
+    flush();
+    expect(within(screen.getByTestId("shell-main")).getByTestId("stub-header")).toBeDefined();
+    expect(screen.queryAllByTestId("view")).toEqual([]);
+    expect(within(screen.getByTestId("shell-modeLine")).getByTestId("stub-transcript")).toBeDefined();
+    expect(screen.queryAllByTestId("mode-views")).toEqual([]);
+    press(":");
+    expect(screen.getByTestId("command-line-input")).toBeDefined();
+  });
+
   // spec: UI-100
   test("the frame follows the current workspace's views topic; the default view until it answers", async () => {
     const { client, flush, host } = setup();
@@ -1226,6 +1265,21 @@ describe("views of the current workspace", () => {
     client.views("w2");
     flush();
     expect(screen.getByTestId("view").dataset.view).toBe("default");
+  });
+
+  // spec: UI-100
+  test("the user's default view stands in until the views arrive: the same view then neither swaps nor remounts the chat", () => {
+    const { client, flush, host } = setup({ registry: new Map([...registry, ["omfp:chat", StubComposer]]) });
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    // The flavor's view (`Settings.views.default`), the canvas on the side, not the core's header over the chat.
+    expect(screen.getByTestId("view").dataset.view).toBe("default");
+    expect(shownWidgets()).toContain("omfp:canvas");
+    const input = screen.getByTestId("stub-input");
+    act(() => input.focus());
+    client.views("w1");
+    flush();
+    expect(screen.getByTestId("stub-input")).toBe(input);
+    expect(document.activeElement).toBe(input);
   });
 
   // spec: UI-101, UI-301
@@ -1592,12 +1646,9 @@ describe("adding a widget", () => {
       },
     };
     expect(written(test)).toEqual([{ workspaceId: "w1", manifest }]);
-    await waitFor(() =>
-      expect(screen.getByTestId("live-region").textContent).toBe("Added ./widgets/clock to view work"),
-    );
-    expect(screen.getAllByTestId("success").map((success) => success.textContent)).toEqual([
-      "Added ./widgets/clock to view work",
-    ]);
+    const added = "Added ./widgets/clock to view work until the next reload; declare it in .omfp/init.ts to keep it";
+    await waitFor(() => expect(screen.getByTestId("live-region").textContent).toBe(added));
+    expect(screen.getAllByTestId("success").map((success) => success.textContent)).toEqual([added]);
     // Rendering follows the daemon's push, not the local change.
     expect(shownWidgets()).toEqual(["omfp:chat", "omfp:workspace"]);
     client.viewsEvents("w1", { kind: "views_manifest", manifest, error: null });
@@ -1606,8 +1657,8 @@ describe("adding a widget", () => {
   });
 
   // spec: UI-300, UI-1000
-  test("without views.json the default view is written with the widget as its last side tab", async () => {
-    const test = adding();
+  test("without views.json (no flavor's view either) the core's default view is written with the widget at its end", async () => {
+    const test = adding({ manifest: null });
     press(":");
     await test.user.type(screen.getByTestId("command-line-input"), "widget add omfp:transcript{Enter}");
     expect(written(test)).toEqual([
@@ -1618,12 +1669,7 @@ describe("adding a widget", () => {
           views: {
             default: {
               title: "Default",
-              layout: [
-                "row",
-                { sizes: [3, 1] },
-                ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"]],
-                ["tabs", { id: "side" }, "omfp:canvas", "omfp:transcript"],
-              ],
+              layout: ["col", {}, "omfp:header", ["tabs", { id: "main" }, "omfp:chat"], "omfp:transcript"],
             },
           },
         },
@@ -1689,7 +1735,7 @@ describe("widget copy", () => {
     ]);
   });
 
-  // spec: UI-107, UI-430, DMN-088, UI-520
+  // spec: UI-107, UI-430, UI-520
   test("`:view-reset` asks first; only Reset writes the default manifest over views.json, with a success toast", async () => {
     const { client, host, user } = setup();
     press(":");
@@ -1735,6 +1781,35 @@ describe("responsive frame", () => {
     restore = installResizeObserver();
   });
   afterEach(() => restore());
+
+  // spec: UI-905, UI-204
+  test("on a phone a main slot is the chat area and a phoneBar slot takes the place of the area bar (omfp:areas)", () => {
+    const { client, flush, host } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    client.views("w1", { manifest: { ...MANIFEST, shell: { main: "omfp:header", phoneBar: "omfp:workspace" } } });
+    flush();
+    // Wide: no phone bar.
+    expect(screen.queryAllByTestId("shell-phoneBar")).toEqual([]);
+    const app = screen.getByTestId("app");
+    resize(app, 390);
+    expect(app.dataset.layout).toBe("mobile");
+    expect(within(screen.getByTestId("shell-phoneBar")).getByTestId("stub-workspace")).toBeDefined();
+    expect(screen.queryAllByTestId("area-button")).toEqual([]);
+    expect(within(screen.getByTestId("shell-main")).getByTestId("stub-header")).toBeDefined();
+  });
+
+  // spec: UI-906, UI-204
+  test('a widget declaring `provides: ["chat"]` is the chat area on a phone, as omfp:chat is', () => {
+    const { client, flush, host } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    const layout = ["row", {}, "omfp:workspace", ["omfp:header", { provides: ["chat"] }]];
+    client.views("w1", { manifest: { views: { mine: { title: "Mine", layout } } } });
+    flush();
+    resize(screen.getByTestId("app"), 390);
+    // The chat area is the widget providing `chat`; the other cell is hidden (the side area).
+    expect(screen.getByTestId("stub-header").closest("[hidden]")).toBeNull();
+    expect(screen.getByTestId("stub-workspace").closest("[hidden]")).not.toBeNull();
+  });
 
   // spec: UI-200, UI-201, UI-207
   test("a narrow frame folds the left column into a strip that opens over the view; Escape, a press outside or a pick closes it", async () => {
@@ -1783,7 +1858,10 @@ describe("responsive frame", () => {
 
   // spec: UI-200, UI-204
   test("a phone shows one area at a time from the bottom bar, without splitters; picking a thread goes back to the chat", async () => {
-    const { host, user } = setup();
+    const { client, flush, host, user } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    client.views("w1");
+    flush();
     const app = screen.getByTestId("app");
     resize(app, 390);
     expect(app.dataset.layout).toBe("mobile");
@@ -1804,10 +1882,77 @@ describe("responsive frame", () => {
     await user.click(screen.getAllByTestId("area-button")[0] ?? document.body);
     expect(screen.getByTestId("left-column").dataset.open).toBe("true");
     expect(areas()[0]).toEqual(["threads", "true"]);
-    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    act(() => host.window.set(SELECTED_THREAD, "t2"));
     expect(screen.getByTestId("left-column").dataset.open).toBeUndefined();
     expect(screen.getByTestId("view").dataset.area).toBe("chat");
     expect(areas()[1]).toEqual(["chat", "true"]);
+  });
+
+  // spec: UI-1063, UI-1064, UI-204
+  test("on a phone the threads area nests child threads; a toggle keeps the area open, picking a child opens its chat", async () => {
+    const { client, flush, host, user } = setup();
+    for (const child of [
+      thread("c1", "scout", "w1", { parentThreadId: "t1", depth: 1, readOnly: true }),
+      thread("g1", "deeper", "w1", { parentThreadId: "c1", depth: 2, readOnly: true }),
+    ]) {
+      client.indexEvents({ kind: "thread_upserted", thread: child });
+    }
+    flush();
+    const app = screen.getByTestId("app");
+    resize(app, 390);
+    const area = screen.getAllByTestId("area-button").find((button) => button.dataset.area === "threads");
+    await user.click(area ?? document.body);
+    const column = screen.getByTestId("left-column");
+    expect(column.dataset.open).toBe("true");
+    const listed = () =>
+      within(column)
+        .getAllByTestId("thread-row")
+        .filter((row) => row.closest("[hidden]") === null)
+        .map((row) => [row.dataset.threadId, row.closest<HTMLElement>(".omfp-thread")?.dataset.depth ?? "0"]);
+    expect(listed()).toEqual([
+      ["t1", "0"],
+      ["c1", "1"],
+      ["g1", "2"],
+      ["t2", "0"],
+    ]);
+    const [toggle] = within(column).getAllByTestId("thread-children-toggle");
+    await user.click(toggle ?? document.body);
+    expect(listed().map(([id]) => id)).toEqual(["t1", "t2"]);
+    // A toggle is no pick: the area stays open on the column.
+    expect(column.dataset.open).toBe("true");
+    await user.click(toggle ?? document.body);
+    const grand = within(column)
+      .getAllByTestId("thread-row")
+      .find((row) => row.dataset.threadId === "g1");
+    await user.click(grand ?? document.body);
+    expect(host.window.get(SELECTED_THREAD)).toBe("g1");
+    expect(column.dataset.open).toBeUndefined();
+    expect(screen.getByTestId("view").dataset.area).toBe("chat");
+  });
+
+  // spec: UI-1070, UI-1072, UI-204
+  test("on a phone a thread's background command is a row of the threads area; a press opens its job and the chat", async () => {
+    const { client, flush, host, user } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    const agentJobs = [{ jobId: "j1", command: "bun test --watch", state: "running" as const, exitCode: null }];
+    client.indexEvents({ kind: "thread_upserted", thread: thread("t1", "checkout", "w1", { agentJobs }) });
+    flush();
+    const app = screen.getByTestId("app");
+    resize(app, 390);
+    const area = screen.getAllByTestId("area-button").find((button) => button.dataset.area === "threads");
+    await user.click(area ?? document.body);
+    const column = screen.getByTestId("left-column");
+    expect(column.dataset.open).toBe("true");
+    const job = within(column).getByTestId("agent-job");
+    expect([job.dataset.threadId, job.dataset.depth]).toEqual(["t1", "1"]);
+    const open = within(job).getByTestId("agent-job-open");
+    expect(open.getAttribute("title")).toBe("bun test --watch");
+    await user.click(open);
+    expect(host.window.get(OPEN_BACKGROUND_JOB)).toMatchObject({ threadId: "t1", jobId: "j1" });
+    // Its thread was selected already: the reveal closes the area, back on the chat.
+    expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+    expect(column.dataset.open).toBeUndefined();
+    expect(screen.getByTestId("view").dataset.area).toBe("chat");
   });
 
   // spec: UI-419
@@ -1860,7 +2005,7 @@ describe("responsive frame", () => {
     Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
     window.matchMedia = system.matchMedia;
     try {
-      setup();
+      inWorkspace();
       const app = screen.getByTestId("app");
       const height = () => document.documentElement.style.getPropertyValue("--vvh");
       resize(app, 915);
@@ -1885,7 +2030,7 @@ describe("responsive frame", () => {
 
   // spec: UI-1001
   test("the mode line ends with Hide panel, which hides the view's side panel and its splitter, then Show panel", async () => {
-    const { host, user } = setup();
+    const { host, user } = inWorkspace();
     const toggle = () => screen.getByTestId("side-toggle");
     const state = () => [
       toggle().getAttribute("aria-label"),
@@ -1895,7 +2040,7 @@ describe("responsive frame", () => {
     expect(state()).toEqual(["Hide panel", true, 1]);
     await user.click(toggle());
     expect(state()).toEqual(["Show panel", false, 0]);
-    expect(host.window.get(SIDE_COLLAPSED)).toEqual(["-/default"]);
+    expect(host.window.get(SIDE_COLLAPSED)).toEqual(["w1/default"]);
     // Kept mounted while hidden.
     expect(screen.getAllByTestId("widget").filter((widget) => widget.dataset.widget === "omfp:canvas").length).toBe(1);
     await user.click(toggle());

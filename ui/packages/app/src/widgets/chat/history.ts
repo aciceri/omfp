@@ -1,7 +1,8 @@
 /**
  * The composer's prompt history (UI-361..UI-363): `Up` on the first line and `Down` on the last line walk the prompts
  * `prompts.history` gives (this thread's, then its workspace's, then the others), `Down` past the newest restoring the
- * draft typed before; typing ends the walk and keeps the recalled text as the draft.
+ * draft typed before; typing ends the walk and keeps the recalled text as the draft. Without `prompts.history` on the
+ * daemon, `Up` and `Down` only move the caret.
  */
 
 import {
@@ -12,6 +13,7 @@ import {
   onFirstLine,
   onLastLine,
   useCall,
+  useSupports,
   useThreadSummary,
 } from "omfp/sdk";
 import { type KeyboardEvent, type RefObject, useRef } from "react";
@@ -29,6 +31,7 @@ export function usePromptHistory(
   inputRef: RefObject<HTMLTextAreaElement | null>,
 ): { onKey: (event: KeyboardEvent) => boolean; step: (direction: "up" | "down") => boolean; end: () => void } {
   const call = useCall();
+  const supported = useSupports("prompts.history");
   const workspaceId = useThreadSummary(threadId)?.workspaceId;
   const walk = useRef<HistoryWalk | undefined>(undefined);
   // The prompts of a walk being started, asked once per walk.
@@ -43,7 +46,7 @@ export function usePromptHistory(
   };
   const step = (direction: "up" | "down"): boolean => {
     const input = inputRef.current;
-    if (input === null) {
+    if (input === null || !supported) {
       return false;
     }
     const { selectionStart, selectionEnd, value } = input;

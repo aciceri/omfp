@@ -2,7 +2,7 @@
  * Theme, skin, density, motion and fonts on the document (UI-091, UI-094, UI-097, UI-145, UI-794). The built-in light and dark
  * tokens follow `prefers-color-scheme` unless `<html data-color-scheme="light|dark">` (window-local) overrides it;
  * `data-theme` is the daemon's `[ui] theme` (UI-510), a built-in theme of `@omfp/kit/themes.css` over Synth's tokens
- * (`accent` only where the host gives the system accent, UI-512, else Synth; `matugen` is Synth under the user theme);
+ * (`accent` only where the host gives the system accent, UI-512, else the default theme; `matugen` is Synth under the user theme);
  * `data-skin` is the daemon's `[ui] skin` (UI-794: `crush` or `boring`, whose stylesheets override Crush's under
  * `[data-skin="boring"]`, whatever the theme);
  * `data-density` (the daemon's `[ui] density`) picks compact or normal spacing; `data-motion` is the effective motion level, the daemon's `[ui] motion` capped at `none` while the system asks for reduced motion, so stylesheets and
@@ -69,12 +69,12 @@ export interface Appearance {
 
 /**
  * The built-in theme `root` shows for the setting `theme` (UI-510, UI-512): `accent` only with a system accent from the
- * host and a browser that derives colours from it, else Synth; `matugen` Synth, under the user theme (`userTheme`);
- * any other theme as it is.
+ * host and a browser that derives colours from it, else the default theme; `matugen` Synth, under the user theme
+ * (`userTheme`); any other theme as it is.
  */
 export function effectiveTheme(root: HTMLElement, theme: BuiltinTheme): BuiltinTheme {
   if (theme === "matugen") {
-    return DEFAULT_THEME;
+    return "synth";
   }
   if (theme !== "accent") {
     return theme;

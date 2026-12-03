@@ -27,8 +27,8 @@ function folder(views: ViewsState, name: string): WidgetInfo | undefined {
 
 /**
  * Resolves `reference` in the workspace `workspaceId` with its views state (`undefined` until it arrives):
- * `omfp:<name>` is the workspace widget `<name>` when that folder exists (AGT-022), else the built-in;
- * `./widgets/<name>` the workspace's folder.
+ * `omfp:<name>` is the workspace widget `<name>` when the workspace declares one (AGT-022), else the built-in;
+ * `./widgets/<name>` and a bare `<name>` the widget the workspace declares (`ctx.widgets.define`, UI-902).
  */
 export function resolveWidget(
   reference: string,
@@ -44,7 +44,11 @@ export function resolveWidget(
     const component = registry.get(reference);
     return component === undefined ? { kind: "missing" } : { kind: "builtin", component };
   }
-  const name = reference.startsWith(WORKSPACE) ? reference.slice(WORKSPACE.length) : "";
+  const name = reference.startsWith(WORKSPACE)
+    ? reference.slice(WORKSPACE.length)
+    : reference.includes(":") || reference.includes("/")
+      ? ""
+      : reference;
   if (name === "" || workspaceId === undefined) {
     return { kind: "missing" };
   }
@@ -55,9 +59,13 @@ export function resolveWidget(
   return widget === undefined ? { kind: "missing" } : { kind: "module", widget };
 }
 
-/** The URL of a widget's entry (DMN-084): `<widgetBase>/<workspace id>/<name>/<version>/<entry>`. */
+/**
+ * The URL of a widget's entry (DMN-084): `<widgetBase>/<workspace id>/<name>/<version>/<entry>`, the entry (a path)
+ * encoded segment by segment so the browser resolves its relative imports like on disk (UI-903).
+ */
 export function widgetUrl(widgetBase: string, workspaceId: string, widget: WidgetInfo, entry: string): string {
-  return `${widgetModulePath(widgetBase, workspaceId, widget)}${encodeURIComponent(widget.version)}/${encodeURIComponent(entry)}`;
+  const path = entry.split("/").map(encodeURIComponent).join("/");
+  return `${widgetModulePath(widgetBase, workspaceId, widget)}${encodeURIComponent(widget.version)}/${path}`;
 }
 
 /** What every URL of a widget's modules starts with, whatever the version: `<widgetBase>/<workspace id>/<name>/`

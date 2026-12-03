@@ -1,0 +1,12 @@
+{"kind":"history","messages":[],"session":{"resumed":false,"session_file":"<root>/sessions/<time>_<uuid>.jsonl","session_id":"<uuid>"}}
+{"kind":"process","state":{"state":"running"}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_start"}}
+{"kind":"pi","event":{"type":"message_start","message":{"attribution":"user","content":[{"text":"first","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_end","message":{"attribution":"user","content":[{"text":"first","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"queue_update","steering":[],"followUp":["later please"]}}
+{"kind":"pi","event":{"type":"queue_update","steering":[],"followUp":[]}}
+{"kind":"pi","event":{"type":"message_start","message":{"api":"openai-completions","content":[],"errorMessage":"Interrupted by user","model":"scripted","provider":"fake","role":"assistant","stopReason":"aborted","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"pi","event":{"type":"message_end","message":{"api":"openai-completions","completedAt":0,"content":[],"errorId":67112960.0,"errorMessage":"Interrupted by user","model":"scripted","provider":"fake","role":"assistant","stopReason":"aborted","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_settled","aborted":false}}

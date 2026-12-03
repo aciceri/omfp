@@ -31,7 +31,7 @@ test("one weekly Dependabot pull request updates the actions of the workflows an
 });
 
 // spec: ENV-051
-test("a weekly pull request updates every flake input but oh-my-pi", async () => {
+test("a weekly pull request updates every flake input", async () => {
   const workflow = Bun.YAML.parse(await text(".github/workflows/update-flake-lock.yml")) as Workflow & {
     on: { schedule?: { cron: string }[] };
   };
@@ -46,6 +46,6 @@ test("a weekly pull request updates every flake input but oh-my-pi", async () =>
   expect(update?.with?.["pr-title"]).toBe("chore(nix): update flake.lock");
 
   const lock = JSON.parse(await text("flake.lock")) as { nodes: { root: { inputs: Record<string, string> } } };
-  const inputs = Object.keys(lock.nodes.root.inputs).filter((input) => input !== "oh-my-pi");
+  const inputs = Object.keys(lock.nodes.root.inputs);
   expect(update?.with?.inputs?.split(/\s+/).sort()).toEqual(inputs.sort());
 });

@@ -1,32 +1,21 @@
 /**
- * The subset of omp's RPC wire types (omp-rpc `wire.rs`, omp 19.4.0) the reducer reads or keeps, in their JSON form.
+ * The payloads of the reducer's events (`event.ts`) in their JSON form: pi's messages and session events
+ * (`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` 1.7.0) and the daemon's dialog and presentation
+ * payloads.
  *
- * omp-rpc has two kinds of records. Closed structs (events, UI requests) decode their declared fields and drop every
- * other key: the reducer keeps them through the decoders below, so they serialize like Rust. Open records (messages,
- * content blocks) keep unknown keys: the reducer keeps them as received, so their types end in an index signature.
+ * Two kinds of records. Closed structs (events, dialog requests) decode their declared fields and drop every other
+ * key: the reducer keeps them through the decoders below. Open records (messages, content blocks, streaming updates)
+ * keep unknown keys: the reducer keeps them as received, so their types end in an index signature.
  */
 
-import {
-  arrayOf,
-  bool,
-  type Decoder,
-  fail,
-  int,
-  json,
-  num,
-  object,
-  oneOf,
-  optional,
-  record,
-  str,
-  withDefault,
-} from "./decode.ts";
+import { arrayOf, bool, type Decoder, fail, int, json, oneOf, optional, record, str, withDefault } from "./decode.ts";
 import { isObject, type JsonObject, type JsonValue } from "./json.ts";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Messages and content blocks (open records)
 
-export type StopReason = "stop" | "length" | "toolUse" | "error" | "aborted";
+/** pi-ai's stop reasons; `pending` while the message streams, `deferred` for a result fetched later. */
+export type StopReason = "pending" | "stop" | "length" | "toolUse" | "error" | "aborted" | "deferred";
 
 export interface TextContent {
   type: "text";
@@ -176,7 +165,7 @@ export function assistantContentList(value: unknown): AssistantContent[] | undef
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Streaming updates of one assistant message (`assistantMessageEvent`, open records)
+// Streaming updates of one assistant message (`message_update.assistantMessageEvent`, open records)
 
 const ASSISTANT_MESSAGE_EVENT_TYPES = [
   "start",
@@ -186,7 +175,6 @@ const ASSISTANT_MESSAGE_EVENT_TYPES = [
   "thinking_start",
   "thinking_delta",
   "thinking_end",
-  "image_end",
   "toolcall_start",
   "toolcall_delta",
   "toolcall_end",
@@ -196,10 +184,23 @@ const ASSISTANT_MESSAGE_EVENT_TYPES = [
 
 export type AssistantMessageEventType = (typeof ASSISTANT_MESSAGE_EVENT_TYPES)[number];
 
+/**
+ * pi-ai's `AssistantMessageEvent`: `*_start` opens the block at `contentIndex`, `*_delta` appends `delta` to it,
+ * `text_end`/`thinking_end` carry its whole text as `content`, `toolcall_end` the complete call as `toolCall`. pi
+ * attaches the whole partial message as `partial` to each; the daemon drops it and gives a `*_start` the block it
+ * opened as `block` instead (pi's `partial.content[contentIndex]`: a tool call's `id` and `name`). `start`, `done` and
+ * `error` change nothing here: `message_start` and `message_end` carry the same message.
+ */
 export interface AssistantMessageEvent {
   type: AssistantMessageEventType;
   contentIndex?: number;
   delta?: string;
+  content?: string;
+  toolCall?: ToolCall;
+  /** The block a `*_start` opened (daemon). */
+  block?: AssistantContent;
+  /** pi's partial message, when not stripped. */
+  partial?: AssistantMessage;
   [key: string]: unknown;
 }
 
@@ -207,46 +208,148 @@ export const assistantMessageEvent: Decoder<AssistantMessageEvent> = (value) =>
   openRecord<AssistantMessageEvent>(value, "type", ASSISTANT_MESSAGE_EVENT_TYPES) ?? fail();
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Closed structs the reducer keeps
+// pi session events (closed structs, except the messages they carry)
 
-export type PromptStatus = "completed" | "aborted" | "error";
+/** Why pi compacts: asked for, past the threshold, or the context overflowed. */
+export type CompactionReason = "manual" | "threshold" | "overflow";
 
-export interface PromptError {
-  message: string;
-  retryable: boolean;
-  provider?: string;
-  model?: string;
-  httpStatus?: number;
-  code?: "cost_cap";
+/** pi's `CompactionResult`. */
+export interface CompactionResult {
+  summary: string;
+  firstKeptEntryId: string;
+  tokensBefore: number;
+  /** pi's estimate of the context once compacted. */
+  estimatedTokensAfter?: number;
+  details?: JsonValue;
 }
 
-/** Terminal outcome of one accepted `prompt`, keyed by request `id`. */
-export interface PromptResultEvent {
-  agentInvoked: boolean;
-  status: PromptStatus;
-  sessionSettled: boolean;
-  id?: string;
-  error?: PromptError;
+export interface CompactionStartEvent {
+  reason: CompactionReason;
 }
 
-const promptError = record<PromptError>({
-  message: str,
-  retryable: bool,
-  provider: optional(str),
-  model: optional(str),
-  httpStatus: optional(int),
-  code: optional(oneOf(["cost_cap"])),
+export interface CompactionEndEvent {
+  reason: CompactionReason;
+  result?: CompactionResult;
+  aborted: boolean;
+  willRetry: boolean;
+  errorMessage?: string;
+}
+
+export interface AutoRetryStartEvent {
+  attempt: number;
+  maxAttempts: number;
+  delayMs: number;
+  errorMessage: string;
+}
+
+export interface AutoRetryEndEvent {
+  success: boolean;
+  attempt: number;
+  finalError?: string;
+}
+
+/** The fields every tool event has: `parentToolCallId` names the call that made this one (PRT-454). */
+interface ToolEventFields {
+  toolCallId: string;
+  toolName: string;
+  parentToolCallId?: string;
+}
+
+export interface ToolExecutionStartEvent extends ToolEventFields {
+  args?: JsonValue;
+}
+
+export interface ToolExecutionUpdateEvent extends ToolEventFields {
+  args?: JsonValue;
+  partialResult?: JsonValue;
+}
+
+export interface ToolExecutionEndEvent extends ToolEventFields {
+  result?: JsonValue;
+  isError: boolean;
+}
+
+export interface QueueUpdateEvent {
+  steering: string[];
+  followUp: string[];
+}
+
+const compactionReason = oneOf<CompactionReason>(["manual", "threshold", "overflow"]);
+
+const compactionResult = record<CompactionResult>({
+  summary: str,
+  firstKeptEntryId: str,
+  tokensBefore: int,
+  estimatedTokensAfter: optional(int),
+  details: optional(json),
 });
 
-export const promptResultEvent = record<PromptResultEvent>({
-  agentInvoked: bool,
-  status: oneOf(["completed", "aborted", "error"]),
-  sessionSettled: bool,
-  id: optional(str),
-  error: optional(promptError),
+export const compactionStartEvent = record<CompactionStartEvent>({ reason: compactionReason });
+
+export const compactionEndEvent = record<CompactionEndEvent>({
+  reason: compactionReason,
+  result: optional(compactionResult),
+  aborted: bool,
+  willRetry: bool,
+  errorMessage: optional(str),
 });
 
-export type SlashCommandSource = "builtin" | "skill" | "extension" | "custom" | "mcp_prompt" | "file";
+export const autoRetryStartEvent = record<AutoRetryStartEvent>({
+  attempt: int,
+  maxAttempts: int,
+  delayMs: int,
+  errorMessage: str,
+});
+
+export const autoRetryEndEvent = record<AutoRetryEndEvent>({ success: bool, attempt: int, finalError: optional(str) });
+
+export const messageEvent = record<{ message: AgentMessage }>({ message: agentMessage });
+
+export const messageUpdateEvent = record<{ assistantMessageEvent: AssistantMessageEvent }>({ assistantMessageEvent });
+
+export const toolExecutionStartEvent = record<ToolExecutionStartEvent>({
+  toolCallId: str,
+  toolName: str,
+  parentToolCallId: optional(str),
+  args: optional(json),
+});
+
+export const toolExecutionUpdateEvent = record<ToolExecutionUpdateEvent>({
+  toolCallId: str,
+  toolName: str,
+  parentToolCallId: optional(str),
+  args: optional(json),
+  partialResult: optional(json),
+});
+
+export const toolExecutionEndEvent = record<ToolExecutionEndEvent>({
+  toolCallId: str,
+  toolName: str,
+  parentToolCallId: optional(str),
+  result: optional(json),
+  isError: withDefault(bool, false),
+});
+
+export const queueUpdateEvent = record<QueueUpdateEvent>({ steering: arrayOf(str), followUp: arrayOf(str) });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Daemon payloads
+
+/** An error a pi extension threw. */
+export interface ExtensionError {
+  extensionPath: string;
+  event: string;
+  error: string;
+}
+
+export const extensionError = record<ExtensionError>({ extensionPath: str, event: str, error: str });
+
+/** Output of a local slash command. */
+export interface CommandOutputEvent {
+  text: string;
+}
+
+export type SlashCommandSource = "builtin" | "skill" | "extension" | "prompt" | "custom" | "mcp_prompt" | "file";
 
 export interface SlashSubcommand {
   name: string;
@@ -265,7 +368,7 @@ export interface AvailableSlashCommand {
 
 export const availableSlashCommand = record<AvailableSlashCommand>({
   name: str,
-  source: oneOf(["builtin", "skill", "extension", "custom", "mcp_prompt", "file"]),
+  source: oneOf(["builtin", "skill", "extension", "prompt", "custom", "mcp_prompt", "file"]),
   aliases: optional(arrayOf(str)),
   description: optional(str),
   input: optional(record<{ hint?: string }>({ hint: optional(str) })),
@@ -274,63 +377,9 @@ export const availableSlashCommand = record<AvailableSlashCommand>({
   ),
 });
 
-export type AgentSource = "bundled" | "user" | "project";
-export type SubagentLifecycleStatus = "started" | "completed" | "failed" | "aborted";
-
-export interface SubagentLifecyclePayload {
-  id: string;
-  agent: string;
-  agentSource: AgentSource;
-  status: SubagentLifecycleStatus;
-  index: number;
-  description?: string;
-  sessionFile?: string;
-  parentToolCallId?: string;
-  detached?: boolean;
-}
-
-export interface SubagentProgressPayload {
-  index: number;
-  agent: string;
-  agentSource: AgentSource;
-  task: string;
-  /** Raw `AgentProgress` record; its `id` is the subagent id. */
-  progress: JsonObject;
-  parentToolCallId?: string;
-  assignment?: string;
-  sessionFile?: string;
-  detached?: boolean;
-}
-
-const agentSource = oneOf<AgentSource>(["bundled", "user", "project"]);
-
-export const subagentLifecyclePayload = record<SubagentLifecyclePayload>({
-  id: str,
-  agent: str,
-  agentSource,
-  status: oneOf(["started", "completed", "failed", "aborted"]),
-  index: int,
-  description: optional(str),
-  sessionFile: optional(str),
-  parentToolCallId: optional(str),
-  detached: optional(bool),
-});
-
-export const subagentProgressPayload = record<SubagentProgressPayload>({
-  index: int,
-  agent: str,
-  agentSource,
-  task: str,
-  progress: object,
-  parentToolCallId: optional(str),
-  assignment: optional(str),
-  sessionFile: optional(str),
-  detached: optional(bool),
-});
-
 export type GoalStatus = "active" | "paused" | "budget-limited" | "complete" | "dropped";
 
-/** A tracked goal: its objective, lifecycle status, and resource accounting. */
+/** A tracked goal (omp's): no event sets one since omp is gone; `ThreadState.goal` stays `null`. */
 export interface Goal {
   id: string;
   objective: string;
@@ -341,43 +390,6 @@ export interface Goal {
   updatedAt: number;
   tokenBudget?: number;
 }
-
-export const goal = record<Goal>({
-  id: str,
-  objective: str,
-  status: oneOf(["active", "paused", "budget-limited", "complete", "dropped"]),
-  tokensUsed: int,
-  timeUsedSeconds: num,
-  createdAt: int,
-  updatedAt: int,
-  tokenBudget: optional(int),
-});
-
-/** Session goal mode; `mode` is `"exiting"` while a completed goal unwinds. */
-export interface GoalModeState {
-  enabled: boolean;
-  mode: "active" | "exiting";
-  goal: Goal;
-  reason?: "completed";
-}
-
-export interface GoalUpdatedEvent {
-  goal: Goal | null;
-  state?: GoalModeState;
-}
-
-export const goalUpdatedEvent = record<GoalUpdatedEvent>({
-  // Required, `null` when the session has no goal.
-  goal: (value) => (value === null ? null : goal(value)),
-  state: optional(
-    record<GoalModeState>({
-      enabled: bool,
-      mode: oneOf(["active", "exiting"]),
-      goal,
-      reason: optional(oneOf(["completed"])),
-    }),
-  ),
-});
 
 export type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
 
@@ -406,148 +418,9 @@ export const todoPhase = record<TodoPhase>({
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Frames kept as notices
+// Dialogs and presentation requests of pi's extension UI (`ctx.ui`), discriminated by `method`
 
-export type AutoCompactionReason = "threshold" | "overflow" | "idle" | "incomplete";
-export type AutoCompactionAction = "context-full" | "remote" | "handoff" | "shake" | "snapcompact";
 export type NotifyType = "info" | "warning" | "error";
-
-export interface CompactionResult {
-  summary: string;
-  firstKeptEntryId: string;
-  tokensBefore: number;
-  shortSummary?: string;
-  details?: JsonValue;
-  preserveData?: JsonObject;
-  providerReplayThroughEntryId?: string;
-}
-
-export interface AutoCompactionStartEvent {
-  reason: AutoCompactionReason;
-  action: AutoCompactionAction;
-}
-
-export interface AutoCompactionEndEvent {
-  action: AutoCompactionAction;
-  aborted: boolean;
-  willRetry: boolean;
-  result?: CompactionResult;
-  errorMessage?: string;
-  skipped?: boolean;
-}
-
-export interface ManualCompactionStartEvent {
-  mode?: string;
-}
-
-export interface ManualCompactionEndEvent {
-  aborted: boolean;
-  result?: CompactionResult;
-  skipped?: boolean;
-  errorMessage?: string;
-}
-
-export interface AutoRetryStartEvent {
-  attempt: number;
-  maxAttempts: number;
-  delayMs: number;
-  errorMessage: string;
-  errorId?: number;
-}
-
-export interface AutoRetryEndEvent {
-  success: boolean;
-  attempt: number;
-  finalError?: string;
-  retryErrors: JsonObject[];
-}
-
-export interface NoticeEvent {
-  level: NotifyType;
-  message: string;
-  source?: string;
-}
-
-export interface ExtensionError {
-  extensionPath: string;
-  event: string;
-  error: string;
-}
-
-/** An event could not fit within the transport limits and was dropped. */
-export interface RpcFrameErrorEvent {
-  error: string;
-  originalType?: string;
-}
-
-/** Output of a builtin slash command. */
-export interface CommandOutputEvent {
-  text: string;
-}
-
-const compactionAction = oneOf<AutoCompactionAction>(["context-full", "remote", "handoff", "shake", "snapcompact"]);
-
-const compactionResult = record<CompactionResult>({
-  summary: str,
-  firstKeptEntryId: str,
-  tokensBefore: int,
-  shortSummary: optional(str),
-  details: optional(json),
-  preserveData: optional(object),
-  providerReplayThroughEntryId: optional(str),
-});
-
-export const autoCompactionStartEvent = record<AutoCompactionStartEvent>({
-  reason: oneOf(["threshold", "overflow", "idle", "incomplete"]),
-  action: compactionAction,
-});
-
-export const autoCompactionEndEvent = record<AutoCompactionEndEvent>({
-  action: compactionAction,
-  aborted: bool,
-  willRetry: bool,
-  result: optional(compactionResult),
-  errorMessage: optional(str),
-  skipped: optional(bool),
-});
-
-export const manualCompactionStartEvent = record<ManualCompactionStartEvent>({ mode: optional(str) });
-
-export const manualCompactionEndEvent = record<ManualCompactionEndEvent>({
-  aborted: bool,
-  result: optional(compactionResult),
-  skipped: optional(bool),
-  errorMessage: optional(str),
-});
-
-export const autoRetryStartEvent = record<AutoRetryStartEvent>({
-  attempt: int,
-  maxAttempts: int,
-  delayMs: int,
-  errorMessage: str,
-  errorId: optional(int),
-});
-
-export const autoRetryEndEvent = record<AutoRetryEndEvent>({
-  success: bool,
-  attempt: int,
-  finalError: optional(str),
-  retryErrors: withDefault(arrayOf(object), []),
-});
-
-export const notifyType = oneOf<NotifyType>(["info", "warning", "error"]);
-
-export const noticeEvent = record<NoticeEvent>({ level: notifyType, message: str, source: optional(str) });
-
-export const extensionError = record<ExtensionError>({ extensionPath: str, event: str, error: str });
-
-export const rpcFrameErrorEvent = record<RpcFrameErrorEvent>({ error: str, originalType: optional(str) });
-
-export const commandOutputEvent = record<CommandOutputEvent>({ text: str });
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Extension UI requests (closed structs, discriminated by `method`)
-
 export type WidgetPlacement = "aboveEditor" | "belowEditor";
 
 export interface SelectOptionDetail {
@@ -570,6 +443,7 @@ export interface SelectUiRequest {
   checkedIndices?: number[];
   /** Leading options that get a marker; trailing ones are actions. All options when absent and `selectionMarker` set. */
   markableCount?: number;
+  /** Milliseconds before the agent side gives up waiting. */
   timeout?: number;
 }
 
@@ -625,7 +499,7 @@ export interface AskAnswer {
   customInput?: string;
 }
 
-/** The HTML `<form>` of one `ui.formDialog` call: the `ask` tool's form, or an extension's. */
+/** An HTML `<form>` dialog: the `ask` tool's form, or an extension's (`<booldeck>` cards included). */
 export interface FormUiRequest {
   id: string;
   html: string;
@@ -637,11 +511,6 @@ export interface FormUiRequest {
  * yes (`true`) or no (`false`); a skipped card is left out.
  */
 export type FormAnswerData = Record<string, string | number | boolean | string[]>;
-
-export interface CancelUiRequest {
-  id: string;
-  targetId: string;
-}
 
 export interface NotifyUiRequest {
   id: string;
@@ -679,18 +548,20 @@ export interface OpenUrlUiRequest {
   instructions?: string;
 }
 
-/** A UI request as omp sends it: the payload plus its `type` and `method` tags. */
-export type UiRequest<M extends string, T> = T & { type: "extension_ui_request"; method: M };
+/** A request: its payload plus its `method` tag. */
+export type UiRequest<M extends string, T> = T & { method: M };
 
-/** Extension UI request, discriminated by `method`. */
-export type ExtensionUiRequest =
+/** A dialog: it waits for an answer (`thread.respond`), DMN-050. */
+export type DialogRequest =
   | UiRequest<"select", SelectUiRequest>
   | UiRequest<"confirm", ConfirmUiRequest>
   | UiRequest<"input", InputUiRequest>
   | UiRequest<"editor", EditorUiRequest>
   | UiRequest<"ask", AskUiRequest>
-  | UiRequest<"form", FormUiRequest>
-  | UiRequest<"cancel", CancelUiRequest>
+  | UiRequest<"form", FormUiRequest>;
+
+/** A presentation-only request: it sets state and waits for nothing (DMN-053). */
+export type PresentationRequest =
   | UiRequest<"notify", NotifyUiRequest>
   | UiRequest<"setStatus", SetStatusUiRequest>
   | UiRequest<"setWidget", SetWidgetUiRequest>
@@ -713,22 +584,21 @@ export const askQuestion = record<AskQuestion>({
   recommended: optional(int),
 });
 
-export const askUiRequest = record<AskUiRequest>({ id: str, questions: arrayOf(askQuestion), timeout: optional(int) });
-
-export const notifyUiRequest = record<NotifyUiRequest>({ id: str, message: str, notifyType: optional(notifyType) });
-
-export const openUrlUiRequest = record<OpenUrlUiRequest>({
-  id: str,
-  url: str,
-  launchUrl: optional(str),
-  instructions: optional(str),
-});
+const notifyType = oneOf<NotifyType>(["info", "warning", "error"]);
 
 function tagged<M extends string, T>(method: M, payload: Decoder<T>): Decoder<UiRequest<M, T>> {
-  return (value) => ({ ...payload(value), type: "extension_ui_request", method });
+  return (value) => ({ ...payload(value), method });
 }
 
-const UI_REQUESTS: { [M in ExtensionUiRequest["method"]]: Decoder<Extract<ExtensionUiRequest, { method: M }>> } = {
+/** A decoder dispatching on `method` over `table`. */
+function byMethod<R extends { method: string }>(table: { [M in R["method"]]: Decoder<Extract<R, { method: M }>> }) {
+  return (value: unknown): R => {
+    const method = isObject(value) ? value.method : undefined;
+    return typeof method === "string" && Object.hasOwn(table, method) ? table[method as R["method"]](value) : fail();
+  };
+}
+
+export const dialogRequest: Decoder<DialogRequest> = byMethod<DialogRequest>({
   select: tagged(
     "select",
     record<SelectUiRequest>({
@@ -758,10 +628,12 @@ const UI_REQUESTS: { [M in ExtensionUiRequest["method"]]: Decoder<Extract<Extens
     "editor",
     record<EditorUiRequest>({ id: str, title: str, prefill: optional(str), promptStyle: optional(bool) }),
   ),
-  ask: tagged("ask", askUiRequest),
+  ask: tagged("ask", record<AskUiRequest>({ id: str, questions: arrayOf(askQuestion), timeout: optional(int) })),
   form: tagged("form", record<FormUiRequest>({ id: str, html: str, timeout: optional(int) })),
-  cancel: tagged("cancel", record<CancelUiRequest>({ id: str, targetId: str })),
-  notify: tagged("notify", notifyUiRequest),
+});
+
+export const presentationRequest: Decoder<PresentationRequest> = byMethod<PresentationRequest>({
+  notify: tagged("notify", record<NotifyUiRequest>({ id: str, message: str, notifyType: optional(notifyType) })),
   setStatus: tagged("setStatus", record<SetStatusUiRequest>({ id: str, statusKey: str, statusText: optional(str) })),
   setWidget: tagged(
     "setWidget",
@@ -774,166 +646,8 @@ const UI_REQUESTS: { [M in ExtensionUiRequest["method"]]: Decoder<Extract<Extens
   ),
   setTitle: tagged("setTitle", record<SetTitleUiRequest>({ id: str, title: str })),
   set_editor_text: tagged("set_editor_text", record<SetEditorTextUiRequest>({ id: str, text: str })),
-  open_url: tagged("open_url", openUrlUiRequest),
-};
-
-/** An `extension_ui_request` frame, dispatched on `method`. */
-export const extensionUiRequest: Decoder<ExtensionUiRequest> = (value) => {
-  const method = isObject(value) ? value.method : undefined;
-  return typeof method === "string" && Object.hasOwn(UI_REQUESTS, method)
-    ? UI_REQUESTS[method as ExtensionUiRequest["method"]](value)
-    : fail();
-};
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Frames
-
-/**
- * A frame from omp that is not a command response, as JSON. Known frames are objects discriminated by `type`; a frame
- * of unknown type (any JSON value) becomes an `unknown` notice.
- */
-export type RpcNotification = JsonValue;
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Live voice frames (`live_phase`, `live_transcript`, `live_end`; `live_levels` changes no state)
-
-export type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
-export type LiveRole = "user" | "assistant";
-
-export interface LivePhaseEvent {
-  phase: LivePhase;
-}
-
-/** Accumulated text of one realtime turn; replaces earlier frames with the same `role` and `turn`. */
-export interface LiveTranscriptEvent {
-  role: LiveRole;
-  turn: number;
-  text: string;
-  final: boolean;
-}
-
-/** Sent exactly once when a live session ends; `error` carries the failure cause. */
-export interface LiveEndEvent {
-  error?: string;
-}
-
-export const livePhase = oneOf<LivePhase>(["connecting", "listening", "working", "speaking", "muted", "error"]);
-
-export const livePhaseEvent = record<LivePhaseEvent>({ phase: livePhase });
-
-export const liveTranscriptEvent = record<LiveTranscriptEvent>({
-  role: oneOf<LiveRole>(["user", "assistant"]),
-  turn: int,
-  text: str,
-  final: bool,
+  open_url: tagged(
+    "open_url",
+    record<OpenUrlUiRequest>({ id: str, url: str, launchUrl: optional(str), instructions: optional(str) }),
+  ),
 });
-
-export const liveEndEvent = record<LiveEndEvent>({ error: optional(str) });
-
-/** `message_start` and `message_end`; `messageId` is shared by the start, updates, and end of one message. */
-export interface MessageEvent {
-  message: AgentMessage;
-  messageId?: string;
-}
-
-export interface MessageUpdateEvent {
-  message: AgentMessage;
-  assistantMessageEvent: AssistantMessageEvent;
-  messageId?: string;
-}
-
-export interface ToolExecutionStartEvent {
-  toolCallId: string;
-  toolName: string;
-  args?: JsonValue;
-  intent?: string;
-}
-
-export interface ToolExecutionUpdateEvent {
-  toolCallId: string;
-  toolName: string;
-  args?: JsonValue;
-  partialResult?: JsonValue;
-}
-
-export interface ToolStreamUpdateEvent {
-  toolCallId: string;
-  toolName: string;
-  update?: JsonValue;
-}
-
-export interface ToolExecutionEndEvent {
-  toolCallId: string;
-  toolName: string;
-  result?: JsonValue;
-  isError?: boolean;
-}
-
-/** Coalesced snapshot of the displayable steering/follow-up queue, sent whenever it changes. */
-export interface QueueUpdateEvent {
-  steering: string[];
-  followUp: string[];
-  /** Leading `steering` entries the agent already took (live, or on its way into the next request). */
-  liveSteered: number;
-}
-
-export interface AvailableCommandsUpdateEvent {
-  commands: AvailableSlashCommand[];
-}
-
-export interface SubagentLifecycleEvent {
-  payload: SubagentLifecyclePayload;
-}
-
-export interface SubagentProgressEvent {
-  payload: SubagentProgressPayload;
-}
-
-export const messageEvent = record<MessageEvent>({ message: agentMessage, messageId: optional(str) });
-
-export const messageUpdateEvent = record<MessageUpdateEvent>({
-  message: agentMessage,
-  assistantMessageEvent,
-  messageId: optional(str),
-});
-
-export const toolExecutionStartEvent = record<ToolExecutionStartEvent>({
-  toolCallId: str,
-  toolName: str,
-  args: optional(json),
-  intent: optional(str),
-});
-
-export const toolExecutionUpdateEvent = record<ToolExecutionUpdateEvent>({
-  toolCallId: str,
-  toolName: str,
-  args: optional(json),
-  partialResult: optional(json),
-});
-
-export const toolStreamUpdateEvent = record<ToolStreamUpdateEvent>({
-  toolCallId: str,
-  toolName: str,
-  update: optional(json),
-});
-
-export const toolExecutionEndEvent = record<ToolExecutionEndEvent>({
-  toolCallId: str,
-  toolName: str,
-  result: optional(json),
-  isError: optional(bool),
-});
-
-export const queueUpdateEvent = record<QueueUpdateEvent>({
-  steering: arrayOf(str),
-  followUp: arrayOf(str),
-  liveSteered: withDefault(int, 0),
-});
-
-export const availableCommandsUpdateEvent = record<AvailableCommandsUpdateEvent>({
-  commands: arrayOf(availableSlashCommand),
-});
-
-export const subagentLifecycleEvent = record<SubagentLifecycleEvent>({ payload: subagentLifecyclePayload });
-
-export const subagentProgressEvent = record<SubagentProgressEvent>({ payload: subagentProgressPayload });

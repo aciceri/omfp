@@ -13,6 +13,11 @@ The version's section is also the source of the GitHub release notes.
   (a steer while it works) and the voice reads the agent's answer word for word. Switch with `:live-mode [relay|direct]`
   or the panel's *Direct* toggle, also mid-call; `live: { mode: "direct" }` in init.ts makes it the default, and
   `directNote` and `progressMs` set the note telling the agent it is spoken and optional spoken progress cues.
+- Agents' `read` understands more file types: an init file declares a file reader with `ctx.agents.reader`, and
+  `<file>:<selector>` reads inside a file (`dist.zip:src/main.ts`, `shop.sqlite:users`, `package.json:.dependencies`);
+  `raw: true` reads the file itself. The default flavor's new `readers` part reads zip and tar archives, SQLite
+  databases (read-only: schema, table rows, SELECT queries), JSON and JSON Lines through `jq`, PDF text and Jupyter
+  notebooks, each configurable or `false`.
 - Live voice tells you when it hears you: once a call connects, a short two-note chime plays. What you say before it
   is lost.
 - While a live call runs in the window, its panel takes the composer's place; the composer, with what you had typed,

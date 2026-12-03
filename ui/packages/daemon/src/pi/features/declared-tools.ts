@@ -31,11 +31,11 @@ export function readOnlyTool(host: ThreadHostContext, tool: string): boolean {
 }
 
 /** None declared. */
-const NONE: Declared = { tools: [], uris: [] };
+const NONE: Declared = { tools: [], uris: [], readers: [] };
 
 /**
- * The tools and URI schemes the thread's workspace declares (`tools.declared`); none when the kernel does not answer
- * in time.
+ * The tools, URI schemes and file readers the thread's workspace declares (`tools.declared`); none when the kernel
+ * does not answer in time.
  */
 export async function declaredOfWorkspace(host: ThreadHostContext): Promise<Declared> {
   const { promise: late, resolve } = Promise.withResolvers<undefined>();
@@ -44,7 +44,7 @@ export async function declaredOfWorkspace(host: ThreadHostContext): Promise<Decl
     const answer = (await Promise.race([host.callKernel(DeclaredToolMethods.declared, {}), late])) as
       | Declared
       | undefined;
-    // An older answer (a test's kernel) may lack `uris`.
+    // An older answer (a test's kernel) may lack `uris` or `readers`.
     return { ...NONE, ...answer };
   } catch {
     // A kernel without the method (a test's) declares nothing.

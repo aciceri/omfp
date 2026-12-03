@@ -18,6 +18,7 @@ import type {
   ToolDecision,
   ViewSpec,
 } from "../contracts.ts";
+import type { AgentReader } from "./readers.ts";
 import type { DeclaredSettings } from "./settings.ts";
 import type { AgentTool } from "./tools.ts";
 import type { AgentUri } from "./uris.ts";
@@ -114,6 +115,7 @@ export class Declarations {
   readonly mcp: Stacks<Record<string, unknown>>;
   readonly tools: Stacks<AgentTool>;
   readonly uris: Stacks<AgentUri>;
+  readonly readers: Stacks<AgentReader>;
   readonly settings: Stacks<DeclaredSettings>;
   private errors: InitError[] = [];
   private scheduled = false;
@@ -133,6 +135,7 @@ export class Declarations {
     this.mcp = new Stacks(changed);
     this.tools = new Stacks(changed);
     this.uris = new Stacks(changed);
+    this.readers = new Stacks(changed);
     this.settings = new Stacks(changed);
   }
 
@@ -168,6 +171,7 @@ export class Declarations {
       mcp: this.mcp.sorted().map(([name, { value, origin }]) => ({ name, config: value, origin })),
       tools: this.tools.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       uris: this.uris.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
+      readers: this.readers.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),
       errors: this.errors,
     };

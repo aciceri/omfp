@@ -38,6 +38,7 @@ alone, with a "No flavor loaded" hint saying how to bring it back. Run `:reload-
 | `widgets` | The ready widgets: terminal, changes (git diffs), jobs, todos, background commands, MCP servers, session tree, debug, activity, web page, workspace folders, canvas. |
 | `web` | Agents' `read` of `https://` and `http://` pages as Markdown (article extraction with Readability). |
 | `github` | Agents' `read` of `pr://<n>` and `issue://<n>` of the workspace's repository, through your `gh` login. |
+| `readers` | Agents' `read` of archives (`.zip`, `.tar`, `.tar.gz`, `.tar.zst`: members listed, `dist.zip:src/main.ts` one of them), SQLite databases opened read-only (`shop.sqlite` the schema, `shop.sqlite:users` a table's rows, `shop.sqlite:SELECT …` a read-only query's), JSON and JSON Lines through `jq` (`package.json:.dependencies`), PDF text (`report.pdf:2-5`) and Jupyter notebooks (`analysis.ipynb:3`). |
 | `activity` | The log of what agents did through omfp, shown by the activity widget. |
 | `predict` | Word completion in the composer, learned from the prompts you sent. |
 | `live` | Live voice with the thread's agent: the composer's mic, the live panel, `:live`, `:mute`, `:voice` and `:live-mode`, through your `openai-codex` (ChatGPT) login. |
@@ -50,6 +51,7 @@ Every part is an option: `false` leaves it out, an object configures it.
 ctx.plugin(flavor, {
   web: { private: false },                    // refuse localhost and private networks
   github: { hosts: ["github.com", "ghe.example.com"] },
+  readers: { pdf: false, sqlite: { rows: 50 } }, // no PDF reader; 50 rows a page
   widgets: { exclude: ["terminal"] },
   layout: { slots: { phoneBar: false } },
   keys: false,                                // only the core's keys
@@ -62,6 +64,7 @@ ctx.plugin(flavor, {
 | `widgets` | `exclude`: names to leave out |
 | `web` | `private` (read loopback and private addresses, default `true`), `timeoutMs` (30 s), `maxBytes` (5 MiB), `maxRedirects` (10), `cacheSize` (16 pages), `cacheTtlMs` (5 min), `userAgent`, `readability` (`false` converts the whole page) |
 | `github` | `gh` and `git` (the commands), `remotes` (`["upstream", "origin"]`), `hosts` (`["github.com"]`), `timeoutMs` (30 s), `listLimit` (30) |
+| `readers` | One option per reader, `false` to leave it out — `archive`: `zip` and `tar` (extensions), `maxMemberBytes` (8 MiB), `timeoutMs` (30 s); `sqlite`: `extensions`, `rows` (100 a page), `maxCellChars` (500), `timeoutMs` (10 s); `json`: `jq` (the command), `json` and `jsonl` (extensions), `maxOutputBytes` (4 MiB), `timeoutMs` (30 s); `pdf`: `extensions`, `maxBytes` (64 MiB), `maxPages` (100 a read), `timeoutMs` (60 s); `notebook`: `extensions`, `maxBytes` (32 MiB), `maxOutputChars` (2000 an output) |
 | `activity` | `keep`: entries kept (10000) |
 | `predict` | `learnChars`: characters of new prompts learned per request (64000) |
 | `live` | `voice` (`sol`), `mode` (`relay` or `direct`, `relay`), `directNote`, `progressMs` (off), `endpoint` (an OpenAI Realtime compatible server instead of Codex), `timeouts` |
@@ -79,7 +82,7 @@ the same keys, your own `default` view, `ctx.shell.slot("left", "./widgets/my-co
 `.omfp/init.ts` wins over yours for its views and widgets.
 
 Each part is also exported as a plugin of its own (`layoutPlugin`, `keysPlugin`, `settingsPlugin`, `widgetsPlugin`,
-`webPlugin`, `githubPlugin`), so a flavor of your own can load just the ones it wants:
+`webPlugin`, `githubPlugin`, `readersPlugin`), so a flavor of your own can load just the ones it wants:
 
 ```ts
 import { keysPlugin, webPlugin } from "@omfp/flavor";

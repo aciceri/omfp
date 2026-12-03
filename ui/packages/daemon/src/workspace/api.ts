@@ -12,6 +12,9 @@
  * - `ctx.agents.tool({ name, label?, description, parameters, readOnly?, run })`: a tool the workspace's agents call,
  *   run in the workspace host (`AgentToolDefinition`); `ctx.agents.uri(scheme, { description, read, list? })`: a URI
  *   scheme their `read` takes, read in the workspace host (`AgentUriDefinition`, omfp://docs/uris);
+ *   `ctx.agents.reader({ name, description, extensions, read })`: a reader of local files their `read` takes by
+ *   extension, `<file>:<selector>` naming something inside, read in the workspace host (`AgentReaderDefinition`,
+ *   omfp://docs/readers);
  * - `ctx.on("tool/before", (call) => "allow" | "deny" | { ask } | undefined)`: approvals of agents' tool calls;
  * - `ctx.on("agent/call", (call) => …)`: told after each call an agent made of a protocol method (`AgentCall`): in
  *   the user host every agent's, in a workspace host its own agents'; never waited for;
@@ -65,6 +68,7 @@ export type {
 } from "../contracts.ts";
 export { RpcFailure } from "../rpc.ts";
 export type { TelemetryProtocol, TelemetrySettings, TelemetrySignal } from "../telemetry/config.ts";
+export type { AgentReaderDefinition, FileReadCall, ReaderAnswer } from "./readers.ts";
 export type { JobRunContext, JobRunFunction, MethodHandler, ToolHook } from "./registry.ts";
 export {
   AgentsService,

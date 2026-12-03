@@ -9,6 +9,7 @@ import flavor, {
   keysPlugin,
   layoutPlugin,
   livePlugin,
+  readersPlugin,
   SLOTS,
   settingsPlugin,
   THREADS,
@@ -69,11 +70,17 @@ describe("the flavor plugin", () => {
       ["flavor-widgets", {}],
       ["flavor-web", {}],
       ["flavor-github", {}],
+      ["flavor-readers", {}],
       ["flavor-activity", {}],
       ["flavor-predict", {}],
       ["flavor-live", {}],
     ]);
-    expect([webPlugin.inject, githubPlugin.inject, livePlugin.inject]).toEqual([["omfp"], ["omfp"], ["auth"]]);
+    expect([webPlugin.inject, githubPlugin.inject, readersPlugin.inject, livePlugin.inject]).toEqual([
+      ["omfp"],
+      ["omfp"],
+      ["omfp"],
+      ["auth"],
+    ]);
     expect([layoutPlugin, keysPlugin, settingsPlugin, widgetsPlugin].map((plugin) => "inject" in plugin)).toEqual([
       false,
       false,
@@ -95,6 +102,7 @@ describe("the flavor plugin", () => {
       keys: false,
       settings: false,
       github: false,
+      readers: false,
       activity: false,
       predict: false,
       live: false,

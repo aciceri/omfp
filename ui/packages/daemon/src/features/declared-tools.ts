@@ -10,6 +10,7 @@
  */
 
 import {
+  type DeclaredReader,
   type DeclaredTool,
   type DeclaredUri,
   type ToolResult,
@@ -28,8 +29,8 @@ import { installReload } from "./mcp/reload.ts";
 /** Thread host → kernel: the methods of declared tools. */
 export const DeclaredToolMethods = {
   /**
-   * `{}` → `{ tools: DeclaredTool[], uris: DeclaredUri[] }`: the tools and URI schemes (`ctx.agents.uri`) the thread's
-   * workspace declares now.
+   * `{}` → `{ tools: DeclaredTool[], uris: DeclaredUri[], readers: DeclaredReader[] }`: the tools, URI schemes
+   * (`ctx.agents.uri`) and file readers (`ctx.agents.reader`) the thread's workspace declares now.
    */
   declared: "tools.declared",
   /** `{ toolCallId, name, args }` → `ToolResult`: runs the call in the workspace host. */
@@ -135,12 +136,14 @@ export function install(k: KernelContext): void {
 export interface Declared {
   tools: DeclaredTool[];
   uris: DeclaredUri[];
+  readers: DeclaredReader[];
 }
 
-/** The workspace's declared tools and URI schemes, without their origins. */
+/** The workspace's declared tools, URI schemes and file readers, without their origins. */
 function declaredOf(workspace: WorkspaceRuntime): Declared {
   return {
     tools: workspace.registry.tools.map(({ origin: _, ...tool }) => tool),
     uris: workspace.registry.uris.map(({ origin: _, ...uri }) => uri),
+    readers: workspace.registry.readers.map(({ origin: _, ...reader }) => reader),
   };
 }

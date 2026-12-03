@@ -25,8 +25,15 @@ export const AgentMethods = {
   threadWait: "agents.thread_wait",
   /** `{ waitId }` → `{}`: ends the caller's `agents.thread_wait` call `waitId` now (its tool call was aborted). */
   threadWaitCancel: "agents.thread_wait_cancel",
-  /** `{ toolCallId }` → `{}`: cancels the caller's running read of a declared scheme made by that tool call. */
+  /**
+   * `{ toolCallId }` → `{}`: cancels the caller's running read of a declared scheme or reader made by that tool call.
+   */
   readCancel: "agents.read_cancel",
+  /**
+   * `ReadFile` → `FileText`: a local file read by the file reader `reader` the caller's workspace declares
+   * (`ctx.agents.reader`, read in its host: `agents/declared-uris.ts`); `not_found` when it declares none of that name.
+   */
+  readFile: "agents.read_file",
 } as const;
 
 /** Methods a thread host answers for the kernel's `interaction.respond` and `card.answer`. */
@@ -46,6 +53,20 @@ export const JOB_SCHEME = "job://";
 export interface ReadUri {
   uri: string;
   /** The `read` call reading it: `agents.read_cancel` names it to cancel a declared scheme's read. */
+  toolCallId?: string;
+}
+
+/** Params of `agents.read_file`. */
+export interface ReadFile {
+  /** The declared reader's name. */
+  reader: string;
+  /** The file's absolute path. */
+  path: string;
+  /** What the agent's path names inside the file (`<file>:<selector>`). */
+  selector?: string;
+  offset?: number;
+  limit?: number;
+  /** The `read` call reading it: `agents.read_cancel` names it to cancel the read. */
   toolCallId?: string;
 }
 

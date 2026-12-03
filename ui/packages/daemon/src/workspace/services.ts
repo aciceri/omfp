@@ -38,6 +38,7 @@ import {
   type ViewSpec,
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
+import { type AgentReader, type AgentReaderDefinition, checkReader } from "./readers.ts";
 import {
   AGENTS_KEY,
   type Declarations,
@@ -350,6 +351,25 @@ export class AgentsService extends DeclaringService {
         for (const controller of uri.reads) controller.abort();
       };
     }, `agents.uri(${declared.scheme})`);
+  }
+
+  /**
+   * Gives the workspace's agents a file reader (`AgentReaderDefinition`): their `read` of a local file whose name
+   * ends with one of `definition.extensions`, optionally followed by `:<selector>`, runs `definition.read` in this
+   * host (`read` with `raw: true` reads the file as pi does). Reads are free (no approval), cut and cancelled like a
+   * declared scheme's; disposing the declaration aborts its running reads.
+   */
+  reader(definition: AgentReaderDefinition): () => Promise<void> {
+    const declared = checkReader(definition);
+    const reader: AgentReader = { declared, definition, reads: new Set() };
+    const origin = this.origin();
+    return this.ctx.effect(() => {
+      const remove = this.registrar.declarations.readers.add(declared.name, reader, origin.label);
+      return () => {
+        remove();
+        for (const controller of reader.reads) controller.abort();
+      };
+    }, `agents.reader(${declared.name})`);
   }
 }
 

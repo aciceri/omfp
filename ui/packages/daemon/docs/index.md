@@ -20,6 +20,8 @@ need.
   `tool/before` hooks.
 - omfp://docs/uris — URI schemes for `read` from init files (`ctx.agents.uri`); the flavor's `https://`, `pr://`,
   `issue://`.
+- omfp://docs/readers — file readers for `read` from init files (`ctx.agents.reader`): `<file>:<selector>`, `raw`;
+  the flavor's archives, SQLite, JSON (jq), PDF and notebooks.
 - omfp://docs/notifications — telling the user something: `agents.notify`, `useNotify`, push.
 - omfp://docs/window — the user's window: left column, mode line, tabs, `:` commands, composer, logging in.
 - omfp://docs/checking — checking your widgets, init files and views in the user's window, phones included.

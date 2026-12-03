@@ -18,6 +18,8 @@
  * - `widgets` (`widgets.ts`): the ready widgets (terminal, jobs, todos, changes, …), as `omfp:<name>`;
  * - `web` (`web.ts`): `https://` and `http://` pages for agents' `read`, as Markdown;
  * - `github` (`github.ts`): `pr://` and `issue://` through `gh`;
+ * - `readers` (`readers/`): file readers for agents' `read` — archives, SQLite, JSON through jq, PDF text,
+ *   notebooks — each `false` or its options;
  * - `activity` (`activity.ts`): each workspace's log of what its agents did through omfp (`activity.list`, shown by
  *   `omfp:activity`), `{ keep }` entries in the plugin's data folder;
  * - `predict` (`predict.ts`): the composer's word completion (`prompts.predict_word`), learned from the prompts the
@@ -27,7 +29,7 @@
  *   (`direct`) to the thread's agent.
  *
  * Load it from the user's init file: the layout, keys and look then reach every window daemon-wide, and the URI
- * schemes, the activity log and word completion every workspace (they load in workspace hosts only,
+ * schemes, the file readers, the activity log and word completion every workspace (they load in workspace hosts only,
  * `inject: ["omfp"]`); live voice runs daemon-wide in the user host (`inject: ["auth"]`).
  */
 
@@ -38,6 +40,15 @@ import { keys } from "./keys.ts";
 import { type LayoutOptions, layout } from "./layout.ts";
 import { type LiveOptions, live } from "./live/index.ts";
 import { type PredictOptions, predict } from "./predict.ts";
+import {
+  type ArchiveOptions,
+  type JsonOptions,
+  type NotebookOptions,
+  type PdfOptions,
+  type ReadersOptions,
+  readers,
+  type SqliteOptions,
+} from "./readers/index.ts";
 import { settings } from "./settings.ts";
 import { type WebOptions, web } from "./web.ts";
 import { type WidgetsOptions, widgets } from "./widgets.ts";
@@ -48,7 +59,19 @@ export type { LiveThread, LiveVoice } from "./live/types.ts";
 export { THREADS, UI } from "./settings.ts";
 export type { ActivityEntry, ActivityPage, ListActivityParams } from "./widgets/activity/types.ts";
 export { WIDGETS, type WidgetsOptions, widgetEntry } from "./widgets.ts";
-export type { ActivityOptions, GithubOptions, LiveOptions, PredictOptions, WebOptions };
+export type {
+  ActivityOptions,
+  ArchiveOptions,
+  GithubOptions,
+  JsonOptions,
+  LiveOptions,
+  NotebookOptions,
+  PdfOptions,
+  PredictOptions,
+  ReadersOptions,
+  SqliteOptions,
+  WebOptions,
+};
 
 /** The flavor's options: one per part; `false` leaves it out. */
 export interface FlavorOptions {
@@ -58,6 +81,7 @@ export interface FlavorOptions {
   widgets?: boolean | WidgetsOptions;
   web?: boolean | WebOptions;
   github?: boolean | GithubOptions;
+  readers?: boolean | ReadersOptions;
   activity?: boolean | ActivityOptions;
   predict?: boolean | PredictOptions;
   live?: boolean | LiveOptions;
@@ -81,6 +105,8 @@ export const widgetsPlugin = { name: "flavor-widgets", apply: widgets };
 export const webPlugin = { name: "flavor-web", inject: ["omfp"], apply: web };
 /** The `pr://` and `issue://` part; workspace hosts only. */
 export const githubPlugin = { name: "flavor-github", inject: ["omfp"], apply: github };
+/** The file readers part (archives, SQLite, JSON, PDF, notebooks); workspace hosts only. */
+export const readersPlugin = { name: "flavor-readers", inject: ["omfp"], apply: readers };
 /** The activity log part; workspace hosts only. */
 export const activityPlugin = { name: "flavor-activity", inject: ["omfp"], apply: activity };
 /** The word completion part; workspace hosts only. */
@@ -99,6 +125,8 @@ function apply(ctx: Context, options: FlavorOptions = {}): void {
   if (webOptions !== undefined) ctx.plugin(webPlugin, webOptions);
   const githubOptions = optionsOf(options.github);
   if (githubOptions !== undefined) ctx.plugin(githubPlugin, githubOptions);
+  const readersOptions = optionsOf(options.readers);
+  if (readersOptions !== undefined) ctx.plugin(readersPlugin, readersOptions);
   const activityOptions = optionsOf(options.activity);
   if (activityOptions !== undefined) ctx.plugin(activityPlugin, activityOptions);
   const predictOptions = optionsOf(options.predict);

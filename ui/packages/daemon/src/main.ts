@@ -6,6 +6,7 @@
  * bun packages/daemon/src/main.ts [--data <dir>] [--home <dir>] [--config <dir>] [--listen <host:port>] [--web <dir>]
  *   [--workspace <dir>]… [--allowed-origin <origin>]… [--user-init <file>] [--token <token>]
  *   [--model <provider/id> | --faux <module>] [--thread-host <module>] [--workspace-host <module>]
+ *   [--idle-timeout <minutes>]
  * ```
  *
  * Its places sit beside the current omfp's, never on them: data `~/.local/share/omfp-next`, workspaces root
@@ -19,7 +20,11 @@
  * example does, so the client transport suite can run against it) and the UI's URL with `#token=` on stderr, and
  * serves until SIGINT or SIGTERM. Without `--model` or `--faux`, new threads use `anthropic/claude-opus-5-5`.
  * `--allowed-origin` lets pages of that exact origin open a WebSocket besides the daemon's own; `--thread-host` and
- * `--workspace-host` replace the hosts' modules (tests run fakes).
+ * `--workspace-host` replace the hosts' modules (tests run fakes); `--idle-timeout` is how long a thread's host that
+ * nobody watches and has nothing to do keeps running (DMN-034; default 15, `0` never stops one).
+ *
+ * The first SIGINT or SIGTERM stops the daemon gracefully (DMN-005, DMN-370: no new connections, interrupted turns
+ * marked, hosts stopped, store closed) and exits 0; a second signal, or a stop still running after 10 s, exits at once.
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,14 +40,20 @@ const USAGE =
   "usage: main.ts [--data <dir>] [--home <dir>] [--config <dir>] [--listen <host:port>] [--web <dir>] " +
   "[--workspace <dir>]… [--allowed-origin <origin>]… [--user-init <file>] [--token <token>] " +
   "[--model <provider/id> | --faux <module>] " +
-  "[--thread-host <module>] [--workspace-host <module>]";
+  "[--thread-host <module>] [--workspace-host <module>] [--idle-timeout <minutes>]";
+
+/** How long a graceful stop may take before the process exits anyway (DMN-005). */
+const STOP_GRACE_MS = 10_000;
 
 function fail(message: string): never {
   process.stderr.write(`${message}\n${USAGE}\n`);
   process.exit(2);
 }
 
+// `just serve-next -- --data …` hands the daemon a `--` separator before the user's arguments: there are no
+// positional arguments, so a lone `--` is dropped rather than turning every option after it into one.
 const { values } = parseArgs({
+  args: process.argv.slice(2).filter((arg) => arg !== "--"),
   options: {
     data: { type: "string", default: join(homedir(), ".local", "share", "omfp-next") },
     home: { type: "string", default: join(homedir(), ".omfp-next") },
@@ -57,12 +68,18 @@ const { values } = parseArgs({
     faux: { type: "string" },
     "thread-host": { type: "string" },
     "workspace-host": { type: "string" },
+    "idle-timeout": { type: "string" },
   },
   strict: true,
 });
 
 const dataDir = resolve(values.data);
 mkdirSync(dataDir, { recursive: true });
+
+const idleMinutes = values["idle-timeout"] === undefined ? undefined : Number(values["idle-timeout"]);
+if (idleMinutes !== undefined && !(Number.isFinite(idleMinutes) && idleMinutes >= 0)) {
+  fail(`--idle-timeout ${values["idle-timeout"]}: not a number of minutes`);
+}
 
 const colon = values.listen.lastIndexOf(":");
 const port = Number(values.listen.slice(colon + 1));
@@ -112,6 +129,7 @@ const daemon = await startDaemon({
   ...(model === undefined ? {} : { model }),
   ...(values["thread-host"] === undefined ? {} : { threadHost: resolve(values["thread-host"]) }),
   ...(values["workspace-host"] === undefined ? {} : { workspaceHost: resolve(values["workspace-host"]) }),
+  ...(idleMinutes === undefined ? {} : { idleTimeoutMs: idleMinutes * 60_000 }),
   log: (line) => process.stderr.write(`${line}\n`),
 });
 process.stdout.write(`${daemon.url} ${daemon.token}\n`);
@@ -121,8 +139,15 @@ process.stderr.write(`omfp-next: ${page}#token=${encodeURIComponent(daemon.token
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    if (stopping) return;
+    if (stopping) {
+      process.stderr.write(`omfp-next: ${signal} again, exiting now\n`);
+      process.exit(1);
+    }
     stopping = true;
+    setTimeout(() => {
+      process.stderr.write(`omfp-next: not stopped within ${STOP_GRACE_MS} ms, exiting now\n`);
+      process.exit(1);
+    }, STOP_GRACE_MS).unref();
     daemon.stop().then(
       () => process.exit(0),
       (error: unknown) => {

@@ -92,9 +92,11 @@ export function install(k: KernelContext): void {
       k.log(`jobs: cannot tear down the jobs of workspace ${workspace.name}: ${String(error)}`);
     });
   });
+  // Shutdown waits for the killed processes to end (DMN-005): a job ignoring SIGTERM gets its SIGKILL, and runs end
+  // in the store before it closes.
   k.onStop(() => {
     declared.close();
-    engine.close();
+    return engine.close();
   });
 
   k.topics.define("job", (id) => {

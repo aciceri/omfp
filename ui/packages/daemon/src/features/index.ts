@@ -12,6 +12,7 @@ import * as files from "./files.ts";
 import * as history from "./history.ts";
 import * as interactions from "./interactions.ts";
 import * as jobs from "./jobs.ts";
+import * as lifecycle from "./lifecycle.ts";
 import * as live from "./live.ts";
 import * as mcp from "./mcp.ts";
 import * as predict from "./predict.ts";
@@ -48,4 +49,5 @@ export const FEATURES: readonly Feature[] = [
   activity,
   agents,
   interactions,
+  lifecycle,
 ];

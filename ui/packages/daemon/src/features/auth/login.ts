@@ -40,7 +40,9 @@ export class Logins {
     k.windows.onClosed((connection) => {
       if (this.#running?.connection === connection) this.cancel();
     });
-    k.onStop(() => this.cancel());
+    k.onStop(() => {
+      this.cancel();
+    });
   }
 
   /** The running login, if any. */

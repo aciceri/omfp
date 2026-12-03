@@ -1,0 +1,69 @@
+/**
+ * The idle reaper (DMN-034, DMN-356): a thread's host that nobody watches (PRT-025; a subscription kept with
+ * `watch: false` does not count, PRT-222) and that has nothing to do is stopped once unused for
+ * `DaemonOptions.idleTimeoutMs` (default 15 minutes, `0` never), so the daemon's memory stays bounded however many
+ * threads were opened. Nothing to do: its agent is settled, no dialog waits for the user, no live voice session runs
+ * (DMN-103), none of its subagents runs and none of the background jobs its agent started runs (AGT-324: their ends
+ * would wake it), and no call of its host is in flight. Unused for: since its last event, call of its host, or
+ * subscription that ended or stopped watching. The stop is a plain stop (`process` `stopped`): it marks no turn
+ * interrupted (DMN-374) and leaves the thread's jobs and terminals alone; the subscriptions that only keep the thread
+ * stay and receive it. The host starts again, resuming its session, when something needs it (DMN-070).
+ *
+ * The reaper looks every quarter of the timeout (between 1 s and 1 min) on `DaemonOptions.clock`, as the Rust daemon
+ * did, so a host goes at most that much later than its timeout.
+ */
+
+import type { KernelContext } from "../kernel/context.ts";
+import type { ThreadRuntime } from "../kernel/threads.ts";
+import { systemClock } from "./jobs/clock.ts";
+import { agentJobsOf } from "./jobs.ts";
+
+/** The default idle timeout (DMN-034). */
+export const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * Whether `thread`'s agent has work under way: its turn runs, or a subagent or a background job its agent started runs
+ * (their ends wake it, AGT-324). A daemon stop cuts that work (DMN-370).
+ */
+export function hasPendingWork(k: KernelContext, thread: ThreadRuntime): boolean {
+  const state = thread.state;
+  return (
+    !state.settled ||
+    Object.values(state.subagents).some((subagent) => subagent.lifecycle?.status === "started") ||
+    (agentJobsOf(k)?.running(thread.id).length ?? 0) > 0
+  );
+}
+
+/** Whether `thread`'s host runs with nothing to do (see the module's comment), whoever watches it. */
+export function hasNothingToDo(k: KernelContext, thread: ThreadRuntime): boolean {
+  const state = thread.state;
+  return (
+    thread.hostState === "running" &&
+    state.process.state === "running" &&
+    state.interactions.length === 0 &&
+    state.live === null &&
+    thread.calls === 0 &&
+    !hasPendingWork(k, thread)
+  );
+}
+
+export function install(k: KernelContext): void {
+  const timeout = k.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+  if (timeout <= 0) return;
+  const clock = k.options.clock ?? systemClock;
+  const period = Math.min(Math.max(timeout / 4, 1_000), 60_000);
+  let cancel = clock.at(clock.now() + period, function tick() {
+    reap(k, timeout, clock.now());
+    cancel = clock.at(clock.now() + period, tick);
+  });
+  k.onStop(() => cancel());
+}
+
+/** Stops the hosts idle for `timeout` at `now`. */
+function reap(k: KernelContext, timeout: number, now: number): void {
+  for (const thread of k.threads.list()) {
+    if (thread.watched || now - thread.lastUsed < timeout || !hasNothingToDo(k, thread)) continue;
+    k.log(`thread ${thread.id}: stopping its idle host`);
+    thread.stop();
+  }
+}

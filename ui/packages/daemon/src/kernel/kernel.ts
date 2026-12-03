@@ -73,7 +73,7 @@ export class Kernel implements KernelContext {
   readonly #threadListeners = new Set<(thread: ThreadRuntime, event: ThreadEvent) => void>();
   readonly #stoppedListeners = new Set<(thread: ThreadRuntime, how: ThreadStop) => void>();
   readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
-  readonly #stopListeners: (() => void)[] = [];
+  readonly #stopListeners: (() => void | Promise<void>)[] = [];
   #started = false;
 
   constructor(private readonly config: KernelOptions) {
@@ -102,7 +102,7 @@ export class Kernel implements KernelContext {
     this.config.log(line);
   }
 
-  onStop(listener: () => void): void {
+  onStop(listener: () => void | Promise<void>): void {
     this.#stopListeners.push(listener);
   }
 
@@ -117,11 +117,25 @@ export class Kernel implements KernelContext {
     for (const workspace of this.#workspaces.values()) workspace.host.start().catch(() => {});
   }
 
-  /** Tells features, then terminates every host and closes the store. */
-  stop(): void {
-    for (const listener of this.#stopListeners) listener();
-    for (const thread of this.#threads.values()) thread.stop();
+  /**
+   * Tells features (one that fails is only logged), then terminates every host, threads refusing to start again,
+   * waits for what the features' stops returned (their processes ending) and closes the store.
+   */
+  async stop(): Promise<void> {
+    this.#started = false;
+    const failed = (error: unknown) => this.log(`stopping: ${error instanceof Error ? error.message : String(error)}`);
+    const pending: Promise<void>[] = [];
+    for (const listener of this.#stopListeners) {
+      try {
+        const stopped = listener();
+        if (stopped instanceof Promise) pending.push(stopped.catch(failed));
+      } catch (error) {
+        failed(error);
+      }
+    }
+    for (const thread of this.#threads.values()) thread.close();
     for (const workspace of this.#workspaces.values()) workspace.host.stop();
+    await Promise.all(pending);
     this.#store.close();
   }
 
@@ -215,6 +229,7 @@ export class Kernel implements KernelContext {
       timing: this.config.timing,
       workspace,
       log: this.config.log,
+      now: () => this.options.clock?.now() ?? Date.now(),
       changed: (thread) => {
         if (this.#threads.get(thread.id) === thread) this.index.upsertThread(thread.summary());
       },

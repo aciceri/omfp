@@ -1,14 +1,16 @@
 /**
  * Turns a daemon stop or a crash of a thread host interrupted (DMN-370..DMN-374, DMN-377, PRT-229, PRT-230): when the
- * daemon stops, every thread whose agent was unsettled (mid-turn, or with queued work) is marked with the stop time; a
- * host exiting on its own while its thread was unsettled marks it with the exit time. The mark is the summary's
- * `interruptedAt`, kept in the store through restarts until `thread.resume` takes it (sending the agent a notice of
- * what happened) or any message to the thread clears it. Stopping a thread (`thread.stop`, a restart) never marks it.
+ * daemon stops, every thread whose agent had work under way (mid-turn, queued work, a running subagent or background
+ * job: `hasPendingWork`) is marked with the stop time; a host exiting on its own while its thread was unsettled marks
+ * it with the exit time. The mark is the summary's `interruptedAt`, kept in the store through restarts until
+ * `thread.resume` takes it (sending the agent a notice of what happened) or any message to the thread clears it.
+ * Stopping a thread (`thread.stop`, a restart, the idle reaper) never marks it.
  */
 
 import type { KernelContext } from "../../kernel/context.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { hasPendingWork } from "../lifecycle.ts";
 
 /** What `thread.resume` sends after a daemon stop (DMN-372). */
 export const RESUME_NOTICE =
@@ -43,7 +45,7 @@ export function installInterruptions(k: KernelContext): void {
   k.onStop(() => {
     for (const thread of k.threads.list()) {
       const live = thread.hostState === "running" || thread.hostState === "starting";
-      if (live && !thread.state.settled) mark(k, thread, "daemon_stop");
+      if (live && hasPendingWork(k, thread)) mark(k, thread, "daemon_stop");
     }
   });
 }

@@ -22,6 +22,11 @@ export const REPLAY_EVENTS = 4096;
 export const FINISHED_KEPT = 32;
 /** How long a job's shell has after SIGTERM before its group gets SIGKILL. */
 export const KILL_GRACE_MS = 2_000;
+/**
+ * How long `close` waits for a killed job's outputs to close after its SIGKILL: a process that left the group (`setsid`)
+ * may hold them open for ever.
+ */
+const CLOSE_OUTPUTS_MS = 1_000;
 /** A declared run keeps at most this many of its last lines in the store (DMN-330)… */
 export const TAIL_LINES = 200;
 /** …totalling at most this much text. */
@@ -364,10 +369,19 @@ export class JobEngine {
     }
   }
 
-  /** At shutdown: no job starts any more, every running one is killed. */
-  close(): void {
+  /**
+   * At shutdown: no job starts any more, every running one is killed (SIGTERM, then SIGKILL after
+   * {@link KILL_GRACE_MS}); resolves once they ended, or {@link CLOSE_OUTPUTS_MS} after the SIGKILL at most (DMN-005).
+   */
+  async close(): Promise<void> {
     this.#closed = true;
-    for (const entry of this.#jobs.values()) entry.terminate();
+    const running = [...this.#jobs.values()].filter((entry) => entry.group !== undefined && !entry.finished);
+    for (const entry of running) entry.terminate();
+    if (running.length === 0) return;
+    const { promise: late, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(resolve, KILL_GRACE_MS + CLOSE_OUTPUTS_MS);
+    await Promise.race([Promise.all(running.map((entry) => entry.ended)), late]);
+    clearTimeout(timer);
   }
 
   #log(info: JobInfo): EventLog<JobEvent, JobTopic> {

@@ -6,7 +6,9 @@
  *
  * Requests run concurrently and may be answered out of order. A subscription's response is followed by its replayed
  * events, then its live ones, in `seq` order; a thread topic is first hydrated from its session file, and a later
- * `subscribe` or `unsubscribe` of the same topic supersedes one still waiting for that.
+ * `subscribe` or `unsubscribe` of the same topic supersedes one still waiting for that. A thread's subscription watches
+ * the thread unless `watch: false` only keeps it (PRT-025, PRT-222); `watch { topic, watch }` changes that on the live
+ * subscription, without a new snapshot (PRT-223).
  *
  * Outbound frames are bounded by `outboundLimitBytes` (PRT-023): an event or a replay is sent only when what the socket
  * buffers plus the frame fits; otherwise the client has fallen behind, the topic is dropped with `resync_required` and
@@ -21,6 +23,7 @@ import type { ServerWebSocket } from "bun";
 import { RpcFailure } from "../rpc.ts";
 import type { CallContext, MethodRegistry, TopicRegistry } from "./context.ts";
 import { Params, toErrorBody } from "./errors.ts";
+import type { ThreadWatch } from "./threads.ts";
 import type { WindowLink, Windows } from "./windows.ts";
 
 /** Close code of a connection that did not authenticate (PRT-001). */
@@ -48,6 +51,8 @@ export interface ConnectionContext {
   /** Gives back the connection's unauthenticated permit. */
   releasePermit(): void;
   outboundLimitBytes: number;
+  /** Counts a subscription to `topic` while it lasts when the topic is a thread's (PRT-025); `undefined` otherwise. */
+  watch(topic: string, watching: boolean): ThreadWatch | undefined;
 }
 
 /** The data Bun keeps on each socket. */
@@ -62,6 +67,12 @@ interface Request {
   params: unknown;
 }
 
+/** A live subscription: closing it stops its delivery and ends its watch. */
+interface Subscribed {
+  close(): void;
+  watch: ThreadWatch | undefined;
+}
+
 /** One connection; a window once its hello succeeded. */
 export class Connection implements WindowLink {
   readonly number: number;
@@ -69,8 +80,8 @@ export class Connection implements WindowLink {
   #client: string | undefined;
   #helloTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
-  /** Live subscriptions by topic: closing one stops its delivery. */
-  readonly #subscriptions = new Map<string, () => void>();
+  /** Live subscriptions by topic. */
+  readonly #subscriptions = new Map<string, Subscribed>();
   /** Subscribe and unsubscribe requests per topic: a subscription still being prepared yields to a later one. */
   readonly #requests = new Map<string, number>();
   #permit = true;
@@ -114,6 +125,10 @@ export class Connection implements WindowLink {
           this.#respond(id, { result: {} });
           return;
         }
+        case "watch":
+          this.#watch(params);
+          this.#respond(id, { result: {} });
+          return;
         default:
           void this.#dispatch(id, method, params);
       }
@@ -127,7 +142,7 @@ export class Connection implements WindowLink {
     this.#closed = true;
     clearTimeout(this.#helloTimer);
     this.#releasePermit();
-    for (const close of this.#subscriptions.values()) close();
+    for (const subscribed of this.#subscriptions.values()) Connection.#end(subscribed);
     this.#subscriptions.clear();
     if (this.#client !== undefined) this.context.windows.detach(this.number);
   }
@@ -214,12 +229,8 @@ export class Connection implements WindowLink {
         }
         position = { epoch: since.string("epoch"), seq };
       }
-      if (params.optionalBoolean("watch") === false && !topic.startsWith("thread/")) {
-        throw new RpcFailure(
-          "bad_request",
-          `only a thread's subscription can be kept without watching, not \`${topic}\``,
-        );
-      }
+      const watching = params.optionalBoolean("watch") ?? true;
+      if (!watching && !topic.startsWith("thread/")) throw unwatchedTopic(topic);
       const request = (this.#requests.get(topic) ?? 0) + 1;
       this.#requests.set(topic, request);
       const source = await this.context.topics.open(topic);
@@ -230,7 +241,7 @@ export class Connection implements WindowLink {
       // A new subscription replaces the previous one of the topic.
       this.#drop(topic);
       const subscription = source.subscribe(position, (frame) => this.#event(topic, frame));
-      this.#subscriptions.set(topic, subscription.close);
+      this.#subscriptions.set(topic, { close: subscription.close, watch: this.context.watch(topic, watching) });
       const response = this.#responseText(id, { result: subscription.result });
       const behind = this.socket.getBufferedAmount() > 0 && !this.#fits(response);
       this.socket.send(response);
@@ -243,6 +254,19 @@ export class Connection implements WindowLink {
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
     }
+  }
+
+  /** `watch` (PRT-223): whether the live subscription of a thread's topic watches the thread. */
+  #watch(raw: unknown): void {
+    const params = new Params("watch", raw);
+    const topic = params.string("topic");
+    const watching = params.optionalBoolean("watch");
+    if (watching === undefined) throw params.invalid("`watch` must be a boolean");
+    const subscribed = this.#subscriptions.get(topic);
+    if (subscribed === undefined)
+      throw new RpcFailure("not_found", `this connection is not subscribed to \`${topic}\``);
+    if (subscribed.watch !== undefined) subscribed.watch.set(watching);
+    else if (!watching && !topic.startsWith("thread/")) throw unwatchedTopic(topic);
   }
 
   /** Sends a live event of `topic`, or drops the topic when the frame does not fit. */
@@ -265,8 +289,15 @@ export class Connection implements WindowLink {
   }
 
   #drop(topic: string): void {
-    this.#subscriptions.get(topic)?.();
+    const subscribed = this.#subscriptions.get(topic);
+    if (subscribed === undefined) return;
     this.#subscriptions.delete(topic);
+    Connection.#end(subscribed);
+  }
+
+  static #end(subscribed: Subscribed): void {
+    subscribed.close();
+    subscribed.watch?.close();
   }
 
   #releasePermit(): void {
@@ -307,6 +338,11 @@ export class Connection implements WindowLink {
     this.closed();
     this.socket.close(code, reason);
   }
+}
+
+/** The error of `watch: false` on a topic that is not a thread's (PRT-222, PRT-223). */
+function unwatchedTopic(topic: string): RpcFailure {
+  return new RpcFailure("bad_request", `only a thread's subscription can be kept without watching, not \`${topic}\``);
 }
 
 /** Decodes a request frame (port of `omfp_protocol::decode_request`); a failure keeps the request's id if it had one. */

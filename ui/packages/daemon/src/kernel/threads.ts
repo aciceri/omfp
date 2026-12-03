@@ -5,13 +5,18 @@
  * `failed` (then `starting` again when the supervisor restarts it) when it went away, `stopped` on `thread.stop`. Every
  * successful start begins a new epoch of the topic. Before its host ever ran, the topic is hydrated once from the
  * thread's newest session file (`history.ts`). The host's `kernel.workspace_eval` calls go to the thread's workspace
- * host. Whenever the reducer changes what the thread's `ThreadSummary` shows (process, settled, needs attention), the
- * kernel hears it to update the index.
+ * host. Whenever the reducer changes what the thread's `ThreadSummary` shows (process, settled, needs attention: a
+ * pending dialog or an `omfp_card` call waiting for its answer, DMN-911), the kernel hears it to update the index.
+ *
+ * For the idle reaper (`features/lifecycle.ts`, DMN-034) a thread knows its subscriptions (PRT-025): watching it, or
+ * only keeping it (`watch: false`, PRT-222), when it was last used (an event, a call of its host, a subscription that
+ * ended or stopped watching) and how many calls of its host are in flight. Once the daemon shuts down (`close`), its
+ * host does not start again.
  */
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { emptyThreadState, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { emptyThreadState, isObject, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
 import {
   type EvalParams,
@@ -33,6 +38,14 @@ import { secret } from "./ids.ts";
 import type { ThreadRow } from "./store.ts";
 import type { HostTiming, WorkspaceRuntime } from "./workspaces.ts";
 
+/** A subscription to a thread's topic (PRT-025): it watches the thread, or only keeps it (PRT-222), until closed. */
+export interface ThreadWatch {
+  /** Whether it watches the thread (PRT-223); one that stops watching counts as a use (DMN-034). */
+  set(watching: boolean): void;
+  /** The subscription ended: a use of the thread (DMN-034). */
+  close(): void;
+}
+
 /** Events of a thread kept for replay. */
 const THREAD_CAPACITY = 4096;
 
@@ -50,6 +63,8 @@ export interface ThreadContext {
   /** The host's `kernel.call`: a protocol method run with the thread's agent as principal. */
   callKernel(thread: ThreadRuntime, method: string, params: unknown): Promise<unknown>;
   log(line: string): void;
+  /** The time of the daemon (`DaemonOptions.clock`), in Unix ms. */
+  now(): number;
 }
 
 /** One thread. */
@@ -60,6 +75,15 @@ export class ThreadRuntime {
   #shown: Shown;
   #hydration: Promise<void> | undefined;
   #workspace: WorkspaceRuntime;
+  /** Whether each live subscription watches the thread (PRT-025, PRT-222). */
+  readonly #watchers = new Set<{ watching: boolean }>();
+  #lastUsed: number;
+  #calls = 0;
+  /** The daemon shuts down: the host never starts again. */
+  #closed = false;
+  /** The `omfp_card` calls waiting for `card.answer` (DMN-911), by tool call id: from their `{ status: "waiting" }`
+   * partial result to their end, or until their host stops running. */
+  readonly #waitingCards = new Set<string>();
 
   constructor(
     readonly row: ThreadRow,
@@ -68,6 +92,39 @@ export class ThreadRuntime {
     this.log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#shown = this.#stateShown();
     this.#workspace = context.workspace;
+    this.#lastUsed = context.now();
+  }
+
+  /** Whether a subscription watches the thread (PRT-025); those only keeping it do not count (PRT-222). */
+  get watched(): boolean {
+    for (const watcher of this.#watchers) if (watcher.watching) return true;
+    return false;
+  }
+
+  /** When the thread was last used: its last event, call of its host, or subscription that ended or stopped watching. */
+  get lastUsed(): number {
+    return this.#lastUsed;
+  }
+
+  /** Calls of the thread's host in flight. */
+  get calls(): number {
+    return this.#calls;
+  }
+
+  /** Counts a subscription to the thread's topic until it is closed (PRT-025, PRT-222). */
+  watch(watching: boolean): ThreadWatch {
+    const watcher = { watching };
+    this.#watchers.add(watcher);
+    return {
+      set: (watching) => {
+        if (!this.#watchers.has(watcher)) return;
+        watcher.watching = watching;
+        if (!watching) this.#used();
+      },
+      close: () => {
+        if (this.#watchers.delete(watcher)) this.#used();
+      },
+    };
   }
 
   /** The thread's own pi session directory. */
@@ -118,9 +175,14 @@ export class ThreadRuntime {
     return this.#host?.state ?? "stopped";
   }
 
+  /** Whether the thread needs the user (DMN-911): a pending dialog or an `omfp_card` call waiting for its answer. */
+  get needsAttention(): boolean {
+    return this.#stateShown().attention;
+  }
+
   /** The thread as the `index` topic shows it. */
   summary(): ThreadSummary {
-    const { process, settled, interactions } = this.log.state;
+    const { process, settled, attention } = this.#stateShown();
     return {
       id: this.id,
       title: this.row.title,
@@ -128,7 +190,7 @@ export class ThreadRuntime {
       workspaceId: this.row.workspaceId,
       process,
       settled,
-      needsAttention: interactions.length > 0,
+      needsAttention: attention,
       provenance: { createdBy: this.row.createdBy, client: this.row.client },
       createdAt: this.row.createdAt,
       updatedAt: this.row.updatedAt,
@@ -142,6 +204,8 @@ export class ThreadRuntime {
   /** Applies one event to the thread's topic. */
   push(event: ThreadEvent): void {
     this.log.push(event);
+    this.#trackCards(event);
+    this.#used();
     this.context.event(this, event);
     const shown = this.#stateShown();
     const before = this.#shown;
@@ -153,6 +217,7 @@ export class ThreadRuntime {
 
   /** Starts the thread's host unless it runs; fails with `thread_failed` when it cannot start. */
   async start(): Promise<Host> {
+    if (this.#closed) throw new RpcFailure("internal", "the daemon is shutting down");
     const model = this.context.model;
     if (model === undefined) {
       throw new RpcFailure("thread_failed", "no model configured: start the daemon with --model or --faux");
@@ -177,10 +242,15 @@ export class ThreadRuntime {
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
     const host = await this.start();
+    this.#calls++;
+    this.#used();
     try {
       return await host.call(method, params, deadlineMs);
     } catch (error) {
       throw hostFailure(error, "thread_failed");
+    } finally {
+      this.#calls--;
+      this.#used();
     }
   }
 
@@ -190,6 +260,16 @@ export class ThreadRuntime {
     if (host === undefined || host.state === "stopped") return;
     host.stop();
     this.#process({ state: "stopped" });
+  }
+
+  /** The daemon shuts down: terminates the thread's host and refuses to start it again (DMN-370). */
+  close(): void {
+    this.#closed = true;
+    this.stop();
+  }
+
+  #used(): void {
+    this.#lastUsed = this.context.now();
   }
 
   #createHost(model: ModelChoice): Host {
@@ -231,9 +311,27 @@ export class ThreadRuntime {
     this.push({ kind: "process", state });
   }
 
+  /** A pending dialog or a waiting card needs the user (DMN-911). */
   #stateShown(): Shown {
     const { process, settled, interactions } = this.log.state;
-    return { process, settled, attention: interactions.length > 0 };
+    return { process, settled, attention: interactions.length > 0 || this.#waitingCards.size > 0 };
+  }
+
+  #trackCards(event: ThreadEvent): void {
+    if (event.kind === "process") {
+      if (event.state.state !== "running") this.#waitingCards.clear();
+      return;
+    }
+    if (event.kind !== "pi") return;
+    const { event: pi } = event;
+    if (pi.type === "tool_execution_update" && pi.toolName === "omfp_card") {
+      const partial = pi.partialResult;
+      if (isObject(partial) && isObject(partial.details) && partial.details.status === "waiting") {
+        this.#waitingCards.add(pi.toolCallId);
+      }
+    } else if (pi.type === "tool_execution_end") {
+      this.#waitingCards.delete(pi.toolCallId);
+    }
   }
 }
 

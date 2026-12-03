@@ -290,8 +290,11 @@ export interface KernelContext {
   /** The options the daemon was started with. */
   readonly options: Readonly<DaemonOptions>;
   log(line: string): void;
-  /** Calls `listener` when the daemon stops, before its hosts and store close. */
-  onStop(listener: () => void): void;
+  /**
+   * Calls `listener` when the daemon stops, before its hosts stop; the store closes once every promise a listener
+   * returned settled (a job's processes ending, DMN-005).
+   */
+  onStop(listener: () => void | Promise<void>): void;
 }
 
 /** A feature module. */

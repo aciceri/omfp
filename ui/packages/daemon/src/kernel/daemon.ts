@@ -6,6 +6,11 @@
  *
  * The caller sets `PI_OFFLINE` and `PI_CODING_AGENT_DIR` before starting it (`main.ts` does): they are process-wide
  * and every host inherits them.
+ *
+ * `stop` (DMN-005, DMN-370) refuses new connections and closes the open ones, then stops the kernel: its features hear
+ * it first (the threads whose turn it cuts are marked interrupted, jobs are killed), every host stops for good, and
+ * once the jobs' processes ended (a SIGKILL 2 s after the SIGTERM at most) the store closes. A second `stop` waits for
+ * the first.
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -72,8 +77,16 @@ export interface DaemonOptions {
   log?: (line: string) => void;
   /** Features installed after the daemon's own (tests add theirs). */
   features?: readonly Feature[];
-  /** The time the jobs scheduler and service backoff follow; default the host's wall clock. Tests pass a `ManualClock`. */
+  /**
+   * The time the jobs scheduler, the service backoff and the idle reaper follow; default the host's wall clock. Tests
+   * pass a `ManualClock`.
+   */
   clock?: Clock;
+  /**
+   * How long a thread host that nobody watches and that has nothing to do runs before it is stopped (DMN-034,
+   * `features/lifecycle.ts`); default 15 minutes, `0` never stops one.
+   */
+  idleTimeoutMs?: number;
 }
 
 /** A running daemon. */
@@ -82,7 +95,7 @@ export interface Daemon {
   url: string;
   token: string;
   port: number;
-  /** Closes every connection, terminates every host and closes the store. */
+  /** Refuses new connections, closes the open ones, marks interrupted turns, stops every host, closes the store. */
   stop(): Promise<void>;
 }
 
@@ -111,7 +124,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   try {
     kernel.install([...FEATURES, ...(options.features ?? [])]);
   } catch (error) {
-    kernel.stop();
+    await kernel.stop();
     throw error;
   }
   const expected = new Bun.CryptoHasher("sha256").update(token).digest();
@@ -137,13 +150,17 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       unauthenticated--;
     },
     outboundLimitBytes: options.outboundLimitBytes ?? OUTBOUND_LIMIT_BYTES,
+    watch: (topic, watching) =>
+      topic.startsWith("thread/") ? kernel.threads.get(topic.slice("thread/".length))?.watch(watching) : undefined,
   };
+  let stopping: Promise<void> | undefined;
   const open = new Set<Connection>();
   const webDir = options.webDir;
   const server = Bun.serve<SocketData>({
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
     fetch(request, server) {
+      if (stopping !== undefined) return new Response("the daemon is shutting down", { status: 503 });
       const { pathname } = new URL(request.url);
       if (pathname !== "/api/ws") {
         const routed = kernel.http.serve(request);
@@ -169,6 +186,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     websocket: {
       maxPayloadLength: MAX_FRAME_BYTES,
       open(socket) {
+        if (stopping !== undefined) {
+          socket.close(CLOSE_GOING_AWAY, "daemon shutting down");
+          return;
+        }
         const connection = new Connection(socket, context);
         socket.data.connection = connection;
         open.add(connection);
@@ -191,11 +212,17 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     url: `ws://${host}:${server.port}/api/ws`,
     token,
     port: server.port ?? 0,
-    async stop() {
-      for (const connection of open) connection.close(CLOSE_GOING_AWAY, "daemon shutting down");
-      open.clear();
-      await server.stop(true);
-      kernel.stop();
+    stop() {
+      stopping ??= (async () => {
+        for (const connection of open) connection.close(CLOSE_GOING_AWAY, "daemon shutting down");
+        open.clear();
+        try {
+          await server.stop(true);
+        } finally {
+          await kernel.stop();
+        }
+      })();
+      return stopping;
     },
   };
 }

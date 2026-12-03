@@ -1,15 +1,17 @@
-// File readers (`ctx.agents.reader`) piece by piece, in this process: the declaration check, the workspace host's
-// reads of a declared reader (answers, cuts, cancels) and the thread host's choice of the reader and selector of a
-// `read` path. `test/agents/declared-readers.test.ts` runs them through the whole daemon.
+// File readers (`ctx.agents.reader`) piece by piece, in this process: the declaration and its check, the workspace
+// host's reads of a declared reader (answers, cuts, cancels) and of a declared scheme, and the thread host's choice of
+// the reader and selector of a `read` path. `test/agents/declared-readers.test.ts` runs them through the whole daemon.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Context } from "cordis";
 import type { DeclaredReader, FileRead } from "../../src/contracts.ts";
 import { FileReaders } from "../../src/pi/features/readers.ts";
 import { type AgentReaderDefinition, checkReader } from "../../src/workspace/readers.ts";
-import { Declarations } from "../../src/workspace/registry.ts";
+import { Declarations, HOST_ORIGIN, Origins } from "../../src/workspace/registry.ts";
+import { AgentsService } from "../../src/workspace/services.ts";
 import { DeclaredReads, MAX_URI_TEXT } from "../../src/workspace/uris.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "omfp-readers-unit-"));
@@ -34,6 +36,72 @@ describe("declarations", () => {
     ).toEqual({ name: "memo", description: "Memos.", extensions: [".memo", ".memo.gz"] });
     expect(() => checkReader(null)).toThrow("agents.reader(undefined): the name is 1-64 lowercase letters");
     expect(() => checkReader({ name: "x", description: "", extensions: [7], read: () => "" })).toThrow(", not 7");
+    expect(() => checkReader({ name: "x", description: "", extensions: [".a"] })).toThrow(
+      "agents.reader(x): expected { name, description: string, extensions: string[], read(path, call) }",
+    );
+  });
+
+  // spec: DMN-1241
+  test("ctx.agents.reader declares the reader until its plugin goes, which aborts its running reads", async () => {
+    const root = new Context();
+    const declarations = new Declarations(() => {});
+    new AgentsService(root, { declarations, origins: new Origins(dir) });
+    const { promise: started, resolve: start } = Promise.withResolvers<void>();
+    let aborted = false;
+    const plugin = root.plugin({
+      name: "memo-plugin",
+      apply(ctx: Context) {
+        ctx.agents.reader({
+          name: "memo",
+          description: "Memos.",
+          extensions: [".MEMO"],
+          read: (_path, { signal }) => {
+            start();
+            const { promise, reject } = Promise.withResolvers<string>();
+            signal.addEventListener("abort", () => {
+              aborted = true;
+              reject(new Error("stopped"));
+            });
+            return promise;
+          },
+        });
+      },
+    });
+    await plugin;
+    expect(declarations.registry().readers).toEqual([
+      { name: "memo", description: "Memos.", extensions: [".memo"], origin: HOST_ORIGIN },
+    ]);
+    const reading = new DeclaredReads(declarations).file({
+      readId: "r1",
+      reader: "memo",
+      path: "/w/a.memo",
+      threadId: "t1",
+      folders: [],
+    });
+    await started;
+    await plugin.dispose();
+    await expect(reading).rejects.toThrow("reading /w/a.memo was cancelled");
+    expect(aborted).toBe(true);
+    expect(declarations.registry().readers).toEqual([]);
+  });
+
+  // spec: DMN-1216
+  test("a declared scheme's read goes to its list for the bare scheme, else to its read", async () => {
+    const declarations = new Declarations(() => {});
+    declarations.uris.add(
+      "memo",
+      {
+        declared: { scheme: "memo", description: "" },
+        definition: { description: "", read: (uri, call) => `${uri} for ${call.threadId}`, list: () => "all" },
+        reads: new Set(),
+      },
+      "init.ts",
+    );
+    const reads = new DeclaredReads(declarations);
+    const read = (uri: string) => reads.uri({ readId: uri, uri, threadId: "t1", folders: [] });
+    expect(await read("memo://")).toEqual({ text: "all", contentType: "text/markdown" });
+    expect(await read("memo://x")).toEqual({ text: "memo://x for t1", contentType: "text/markdown" });
+    await expect(read("other://x")).rejects.toThrow("no URI scheme other://");
   });
 });
 
@@ -121,6 +189,7 @@ describe("the thread host's choice of reader", () => {
   mkdirSync(local, { recursive: true });
   writeFileSync(join(root, "a.tar.gz"), "");
   writeFileSync(join(root, "b.ZIP"), "");
+  writeFileSync(join(root, "c.zip"), "");
   writeFileSync(join(root, "c.zip:odd"), "");
   writeFileSync(join(local, "kept.zip"), "");
   mkdirSync(join(root, "dir.zip"));
@@ -161,8 +230,13 @@ describe("the thread host's choice of reader", () => {
   test("missing files, folders, other extensions and paths leaving local:// are no reader's", () => {
     expect(readers.match("missing.zip:x", root, local)).toBeUndefined();
     expect(readers.match("dir.zip", root, local)).toBeUndefined();
-    // A file named `c.zip:odd` is no zip: pi reads it as it is.
+    // A file named `c.zip:odd` reads as it is, even beside a `c.zip`; another selector of `c.zip` is the reader's.
     expect(readers.match("c.zip:odd", root, local)).toBeUndefined();
+    expect(readers.match("c.zip:even", root, local)).toEqual({
+      reader: "archive",
+      path: join(root, "c.zip"),
+      selector: "even",
+    });
     expect(readers.match("notes.txt", root, local)).toBeUndefined();
     expect(readers.match("local://../work/b.ZIP", root, local)).toBeUndefined();
     expect(new FileReaders().match("b.ZIP", root, local)).toBeUndefined();

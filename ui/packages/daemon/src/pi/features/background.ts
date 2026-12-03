@@ -215,7 +215,10 @@ function installTools(pi: ExtensionAPI, background: Background): void {
         const waiter = { ids: new Set(ids), wake };
         background.waiters.add(waiter);
         const timer = setTimeout(wake, timeoutMs);
-        signal?.addEventListener("abort", () => wake(), { once: true });
+        // An abort that came while the kernel was asked for the jobs fired before this listener: it ends the wait too.
+        const abort = () => wake();
+        signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted === true) wake();
         try {
           // Ends heard before this call, or missed (a restarted host), are the kernel's to tell.
           const now = await Promise.all(ids.map((id) => background.read(id, RESULT_CHARS)));
@@ -223,6 +226,7 @@ function installTools(pi: ExtensionAPI, background: Background): void {
         } finally {
           clearTimeout(timer);
           background.waiters.delete(waiter);
+          signal?.removeEventListener("abort", abort);
         }
         const jobs = await Promise.all(ids.map((id) => background.read(id, RESULT_CHARS)));
         const ended = jobs.filter((job) => job.state !== "running");

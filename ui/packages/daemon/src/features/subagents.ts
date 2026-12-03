@@ -151,15 +151,18 @@ interface Waiter {
 const registries = new WeakMap<KernelContext, Subagents>();
 
 /**
- * The child threads of `threadId` still running (AGT-424): a child `task` started that has not ended, or any child
- * whose thread has work under way — a `threads.create` child or an interactive child the user continued after its
- * task ended: its turn runs, a prompt is on its way, it waits for the user, or a background job of its agent runs.
+ * The child threads of `threadId` still running (AGT-424): a child `task` started that has not ended, any child a
+ * background job of whose agent runs (also once its host stopped: a plain `thread.stop` keeps its jobs), or any child
+ * whose host has work under way — a `threads.create` child or an interactive child the user continued after its task
+ * ended: its turn runs, a prompt is on its way or it waits for the user.
  */
 export function runningChildren(k: KernelContext, threadId: string): ThreadRuntime[] {
   const registry = registries.get(k);
+  const jobs = agentJobsOf(k);
   return k.threads.list().filter((thread) => {
     if (thread.row.parentThreadId !== threadId) return false;
     if (registry?.children.get(thread.id)?.status === null) return true;
+    if (jobs !== undefined && jobs.running(thread.id).length > 0) return true;
     return (
       thread.state.process.state === "running" &&
       (hasPendingWork(k, thread) || thread.needsAttention || registry?.inFlight(thread) === true)

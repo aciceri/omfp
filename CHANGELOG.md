@@ -56,6 +56,14 @@ The version's section is also the source of the GitHub release notes.
 - Live voice's spoken lines wrap instead of being cut at the panel's edge; a long one shows its latest 5 lines.
 - Live voice plays 7 dB louder on phones, levelled so that louder replies do not clip. On Android, Chrome
   plays a call's audio at the call volume: the volume keys during a live call set that one.
+- Killing a terminal, or stopping, archiving or deleting the thread whose agent started it, now ends a program that
+  ignores the hang-up: whatever still runs after 2 s is killed outright. `daemon.terminalHangUpGraceMs` in your init
+  file sets that wait.
+- Opening a long conversation no longer makes the window reload its whole history over and over.
+- Copying a widget your workspace declares, whose file is not named `index`, makes the copy the live widget.
+- Deleting or archiving a thread whose stopped subagent still runs a background job asks what to do with it, instead
+  of deleting the subagent and killing its job.
+- Sending a very large message no longer stalls the daemon while it notes the text for the thread's title.
 
 ## 0.4.11 — 2026-12-01
 

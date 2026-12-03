@@ -258,6 +258,28 @@ test("a child whose background job runs ends only after the run the job's end st
   expect(lastReply(user.model.thread(child)?.state)).toStartWith("build ended:");
 });
 
+// spec: AGT-424
+test("a stopped child whose background job runs still counts as running: deleting its parent keeps it", async () => {
+  const { user, workspaceId, folder } = await daemon();
+  const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "spawn builder" });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "the child", (model) => children(model, parent.id).length === 1);
+  const child = children(user.model, parent.id)[0]?.id ?? "";
+  user.subscribe(threadTopic(child));
+  await until(user, "the child's run to settle with its job running", (model) => {
+    const state = model.thread(child)?.state;
+    return state?.settled === true && lastReply(state) === "build started";
+  });
+  // A plain stop ends its task and its host, not its job.
+  await user.call("thread.stop", { threadId: child });
+  await until(user, "the child stopped", (model) => model.index.threads.get(child)?.process.state === "stopped");
+  expect(await failure(user.call("threads.delete", { threadId: parent.id }))).toBe("conflict");
+  await user.call("threads.delete", { threadId: parent.id, jobs: "keep" });
+  await until(user, "the parent deleted", (model) => !model.index.threads.has(parent.id));
+  expect(user.model.index.threads.has(child)).toBe(true);
+  writeFileSync(join(folder, "go-build"), "");
+});
+
 // spec: AGT-384
 // spec: AGT-411
 // spec: AGT-420

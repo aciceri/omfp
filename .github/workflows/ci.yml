@@ -150,25 +150,31 @@ jobs:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - run: nix develop -c just package
 
-  # The mutation scores of the gated modules against their floors (TST-121); TypeScript only, no cargo cache.
+  # TST-121: the mutation scores of the gated modules against their floors, in three shards balanced by the modules'
+  # run times (the slowest, `declared.ts`, has one to itself); TypeScript only, no cargo cache. Every shard runs to its
+  # end so each reports its survivors.
   mutants:
-    name: mutation gate (reducer, rpc, event log, registry, supervisor, approvals, files, jobs)
+    name: mutation gate ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: dev-shell
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-      - run: nix develop -c just mutants-gate
+      - run: nix develop -c just mutants-gate-shard ${{ matrix.shard }} ${{ strategy.job-total }}
 
-  # TST-118: branch protection requires this one stable status. The mutation gate still runs above and reports
-  # failures, but does not hold auto-merge on the PR critical path.
+  # TST-118: branch protection requires this one stable status, which every job of `just ci` blocks, every shard of the
+  # mutation gate included.
   required:
     name: required CI
     if: always()
-    needs: [check, test-ts, test-contract, test-e2e, test-desktop, package]
+    needs: [check, test-ts, test-contract, test-e2e, test-desktop, package, mutants]
     runs-on: ubuntu-latest
     steps:
       - name: Verify blocking jobs

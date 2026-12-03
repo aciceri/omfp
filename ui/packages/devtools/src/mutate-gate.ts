@@ -4,18 +4,27 @@
  * killed), falls under its floor. A floor of 100 means no surviving mutant; lower floors are where the tests are not
  * strong enough yet, and only ever go up. Prints each module's score and survivors; exits 1 when a module fails.
  *
- * CLI, from `ui/`: `bun packages/devtools/src/mutate-gate.ts [--jobs 2]`.
+ * `--shard i/n` runs only the `i`-th of `n` disjoint shares of the modules (`shard`), which together are all of them:
+ * CI runs each share as a job of its own (`just mutants-gate-shard i n`). Four mutants run at a time, one per CPU of a
+ * GitHub runner: a mutant that loops spends its timeout idle (47 of `declared.ts`'s 263 time out), and on four CPUs
+ * `declared.ts` ends twice as fast with the same outcomes as two at a time.
+ *
+ * CLI, from `ui/`: `bun packages/devtools/src/mutate-gate.ts [--jobs 4] [--shard 1/1]`.
  */
 
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { mutate } from "./mutate.ts";
 
-/** A module under the gate: its source and tests (relative to `ui/`) and its minimum score in percent. */
+/**
+ * A module under the gate: its source and tests (relative to `ui/`), its minimum score in percent, and how many
+ * seconds its run took on a CI runner two mutants at a time (what balances the shards).
+ */
 export interface Target {
   file: string;
   tests: string[];
   min: number;
+  seconds: number;
 }
 
 /**
@@ -23,36 +32,66 @@ export interface Target {
  * 44.44%, the event log 62.5%, the registry 64.28%, the supervisor 64.28%, approvals 54.09% (thread host) and 50%
  * (kernel), files 58.99% (`files.ts`) and 86.66% (`select.ts`), the scheduler 81.53% (`cron.ts`), 50% (`clock.ts`) and
  * 55.89% (`declared.ts`). Each module runs its fastest tests that exercise it. No module is at 100% yet; raise a floor
- * whenever its tests kill more.
+ * whenever its tests kill more. The seconds are each module's share of the unsharded gate in CI run 47105656843
+ * (2026-12-03); remeasure them when a module's run changes much.
  */
 export const TARGETS: Target[] = [
-  { file: "packages/core/src/reducer.ts", tests: ["packages/core/test"], min: 65 },
+  { file: "packages/core/src/reducer.ts", tests: ["packages/core/test"], min: 65, seconds: 23 },
   {
     file: "packages/daemon/src/rpc.ts",
     tests: ["packages/daemon/test/supervisor.test.ts", "packages/daemon/test/kernel"],
     min: 40,
+    seconds: 102,
   },
-  { file: "packages/daemon/src/kernel/event-log.ts", tests: ["packages/daemon/test/kernel"], min: 60 },
-  { file: "packages/daemon/src/kernel/registry.ts", tests: ["packages/daemon/test/kernel"], min: 60 },
-  { file: "packages/daemon/src/supervisor.ts", tests: ["packages/daemon/test/supervisor.test.ts"], min: 60 },
-  { file: "packages/daemon/src/pi/features/approvals.ts", tests: ["packages/daemon/test/approvals"], min: 55 },
-  { file: "packages/daemon/src/features/approvals.ts", tests: ["packages/daemon/test/approvals"], min: 45 },
-  { file: "packages/daemon/src/features/files/files.ts", tests: ["packages/daemon/test/files"], min: 55 },
+  { file: "packages/daemon/src/kernel/event-log.ts", tests: ["packages/daemon/test/kernel"], min: 60, seconds: 42 },
+  { file: "packages/daemon/src/kernel/registry.ts", tests: ["packages/daemon/test/kernel"], min: 60, seconds: 40 },
+  {
+    file: "packages/daemon/src/supervisor.ts",
+    tests: ["packages/daemon/test/supervisor.test.ts"],
+    min: 60,
+    seconds: 85,
+  },
+  {
+    file: "packages/daemon/src/pi/features/approvals.ts",
+    tests: ["packages/daemon/test/approvals"],
+    min: 55,
+    seconds: 196,
+  },
+  {
+    file: "packages/daemon/src/features/approvals.ts",
+    tests: ["packages/daemon/test/approvals"],
+    min: 45,
+    seconds: 37,
+  },
+  {
+    file: "packages/daemon/src/features/files/files.ts",
+    tests: ["packages/daemon/test/files"],
+    min: 55,
+    seconds: 142,
+  },
   {
     file: "packages/daemon/src/features/files/select.ts",
     tests: ["packages/daemon/test/files/bounded.test.ts"],
     min: 85,
+    seconds: 14,
   },
-  { file: "packages/daemon/src/features/jobs/cron.ts", tests: ["packages/daemon/test/jobs/cron.test.ts"], min: 80 },
+  {
+    file: "packages/daemon/src/features/jobs/cron.ts",
+    tests: ["packages/daemon/test/jobs/cron.test.ts"],
+    min: 80,
+    seconds: 85,
+  },
   {
     file: "packages/daemon/src/features/jobs/clock.ts",
     tests: ["packages/daemon/test/jobs/declared.test.ts"],
     min: 45,
+    seconds: 32,
   },
   {
     file: "packages/daemon/src/features/jobs/declared.ts",
     tests: ["packages/daemon/test/jobs/declared.test.ts"],
     min: 55,
+    seconds: 413,
   },
 ];
 
@@ -62,10 +101,33 @@ export function score(outcomes: string[]): number {
   return (outcomes.filter((outcome) => outcome !== "survived").length * 100) / outcomes.length;
 }
 
+/**
+ * The `index`-th (from 1) of `count` disjoint shares of `targets` that together are all of them, in their order. The
+ * slowest target first, each goes to the share with the fewest seconds so far (the first of equal ones), which keeps
+ * the slowest share short without splitting a target.
+ */
+export function shard(targets: Target[], index: number, count: number): Target[] {
+  const totals = Array.from({ length: count }, () => 0);
+  const owner = new Map<Target, number>();
+  for (const target of [...targets].sort((a, b) => b.seconds - a.seconds)) {
+    const least = totals.indexOf(Math.min(...totals));
+    totals[least] = (totals[least] ?? 0) + target.seconds;
+    owner.set(target, least + 1);
+  }
+  return targets.filter((target) => owner.get(target) === index);
+}
+
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { jobs: { type: "string", default: "2" } } });
+  const { values } = parseArgs({
+    options: { jobs: { type: "string", default: "4" }, shard: { type: "string", default: "1/1" } },
+  });
+  const [, index = 0, count = 0] = /^(\d+)\/(\d+)$/.exec(values.shard)?.map(Number) ?? [];
+  if (index < 1 || index > count) {
+    console.error(`--shard ${values.shard}: expected i/n with 1 ≤ i ≤ n`);
+    process.exit(2);
+  }
   let failed = false;
-  for (const target of TARGETS) {
+  for (const target of shard(TARGETS, index, count)) {
     const lines = readFileSync(target.file, "utf8").split("\n");
     const result = await mutate({
       root: process.cwd(),

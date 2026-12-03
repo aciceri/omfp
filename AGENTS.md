@@ -51,7 +51,7 @@ just test-ts                     # every bun test in ui/, with coverage; `cov` g
 just test-contract               # L3: a real pi session against the fake LLM over loopback
 just test-e2e                    # L5 journeys (ui/packages/e2e): headless Chromium; shots in a new /tmp/omfp-shots-*
 just test-desktop                # the Tauri window under xvfb-run (TST-033), one test at a time
-just mutants-gate; just cov      # mutation and coverage gates; `just mutants <src> <tests>` for one file
+just mutants-gate; just cov      # mutation and coverage gates; `just mutants-gate-shard i n` for CI's shard i of n, `just mutants <src> <tests>` for one file
 just spec-trace                  # requirement traceability of docs/specs-next
 just gen-bun-nix                 # ui/bun.nix from ui/bun.lock, after every JS dependency change
 just serve-next; just desktop    # try omfp-next on its own places (port 7414)

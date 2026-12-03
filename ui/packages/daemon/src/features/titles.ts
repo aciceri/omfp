@@ -44,7 +44,8 @@ export class RollingTitle {
     if (text === "") return;
     if (this.#origin === "") this.#origin = cut(text, ORIGIN);
     this.#messages = Math.min(this.#messages + 1, MESSAGES);
-    this.#characters = Math.min(this.#characters + Math.min([...text].length, CHARACTERS), CHARACTERS);
+    // Counted up to the threshold only: a prompt of megabytes costs no more than its first characters.
+    this.#characters = Math.min(this.#characters + [...cut(text, CHARACTERS)].length, CHARACTERS);
     if (this.#admitted.length === RECENT) this.#admitted.shift();
     this.#admitted.push(cut(text, EXCERPT));
   }
@@ -228,7 +229,15 @@ export function similar(a: string, b: string): boolean {
   return (row[right.length] ?? 0) <= allowance;
 }
 
+/** The first `chars` characters (code points) of `text`, iterating no further than them. */
 function cut(text: string, chars: number): string {
-  const all = [...text];
-  return all.length > chars ? all.slice(0, chars).join("") : text;
+  if (text.length <= chars) return text;
+  let end = 0;
+  let count = 0;
+  for (const char of text) {
+    if (count === chars) return text.slice(0, end);
+    end += char.length;
+    count += 1;
+  }
+  return text;
 }

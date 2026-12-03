@@ -370,6 +370,22 @@ test("widgets.copy copies a built-in into .omfp/widgets as a live widget", async
   );
 });
 
+// spec: DMN-981
+test("widgets.copy of a declared widget keeps its entry's file name, not another index module of its folder", async () => {
+  const t = await started({
+    ".omfp/init.ts": 'export default (ctx) => { ctx.widgets.define("card", "../ui/card/Widget.tsx"); };\n',
+    "ui/card/Widget.tsx": "export default () => <p>card</p>;\n",
+    "ui/card/index.tsx": "export default () => <p>unrelated</p>;\n",
+  });
+  await views(t, "the widget", (state) => state.widgets.length === 1);
+  expect(await call(t, "widgets.copy", { workspaceId: t.id, widget: "omfp:card", name: "copy" })).toEqual({
+    name: "copy",
+  });
+  const entry = join(t.folder, ".omfp", "widgets", "copy", "Widget.tsx").slice(1);
+  const state = await views(t, "the copy", (state) => state.widgets.some((widget) => widget.name === "copy"));
+  expect(state.widgets.find((widget) => widget.name === "copy")).toMatchObject({ entry });
+});
+
 // spec: PRT-331
 test("workspace.call reaches a method the workspace's init.ts defines", async () => {
   const t = await started({

@@ -10,7 +10,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { CompiledWidget, WidgetCopied } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
@@ -120,7 +120,11 @@ export function install(k: KernelContext): void {
         `cannot copy ${widget}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const entry = ENTRIES.map((name) => join(to, name)).find((file) => existsSync(file));
+    // A declared widget keeps its entry's file name; a built-in one is found by the folder conventions.
+    const entry =
+      declared !== undefined
+        ? join(to, basename(declared.path))
+        : ENTRIES.map((name) => join(to, name)).find((file) => existsSync(file));
     if (entry !== undefined) hub.setLiveWidget(workspace.id, target, entry);
     return { name: target };
   });

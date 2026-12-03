@@ -2,7 +2,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import type { ToolResultMessage, ToolRun } from "@omfp/core";
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SELECTED_THREAD, strings } from "../../../src/sdk/index.ts";
 import { type ToolCard, toolCard } from "../../../src/vm/tool.ts";
@@ -51,8 +51,8 @@ test("the codemode card shows the script, its output and its calls, each opening
   await userEvent.click(within(element).getAllByTestId("toggle")[0] as HTMLElement);
   const content = within(element).getAllByTestId("tool-content")[0] as HTMLElement;
   expect(content.textContent).toBe(CODE);
-  // Highlighted as JavaScript (UI-090).
-  expect(content.querySelector(".hljs-keyword")).not.toBeNull();
+  // Highlighted as JavaScript (UI-090), once its grammar's chunk loaded: the first run of a process waits for it.
+  await waitFor(() => expect(content.querySelector(".hljs-keyword")).not.toBeNull());
   expect(within(element).getAllByTestId("tool-result")[0]?.textContent).toBe("Script completed in 0.1s\nalpha");
   const calls = within(element).getByTestId("nested-calls");
   expect(calls.getAttribute("aria-label")).toBe(strings.chat.tool.nestedCalls(1));

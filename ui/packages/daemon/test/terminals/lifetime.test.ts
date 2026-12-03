@@ -114,8 +114,8 @@ test("a daemon stop ends each program's whole process group, a stubborn one too,
   expect(children.filter(alive)).toEqual([]);
 }, 10_000);
 
-/** Starts a program that ignores SIGHUP and SIGTERM, as does the child it starts; answers both pids. */
-async function stubborn(socket: RawSocket, workspaceId: string): Promise<number[]> {
+/** Starts a program that ignores SIGHUP and SIGTERM, as does the child it starts; answers its terminal and both pids. */
+async function stubborn(socket: RawSocket, workspaceId: string): Promise<{ terminalId: string; pids: number[] }> {
   const command = "trap '' HUP TERM; sleep 100 & echo pids=$$,$!; wait";
   const terminal = resultOf(
     await socket.request("terminals.start", { workspaceId, command, cols: 80, rows: 24 }),
@@ -138,13 +138,13 @@ async function stubborn(socket: RawSocket, workspaceId: string): Promise<number[
       .join("");
   await socket.next("the pids", () => /pids=\d+,\d+/.test(outputOf()));
   const [, shell, child] = /pids=(\d+),(\d+)/.exec(outputOf()) ?? [];
-  return [Number(shell), Number(child)];
+  return { terminalId: terminal.id, pids: [Number(shell), Number(child)] };
 }
 
 // spec: TRM-200
 test("removing a workspace ends a program that ignores the hang-up, after the grace period", async () => {
   const { socket, workspaceId } = await started();
-  const pids = await stubborn(socket, workspaceId);
+  const { pids } = await stubborn(socket, workspaceId);
   expect(pids.every(alive)).toBe(true);
 
   resultOf(await socket.request("workspaces.remove", { workspaceId }));
@@ -158,9 +158,26 @@ test("removing a workspace ends a program that ignores the hang-up, after the gr
 });
 
 // spec: TRM-200
+test("terminals.kill ends a running program that ignores the hang-up, after daemon.terminalHangUpGraceMs", async () => {
+  const { socket, workspaceId } = await started();
+  resultOf(await socket.request("settings.set", { daemon: { terminalHangUpGraceMs: 100 } }));
+  const { terminalId, pids } = await stubborn(socket, workspaceId);
+  // Repeated kills are hang-ups too, escalated once.
+  resultOf(await socket.request("terminals.kill", { terminalId }));
+  resultOf(await socket.request("terminals.kill", { terminalId }));
+
+  await within(
+    "the stubborn program to end",
+    (async () => {
+      while (pids.some(alive)) await Bun.sleep(20);
+    })(),
+  );
+});
+
+// spec: TRM-200
 test("a daemon stop right after a workspace's removal still ends its stubborn programs", async () => {
   const { daemon, socket, workspaceId } = await started();
-  const pids = await stubborn(socket, workspaceId);
+  const { pids } = await stubborn(socket, workspaceId);
   resultOf(await socket.request("workspaces.remove", { workspaceId }));
 
   socket.close();

@@ -49,6 +49,8 @@ export const DEFAULT_MAX_DEPTH = 2;
 export const MAX_DEPTH_LIMIT = 8;
 /** How long archived threads stay without `daemon.deleteArchivedAfter` (DMN-395). */
 export const DEFAULT_DELETE_ARCHIVED_AFTER = "7d";
+/** How long a hung-up terminal's process group may take to end without `daemon.terminalHangUpGraceMs` (TRM-200). */
+export const DEFAULT_TERMINAL_HANG_UP_GRACE_MS = 2_000;
 /** Resumes after crashes of one thread's host allowed within the window, without `threads.autoResumeCrashLimit`. */
 export const DEFAULT_AUTO_RESUME_CRASH_LIMIT = 3;
 /** That window in minutes, without `threads.autoResumeCrashWindowMinutes`. */
@@ -202,11 +204,23 @@ function checkUi(value: unknown): UiSettings {
   return ui as UiSettings;
 }
 
+/**
+ * `daemon` (DMN-395, TRM-200): `deleteArchivedAfter` normalized (`7d`, `never`), `terminalHangUpGraceMs` a whole
+ * number from 0; each `null` restores the default.
+ */
 function checkDaemon(value: unknown): DaemonSettings {
   const daemon: DaemonSettings = {};
   for (const [key, field] of Object.entries(table(value, "`daemon`"))) {
-    if (key !== "deleteArchivedAfter") throw new TypeError(`unknown key \`daemon.${key}\``);
+    if (key !== "deleteArchivedAfter" && key !== "terminalHangUpGraceMs") {
+      throw new TypeError(`unknown key \`daemon.${key}\``);
+    }
     if (field === undefined) continue;
+    if (key === "terminalHangUpGraceMs") {
+      const whole = typeof field === "number" && Number.isSafeInteger(field) && field >= 0;
+      if (field !== null && !whole) throw new TypeError("`daemon.terminalHangUpGraceMs` must be a whole number from 0");
+      daemon.terminalHangUpGraceMs = field as number | null;
+      continue;
+    }
     if (field !== null && typeof field !== "string") {
       throw new TypeError('`daemon.deleteArchivedAfter` must be a string like "7d", or "never"');
     }

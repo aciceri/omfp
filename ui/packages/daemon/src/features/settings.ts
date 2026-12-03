@@ -30,6 +30,7 @@ import {
   DEFAULT_AUTO_RESUME_CRASH_LIMIT,
   DEFAULT_AUTO_RESUME_CRASH_WINDOW_MINUTES,
   DEFAULT_DELETE_ARCHIVED_AFTER,
+  DEFAULT_TERMINAL_HANG_UP_GRACE_MS,
   type DeclaredSettings,
   hostSettings,
   mergeSettings,
@@ -136,6 +137,16 @@ export async function deleteArchivedAfterMs(k: KernelContext): Promise<number | 
   const state = states.get(k);
   const after = state === undefined ? undefined : effective(k, state).daemon?.deleteArchivedAfter;
   return archivedMs(after ?? DEFAULT_DELETE_ARCHIVED_AFTER);
+}
+
+/**
+ * How long a hung-up terminal's process group may take to end before it is SIGKILLed (TRM-200): the effective
+ * `daemon.terminalHangUpGraceMs` now, the default before the user host first loaded.
+ */
+export function terminalHangUpGraceMs(k: KernelContext): number {
+  const state = states.get(k);
+  const grace = state === undefined ? undefined : effective(k, state).daemon?.terminalHangUpGraceMs;
+  return grace ?? DEFAULT_TERMINAL_HANG_UP_GRACE_MS;
 }
 
 /** How interrupted turns are resumed without the user (DMN-1228, DMN-1229); `threads` with its defaults. */

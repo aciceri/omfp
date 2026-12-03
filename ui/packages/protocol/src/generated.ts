@@ -422,6 +422,11 @@ export type DaemonSettings = {
    * `<n>w`, or `never` (also `0`) to keep archived threads; absent is `7d`.
    */
   deleteArchivedAfter?: string | null;
+  /**
+   * How long a hung-up terminal's process group may take to end before the daemon SIGKILLs it (TRM-200, PRT-231),
+   * in milliseconds, a whole number from 0; absent is 2000.
+   */
+  terminalHangUpGraceMs?: number | null;
 };
 
 /** `jobs.define` params (PRT-205). */

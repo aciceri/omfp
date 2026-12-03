@@ -74,15 +74,28 @@ export function install(k: KernelContext): void {
     if (from.kind === "workspace" && thread.workspace.id !== from.workspace.id) {
       throw new RpcFailure("unauthorized", `thread ${threadId} is not of workspace ${from.workspace.name}`);
     }
-    await thread.hydrate();
     const key = from.kind === "user" ? "user" : `workspace/${from.workspace.id}`;
+    const own = follows.get(key) ?? new Map<string, () => void>();
+    follows.set(key, own);
+    own.get(followId)?.();
+    // Reserved before the hydration: an unfollow, a newer follow of the same id or the host's exit meanwhile cancels
+    // it, and nothing is installed afterwards.
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+    };
+    own.set(followId, cancel);
+    try {
+      await thread.hydrate();
+    } catch (error) {
+      if (own.get(followId) === cancel) own.delete(followId);
+      throw error;
+    }
+    if (cancelled) throw new RpcFailure("conflict", `the follow of thread ${threadId} was cancelled`);
     const notify = (event: ThreadEventOf) =>
       from.kind === "user"
         ? k.user.notify(HostNotices.threadEvent, event)
         : from.workspace.notifyRunning(HostNotices.threadEvent, event);
-    const own = follows.get(key) ?? new Map<string, () => void>();
-    follows.set(key, own);
-    own.get(followId)?.();
     const unsubscribe = k.threads.onThreadEvent(thread.id, (event) => notify({ followId, event }));
     counts.set(thread.id, (counts.get(thread.id) ?? 0) + 1);
     own.set(followId, () => {

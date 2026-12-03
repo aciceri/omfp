@@ -17,6 +17,7 @@ import { Params } from "../kernel/errors.ts";
 import type { EventLog } from "../kernel/event-log.ts";
 import { ulid } from "../kernel/ids.ts";
 import { RpcFailure } from "../rpc.ts";
+import { terminalHangUpGraceMs } from "./settings.ts";
 import { Screen } from "./terminals/screen.ts";
 
 /**
@@ -84,6 +85,8 @@ interface Session {
   advancing: boolean;
   /** Its process group was seen gone: never signalled again (the id may be reused). */
   groupGone: boolean;
+  /** It was hung up while running: its group gets SIGKILL once the grace period ends, if still there. */
+  hungUp: boolean;
 }
 
 export function install(k: KernelContext): void {
@@ -224,6 +227,7 @@ export function install(k: KernelContext): void {
       retainedBytes: 0,
       advancing: false,
       groupGone: false,
+      hungUp: false,
     };
     sessions.set(id, session);
     const started = session;
@@ -295,6 +299,24 @@ export function install(k: KernelContext): void {
     return {};
   });
 
+  /**
+   * Hangs up a running program, then SIGKILLs its process group if it is still there after
+   * `daemon.terminalHangUpGraceMs` (a program ignoring SIGHUP); kills at once what a finished one left running.
+   */
+  const hangUp = (session: Session) => {
+    if (!isRunning(session)) {
+      if (groupAlive(session)) signal(session, "SIGKILL");
+      return;
+    }
+    signal(session, "SIGHUP");
+    if (session.hungUp) return;
+    session.hungUp = true;
+    const timer = setTimeout(() => {
+      if (groupAlive(session)) signal(session, "SIGKILL");
+    }, terminalHangUpGraceMs(k));
+    timer.unref();
+  };
+
   k.methods.define("terminals.kill", (raw) => {
     const session = require(new Params("terminals.kill", raw).string("terminalId"));
     // A hang-up, as closing its terminal would; what a finished program left running is killed.
@@ -337,8 +359,9 @@ export function install(k: KernelContext): void {
       if (session.startedBy === thread.id) hangUp(session);
     }
   });
-  // A removed workspace's terminals are forgotten at once, but kept for the stop until the grace period ends: SIGHUP to
-  // each process group, then SIGKILL, which also ends what ignored the hang-up after the shell itself exited.
+  // A removed workspace's terminals are forgotten at once, but kept for the stop until the grace period
+  // (`daemon.terminalHangUpGraceMs`) ends: SIGHUP to each process group, then SIGKILL, which also ends what ignored the
+  // hang-up after the shell itself exited.
   const ending = new Set<Session>();
   k.workspaces.onRemoved((workspace) => {
     for (const [id, session] of sessions) {
@@ -351,7 +374,7 @@ export function install(k: KernelContext): void {
         signal(session, "SIGKILL");
         session.terminal.close();
         ending.delete(session);
-      }, STOP_GRACE_MS);
+      }, terminalHangUpGraceMs(k));
       timer.unref();
     }
   });
@@ -374,12 +397,6 @@ export function install(k: KernelContext): void {
     while (running.some(groupAlive) && Date.now() < deadline) await Bun.sleep(10);
     for (const session of [...sessions.values(), ...running]) session.terminal.close();
   });
-}
-
-/** Hangs up a running program; kills what a finished one left running in its group. */
-function hangUp(session: Session): void {
-  if (isRunning(session)) signal(session, "SIGHUP");
-  else if (groupAlive(session)) signal(session, "SIGKILL");
 }
 
 /**

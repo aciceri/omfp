@@ -249,8 +249,9 @@ export class Connection implements WindowLink {
       const response = this.#responseText(id, { result: subscription.result });
       const behind = this.socket.getBufferedAmount() > 0 && !this.#fits(response);
       this.socket.send(response);
+      // Only a replay to send must fit: a large snapshot to an empty buffer stays a live subscription.
       const replaySize = subscription.replay.reduce((size, frame) => size + Buffer.byteLength(frame), 0);
-      if (behind || !this.#fits(replaySize)) {
+      if (behind || (subscription.replay.length > 0 && !this.#fits(replaySize))) {
         this.#resync(topic);
         return;
       }

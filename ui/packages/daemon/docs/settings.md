@@ -24,6 +24,7 @@ value fails the file.
 | `ui.recentThreads` | Hidden threads each window keeps followed for instant switching: 0–100 or `all` (default 20). |
 | `ui.showXdevNotices` | Whether MCP tool mount/unmount notices show in transcripts (default `false`). |
 | `daemon.deleteArchivedAfter` | How long an archived thread stays before the daemon deletes it: `<n>m`/`h`/`d`/`w` (default `7d`), `never` or `0`. |
+| `daemon.terminalHangUpGraceMs` | How long a terminal's program (and what it started) may take to end after a hang-up — its kill, its thread stopped, archived or deleted, its workspace removed — before it is killed outright, in ms (default 2000). |
 | `agents.maxDepth` | How deep subagents nest, 1–8 (default 2). Read when a thread's host starts; a change restarts idle threads. |
 | `agents.codemode` | Whether agents get pi's `codemode` tool (default `true`). Read when a thread's host starts; a change restarts idle threads. |
 | `agents.compaction` | pi's automatic compaction (default on): when the context fills up or the provider says the prompt overflowed, pi summarizes the older part with the thread's model and goes on. `false`/`true`, or `{ enabled?, reserveTokens?, keepRecentTokens? }`: tokens kept free for the prompt and reply (pi's default 16384), recent tokens kept verbatim (20000). The transcript shows one row: `Compacting context…`, then `Context compacted (N → M tokens)` with the summary to expand. |

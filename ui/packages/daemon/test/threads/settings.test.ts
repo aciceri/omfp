@@ -325,6 +325,10 @@ test("threads, daemon and ui values are checked key by key; null restores a defa
   expect(() => checkSettings({ daemon: { keep: "7d" } })).toThrow("unknown key `daemon.keep`");
   expect(checkSettings({ daemon: { deleteArchivedAfter: "007d" } })).toEqual({ daemon: { deleteArchivedAfter: "7d" } });
   expect(checkSettings({ daemon: { deleteArchivedAfter: null } })).toEqual({ daemon: { deleteArchivedAfter: null } });
+  expect(() => checkSettings({ daemon: { terminalHangUpGraceMs: -1 } })).toThrow(
+    "`daemon.terminalHangUpGraceMs` must be a whole number from 0",
+  );
+  expect(checkSettings({ daemon: { terminalHangUpGraceMs: 0 } })).toEqual({ daemon: { terminalHangUpGraceMs: 0 } });
   expect(() => checkSettings({ ui: { showXdevNotices: "no" } })).toThrow("`ui.showXdevNotices` must be true or false");
   expect(() => checkSettings({ agents: { depth: 2 } })).toThrow("unknown key `agents.depth`");
 });

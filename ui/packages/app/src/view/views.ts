@@ -22,9 +22,9 @@ export const DEFAULT_VIEW: View = {
 };
 
 /**
- * The default manifest (AGT-010): the daemon writes the same one into every workspace (DMN-088,
- * `crates/omfp-daemon/src/widgets/default-views.json`, checked equal by a test); the window falls back to it while
- * `views.json` is missing or invalid, and `:view-reset` writes it (UI-107).
+ * The default manifest (AGT-010): the daemon serves the same one to a workspace that declares no view (DMN-971,
+ * `defaultManifest` in `daemon/src/features/views/manifest.ts`); the window falls back to it while the views are
+ * missing or invalid, and `:view-reset` sets it as the live views (UI-107).
  */
 export const DEFAULT_MANIFEST = {
   $schema: "omfp://schemas/views.json",

@@ -11,7 +11,7 @@
 
 import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
-import { SessionOps } from "../pi/features/session-ops/api.ts";
+import { SessionOps, TITLE_CALL_DEADLINE_MS } from "../pi/features/session-ops/api.ts";
 import { messageTexts } from "./search.ts";
 
 /** New admitted messages, and their characters, that make a reconsideration due. */
@@ -147,7 +147,9 @@ export function considerTitle(k: KernelContext, thread: ThreadRuntime, message: 
 /** The cleaned title the thread's host generated from `context`; `undefined` when its model may not title. */
 async function generate(k: KernelContext, thread: ThreadRuntime, context: string): Promise<string | undefined> {
   if (thread.hostState !== "running" || k.threads.get(thread.id) !== thread) return undefined;
-  const { title } = (await thread.call(SessionOps.title, { context })) as { title: string | null };
+  // The model call may take up to its own timeout, longer than the host's default call deadline.
+  const answer = await thread.call(SessionOps.title, { context }, TITLE_CALL_DEADLINE_MS);
+  const { title } = answer as { title: string | null };
   return title === null ? undefined : cleanTitle(title);
 }
 

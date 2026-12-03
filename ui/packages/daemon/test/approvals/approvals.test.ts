@@ -110,6 +110,23 @@ test("`always-ask-cached` can allow a tool for the rest of the session", async (
   expect(await run("echo two")).toBe("ran: two");
 });
 
+// spec: DMN-954
+test("a tool allowed for the session asks again once the thread's mode changes", async () => {
+  setMode("always-ask-cached");
+  expect(await run("echo one", () => ({ value: "Allow bash for this session" }))).toBe("ran: one");
+  setMode("write");
+  expect(await run("echo two", () => ({ confirmed: false }))).toBe(
+    "blocked: Denied: the user did not allow this tool call.",
+  );
+  setMode("always-ask-cached");
+  expect(
+    await run("echo three", (request) => {
+      expect(request.method).toBe("select");
+      return { value: "Allow" };
+    }),
+  ).toBe("ran: three");
+});
+
 // spec: DMN-955
 test("a workspace's tool/before hook denies a force push, whatever the mode", async () => {
   mkdirSync(join(daemon.workspaces[0] ?? "", ".omfp"), { recursive: true });

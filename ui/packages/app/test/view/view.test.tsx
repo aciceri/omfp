@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
+import { defaultManifest } from "../../../daemon/src/features/views/manifest.ts";
 import type { WidgetComponent } from "../../src/sdk/index.ts";
 import { containsWidget, parseLayout } from "../../src/view/layout.ts";
 import { ViewRenderer } from "../../src/view/render.tsx";
@@ -72,11 +73,9 @@ describe("layouts", () => {
     expect(tree !== undefined && containsWidget(tree, ["omfp:threads", "omfp:interactions"])).toBe(false);
   });
 
-  // spec: AGT-010, DMN-088
+  // spec: AGT-010
   test("the default manifest is the daemon's, which it writes into every workspace", () => {
-    const daemon: unknown = JSON.parse(
-      readFileSync(join(import.meta.dir, "../../../../../crates/omfp-daemon/src/widgets/default-views.json"), "utf8"),
-    );
+    const daemon: unknown = defaultManifest();
     expect(daemon).toEqual(DEFAULT_MANIFEST);
     expect(resolveViews(DEFAULT_MANIFEST).views.map((view) => [view.id, view.title, view.layout])).toEqual([
       [DEFAULT_VIEW.id, DEFAULT_VIEW.title, DEFAULT_VIEW.layout],

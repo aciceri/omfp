@@ -5,7 +5,7 @@
  * A window creates one {@link OmfpHost} over its protocol client ({@link createHost}) and provides it with
  * {@link OmfpProvider}; widgets then use only the hooks.
  *
- * `crates/omfp-daemon/src/widgets/docs.md` (`omfp://docs/widgets`) is the reference of every hook and component agents
+ * `ui/packages/daemon/docs/widgets.md` (`omfp://docs/widgets`) is the reference of every hook and component agents
  * use: keep it complete there.
  */
 

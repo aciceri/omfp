@@ -296,6 +296,17 @@ test("task_wait returns the next result, which is then not delivered again", asy
   expect(assistantTexts(state).filter((reply) => reply.startsWith("parent saw"))).toEqual([]);
 });
 
+// spec: AGT-383
+test("task_wait with nothing running hands over a result that ended unawaited and is still queued", async () => {
+  const t = await start("wait after end");
+  await t.evalStarted;
+  await t.until("Quick to end", (state) => state.subagents.Quick?.lifecycle?.status === "completed");
+  t.gate.resolve({ output: "opened" });
+  const { text } = await answer(t, "waited:");
+  expect(text).toContain("Subagent `Quick` (task) completed");
+  expect(text).toContain("also reaches you as a message when your turn ends");
+});
+
 // spec: AGT-385
 test("agent kinds come from the workspace and the user's directory, in Claude Code's format", async () => {
   const projectAgents = join(sandbox.root, ".omfp", "agents");

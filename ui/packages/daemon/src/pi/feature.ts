@@ -4,8 +4,8 @@
  * session exists (`attach`). Features are listed in `features/index.ts` and installed in that order by every thread host.
  */
 
-import type { ThreadEvent } from "@omfp/core";
 import type { AgentSession, ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ThreadEvent } from "@omfp/core";
 import type { ThreadInit } from "../contracts.ts";
 import type { Endpoint } from "../rpc.ts";
 

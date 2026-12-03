@@ -8,3 +8,4 @@ D-29). Everything that is not kernel ships as a replaceable default or as an exa
 
 | ID | Requirement |
 | --- | --- |
+| ARC-006 | A thread's visible state MUST derive from the `@omfp/core` reducer applied to its sequence of pi events (D-26). |

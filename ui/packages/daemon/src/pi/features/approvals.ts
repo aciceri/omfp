@@ -43,14 +43,22 @@ function modeAsks(mode: ApprovalDecision["mode"], tool: string): boolean {
 export const approvals: ThreadFeature = {
   name: "approvals",
   extension(pi, host: ThreadHostContext) {
-    /** Tools the user allowed for the rest of the session (`always-ask-cached`). */
+    /**
+     * Tools the user allowed for the rest of the session in `always-ask-cached`; forgotten once the thread's mode
+     * changes, so another mode never inherits them.
+     */
     const allowed = new Set<string>();
+    let allowedIn: ApprovalDecision["mode"] | undefined;
     pi.on("tool_call", async (event, ctx: ExtensionContext) => {
       const { mode, decision, reason } = (await host.callKernel(DECIDE_METHOD, {
         threadId: host.init.threadId,
         tool: event.toolName,
         args: event.input,
       })) as ApprovalDecision;
+      if (mode !== allowedIn) {
+        allowed.clear();
+        allowedIn = mode;
+      }
       if (decision === "deny") return { block: true, reason: `Denied: ${reason ?? "refused"}.` };
       const what = describe(event);
       const dialog = ctx.signal === undefined ? {} : { signal: ctx.signal };
@@ -58,7 +66,8 @@ export const approvals: ThreadFeature = {
         const confirmed = await ctx.ui.confirm("Allow this tool call?", `${decision.ask}\n\n${what}`, dialog);
         return confirmed ? undefined : { block: true, reason: "Denied: the user did not allow this tool call." };
       }
-      if (!modeAsks(mode, event.toolName) || allowed.has(event.toolName)) return undefined;
+      if (!modeAsks(mode, event.toolName)) return undefined;
+      if (mode === "always-ask-cached" && allowed.has(event.toolName)) return undefined;
       if (mode === "always-ask-cached") {
         const always = `Allow ${event.toolName} for this session`;
         const choice = await ctx.ui.select(`Allow ${what}?`, [ALLOW, always, DENY], dialog);

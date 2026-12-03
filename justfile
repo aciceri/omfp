@@ -119,16 +119,19 @@ build-web out="": ui-install
 build-site out="": ui-install
     cd ui && OMFP_SITE_OUT={{ quote(out) }} bun run build:site
 
-# Try omfp-next: the release web bundle, built into a temporary folder (the current omfp's ui/packages/app/dist stays
-# as it is), on the TypeScript daemon with its own places (~/.local/share/omfp-next, ~/.omfp-next, port 7414); it
-# prints the UI's URL with its token. Arguments go to the daemon, e.g. `just serve-next --listen 127.0.0.1:7415`
+# Try omfp-next: the release web bundle, rebuilt into target/omfp-next-web on every run (the current omfp's
+# ui/packages/app/dist stays as it is), on the TypeScript daemon with its own places (~/.local/share/omfp-next,
+# ~/.omfp-next, port 7414); it prints the UI's URL with its token. Arguments go to the daemon as given (a leading `--`
+# is dropped), e.g. `just serve-next --listen 127.0.0.1:7415`
+[positional-arguments]
 serve-next *args: ui-install
     #!/usr/bin/env bash
     set -euo pipefail
-    web="${TMPDIR:-/tmp}/omfp-next-web"
+    [[ ${1-} == -- ]] && shift
+    web="$PWD/target/omfp-next-web"
     rm -rf "$web"
     (cd ui && OMFP_WEB_OUT="$web" bun run build)
-    cd ui && exec bun packages/daemon/src/main.ts --web "$web" {{ args }}
+    cd ui && exec bun packages/daemon/src/main.ts --web "$web" "$@"
 
 # Try the desktop app (M7): one more window on the local TypeScript daemon (~/.local/share/omfp-next, port 7414),
 # started in the background from the sources with the release web bundle when none answers; arguments go to `omfp

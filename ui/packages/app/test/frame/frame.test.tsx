@@ -1730,7 +1730,7 @@ describe("widget copy", () => {
     ]);
   });
 
-  // spec: UI-107, UI-430, DMN-088, UI-520
+  // spec: UI-107, UI-430, UI-520
   test("`:view-reset` asks first; only Reset writes the default manifest over views.json, with a success toast", async () => {
     const { client, host, user } = setup();
     press(":");

@@ -30,6 +30,10 @@ testing measures test strength and line coverage is only a floor (TST-005).
 | TST-090 | On macOS the window tests of TST-033 run without a virtual display, on the logged-in user's GUI session, with a 180 s deadline; a macOS-only run checks `RTCPeerConnection`, `navigator.mediaDevices`, the window's `Notification` permission `granted` and the data directory's `webview/store-id`; the settings portal tests are Linux only. |
 | TST-113 | `just ci` MUST do each expensive step once: it runs the recipes of `ci_recipes` in one `just` run (each dependency once), so `test-e2e` and `test-desktop` serve one release bundle built into a temporary directory (TST-074); every TypeScript test runs once, with coverage, in `test-ts`. Journeys take screenshots only into `OMFP_SCREENSHOT_DIR`, which `just test-e2e` sets to a new `/tmp/omfp-shots-XXXXXX` per run unless given. |
 | TST-074 | `just test-e2e` and `just test-desktop` MUST serve a web bundle no other process writes: `OMFP_WEB_BUNDLE` when set, else a release bundle built into a temporary directory (`build-web <out>`), never `ui/packages/app/dist`. |
+| TST-010 | `@omfp/core`'s reducer MUST have example tests for every event kind it handles, plus property tests. |
+| TST-011 | Property tests MUST check at least: (a) rebuilding an assistant message from its `message_update` deltas equals the `message_end` content for any generated message; (b) snapshot → serialize → deserialize → apply remaining events equals applying all events (PRT-021); (c) queue chips always equal the last `queue_update`. |
+| TST-032 | HTML snapshots of the TypeScript component tests MUST be normalized (generated ids and timestamps stripped) so they only change when markup really changes. |
+| TST-109 | An L0 test (`ui/packages/app/test/kit-forks.test.ts`) MUST fail when an app source file writes a class only a kit component of UI-440 writes (its base class or a `__part` of it), which is how a copy of the component's markup shows. |
 
 ## Fake LLM
 

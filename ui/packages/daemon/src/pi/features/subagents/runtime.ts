@@ -2,8 +2,9 @@
  * The subagents of one thread host (#396): child pi sessions running in the thread's own worker, in the background.
  *
  * - An `Owner` is a session that starts subagents: the thread's own session (depth 0) and every subagent. Its subagents'
- *   results go back to it: to a `task_wait` call waiting for them, else as a `subagent_result` custom message delivered
- *   as a follow-up (it starts a turn when the session is idle, else waits until the run has nothing else to do).
+ *   results go back to it: to a `task_wait` call waiting for them, else as a `subagent_result` custom message that
+ *   starts a turn. A result that ends while the session's run streams is held until that run settled (a `task_wait`
+ *   of the run may still take it then, so the session never reads it twice); those held together come as one message.
  * - A subagent is a pi session of its own: same cwd, model runtime and thread features as the thread (so the same
  *   tools, `task` included below the depth limit), its agent's system prompt (and the call's shared `context`)
  *   appended to pi's, its own session files in `<sessionDir>/subagents/<id>/`. Its first prompt is its task. It ends
@@ -102,9 +103,31 @@ export class Owner {
     this.#changed = Promise.withResolvers<void>();
   }
 
-  /** Whether results are still being delivered. */
+  /** Whether results are still being delivered, or held for the end of the session's run. */
   get delivering(): boolean {
-    return this.#deliveries.size > 0;
+    return this.#deliveries.size > 0 || this.held.length > 0;
+  }
+
+  /** Results ended while the session's run streamed, to deliver once it settled unless a `task_wait` takes them. */
+  readonly held: Subagent[] = [];
+  #watching = false;
+
+  /** Holds `subagent`'s result until the session's run settled, then calls `flush` (once per settle). */
+  hold(subagent: Subagent, flush: () => void): void {
+    this.held.push(subagent);
+    if (this.#watching) return;
+    this.#watching = true;
+    this.session().subscribe((event) => {
+      if (event.type === "agent_settled" && this.held.length > 0) flush();
+    });
+  }
+
+  /** Takes the held results of the subagents `ids` (all when `undefined`): a `task_wait` hands them over. */
+  take(ids: ReadonlySet<string> | undefined): Subagent[] {
+    const taken = this.held.filter((subagent) => ids === undefined || ids.has(subagent.id));
+    for (const subagent of taken) this.held.splice(this.held.indexOf(subagent), 1);
+    if (taken.length > 0) this.signal();
+    return taken;
   }
 
   /** Tracks `work` (a delivery or a prompt to the owner's session) until it ends. */
@@ -170,6 +193,8 @@ export class Subagent {
   output = "";
   error: string | undefined;
   cancelled = false;
+  /** Its result went to a `task_wait` rather than to a message. */
+  claimed = false;
   sessionFile: string | undefined;
   resolvedModel: string | undefined;
   toolCount = 0;

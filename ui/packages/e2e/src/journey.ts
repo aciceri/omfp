@@ -281,9 +281,13 @@ const timer = setTimeout(() => { observer.disconnect(); done(check()); }, timeou
     await this.gone("[data-testid=command-line]");
   }
 
-  /** Waits until the app is connected and the left column has the index (`aria-busy=false`). */
+  /**
+   * Waits until the app is connected (no connection banner) and shows its main area, a view or, while no model is
+   * usable, the first run's welcome, which takes the view's place (UI-500); and the left column has the index.
+   */
   async connected(): Promise<void> {
-    await this.element("[data-testid=view]");
+    await this.element("[data-testid=view], [data-testid=welcome]");
+    await this.gone("[data-testid=connection-banner]");
     // The column may be folded away (narrow, phone): its index state counts, not its box.
     await this.until(
       "the index in the left column",

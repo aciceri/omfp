@@ -1,6 +1,8 @@
 /**
  * Supervised hosts (#396): each host is a Bun `Worker` the kernel talks to through an `Endpoint`. The kernel pings
- * every host on a heartbeat and gives every call a deadline; a host that misses either, throws at its top level or
+ * every host on a heartbeat and gives every call a deadline. A call past its deadline is followed at once by a ping:
+ * when the host answers it, only that call fails, so a slow operation (a model request) does not take the host's other
+ * work with it. A host that misses that ping or the heartbeat (its event loop is stuck), throws at its top level or
  * exits is terminated and started again with the same init data, so it rebuilds itself (a thread host resumes its
  * session file, a workspace host runs `init.ts` again). Calls in flight fail with `host_restarted`. A host that keeps
  * failing (`maxRestarts` within `restartWindowMs`) stays `failed` until `start` is called again.
@@ -84,8 +86,9 @@ export class Host {
   }
 
   /**
-   * Calls `method` on the host with the spec's deadline, or `deadlineMs`; a call past its deadline restarts the host,
-   * since the host may be stuck in a loop that never yields.
+   * Calls `method` on the host with the spec's deadline, or `deadlineMs`. A call past its deadline fails with
+   * `deadline` once a ping told whether the host is stuck: if the ping misses too, the host restarts first, so the
+   * caller's next call reaches the new host.
    */
   async call(method: string, params: unknown, deadlineMs = this.spec.deadlineMs): Promise<unknown> {
     if (this.current !== "running") await this.start();
@@ -95,7 +98,11 @@ export class Host {
       return await endpoint.call(method, params, deadlineMs);
     } catch (error) {
       if (error instanceof RpcFailure && error.code === DEADLINE && endpoint === this.endpoint) {
-        this.fail({ reason: "deadline", message: error.message });
+        const alive = await endpoint.call("ping", null, this.spec.deadlineMs).then(
+          () => true,
+          () => false,
+        );
+        if (!alive && endpoint === this.endpoint) this.fail({ reason: "deadline", message: error.message });
       }
       throw error;
     }

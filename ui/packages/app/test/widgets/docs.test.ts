@@ -12,8 +12,8 @@ import * as sdk from "omfp/sdk";
 import { DEFAULT_BINDINGS } from "../../src/keymap/keymap.ts";
 import { BUILTIN_WIDGETS } from "../../src/view/registry.ts";
 
-const WIDGETS = join(import.meta.dir, "../../../../../crates/omfp-daemon/src/widgets");
-const DOCS = readFileSync(join(WIDGETS, "docs.md"), "utf8");
+const WIDGETS = join(import.meta.dir, "../../../daemon/docs");
+const DOCS = readFileSync(join(WIDGETS, "widgets.md"), "utf8");
 const SHELL = readFileSync(join(WIDGETS, "shell.md"), "utf8");
 
 /** The identifiers of the first column of the table under `## <heading>`, before any subsection (`useJob(command)` →
@@ -74,12 +74,11 @@ describe("views and init files for agents", () => {
   });
 
   // spec: UI-373
-  test("both docs say a reveal opens a tab of the main slot, which instance it keeps, and when it floats", () => {
+  test("both docs say a reveal opens a tab of the main slot, and when it floats", () => {
     for (const fact of [
       "| `REVEAL_WIDGET` |",
       "closable tab of the `main` slot after the open files",
-      "its instance is the reference",
-      "only a view without a `main` slot floats it in a panel",
+      "without a `main` slot floats it in a panel",
     ]) {
       expect(DOCS.includes(fact) ? fact : `missing: ${fact}`).toBe(fact);
     }
@@ -89,11 +88,15 @@ describe("views and init files for agents", () => {
   });
 
   // spec: AGT-073
-  test("the widget docs teach init files: the API, the binding order, thread events, errors and describe", () => {
+  test("the widget docs teach init files: daemon-side declarations, window modules, the API, errors and describe", () => {
     for (const fact of [
       "## Init files",
+      "**Editing an init file does nothing by itself.**",
+      "`:reload-init` in the window, `workspaces.reload_init`",
+      "### Window modules",
+      '`ctx.window.load("./window.tsx")` has every window on the workspace import a module',
       "| `command(command)` |",
-      "the user's init file, then the workspace's, win last",
+      "applied after the defaults, the user's `[keymap]` and the init files' `ctx.keys`",
       '`on(event, listener)` | `"attention"`',
       "shows in a banner naming the",
       "`:describe-key`",
@@ -189,11 +192,9 @@ describe("prompt history", () => {
 
 describe("built-ins for agents", () => {
   // spec: UI-679, AGT-025
-  test("the widget docs and the views schema name every built-in, omfp:web with the mount that places it", () => {
-    const schema = readFileSync(join(WIDGETS, "views.schema.json"), "utf8");
-    const missing = [...BUILTIN_WIDGETS.keys()].filter(
-      (name) => !DOCS.includes(`\`${name}\``) || !schema.includes(name),
-    );
+  test("the widget docs name every built-in, omfp:web with the mount that places it", () => {
+    // Views are declared in code now (`ctx.views.define`): the daemon serves no views.json schema.
+    const missing = [...BUILTIN_WIDGETS.keys()].filter((name) => !DOCS.includes(`\`${name}\``));
     expect(missing).toEqual([]);
     for (const fact of [
       "`omfp:web` (`{ url, title? }`",

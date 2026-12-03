@@ -17,6 +17,11 @@ endpoint.handle("spin", () => {
   }
 });
 
+endpoint.handle("sleep", async (params) => {
+  await Bun.sleep(Number(params));
+  return "slept";
+});
+
 endpoint.handle("spinLater", async () => {
   await Promise.resolve();
   setTimeout(() => {

@@ -89,6 +89,17 @@ test("a call stuck in a synchronous loop fails at its deadline and the host come
   expect(await host.call("echo", "after")).toBe("after");
 });
 
+test("a slow call that yields fails at its deadline and leaves the host running", async () => {
+  const { host, starts, exits } = supervised();
+  await host.start();
+  await starts.next();
+  expect((await rejection(host.call("sleep", 400, 100))).code).toBe(DEADLINE);
+  // Several heartbeats (100 ms) pass while the host sleeps again; none of them misses, so nothing exits.
+  expect(await host.call("sleep", 500, 2000)).toBe("slept");
+  expect(await Promise.race([exits.next(), Bun.sleep(0).then(() => "no exit")])).toBe("no exit");
+  expect(host.state).toBe("running");
+});
+
 test("a loop started after an await is caught by the heartbeat", async () => {
   const { host, starts, exits } = supervised();
   await host.start();

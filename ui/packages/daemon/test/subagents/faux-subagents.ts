@@ -111,6 +111,14 @@ const reply: FauxResponseFactory = (context) => {
         return fauxAssistantMessage(`waited: ${text(last)}`);
       return parent(context, { tasks: [{ name: "Blocked", task: "block" }] });
     }
+    case "wait after end": {
+      // Blocks on the gate until the test saw `Quick` end, then waits: its result is queued as a follow-up by then.
+      if (last?.role === "toolResult" && last.toolName === "task") return call("omfp_eval", GATE_CALL, "call_gate");
+      if (last?.role === "toolResult" && last.toolName === "omfp_eval") return call("task_wait", {}, "call_wait");
+      if (last?.role === "toolResult" && last.toolName === "task_wait")
+        return fauxAssistantMessage(`waited: ${text(last)}`);
+      return parent(context, { tasks: [{ name: "Quick", task: "say alpha" }] });
+    }
     case "spawn poet": {
       const { prompt } = system(context);
       if (!prompt.includes("`poet` (project): Writes poems.") || !prompt.includes("`critic` (user): Criticizes.")) {

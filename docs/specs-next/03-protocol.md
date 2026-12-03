@@ -67,3 +67,77 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | PRT-370 | `interaction.respond { threadId, interactionId, response }` MUST answer a pending dialog of the thread (DMN-1025) with `{ value }`, `{ confirmed }`, `{ cancelled: true }`, `{ answers }` or `{ data }`, answering `{}`; a `response` that is not an object is `bad_request`. |
 | PRT-371 | **Agent-only methods**: `agents.read`, `agents.context`, `agents.set_title`, `agents.notify`, `agents.open_file`, `agents.thread_wait` and `agents.workspace_check` MUST answer `unauthorized` to any principal but a thread's agent; the method catalogue leaves them out. |
 | PRT-085 | `thread.stop { threadId, cascade? }` MUST answer `{ threadIds }`: the thread first, then with `cascade: true` the rest of its spawned tree (the threads it created, transitively) in stop order; `cascade` defaults to `false`. Stopping a thread without a process succeeds; an unknown thread is `not_found`. |
+
+## Connection and authentication
+
+| ID | Requirement |
+| --- | --- |
+| PRT-001 | The first client frame MUST be `system.hello`. Any other frame before a successful hello MUST close the connection with WebSocket close code 4401, and so does a hello that has not completed within 10 s (DMN-184). |
+| PRT-002 | The token MUST travel in the `system.hello` payload, never in the URL. Comparison MUST be constant-time. |
+| PRT-004 | `protocol` is an integer. If the client's version is not supported the daemon MUST answer with error `version_mismatch` listing the supported versions, then close. |
+| PRT-005 | The hello response MUST include daemon version, the agent runtime's version (`pi <version>`), and warnings. |
+
+## Envelope
+
+| ID | Requirement |
+| --- | --- |
+| PRT-010 | Every request MUST have a client-chosen `id`, unique per connection; the response echoes it. Responses MAY arrive out of request order. |
+
+## Topics, snapshots and catch-up
+
+| ID | Requirement |
+| --- | --- |
+| PRT-020 | `subscribe` with `since` inside the thread's ring buffer (same `epoch`, `seq` ≥ oldest kept) MUST replay the missing events in order; otherwise it MUST return a snapshot. Without `since`, it returns a snapshot. |
+| PRT-021 | The snapshot MUST be the thread state at exactly `seq`; applying the following events with the shared reducer MUST produce the same state the daemon has (TST-011). |
+| PRT-022 | Events for a topic MUST be delivered in strictly increasing `seq` order without gaps. When a thread's process restarts, the subscription continues in a new `epoch` from `seq` 1 (the state carries over). A client that observes a gap, or a new `epoch` not starting at `seq` 1, MUST resubscribe. |
+| PRT-023 | Each client has a bounded outbound queue. On overflow the daemon MUST drop that client's topic, send `resync_required` for it, and keep the connection open; the client resubscribes and gets a snapshot. |
+| PRT-024 | `unsubscribe { topic }` MUST stop delivery for that topic. Closing the socket unsubscribes everything. |
+| PRT-025 | The daemon MUST know which threads are being watched (at least one live watching subscription, PRT-222) for the idle reaper (DMN-034); a subscription that ends, is dropped (`resync_required`, a closed socket) or stops watching counts as the thread's last use. |
+| PRT-222 | `subscribe { topic, since?, watch? }` MUST watch a `thread/<id>` topic unless `watch` is `false`: such a subscription delivers the topic alike but keeps no host from the idle reaper (DMN-356) and never makes its window the last used (DMN-357). Absent `watch` is `true`; `watch: false` on another topic is `bad_request`. |
+| PRT-223 | `watch { topic, watch }` (permission `Connect`, window connections only, AGT-041) MUST set whether this connection's live subscription watches its thread (PRT-222) without new snapshot or replay, answering `{}`; an unsubscribed topic is `not_found`, `watch: false` on a non-thread topic `bad_request`. Effects as DMN-060, DMN-034. |
+
+## Methods
+
+| ID | Requirement |
+| --- | --- |
+| PRT-054 | A **transient frame** `{ type: "transient", topic, event }` carries a momentary value outside the event stream: no `seq`, never replayed or in a snapshot, sent only to current subscribers, dropped (no `resync_required`) on a full queue. The only `TransientEvent` is `live_levels { input, output }` on `thread/<id>` (DMN-110). |
+| PRT-055 | The thread state MUST carry `subagents`: per subagent id, the last `subagent_lifecycle` payload (`lifecycle`) and last `subagent_progress` payload (`progress`), each `null` until sent; finished subagents stay (UI-081). |
+| PRT-056 | The thread state MUST carry `goal`: the `goal` of the last `goal_updated` frame (`null` when none); a `history` event keeps it. A `goal_updated` without a `goal` key does not decode (an `unknown` notice). |
+| PRT-057 | The thread state MUST carry `todo_phases`: the phases of the transcript's last `todo` tool result that committed some (not an error, not a `view`), `[]` without one; a `blocked` task status reads as `pending`. A `message_end` of such a result replaces them; a `history` event recomputes them. |
+| PRT-100 | A tool run MUST carry `background`: the background job the call became, else `null` — `{ job_id, state, output, exit_code }`, state `running`, `completed`, `failed` or `cancelled`. A `tool_execution_update` with a job frame replaces it; it survives `tool_execution_end`. A frame with another state is ignored. |
+
+## Agent tools
+
+| ID | Requirement |
+| --- | --- |
+| PRT-094 | An activity entry's `threadId` (PRT-086) MUST be `null` for a call of the MCP principal (AGT-053); its `client` then names the MCP client. |
+
+## MCP servers
+
+| ID | Requirement |
+| --- | --- |
+| PRT-110 | `workspaces.mcp_servers { workspaceId }` (permission `Read`) MUST answer `McpServers { workspaceId, threadId: null, running: false, projectConfig, servers }`: every MCP server of the workspace (DMN-190), `configured` or `disabled`, without starting a host; `projectConfig` is `<workspace>/.pi/mcp.json`, existing or not. |
+| PRT-111 | `thread.mcp_servers { threadId }` (permission `Read`) MUST answer `McpServers` with `threadId` set and `running`: with a running host each `checkable` server it checked (DMN-191) is `connected` (with `tools`) or `failed` (with `error`); others, and all of a stopped thread, stay `configured`. It never starts the host. |
+| PRT-112 | `thread.mcp_reconnect { threadId, name? }` (permission `Drive`) MUST restart the thread's session (DMN-192) and answer `McpServers` as PRT-111, checking only `name` when given. A thread that is not settled is `conflict` and keeps running; a stopped thread is started. |
+| PRT-114 | A server's `state` MUST be `configured` (enabled, not checked), `connected` (pi connected and listed its `tools`), `failed` (pi's `error`) or `disabled` (`enabled: false`): what pi's last check saw, not a live connection. |
+| PRT-120 | The thread state's `notices` (UI-043) MUST also hold local slash command output, `{ type: "command_output", data: { text } }`, and URLs the agent asks to open, `{ type: "open_url", data: { id, url, launchUrl?, instructions? } }`; unlike other notices they survive a `history` event, placed at most after its last message. |
+| PRT-170 | `workspaces.reorder { workspaceId, beforeId? }` (permission `Manage`) MUST answer `{}`, placing the workspace just before `beforeId`, or last without it (DMN-281). |
+| PRT-171 | `threads.reorder { threadId, workspaceId?, beforeId? }` (permission `Manage`) MUST answer `{}`, placing the thread before `beforeId` (absent: last) in `workspaceId` (absent: its own; another one moves it, DMN-283) (DMN-282). |
+| PRT-134 | `RestartReason` MUST be `mcp_config` (the MCP servers pi would load changed), `mcp_reauth` (a server was reauthorized with `/mcp reauth`) or `login` (a login stored a credential, DMN-224), so a window names it (UI-349). |
+
+## Views and jobs
+
+| ID | Requirement |
+| --- | --- |
+| PRT-040 | `views/<workspaceId>` (DMN-082): state `ViewsState { manifest, error, widgets: [{ source: "workspace" \| "user", name, version, entry }], stored }`; events `views_manifest { manifest, error }`, `views_widgets { widgets }` (replacing those fields) and `widget_stored { instance, key, value }` (`null` removes). Unknown workspace: `not_found`. |
+| PRT-060 | `ViewsState` (PRT-040) carries `keymap: [{ mode, keys, command, args? }]` and `keymapError: string \| null` from the workspace's init files (`ctx.keys.bind`); `views_keymap { keymap, error }` replaces both. Missing fields read as no bindings, no error. |
+| PRT-095 | `IndexSnapshot.init` and `ViewsState.init` (`string \| null`) are the versions of the user's init file (DMN-185) and `.omfp/init.ts`, replaced by `init_changed` / `views_init { init }`; missing reads as `null`. A client loads one from `<widgetBase>/init/<user \| workspace id>/<version>/init.ts` (`404` without a file). |
+| PRT-141 | `IndexSnapshot` carries `models: number \| null` (DMN-235; `null` until checked), replaced by `models_changed { models }`, and `login: LoginActivity { providerId, name, url, instructions, progress } \| null` (DMN-290), replaced by `login_changed { login }`; missing fields read as `null`. |
+| PRT-122 | `widgets.report` carries `window?: { threadId, focused, activeView, defaultView, views, commands }` (UI-350, UI-351): `views` `{ id, title, source, widgets }` in switcher order, `commands` the non-built-in ones `{ id, title, aliases, source, widget, enabled, bindings }`. Missing reads as an empty state; kept with the report (DMN-205). |
+| PRT-065 | The thread state MUST carry `notify`, the last `notify` event's `{ id, connection, title, body }` (`null` before one; a process change keeps it); a malformed event changes nothing. A window acts only on requests naming its own connection, once per `id`. |
+
+## No terminal handoff
+
+| ID | Requirement |
+| --- | --- |
+| PRT-135 | The protocol MUST NOT have singular `terminal.*` methods (unknown method, `bad_request`), a terminal permission or a `terminal` thread process state. Daemon-owned PTYs use `terminals.*` and `terminal/<id>` (TRM-100..106); `terminals.screen` `waitMs` is at most 30,000. Binary WebSocket frames are `bad_request` (TRM-103). |

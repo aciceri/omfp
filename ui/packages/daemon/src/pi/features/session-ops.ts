@@ -5,13 +5,14 @@
  * DMN-073), answered with pi's `AgentSession` and `SessionManager` (`features/threads.ts`, `features/titles.ts` in the
  * kernel). At start the host sends the thread's slash commands as a `commands` event.
  *
- * Titles use the thread's credentials: a small model of the session's provider when one is in pi's catalog (`haiku`,
+ * Titles use the thread's credentials, checked at each request (pi's `checkAuth`: the runtime's cached availability
+ * is empty, it is never refreshed): a small model of the session's provider when one is in pi's catalog (`haiku`,
  * `mini`, `flash`, … in its id), else the session's own model; no title without credentials. A faux model (tests)
- * titles only when its script lists `titles` responses, answered by a faux provider of their own, so a title never
- * takes a response meant for the thread.
+ * titles the same way only when its script says `titles: true` (its responses then answer the title requests too,
+ * which carry the title instructions as their system prompt); other scripts never title, so a title never takes a
+ * response meant for their thread.
  */
 
-import { type FauxResponseStep, fauxProvider } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AvailableSlashCommand } from "@omfp/core";
 import { RpcFailure } from "../../rpc.ts";
@@ -24,22 +25,18 @@ import {
   type SessionFacts,
   SessionOps,
   TITLE_INSTRUCTIONS,
+  TITLE_TIMEOUT_MS,
 } from "./session-ops/api.ts";
 
-/** Longest a title call may take. */
-const TITLE_TIMEOUT_MS = 120_000;
 /** A title is a few words. */
 const TITLE_MAX_TOKENS = 64;
 /** Parts of a model id that mark a provider's small models, most wanted first. */
 const SMALL_MODELS = ["haiku", "mini", "flash", "nano", "small", "lite"];
-/** Provider id of the faux provider answering a faux script's `titles`. */
-const FAUX_TITLES_PROVIDER = "faux-titles";
 
 export const sessionOps: ThreadFeature = {
   name: "session-ops",
   attach(host) {
     const endpoint = host.endpoint;
-    let titles: Promise<TitleModel | undefined> | undefined;
     endpoint.handle(SessionOps.abort, async (): Promise<RestoredQueue> => {
       const session = host.session();
       const { steering, followUp } = session.clearQueue();
@@ -94,9 +91,8 @@ export const sessionOps: ThreadFeature = {
     endpoint.handle(SessionOps.facts, () => facts(host.session()));
     endpoint.handle(SessionOps.title, async (params) => {
       const { context } = params as { context: string };
-      titles ??= titleModel(host);
-      const model = await titles;
-      return { title: model === undefined ? null : await model(context) };
+      const model = await titleModel(host);
+      return { title: (await model?.(context)) ?? null };
     });
     host.emit({ kind: "commands", commands: slashCommands(host.session()) });
   },
@@ -219,27 +215,21 @@ function facts(session: AgentSession): SessionFacts {
 /** pi's result of a user bash. */
 type BashResult = Awaited<ReturnType<AgentSession["executeBash"]>>;
 
-/** Answers a title's context with the model's text. */
-type TitleModel = (context: string) => Promise<string>;
+/** Answers a title's context with the model's text; `undefined` when the call ran out of time. */
+type TitleModel = (context: string) => Promise<string | undefined>;
 
 /** The model that titles this thread; `undefined` when none may (no credentials, a faux script without titles). */
 async function titleModel(host: ThreadHostContext): Promise<TitleModel | undefined> {
-  const session = host.session();
-  const runtime = session.modelRuntime;
   const choice = host.init.model;
   if ("faux" in choice) {
     // The script's path comes from the thread's init data: only known at run time.
-    const module: { default?: { titles?: FauxResponseStep[] } } = await import(choice.faux);
-    const steps = module.default?.titles;
-    if (steps === undefined) return undefined;
-    const faux = fauxProvider({ provider: FAUX_TITLES_PROVIDER, models: [{ id: "titles", name: "Faux titles" }] });
-    faux.setResponses(steps);
-    runtime.registerNativeProvider(faux.provider);
-    const model = faux.getModel();
-    return (context) => complete(session, model, context);
+    const module: { default?: { titles?: unknown } } = await import(choice.faux);
+    if (module.default?.titles !== true) return undefined;
   }
+  const session = host.session();
+  const runtime = session.modelRuntime;
   const current = session.model;
-  if (current === undefined || !runtime.hasConfiguredAuth(current.provider)) return undefined;
+  if (current === undefined || (await runtime.checkAuth(current.provider)) === undefined) return undefined;
   const model = smallModel(runtime.getModels(current.provider)) ?? current;
   return (context) => complete(session, model, context);
 }
@@ -263,8 +253,8 @@ async function complete(session: AgentSession, model: NonNullable<AgentSession["
     },
     { maxTokens: TITLE_MAX_TOKENS, signal: AbortSignal.timeout(TITLE_TIMEOUT_MS) },
   );
-  if (reply.stopReason === "error" || reply.stopReason === "aborted") {
-    throw new Error(reply.errorMessage ?? "the title model failed");
-  }
+  // Out of time: no title this time, quietly (the previous one stays).
+  if (reply.stopReason === "aborted") return undefined;
+  if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the title model failed");
   return reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 }

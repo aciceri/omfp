@@ -27,7 +27,10 @@ export const SessionOps = {
   bash: "session.bash",
   /** `null` → `SessionFacts`. */
   facts: "session.facts",
-  /** `{ context }` → `{ title: string | null }`: the model's raw answer, `null` when no model may title. */
+  /**
+   * `{ context }` → `{ title: string | null }`: the model's raw answer, `null` when no model may title or the call
+   * took longer than {@link TITLE_TIMEOUT_MS}. The kernel calls it with {@link TITLE_CALL_DEADLINE_MS}.
+   */
   title: "session.title",
 } as const;
 
@@ -61,6 +64,11 @@ export interface SessionFacts {
   thinkingLevel: string;
   usage: SessionUsage;
 }
+
+/** Longest a title's model call may take in the host; past it the host answers no title. */
+export const TITLE_TIMEOUT_MS = 120_000;
+/** The kernel's deadline of `session.title`: the model call's, plus room for the answer to come back. */
+export const TITLE_CALL_DEADLINE_MS = TITLE_TIMEOUT_MS + 10_000;
 
 /** The system prompt of a title (port of the Rust daemon's `titles::TITLE_INSTRUCTIONS`). */
 export const TITLE_INSTRUCTIONS =

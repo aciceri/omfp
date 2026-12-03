@@ -4,10 +4,12 @@
  * inside it); `terminal/<id>` carries the session's state, its bounded raw output (base64 chunks, at most 1 MiB) and
  * its exit; `terminals.input` / `resize` / `kill` drive it; `terminals.screen` answers the visible text from a small
  * VT emulator (`terminals/screen.ts`), long-polling for a change of revision. Sessions outlive windows and are killed
- * when the daemon stops. Input is never kept.
+ * when the daemon stops. Input is never kept. Their `$SHELL` is the user's login shell (`loginShell`), not the
+ * daemon's, which may be a dev shell's non-interactive bash.
  */
 
 import { statSync } from "node:fs";
+import { userInfo } from "node:os";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import type { StartTerminalParams, TerminalEvent, TerminalInfo, TerminalScreen, TerminalState } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
@@ -16,6 +18,26 @@ import type { EventLog } from "../kernel/event-log.ts";
 import { ulid } from "../kernel/ids.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Screen } from "./terminals/screen.ts";
+
+/**
+ * The user's login shell, as the password database has it (`lookup`), else `$SHELL`, else `/bin/sh`. A daemon started
+ * from `nix develop` has the dev shell's bash as `$SHELL`, which reads the user's `~/.bashrc` but lacks its features.
+ */
+export function loginShell(
+  lookup: () => string | null | undefined = () => userInfo().shell,
+  env: Record<string, string | undefined> = Bun.env,
+): string {
+  let shell: string | null | undefined;
+  try {
+    shell = lookup();
+  } catch {
+    // No password entry (a container's unknown uid): the environment says.
+  }
+  return (
+    [shell, env.SHELL].find((candidate) => candidate !== undefined && candidate !== null && candidate !== "") ??
+    "/bin/sh"
+  );
+}
 
 /** Raw output bytes a session keeps for new subscribers. */
 export const SCROLLBACK_BYTES = 1024 * 1024;
@@ -62,6 +84,7 @@ interface Session {
 
 export function install(k: KernelContext): void {
   const sessions = new Map<string, Session>();
+  const shell = loginShell();
   let closed = false;
 
   const require = (id: string): Session => {
@@ -163,7 +186,7 @@ export function install(k: KernelContext): void {
       // its own (with a shared object it stays in the daemon's group), which signals reach whole.
       process = Bun.spawn(["sh", "-c", request.command], {
         cwd,
-        env: { ...Bun.env, TERM: "xterm-256color", COLORTERM: "truecolor" },
+        env: { ...Bun.env, SHELL: shell, TERM: "xterm-256color", COLORTERM: "truecolor" },
         terminal: {
           cols: request.cols,
           rows: request.rows,

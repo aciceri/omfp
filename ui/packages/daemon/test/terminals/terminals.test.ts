@@ -3,6 +3,7 @@
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { ServerFrame, TerminalEvent, TerminalInfo, TerminalScreen, TerminalState } from "@omfp/protocol";
+import { loginShell } from "../../src/features/terminals.ts";
 import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
 
 let daemon: TestDaemon;
@@ -327,4 +328,27 @@ test("archiving a thread kills the terminals its agent started", async () => {
   await call("threads.archive", { threadId: thread.id });
 
   await exited(terminal.id);
+});
+
+// spec: TRM-203
+test("the login shell is the password database's, else $SHELL, else /bin/sh", () => {
+  expect(loginShell(() => "/usr/bin/fish", { SHELL: "/nix/store/x-bash/bin/bash" })).toBe("/usr/bin/fish");
+  expect(loginShell(() => "", { SHELL: "/bin/zsh" })).toBe("/bin/zsh");
+  expect(
+    loginShell(
+      () => {
+        throw new Error("no passwd entry");
+      },
+      { SHELL: "/bin/zsh" },
+    ),
+  ).toBe("/bin/zsh");
+  expect(loginShell(() => null, {})).toBe("/bin/sh");
+});
+
+// spec: TRM-203
+test("a terminal's $SHELL is the user's login shell, whatever the daemon's is", async () => {
+  const terminal = await start(`printf 'shell=%s;' "$SHELL"`);
+  await follow(terminal.id);
+  await exited(terminal.id);
+  expect(outputOf(terminal.id).toString()).toContain(`shell=${loginShell()};`);
 });

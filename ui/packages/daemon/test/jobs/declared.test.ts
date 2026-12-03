@@ -26,8 +26,8 @@ function view(state: JobsState, name: string): JobView {
   return found;
 }
 
-async function setup() {
-  const daemon = await jobsDaemon();
+async function setup(overrides: Parameters<typeof jobsDaemon>[0] = {}) {
+  const daemon = await jobsDaemon(overrides);
   const clock = new ManualClock(ORIGIN);
   const { declared, engine } = declaredOn(daemon.k, clock);
   const workspaceId = daemon.workspaceIds[0] ?? "";
@@ -224,4 +224,32 @@ test("a prompt job's settings apply to the thread it makes; a thread that cannot
     threadId: null,
     reason: "job odd: the model `no-provider` is not `provider/id`",
   });
+});
+
+// spec: DMN-326
+// spec: DMN-992
+test("a prompt service whose thread cannot start retries after its backoff and leaves no thread behind", async () => {
+  // The fake thread host refuses to start this model.
+  const s = await setup({ model: { provider: "fake", id: "fail-init" } });
+  s.declared.apply(
+    s.workspaceId,
+    registry({ watcher: job({ prompt: { text: "watch", thread: "new" }, trigger: "service" }) }),
+  );
+  await untilLog(s.log, "the first start to fail", (state) => view(state, "watcher").status === "waiting");
+  expect(view(s.log.state, "watcher")).toMatchObject({
+    nextAt: ORIGIN + BACKOFF_FIRST_MS,
+    lastRun: { status: "failed", threadId: null },
+  });
+  expect(s.declared.runs(s.workspaceId, "watcher", undefined, undefined).runs).toHaveLength(1);
+  expect(s.k.threads.list()).toEqual([]);
+
+  s.clock.advance(BACKOFF_FIRST_MS);
+  await untilLog(
+    s.log,
+    "the retry to fail",
+    () => s.declared.runs(s.workspaceId, "watcher", undefined, undefined).runs.length === 2,
+  );
+  await untilLog(s.log, "the next backoff", (state) => view(state, "watcher").status === "waiting");
+  expect(view(s.log.state, "watcher").nextAt).toBe(s.clock.now() + 2 * BACKOFF_FIRST_MS);
+  expect(s.k.threads.list()).toEqual([]);
 });

@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { DialogRequest, ThreadEvent } from "@omfp/core";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
-import { Dialogs } from "../../src/pi/features/tools/interactions.ts";
+import { Cards, Dialogs } from "../../src/pi/features/tools/interactions.ts";
 
 function host(events: ThreadEvent[]): ThreadHostContext {
   return { emit: (event: ThreadEvent) => events.push(event) } as unknown as ThreadHostContext;
@@ -68,4 +68,19 @@ test("an aborted or timed-out dialog is withdrawn with interaction_cancelled", a
   expect(lastRequest(events)).toMatchObject({ method: "select", timeout: 0 });
   expect(await picked).toBeUndefined();
   expect(events.at(-1)?.kind).toBe("interaction_cancelled");
+});
+
+// spec: AGT-346
+test("a card wait whose call was aborted before it began ends at once and waits for no answer", async () => {
+  const cards = new Cards();
+  const controller = new AbortController();
+  controller.abort();
+  expect(await cards.wait("call_1", controller.signal, undefined)).toBeUndefined();
+  expect(() => cards.answer({ toolCallId: "call_1", answer: { kind: "cancel" } })).toThrow("no omfp_card call");
+  // An abort during the wait ends it too, and the card no longer waits.
+  const live = new AbortController();
+  const waiting = cards.wait("call_2", live.signal, undefined);
+  live.abort();
+  expect(await waiting).toBeUndefined();
+  expect(() => cards.answer({ toolCallId: "call_2", answer: { kind: "cancel" } })).toThrow("no omfp_card call");
 });

@@ -1,9 +1,11 @@
 /**
- * Approvals, kernel side (decision 7, DMN-952..DMN-955): each thread has an approval mode (`ApprovalMode`, default
+ * Approvals, kernel side (decision 7, DMN-952..DMN-956): each thread has an approval mode (`ApprovalMode`, default
  * `yolo`), kept in the table `thread_approvals`; before every tool call the thread's host asks `approvals.decide`
- * (its own thread only), which answers the mode and the decision of the workspace's `tool/before` hooks
- * (`workspace.tool_before`; `allow` without hooks, without asking the workspace host). A hook that fails denies the
- * call: a broken guard never lets a call through. The host applies both (`pi/features/approvals.ts`).
+ * (its own thread only), which answers the mode and the decision of the workspace's `tool/before` hooks, asked of the
+ * workspace host itself (`workspace.tool_before`, the host started first when it is down): the kernel's copy of the
+ * registry is empty while the host is down, so it cannot tell a workspace without hooks from one it cannot reach. A
+ * hook that fails, or a host that cannot answer, denies the call: a broken guard never lets a call through. The host
+ * applies both (`pi/features/approvals.ts`).
  *
  * The mode is set with `rememberApprovalMode`, which the owners of `threads.create` and `threads.update`
  * (`approvalMode`) call, and read with `approvalMode` (`thread.session`'s `approvalMode`).
@@ -62,7 +64,6 @@ export function install(k: KernelContext): void {
     }
     const thread = k.threads.require(threadId);
     const mode = approvalMode(k, threadId);
-    if (thread.workspace.registry.toolHooks.length === 0) return { mode, decision: "allow" };
     const toolCall: ToolCall = { threadId, tool: params.string("tool"), args: params.raw("args") ?? null };
     try {
       const decision = (await k.workspaces.call(
@@ -75,7 +76,7 @@ export function install(k: KernelContext): void {
         : { mode, decision };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return { mode, decision: "deny", reason: `the workspace's tool/before hook failed: ${message}` };
+      return { mode, decision: "deny", reason: `the workspace's tool/before hooks could not decide: ${message}` };
     }
   });
 }

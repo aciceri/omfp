@@ -660,16 +660,26 @@ export class DeclaredJobs {
       case "run":
         return this.#startCode(space, name, run, generation);
       default:
-        this.#release(space, name, run);
+        this.#release(space, name, run, generation);
         throw new RpcFailure("internal", `job ${name} has no action`);
     }
   }
 
-  /** Clears a job's `starting` mark when its start gave up, then reconciles a job changed meanwhile (DMN-322). */
-  #release(space: Space, name: string, run: RunInfo): void {
+  /**
+   * Clears a job's `starting` mark when its start gave up (DMN-324): a job changed meanwhile is reconciled at once
+   * (DMN-322), an unchanged service restarts after its backoff as after a failed run (DMN-326).
+   */
+  #release(space: Space, name: string, run: RunInfo, generation: number): void {
     space.starting.delete(name);
     this.#publish(space, name);
-    this.#afterEnd(space, name, run, "replace");
+    const gaveUp: RunInfo = { ...run, status: "failed", endedAt: this.#clock.now() };
+    this.#afterEnd(space, name, gaveUp, this.#changedSince(space, name, generation));
+  }
+
+  /** `replace` when the job's definition changed since `generation` (a start under it must start again). */
+  #changedSince(space: Space, name: string, generation: number): Kill | undefined {
+    const entry = space.jobs.get(name);
+    return entry !== undefined && entry.generation !== generation ? "replace" : undefined;
   }
 
   /** Records `run` as `skipped` for `reason`, started and ended now (DMN-324, DMN-328). */
@@ -781,11 +791,11 @@ export class DeclaredJobs {
     }
     if (thread !== undefined && isBusy(thread)) {
       if (manual) {
-        this.#release(space, name, run);
+        this.#release(space, name, run, generation);
         throw new RpcFailure("conflict", `the thread of job ${name} is busy`);
       }
       const skipped = this.#skip(space, name, { ...run, threadId: thread.id }, "busy");
-      this.#release(space, name, run);
+      this.#release(space, name, run, generation);
       return skipped;
     }
     const created = thread === undefined;
@@ -798,27 +808,24 @@ export class DeclaredJobs {
     const started: RunInfo = { ...run, threadId: thread.id };
     const outcome = this.#follow(thread);
     try {
-      try {
-        await thread.start();
-        if (created) await this.#applySettings(space, name, thread, prompt);
-      } catch (error) {
-        // A thread that cannot start, or not with the job's settings, is not created (DMN-211).
-        if (created) this.#k.threads.remove(thread.id);
-        throw error;
-      }
+      await thread.start();
+      if (created) await this.#applySettings(space, name, thread, prompt);
       await thread.prompt({ text: prompt.text });
     } catch (error) {
       outcome.stop();
+      // A thread the run made that cannot start, take the job's settings or its prompt is not kept (DMN-211): a
+      // failing job leaves no thread behind per attempt.
+      if (created) this.#k.threads.remove(thread.id);
       const failed: RunInfo = {
         ...started,
-        threadId: this.#k.threads.get(thread.id) === undefined ? null : thread.id,
+        threadId: created ? null : thread.id,
         status: "failed",
         endedAt: this.#clock.now(),
         reason: toErrorBody(error).message,
       };
       this.#recordEnded(space, name, failed, true);
-      // The job may have become a service meanwhile: it starts now (DMN-322).
-      this.#afterEnd(space, name, failed, "replace");
+      // A service restarts after its backoff (DMN-326), or at once when it changed meanwhile (DMN-322).
+      this.#afterEnd(space, name, failed, this.#changedSince(space, name, generation));
       if (manual) throw error;
       return failed;
     }

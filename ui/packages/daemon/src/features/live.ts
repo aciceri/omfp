@@ -37,11 +37,12 @@ export function install(k: KernelContext): void {
     const voice = params.optionalString("voice") ?? DEFAULT_VOICE;
     if (sdpOffer.trim() === "") throw params.invalid("`sdpOffer` must not be empty");
     if (call.connection === null) throw new RpcFailure("bad_request", "live voice is opened by a window");
+    await thread.hydrate();
+    // Checked after the await and taken before the next one, so two concurrent connects never both get the slot.
     const running = calls.get(thread.id);
     if (running !== undefined) {
       throw new RpcFailure("conflict", `a live session is already running on this thread (${running.owner.client})`);
     }
-    await thread.hydrate();
     const workspace = k.workspaces.dto(thread.workspace);
     const about = { workspace: workspace.name, folder: workspace.path, folders: workspace.folders.map((f) => f.name) };
     const live = new LiveCall(

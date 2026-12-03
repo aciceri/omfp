@@ -15,6 +15,7 @@ import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { approvalMode, isApprovalMode, rememberApprovalMode } from "../approvals.ts";
 import { agentJobsOf } from "../jobs.ts";
+import { hasPendingWork } from "../lifecycle.ts";
 import { messageEntry, newestSessionFile } from "../search.ts";
 import { deleteArchivedAfterMs } from "../settings.ts";
 import { writeFork } from "./fork.ts";
@@ -165,9 +166,13 @@ function reorder(k: KernelContext, threadId: string, workspaceId?: string, befor
   }
   order.splice(at, 0, thread);
   if (to !== from) {
-    // Its agent must not lose a turn or a dialog to the move (DMN-1069).
-    if (!thread.state.settled || thread.state.interactions.length > 0) {
-      throw new RpcFailure("conflict", `thread ${threadId} is working or waiting on a dialog: it cannot move now`);
+    // The move stops its host: its agent must not lose a turn, a dialog, or work its host still runs for it — a
+    // subagent runs in the same worker (DMN-1069).
+    if (hasPendingWork(k, thread) || thread.state.interactions.length > 0) {
+      throw new RpcFailure(
+        "conflict",
+        `thread ${threadId} is working, waiting on a dialog or running subagents or jobs: it cannot move now`,
+      );
     }
     k.threads.move(threadId, to, at);
     renumber(k, siblings(k, from));

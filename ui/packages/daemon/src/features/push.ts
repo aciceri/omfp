@@ -171,9 +171,10 @@ interface Shown {
 }
 
 function shown(thread: ThreadRuntime): Shown {
-  const { process, settled, interactions } = thread.state;
+  const { process, settled } = thread.state;
   return {
-    attention: interactions.length > 0,
+    // A pending dialog or an `omfp_card` call waiting for its answer, as the windows see it.
+    attention: thread.needsAttention,
     failed: process.state === "failed",
     settled,
     running: process.state === "running",

@@ -170,6 +170,27 @@ test("a window's offer is relayed, the voice's request reaches the thread and th
   });
 });
 
+// spec: DMN-101
+test("two windows connecting at once: one gets the call, the other a conflict", async () => {
+  const other = await RawSocket.ready(daemon.daemon);
+  // A thread nobody subscribed to: its transcript is not read yet, so both connects wait for it.
+  const index = resultOf(await socket.request("threads.list", {})) as { threads: { workspaceId: string }[] };
+  const { id: fresh } = resultOf(
+    await socket.request("threads.create", { workspace: { id: index.threads[0]?.workspaceId } }),
+  ) as { id: string };
+  const answers = await Promise.all([
+    socket.request("thread.live_connect", { threadId: fresh, sdpOffer: "first" }),
+    other.request("thread.live_connect", { threadId: fresh, sdpOffer: "second" }),
+  ]);
+  expect(answers.map((answer) => answer.ok).sort()).toEqual([false, true]);
+  expect(answers.find((answer) => !answer.ok)).toMatchObject({ error: { code: "conflict" } });
+  expect(realtime.offers).toHaveLength(1);
+  // The one call is the one `thread.live_stop` ends.
+  resultOf(await socket.request("thread.live_stop", { threadId: fresh }));
+  await within("the sideband to close", realtime.closed.promise);
+  other.close();
+});
+
 // spec: DMN-103
 test("closing the window that opened the call ends it", async () => {
   const other = await RawSocket.ready(daemon.daemon);

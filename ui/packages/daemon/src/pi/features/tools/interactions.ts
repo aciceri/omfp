@@ -111,9 +111,13 @@ export class Cards {
     signal: AbortSignal | undefined,
     timeoutMs: number | undefined,
   ): Promise<CardAnswer | undefined> {
+    // An abort before the wait (e.g. while the card's code compiled) fires no `abort` event any more.
+    if (signal?.aborted) return Promise.resolve(undefined);
     const { promise, resolve } = Promise.withResolvers<CardAnswer | undefined>();
     const stop = () => {
       this.#waiting.delete(toolCallId);
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       resolve(undefined);
     };
     const timer = timeoutMs === undefined ? undefined : setTimeout(stop, timeoutMs);

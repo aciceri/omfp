@@ -22,6 +22,8 @@ export const REPLAY_EVENTS = 4096;
 export const FINISHED_KEPT = 32;
 /** How long a job's shell has after SIGTERM before its group gets SIGKILL. */
 export const KILL_GRACE_MS = 2_000;
+/** How often a killed job is checked for an exited shell and an empty group. */
+const LEFTOVER_POLL_MS = 50;
 /**
  * How long `close` waits for a killed job's outputs to close after its SIGKILL: a process that left the group (`setsid`)
  * may hold them open for ever.
@@ -207,15 +209,30 @@ class Entry implements Job {
     }
   }
 
-  /** SIGTERM now, SIGKILL {@link KILL_GRACE_MS} later unless the shell exited and the group emptied (DMN-081). */
-  terminate(): void {
-    if (this.finished || (this.shellExited && !this.groupAlive())) return;
-    this.killed = true;
+  /**
+   * SIGTERM to the group now, SIGKILL {@link KILL_GRACE_MS} later unless the shell exited and the group emptied
+   * meanwhile (DMN-081); resolves then. A finished job whose group still has members (a child it left in the
+   * background) is signalled the same way; a job whose group is empty is not signalled at all.
+   */
+  terminate(): Promise<void> {
+    if (this.group === undefined || (this.shellExited && !this.groupAlive())) return Promise.resolve();
+    // A finished job keeps how it ended; only its leftovers go.
+    if (!this.finished) this.killed = true;
     this.signal("SIGTERM");
-    const timer = setTimeout(() => {
-      if (!this.shellExited || this.groupAlive()) this.signal("SIGKILL");
-    }, KILL_GRACE_MS);
-    timer.unref?.();
+    const deadline = Date.now() + KILL_GRACE_MS;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const check = () => {
+      if (this.shellExited && !this.groupAlive()) {
+        resolve();
+      } else if (Date.now() >= deadline) {
+        this.signal("SIGKILL");
+        resolve();
+      } else {
+        setTimeout(check, LEFTOVER_POLL_MS);
+      }
+    };
+    setTimeout(check, LEFTOVER_POLL_MS);
+    return promise;
   }
 }
 
@@ -304,7 +321,7 @@ export class JobEngine {
     this.#jobs.set(info.id, entry);
     if (old !== undefined) {
       this.#forget(old.id);
-      old.terminate();
+      void old.terminate();
     }
     void this.#follow(entry, shell, spec.onExit);
     return info;
@@ -350,38 +367,42 @@ export class JobEngine {
   kill(id: string): void {
     const entry = this.#jobs.get(id);
     if (entry === undefined) throw new RpcFailure("not_found", `job ${id} not found`);
-    entry.terminate();
+    void entry.terminate();
   }
 
-  /** Kills the running jobs of a workspace (DMN-081) and resolves once they finished. */
+  /** Kills the jobs of a workspace that still have processes (DMN-081) and resolves once they finished. */
   async killWorkspace(workspaceId: string): Promise<void> {
-    const running = [...this.#jobs.values()].filter(
-      (entry) => entry.workspaceId === workspaceId && entry.group !== undefined && !entry.finished,
-    );
-    for (const entry of running) entry.terminate();
-    await Promise.all(running.map((entry) => entry.ended));
+    const alive = this.#alive().filter((entry) => entry.workspaceId === workspaceId);
+    await Promise.all(alive.map(async (entry) => Promise.all([entry.terminate(), entry.ended])));
   }
 
-  /** Kills the running jobs the agents of `threadIds` started (DMN-162). */
+  /** Kills the jobs the agents of `threadIds` started that still have processes (DMN-162). */
   killStartedBy(threadIds: readonly string[]): void {
-    for (const entry of this.#jobs.values()) {
-      if (entry.startedBy !== undefined && threadIds.includes(entry.startedBy)) entry.terminate();
+    for (const entry of this.#alive()) {
+      if (entry.startedBy !== undefined && threadIds.includes(entry.startedBy)) void entry.terminate();
     }
   }
 
   /**
-   * At shutdown: no job starts any more, every running one is killed (SIGTERM, then SIGKILL after
-   * {@link KILL_GRACE_MS}); resolves once they ended, or {@link CLOSE_OUTPUTS_MS} after the SIGKILL at most (DMN-005).
+   * At shutdown: no job starts any more, every job that still has processes — running, or finished with leftovers
+   * in its group — is killed (SIGTERM, then SIGKILL after {@link KILL_GRACE_MS}); resolves once they ended, or
+   * {@link CLOSE_OUTPUTS_MS} after the SIGKILL at most (DMN-005).
    */
   async close(): Promise<void> {
     this.#closed = true;
-    const running = [...this.#jobs.values()].filter((entry) => entry.group !== undefined && !entry.finished);
-    for (const entry of running) entry.terminate();
-    if (running.length === 0) return;
+    const alive = this.#alive();
+    if (alive.length === 0) return;
     const { promise: late, resolve } = Promise.withResolvers<void>();
     const timer = setTimeout(resolve, KILL_GRACE_MS + CLOSE_OUTPUTS_MS);
-    await Promise.race([Promise.all(running.map((entry) => entry.ended)), late]);
+    await Promise.race([Promise.all(alive.map((entry) => Promise.all([entry.terminate(), entry.ended]))), late]);
     clearTimeout(timer);
+  }
+
+  /** The jobs with processes: running ones, and finished ones whose group still has members. */
+  #alive(): Entry[] {
+    return [...this.#jobs.values()].filter(
+      (entry) => entry.group !== undefined && (!entry.finished || entry.groupAlive()),
+    );
   }
 
   #log(info: JobInfo): EventLog<JobEvent, JobTopic> {

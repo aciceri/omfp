@@ -3,7 +3,7 @@
  * it announces three methods: `echo` (answers its call with the workspace and the params), `fail` (answers
  * `conflict`) and `kernel` (calls the protocol method `params.method` with `params.params` through `kernel.call`, as
  * `init.ts` code would). An eval answers its code back. It loads no init file: a user init file it was given is
- * reported as failed to load.
+ * reported as failed to load. It declares no `tool/before` hook: every tool call is allowed.
  */
 
 import {
@@ -49,6 +49,8 @@ endpoint.handle(WorkspaceMethods.call, (params) => {
   if (call.method === "kernel") return endpoint.call(KernelMethodsForWorkspaces.call, call.params as KernelCall);
   return { workspaceId, method: call.method, params: call.params };
 });
+
+endpoint.handle(WorkspaceMethods.toolBefore, () => "allow");
 
 endpoint.handle(
   WorkspaceMethods.eval,

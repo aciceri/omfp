@@ -2,20 +2,25 @@
  * New MCP servers without asking for a restart (DMN-1097): a thread's session loads its workspace's servers when its
  * host starts, so the daemon remembers what they were then (`fingerprint`: the servers' names and entries) and checks
  * every running thread each second. When they changed (a config file edited, an init file declaring other servers),
- * the thread's host restarts on the same session once the thread is idle: at once when it is, else as soon as it
- * settles with nothing waiting for the user.
+ * the thread's host restarts on the same session once the thread is idle (`reloadable`): at once when it is, else as
+ * soon as it gets there. Subagents live in the thread's worker and background jobs wake its agent when they end, so a
+ * restart waits for them as the idle reaper does.
  */
 
 import type { KernelContext } from "../../kernel/context.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../../kernel/workspaces.ts";
+import { hasPendingWork } from "../lifecycle.ts";
 
 /** How often running threads are checked. */
 const CHECK_MS = 1_000;
 
-/** Idle: running, settled, nothing waiting for the user. */
-function idle(thread: ThreadRuntime): boolean {
-  return thread.hostState === "running" && thread.state.settled && thread.state.interactions.length === 0;
+/**
+ * Whether a restart loses nothing: the host runs, the agent is settled with no subagent or background job running,
+ * and nothing waits for the user (a dialog or a waiting card).
+ */
+export function reloadable(k: KernelContext, thread: ThreadRuntime): boolean {
+  return thread.hostState === "running" && !thread.needsAttention && !hasPendingWork(k, thread);
 }
 
 export function installReload(k: KernelContext, fingerprint: (workspace: WorkspaceRuntime) => Promise<string>): void {
@@ -48,7 +53,7 @@ export function installReload(k: KernelContext, fingerprint: (workspace: Workspa
       }
       return;
     }
-    if (due.has(thread.id) && idle(thread)) restart(thread);
+    if (due.has(thread.id) && reloadable(k, thread)) restart(thread);
   });
 
   let checking = false;
@@ -59,7 +64,12 @@ export function installReload(k: KernelContext, fingerprint: (workspace: Workspa
       const prints = new Map<WorkspaceRuntime, Promise<string>>();
       for (const [id, print] of loaded) {
         const thread = k.threads.get(id);
-        if (thread === undefined || thread.hostState !== "running" || restarting.has(id) || due.has(id)) continue;
+        if (thread === undefined || thread.hostState !== "running" || restarting.has(id)) continue;
+        if (due.has(id)) {
+          // A background job's end is no event of the thread: due threads are retried here too.
+          if (reloadable(k, thread)) restart(thread);
+          continue;
+        }
         const workspace = thread.workspace;
         let now = prints.get(workspace);
         if (now === undefined) {
@@ -67,7 +77,7 @@ export function installReload(k: KernelContext, fingerprint: (workspace: Workspa
           prints.set(workspace, now);
         }
         if ((await now) === print) continue;
-        if (idle(thread)) restart(thread);
+        if (reloadable(k, thread)) restart(thread);
         else due.add(id);
       }
     } catch (error) {

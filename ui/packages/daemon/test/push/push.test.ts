@@ -45,7 +45,7 @@ async function pushes(count: number): Promise<Received[]> {
   return received;
 }
 
-/** Test methods: set the caller's focus, push through `pushToDevices`, set `[ui] notifications`. */
+/** Test methods: set the caller's focus, push through `pushToDevices`, set `[ui] notifications`, a waiting card. */
 const probe: Feature = {
   install(k: KernelContext) {
     k.methods.define("test.focus", (params, call) => {
@@ -62,6 +62,20 @@ const probe: Feature = {
     k.methods.define("test.never", () => {
       const settings = k.index.state.settings;
       k.index.setSettings({ ...settings, ui: { ...settings.ui, notifications: "never" } });
+      return {};
+    });
+    // What a thread's host sends while an `omfp_card` call waits for its answer.
+    k.methods.define("test.card", (params) => {
+      const thread = k.threads.require(new Params("test.card", params).string("threadId"));
+      thread.push({
+        kind: "pi",
+        event: {
+          type: "tool_execution_update",
+          toolCallId: "card-1",
+          toolName: "omfp_card",
+          partialResult: { content: [], details: { status: "waiting" } },
+        },
+      });
       return {};
     });
   },
@@ -163,6 +177,22 @@ test("a thread finishing its turn is pushed while no window has the focus", asyn
     url: `/#thread=${thread.id}`,
     threadId: thread.id,
   });
+});
+
+// spec: DMN-916
+test("a card waiting for the user is pushed as needing them", async () => {
+  const listed = resultOf(await socket.request("workspaces.list", {})) as { workspaces: { id: string }[] };
+  const thread = await call<{ id: string }>("threads.create", { workspace: { id: listed.workspaces[0]?.id } });
+  let before = received.length;
+  await call("thread.prompt", { threadId: thread.id, text: "ask me" });
+  await pushes(before + 1);
+
+  before = received.length;
+  await call("test.card", { threadId: thread.id });
+
+  const [push] = (await pushes(before + 1)).slice(before);
+  const message = JSON.parse((await decrypt(phone.keys, phone.auth, push?.body ?? new Uint8Array())) ?? "null");
+  expect(message).toMatchObject({ body: "needs you", threadId: thread.id });
 });
 
 // spec: DMN-916, DMN-919

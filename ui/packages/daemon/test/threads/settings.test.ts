@@ -300,6 +300,35 @@ test("agents.jobs and agents.subagents take whole-number knobs, no switch, merge
   });
 });
 
+// spec: DMN-1203
+// spec: DMN-1228
+test("threads, daemon and ui values are checked key by key; null restores a default", () => {
+  expect(() => checkSettings({ threads: { autoResume: "yes" } })).toThrow("`threads.autoResume` must be true or false");
+  expect(() => checkSettings({ threads: { autoResumeCrashLimit: -1 } })).toThrow(
+    "`threads.autoResumeCrashLimit` must be a whole number from 0",
+  );
+  expect(() => checkSettings({ threads: { autoResumeCrashWindowMinutes: 0 } })).toThrow(
+    "`threads.autoResumeCrashWindowMinutes` must be a whole number from 1",
+  );
+  expect(() => checkSettings({ threads: { resume: true } })).toThrow(
+    "unknown key `threads.resume`: it takes autoResume, autoResumeCrashLimit, autoResumeCrashWindowMinutes",
+  );
+  expect(() => checkSettings({ threads: [] })).toThrow("`threads` must be an object");
+  expect(
+    checkSettings({
+      threads: { autoResume: true, autoResumeCrashLimit: 0, autoResumeCrashWindowMinutes: null, other: undefined },
+    }),
+  ).toEqual({ threads: { autoResume: true, autoResumeCrashLimit: 0, autoResumeCrashWindowMinutes: null } });
+  expect(() => checkSettings({ daemon: { deleteArchivedAfter: 7 } })).toThrow(
+    '`daemon.deleteArchivedAfter` must be a string like "7d", or "never"',
+  );
+  expect(() => checkSettings({ daemon: { keep: "7d" } })).toThrow("unknown key `daemon.keep`");
+  expect(checkSettings({ daemon: { deleteArchivedAfter: "007d" } })).toEqual({ daemon: { deleteArchivedAfter: "7d" } });
+  expect(checkSettings({ daemon: { deleteArchivedAfter: null } })).toEqual({ daemon: { deleteArchivedAfter: null } });
+  expect(() => checkSettings({ ui: { showXdevNotices: "no" } })).toThrow("`ui.showXdevNotices` must be true or false");
+  expect(() => checkSettings({ agents: { depth: 2 } })).toThrow("unknown key `agents.depth`");
+});
+
 /** The `host settings` replies of the fake thread `threadId`, parsed, once `done` holds for them. */
 async function hostReplies(
   kernel: KernelContext,

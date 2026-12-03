@@ -13,6 +13,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { mutate } from "./mutate.ts";
 
@@ -117,27 +118,27 @@ export function shard(targets: Target[], index: number, count: number): Target[]
   return targets.filter((target) => owner.get(target) === index);
 }
 
-if (import.meta.main) {
-  const { values } = parseArgs({
-    options: { jobs: { type: "string", default: "4" }, shard: { type: "string", default: "1/1" } },
-  });
-  const [, index = 0, count = 0] = /^(\d+)\/(\d+)$/.exec(values.shard)?.map(Number) ?? [];
-  if (index < 1 || index > count) {
-    console.error(`--shard ${values.shard}: expected i/n with 1 ≤ i ≤ n`);
-    process.exit(2);
-  }
+/** `--shard`'s `i/n`; `undefined` unless it is two numbers with 1 ≤ i ≤ n. */
+export function parseShard(spec: string): { index: number; count: number } | undefined {
+  const [, index = 0, count = 0] = /^(\d+)\/(\d+)$/.exec(spec)?.map(Number) ?? [];
+  return index < 1 || index > count ? undefined : { index, count };
+}
+
+/**
+ * Mutates each of `targets` (paths relative to `root`, `jobs` mutants at a time) and prints through `log` its score
+ * and survivors; resolves whether every module reached its floor and its tests passed without a mutant.
+ */
+export async function gate(
+  targets: Target[],
+  { root, jobs }: { root: string; jobs: number },
+  log: (line: string) => void = console.log,
+): Promise<boolean> {
   let failed = false;
-  for (const target of shard(TARGETS, index, count)) {
-    const lines = readFileSync(target.file, "utf8").split("\n");
-    const result = await mutate({
-      root: process.cwd(),
-      file: target.file,
-      tests: target.tests,
-      jobs: Number(values.jobs),
-      timeoutMs: 0,
-    });
+  for (const target of targets) {
+    const lines = readFileSync(join(root, target.file), "utf8").split("\n");
+    const result = await mutate({ root, file: target.file, tests: target.tests, jobs, timeoutMs: 0 });
     if (result === undefined) {
-      console.log(`${target.file}: the tests fail without any mutant (bun test ${target.tests.join(" ")}) FAIL`);
+      log(`${target.file}: the tests fail without any mutant (bun test ${target.tests.join(" ")}) FAIL`);
       failed = true;
       continue;
     }
@@ -145,7 +146,7 @@ if (import.meta.main) {
     const passed = percent >= target.min;
     failed ||= !passed;
     const survivors = result.outcomes.filter((outcome) => outcome === "survived").length;
-    console.log(
+    log(
       `${target.file}: ${Math.floor(percent * 100) / 100}% of ${result.mutants.length} mutants killed, ` +
         `${survivors} survived (min ${target.min}%)${passed ? "" : " FAIL"}`,
     );
@@ -153,8 +154,21 @@ if (import.meta.main) {
       if (result.outcomes[index] !== "survived") continue;
       const shown =
         mutant.replacement === "" ? `drop ${mutant.original}` : `${mutant.original} → ${mutant.replacement}`;
-      console.log(`  survived: ${target.file}:${mutant.line}  ${shown}  | ${lines[mutant.line - 1]?.trim()}`);
+      log(`  survived: ${target.file}:${mutant.line}  ${shown}  | ${lines[mutant.line - 1]?.trim()}`);
     }
   }
-  process.exitCode = failed ? 1 : 0;
+  return !failed;
+}
+
+if (import.meta.main) {
+  const { values } = parseArgs({
+    options: { jobs: { type: "string", default: "4" }, shard: { type: "string", default: "1/1" } },
+  });
+  const share = parseShard(values.shard);
+  if (share === undefined) {
+    console.error(`--shard ${values.shard}: expected i/n with 1 ≤ i ≤ n`);
+    process.exit(2);
+  }
+  const targets = shard(TARGETS, share.index, share.count);
+  process.exitCode = (await gate(targets, { root: process.cwd(), jobs: Number(values.jobs) })) ? 0 : 1;
 }

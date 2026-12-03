@@ -5,8 +5,6 @@ import { CallError } from "@omfp/client";
 import type { AuthProvider } from "@omfp/protocol";
 import { errorMessage } from "../../src/sdk/actions.ts";
 import {
-  importedSummary,
-  importOffer,
   loginCompletions,
   loginProblem,
   logoutCompletions,
@@ -127,25 +125,5 @@ describe("login completions and outcomes", () => {
       true,
       false,
     ]);
-  });
-
-  // spec: UI-505, UI-506
-  test("copying omp's logins names their providers and adds the OAuth caveat only for browser logins", () => {
-    const keys = [
-      { providerId: "anthropic", oauth: false },
-      { providerId: "openai", oauth: false },
-    ];
-    const caveat = "A browser login then lives in both apps: if one of them gets signed out, log in there again.";
-    expect(importOffer(keys)).toEqual({
-      button: "Use my pi logins (anthropic, openai)",
-      note: "Copies only pi's logins, nothing else.",
-    });
-    expect(importedSummary(keys)).toBe("Copied pi's logins: anthropic, openai");
-    const browser = [{ providerId: "openai-codex", oauth: true }];
-    expect(importOffer(browser)).toEqual({
-      button: "Use my pi logins (openai-codex)",
-      note: `Copies only pi's logins, nothing else. ${caveat}`,
-    });
-    expect(importedSummary(browser)).toBe(`Copied pi's logins: openai-codex. ${caveat}`);
   });
 });

@@ -32,13 +32,10 @@ daemon, e.g. `just serve-next --listen 127.0.0.1:7415`. `just --list` shows the 
 
 pi needs a model it can use: a provider it is logged in to, or an API key. omfp keeps its own logins, in pi's format,
 in `<data>/pi-agent/auth.json`, shared by every thread and window; it never reads or writes standalone pi's
-`~/.pi/agent` except to copy logins when you ask.
+`~/.pi/agent`.
 
 - `:login` opens the provider picker (`:login anthropic` skips it); finish in the browser, or paste the code the
   provider's page shows. `:logout <provider>` removes omfp's stored credentials of that provider.
-- **Already using pi?** The welcome offers *Use my pi logins*, and `:import-logins` does the same at any time: it copies
-  the provider logins of `~/.pi/agent/auth.json` into omfp's file. A browser (OAuth) login then lives in both apps: a
-  provider that rotates refresh tokens may sign one of them out later, and you log in there again.
 - An API key in the daemon's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, …) works too.
 
 New threads use Anthropic's Claude Opus 5.5 unless the daemon gets `--model <provider/id>`; each thread's header
@@ -70,12 +67,6 @@ Without an init file, or while it declares no view, the window shows the default
 files again (`:reload-init all` every workspace's), undoing everything the previous run declared first, so reloading
 twice is the same as once. A failing file shows its error and declares nothing. Agents edit init files and reload them
 the same way; the full reference is `omfp://docs/widgets`, which every agent can read (ask yours).
-
-**Coming from the earlier omfp:** `:import-workspace <folder>` makes a new workspace from an old workspace folder:
-links to its repositories and other top-level entries, and an `.omfp/init.ts` generated from its `views.json`,
-`keymap.json`, `jobs.json`, widgets and window `init.ts` (scheduled jobs and services start disabled, since the old
-daemon still runs them). `:import-settings` copies the old `[ui]` and `[keymap]` settings and `theme.css` where
-omfp-next has none. Both only read the old files.
 
 ## MCP servers
 
@@ -150,7 +141,7 @@ package; a stop marks the turns it cuts, and their threads offer Resume.
 ## First run
 
 A fresh omfp is logged in nowhere, so no thread can start yet: the window welcomes you with **Log in to a provider**
-(or type `:login`), and offers your standalone pi's logins when it finds some (see [Logging in](#logging-in)).
+(or type `:login`; see [Logging in](#logging-in)).
 
 omfp has no provider code of its own: pi runs every login and talks to the models. A ChatGPT or Claude plan or an API
 key works if pi supports it; whether your provider's terms allow that use is between you and your provider.

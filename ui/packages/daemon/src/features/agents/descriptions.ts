@@ -20,8 +20,6 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Files across the workspace folder and its git working trees: strict name/path lookup or fuzzy path search (DMN-092).",
   "workspaces.write_file": "Writes a file of a workspace unless it changed since it was read (DMN-090).",
   "workspaces.reorder": "Puts a workspace just before another in the left column, or last (PRT-170, DMN-281).",
-  "workspaces.import":
-    "Makes a new workspace from a workspace folder of the old omfp: links to its folders, its views, keys, jobs (disabled), widgets and window code in a generated `.omfp/init.ts` (DMN-1140).",
   "threads.create": "Creates a thread in an existing or a new workspace.",
   "threads.update": "Renames a thread or changes its approval mode.",
   "threads.reorder":
@@ -77,8 +75,6 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "theme.set": "Replaces the user's theme CSS; `null` restores the built-in themes (DMN-075).",
   "settings.get": "The UI settings of the config file (DMN-009, UI-097).",
   "settings.set": "Merges UI settings into the config file, written back with its comments (DMN-009).",
-  "settings.import":
-    "Copies the old omfp's `[ui]`/`[keymap]` settings and `theme.css` into this daemon's config folder where they are absent (DMN-1145).",
   "views.set": "Writes the workspace's views manifest, `.omfp/views.json` (DMN-083).",
   "widgets.copy": "Copies a built-in or user widget into the workspace's `.omfp/widgets/` (DMN-087).",
   "widgets.state_set": "Stores one key of a widget instance's state (DMN-086).",
@@ -144,8 +140,6 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Logs pi in to a provider; the flow (the URL to open, progress, a code to paste) goes to the calling window as `login_*` window requests (PRT-130, PRT-131).",
   "auth.login_cancel": "Cancels the running login, if any; its `auth.login` fails (PRT-132).",
   "auth.logout": "Removes every credential pi stored for a provider (PRT-133).",
-  "auth.importable": "The provider logins standalone pi holds that omfp could copy into its own profile (PRT-136).",
-  "auth.import": "Copies standalone pi's provider logins into omfp's own profile with pi's export/import (PRT-137).",
   "oauth.callback":
     "Relays the address a browser ended on after an OAuth sign-in pi started (a thread's `/mcp reauth`, else the running login) to pi's loopback callback listener on the daemon's host (PRT-212, DMN-340..DMN-342).",
 };

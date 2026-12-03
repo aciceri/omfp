@@ -10,7 +10,6 @@ import * as approvals from "./approvals.ts";
 import * as auth from "./auth.ts";
 import * as files from "./files.ts";
 import * as history from "./history.ts";
-import * as importOld from "./import.ts";
 import * as interactions from "./interactions.ts";
 import * as jobs from "./jobs.ts";
 import * as lifecycle from "./lifecycle.ts";
@@ -51,5 +50,4 @@ export const FEATURES: readonly Feature[] = [
   agents,
   interactions,
   lifecycle,
-  importOld,
 ];

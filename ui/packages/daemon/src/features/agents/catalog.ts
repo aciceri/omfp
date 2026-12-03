@@ -28,8 +28,6 @@ export const CONNECTION_ONLY: readonly string[] = [
   "windows.answer",
   "thread.live_connect",
   "thread.live_start",
-  "workspaces.import",
-  "settings.import",
 ];
 
 /** `thread.*` methods that only read: a missing `threadId` means the calling thread (AGT-041). */

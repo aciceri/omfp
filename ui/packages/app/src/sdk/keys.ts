@@ -134,7 +134,7 @@ export interface ReportedError {
 export const ERRORS = windowKey<readonly ReportedError[]>("errors", []);
 
 /** A message of an action that worked (UI-385), e.g. "Logged in to Anthropic"; `key` is unique per window. `info`: a
- * neutral toast, the action was taken but its outcome shows elsewhere (UI-506). `undo`: takes the action back, offered
+ * neutral toast, the action was taken but its outcome shows elsewhere (UI-1054). `undo`: takes the action back, offered
  * as the toast's Undo button (UI-376). */
 export interface Success {
   readonly key: number;

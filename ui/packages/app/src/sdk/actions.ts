@@ -134,7 +134,7 @@ export function reportSuccess(host: OmfpHost, text: string, undo?: () => void): 
   host.notices.remember("success", text);
 }
 
-/** A user action taken whose outcome shows elsewhere (UI-506): as {@link reportSuccess}, but a neutral toast. */
+/** A user action taken whose outcome shows elsewhere (UI-1054): as {@link reportSuccess}, but a neutral toast. */
 export function reportTaken(host: OmfpHost, text: string): void {
   host.window.set(SUCCESSES, (shown) => [...shown, { key: (shown.at(-1)?.key ?? 0) + 1, text, tone: "info" as const }]);
   host.announcer.announce(text);

@@ -813,16 +813,6 @@ export const shell = {
     set: (mode: string) => `Approval mode set to ${mode}`,
     unknown: (mode: string) => `Unknown approval mode ${mode}: use yolo, write, always-ask or always-ask-cached`,
   },
-  importOld: {
-    /** `:import-workspace` without a folder (UI-1040). */
-    needsPath: "Usage: :import-workspace <folder of an old omfp workspace>",
-    /** The new workspace, how many things came over and what did not (UI-1040). */
-    workspaceDone: (name: string, imported: number, skipped: readonly string[]) =>
-      `Imported workspace ${name}: ${imported} item${imported === 1 ? "" : "s"}${skipped.length > 0 ? `; skipped ${skipped.join("; ")}` : ""}`,
-    /** What `:import-settings` copied and what it left (UI-1041). */
-    settingsDone: (imported: number, skipped: readonly string[]) =>
-      `Imported ${imported} setting${imported === 1 ? "" : "s"} of the old omfp${skipped.length > 0 ? `; skipped ${skipped.join("; ")}` : ""}`,
-  },
   settings: {
     setUsage:
       "Usage: :set <key>=<value> (density, font_size, motion, notifications, theme, skin, recent_threads, live_voice, fonts.prose|ui|code, delete_archived_after, keymap[.<mode>].<keys>)",
@@ -867,10 +857,6 @@ export const shell = {
     removedNone: (name: string) => `pi held no stored credential of ${name}.`,
     stillAuthenticated: (name: string, source: string) => `${name} still authenticates with ${source}.`,
     logoutUsage: "Usage: :logout <provider>",
-    /** Copying standalone omp's logins (UI-505, UI-506). */
-    imported: (providers: string) => `Copied pi's logins: ${providers}`,
-    nothingToImport: "pi has no logins to copy",
-    oauthCaveat: "A browser login then lives in both apps: if one of them gets signed out, log in there again.",
   },
   /** The first run's welcome when omp has no usable model (UI-500, UI-501). */
   welcome: {
@@ -881,9 +867,6 @@ export const shell = {
     keysAfter: ", then:",
     checkAgain: "Check again",
     stillNone: "Still no model pi can use.",
-    /** The offer to copy standalone omp's logins (UI-505). */
-    importLogins: (providers: string) => `Use my pi logins (${providers})`,
-    importNote: "Copies only pi's logins, nothing else.",
   },
   /** Notices in the mode line and system notifications (UI-096, UI-192). */
   notices: {
@@ -928,8 +911,6 @@ export const shell = {
     newWorkspace: "New workspace",
     rescan: "Rescan the current workspace",
     reloadInit: "Evaluate the init files again (the current workspace; `all`: every workspace)",
-    importWorkspace: "Import a workspace of the old omfp as a new workspace (:import-workspace <folder>)",
-    importSettings: "Import the old omfp's [ui] and [keymap] settings and theme where none are set",
     archive: "Archive the thread",
     unarchive: "Unarchive the thread",
     delete: "Delete thread now",
@@ -1035,10 +1016,6 @@ export const shell = {
     collapseThreads: "Hide or show the left column",
     login: "Log in to a provider (:login [<provider>]; without one, pick it)",
     logout: "Log out of a provider (:logout <provider>)",
-    importLogins: "Copy pi's logins (:import-logins)",
-    /** `:describe-command import-logins` (UI-506). */
-    importLoginsDescription:
-      "Copies the provider logins of your standalone pi (~/.pi/agent/auth.json) into omfp's: only model-provider logins, never its configuration or MCP credentials. A browser (OAuth) login then lives in both apps: a provider that rotates its tokens may sign one of them out later, and you log in there again.",
     messages: "Show the notices and toasts that went by (newest first)",
     /** `:model` (UI-980). */
     pickModel: "Pick the thread's model (opens the header's model list)",

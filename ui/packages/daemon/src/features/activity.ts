@@ -58,7 +58,6 @@ const UNLOGGED = new Set([
   "auth.status",
   "auth.models",
   "auth.providers",
-  "auth.importable",
   "push.key",
   "push.devices",
 ]);

@@ -7,8 +7,8 @@
  * density and `:set` (daemon settings, UI-094, UI-097), the
  * view switch (UI-101), the next and previous view (UI-302) and `:view-reset` (UI-107, UI-430), adding a widget to the view
  * (UI-300), copying a widget into the workspace (UI-106) and
- * the current workspace's declared jobs (UI-745); muting this window's live voice session (UI-530); importing the old
- * omfp's workspaces and settings (UI-1040, UI-1041); the selected thread's approval mode (UI-1050).
+ * the current workspace's declared jobs (UI-745); muting this window's live voice session (UI-530); the selected
+ * thread's approval mode (UI-1050).
  */
 
 import type { ApprovalMode } from "@omfp/protocol";
@@ -216,39 +216,6 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
         (error: unknown) => reportError(host, error),
       );
     },
-  });
-  // UI-1040: `:import-workspace <folder>` makes a new workspace from an old omfp workspace and opens a draft there.
-  useCommand({
-    id: "workspace.import",
-    title: titles.importWorkspace,
-    aliases: ["import-workspace"],
-    enabled: () => supports(host, "workspaces.import"),
-    run: (args) => {
-      const path = args.join(" ").trim();
-      if (path === "") {
-        reportError(host, strings.shell.importOld.needsPath);
-        return;
-      }
-      return host.client.call("workspaces.import", { path }).then(
-        ({ workspace, imported, skipped }) => {
-          actions.openDraft(workspace.id);
-          reportSuccess(host, strings.shell.importOld.workspaceDone(workspace.name, imported.length, skipped));
-        },
-        (error: unknown) => reportError(host, error),
-      );
-    },
-  });
-  // UI-1041: `:import-settings` copies the old omfp's settings and theme where this daemon has none.
-  useCommand({
-    id: "settings.import",
-    title: titles.importSettings,
-    aliases: ["import-settings"],
-    enabled: () => supports(host, "settings.import"),
-    run: () =>
-      host.client.call("settings.import", {}).then(
-        ({ imported, skipped }) => reportSuccess(host, strings.shell.importOld.settingsDone(imported.length, skipped)),
-        (error: unknown) => reportError(host, error),
-      ),
   });
   const hasWorkspace = () => currentWorkspaceId(host) !== undefined;
   // The names of the current workspace's jobs, as its `jobs/<id>` holds them (the frame follows it, UI-748).

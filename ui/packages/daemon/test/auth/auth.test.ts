@@ -1,8 +1,8 @@
-// The daemon's credentials and logins (`features/auth.ts`): omfp's own `auth.json`, pi-ai OAuth flows shown by a
-// window, and pi's logins copied from a fake home. A fake OAuth provider runs the flow; nothing touches the network.
+// The daemon's credentials and logins (`features/auth.ts`): omfp's own `auth.json` and pi-ai OAuth flows shown by a
+// window. A fake OAuth provider runs the flow; nothing touches the network.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fauxProvider, type OAuthAuth, type Provider } from "@earendil-works/pi-ai";
 import type { ServerFrame } from "@omfp/protocol";
@@ -166,37 +166,4 @@ test("cancelling a login, or a null answer, fails it with conflict and clears th
     ok: false,
     error: { code: "bad_request" },
   });
-});
-
-// spec: DMN-941, DMN-942, PRT-136, PRT-137
-test("pi's logins in the fake home are listed without secrets and copied into omfp's auth.json", async () => {
-  expect(resultOf(await socket.request("auth.importable", {}))).toEqual({ providers: [] });
-  const piDir = join(process.env.HOME ?? "", ".pi", "agent");
-  mkdirSync(piDir, { recursive: true });
-  const piLogins = {
-    [PROVIDER]: { type: "oauth", access: "pi-access", refresh: "pi-refresh", expires: Date.now() + 3_600_000 },
-    openai: { type: "api_key", key: "sk-pi" },
-  };
-  writeFileSync(join(piDir, "auth.json"), JSON.stringify(piLogins));
-  const before = readFileSync(join(piDir, "auth.json"), "utf8");
-  const importable = resultOf(await socket.request("auth.importable", {}));
-  expect(importable).toEqual({
-    providers: [
-      { providerId: PROVIDER, oauth: true },
-      { providerId: "openai", oauth: false },
-    ],
-  });
-  expect(JSON.stringify(importable)).not.toContain("pi-access");
-  expect(resultOf(await socket.request("auth.import", {}))).toEqual(importable);
-  expect(resultOf(await socket.request("auth.import", {}))).toEqual(importable);
-  expect(JSON.parse(readFileSync(authFile(), "utf8"))).toEqual(piLogins);
-  expect(readFileSync(join(piDir, "auth.json"), "utf8")).toBe(before);
-  expect(existsSync(join(piDir, "auth.json.lock"))).toBe(false);
-  const { providers } = resultOf(await socket.request("auth.providers", {})) as {
-    providers: { id: string; authenticated: boolean }[];
-  };
-  expect(providers.find(({ id }) => id === PROVIDER)?.authenticated).toBe(true);
-
-  writeFileSync(join(piDir, "auth.json"), "{ not json");
-  expect(await socket.request("auth.importable", {})).toMatchObject({ ok: false, error: { code: "omp_error" } });
 });

@@ -66,13 +66,11 @@ export interface NewWorkspace {
   link?: string;
   /** The name to make unique when `name` is absent (`threads.create` passes the thread's title or first words). */
   fallbackName?: string;
-  /** Fills the new folder before it is registered (`workspaces.import`); a throw removes the folder. */
-  populate?: (folder: string) => void;
 }
 
 /**
  * Makes a new workspace (DMN-925): a new folder `<home>/<slug of its name>` (`-2`, `-3`, … when taken; an existing
- * folder is never recorded as one), with the symlink to `link` when given and what `populate` puts there, registered
+ * folder is never recorded as one), with the symlink to `link` when given, registered
  * and started. A failure after the folder was made removes it (links in it are unlinked, never followed).
  */
 export function createWorkspace(k: KernelContext, spec: NewWorkspace): WorkspaceRuntime {
@@ -98,7 +96,6 @@ export function createWorkspace(k: KernelContext, spec: NewWorkspace): Workspace
       const entry = uniqueName(basename(target), (candidate) => entryExists(join(folder, candidate)), "-");
       symlinkSync(target, join(folder, entry));
     }
-    spec.populate?.(folder);
     return k.workspaces.create(folder, name);
   } catch (error) {
     rmSync(folder, { recursive: true, force: true });

@@ -463,14 +463,6 @@
   ],
   "commands": [
     {
-      "id": "auth.import",
-      "title": "Copy pi's logins (:import-logins)",
-      "aliases": [
-        "import-logins"
-      ],
-      "description": "Copies the provider logins of your standalone pi (~/.pi/agent/auth.json) into omfp's: only model-provider logins, never its configuration or MCP credentials. A browser (OAuth) login then lives in both apps: a provider that rotates its tokens may sign one of them out later, and you log in there again."
-    },
-    {
       "id": "auth.login",
       "title": "Log in to a provider (:login [<provider>]; without one, pick it)",
       "aliases": [
@@ -819,13 +811,6 @@
       "aliases": []
     },
     {
-      "id": "settings.import",
-      "title": "Import the old omfp's [ui] and [keymap] settings and theme where none are set",
-      "aliases": [
-        "import-settings"
-      ]
-    },
-    {
       "id": "settings.set",
       "title": "Change a setting (:set key=value)",
       "aliases": [
@@ -1124,13 +1109,6 @@
       "title": "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one)",
       "aliases": [
         "theme"
-      ]
-    },
-    {
-      "id": "workspace.import",
-      "title": "Import a workspace of the old omfp as a new workspace (:import-workspace <folder>)",
-      "aliases": [
-        "import-workspace"
       ]
     },
     {

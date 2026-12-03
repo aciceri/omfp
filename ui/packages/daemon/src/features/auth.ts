@@ -1,10 +1,9 @@
 /**
  * Credentials and models (#396, D-35): `auth.providers`, `auth.status`, `auth.models`, `auth.login`,
- * `auth.login_cancel`, `auth.logout`, `auth.importable`, `auth.import`, and the models of a thread (`thread.models`,
+ * `auth.login_cancel`, `auth.logout`, and the models of a thread (`thread.models`,
  * `thread.set_model`, `thread.thinking_levels`, `thread.set_thinking`, `auth/models.ts`). Credentials are omfp's own,
- * `<data>/pi-agent/auth.json` in pi's format (`pi/models.ts`); pi's own `~/.pi/agent/auth.json` is only read, by
- * `auth.importable` and `auth.import` (`auth/import.ts`). Logins run pi-ai's OAuth flows in the daemon, their steps shown
- * by a window (`auth/login.ts`). Every operation builds a fresh runtime (a few milliseconds), so each reads the
+ * `<data>/pi-agent/auth.json` in pi's format (`pi/models.ts`); pi's own `~/.pi/agent` is never touched. Logins run
+ * pi-ai's OAuth flows in the daemon, their steps shown by a window (`auth/login.ts`). Every operation builds a fresh runtime (a few milliseconds), so each reads the
  * credentials file as it is now.
  */
 
@@ -14,7 +13,6 @@ import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { authFile, createModelRuntime, usableModels } from "../pi/models.ts";
 import { RpcFailure } from "../rpc.ts";
-import { importableLogins, importLogins } from "./auth/import.ts";
 import { Logins } from "./auth/login.ts";
 import { installThreadModels } from "./auth/models.ts";
 
@@ -71,15 +69,6 @@ export function install(k: KernelContext): void {
     const remaining = await models.checkAuth(providerId);
     recount();
     return { providerId, removed, remainingSource: remaining?.source ?? null };
-  });
-  k.methods.define("auth.importable", () => importableLogins());
-  k.methods.define("auth.import", async () => {
-    if (logins.running !== undefined) {
-      throw new RpcFailure("conflict", "a login is running; copy pi's logins after it ends");
-    }
-    const copied = await importLogins(authFile(agentDir));
-    if (copied.providers.length > 0) recount();
-    return copied;
   });
   installThreadModels(k);
 }

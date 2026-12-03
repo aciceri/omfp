@@ -1,4 +1,4 @@
-# Shared by package-linux.sh and package-macos.sh (ENV-060..ENV-063); sourced, inside the dev shell.
+# Shared by the release scripts (ENV-060); sourced, inside the dev shell.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -21,9 +21,9 @@ release_version() {
     echo "$version"
 }
 
-# The release build of the `omfp` crate into target/package (apart from the dev builds): optimized, stripped, std's
-# source paths (the toolchain's store path) remapped; `$1` is the cargo command (`build`, `zigbuild`), extra cargo
-# arguments follow.
+# The release build of the desktop shell (the `omfp` crate) into target/package (apart from the dev builds):
+# optimized, stripped, std's source paths (the toolchain's store path) remapped; `$1` is the cargo command (`build`),
+# extra cargo arguments follow.
 build_omfp() {
     local command=$1 sysroot
     shift
@@ -33,25 +33,55 @@ build_omfp() {
         --target-dir "$root/target/package" "$@"
 }
 
-# ENV-061: the pinned omp's release asset `$1` (e.g. omp-linux-x64) from github.com/can1357/oh-my-pi, checked against
-# contrib/release/omp.sha256, installed as the executable `$2`. Downloads are kept in target/release-cache.
-fetch_omp() {
+# Bun's official build `$1` (e.g. bun-linux-x64) of the dev shell's Bun version, from github.com/oven-sh/bun, checked
+# against contrib/release/bun.sha256, installed as the executable `$2`: the runtime of the daemon outside Nix (the
+# dev shell's Bun is linked against the Nix store). Downloads are kept in target/release-cache.
+fetch_bun() {
     local asset=$1 dest=$2 tag line sha file
-    tag=$(jq -r '.nodes."oh-my-pi".original.ref' "$root/flake.lock")
-    line=$(grep -E "^$tag $asset [0-9a-f]{64}\$" "$root/contrib/release/omp.sha256") ||
-        die "contrib/release/omp.sha256 has no hash of $asset $tag (ENV-020)"
+    tag="bun-v$(bun --version)"
+    line=$(grep -E "^$tag $asset [0-9a-f]{64}\$" "$root/contrib/release/bun.sha256") ||
+        die "contrib/release/bun.sha256 has no hash of $asset $tag: add it with the dev shell's Bun version"
     sha=${line##* }
-    file="$cache/$tag/$asset"
+    file="$cache/$tag/$asset.zip"
     if [[ ! -f $file ]] || ! echo "$sha  $file" | sha256sum --check --status; then
         mkdir -p "$cache/$tag"
-        curl -fsSL --retry 3 -o "$file.part" "https://github.com/can1357/oh-my-pi/releases/download/$tag/$asset"
+        curl -fsSL --retry 3 -o "$file.part" "https://github.com/oven-sh/bun/releases/download/$tag/$asset.zip"
         echo "$sha  $file.part" | sha256sum --check --status || die "$asset $tag does not match its pinned sha256"
         mv "$file.part" "$file"
     fi
-    install -m 0755 "$file" "$dest"
+    rm -rf "$cache/$tag/$asset"
+    unzip -q -o "$file" -d "$cache/$tag"
+    install -m 0755 "$cache/$tag/$asset/bun" "$dest"
 }
 
-# The release web bundle (`just build-web`, DMN-008) into the absolute directory `$1`.
+# The TypeScript daemon's sources with their dependencies (D-25) in the directory `$1`: ui/ without its build output,
+# installed offline from the dev shell's Bun cache exactly as ui/bun.lock says, copies rather than links, so `$1`
+# moves anywhere; the packages the daemon does not run are left out.
+stage_daemon() {
+    local dest=$1
+    mkdir -p "$dest/ui"
+    (cd "$root/ui" && tar --exclude=node_modules --exclude=dist -cf - .) | (cd "$dest/ui" && tar -xf -)
+    (cd "$dest/ui" && BUN_INSTALL_CACHE_DIR="${OMFP_BUN_CACHE:?run inside the dev shell (nix develop)}" \
+        bun install --frozen-lockfile --offline --backend=copyfile > /dev/null)
+    rm -rf "$dest/ui/test" "$dest/ui/packages/site" "$dest/ui/packages/e2e" "$dest/ui/packages/devtools" \
+        "$dest/ui/packages/"*/test
+    chmod -R u+w "$dest/ui"
+}
+
+# The daemon's launcher `$1`: Bun at `$2`, the staged sources (stage_daemon) at `$3` and the web bundle at `$4`, each
+# relative to the launcher's own directory; `omfp desktop` and `omfp daemon` run it as `omfp-daemon` beside `omfp`.
+write_launcher() {
+    local launcher=$1 bun=$2 sources=$3 web=$4
+    cat > "$launcher" <<EOF
+#!/bin/sh
+# omfp's TypeScript daemon (D-25): Bun running its sources, serving the web bundle unless a later --web names another.
+here=\$(cd "\$(dirname "\$0")" && pwd)
+exec "\$here/$bun" "\$here/$sources/ui/packages/daemon/src/main.ts" --web "\$here/$web" "\$@"
+EOF
+    chmod 0755 "$launcher"
+}
+
+# The release web bundle (`just build-web`) into the absolute directory `$1`.
 build_web() {
     just --justfile "$root/justfile" build-web "$1"
 }

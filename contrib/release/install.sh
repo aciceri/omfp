@@ -1,5 +1,5 @@
 #!/bin/sh
-# ENV-060, ENV-066: installs omfp @VERSION@ on macOS (Apple silicon), the release's `install.sh`:
+# ENV-060, ENV-070: installs omfp @VERSION@ on macOS (Apple silicon), the release's `install.sh`:
 #
 #   curl -fsSL https://github.com/aciceri/omfp/releases/latest/download/install.sh | sh
 #
@@ -24,7 +24,7 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
 fi
 [ -d "$dest" ] && [ -w "$dest" ] || die "cannot write to $dest: run it again with OMFP_APPLICATIONS=~/Applications"
 if pgrep -f "^$dest/omfp.app/Contents/MacOS/" > /dev/null 2>&1; then
-    die "omfp is running: quit it (its menu bar icon, Quit daemon, and close its windows), then run this again"
+    die "omfp is running: close its windows and stop its daemon (pkill -f '$dest/omfp.app/Contents/MacOS/'), then run this again"
 fi
 
 tmp=$(mktemp -d)

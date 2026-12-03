@@ -9,11 +9,9 @@
  * - TST-071: actionlint passes; every action of every workflow (ENV-051 too) is pinned by a major tag or a commit SHA.
  *   The other rules are about `ci.yml` only.
  * - TST-072: the Nix store comes from the `omfp` Cachix cache, which pushes to master fill, and on pull requests from
- *   this repository the `dev-shell` job alone (`push-pull-request`); the cargo cache is saved on master only, by the
- *   jobs with a target cache; a job without one (the mutation gate's) restores the cache of a job that saves one; the
- *   git checkouts are one cache of their own, keyed on Cargo.lock's git sources, filled and saved on master by the
- *   `dev-shell` job alone, restored by every Rust job and linked into CARGO_HOME after rust-cache; the dev-shell
- *   action reports the cargo cache in the job summary; every recipe job hands the dev-shell action the Cachix token.
+ *   this repository the `dev-shell` job alone (`push-pull-request`); the cargo cache is saved on master only; exactly
+ *   the jobs building the desktop shell (`check`, `test-desktop`) restore it (`rust: "true"`); the dev-shell action
+ *   reports the cargo cache in the job summary; every recipe job hands the dev-shell action the Cachix token.
  * - TST-073: every job running the e2e or desktop tests builds its own web bundle: it sets no `OMFP_WEB_BUNDLE`,
  *   downloads no artifact and waits for no job but `dev-shell`.
  * - TST-075: before installing Nix, the dev-shell action pools the runner's disk into a Btrfs /nix with
@@ -89,10 +87,10 @@ const RUN = /^nix develop -c just ([\w-]+)$/;
 const expression = (inner: string) => `\${{ ${inner} }}`;
 const ON_MASTER = "github.ref == 'refs/heads/master'";
 const SHELL_JOB = "dev-shell";
-/** The shared cache of the cargo git checkouts (TST-072), the same path on every runner. */
-const CARGO_GIT = "/var/tmp/cargo-git";
+/** The recipes that compile the desktop shell (Rust), whose jobs restore the cargo cache (TST-072). */
+const RUST_RECIPES = ["check", "test-desktop"];
 const REQUIRED_GATE = "required";
-const REQUIRED_JOBS = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package", "cov"];
+const REQUIRED_JOBS = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package"];
 const REQUIRED_RUN = `jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"`;
 
 /** TST-092: the step of the macOS job reporting a run by hand as a commit status of its commit, the state in `STATE`. */
@@ -213,96 +211,26 @@ function checkCaches(inputs: Inputs, ranBy: Map<string, string[]>, problems: str
     }
   }
   const rustCache = setupStep(setup, "Swatinem/rust-cache");
-  if (rustCache?.with?.["save-if"] !== expression(`inputs.target-cache == 'true' && ${ON_MASTER}`)) {
-    problems.push(`${SETUP} must save the cargo cache on master only, and only for jobs with a target cache`);
-  }
-  // A job without a target cache restores a saving job's entry: the same key and paths (target/ included).
-  const lender = /^\$\{\{ inputs\.target-cache == 'false' && '([\w-]+)' \|\| '' \}\}$/.exec(
-    rustCache?.with?.["shared-key"] ?? "",
-  )?.[1];
-  const lenderSetup = workflow.jobs[lender ?? ""]?.steps?.find((step) => step.uses === SETUP_USES)?.with;
-  if (
-    lender === undefined ||
-    workflow.jobs[lender]?.if !== undefined ||
-    lenderSetup === undefined ||
-    lenderSetup.rust === "false" ||
-    lenderSetup["target-cache"] === "false" ||
-    rustCache?.with?.["cache-targets"] !== undefined
-  ) {
-    problems.push(`${SETUP} must restore a job without a target cache from the cargo cache of a job that saves one`);
+  if (rustCache?.if !== "inputs.rust == 'true'" || rustCache.with?.["save-if"] !== expression(ON_MASTER)) {
+    problems.push(`${SETUP} must restore the cargo cache in Rust jobs only and save it on master only`);
   }
   const report = setupStep(setup, "srz-zumix/post-run-action")?.with?.["post-run"] ?? "";
   if (!report.includes("steps.rust-cache.outputs.cache-hit") || !report.includes("$GITHUB_STEP_SUMMARY")) {
     problems.push(`${SETUP} must report the cargo cache's hit and sizes in the job summary`);
   }
-  checkCargoGit(inputs, problems);
+  const rustJobs = new Set(RUST_RECIPES.flatMap((recipe) => ranBy.get(recipe) ?? []));
   for (const [id, job] of Object.entries(workflow.jobs)) {
     if (id === REQUIRED_GATE) continue;
-    const token = job.steps?.find((step) => step.uses === SETUP_USES)?.with?.["cachix-auth-token"];
+    const setupWith = job.steps?.find((step) => step.uses === SETUP_USES)?.with;
+    const token = setupWith?.["cachix-auth-token"];
     if (token !== expression("secrets.CACHIX_AUTH_TOKEN")) {
       problems.push(`job ${id} must hand ${SETUP_USES} the CACHIX_AUTH_TOKEN secret`);
     }
-  }
-  for (const id of ranBy.get("mutants-gate") ?? []) {
-    const setupWith = workflow.jobs[id]?.steps?.find((step) => step.uses === SETUP_USES)?.with;
-    if (setupWith?.["target-cache"] !== "false") {
+    if ((setupWith?.rust === "true") !== rustJobs.has(id)) {
       problems.push(
-        `job ${id} must not keep a cargo cache of its own (target-cache: "false"): cargo mutants builds in copies`,
+        `job ${id} must restore the cargo cache (rust: "true") exactly when it builds the desktop shell (${RUST_RECIPES.join(", ")})`,
       );
     }
-  }
-}
-
-/** TST-072: the git checkouts are one cache, which the per-job cargo caches leave out. */
-function checkCargoGit({ workflow, setup }: Inputs, problems: string[]) {
-  const steps = setup.runs.steps;
-  const key = expression("steps.cargo-git.outputs.key");
-  const keyStep = steps.find((step) => step.id === "cargo-git");
-  if (!/grep '\^source = "git\+' Cargo\.lock/.test(keyStep?.run ?? "")) {
-    problems.push(`${SETUP} must key the cargo git cache on Cargo.lock's git sources`);
-  }
-  const restore = steps.find((step) => step.uses?.startsWith("actions/cache/restore@"));
-  if (
-    restore?.id !== "cargo-git-cache" ||
-    restore.with?.path !== CARGO_GIT ||
-    restore.with?.key !== key ||
-    restore.if !== "inputs.rust == 'true' || inputs.fill-cargo-git == 'true'"
-  ) {
-    problems.push(`${SETUP} must restore the cargo git cache in every Rust job`);
-  }
-  const saves = steps.filter(
-    (step) => step.uses?.startsWith("actions/cache@") || step.uses?.startsWith("actions/cache/save@"),
-  );
-  const fillIf = `inputs.fill-cargo-git == 'true' && steps.cargo-git-cache.outputs.cache-hit != 'true' && ${ON_MASTER}`;
-  if (
-    saves.length !== 1 ||
-    saves[0]?.uses?.startsWith("actions/cache/save@") !== true ||
-    saves[0].with?.path !== CARGO_GIT ||
-    saves[0].with?.key !== key ||
-    saves[0].if !== fillIf
-  ) {
-    problems.push(`${SETUP} must save the cargo git cache on master only, from the job that fills it`);
-  }
-  const rustCache = steps.findIndex((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
-  const linked = steps.some(
-    (step, index) =>
-      index > rustCache &&
-      step.if === "inputs.rust == 'true'" &&
-      /^git_dir="\$\{CARGO_HOME:-\$HOME\/\.cargo\}\/git"$/m.test(step.run ?? "") &&
-      (step.run ?? "").includes(`ln -sfn ${CARGO_GIT} "$git_dir"`),
-  );
-  if (rustCache === -1 || !linked) {
-    problems.push(
-      `${SETUP} must link CARGO_HOME/git to the cargo git cache after rust-cache, which then leaves it out`,
-    );
-  }
-  const fillers = Object.entries(workflow.jobs)
-    .filter(([, job]) =>
-      job.steps?.some((step) => step.uses === SETUP_USES && step.with?.["fill-cargo-git"] === "true"),
-    )
-    .map(([id]) => id);
-  if (fillers.length !== 1 || fillers[0] !== SHELL_JOB) {
-    problems.push(`job ${SHELL_JOB}, and no other, must fill the cargo git cache (fill-cargo-git: "true")`);
   }
 }
 
@@ -343,12 +271,7 @@ function checkShellJob({ workflow, setup }: Inputs, problems: string[]) {
     problems.push(`job ${SHELL_JOB} must only set up the dev shell on a Linux runner`);
   }
   for (const [id, job] of Object.entries(workflow.jobs)) {
-    if (
-      id !== SHELL_JOB &&
-      id !== REQUIRED_GATE &&
-      isLinux(job) &&
-      ![job.needs ?? []].flat().includes(SHELL_JOB)
-    ) {
+    if (id !== SHELL_JOB && id !== REQUIRED_GATE && isLinux(job) && ![job.needs ?? []].flat().includes(SHELL_JOB)) {
       problems.push(`job ${id} must need ${SHELL_JOB}, which builds the Linux dev shell once`);
     }
   }
@@ -387,7 +310,9 @@ function checkMacos({ workflow, macosLabel }: Inputs, problems: string[]) {
     step.if === condition &&
     step.env?.STATE === state &&
     step.env.GH_TOKEN === expression("github.token");
-  const RESULT = expression("job.status == 'success' && 'success' || job.status == 'cancelled' && 'error' || 'failure'");
+  const RESULT = expression(
+    "job.status == 'success' && 'success' || job.status == 'cancelled' && 'error' || 'failure'",
+  );
   const reports = macos.some((job) => {
     const steps = job.steps ?? [];
     return (

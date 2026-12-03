@@ -1,4 +1,4 @@
-# ENV-051: weekly pull request updating flake.lock, every input but `oh-my-pi`, which is pinned by hand (ENV-020).
+# ENV-051: weekly pull request updating every input of flake.lock.
 #
 # The pull request is opened with the default GITHUB_TOKEN, and GitHub does not start workflows for events that token
 # causes: CI does not run on it by itself. Close and reopen the pull request to start CI, or add a fine-grained token
@@ -27,8 +27,8 @@ jobs:
       - uses: cachix/install-nix-action@v32
       - uses: DeterminateSystems/update-flake-lock@v29
         with:
-          # Every input of flake.nix but oh-my-pi (ENV-020).
-          inputs: nixpkgs flake-parts rust-overlay git-hooks
+          # Every input of flake.nix.
+          inputs: nixpkgs flake-parts rust-overlay bun2nix git-hooks
           commit-msg: "chore(nix): update flake.lock"
           pr-title: "chore(nix): update flake.lock"
           branch: update-flake-lock

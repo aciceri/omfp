@@ -1,5 +1,5 @@
-# What `just ci` runs locally, split into parallel jobs (docs/specs/06-testing.md, TST-070..TST-074). Every recipe job
-# runs inside the flake's dev shell as `nix develop -c just <recipe>`; `just check-workflow` keeps this file and
+# What `just ci` runs locally, split into parallel jobs (docs/specs-next/06-testing.md, TST-070..TST-076). Every recipe
+# job runs inside the flake's dev shell as `nix develop -c just <recipe>`; `just check-workflow` keeps this file and
 # `just ci` in step. The final `required CI` job is the only status branch protection requires (TST-118).
 name: CI
 
@@ -25,10 +25,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # TST-076: builds the Linux dev shell once (omp from source on a cold cache, ~26 min); its cachix daemon pushes it (on
-  # master and on pull requests from this repository, TST-072), and every other Linux job waits for it instead of
-  # building it again in parallel. On master it also fills the shared cache of the cargo git checkouts when it misses
-  # (TST-072), before the Rust jobs restore it.
+  # TST-076: builds the Linux dev shell once; its cachix daemon pushes it (on master and on pull requests from this
+  # repository, TST-072), and every other Linux job waits for it instead of building it again in parallel.
   dev-shell:
     name: dev shell
     runs-on: ubuntu-latest
@@ -38,12 +36,11 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          rust: "false"
-          fill-cargo-git: "true"
           push-pull-request: "true"
 
+  # Biome, tsc, spec-trace, the workflow check, and rustfmt, clippy and cargo-deny on the desktop shell.
   check:
-    name: lint, versions, spec-trace, deny, workflow
+    name: lint, spec-trace, deny, workflow
     needs: dev-shell
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -52,10 +49,12 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          rust: "true"
       - run: nix develop -c just check
 
+  # Every TypeScript test once, with coverage, and the coverage gates (`just cov`, inside the recipe).
   test-ts:
-    name: TypeScript tests, view models' coverage gate
+    name: TypeScript tests, coverage gates
     needs: dev-shell
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -67,7 +66,7 @@ jobs:
       - run: nix develop -c just test-ts
 
   test-contract:
-    name: contract tests (pinned omp, fake LLM)
+    name: contract tests (pinned pi, fake LLM)
     needs: dev-shell
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -93,7 +92,7 @@ jobs:
       - run: nix develop -c just test-e2e
 
   test-desktop:
-    name: desktop (WebKitGTK under xvfb)
+    name: desktop shell (WebKitGTK under xvfb)
     needs: dev-shell
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -102,14 +101,15 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          rust: "true"
       - run: nix develop -c just test-desktop
 
-  # TST-092: the macOS desktop (WKWebView, the menu bar item; TST-090, TST-091) and the darwin packages (ENV-041) on
-  # GitHub's arm64 macOS runner, whose GUI session is logged in. On pushes to master, by hand and on pull requests
-  # labeled `ci/macos` only: macOS minutes cost ten Linux minutes; its cachix daemon pushes the darwin closure (omp
-  # built from source) for the next run and for Macs. Advisory: `required CI` does not wait for it. A run by hand (the
-  # label's) is no check of the pull request, whose own run shows this job skipped: there the job reports itself as the
-  # commit status `macOS (ci/macos)` of its commit, the pull request's head (pending, then its result).
+  # TST-092: the macOS desktop (WKWebView; TST-090) and the darwin packages (ENV-041) on GitHub's arm64 macOS runner,
+  # whose GUI session is logged in. On pushes to master, by hand and on pull requests labeled `ci/macos` only: macOS
+  # minutes cost ten Linux minutes; its cachix daemon pushes the darwin closure for the next run and for Macs.
+  # Advisory: `required CI` does not wait for it. A run by hand (the label's) is no check of the pull request, whose
+  # own run shows this job skipped: there the job reports itself as the commit status `macOS (ci/macos)` of its commit,
+  # the pull request's head (pending, then its result).
   macos:
     name: macOS desktop and packages
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci/macos')
@@ -128,6 +128,7 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          rust: "true"
       - run: nix develop -c just test-desktop
       - run: nix develop -c just package
       - if: always() && github.event_name == 'workflow_dispatch'
@@ -147,13 +148,11 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          rust: "false"
       - run: nix develop -c just package
 
-  # cargo mutants builds in copies of the tree without target/, so the job borrows test-ts's cargo cache for the
-  # registry and stores none of its own (TST-072).
+  # The mutation scores of the pure modules against their floors (TST-121); TypeScript only, no cargo cache.
   mutants:
-    name: mutation gate (omfp-core, omfp-protocol)
+    name: mutation gate (reducer, rpc, event log, registry)
     needs: dev-shell
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -162,28 +161,14 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          target-cache: "false"
       - run: nix develop -c just mutants-gate
 
-  # The fast Rust tests (`just test`) run here once, instrumented.
-  cov:
-    name: Rust tests, coverage gate
-    needs: dev-shell
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/dev-shell
-        with:
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-      - run: nix develop -c just cov
-
-  # TST-118: branch protection requires this one stable status. Full mutation testing still runs above and reports
+  # TST-118: branch protection requires this one stable status. The mutation gate still runs above and reports
   # failures, but does not hold auto-merge on the PR critical path.
   required:
     name: required CI
     if: always()
-    needs: [check, test-ts, test-contract, test-e2e, test-desktop, package, cov]
+    needs: [check, test-ts, test-contract, test-e2e, test-desktop, package]
     runs-on: ubuntu-latest
     steps:
       - name: Verify blocking jobs

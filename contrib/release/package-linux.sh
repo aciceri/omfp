@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
-# ENV-062: the Linux x86_64 download, `omfp-<version>-linux-x86_64.tar.gz` in the directory `$1`: the daemon-only
-# `omfp` (no desktop window, no WebKitGTK), the pinned omp next to it (DMN-006, ENV-061) and the web bundle in `web/`
-# (DMN-008). It runs on any x86_64 glibc system (glibc ≥ 2.34) without Nix: cargo-zigbuild links it against glibc
-# 2.34's symbols (Nix's glibc would require newer ones, weak references included, which older systems' loaders warn
-# about at every start), with the system's `/lib64/ld-linux-x86-64.so.2` and no RUNPATH. Inside the dev shell (`just
+# ENV-060: the Linux x86_64 download, `omfp-<version>-linux-x86_64.tar.gz` in the directory `$1`: the TypeScript daemon
+# without the desktop window, as `omfp-daemon` (a launcher), Bun's official build (`bun`, glibc), the daemon's sources
+# with their dependencies (`lib/`) and the web bundle (`web/`). Inside the dev shell on x86_64 Linux (`just
 # package-linux`).
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die "package-linux.sh builds on x86_64 Linux"
-# The oldest glibc the binary runs on: Ubuntu 22.04, Debian 12, RHEL 9.
-glibc_floor=2.34
 
 out=$(out_dir "${1:?usage: package-linux.sh <out-dir>}")
 version=$(release_version)
@@ -19,29 +15,39 @@ trap 'rm -rf "$stage"' EXIT
 dir="$stage/$name"
 mkdir -p "$dir"
 
-build_omfp zigbuild --target "x86_64-unknown-linux-gnu.$glibc_floor"
-install -m 0755 "$root/target/package/x86_64-unknown-linux-gnu/release/omfp" "$dir/omfp"
-[[ $(patchelf --print-interpreter "$dir/omfp") == /lib64/ld-linux-x86-64.so.2 && -z $(patchelf --print-rpath "$dir/omfp") ]] ||
-    die "omfp must use the system's loader and no RUNPATH"
-glibc=$(objdump -p "$dir/omfp" | awk '$4 ~ /^GLIBC_/ { print substr($4, 7) }' | sort -V | tail -n 1)
-[[ $(printf '%s\n' "$glibc" "$glibc_floor" | sort -V | tail -n 1) == "$glibc_floor" ]] ||
-    die "omfp needs glibc $glibc, newer than $glibc_floor"
-if patchelf --print-needed "$dir/omfp" | grep -v -E '^(libc|libm|libgcc_s|ld-linux-x86-64)\.so\.[0-9]+$'; then
-    die "omfp links a library a glibc system may not have"
-fi
-
-fetch_omp omp-linux-x64 "$dir/omp"
+fetch_bun bun-linux-x64 "$dir/bun"
+stage_daemon "$dir/lib"
 build_web "$dir/web"
+write_launcher "$dir/omfp-daemon" bun lib web
 cp "$root/LICENSE" "$dir/LICENSE"
 cat > "$dir/README.txt" <<EOF
-omfp $version for x86_64 Linux (glibc $glibc_floor or newer), without the desktop window.
+omfp $version for x86_64 Linux (glibc), without the desktop window.
 
-  ./omfp daemon        the daemon and the web UI on 127.0.0.1:7420; it prints the URL with its token
-  ./omfp --help        every command and option
+  ./omfp-daemon          the daemon and the web UI on 127.0.0.1:7414; it prints the URL with its token
+  ./omfp-daemon --help   its options (--data, --home, --listen, ...)
 
-omp (the pinned oh-my-pi) and the web UI (web/) are found next to omfp; keep the three together. git must be on PATH.
+Keep bun, lib/ and web/ next to omfp-daemon. git, fd and ripgrep (rg) must be on PATH: the agents' tools run them.
 https://github.com/aciceri/omfp
 EOF
+
+# The package starts: the daemon answers on a random port, then stops. Through its launcher and Bun, except where Bun's
+# generic build cannot run (NixOS): there the dev shell's Bun runs the packaged sources.
+data=$(mktemp -d)
+start=("$dir/omfp-daemon")
+if ! "$dir/bun" --version > /dev/null 2>&1; then
+    echo "warning: Bun's official build does not run here: checking the packaged sources with the dev shell's Bun" >&2
+    start=(bun "$dir/lib/ui/packages/daemon/src/main.ts" --web "$dir/web")
+fi
+"${start[@]}" --data "$data" --home "$data/home" --config "$data/config" --listen 127.0.0.1:0 > "$data/out" 2> "$data/log" &
+daemon=$!
+for _ in $(seq 1 100); do
+    [[ -s $data/out ]] && break
+    sleep 0.1
+done
+kill "$daemon" 2> /dev/null || true
+wait "$daemon" 2> /dev/null || true
+grep -q '^ws://127\.0\.0\.1:[0-9]*/api/ws ' "$data/out" || die "the packaged daemon did not start: $(cat "$data/log")"
+rm -rf "$data"
 
 # Reproducible archive: sorted entries, no owner, the commit's time.
 mtime=$(git -C "$root" log -1 --format=%ct)

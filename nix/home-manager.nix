@@ -18,24 +18,16 @@ in
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.omfp;
       defaultText = lib.literalExpression "omfp.packages.\${system}.omfp";
-      description = "The omfp package; `omfp-headless` is the daemon without the desktop window and the tray.";
-    };
-    tray = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        Show the daemon in the system tray (`omfp daemon --tray`, the `omfp` package): the service then starts and
-        stops with the graphical session.
-      '';
+      description = "The omfp package; `omfp-headless` is the daemon without the desktop window.";
     };
     extraArgs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
       example = [
-        "--bind"
+        "--listen"
         "127.0.0.1:7421"
       ];
-      description = "More arguments of `omfp daemon` (the config file's `[daemon]` table is the other way).";
+      description = "More arguments of `omfp daemon` (the TypeScript daemon's, e.g. `--listen`, `--home`).";
     };
   };
 
@@ -45,10 +37,6 @@ in
       Unit = {
         Description = "omfp daemon";
         Documentation = "https://github.com/aciceri/omfp";
-      }
-      // lib.optionalAttrs cfg.tray {
-        PartOf = [ "graphical-session.target" ];
-        After = [ "graphical-session.target" ];
       };
       Service = {
         ExecStart = lib.escapeShellArgs (
@@ -56,15 +44,14 @@ in
             (lib.getExe cfg.package)
             "daemon"
           ]
-          ++ lib.optional cfg.tray "--tray"
           ++ cfg.extraArgs
         );
         Restart = "on-failure";
         RestartSec = 2;
-        # SIGTERM to the daemon alone: it stops its omp processes and jobs itself, marking the turns it cuts.
+        # SIGTERM to the daemon alone: it stops its workers and jobs itself.
         KillMode = "mixed";
       };
-      Install.WantedBy = [ (if cfg.tray then "graphical-session.target" else "default.target") ];
+      Install.WantedBy = [ "default.target" ];
     };
   };
 }

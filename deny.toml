@@ -17,11 +17,7 @@ allow = [
   "BSL-1.0",
   "CC0-1.0",
   "ISC",
-  # Permissive data license of the Mozilla CA roots (`webpki-root-certs`, via thirtyfour's reqwest in `e2e` only).
-  "CDLA-Permissive-2.0",
   "MIT",
-  # File-level copyleft, unmodified upstream use only: option-ext (via thirtyfour's `dirs` in `e2e` only).
-  "MPL-2.0",
   "Unicode-3.0",
   "Unlicense",
   "Zlib",
@@ -37,5 +33,3 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# omp-rpc comes from the pinned oh-my-pi release tag (ENV-010).
-allow-git = ["https://github.com/can1357/oh-my-pi"]

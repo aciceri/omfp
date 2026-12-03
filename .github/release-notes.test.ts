@@ -31,7 +31,7 @@ function install(tag: string): string {
   );
 }
 
-// spec: ENV-060, ENV-066
+// spec: ENV-060, ENV-070
 test("release notes include only the exact tagged version, preserving Markdown", async () => {
   const body = "\n### Added\n\n- Open **PDFs**.\n\n### Fixed\n\n- Keep unsaved edits.\n\n";
   const result = await notes(

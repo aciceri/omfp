@@ -10,11 +10,13 @@
  * - `theme.css`: the user's CSS; `theme.get` / `theme.set` (at most 1 MiB; `null` clears it), published as
  *   `theme_changed`, served at `/theme.css` while `[ui] theme` is `matugen` (else an empty stylesheet).
  *
- * Both files are read at start and again when they change on disk (polled every {@link POLL_MS}): an invalid config file
+ * Both files are read at start and again when they change on disk (polled every {@link POLL_MS}), asynchronously and
+ * only up to 1 MiB (a bigger config file is an error, a bigger theme is ignored): an invalid config file
  * keeps the previous settings and reports why in `Settings.error`. Without a config folder (tests) both live in memory.
  */
 
-import { existsSync, mkdirSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { unwatchFile, watchFile } from "node:fs";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { KeymapEntry, KeymapMode, SetSettingsParams, Settings, Theme, UiSettings } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
@@ -28,6 +30,8 @@ const THEME_FILE = "theme.css";
 const POLL_MS = 500;
 /** Largest theme accepted, in bytes. */
 const MAX_THEME_BYTES = 1024 * 1024;
+/** Largest config file read, in bytes. */
+const MAX_CONFIG_BYTES = 1024 * 1024;
 /** Accepted `[ui] font_size` values in px. */
 const FONT_SIZE = { min: 10, max: 28 };
 /** Largest `[ui] recent_threads` count. */
@@ -132,37 +136,43 @@ export function install(k: KernelContext): void {
   };
   states.set(k, current);
 
-  const loadConfig = () => {
-    let text = "";
-    try {
-      text = configFile !== undefined && existsSync(configFile) ? readFileSync(configFile, "utf8") : "";
-    } catch (error) {
-      return publishSettings({ ...current.settings, error: `${configFile}: ${String(error)}` });
-    }
-    if (text === current.text && current.settings.error === null) return;
-    try {
-      const parsed = parseConfig(text);
-      current.text = text;
-      current.deleteArchivedAfterMs = parsed.deleteArchivedAfterMs;
-      publishSettings(parsed.settings);
-    } catch (error) {
-      publishSettings({ ...current.settings, error: `${configFile}: ${message(error)}` });
-    }
+  // Loads and writes run one at a time, in order: a poll never reads a file half written by `settings.set`.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = queue.then(work);
+    queue = run.catch(() => undefined);
+    return run;
   };
-  const loadTheme = () => {
-    let css: string | null = null;
-    try {
-      css = themeFile !== undefined && existsSync(themeFile) ? readFileSync(themeFile, "utf8") : null;
-    } catch (error) {
-      k.log(`cannot read ${themeFile}: ${String(error)}`);
-      return;
-    }
-    if (css !== null && Buffer.byteLength(css) > MAX_THEME_BYTES) {
-      k.log(`${themeFile} is over ${MAX_THEME_BYTES} bytes: ignored`);
-      return;
-    }
-    if (css !== current.theme.css) publishTheme({ css });
-  };
+  const loadConfig = () =>
+    serial(async () => {
+      let text: string;
+      try {
+        text = configFile === undefined ? "" : ((await readBounded(configFile, MAX_CONFIG_BYTES)) ?? "");
+      } catch (error) {
+        publishSettings({ ...current.settings, error: `${configFile}: ${message(error)}` });
+        return;
+      }
+      if (text === current.text && current.settings.error === null) return;
+      try {
+        const parsed = parseConfig(text);
+        current.text = text;
+        current.deleteArchivedAfterMs = parsed.deleteArchivedAfterMs;
+        publishSettings(parsed.settings);
+      } catch (error) {
+        publishSettings({ ...current.settings, error: `${configFile}: ${message(error)}` });
+      }
+    });
+  const loadTheme = () =>
+    serial(async () => {
+      let css: string | null;
+      try {
+        css = themeFile === undefined ? null : ((await readBounded(themeFile, MAX_THEME_BYTES)) ?? null);
+      } catch (error) {
+        k.log(`${themeFile}: ${message(error)}: ignored`);
+        return;
+      }
+      if (css !== current.theme.css) publishTheme({ css });
+    });
   const publishSettings = (settings: Settings) => {
     current.settings = settings;
     k.index.setSettings(settings);
@@ -172,54 +182,66 @@ export function install(k: KernelContext): void {
     k.index.setTheme(theme);
   };
 
-  loadConfig();
-  loadTheme();
+  // Calls wait for the first load, so they never answer the defaults while the files are being read.
+  const loaded = Promise.all([loadConfig(), loadTheme()]);
   if (configFile !== undefined && themeFile !== undefined) {
     // Polled: inotify events of quick successive writes get lost, a stat every interval does not.
     const options = { interval: POLL_MS, persistent: false };
-    watchFile(configFile, options, loadConfig);
-    watchFile(themeFile, options, loadTheme);
+    const pollConfig = () => void loadConfig();
+    const pollTheme = () => void loadTheme();
+    watchFile(configFile, options, pollConfig);
+    watchFile(themeFile, options, pollTheme);
     k.onStop(() => {
-      unwatchFile(configFile, loadConfig);
-      unwatchFile(themeFile, loadTheme);
+      unwatchFile(configFile, pollConfig);
+      unwatchFile(themeFile, pollTheme);
     });
   }
 
-  k.methods.define("settings.get", (): Settings => current.settings);
-  k.methods.define("settings.set", (raw): Settings => {
-    const update = new Params("settings.set", raw);
-    let text = current.text;
-    try {
-      text = writeBack(text, raw as SetSettingsParams, update);
-      const parsed = parseConfig(text);
-      if (configFile !== undefined) write(configFile, text);
-      current.text = text;
-      current.deleteArchivedAfterMs = parsed.deleteArchivedAfterMs;
-      publishSettings(parsed.settings);
-    } catch (error) {
-      if (error instanceof RpcFailure) throw error;
-      throw new RpcFailure("bad_request", message(error));
-    }
+  k.methods.define("settings.get", async (): Promise<Settings> => {
+    await loaded;
     return current.settings;
   });
-  k.methods.define("theme.get", (): Theme => current.theme);
-  k.methods.define("theme.set", (raw) => {
+  k.methods.define("settings.set", async (raw): Promise<Settings> => {
+    const update = new Params("settings.set", raw);
+    await loaded;
+    return await serial(async () => {
+      try {
+        const text = writeBack(current.text, raw as SetSettingsParams, update);
+        const parsed = parseConfig(text);
+        if (configFile !== undefined) await write(configFile, text);
+        current.text = text;
+        current.deleteArchivedAfterMs = parsed.deleteArchivedAfterMs;
+        publishSettings(parsed.settings);
+      } catch (error) {
+        if (error instanceof RpcFailure) throw error;
+        throw new RpcFailure("bad_request", message(error));
+      }
+      return current.settings;
+    });
+  });
+  k.methods.define("theme.get", async (): Promise<Theme> => {
+    await loaded;
+    return current.theme;
+  });
+  k.methods.define("theme.set", async (raw) => {
     const params = new Params("theme.set", raw);
     const css = params.optionalString("css") ?? null;
     if (css !== null && Buffer.byteLength(css) > MAX_THEME_BYTES) {
       throw params.invalid(`the theme is ${Buffer.byteLength(css)} bytes; at most ${MAX_THEME_BYTES} are accepted`);
     }
-    if (themeFile !== undefined) write(themeFile, css ?? "");
-    publishTheme({ css: css === "" ? null : css });
+    await loaded;
+    await serial(async () => {
+      if (themeFile !== undefined) await write(themeFile, css ?? "");
+      publishTheme({ css: css === "" ? null : css });
+    });
     return {};
   });
-  k.http.route(
-    "/theme.css",
-    () =>
-      new Response(current.settings.ui.theme === "matugen" ? (current.theme.css ?? "") : "", {
-        headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-store" },
-      }),
-  );
+  k.http.route("/theme.css", async () => {
+    await loaded;
+    return new Response(current.settings.ui.theme === "matugen" ? (current.theme.css ?? "") : "", {
+      headers: { "content-type": "text/css; charset=utf-8", "cache-control": "no-store" },
+    });
+  });
 }
 
 /** How long archived threads stay before the daemon deletes them (DMN-395); `undefined`: they stay. */
@@ -370,9 +392,23 @@ function archivedMs(text: string): number | undefined {
 }
 
 /** Writes `file`, its folder made first. */
-function write(file: string, text: string): void {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, text);
+async function write(file: string, text: string): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, text);
+}
+
+/**
+ * The text of `file`, `undefined` when it does not exist; throws, before reading it, when it is over `maxBytes` (a
+ * runaway file never reaches the kernel's memory).
+ */
+async function readBounded(file: string, maxBytes: number): Promise<string | undefined> {
+  const info = await stat(file).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (info === undefined) return undefined;
+  if (info.size > maxBytes) throw new Error(`the file is ${info.size} bytes; at most ${maxBytes} are read`);
+  return await readFile(file, "utf8");
 }
 
 function table(value: unknown, what: string): Record<string, unknown> {

@@ -15,7 +15,7 @@
  * `threads/interrupted.ts` (turns a daemon stop or a crash interrupted).
  */
 
-import { rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import type { ThreadState } from "@omfp/core";
 import type { PromptBehavior, PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
 import type { PromptParams } from "../contracts.ts";
@@ -157,7 +157,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       k.threads.remove(thread.id);
       if (created !== undefined) {
         k.workspaces.remove(created.id);
-        rmSync(created.path, { recursive: true, force: true });
+        await rm(created.path, { recursive: true, force: true });
       }
       throw error;
     }

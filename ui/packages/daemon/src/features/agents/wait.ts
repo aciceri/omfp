@@ -196,8 +196,7 @@ export async function threadWait(
   const registered =
     waitId === undefined ? undefined : cancels.register(caller, waitId, () => resolve(answer("timeout")));
   if (registered?.cancelled) return answer("timeout");
-  const stop = k.threads.onEvent((changed) => {
-    if (changed.id !== threadId) return;
+  const stop = k.threads.onThreadEvent(threadId, () => {
     const reached = status(thread, settled, promptId);
     if (reached !== undefined) resolve(answer(reached));
   });

@@ -86,9 +86,9 @@ test("archived threads older than delete_archived_after are deleted with their s
   await user.call("threads.archive", { threadId: old.id });
   const archivedAt = kernel.threads.require(old.id).row.archivedAt ?? 0;
   const folder = dirname(kernel.threads.require(old.id).sessionDir);
-  deleteExpired(kernel, archivedAt + 7 * 86_400_000 - 1);
+  await deleteExpired(kernel, archivedAt + 7 * 86_400_000 - 1);
   expect(kernel.threads.get(old.id)).toBeDefined();
-  deleteExpired(kernel, archivedAt + 7 * 86_400_000);
+  await deleteExpired(kernel, archivedAt + 7 * 86_400_000);
   expect(kernel.threads.get(old.id)).toBeUndefined();
   expect(existsSync(folder)).toBe(false);
   expect(kernel.threads.require(kept.id).row.position).toBe(0);
@@ -245,6 +245,8 @@ test("threads.fork copies a session, whole or cut after a message with its tool 
   const cut = await user.call("threads.fork", { threadId: source.id, entryId: "a1" });
   expect(cut.forkedFrom).toEqual({ threadId: source.id, title: "Fix the cart", entryId: "a1" });
   const cutDir = kernel.threads.require(cut.id).sessionDir;
+  // Written aside, then renamed: one session file, no partial one left.
+  expect(readdirSync(cutDir)).toHaveLength(1);
   const cutEntries = readFileSync(join(cutDir, readdirSync(cutDir)[0] ?? ""), "utf8")
     .trim()
     .split("\n")

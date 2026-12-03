@@ -104,6 +104,23 @@ test("the config file's settings are served, merged back with their comments, an
   expect(user.model.index.settings.error).toBeNull();
 });
 
+// spec: DMN-1077
+test("a config file or a theme over 1 MiB is not read: the config's error says so, the theme is ignored", async () => {
+  const dir = configDir('[ui]\ntheme = "matugen"\n');
+  writeFileSync(join(dir, "theme.css"), "body {}");
+  const { test: daemon } = await started({ configDir: dir });
+  const user = client(daemon);
+  user.subscribe(INDEX_TOPIC);
+  expect(await user.call("theme.get", {})).toEqual({ css: "body {}" });
+  writeFileSync(join(dir, "config.toml"), `# ${"x".repeat(1024 * 1024)}\n[ui]\nskin = "boring"\n`);
+  await until(user, "the size error", (model) => (model.index.settings.error ?? "").includes("at most 1048576"));
+  expect(user.model.index.settings.ui).toEqual({ theme: "matugen" });
+  writeFileSync(join(dir, "theme.css"), `/* ${"y".repeat(1024 * 1024)} */`);
+  writeFileSync(join(dir, "config.toml"), '[ui]\ntheme = "matugen"\nskin = "boring"\n');
+  await until(user, "the next valid config", (model) => model.index.settings.ui.skin === "boring");
+  expect(await user.call("theme.get", {})).toEqual({ css: "body {}" });
+});
+
 // spec: DMN-1063
 test("config values are checked like the Rust daemon's", () => {
   expect(() => parseConfig("[ui]\nfont_size = 40\n")).toThrow("font_size");

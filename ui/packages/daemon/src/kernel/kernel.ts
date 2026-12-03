@@ -71,6 +71,8 @@ export class Kernel implements KernelContext {
   /** Every thread of a known workspace, oldest first. */
   readonly #threads = new Map<string, ThreadRuntime>();
   readonly #threadListeners = new Set<(thread: ThreadRuntime, event: ThreadEvent) => void>();
+  /** Listeners of one thread's events, by thread id: an event reaches only its own thread's. */
+  readonly #threadEventListeners = new Map<string, Set<(event: ThreadEvent, thread: ThreadRuntime) => void>>();
   readonly #stoppedListeners = new Set<(thread: ThreadRuntime, how: ThreadStop) => void>();
   /** Summary fields of features (`ThreadRegistry.extend`). */
   readonly #summaryParts: ((thread: ThreadRuntime) => Partial<ThreadSummary>)[] = [];
@@ -241,7 +243,10 @@ export class Kernel implements KernelContext {
         if (this.#threads.get(thread.id) === thread) this.index.upsertThread(thread.summary());
       },
       event: (thread, event) => {
-        for (const listener of [...this.#threadListeners]) listener(thread, event);
+        // A listener may stop itself while it runs: a `Set` iteration skips the deleted entry.
+        for (const listener of this.#threadListeners) listener(thread, event);
+        const own = this.#threadEventListeners.get(thread.id);
+        if (own !== undefined) for (const listener of own) listener(event, thread);
       },
       callKernel: (thread, method, params) => {
         const call: CallContext = {
@@ -391,6 +396,20 @@ export class Kernel implements KernelContext {
         this.#threadListeners.add(listener);
         return () => {
           this.#threadListeners.delete(listener);
+        };
+      },
+      onThreadEvent: (threadId, listener) => {
+        let listeners = this.#threadEventListeners.get(threadId);
+        if (listeners === undefined) {
+          listeners = new Set();
+          this.#threadEventListeners.set(threadId, listeners);
+        }
+        listeners.add(listener);
+        return () => {
+          const current = this.#threadEventListeners.get(threadId);
+          if (current === undefined) return;
+          current.delete(listener);
+          if (current.size === 0) this.#threadEventListeners.delete(threadId);
         };
       },
     };

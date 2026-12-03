@@ -247,3 +247,27 @@ test("on a first start, the workspaces root's visible directories come first, th
     ["beta", 3],
   ]);
 });
+
+test("a follower of one thread hears only that thread's events, until it stops", async () => {
+  let kernel: KernelContext | undefined;
+  const capture: Feature = {
+    install(k) {
+      kernel = k;
+    },
+  };
+  const test = await started({ features: [capture] });
+  const user = client(test);
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces;
+  const followed = await user.call("threads.create", { workspace: { id: workspace?.id ?? "" } });
+  const other = await user.call("threads.create", { workspace: { id: workspace?.id ?? "" } });
+  if (kernel === undefined) throw new Error("the feature was not installed");
+  const heard: string[] = [];
+  const stop = kernel.threads.onThreadEvent(followed.id, (event, thread) => {
+    heard.push(`${thread.id === followed.id ? "followed" : "other"}:${event.kind}`);
+  });
+  kernel.threads.require(other.id).push({ kind: "command_output", text: "elsewhere" });
+  kernel.threads.require(followed.id).push({ kind: "command_output", text: "here" });
+  stop();
+  kernel.threads.require(followed.id).push({ kind: "command_output", text: "after" });
+  expect(heard).toEqual(["followed:command_output"]);
+});

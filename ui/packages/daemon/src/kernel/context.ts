@@ -22,7 +22,9 @@
  * - `threads`: every thread (`ThreadRuntime`, `threads.ts`: its row, topic log, summary, host); `create` stores one
  *   and publishes it, `remove` deletes it, `update` changes its title or last use (stored, published), `stop` stops it
  *   (with its spawned tree on `cascade`), `onStopped` hears those stops and removals, `onEvent` hears every
- *   `ThreadEvent` pushed to any thread; `extend` adds a feature's fields to every summary, `publish` sends one again.
+ *   `ThreadEvent` pushed to any thread (for features that watch all threads), `onThreadEvent(id, …)` only one thread's
+ *   (for followers of one thread: waits, prompt jobs, a live call); `extend` adds a feature's fields to every summary,
+ *   `publish` sends one again.
  * - `workspaces`: every workspace (`WorkspaceRuntime`, `workspaces.ts`: its folder, host, last `Registry` of what its
  *   init files define — methods, views, widgets, keys, jobs, …); `create(path)` adds one and starts its host,
  *   `remove` stops and forgets it, `dto` is its protocol view, `call(id, method, params)` calls its host
@@ -214,8 +216,13 @@ export interface ThreadRegistry {
    * session stay; stored and published with both workspaces. Siblings' places are the caller's (`update`).
    */
   move(id: string, workspaceId: string, position: number): ThreadRuntime;
-  /** Calls `listener` with every event pushed to any thread's topic; returns the function that stops it. */
+  /**
+   * Calls `listener` with every event pushed to any thread's topic; returns the function that stops it. For features
+   * that watch every thread; a follower of one thread uses `onThreadEvent`, which costs nothing for the others.
+   */
   onEvent(listener: (thread: ThreadRuntime, event: ThreadEvent) => void): () => void;
+  /** Calls `listener` with every event pushed to thread `threadId`'s topic only; returns the function that stops it. */
+  onThreadEvent(threadId: string, listener: (event: ThreadEvent, thread: ThreadRuntime) => void): () => void;
 }
 
 /** Every workspace. */

@@ -888,8 +888,7 @@ export class DeclaredJobs {
     const { promise, resolve } = Promise.withResolvers<PromptOutcome>();
     let started = false;
     let failure: string | undefined;
-    const stop = this.#k.threads.onEvent((from, event: ThreadEvent) => {
-      if (from.id !== thread.id) return;
+    const stop = this.#k.threads.onThreadEvent(thread.id, (event: ThreadEvent) => {
       if (event.kind === "process" && (event.state.state === "stopped" || event.state.state === "failed")) {
         stop();
         resolve({ ok: false, reason: "the thread's agent stopped before the prompt ended" });

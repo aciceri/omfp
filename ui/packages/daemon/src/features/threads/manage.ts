@@ -6,7 +6,7 @@
  * stops and starts there next time; places are 0, 1, … in every workspace) and `threads.fork` (DMN-1072).
  */
 
-import { rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ApprovalMode, Empty, ThreadList, ThreadSummary } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
@@ -58,11 +58,11 @@ export function installManagement(k: KernelContext): void {
     if (thread.row.archivedAt !== null) k.threads.update(thread.id, { archivedAt: null });
     return {};
   });
-  k.methods.define("threads.delete", (raw): Empty => {
+  k.methods.define("threads.delete", async (raw): Promise<Empty> => {
     const params = new Params("threads.delete", raw);
     const thread = k.threads.require(params.string("threadId"));
     closeJobs(k, thread, params, true);
-    deleteThread(k, thread);
+    await deleteThread(k, thread);
     return {};
   });
   k.methods.define("threads.reorder", (raw): Empty => {
@@ -72,7 +72,9 @@ export function installManagement(k: KernelContext): void {
   });
   k.methods.define("threads.fork", (raw, call) => fork(k, raw, call));
 
-  const cleanup = () => deleteExpired(k, Date.now());
+  const cleanup = () => {
+    deleteExpired(k, Date.now()).catch((error: unknown) => k.log(`cannot delete archived threads: ${String(error)}`));
+  };
   cleanup();
   const timer = setInterval(cleanup, CLEANUP_EVERY_MS);
   k.onStop(() => clearInterval(timer));
@@ -114,17 +116,20 @@ function closeJobs(k: KernelContext, thread: ThreadRuntime, params: Params, remo
   else if (removing) agent.keep(thread.id);
 }
 
-/** Stops and deletes `thread` with its session files, and closes the gap it leaves among its workspace's threads. */
-export function deleteThread(k: KernelContext, thread: ThreadRuntime): void {
+/**
+ * Stops and deletes `thread`, closes the gap it leaves among its workspace's threads, then removes its session files
+ * (asynchronously: a long history never blocks the kernel).
+ */
+export async function deleteThread(k: KernelContext, thread: ThreadRuntime): Promise<void> {
   const workspaceId = thread.row.workspaceId;
   k.threads.remove(thread.id);
-  // `<data>/threads/<id>`: its session directory's parent, the thread's own folder.
-  rmSync(dirname(thread.sessionDir), { recursive: true, force: true });
   renumber(k, siblings(k, workspaceId));
+  // `<data>/threads/<id>`: its session directory's parent, the thread's own folder.
+  await rm(dirname(thread.sessionDir), { recursive: true, force: true });
 }
 
 /** Deletes the threads archived for longer than `[daemon] delete_archived_after` (DMN-395). */
-export function deleteExpired(k: KernelContext, now: number): void {
+export async function deleteExpired(k: KernelContext, now: number): Promise<void> {
   const keep = deleteArchivedAfterMs(k);
   if (keep === undefined) return;
   for (const thread of k.threads.list()) {
@@ -133,7 +138,7 @@ export function deleteExpired(k: KernelContext, now: number): void {
     // A thread whose agent's jobs still run waits for a later check (DMN-395).
     if ((agentJobsOf(k)?.running(thread.id).length ?? 0) > 0) continue;
     k.log(`thread ${thread.id}: archived for longer than delete_archived_after, deleted`);
-    deleteThread(k, thread);
+    await deleteThread(k, thread);
   }
 }
 
@@ -218,9 +223,9 @@ async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<
     },
   });
   try {
-    writeFork(file, thread.sessionDir, thread.workspace.path, entryId);
+    await writeFork(file, thread.sessionDir, thread.workspace.path, entryId);
   } catch (error) {
-    deleteThread(k, thread);
+    await deleteThread(k, thread);
     throw new RpcFailure("internal", `cannot fork thread ${source.id}: ${String(error)}`);
   }
   rememberApprovalMode(k, thread.id, approvalMode(k, source.id));

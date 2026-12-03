@@ -64,9 +64,7 @@ export class LiveCall {
     readonly owner: LiveOwner,
     private readonly options: LiveCallOptions,
   ) {
-    this.#unsubscribe = k.threads.onEvent((target, event) => {
-      if (target === thread) this.#threadEvent(event);
-    });
+    this.#unsubscribe = k.threads.onThreadEvent(thread.id, (event) => this.#threadEvent(event));
   }
 
   get muted(): boolean {

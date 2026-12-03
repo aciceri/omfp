@@ -25,6 +25,7 @@ import {
   NOTICES,
   type Notice,
   type OmfpHost,
+  OPEN_BACKGROUND_JOB,
   REVEAL_WIDGET,
   reportError,
   SELECTED_THREAD,
@@ -1916,6 +1917,31 @@ describe("responsive frame", () => {
       .find((row) => row.dataset.threadId === "g1");
     await user.click(grand ?? document.body);
     expect(host.window.get(SELECTED_THREAD)).toBe("g1");
+    expect(column.dataset.open).toBeUndefined();
+    expect(screen.getByTestId("view").dataset.area).toBe("chat");
+  });
+
+  // spec: UI-1070, UI-1072, UI-204
+  test("on a phone a thread's background command is a row of the threads area; a press opens its job and the chat", async () => {
+    const { client, flush, host, user } = setup();
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    const agentJobs = [{ jobId: "j1", command: "bun test --watch", state: "running" as const, exitCode: null }];
+    client.indexEvents({ kind: "thread_upserted", thread: thread("t1", "checkout", "w1", { agentJobs }) });
+    flush();
+    const app = screen.getByTestId("app");
+    resize(app, 390);
+    const area = screen.getAllByTestId("area-button").find((button) => button.dataset.area === "threads");
+    await user.click(area ?? document.body);
+    const column = screen.getByTestId("left-column");
+    expect(column.dataset.open).toBe("true");
+    const job = within(column).getByTestId("agent-job");
+    expect([job.dataset.threadId, job.dataset.depth]).toEqual(["t1", "1"]);
+    const open = within(job).getByTestId("agent-job-open");
+    expect(open.getAttribute("title")).toBe("bun test --watch");
+    await user.click(open);
+    expect(host.window.get(OPEN_BACKGROUND_JOB)).toMatchObject({ threadId: "t1", jobId: "j1" });
+    // Its thread was selected already: the reveal closes the area, back on the chat.
+    expect(host.window.get(SELECTED_THREAD)).toBe("t1");
     expect(column.dataset.open).toBeUndefined();
     expect(screen.getByTestId("view").dataset.area).toBe("chat");
   });

@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import type { ThreadSummary, Workspace } from "@omfp/protocol";
 import { type KeyValueStorage, windowKey } from "../../src/sdk/index.ts";
 import { WindowStore } from "../../src/sdk/window-store.ts";
+import type { AgentJobRow } from "../../src/vm/agent-jobs.ts";
 import {
   adjacentThread,
   ConversationSearch,
@@ -16,6 +17,7 @@ import {
   nextNeedingAttention,
   SEARCH_DELAY_MS,
   type SearchHit,
+  type Section,
   sidebarSections,
   spawnedCounts,
   spawnedTree,
@@ -532,5 +534,75 @@ describe("child threads in the left column", () => {
         1,
       ),
     ).toBe("other");
+  });
+});
+
+describe("background commands in the left column", () => {
+  const workspaces = [{ ...workspace("w"), name: "w" }];
+  const threads = [
+    thread("root", "root", "w", { position: 0 }),
+    thread("child", "child", "w", { position: 1, parentThreadId: "root", depth: 1 }),
+    thread("other", "other", "w", { position: 2 }),
+  ];
+  /** A job's row as the window keeps it. */
+  const job = (threadId: string, jobId: string): AgentJobRow => ({
+    threadId,
+    jobId,
+    command: `run ${jobId}`,
+    state: "running",
+    exitCode: null,
+    start: 0,
+    end: undefined,
+    pinned: false,
+  });
+  const jobs = new Map([
+    ["root", [job("root", "r1"), job("root", "r2")]],
+    ["child", [job("child", "c1")]],
+    ["other", [job("other", "o1")]],
+  ]);
+  /** The rows after each listed row: `[after, [jobId, depth]…]`. */
+  const placed = (section: Section | undefined) =>
+    [...(section?.jobsAfter ?? [])].map(([after, rows]) => [after, rows.map((row) => [row.job.jobId, row.depth])]);
+
+  // spec: UI-1070
+  test("a thread's commands follow its children and theirs, one level deeper than it, in their order", () => {
+    const [section] = sidebarSections(threads, workspaces, NO_FILTER, undefined, [], jobs);
+    expect(section?.threadIds).toEqual(["root", "child", "other"]);
+    expect(placed(section)).toEqual([
+      [
+        "child",
+        [
+          ["c1", 2],
+          ["r1", 1],
+          ["r2", 1],
+        ],
+      ],
+      ["other", [["o1", 1]]],
+    ]);
+    expect([...(section?.jobCounts ?? [])]).toEqual([
+      ["root", 2],
+      ["child", 1],
+      ["other", 1],
+    ]);
+  });
+
+  // spec: UI-1073
+  test("collapsing a thread hides its commands with its children; a thread with commands only counts them", () => {
+    const [section] = sidebarSections(threads, workspaces, NO_FILTER, undefined, ["root", "other"], jobs);
+    expect(section?.threadIds).toEqual(["root", "other"]);
+    expect(placed(section)).toEqual([]);
+    expect(section?.jobCounts.get("root")).toBe(2);
+    expect(section?.childCounts.get("other")).toBeUndefined();
+    expect(section?.jobCounts.get("other")).toBe(1);
+    // A filter shows them all.
+    const [filtered] = sidebarSections(
+      threads,
+      workspaces,
+      { ...NO_FILTER, query: "other" },
+      undefined,
+      ["other"],
+      jobs,
+    );
+    expect(placed(filtered)).toEqual([["other", [["o1", 1]]]]);
   });
 });

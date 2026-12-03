@@ -281,6 +281,7 @@ export class JobEngine {
    * completed.
    */
   readonly #retiring = new Set<Entry>();
+  readonly #startListeners = new Set<(job: Job) => void>();
   readonly #outputListeners = new Set<(job: Job) => void>();
   readonly #endListeners = new Set<(job: Job) => void>();
   #closed = false;
@@ -289,6 +290,12 @@ export class JobEngine {
     private readonly logs: LogFactory,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** Calls `listener` once a job started by {@link start} runs. */
+  onStarted(listener: (job: Job) => void): () => void {
+    this.#startListeners.add(listener);
+    return () => this.#startListeners.delete(listener);
+  }
 
   /** Calls `listener` after each output line of any job. */
   onOutput(listener: (job: Job) => void): () => void {
@@ -341,6 +348,7 @@ export class JobEngine {
       void old.terminate().then(() => this.#retiring.delete(old));
     }
     void this.#follow(entry, shell, spec.onExit);
+    for (const listener of [...this.#startListeners]) listener(entry);
     return info;
   }
 
@@ -378,6 +386,11 @@ export class JobEngine {
   /** The running jobs the agent of `threadId` started. */
   startedBy(threadId: string): Job[] {
     return [...this.#jobs.values()].filter((job) => job.startedBy === threadId && !job.finished);
+  }
+
+  /** The jobs the agent of `threadId` started that the engine holds, running or finished, in the order they started. */
+  ofThread(threadId: string): Job[] {
+    return [...this.#jobs.values()].filter((job) => job.startedBy === threadId);
   }
 
   /** SIGTERM to the job's group, SIGKILL 2 s later if not exited (DMN-081); `not_found` for an unknown job. */

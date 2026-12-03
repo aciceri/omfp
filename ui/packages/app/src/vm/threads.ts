@@ -7,6 +7,7 @@
 import type { ThreadState as MarkState } from "@omfp/kit";
 import type { CreateWorkspaceParams, ThreadSummary, Workspace } from "@omfp/protocol";
 import { strings } from "../strings/index.ts";
+import type { AgentJobRow } from "./agent-jobs.ts";
 
 /** What a thread's badge says; also its `data-status` token. */
 export type ThreadStatus = "awaiting" | "failed" | "running" | "starting" | "idle" | "stopped";
@@ -170,18 +171,40 @@ export interface Section {
   readonly depths: ReadonlyMap<string, number>;
   /** How many children each listed thread has listed under it, shown or collapsed; absent for none (UI-1064). */
   readonly childCounts: ReadonlyMap<string, number>;
+  /**
+   * The background commands listed right after each row (UI-1070): a thread's come after its children, one level
+   * deeper than it, unless it is collapsed (UI-1073).
+   */
+  readonly jobsAfter: ReadonlyMap<string, readonly PlacedJob[]>;
+  /** How many background commands each listed thread has, shown or collapsed; absent for none (UI-1073). */
+  readonly jobCounts: ReadonlyMap<string, number>;
+}
+
+/** A background command's row in the column, at its depth (UI-1070). */
+export interface PlacedJob {
+  readonly job: AgentJobRow;
+  readonly depth: number;
+}
+
+/** What {@link nested} tells about the rows it lists. */
+interface Nesting {
+  readonly depths: Map<string, number>;
+  readonly childCounts: Map<string, number>;
+  readonly jobsAfter: Map<string, PlacedJob[]>;
+  readonly jobCounts: Map<string, number>;
 }
 
 /**
  * `threads` (in their order) as a tree (UI-1063): each followed by its children among them, in their order, nested
- * one level deeper, unless it is in `collapsed` (UI-1064); a thread whose parent is not among them comes at the top
- * level. Each listed thread's depth goes to `depths`, each parent's count of children to `counts`.
+ * one level deeper, then by its background commands of `jobs` (UI-1070), unless it is in `collapsed` (UI-1064,
+ * UI-1073); a thread whose parent is not among them comes at the top level. What it tells about the rows goes to
+ * `nesting`.
  */
 function nested(
   threads: readonly ThreadSummary[],
   collapsed: ReadonlySet<string>,
-  depths: Map<string, number>,
-  counts: Map<string, number>,
+  jobs: ReadonlyMap<string, readonly AgentJobRow[]>,
+  nesting: Nesting,
 ): string[] {
   const listed = new Set(threads.map((thread) => thread.id));
   const children = new Map<string, ThreadSummary[]>();
@@ -197,15 +220,26 @@ function nested(
   const order: string[] = [];
   const visit = (thread: ThreadSummary, depth: number) => {
     order.push(thread.id);
-    depths.set(thread.id, depth);
+    nesting.depths.set(thread.id, depth);
     const own = children.get(thread.id) ?? [];
+    const commands = jobs.get(thread.id) ?? [];
     if (own.length > 0) {
-      counts.set(thread.id, own.length);
+      nesting.childCounts.set(thread.id, own.length);
     }
-    if (!collapsed.has(thread.id)) {
-      for (const child of own) {
-        visit(child, depth + 1);
-      }
+    if (commands.length > 0) {
+      nesting.jobCounts.set(thread.id, commands.length);
+    }
+    if (collapsed.has(thread.id)) {
+      return;
+    }
+    for (const child of own) {
+      visit(child, depth + 1);
+    }
+    if (commands.length > 0) {
+      // After the last row of its subtree, which may already have commands of its own after it.
+      const last = order[order.length - 1] ?? thread.id;
+      const placed = commands.map((job) => ({ job, depth: depth + 1 }));
+      nesting.jobsAfter.set(last, [...(nesting.jobsAfter.get(last) ?? []), ...placed]);
     }
   };
   for (const root of roots) {
@@ -218,6 +252,7 @@ function nested(
 export type DeclaredJobs = ReadonlyMap<string, ReadonlySet<string>>;
 
 const NO_DECLARED_JOBS: DeclaredJobs = new Map();
+const NO_JOBS: ReadonlyMap<string, readonly AgentJobRow[]> = new Map();
 
 /**
  * `thread` is listed under its job's row in the left column rather than among its workspace's threads (UI-992): a
@@ -308,8 +343,8 @@ export function selectionAfterClosing(threads: Iterable<ThreadSummary>, threadId
  * Every workspace with its threads (UI-020), in the daemon's order (`position`, UI-620; equal ones by name); while
  * filtering, only threads that match and only workspaces with one (UI-022). Threads of an unknown workspace are not
  * listed; the threads of a declared job (`declared`) are listed under its row instead, unless they match a filter
- * (UI-992). Children nest under their parent (UI-1063); those of a thread in `collapsedParents` are left out, unless a
- * filter is typed (UI-1064).
+ * (UI-992). Children nest under their parent (UI-1063), then the background commands of `jobs` (by thread id,
+ * UI-1070); those of a thread in `collapsedParents` are left out, unless a filter is typed (UI-1064, UI-1073).
  */
 export function sidebarSections(
   threads: readonly ThreadSummary[],
@@ -317,6 +352,7 @@ export function sidebarSections(
   filter: ThreadFilter,
   declared: DeclaredJobs = NO_DECLARED_JOBS,
   collapsedParents: readonly string[] = [],
+  jobs: ReadonlyMap<string, readonly AgentJobRow[]> = NO_JOBS,
 ): Section[] {
   const filtering = isFiltering(filter);
   const collapsed = new Set(filtering ? [] : collapsedParents);
@@ -329,19 +365,22 @@ export function sidebarSections(
       const own = ordered.filter((thread) => thread.workspaceId === workspace.id);
       const underJobs = own.filter((thread) => isListedUnderJob(thread, workspace, declared));
       const shown = own.filter((thread) => matchesFilter(thread, workspace, filter));
-      const depths = new Map<string, number>();
-      const childCounts = new Map<string, number>();
+      const nesting: Nesting = {
+        depths: new Map(),
+        childCounts: new Map(),
+        jobsAfter: new Map(),
+        jobCounts: new Map(),
+      };
       const active = shown.filter((thread) => !isArchived(thread) && (filtering || !underJobs.includes(thread)));
       const archived = shown
         .filter(isArchived)
         .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || a.position - b.position || compare(a.id, b.id));
       return {
         workspace,
-        threadIds: nested(active, collapsed, depths, childCounts),
-        archivedIds: nested(archived, collapsed, depths, childCounts),
+        threadIds: nested(active, collapsed, jobs, nesting),
+        archivedIds: nested(archived, collapsed, jobs, nesting),
         jobThreadIds: underJobs.map((thread) => thread.id),
-        depths,
-        childCounts,
+        ...nesting,
       };
     })
     .filter((section) => !filtering || section.threadIds.length + section.archivedIds.length > 0);

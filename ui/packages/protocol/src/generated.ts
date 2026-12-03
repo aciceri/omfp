@@ -37,6 +37,19 @@ export type ActivityPage = {
 };
 
 /**
+ * A background job a thread's agent started (`job_start`, AGT-320), as its summary lists it (PRT-354): its id, its
+ * command, its state as `jobs.output` reports it (PRT-351) and its exit code once it exited.
+ */
+export type AgentJob = {
+  command: string;
+  /** `null` while it runs or when a signal ended it. */
+  exitCode: number | null;
+  jobId: string;
+  /** `completed` on exit 0, `failed` on another exit or a signal, `cancelled` when killed (PRT-351). */
+  state: "running" | "completed" | "failed" | "cancelled";
+};
+
+/**
  * `agents.notify` params (PRT-452, DMN-1022): a notification about the calling thread; title and body trimmed, at most
  * 100 and 500 characters.
  */
@@ -1964,6 +1977,11 @@ export type ThreadSession = {
 
 /** What the thread list shows about a thread. */
 export type ThreadSummary = {
+  /**
+   * The background jobs the thread's agent started that run, then the newest of those that ended, at most 3, in the
+   * order they started (PRT-354); absent when there is none.
+   */
+  agentJobs?: AgentJob[];
   /**
    * The thread's approval mode (DMN-952, PRT-450): set by `threads.create` / `threads.update`, inherited by a fork;
    * absent for `yolo`, the default.

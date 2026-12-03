@@ -3,6 +3,15 @@
 /** What a command of a scope says where it does not run (UI-352, UI-407). */
 const scopedCommand = (name: string, scope: string) => `${name} runs only with the focus in the ${scope} scope`;
 
+/** The rows a thread's toggle hides and shows (UI-1064, UI-1073): `2 subagents and 1 background command`. */
+const nestedRows = (subagents: number, commands: number) =>
+  [
+    subagents === 0 ? "" : subagents === 1 ? "subagent" : `${subagents} subagents`,
+    commands === 0 ? "" : commands === 1 ? "background command" : `${commands} background commands`,
+  ]
+    .filter((part) => part !== "")
+    .join(" and ");
+
 export const shell = {
   untitled: "New thread",
   /** A widget whose methods the daemon does not offer (`HelloResult.methods`). */
@@ -35,11 +44,19 @@ export const shell = {
     deleteThread: (title: string) => `Delete \u201c${title}\u201d`,
     collapse: (name: string) => `Collapse ${name}`,
     expand: (name: string) => `Expand ${name}`,
-    /** A thread's toggle of its child threads (UI-1064). */
-    collapseChildren: (count: number, title: string) =>
-      `Hide the ${count === 1 ? "subagent" : `${count} subagents`} of \u201c${title}\u201d`,
-    expandChildren: (count: number, title: string) =>
-      `Show the ${count === 1 ? "subagent" : `${count} subagents`} of \u201c${title}\u201d`,
+    /** A thread's toggle of its child threads and background commands (UI-1064, UI-1073). */
+    collapseChildren: (subagents: number, commands: number, title: string) =>
+      `Hide the ${nestedRows(subagents, commands)} of \u201c${title}\u201d`,
+    expandChildren: (subagents: number, commands: number, title: string) =>
+      `Show the ${nestedRows(subagents, commands)} of \u201c${title}\u201d`,
+    /** A background command of a thread's agent in the column (UI-1070..UI-1072). */
+    agentJob: {
+      /** The row's meta once the job ended. */
+      outcome: (state: "completed" | "failed" | "cancelled", exitCode: number | null) =>
+        state === "cancelled" ? "stopped" : exitCode === null ? "failed" : `exit ${exitCode}`,
+      /** The state mark's accessible name. */
+      state: { running: "running", completed: "done", failed: "failed", cancelled: "stopped" },
+    },
     menu: (name: string) => `Workspace ${name}`,
     rename: "Rename…",
     remove: "Remove…",

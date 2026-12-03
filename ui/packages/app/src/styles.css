@@ -1077,6 +1077,21 @@
     vertical-align: middle;
   }
 
+  /* A background command of a thread's agent (UI-1070): small and muted under its thread, the command in code type. */
+  .omfp-threads__job {
+    font-size: var(--omfp-fs-xs);
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-threads__job-icon {
+    margin-inline-end: var(--omfp-s1);
+    vertical-align: middle;
+  }
+
+  .omfp-threads__job-command {
+    font-family: var(--omfp-font-code);
+  }
+
   .omfp-threads__spawned-filter[aria-pressed="true"] {
     color: var(--omfp-primary);
   }

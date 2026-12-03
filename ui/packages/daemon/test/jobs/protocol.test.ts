@@ -217,6 +217,29 @@ test("an agent's jobs survive a plain stop of its thread, not a cascade stop or 
   await untilHosted(c, "the deletion to kill the job", () => exited(removed.jobId));
 });
 
+// spec: PRT-354
+test("a thread's summary lists the jobs its agent started, running, then with how they ended", async () => {
+  const { test: daemon, workspaceIds } = await jobsDaemon();
+  const c = client(daemon);
+  const workspaceId = workspaceIds[0] ?? "";
+  c.subscribe(INDEX_TOPIC);
+  const command = "while [ ! -e go-listed ]; do sleep 0.02; done; exit 3";
+  const thread = await c.call("threads.create", {
+    workspace: { id: workspaceId },
+    prompt: `call jobs.start ${JSON.stringify({ workspaceId, command })}`,
+  });
+  const listed = () => c.model.index.threads.get(thread.id)?.agentJobs;
+  await untilHosted(c, "the running job on the summary", () => listed()?.[0]?.state === "running");
+  const jobId = listed()?.[0]?.jobId ?? "";
+  expect(listed()).toEqual([{ jobId, command, state: "running", exitCode: null }]);
+  writeFileSync(join(daemon.workspaces[0] ?? "", "go-listed"), "");
+  await untilHosted(c, "its end on the summary", () => listed()?.[0]?.state === "failed");
+  expect(listed()).toEqual([{ jobId, command, state: "failed", exitCode: 3 }]);
+  // A thread whose agent started none lists none.
+  const quiet = await c.call("threads.create", { workspace: { id: workspaceId } });
+  expect(quiet.agentJobs).toBeUndefined();
+});
+
 const SCHEDULED = `import type { Context } from "@omfp/daemon/workspace";
 
 export default function apply(ctx: Context) {

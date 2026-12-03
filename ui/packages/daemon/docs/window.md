@@ -17,7 +17,9 @@ removes a thread's history at once, without confirmation; Archive keeps it.
 Subagents an agent starts (`task`) are **child threads**, indented under their parent (a chevron folds them). A child
 is read-only unless its agent asked for an interactive one: its parent's agent drives it, the user watches; the
 parent's `task` card links it. A finished child is archived and stays readable. Archiving or deleting a parent while
-children still run asks whether to stop them.
+children still run asks whether to stop them. An agent's background commands (`job_start`) nest under its thread too,
+while they run (command, elapsed time) and 10 s after they end (a failed one until the thread is opened); a press
+opens the thread and the job in `omfp:background`.
 
 `Space /` (`:threads`) is a fuzzy thread picker with live preview; `/` (`:search`) searches the current conversation.
 

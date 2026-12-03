@@ -72,6 +72,7 @@ import {
   toggled,
   updateSeen,
 } from "../../vm/threads.ts";
+import { AgentJobItem, useAgentJobs } from "./agent-job-row.tsx";
 import { WorkspaceJobs } from "./job-rows.tsx";
 import { ARCHIVED_OPEN, COLLAPSED_PARENTS, COLLAPSED_WORKSPACES, SEEN, SPAWNED_BY, THREAD_QUERY } from "./keys.ts";
 import { type DragStart, type DragState, useMoveCommands, useReorder, useReorderDrag } from "./reorder.ts";
@@ -118,9 +119,10 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
   );
   const seen = useSeen(threads, selected);
   const declared = useDeclaredJobs();
+  const agentJobs = useAgentJobs(threads, selected);
   const sections = useMemo(
-    () => sidebarSections(threads, workspaces, filter, declared, collapsedParents),
-    [threads, workspaces, filter, declared, collapsedParents],
+    () => sidebarSections(threads, workspaces, filter, declared, collapsedParents, agentJobs),
+    [threads, workspaces, filter, declared, collapsedParents, agentJobs],
   );
   const root = useRef<HTMLElement>(null);
   const newWorkspace = useRef<HTMLInputElement>(null);
@@ -610,6 +612,7 @@ function WorkspaceRows({
   const row = (id: string, archived: boolean) => {
     const thread = byId.get(id);
     const children = section.childCounts.get(id);
+    const jobs = section.jobCounts.get(id);
     return thread === undefined ? null : (
       <SummaryRow
         key={id}
@@ -620,9 +623,10 @@ function WorkspaceRows({
         spawned={counts.get(id)}
         archived={archived}
         depth={section.depths.get(id) ?? 0}
-        {...(children !== undefined && {
+        {...((children !== undefined || jobs !== undefined) && {
           subthreads: {
-            count: children,
+            count: children ?? 0,
+            jobs: jobs ?? 0,
             expanded: isFiltering(filter) || !collapsedParents.includes(id),
             toggle: () => setCollapsedParents((previous) => toggled(previous, id)),
           },
@@ -638,10 +642,18 @@ function WorkspaceRows({
       />
     );
   };
+  // Each row, then the background commands listed after it (UI-1070).
+  const rows = (ids: readonly string[], archived: boolean) =>
+    ids.flatMap((id) => [
+      row(id, archived),
+      ...(section.jobsAfter.get(id) ?? []).map(({ job, depth }) => (
+        <AgentJobItem key={`job:${job.jobId}`} job={job} depth={depth} />
+      )),
+    ]);
   return (
     <>
       <RowList data-drop={target !== undefined && target.beforeId === undefined ? "end" : undefined}>
-        {section.threadIds.map((id) => row(id, false))}
+        {rows(section.threadIds, false)}
         {draftHere && (
           <ThreadRow
             state="idle"
@@ -682,9 +694,7 @@ function WorkspaceRows({
           >
             {text.archived(section.archivedIds.length)}
           </ToggleRow>
-          {showArchived && (
-            <RowList data-testid="archived-list">{section.archivedIds.map((id) => row(id, true))}</RowList>
-          )}
+          {showArchived && <RowList data-testid="archived-list">{rows(section.archivedIds, true)}</RowList>}
         </>
       )}
     </>

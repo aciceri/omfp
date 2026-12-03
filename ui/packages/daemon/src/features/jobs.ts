@@ -1,11 +1,12 @@
 /**
  * Jobs (DMN-080, DMN-081, DMN-162, DMN-215, DMN-323..DMN-336, DMN-990..DMN-993, PRT-041, PRT-200..PRT-204, PRT-210,
- * PRT-350..PRT-353, AGT-320..AGT-325): shell commands the daemon runs for a workspace (`jobs.start`, transient runs,
+ * PRT-350..PRT-354, AGT-320..AGT-325): shell commands the daemon runs for a workspace (`jobs.start`, transient runs,
  * `job/<id>`), the jobs a workspace declares in its registry (`ctx.jobs.define`: by hand, on a schedule or as a
  * service; a command, a prompt or code) with their runs in the store (`jobs/<id>`, `jobs.list`, `jobs.runs`,
  * `jobs.run`, `jobs.kill`, `jobs.enable`), the counts on each workspace (PRT-210), and the jobs agents start in the
- * background (`jobs.output`, their tool runs' updates, their ends told to the thread's host), killed when their
- * thread is stopped with `cascade` or deleted. The scheduler follows `DaemonOptions.clock` (the wall clock by default).
+ * background (`jobs.output`, their tool runs' updates, their ends told to the thread's host, listed on their thread's
+ * summary), killed when their thread is stopped with `cascade` or deleted. The scheduler follows `DaemonOptions.clock`
+ * (the wall clock by default).
  */
 
 import type { CreatedBy, JobInfo, JobOutput, JobRuns, JobsState, JobView, RunInfo } from "@omfp/protocol";
@@ -18,12 +19,18 @@ import { systemClock } from "./jobs/clock.ts";
 import { AGENT_JOBS, type AgentJobIds, OUTPUT_CHARS } from "./jobs/contract.ts";
 import { DeclaredJobs } from "./jobs/declared.ts";
 import { JobEngine } from "./jobs/engine.ts";
+import { listAgentJobs } from "./jobs/listed.ts";
 import { RunStore } from "./jobs/store.ts";
 
-/** The background jobs agents started, for the features that close threads (`threads.archive`, `threads.delete`). */
+/**
+ * The background jobs agents started, for the features that close threads (`threads.archive`, `threads.delete`) and
+ * that wait for a thread to be done (`subagents`).
+ */
 export interface AgentJobs {
   /** The running jobs the agent of `threadId` started, as runs (PRT-208). */
   running(threadId: string): RunInfo[];
+  /** How many of its ended jobs have their end on its way to it: told to its host, not in its transcript yet. */
+  unread(threadId: string): number;
   /** Kills them (SIGTERM, then SIGKILL), without waiting for their end. */
   kill(threadId: string): void;
   /** Leaves them running when the thread is removed next (`jobs: "keep"`). */
@@ -47,7 +54,8 @@ export function install(k: KernelContext): void {
   const interrupted = store.recover(clock.now());
   if (interrupted > 0) k.log(`jobs: ${interrupted} run(s) left running by the previous daemon are interrupted`);
   const declared = new DeclaredJobs({ k, engine, store, clock });
-  followAgentJobs(k, engine);
+  const ends = followAgentJobs(k, engine);
+  listAgentJobs(k, engine);
   /** Threads whose next removal keeps their agent's jobs. */
   const kept = new Set<string>();
   // DMN-162, AGT-325: a cascade stop or a deletion takes the jobs the thread's agent started; a plain stop leaves them,
@@ -67,6 +75,7 @@ export function install(k: KernelContext): void {
         startedAt: job.log.state.job.startedAt,
         status: "running",
       })),
+    unread: (threadId) => ends.unread(threadId),
     kill: (threadId) => engine.killStartedBy([threadId]),
     keep: (threadId) => {
       kept.add(threadId);

@@ -5,7 +5,7 @@ import type { ThreadEvent } from "@omfp/core";
 import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BACKGROUND_MEMORY } from "../../src/sdk/background.ts";
-import { REVEAL_WIDGET, SELECTED_THREAD } from "../../src/sdk/index.ts";
+import { OPEN_BACKGROUND_JOB, REVEAL_WIDGET, SELECTED_THREAD } from "../../src/sdk/index.ts";
 import { BackgroundWidget } from "../../src/widgets/background/index.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 import { fixtureEvents, isEvent, summary } from "./chat/fixtures.ts";
@@ -103,6 +103,24 @@ describe("omfp:background", () => {
     } finally {
       hidden.remove();
     }
+  });
+
+  // spec: UI-1072
+  test("a left column's request opens its job's row once the thread holds it; another thread's waits", () => {
+    const base = testHost();
+    base.host.window.set(SELECTED_THREAD, THREAD);
+    base.host.window.set(OPEN_BACKGROUND_JOB, { threadId: "01X", jobId: "bg_1", nonce: 1 });
+    const test = renderWithHost(<BackgroundWidget />, base);
+    test.client.connected();
+    test.client.index({ threads: [summary(THREAD)] });
+    test.client.thread(THREAD, running);
+    test.flush();
+    expect(test.host.window.get(OPEN_BACKGROUND_JOB)?.threadId).toBe("01X");
+    expect(test.host.window.get(REVEAL_WIDGET)).toBeUndefined();
+    act(() => test.host.window.set(OPEN_BACKGROUND_JOB, { threadId: THREAD, jobId: "bg_1", nonce: 2 }));
+    expect(test.host.window.get(OPEN_BACKGROUND_JOB)).toBeUndefined();
+    // As a press on the row: its card is not shown, the chat is revealed to scroll to it.
+    expect(test.host.window.get(REVEAL_WIDGET)?.reference).toBe("omfp:chat");
   });
 
   // spec: UI-271

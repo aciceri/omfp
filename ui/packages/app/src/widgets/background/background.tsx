@@ -2,7 +2,8 @@
  * `omfp:background` (UI-271..UI-273, UI-641..UI-643): the selected thread's omp background jobs (`job_start`, and
  * `bash` calls that became jobs) with label, state, duration and last line. What runs comes first; of the finished
  * rows the most recent ones stay in sight (a failed one until it is opened), the others collapse under
- * `Finished (N)`, and Clear finished hides them all from this window. A row scrolls the chat to its card; running
+ * `Finished (N)`, and Clear finished hides them all from this window. A row scrolls the chat to its card, as an
+ * `OPEN_BACKGROUND_JOB` request does once its job shows (the left column's background command rows, UI-1072); running
  * jobs, which the RPC cannot kill, are stopped by a steer asking the agent to (it kills them via `proc://`).
  * Subagents are threads of their own, nested under the thread in the left column (AGT-422).
  */
@@ -11,6 +12,7 @@ import { Button, Disclosure, EmptyState, Icon, StateMark } from "omfp/kit";
 import {
   type BackgroundRow,
   formatDuration,
+  OPEN_BACKGROUND_JOB,
   REVEAL_WIDGET,
   SELECTED_THREAD,
   strings,
@@ -18,7 +20,7 @@ import {
   useWindowState,
   type WidgetProps,
 } from "omfp/sdk";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useEffectEvent } from "react";
 
 const text = strings.shell.background;
 
@@ -56,8 +58,9 @@ function cardOf(toolCallId: string): HTMLElement | undefined {
 }
 
 function Background({ threadId }: { threadId: string }): ReactNode {
-  const { sections, stop, clearFinished, opened } = useBackground(threadId);
+  const { rows, sections, stop, clearFinished, opened } = useBackground(threadId);
   const [, reveal] = useWindowState(REVEAL_WIDGET);
+  const [request, setRequest] = useWindowState(OPEN_BACKGROUND_JOB);
   const showJob = (row: BackgroundRow) => {
     const scroll = () => cardOf(row.toolCallId)?.scrollIntoView?.({ block: "center" });
     if (cardOf(row.toolCallId) === undefined) {
@@ -68,18 +71,28 @@ function Background({ threadId }: { threadId: string }): ReactNode {
       scroll();
     }
   };
+  const press = (row: BackgroundRow) => {
+    opened(row);
+    showJob(row);
+  };
+  // A background command's row of the left column (UI-1072): opened once the thread's transcript holds its job.
+  const requested = request?.threadId === threadId ? rows.find((row) => row.id === request.jobId) : undefined;
+  const pressRequested = useEffectEvent(() => {
+    if (requested !== undefined) {
+      setRequest(undefined);
+      press(requested);
+    }
+  });
+  const found = requested !== undefined;
+  useEffect(() => {
+    if (found) {
+      pressRequested();
+    }
+  }, [found]);
   const list = (rows: readonly BackgroundRow[], testId: string) => (
     <ul className="omfp-background__list" data-testid={testId}>
       {rows.map((row) => (
-        <Row
-          key={row.id}
-          row={row}
-          onPress={() => {
-            opened(row);
-            showJob(row);
-          }}
-          stop={stop}
-        />
+        <Row key={row.id} row={row} onPress={() => press(row)} stop={stop} />
       ))}
     </ul>
   );

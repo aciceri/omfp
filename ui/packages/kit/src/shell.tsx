@@ -28,7 +28,7 @@ import type { DataAttributes } from "./field.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { Kbd } from "./kbd.tsx";
 import { LogoMark, Wordmark } from "./logo.tsx";
-import { StateMark, type ThreadState } from "./marks.tsx";
+import { type MarkState, StateMark, type ThreadState } from "./marks.tsx";
 import { useMarquee } from "./marquee.ts";
 
 /** The keymap modes (UI-098), and vim's `normal` while a file editor has the focus (UI-112). */
@@ -447,7 +447,8 @@ export function RowList({ className, ...props }: RowListProps) {
 }
 
 export interface ThreadRowProps extends Omit<HTMLAttributes<HTMLLIElement>, "title" | "onSelect"> {
-  state: ThreadState;
+  /** A thread's state; `done` for a row of finished work under a thread (a background command, UI-1071). */
+  state: MarkState;
   /** The state mark's accessible name (the thread's status in words). */
   stateLabel?: string;
   /** Props of the state mark: data attributes. */

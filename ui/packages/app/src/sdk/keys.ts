@@ -197,3 +197,16 @@ export interface OpenJobRequest {
 }
 
 export const OPEN_JOB = windowKey<OpenJobRequest | undefined>("openJob", undefined);
+
+/**
+ * A request to show background job `jobId` of thread `threadId` in `omfp:background` (UI-1072): once that thread's
+ * transcript holds the job, its row is opened as a press opens it (the chat scrolls to its card); reveal
+ * `omfp:background` with it to show it. `nonce` tells one request from the next.
+ */
+export interface OpenBackgroundJobRequest {
+  readonly threadId: string;
+  readonly jobId: string;
+  readonly nonce: number;
+}
+
+export const OPEN_BACKGROUND_JOB = windowKey<OpenBackgroundJobRequest | undefined>("openBackgroundJob", undefined);

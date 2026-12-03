@@ -297,8 +297,8 @@ export function Site() {
             <p className="site-kicker">a workspace your agents can reshape</p>
             <h2 id="hero-title">Many agents. One workspace. Your interface.</h2>
             <p className="site-hero__lead">
-              omfp is a browser and desktop client for oh-my-pi: parallel conversations, persistent workspaces, and a UI
-              the agent can rewrite while it runs.
+              omfp is a browser and desktop client for the pi coding agent: parallel conversations, persistent
+              workspaces, and a UI the agent can rewrite while it runs.
             </p>
             <div className="site-actions">
               <ActionLink href={RELEASES} primary>
@@ -306,7 +306,7 @@ export function Site() {
               </ActionLink>
               <ActionLink href={REPOSITORY}>View source</ActionLink>
             </div>
-            <p className="site-hero__note">Bring your ChatGPT or Claude plan, or any API key oh-my-pi supports.</p>
+            <p className="site-hero__note">Bring your ChatGPT or Claude plan, or any API key pi supports.</p>
           </div>
           <Screenshot scheme={scheme} />
         </section>

@@ -227,7 +227,7 @@ Keys are rebindable: the daemon's `[keymap]` config, the init files' `ctx.keys.b
 ## Logging in
 
 pi needs a model it can use: a provider it is logged in to, or an API key. omfp keeps its own credentials on the
-daemon's host (`<data-dir>/auth.json`), shared by every omfp thread and window, never with standalone pi.
+daemon's host (`<data-dir>/pi-agent/auth.json`), shared by every omfp thread and window, never with standalone pi.
 
 - `:login` opens the provider picker; `:login <provider>` (e.g. `:login anthropic`; Tab completes the ids) skips it.
 - The login opens the provider's page in a new tab of this browser (if the browser blocks it, the toast offers Open

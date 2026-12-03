@@ -5,7 +5,7 @@ export function indexHtml({ script, styles }: { script: string; styles: readonly
     "<head>",
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    '<meta name="description" content="omfp is a local-first workspace for oh-my-pi: parallel agents, persistent workspaces, and an interface your agents can reshape.">',
+    '<meta name="description" content="omfp is a local-first workspace for the pi coding agent: parallel agents, persistent workspaces, and an interface your agents can reshape.">',
     '<meta property="og:title" content="omfp — a workspace your agents can reshape">',
     '<meta property="og:description" content="Many agents. One workspace. Your interface.">',
     '<meta property="og:image" content="https://omfp.dev/screenshot-dark.png">',

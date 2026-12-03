@@ -11,7 +11,7 @@ warning = { color = "#b26a00", blend = true }
 [templates.omfp]
 input_path = "~/.config/matugen/templates/omfp.css"
 # The daemon watches this file on its host and pushes every change to all windows; those on `:theme matugen` show it.
-output_path = "~/.config/omfp/theme.css"
+output_path = "~/.config/omfp-next/theme.css"
 # Remote daemon instead (the file above is only read by a daemon on this machine): push the generated theme with the
 # CLI. The hook runs through the shell, so $OMFP_TOKEN expands; omit --daemon/--token for a local running daemon.
-# post_hook = "omfp theme set ~/.config/omfp/theme.css --daemon https://devbox.example:7421 --token \"$OMFP_TOKEN\""
+# post_hook = "omfp theme set ~/.config/omfp-next/theme.css --daemon https://devbox.example:7421 --token \"$OMFP_TOKEN\""

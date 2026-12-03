@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD033 MD041 -->
+<!-- markdownlint-disable MD033 MD034 MD041 -->
 <h1 align="right">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-dark.svg">
@@ -12,8 +12,8 @@
 Different work needs different interfaces, not always the same chat with an
 agent. In omfp, agents shape the interface around the work as it changes, and
 several of them work in parallel, each conversation with its own
-[oh-my-pi](https://github.com/can1357/oh-my-pi) coding agent running in the
-background. In your browser, on your phone or as a desktop app.
+[pi](https://pi.dev) coding agent running in the background. In your browser,
+on your phone or as a desktop app.
 
 https://github.com/user-attachments/assets/8fe5c860-9d36-4773-9cf7-6439df66605b
 
@@ -24,20 +24,20 @@ data.*
 - **Agents reshape the UI live.** Everything around the chat is made of React
   widgets. Ask for a test dashboard or a deploy button and it shows up live;
   the built-ins work the same way, so agents can change those too.
-- **Run agents in parallel.** Every conversation (a thread) is a separate
-  oh-my-pi and keeps working when you close the window. Pick it up from your
+- **Run agents in parallel.** Every conversation (a thread) is a separate pi
+  session and keeps working when you close the window. Pick it up from your
   laptop or your phone.
 - **Agents on a schedule.** Workspaces declare jobs: shell commands or agent
   prompts run by hand, on a cron schedule or as services, like a nightly
   cleanup or a morning digest.
 - **Workspaces are directories.** Keep repositories, worktrees, skills and
-  omfp's view and widget declarations together. Threads share the directory;
-  its contents remain ordinary files.
+  omfp's views, widgets, jobs and keys (declared in `.omfp/init.ts`) together.
+  Threads share the directory; its contents remain ordinary files.
 - **One daemon, many windows.** A local headless daemon keeps the work running.
   Connect from a browser, phone or desktop app, and open as many windows as the
   workflow needs.
 - **Bring your subscription.** Works with your ChatGPT or Claude plan, or any
-  API key oh-my-pi supports.
+  API key pi supports.
 - **Small core, explicit primitives.** omfp defines threads and how widgets
   plug into a workspace. What those primitives become is up to you and your
   agents.

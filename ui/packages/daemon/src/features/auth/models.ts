@@ -54,11 +54,17 @@ export async function createdChoice(k: KernelContext, params: Params): Promise<P
   return choice;
 }
 
-/** Stores the choice of a thread just created, which its host applies when it starts. */
+/**
+ * Stores the choice of a thread just created, which its host applies when it starts; a choice without a thinking
+ * level keeps the one the thread already has (a child's, copied from its parent).
+ */
 export function rememberCreatedChoice(k: KernelContext, threadId: string, choice: Partial<StoredModelChoice>): void {
   if (choice.modelId === undefined && choice.thinkingLevel === undefined) return;
   k.store.db
-    .query("INSERT OR REPLACE INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?, ?, ?, ?)")
+    .query(
+      `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (thread_id) DO UPDATE SET provider = ?2, model_id = ?3, thinking_level = COALESCE(?4, thinking_level)`,
+    )
     .run(threadId, choice.provider ?? null, choice.modelId ?? null, choice.thinkingLevel ?? null);
 }
 

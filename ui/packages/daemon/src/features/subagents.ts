@@ -308,8 +308,9 @@ class Subagents {
         parent: { threadId: parent.id, readOnly: item.readOnly },
       });
       rememberApprovalMode(this.k, thread.id, mode);
-      if (item.model === undefined) copyStoredChoice(this.k, parent.id, thread.id);
-      else rememberCreatedChoice(this.k, thread.id, item.model);
+      // The item's model replaces the parent's; its thinking level stays unless the item gives `effort`.
+      copyStoredChoice(this.k, parent.id, thread.id);
+      if (item.model !== undefined) rememberCreatedChoice(this.k, thread.id, item.model);
       if (item.effort !== undefined) rememberCreatedThinking(this.k, thread.id, item.effort);
       const child: Child = {
         threadId: thread.id,

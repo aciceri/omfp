@@ -214,7 +214,8 @@ function plan(
       agent: {
         name: definition.name,
         prompt: [definition.systemPrompt, shared].filter((part) => part !== "").join("\n\n"),
-        tools: definition.tools ?? null,
+        // A kind without `tools` runs the caller's: `task` among them stays only where the child's depth allows it.
+        tools: definition.tools ?? parent.getActiveToolNames(),
       },
       ...(model === undefined ? {} : { model: { provider: model.provider, modelId: model.id } }),
       ...(item.budget === undefined ? {} : { budget: item.budget }),

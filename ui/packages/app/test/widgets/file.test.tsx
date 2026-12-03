@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { Activity, type ReactNode, useState } from "react";
 import { fakePdfjs } from "../../../kit/test/support/pdfjs.ts";
 import {
+  EDITOR_MODE,
   FILE_PICKER,
   type FilePoll,
   fileTabId,
@@ -176,12 +177,18 @@ describe("omfp:file", () => {
     await waitFor(() => expect(lines(screen.getByTestId("file-editor"))).toBe("fn committed() {}\n"));
   });
 
-  // spec: UI-111, AGT-027, UI-520
+  // spec: UI-111, UI-112, AGT-027, UI-520
   test("Edit switches to editing; Save writes with the hash the text was based on, with a success toast", async () => {
     const test = setup();
     await editorText();
     await test.user.click(screen.getByTestId("file-edit"));
-    expect(screen.getByTestId("file-editor").dataset.readOnly).toBe("false");
+    const editor = screen.getByTestId("file-editor");
+    expect(editor.dataset.readOnly).toBe("false");
+    // Editing starts in vim's insert mode, and both vim's status bar and the window's mode line say so.
+    expect([editor.querySelector(".cm-vim-panel")?.textContent, test.host.window.get(EDITOR_MODE)]).toEqual([
+      "--INSERT--",
+      "insert",
+    ]);
     await test.user.click(screen.getByTestId("file-save"));
     const write = test.client.callsTo("workspaces.write_file");
     expect(write.map((call) => call.params)).toEqual([

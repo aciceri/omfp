@@ -59,6 +59,7 @@ export const chat = {
       running: "running",
       succeeded: "done",
       failed: "failed",
+      interrupted: "interrupted",
     },
     image: "[image]",
     /** The alt text of a result's image (UI-472): `Image 1 of 2 from read /w/plot.png`. */

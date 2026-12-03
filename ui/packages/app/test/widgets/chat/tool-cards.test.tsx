@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type JsonObject, replay, type ToolRun } from "@omfp/core";
+import { type AgentMessage, emptyThreadState, type JsonObject, replay, type ToolRun } from "@omfp/core";
 import type { DiffLine } from "@omfp/kit";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,7 +14,7 @@ import { type ReactNode, useState } from "react";
 import { findRule, parseCss } from "../../../../kit/test/support/css.ts";
 import { type OmfpHost, OPEN_FILES, SELECTED_THREAD, strings } from "../../../src/sdk/index.ts";
 import { type CardStatus, type ToolCard, toolCard } from "../../../src/vm/tool.ts";
-import type { MessageView } from "../../../src/vm/transcript.ts";
+import { type MessageView, messageView } from "../../../src/vm/transcript.ts";
 import { MessageRow, ToolCardView } from "../../../src/widgets/chat/message.tsx";
 import { type Clock, ClockContext } from "../../../src/widgets/chat/state.ts";
 import { card, cards, composingCard, lspCard, streaming } from "../../support/cards.ts";
@@ -182,6 +182,31 @@ describe("bash card", () => {
     expect(byTestId(element, "tool-output").textContent).toStartWith("oops\n");
     expect(byTestId(element, "tool-exit").textContent).toBe("exit 3");
     expect(byTestId(element, "tool-exit").dataset.ok).toBe("false");
+  });
+
+  // spec: UI-1060
+  test("an aborted !command: neutral and collapsed, saying interrupted, then its output so far without an exit code", async () => {
+    const message: AgentMessage = {
+      role: "bashExecution",
+      command: "sleep 9",
+      output: "partial\n",
+      cancelled: true,
+      timestamp: 5,
+    };
+    const [block] = messageView({ ...emptyThreadState(), transcript: [{ message_id: null, message }] }, 0).blocks;
+    if (block?.type !== "tool") {
+      throw new Error("no tool card");
+    }
+    const element = show(block.card);
+    expect(element.dataset.status).toBe("interrupted");
+    expect(element.querySelector(".omfp-tool")?.getAttribute("data-status")).toBe("interrupted");
+    expect(element.querySelector(".omfp-state-mark")?.getAttribute("data-state")).toBe("idle");
+    const status = byTestId(element, "tool-status");
+    expect([status.textContent, status.classList.contains("omfp-visually-hidden")]).toEqual(["interrupted", false]);
+    expect(within(element).queryByTestId("tool-output")).toBeNull();
+    await userEvent.click(byTestId(element, "toggle"));
+    expect(byTestId(element, "tool-output").textContent).toBe("partial\n");
+    expect(within(element).queryByTestId("tool-exit")).toBeNull();
   });
 
   // spec: UI-050

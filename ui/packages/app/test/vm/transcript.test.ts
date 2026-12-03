@@ -9,6 +9,7 @@ import {
   type ThreadEvent,
   type ThreadState,
 } from "@omfp/core";
+import { expandedByDefault } from "../../src/vm/tool.ts";
 import {
   type Block,
   daySeparator,
@@ -135,6 +136,22 @@ describe("transcript items", () => {
     const failed = messageView(withMessage({ role: "bashExecution", command: "false", output: "", exitCode: 1 }), 0);
     const failedBlock = failed.blocks[0];
     expect(failedBlock?.type === "tool" && failedBlock.card.status).toBe("failed");
+  });
+
+  // spec: UI-1060
+  test("an aborted shell command is an interrupted card, not a failed one, with its output and no exit code", () => {
+    const view = messageView(
+      withMessage({ role: "bashExecution", command: "sleep 9", output: "partial", exitCode: 130, cancelled: true }),
+      0,
+    );
+    const [block] = view.blocks;
+    const card = block?.type === "tool" ? block.card : undefined;
+    expect(card).toMatchObject({
+      status: "interrupted",
+      result: "partial",
+      view: { kind: "bash", exitCode: undefined },
+    });
+    expect(card === undefined ? undefined : expandedByDefault(card)).toBe(false);
   });
 
   // spec: UI-043

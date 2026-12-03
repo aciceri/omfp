@@ -1634,12 +1634,9 @@ describe("adding a widget", () => {
       },
     };
     expect(written(test)).toEqual([{ workspaceId: "w1", manifest }]);
-    await waitFor(() =>
-      expect(screen.getByTestId("live-region").textContent).toBe("Added ./widgets/clock to view work"),
-    );
-    expect(screen.getAllByTestId("success").map((success) => success.textContent)).toEqual([
-      "Added ./widgets/clock to view work",
-    ]);
+    const added = "Added ./widgets/clock to view work until the next reload; declare it in .omfp/init.ts to keep it";
+    await waitFor(() => expect(screen.getByTestId("live-region").textContent).toBe(added));
+    expect(screen.getAllByTestId("success").map((success) => success.textContent)).toEqual([added]);
     // Rendering follows the daemon's push, not the local change.
     expect(shownWidgets()).toEqual(["omfp:chat", "omfp:workspace"]);
     client.viewsEvents("w1", { kind: "views_manifest", manifest, error: null });

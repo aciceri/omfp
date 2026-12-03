@@ -309,7 +309,8 @@ function markStatus(status: Card["status"]): ToolStatus {
     case "succeeded":
       return "done";
     case "failed":
-      return "failed";
+    case "interrupted":
+      return status;
     default:
       return "running";
   }
@@ -490,7 +491,8 @@ function ToolMeta({ card, exitCode }: { card: Card; exitCode: number | undefined
     job?.state === "running" && card.view.kind === "bash" ? lastOutputLine(card.view.output ?? "") : undefined;
   return (
     <>
-      <span className="omfp-visually-hidden" data-testid="tool-status">
+      {/* An interrupted call says so, as an interrupted reply does (UI-1060); the other states show in the mark. */}
+      <span className={card.status === "interrupted" ? undefined : "omfp-visually-hidden"} data-testid="tool-status">
         {text.tool.status[card.status]}
       </span>
       {lastLine !== undefined && lastLine !== "" && (

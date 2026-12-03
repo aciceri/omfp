@@ -795,7 +795,9 @@ export const shell = {
   },
   widgetCopy: {
     usage: "Usage: :widget add <reference> | :widget copy <reference> [<name>]",
-    added: (reference: string, view: string) => `Added ${reference} to view ${view}`,
+    /** The live manifest lasts until the next reload (DMN-977): only init files keep a layout (UI-300). */
+    added: (reference: string, view: string) =>
+      `Added ${reference} to view ${view} until the next reload; declare it in .omfp/init.ts to keep it`,
     copied: (name: string) => `Copied to ./widgets/${name}`,
   },
   reloadInit: {

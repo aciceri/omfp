@@ -409,13 +409,15 @@ export function messageView(state: ThreadState, index: number): MessageView {
 
 /**
  * The user's own shell command (`!command` in the composer, pi's `bashExecution` message) as the card of a `bash` call:
- * its command and output, failed on a non-zero exit or a cancel; a record row, so it starts no turn.
+ * its command and output, failed on a non-zero exit, interrupted (neutral) when the user aborted it (UI-1060); a record
+ * row, so it starts no turn.
  */
 function bashView(message: AgentMessage): MessageView {
   const fields: Readonly<Record<string, unknown>> = message;
   const command = typeof fields.command === "string" ? fields.command : "";
   const output = typeof fields.output === "string" ? fields.output : "";
-  const exitCode = typeof fields.exitCode === "number" ? fields.exitCode : undefined;
+  const cancelled = fields.cancelled === true;
+  const exitCode = cancelled || typeof fields.exitCode !== "number" ? undefined : fields.exitCode;
   const timestamp = typeof fields.timestamp === "number" ? fields.timestamp : undefined;
   const id = `bash-${timestamp ?? command}`;
   const result: ToolResultMessage = {
@@ -425,16 +427,24 @@ function bashView(message: AgentMessage): MessageView {
     content: [
       { type: "text", text: exitCode === undefined || exitCode === 0 ? output : `${output}\n[exit ${exitCode}]` },
     ],
-    isError: fields.cancelled === true || (exitCode !== undefined && exitCode !== 0),
+    isError: exitCode !== undefined && exitCode !== 0,
     ...(timestamp === undefined ? {} : { timestamp }),
   };
-  const card = toolCard(
+  const called = toolCard(
     id,
     { type: "toolCall", id, name: "bash", arguments: { command } },
     undefined,
     result,
     undefined,
   );
+  // An aborted command has no exit code to show, not even the `0` a result without one gets.
+  const card: ToolCard = cancelled
+    ? {
+        ...called,
+        status: "interrupted",
+        view: called.view.kind === "bash" ? { ...called.view, exitCode: undefined } : called.view,
+      }
+    : called;
   return {
     role: "record",
     label: strings.chat.records.bashExecution ?? "bash",
@@ -601,7 +611,9 @@ function groupReads(blocks: readonly Block[]): Block[] {
 
 function readGroup(reads: readonly ToolBlock[]): Block {
   const cards = reads.map((read) => read.card);
-  const live = cards.some((card) => card.status !== "succeeded" && card.status !== "failed");
+  const live = cards.some(
+    (card) => card.status === "composing" || card.status === "pending" || card.status === "running",
+  );
   const failed = cards.some((card) => card.status === "failed");
   return { type: "readGroup", cards, status: live ? "running" : failed ? "failed" : "succeeded" };
 }

@@ -49,8 +49,8 @@ export function prettyJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? "null";
 }
 
-/** Progress shown on a card. */
-export type CardStatus = "composing" | "pending" | "running" | "succeeded" | "failed";
+/** Progress shown on a card; `interrupted`: the user stopped it (an aborted `!command`, UI-1060), neither ok nor error. */
+export type CardStatus = "composing" | "pending" | "running" | "succeeded" | "failed" | "interrupted";
 
 /** Everything a tool card shows. */
 export interface ToolCard {

@@ -7,6 +7,7 @@
 import type { NoticeFrame } from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
+import { isSkippedCompaction } from "./compaction.ts";
 import { openedUrls } from "./opened-url.ts";
 import { prettyJson } from "./tool.ts";
 
@@ -71,10 +72,16 @@ export function noticeRow(frame: NoticeFrame): NoticeRow {
   }
 }
 
+/** pi's prefix of a failed compaction's `errorMessage`, which the row's own text says already. */
+const FAILED_PREFIX = /^Compaction failed:\s*/;
+
 /** A compaction's outcome. */
 function compactionEnd(aborted: boolean, error: string | undefined): NoticeRow {
   if (error !== undefined) {
-    return row("compaction", "error", text.compactionFailed(error));
+    const reason = error.replace(FAILED_PREFIX, "");
+    return isSkippedCompaction(reason)
+      ? row("compaction", "info", text.compactionSkipped(reason))
+      : row("compaction", "error", text.compactionFailed(reason));
   }
   if (aborted) {
     return row("compaction", "warning", text.compactionAborted);

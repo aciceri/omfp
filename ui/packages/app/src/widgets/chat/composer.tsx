@@ -797,6 +797,15 @@ export const Composer = memo(function Composer({
   // A phone's composer shows no keys, even with a keyboard (UI-423); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
+  // The user's `!command` this composer sent, until `thread.prompt` answers when it ended: no run of the agent shows
+  // it, so the activity row does, with Abort (UI-1053).
+  const [shell, setShell] = useState<{ readonly key: string; readonly command: string } | undefined>(undefined);
+  const row =
+    activityKey !== undefined && activityKind !== undefined && activityLabel !== undefined
+      ? { key: activityKey, kind: activityKind, label: activityLabel }
+      : shell === undefined
+        ? undefined
+        : { key: shell.key, kind: "tool" as const, label: text.activity.tool(shell.command) };
   const [focusRequest, setFocusRequest] = useWindowState(FOCUS_COMPOSER);
   // Asked to take the focus once shown, e.g. after `:notice` (UI-286).
   useEffect(() => {
@@ -869,6 +878,11 @@ export const Composer = memo(function Composer({
     const images = draft.images;
     const queued = behavior(chosen);
     const sent = draft;
+    const ran = /^!!?\s*\S/.test(message) ? { key: `shell/${crypto.randomUUID()}`, command: message } : undefined;
+    if (ran !== undefined) {
+      setShell(ran);
+    }
+    const ended = () => setShell((current) => (current === ran ? undefined : current));
     call("thread.prompt", {
       threadId,
       text: message,
@@ -876,11 +890,13 @@ export const Composer = memo(function Composer({
       ...(queued === undefined ? {} : { behavior: queued }),
     }).then(
       () => {
+        ended();
         if (queued !== undefined) {
           announce(strings.chat.announce.queued);
         }
       },
       (error: unknown) => {
+        ended();
         setDraft((previous) => restoreFailedPrompt(previous, sent));
         // A command omp refused says why (UI-979).
         if (slash.command !== undefined) {
@@ -976,12 +992,12 @@ export const Composer = memo(function Composer({
       onKeyDownCapture={(event) => keyDown(event, { busy, send, leave })}
       onKeyUpCapture={(event) => setQueueHeld(queueModifier(modifiersOf(event)))}
     >
-      {activityKey !== undefined && activityKind !== undefined && activityLabel !== undefined && (
+      {row !== undefined && (
         <ActivityRow
           threadId={threadId}
-          activityKey={activityKey}
-          kind={activityKind}
-          label={activityLabel}
+          activityKey={row.key}
+          kind={row.kind}
+          label={row.label}
           short={touch || tight}
           onAbort={abort}
         />

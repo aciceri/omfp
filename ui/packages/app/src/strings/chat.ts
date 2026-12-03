@@ -151,6 +151,8 @@ export const chat = {
     compacting: (reason: string) => `Compacting the context (${reason})`,
     compactingManual: "Compacting the context",
     compactionFailed: (error: string) => `Compaction failed: ${error}`,
+    /** pi refused a compaction with nothing to do (UI-911). */
+    compactionSkipped: (reason: string) => `Compaction skipped: ${reason}`,
     compactionAborted: "Compaction aborted",
     compacted: "Context compacted",
     retrying: (attempt: number, max: number, seconds: number, error: string) =>

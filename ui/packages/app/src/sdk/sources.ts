@@ -408,16 +408,30 @@ export function useTerminal(command: string, options: TerminalOptions = {}): Ter
     },
     [host, terminalId],
   );
+  // The emulator measures itself as it mounts, before the session exists (TRM-105): the latest size asked for is kept
+  // and sent once the session's snapshot arrived, else the PTY stays at its start size under a differently sized
+  // screen. A stored id the daemon no longer knows (after its restart) gets none: its replacement does.
+  const size = useRef<{ cols: number; rows: number } | undefined>(undefined);
+  const known = state !== undefined;
   const resize = useCallback(
     (nextCols: number, nextRows: number) => {
-      if (terminalId !== null) {
+      size.current = { cols: nextCols, rows: nextRows };
+      if (terminalId !== null && known) {
         host.client
           .call("terminals.resize", { terminalId, cols: nextCols, rows: nextRows })
           .catch((error: unknown) => reportError(host, error));
       }
     },
-    [host, terminalId],
+    [host, terminalId, known],
   );
+  useEffect(() => {
+    const measured = size.current;
+    if (terminalId !== null && known && measured !== undefined) {
+      host.client
+        .call("terminals.resize", { terminalId, ...measured })
+        .catch((error: unknown) => reportError(host, error));
+    }
+  }, [host, terminalId, known]);
   const screen = useCallback(
     (options: TerminalScreenOptions = {}) => {
       if (terminalId === null) {

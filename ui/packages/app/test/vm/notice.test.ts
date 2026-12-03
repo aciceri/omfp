@@ -37,6 +37,19 @@ describe("notice rows", () => {
     expect([done.level, done.text]).toEqual(["info", "Context compacted"]);
   });
 
+  // spec: UI-911
+  test("pi's refusal of a compaction with nothing to do is a skip; a failure is not prefixed twice", () => {
+    const end = (errorMessage: string) =>
+      noticeRow({ type: "compaction_end", data: { reason: "manual", aborted: false, willRetry: false, errorMessage } });
+    const skipped = end("Compaction failed: Nothing to compact (session too small)");
+    expect([skipped.level, skipped.text]).toEqual([
+      "info",
+      "Compaction skipped: Nothing to compact (session too small)",
+    ]);
+    const failed = end("Compaction failed: the model is overloaded");
+    expect([failed.level, failed.text]).toEqual(["error", "Compaction failed: the model is overloaded"]);
+  });
+
   // spec: UI-043
   test("unknown events get a generic row with their JSON", () => {
     const row = noticeRow({ type: "unknown", data: { type: "irc_card", from: "advisor" } });

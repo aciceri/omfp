@@ -42,6 +42,8 @@ export const sessionOps: ThreadFeature = {
       const session = host.session();
       const { steering, followUp } = session.clearQueue();
       await session.abort();
+      // The user's own `!command` is no run of the agent: pi aborts it apart (DMN-1190).
+      session.abortBash();
       return { steering: steering.map((text) => ({ text })), followUp: followUp.map((text) => ({ text })) };
     });
     endpoint.handle(SessionOps.queueRemove, async (params) => {

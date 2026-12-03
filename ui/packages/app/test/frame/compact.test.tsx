@@ -91,7 +91,21 @@ describe(":compact", () => {
   });
 
   // spec: UI-911
-  test("omp's refusal is an error toast", async () => {
+  test("pi's refusal is an error toast", async () => {
+    const test = setup();
+    act(() => {
+      test.host.commands.run("compact", []);
+    });
+    const [call] = test.client.callsTo("thread.compact");
+    call?.reject(new CallError({ kind: "daemon", error: { code: "internal", message: "the model is overloaded" } }));
+    await waitFor(() =>
+      expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["the model is overloaded (internal)"]),
+    );
+    expect(successes(test.host)).toEqual([]);
+  });
+
+  // spec: UI-1054
+  test("nothing to compact is a neutral toast saying it was skipped, no error", async () => {
     const test = setup();
     act(() => {
       test.host.commands.run("compact", []);
@@ -100,15 +114,14 @@ describe(":compact", () => {
     call?.reject(
       new CallError({
         kind: "daemon",
-        error: { code: "omp_error", message: "Nothing to compact (session too small)" },
+        error: { code: "internal", message: "Nothing to compact (session too small)" },
       }),
     );
     await waitFor(() =>
-      expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-        "Nothing to compact (session too small) (omp_error)",
-      ]),
+      expect(successes(test.host)).toEqual(["Compaction skipped: Nothing to compact (session too small)"]),
     );
-    expect(successes(test.host)).toEqual([]);
+    expect(screen.getByTestId("success").dataset.tone).toBe("info");
+    expect(test.host.window.get(ERRORS)).toEqual([]);
   });
 
   // spec: UI-910

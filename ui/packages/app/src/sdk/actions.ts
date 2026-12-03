@@ -8,7 +8,7 @@ import { compactNumber } from "@omfp/kit";
 import type { CloseJobs, RunInfo } from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
-import { tokensBefore } from "../vm/compaction.ts";
+import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
 import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
 import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
@@ -489,7 +489,13 @@ async function compactThread(host: OmfpHost, threadId: string, instructions: str
     reportSuccess(host, text.compacted(before === undefined ? undefined : compactNumber(before)));
     return true;
   } catch (error) {
-    reportError(host, error);
+    // Nothing to compact is pi's skip, not a failure (UI-911): a neutral toast, the transcript's row says it too.
+    const reason = error instanceof CallError && error.failure.kind === "daemon" ? error.failure.error.message : "";
+    if (isSkippedCompaction(reason)) {
+      reportTaken(host, strings.chat.notice.compactionSkipped(reason));
+    } else {
+      reportError(host, error);
+    }
     return false;
   }
 }

@@ -522,6 +522,28 @@ describe("useTerminal", () => {
     expect(only(test.client.callsTo("terminals.kill")).params).toEqual({ terminalId: "01TERM" });
     expect(test.client.callsTo("terminals.start").length).toBe(1);
   });
+
+  // spec: TRM-105
+  test("a size measured before the session exists reaches the PTY once its snapshot arrived", async () => {
+    const test = testHost();
+    renderWithHost(inScope(<TerminalProbe />), test);
+    test.client.views(WS);
+    test.flush();
+    act(() => screen.getByTestId("terminal-resize").click());
+    await act(async () => only(test.client.callsTo("terminals.start")).resolve(terminalInfo("01TERM")));
+    test.client.viewsEvents(WS, {
+      kind: "widget_stored",
+      instance: "tests",
+      key: "terminal:read secret",
+      value: { id: "01TERM", runs: 1, command: "read secret" },
+    });
+    test.flush();
+    // An id without a snapshot may be one the daemon no longer knows: nothing is sent to it.
+    expect(test.client.callsTo("terminals.resize")).toEqual([]);
+    test.client.terminal({ terminal: terminalInfo("01TERM"), scrollback: [], dropped: 0 });
+    test.flush();
+    expect(only(test.client.callsTo("terminals.resize")).params).toEqual({ terminalId: "01TERM", cols: 100, rows: 40 });
+  });
 });
 
 function pi(event: { [key: string]: JsonValue }): ThreadEvent {

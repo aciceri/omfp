@@ -110,6 +110,18 @@ describe("composer", () => {
     expect(input().value).toBe("hello\n\nmore");
   });
 
+  // spec: UI-1053
+  test("a `!command` shows in the activity row with Abort until thread.prompt answers", async () => {
+    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    await userEvent.click(input());
+    await userEvent.keyboard("!sleep 15{Enter}");
+    expect(screen.getByTestId("activity-label").textContent).toBe("Running !sleep 15");
+    await userEvent.click(screen.getByTestId("abort"));
+    expect(client.callsTo("thread.abort").map((call) => call.params)).toEqual([{ threadId: THREAD }]);
+    await act(async () => client.callsTo("thread.prompt")[0]?.resolve({ agentInvoked: false, promptId: "p1" }));
+    expect(screen.queryByTestId("composer-activity")).toBeNull();
+  });
+
   // spec: UI-060
   test("`/` completes from the thread's commands, kept fresh by commands events", async () => {
     const { client, flush } = renderThread(<ComposerWidget />, withCommands());

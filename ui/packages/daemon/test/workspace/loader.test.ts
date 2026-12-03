@@ -54,6 +54,20 @@ test("only code is rewritten: import-like text in strings, templates, regexes an
   ]);
 });
 
+test("a regex after an if condition stays text, and a division after parentheses stays code", async () => {
+  const ws = workspace();
+  ws.write(
+    ws.initFile,
+    [
+      `const four = 4;`,
+      `const both = [(four) / 2, import.meta.dir, 8 / 4];`,
+      `if (true) /import.meta.url/.test("importXmetaYurl"); export default (ctx) => { ctx.methods.define("both", () => both); };`,
+    ].join("\n"),
+  );
+  expect(await ws.start()).toEqual({ loaded: [ws.initFile], errors: [] });
+  expect(await ws.call("both")).toEqual([2, dirname(ws.initFile), 2]);
+});
+
 test("imports without a space or with comments before their specifier load from the copied graph", async () => {
   const ws = workspace();
   const omfp = join(ws.path, ".omfp");

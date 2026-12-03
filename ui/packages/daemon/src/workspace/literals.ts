@@ -4,8 +4,8 @@
  * regular expression literals), so `import.meta` is rewritten only in code, and it finds the string literals in
  * specifier position: right after `from` or `import` (`import "x"`, `import"x"`), or after the `(` of `import(` and
  * `require(`, comments and spaces between them included. A `/` starts a regular expression where an operand is
- * expected (after an operator, an opening bracket, a comma or a keyword such as `return`), as JavaScript's grammar
- * decides; JSX text is read as code.
+ * expected (after an operator, an opening bracket, a comma, a keyword such as `return`, or the `)` that closes the
+ * condition of `if`, `while`, `for` or `with`), as JavaScript's grammar decides; JSX text is read as code.
  */
 
 /** Keywords after which a `/` starts a regular expression. */
@@ -13,6 +13,12 @@ const BEFORE_OPERAND = /^(?:return|typeof|instanceof|in|of|new|delete|void|throw
 
 /** Punctuators after which a `/` starts a regular expression. */
 const OPERATORS = "(,=:[!&|?{};+-*%<>~^";
+
+/** Keywords whose parenthesized condition is followed by a statement, not by an operator. */
+const CONTROL = /^(?:if|while|for|with)$/;
+
+/** The token a `)` closing a `CONTROL` condition becomes: a statement, so a regular expression, may follow. */
+const CONDITION_END = "condition)";
 
 /** A string literal in specifier position: its offsets (quotes included) and its value. */
 export interface SpecifierLiteral {
@@ -36,6 +42,8 @@ export function scanSource(source: string): SourceScan {
   /** For each open `${`, the brace depth its `}` closes back to. */
   const templates: number[] = [];
   let depth = 0;
+  /** For each open `(`, whether it opens the condition of a `CONTROL` keyword. */
+  const parens: boolean[] = [];
   /** The last two code tokens: a punctuator, a word, or `"x"` for a literal (an operand). */
   let last = "";
   let beforeLast = "";
@@ -99,7 +107,7 @@ export function scanSource(source: string): SourceScan {
       i = templateText(i);
       continue;
     }
-    if (c === "/" && (last === "" || OPERATORS.includes(last) || BEFORE_OPERAND.test(last))) {
+    if (c === "/" && (last === "" || last === CONDITION_END || OPERATORS.includes(last) || BEFORE_OPERAND.test(last))) {
       const stop = skipRegex(source, i);
       text.fill(1, i, stop);
       i = stop;
@@ -111,6 +119,17 @@ export function scanSource(source: string): SourceScan {
       while (j < length && /[\w$]/.test(source[j] as string)) j++;
       token(source.slice(i, j));
       i = j;
+      continue;
+    }
+    if (c === "(") {
+      parens.push(CONTROL.test(last));
+      token(c);
+      i++;
+      continue;
+    }
+    if (c === ")") {
+      token(parens.pop() ? CONDITION_END : c);
+      i++;
       continue;
     }
     if (c === "{") depth++;

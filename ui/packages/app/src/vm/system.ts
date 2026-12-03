@@ -27,7 +27,8 @@ const SUBAGENT_RESULT = "subagent_result";
 
 /** A `<system-notice>` opening tag, with or without attributes (`<system-notice id="mcp-instructions">`). */
 const SYSTEM_NOTICE_OPEN = /^<system-notice[\s>]/;
-const SYSTEM_NOTICE_TAGS = /<\/?system-notice\b[^>]*>/g;
+/** The wrapping tags a row leaves out: `<system-notice>`s and `<system-reminder>`s (the todo reminder, AGT-403). */
+const SYSTEM_TAGS = /<\/?system-(?:notice|reminder)\b[^>]*>/g;
 
 /** The system row of `message`, `undefined` when it is not bookkeeping. */
 export function systemMessage(message: AgentMessage): SystemRow | undefined {
@@ -42,7 +43,7 @@ export function systemMessage(message: AgentMessage): SystemRow | undefined {
   if (message.display !== false && !bookkeeping && !SYSTEM_NOTICE_OPEN.test(raw.trimStart())) {
     return undefined;
   }
-  const text = raw.replace(SYSTEM_NOTICE_TAGS, "").trim();
+  const text = raw.replace(SYSTEM_TAGS, "").trim();
   return systemRow(text === "" && typeof message.customType === "string" ? message.customType : text);
 }
 

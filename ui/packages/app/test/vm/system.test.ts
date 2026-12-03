@@ -11,6 +11,25 @@ const INVENTORY = [
 ].join("\n");
 
 describe("system records", () => {
+  // spec: AGT-403
+  test("the todo reminder's row starts with what it says, not its <system-reminder> tag", () => {
+    const text = [
+      "<system-reminder>",
+      "You stopped with 2 incomplete todo item(s):",
+      "- Todos",
+      "  - write a test",
+      "</system-reminder>",
+    ].join("\n");
+    const row = systemMessage({
+      role: "custom",
+      customType: "todo_reminder",
+      content: [{ type: "text", text }],
+      display: false,
+    });
+    expect(row?.summary).toBe("You stopped with 2 incomplete todo item(s):");
+    expect(row?.text?.includes("system-reminder")).toBe(false);
+  });
+
   // spec: UI-043
   test("a custom record omp keeps out of its transcript is its first line, the whole text on demand", () => {
     const row = systemMessage({

@@ -12,7 +12,7 @@ import { complete, MAX_ENTRIES } from "../../src/features/files/complete.ts";
 import { readFile, readHead, sha1, TEXT_CAP } from "../../src/features/files/files.ts";
 import { findFile, MAX_CANDIDATES, NAMED_SCAN, namedFiles } from "../../src/features/files/find.ts";
 import { blobStream } from "../../src/features/files/git.ts";
-import { TopN } from "../../src/features/files/select.ts";
+import { CHECK_CONCURRENCY, checkAll, TopN } from "../../src/features/files/select.ts";
 import { repository } from "./support.ts";
 
 const dirs: string[] = [];
@@ -36,6 +36,30 @@ test("TopN keeps the smallest items in order, equal ones in arrival order", () =
     [1, "#3"],
   ]);
   expect(top.offered).toBe(7);
+  // Full, an item under the last kept one but not under the others still takes the last one's place.
+  const full = new TopN<number>(3, (a, b) => a - b);
+  for (const n of [1, 2, 5, 3]) full.offer(n);
+  expect(full.items).toEqual([1, 2, 3]);
+});
+
+test("checkAll checks each item once, at most CHECK_CONCURRENCY at a time, its results in the items' order", async () => {
+  const items = Array.from({ length: 3 * CHECK_CONCURRENCY + 5 }, (_, n) => n);
+  const checked = new Set<number>();
+  let running = 0;
+  let most = 0;
+  const results = await checkAll(items, async (item) => {
+    // A check past the end or of an item already checked fails the run at once (no hang until a timeout).
+    if (item === undefined || checked.has(item)) throw new Error(`unexpected check of ${item}`);
+    checked.add(item);
+    most = Math.max(most, ++running);
+    // Checks end out of order (one to three turns each), so the results' order cannot come from the order they end in.
+    for (let turn = 0; turn <= item % 3; turn++) await Promise.resolve();
+    running--;
+    return item * 2;
+  });
+  expect(results).toEqual(items.map((n) => n * 2));
+  expect(checked.size).toBe(items.length);
+  expect(most).toBe(CHECK_CONCURRENCY);
 });
 
 // spec: DMN-092

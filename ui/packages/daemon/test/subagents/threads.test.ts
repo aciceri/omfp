@@ -376,14 +376,17 @@ test("children ending together while task_wait waits: the one it hands over is t
   // In one tick: both results are on their way before the waiting call goes on.
   kernel.threads.stop(first ?? "", false);
   kernel.threads.stop(second ?? "", false);
-  await until(user, "the other result as a message", (model) =>
-    lastReply(model.thread(parent.id)?.state).startsWith("then saw:"),
+  // Both reach the parent: one through the wait, the other as a message (or both through the wait, when the call
+  // was not waiting yet); none is marked read without reaching it.
+  const said = (model: ModelView) =>
+    (model.thread(parent.id)?.state.transcript ?? [])
+      .flatMap(({ message }) => (message.role === "assistant" ? [JSON.stringify(message.content)] : []))
+      .join("\n");
+  await until(
+    user,
+    "both results",
+    (model) => said(model).includes("Subagent `First`") && said(model).includes("Subagent `Second`"),
   );
-  const said = (user.model.thread(parent.id)?.state.transcript ?? [])
-    .flatMap(({ message }) => (message.role === "assistant" ? [JSON.stringify(message.content)] : []))
-    .join("\n");
-  expect(said).toContain("Subagent `First`");
-  expect(said).toContain("Subagent `Second`");
 });
 
 // spec: AGT-385

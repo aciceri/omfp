@@ -5,8 +5,8 @@
 // children.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { isObject, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
 import { CallError, type Client, type ModelView, systemTimer } from "../../../client/src/index.ts";
@@ -278,6 +278,47 @@ test("a stopped child whose background job runs still counts as running: deletin
   await until(user, "the parent deleted", (model) => !model.index.threads.has(parent.id));
   expect(user.model.index.threads.has(child)).toBe(true);
   writeFileSync(join(folder, "go-build"), "");
+});
+
+/** A parent that spawned a `Blocked` child and settled while the child waits for `go-block`; their ids. */
+async function settledWithBlockedChild(user: Client, workspaceId: string): Promise<{ parent: string; child: string }> {
+  const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "spawn blocked" });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "the parent to settle with its child running", (model) => {
+    const state = model.thread(parent.id)?.state;
+    return state?.settled === true && lastReply(state) === "spawned" && children(model, parent.id).length === 1;
+  });
+  return { parent: parent.id, child: children(user.model, parent.id)[0]?.id ?? "" };
+}
+
+// spec: DMN-1069
+test("a settled parent whose subagent still runs cannot move to another workspace", async () => {
+  const { user, workspaceId, folder } = await daemon();
+  const { parent } = await settledWithBlockedChild(user, workspaceId);
+  const other = (await user.call("workspaces.list", {})).workspaces.find((workspace) => workspace.id !== workspaceId);
+  const move = user.call("threads.reorder", { threadId: parent, workspaceId: other?.id ?? "" });
+  expect(await failure(move)).toBe("conflict");
+  expect(user.model.index.threads.get(parent)?.workspaceId).toBe(workspaceId);
+  writeFileSync(join(folder, "go-block"), "");
+});
+
+// spec: AGT-424
+test("deleting a parent but keeping its running child keeps their shared local:// folder until the child goes", async () => {
+  const { kernel, user, workspaceId } = await daemon();
+  const { parent, child } = await settledWithBlockedChild(user, workspaceId);
+  const parentFolder = dirname(kernel.threads.require(parent).sessionDir);
+  const shared = join(parentFolder, "sessions", "local");
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(join(shared, "plan.md"), "the plan\n");
+  await user.call("threads.delete", { threadId: parent, jobs: "keep" });
+  await until(user, "the parent deleted", (model) => !model.index.threads.has(parent));
+  expect(user.model.index.threads.has(child)).toBe(true);
+  // Only the shared folder stays of the parent's.
+  expect(readdirSync(parentFolder)).toEqual(["sessions"]);
+  expect(readdirSync(join(parentFolder, "sessions"))).toEqual(["local"]);
+  expect(existsSync(join(shared, "plan.md"))).toBe(true);
+  await user.call("threads.delete", { threadId: child });
+  expect(existsSync(parentFolder)).toBe(false);
 });
 
 // spec: AGT-384

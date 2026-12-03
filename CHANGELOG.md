@@ -64,6 +64,11 @@ The version's section is also the source of the GitHub release notes.
 - Deleting or archiving a thread whose stopped subagent still runs a background job asks what to do with it, instead
   of deleting the subagent and killing its job.
 - Sending a very large message no longer stalls the daemon while it notes the text for the thread's title.
+- Deleting a thread but keeping its subagents running no longer deletes the `local://` files they share with it; they
+  go with the last of them.
+- A thread whose subagent still runs can no longer be moved to another workspace.
+- A prompt job that reuses its thread starts a new one once you archive the old one, instead of working on in the
+  archive without notifying you.
 
 ## 0.4.11 — 2026-12-01
 

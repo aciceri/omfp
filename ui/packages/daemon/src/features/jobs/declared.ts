@@ -11,7 +11,8 @@
  * job's `starting` mark covers the awaits of a start.
  */
 
-import { isAbsolute, relative, resolve } from "node:path";
+import { rm } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type {
   CreatedBy,
@@ -794,8 +795,10 @@ export class DeclaredJobs {
     if (reuse) {
       const kept = this.#store.job(space.id, name).threadId;
       thread = kept === null ? undefined : this.#k.threads.get(kept);
-      // A thread moved to another workspace makes way for a new one.
-      if (thread !== undefined && thread.row.workspaceId !== space.id) thread = undefined;
+      // A thread moved to another workspace, or archived, makes way for a new one.
+      if (thread !== undefined && (thread.row.workspaceId !== space.id || thread.row.archivedAt !== null)) {
+        thread = undefined;
+      }
     }
     if (thread !== undefined && isBusy(thread)) {
       if (manual) {
@@ -834,6 +837,8 @@ export class DeclaredJobs {
       this.#recordEnded(space, name, failed, true);
       // A service restarts after its backoff (DMN-326), or at once when it changed meanwhile (DMN-322).
       this.#afterEnd(space, name, failed, this.#changedSince(space, name, generation));
+      // Nor its folder (`<data>/threads/<id>`, its sessions), once the run's end is recorded.
+      if (created) await rm(dirname(thread.sessionDir), { recursive: true, force: true });
       if (manual) throw error;
       return failed;
     }

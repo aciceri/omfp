@@ -3,6 +3,8 @@
 // and `jobs.enable`'s override.
 
 import { afterEach, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { JobDefinition, JobsState, JobView } from "@omfp/protocol";
 import type { Registry } from "../../src/contracts.ts";
 import { approvalMode } from "../../src/features/approvals.ts";
@@ -177,6 +179,14 @@ test("a prompt job makes a thread per run, or reuses its own thread", async () =
   expect(s.k.threads.require(first.threadId ?? "").row.title).toBe("daily");
   await untilLog(s.log, "the second reuse run", (state) => view(state, "daily").lastRun?.id === second.id);
   expect(view(s.log.state, "daily").lastRun?.status).toBe("succeeded");
+  // An archived thread is not reused: the next run makes a new one, kept from then on.
+  s.k.threads.update(first.threadId ?? "", { archivedAt: s.clock.now() });
+  const third = await s.declared.run(s.workspaceId, "daily", { kind: "user" });
+  expect(third.threadId).not.toBe(first.threadId);
+  await untilLog(s.log, "the third reuse run", (state) => view(state, "daily").lastRun?.id === third.id);
+  const fourth = await s.declared.run(s.workspaceId, "daily", { kind: "user" });
+  expect(fourth.threadId).toBe(third.threadId);
+  await untilLog(s.log, "the fourth reuse run", (state) => view(state, "daily").lastRun?.id === fourth.id);
 });
 
 // spec: PRT-350
@@ -222,6 +232,10 @@ test("a prompt job's settings apply to the thread it makes; a thread that cannot
   const before = s.k.threads.list().length;
   await expect(s.declared.run(s.workspaceId, "odd", { kind: "user" })).rejects.toMatchObject({ code: "bad_request" });
   expect(s.k.threads.list()).toHaveLength(before);
+  // Nor its folder.
+  const kept = s.k.threads.list().map((thread) => thread.id);
+  const folders = readdirSync(join(s.k.paths.dataDir, "threads"));
+  expect(folders.filter((folder) => !kept.includes(folder))).toEqual([]);
   expect(view(s.log.state, "odd").lastRun).toMatchObject({
     status: "failed",
     threadId: null,

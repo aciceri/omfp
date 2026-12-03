@@ -33,7 +33,7 @@
  * where the user's agent definitions are (`<config>/agents`).
  */
 
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isObject, type JsonObject, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { ChildAgent } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
@@ -75,6 +75,7 @@ const MIGRATIONS = [
   )`,
   "ALTER TABLE subagents ADD COLUMN budget INTEGER",
   "ALTER TABLE subagents ADD COLUMN effort TEXT",
+  "ALTER TABLE subagents ADD COLUMN root_id TEXT",
 ];
 
 /** Without the workspace's `agents.subagents`: the share of a `budget` (%) at which a child is told to wrap up… */
@@ -91,6 +92,8 @@ type EndStatus = "completed" | "failed" | "aborted";
 interface Child {
   readonly threadId: string;
   readonly parentId: string;
+  /** The thread whose `local://` folder it shares: its tree's root when it started, deleted or not (AGT-424). */
+  readonly rootId: string;
   readonly toolCallId: string;
   /** Its key in the call's card. */
   readonly key: string;
@@ -140,6 +143,8 @@ interface StoredChild {
   userMessaged: number;
   budget: number | null;
   effort: string | null;
+  /** `null` in rows stored before the column. */
+  rootId: string | null;
 }
 
 /** A `subagents.wait` call waiting for the next result of some children. */
@@ -168,6 +173,23 @@ export function runningChildren(k: KernelContext, threadId: string): ThreadRunti
       (hasPendingWork(k, thread) || thread.needsAttention || registry?.inFlight(thread) === true)
     );
   });
+}
+
+/** The thread whose `local://` folder `task` child `threadId` shares (AGT-424); `undefined` for any other thread. */
+export function localRootOf(k: KernelContext, threadId: string): string | undefined {
+  return registries.get(k)?.children.get(threadId)?.rootId;
+}
+
+/**
+ * Whether a `task` child still there shares thread `rootId`'s `local://` folder: deleting `rootId` while it keeps such
+ * children running keeps the folder for them (AGT-424).
+ */
+export function sharesLocal(k: KernelContext, rootId: string): boolean {
+  for (const child of registries.get(k)?.children.values() ?? []) {
+    // A deleted child stays known until the next start.
+    if (child.rootId === rootId && k.threads.get(child.threadId) !== undefined) return true;
+  }
+  return false;
 }
 
 /** What the kernel knows of the run of a child a `task` started: when it began, when it ended, its model requests. */
@@ -240,7 +262,10 @@ class Subagents {
     k.threads.extendInit((thread) => {
       const child = this.children.get(thread.id);
       if (child === undefined) return {};
-      return { agent: child.agent, localDir: join(rootOf(k, thread).sessionDir, "local") };
+      return {
+        agent: child.agent,
+        localDir: join(dirname(dirname(thread.sessionDir)), child.rootId, "sessions", "local"),
+      };
     });
     k.threads.onEvent((thread, event) => this.#heard(thread, event));
     // A deleted child stays known until the next start: its result may still be on its way to its parent.
@@ -289,6 +314,7 @@ class Subagents {
       const child: Child = {
         threadId: thread.id,
         parentId: parent.id,
+        rootId: rootOf(this.k, parent).id,
         toolCallId,
         key: item.key,
         agent: item.agent,
@@ -310,8 +336,8 @@ class Subagents {
       };
       this.k.store.db
         .query(
-          `INSERT INTO subagents (thread_id, parent_id, tool_call_id, key, agent, task, started_at, budget, effort)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO subagents (thread_id, parent_id, tool_call_id, key, agent, task, started_at, budget, effort, root_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           child.threadId,
@@ -323,6 +349,7 @@ class Subagents {
           child.startedAt,
           child.budget ?? null,
           child.effort ?? null,
+          child.rootId,
         );
       this.children.set(thread.id, child);
       return { thread, child };
@@ -389,18 +416,21 @@ class Subagents {
     const rows = this.k.store.db
       .query<StoredChild, []>(
         `SELECT thread_id AS threadId, parent_id AS parentId, tool_call_id AS toolCallId, key, agent, task,
-           started_at AS startedAt, status, result, delivered, user_messaged AS userMessaged, budget, effort
+           started_at AS startedAt, status, result, delivered, user_messaged AS userMessaged, budget, effort,
+           root_id AS rootId
          FROM subagents ORDER BY started_at, rowid`,
       )
       .all();
     for (const row of rows) {
-      if (this.k.threads.get(row.threadId) === undefined) {
+      const thread = this.k.threads.get(row.threadId);
+      if (thread === undefined) {
         this.#forget(row.threadId);
         continue;
       }
       this.children.set(row.threadId, {
         threadId: row.threadId,
         parentId: row.parentId,
+        rootId: row.rootId ?? rootOf(this.k, thread).id,
         toolCallId: row.toolCallId,
         key: row.key,
         agent: JSON.parse(row.agent) as ChildAgent,

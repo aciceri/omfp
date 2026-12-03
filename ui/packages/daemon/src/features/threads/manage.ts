@@ -8,7 +8,7 @@
  */
 
 import { mkdirSync, renameSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { ApprovalMode, Empty, ThreadList, ThreadSummary } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
@@ -20,7 +20,7 @@ import { agentJobsOf } from "../jobs.ts";
 import { hasPendingWork } from "../lifecycle.ts";
 import { messageEntry, newestSessionFile } from "../search.ts";
 import { deleteArchivedAfterMs } from "../settings.ts";
-import { runningChildren } from "../subagents.ts";
+import { localRootOf, runningChildren, sharesLocal } from "../subagents.ts";
 import { writeFork } from "./fork.ts";
 
 /** How often archived threads are checked for deletion. */
@@ -138,16 +138,35 @@ function finishedChildren(k: KernelContext, thread: ThreadRuntime): ThreadRuntim
 
 /**
  * Stops and deletes `thread` with its children that do not run (AGT-424), closes the gap it leaves among its
- * workspace's threads, then removes its session files (asynchronously: a long history never blocks the kernel).
+ * workspace's threads, then removes its session files (asynchronously: a long history never blocks the kernel). Its
+ * `local://` folder stays while children it kept running share it, and goes with the last of them.
  */
 export async function deleteThread(k: KernelContext, thread: ThreadRuntime): Promise<void> {
   const workspaceId = thread.row.workspaceId;
   const children = finishedChildren(k, thread);
+  const root = localRootOf(k, thread.id);
   k.threads.remove(thread.id);
   await Promise.all(children.map((child) => deleteThread(k, child)));
   renumber(k, siblings(k, workspaceId));
   // `<data>/threads/<id>`: its session directory's parent, the thread's own folder.
-  await rm(dirname(thread.sessionDir), { recursive: true, force: true });
+  const folder = dirname(thread.sessionDir);
+  if (sharesLocal(k, thread.id)) await removeAllButLocal(thread.sessionDir);
+  else await rm(folder, { recursive: true, force: true });
+  if (root !== undefined && k.threads.get(root) === undefined && !sharesLocal(k, root)) {
+    await rm(join(dirname(folder), root), { recursive: true, force: true });
+  }
+}
+
+/** Removes a deleted thread's folder but for its `local://` folder (`<sessions>/local`), which its children share. */
+async function removeAllButLocal(sessionDir: string): Promise<void> {
+  const folder = dirname(sessionDir);
+  const entries = async (dir: string) => readdir(dir).catch((): string[] => []);
+  for (const entry of await entries(folder)) {
+    if (entry !== basename(sessionDir)) await rm(join(folder, entry), { recursive: true, force: true });
+  }
+  for (const entry of await entries(sessionDir)) {
+    if (entry !== "local") await rm(join(sessionDir, entry), { recursive: true, force: true });
+  }
 }
 
 /** Deletes the threads archived for longer than `daemon.deleteArchivedAfter` (DMN-395). */
@@ -195,13 +214,18 @@ function reorder(k: KernelContext, threadId: string, workspaceId?: string, befor
   }
   order.splice(at, 0, thread);
   if (to !== from) {
-    // The move stops its host: its agent must not lose a turn, a dialog, or work its host still runs for it
-    // (DMN-1069).
+    // The move stops its host: its agent must not lose a turn, a dialog, or work its host still runs for it, and a
+    // subagent still running would wake it in the other folder (DMN-1069).
     // A host call in flight (a user's shell command, a compaction) would be cut too.
-    if (hasPendingWork(k, thread) || thread.state.interactions.length > 0 || thread.calls > 0) {
+    if (
+      hasPendingWork(k, thread) ||
+      thread.state.interactions.length > 0 ||
+      thread.calls > 0 ||
+      runningChildren(k, thread.id).length > 0
+    ) {
       throw new RpcFailure(
         "conflict",
-        `thread ${threadId} is working, waiting on a dialog or an operation, or running jobs: it cannot move now`,
+        `thread ${threadId} is working, waiting on a dialog or an operation, or running jobs or subagents: it cannot move now`,
       );
     }
     k.threads.move(threadId, to, at);

@@ -37,6 +37,6 @@ describe("contrib/matugen", () => {
     expect(config).toContain("[config.custom_colors]");
     expect(config).toMatch(/^success = /m);
     expect(config).toMatch(/^warning = /m);
-    expect(config).toContain('output_path = "~/.config/omfp/theme.css"');
+    expect(config).toContain('output_path = "~/.config/omfp-next/theme.css"');
   });
 });

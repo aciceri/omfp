@@ -219,6 +219,13 @@ export type Subscribed = { ok: true; mode: StartMode } | { ok: false; error: Sub
 /** Read access to the model, as the client exposes it. */
 export interface ModelView {
   readonly connection: ConnectionStatus;
+  /**
+   * The methods the latest `system.hello` listed (`HelloResult.methods`), kept while reconnecting; `undefined` before
+   * the first hello. A host hides what calls a method missing here; the client never sends one.
+   */
+  readonly methods: ReadonlySet<string> | undefined;
+  /** Whether the latest `system.hello` listed `method`; `true` before the first (calls wait for it, then are checked). */
+  supports(method: string): boolean;
   /** The `index` topic's state (empty until its snapshot arrives). */
   readonly index: Index;
   /** Subscribed threads that received their snapshot. */
@@ -459,6 +466,7 @@ const SNAPSHOTS: { [K in KeyedKind]: (state: unknown, previous: Keyed[K] | undef
 /** The client's state. Mutated only by the session (and by tests); hosts read it through {@link ModelView}. */
 export class Model implements ModelView {
   #connection: ConnectionStatus = { kind: "connecting" };
+  #methods: ReadonlySet<string> | undefined;
   #index: Index = EMPTY_INDEX;
   readonly #data: { [K in KeyedKind]: ReadonlyMap<string, Keyed[K]> } = {
     thread: new Map(),
@@ -528,9 +536,20 @@ export class Model implements ModelView {
     return dirty;
   }
 
+  get methods(): ReadonlySet<string> | undefined {
+    return this.#methods;
+  }
+
+  supports(method: string): boolean {
+    return this.#methods === undefined || this.#methods.has(method);
+  }
+
   setConnection(status: ConnectionStatus): void {
     if (!jsonEqual(this.#connection, status)) {
       this.#connection = status;
+      if (status.kind === "connected" && !sameMethods(this.#methods, status.hello.methods)) {
+        this.#methods = new Set(status.hello.methods);
+      }
       this.#dirty.connection = true;
       this.#revision += 1;
     }
@@ -789,4 +808,9 @@ export class Model implements ModelView {
     this.#revision += 1;
     return "applied";
   }
+}
+
+/** Whether `known` holds exactly `listed`. */
+function sameMethods(known: ReadonlySet<string> | undefined, listed: readonly string[]): boolean {
+  return known !== undefined && known.size === new Set(listed).size && listed.every((method) => known.has(method));
 }

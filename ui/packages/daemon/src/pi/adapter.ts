@@ -1,119 +1,68 @@
 /**
- * pi's session events as inputs of the `@omfp/core` thread reducer (#396). pi descends from omp, so most events
- * become the omp RPC frame of the same name (`{ kind: "omp", frame }`), reshaped where the two differ:
+ * pi's session events as inputs of the `@omfp/core` thread reducer (#396): `{ kind: "pi", event }` with the event as
+ * pi emits it, filtered and stripped:
  *
- * - `message_start`/`message_update`/`message_end` get a `messageId` shared by the three, as omp's do. An update
- *   carries only its delta, as in omp's `messageUpdates: "delta"` mode: `message` shrinks to `{ role: "assistant" }`,
- *   `partial` is dropped, and a `*_start` carries the block's shell as `block`. pi's own `start`, `done` and `error`
- *   updates are dropped: `message_start` and `message_end` carry the same message.
- * - `queue_update` gets omp's `liveSteered` (0: pi does not report it).
- * - `agent_settled` becomes `session_settled`; compaction and retry events become omp's `manual_`/`auto_` variants.
- * - pi's `system` messages (the system prompt and its changes) are dropped, from events and history alike.
- * - Dropped as of no use to the reducer: `agent_end`, `turn_start`, `turn_end`, `entry_appended`,
- *   `session_info_changed`, `thinking_level_changed`, `summarization_retry_*`, `bash_execution_update`, and the
- *   tool events of calls a tool made itself (`parentToolCallId`), which have no place in the transcript yet.
+ * - Forwarded: the kinds the reducer reads (`PiEvent` in `@omfp/core`): `agent_start`, `agent_settled`, the
+ *   `message_*` and `tool_execution_*` events, `queue_update`, `compaction_*`, `auto_retry_*`. Dropped: `agent_end`,
+ *   `turn_*`, `entry_appended`, `session_info_changed`, `thinking_level_changed`, `summarization_retry_*`,
+ *   `bash_execution_update`, the tool events of calls a tool made itself (`parentToolCallId`), which have no place in
+ *   the transcript yet, and pi's `system` messages (the system prompt and its changes), from events and history alike.
+ * - `message_update` loses `message` and `assistantMessageEvent.partial`: both are the whole partial message, resent
+ *   with every delta. A `*_start` carries the block it opened as `block` instead (pi's `partial.content[index]`: a tool
+ *   call's `id` and `name`). pi's `start`, `done` and `error` updates are dropped: `message_start` and `message_end`
+ *   carry the same message.
  */
 
 import type { AgentSession, AgentSessionEvent, ExtensionError } from "@earendil-works/pi-coding-agent";
-import type { AgentMessage, JsonObject, ThreadEvent } from "@omfp/core";
+import type { AgentMessage, PiEvent, ThreadEvent } from "@omfp/core";
 import type { ThreadReady } from "../contracts.ts";
 
 /** A message of pi's transcript. */
 export type PiMessage = AgentSession["messages"][number];
 
-type PiCompactionResult = Extract<AgentSessionEvent, { type: "compaction_end" }>["result"];
-
-/** Turns one session's events into reducer events; keeps the id of the message being streamed. */
-export class EventAdapter {
-  private messageId: string | undefined;
-
-  /** The reducer event of `event`, or `undefined` when it has none. */
-  adapt(event: AgentSessionEvent): ThreadEvent | undefined {
-    switch (event.type) {
-      case "agent_start":
-        return omp({ type: "agent_start" });
-      case "agent_settled":
-        return omp({ type: "session_settled" });
-      case "message_start": {
-        if (event.message.role === "system") return undefined;
-        this.messageId = crypto.randomUUID();
-        return omp({ type: "message_start", message: event.message, messageId: this.messageId });
-      }
-      case "message_update":
-        return this.update(event);
-      case "message_end": {
-        if (event.message.role === "system") return undefined;
-        const messageId = this.messageId ?? crypto.randomUUID();
-        this.messageId = undefined;
-        return omp({ type: "message_end", message: event.message, messageId });
-      }
-      case "tool_execution_start":
-      case "tool_execution_update":
-      case "tool_execution_end": {
-        if (event.parentToolCallId !== undefined) return undefined;
-        return omp({ ...event });
-      }
-      case "queue_update":
-        return omp({
-          type: "queue_update",
-          steering: [...event.steering],
-          followUp: [...event.followUp],
-          liveSteered: 0,
-        });
-      case "auto_retry_start":
-        return omp({
-          type: "auto_retry_start",
-          attempt: event.attempt,
-          maxAttempts: event.maxAttempts,
-          delayMs: event.delayMs,
-          errorMessage: event.errorMessage,
-        });
-      case "auto_retry_end":
-        return omp({
-          type: "auto_retry_end",
-          success: event.success,
-          attempt: event.attempt,
-          ...(event.finalError === undefined ? {} : { finalError: event.finalError }),
-        });
-      case "compaction_start":
-        return event.reason === "manual"
-          ? omp({ type: "manual_compaction_start" })
-          : omp({ type: "auto_compaction_start", reason: event.reason, action: "context-full" });
-      case "compaction_end": {
-        const outcome = {
-          aborted: event.aborted,
-          ...(event.result === undefined ? {} : { result: compactionResult(event.result) }),
-          ...(event.errorMessage === undefined ? {} : { errorMessage: event.errorMessage }),
-        };
-        return event.reason === "manual"
-          ? omp({ type: "manual_compaction_end", ...outcome })
-          : omp({ type: "auto_compaction_end", action: "context-full", willRetry: event.willRetry, ...outcome });
-      }
-      default:
-        return undefined;
-    }
+/** The reducer event of `event`, or `undefined` when the UI has no use for it. */
+export function piEvent(event: AgentSessionEvent): ThreadEvent | undefined {
+  switch (event.type) {
+    case "agent_start":
+    case "agent_settled":
+    case "queue_update":
+    case "compaction_start":
+    case "compaction_end":
+    case "auto_retry_start":
+    case "auto_retry_end":
+      return pi(event);
+    case "message_start":
+    case "message_end":
+      return event.message.role === "system" ? undefined : pi(event);
+    case "message_update":
+      return messageUpdate(event.assistantMessageEvent);
+    case "tool_execution_start":
+    case "tool_execution_update":
+    case "tool_execution_end":
+      return event.parentToolCallId === undefined ? pi(event) : undefined;
+    default:
+      return undefined;
   }
+}
 
-  private update(event: Extract<AgentSessionEvent, { type: "message_update" }>): ThreadEvent | undefined {
-    const update = event.assistantMessageEvent;
-    switch (update.type) {
-      case "start":
-      case "done":
-      case "error":
-        return undefined;
-      default: {
-        const { partial, ...delta } = update;
-        const block =
-          update.type === "text_start" || update.type === "thinking_start" || update.type === "toolcall_start"
-            ? partial.content[update.contentIndex]
-            : undefined;
-        return omp({
-          type: "message_update",
-          assistantMessageEvent: block === undefined ? delta : { ...delta, block },
-          message: { role: "assistant" },
-          ...(this.messageId === undefined ? {} : { messageId: this.messageId }),
-        });
-      }
+type AssistantUpdate = Extract<AgentSessionEvent, { type: "message_update" }>["assistantMessageEvent"];
+
+function messageUpdate(update: AssistantUpdate): ThreadEvent | undefined {
+  switch (update.type) {
+    case "start":
+    case "done":
+    case "error":
+      return undefined;
+    case "text_start":
+    case "thinking_start":
+    case "toolcall_start": {
+      const { partial, ...start } = update;
+      const block = partial.content[update.contentIndex];
+      return pi({ type: "message_update", assistantMessageEvent: block === undefined ? start : { ...start, block } });
+    }
+    default: {
+      const { partial: _partial, ...delta } = update;
+      return pi({ type: "message_update", assistantMessageEvent: delta });
     }
   }
 }
@@ -123,38 +72,31 @@ export function historyEvent(ready: ThreadReady, messages: readonly PiMessage[])
   return {
     kind: "history",
     session: { session_id: ready.sessionId, session_file: ready.sessionFile, resumed: ready.resumed },
-    // pi's messages are omp's records under the same roles (`AgentMessage` is an open record of each).
+    // `@omfp/core`'s messages are pi's, as open records.
     messages: messages.filter((message) => message.role !== "system") as unknown as AgentMessage[],
   };
 }
 
 /**
- * A failed prompt as the reducer shows a failed model reply: an assistant message with `stopReason: "error"`. It is
- * not part of the session, so a resumed session does not show it again.
+ * A failed prompt as the reducer shows a failed model reply: pi's `message_end` of an assistant message with
+ * `stopReason: "error"`. It is not part of the session, so a resumed session does not show it again.
  */
 export function promptFailureEvent(errorMessage: string): ThreadEvent {
-  return omp({
+  return pi({
     type: "message_end",
     message: { role: "assistant", content: [], stopReason: "error", errorMessage, timestamp: Date.now() },
-    messageId: crypto.randomUUID(),
   });
 }
 
-/** An error an extension threw, as omp's `extension_error` frame. */
+/** An error an extension threw. */
 export function extensionErrorEvent(error: ExtensionError): ThreadEvent {
-  return omp({ type: "extension_error", extensionPath: error.extensionPath, event: error.event, error: error.error });
-}
-
-function compactionResult(result: NonNullable<PiCompactionResult>): Record<string, unknown> {
   return {
-    summary: result.summary,
-    firstKeptEntryId: result.firstKeptEntryId,
-    tokensBefore: result.tokensBefore,
-    ...(result.details === undefined ? {} : { details: result.details }),
+    kind: "extension_error",
+    error: { extensionPath: error.extensionPath, event: error.event, error: error.error },
   };
 }
 
-/** An omp frame; pi's events are JSON (structured clone and the session file carry them as such). */
-function omp(frame: Record<string, unknown>): ThreadEvent {
-  return { kind: "omp", frame: frame as JsonObject };
+/** A pi event; pi's events are JSON (structured clone and the session file carry them as such). */
+function pi(event: object): ThreadEvent {
+  return { kind: "pi", event: event as PiEvent };
 }

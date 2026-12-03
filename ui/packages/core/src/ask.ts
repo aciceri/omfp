@@ -1,6 +1,6 @@
 /**
- * Validation of `ask` dialog answers (port of `omfp-core/src/ask.rs`; DMN-054), mirroring omp's own check (rpc.md,
- * "Inbound response"): any other shape fails omp's `ask` call, so the daemon rejects it before forwarding.
+ * Validation of `ask` dialog answers (DMN-054): the shape the `ask` card's tool accepts; the daemon rejects any other
+ * before forwarding it.
  */
 
 import type { AskAnswer, AskUiRequest } from "./wire.ts";

@@ -1,0 +1,19 @@
+{"kind":"history","messages":[],"session":{"resumed":false,"session_file":"<root>/sessions/<time>_<uuid>.jsonl","session_id":"<uuid>"}}
+{"kind":"process","state":{"state":"running"}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_start"}}
+{"kind":"pi","event":{"type":"message_start","message":{"attribution":"user","content":[{"text":"say hi","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_end","message":{"attribution":"user","content":[{"text":"say hi","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_start","message":{"api":"openai-completions","content":[{"text":"Hello fr","type":"text"}],"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-1","role":"assistant","stopReason":"stop","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"block":{"text":"","type":"text"},"contentIndex":0,"type":"text_start"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"Hell","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"o fr","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"om t","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"he f","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ake ","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"mode","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"l","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"content":"Hello from the fake model","contentIndex":0,"type":"text_end"}}}
+{"kind":"pi","event":{"type":"message_end","message":{"api":"openai-completions","completedAt":0,"content":[{"text":"Hello from the fake model","type":"text"}],"duration":0,"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-1","role":"assistant","stopReason":"stop","timestamp":0,"ttft":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":7,"totalTokens":0}}}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_settled","aborted":false}}

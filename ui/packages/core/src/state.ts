@@ -1,32 +1,24 @@
 /**
- * Visible state of one thread (port of `omfp-core/src/state.rs`), produced by the reducer (ARC-006) and sent to
- * late-joining clients as a snapshot (PRT-021). It is the JSON the Rust `ThreadState` serializes to: snake_case
- * fields, `null` for empty `Option`s, maps as plain objects.
+ * Visible state of one thread, produced by the reducer (ARC-006) from pi's events and the daemon's (`event.ts`) and
+ * sent to late-joining clients as a snapshot (PRT-021): snake_case fields, `null` for nothing, maps as plain objects.
  */
 
-import type { LiveOwner, NotifyRequest, OpenFileRequest, ProcessState, SessionInfo } from "./event.ts";
+import type { NotifyRequest, OpenFileRequest, ProcessState, SessionInfo } from "./event.ts";
 import type { JsonValue } from "./json.ts";
 import type {
   AgentMessage,
   AssistantMessage,
-  AutoCompactionEndEvent,
-  AutoCompactionStartEvent,
   AutoRetryEndEvent,
   AutoRetryStartEvent,
   AvailableSlashCommand,
   CommandOutputEvent,
+  CompactionEndEvent,
+  CompactionStartEvent,
+  DialogRequest,
   ExtensionError,
-  ExtensionUiRequest,
   Goal,
-  LivePhase,
-  LiveRole,
-  ManualCompactionEndEvent,
-  ManualCompactionStartEvent,
-  NoticeEvent,
   NotifyUiRequest,
   OpenUrlUiRequest,
-  PromptResultEvent,
-  RpcFrameErrorEvent,
   SubagentLifecyclePayload,
   SubagentProgressPayload,
   TodoPhase,
@@ -35,11 +27,11 @@ import type {
 
 /** Everything a client shows about a thread. Built only by `reduce`. */
 export interface ThreadState {
-  /** Lifecycle of the omp process (last `process` event). */
+  /** Lifecycle of the session host (last `process` event). */
   process: ProcessState;
   /** Session bound by the last `history` event. */
   session: SessionInfo | null;
-  /** `false` from `agent_start` until `session_settled`, or until the process leaves `running`/`starting`. */
+  /** `false` from pi's `agent_start` until its `agent_settled`, or until the process leaves `running`/`starting`. */
   settled: boolean;
   /** Finished messages in order: the last `history`, then every `message_end` (DMN-043). */
   transcript: TranscriptEntry[];
@@ -47,30 +39,25 @@ export interface ThreadState {
   streaming: StreamingMessage | null;
   /** Tool runs in order of first appearance. */
   tools: ToolRun[];
-  /** Queue chips: always the last `queue_update` (TST-011c). */
+  /** Queue chips: always pi's last `queue_update` (TST-011c). */
   queue: QueueState;
-  /** Pending dialog requests (`select`, `confirm`, `input`, `editor`, `ask`) in arrival order (DMN-050..052). */
-  interactions: ExtensionUiRequest[];
+  /** Pending dialogs (`select`, `confirm`, `input`, `editor`, `ask`, `form`) in arrival order (DMN-050..052). */
+  interactions: DialogRequest[];
   /** State set by presentation-only requests (DMN-053). */
   presentation: Presentation;
-  /** Slash commands from the last `available_commands_update`. */
+  /** Slash commands from the last `commands` event. */
   commands: AvailableSlashCommand[];
-  /** Outcome of each prompt, keyed by the prompt's request id (`prompt_result`). */
-  prompts: Record<string, PromptResultEvent>;
   /** Latest lifecycle and progress per subagent id (PRT-055). */
   subagents: Record<string, Subagent>;
-  /** The session's goal from the last `goal_updated` (PRT-056); `null` when omp reported none (or never did). */
+  /** The session's goal (PRT-056): omp's; no event sets one since omp is gone, so it stays `null`. */
   goal: Goal | null;
   /** The todo list: the phases of the transcript's last `todo` result that committed some (PRT-057). */
   todo_phases: TodoPhase[];
-  /** Noteworthy frames outside the transcript, shown as inline rows (UI-043). */
+  /** Noteworthy events outside the transcript, shown as inline rows (UI-043). */
   notices: Notice[];
-  /**
-   * The live voice session (PRT-052): opened by a `live_session` event, closed by `live_end`, a `live_session` without
-   * owner, or the end of the process.
-   */
+  /** The live voice session (PRT-052): opened by `live_session`, closed by `live_end` or the host stopping. */
   live: LiveSession | null;
-  /** Readable message of the failure the last live session ended on (DMN-104); cleared when the next one opens. */
+  /** Readable message of the failure the last live session ended on (DMN-104). */
   live_error: string | null;
   /** The last file the agent asked a window to open (`open_file` event, DMN-060); the window it names opens each
    * request once. */
@@ -80,11 +67,23 @@ export interface ThreadState {
   notify: NotifyRequest | null;
 }
 
+/**
+ * Who started a live voice session (DMN-100): the daemon's number of the connection (the `connection` of its
+ * `system.hello` result, PRT-051) and that connection's `system.hello` client name.
+ */
+export interface LiveOwner {
+  client: string;
+  connection: number;
+}
+
+export type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
+export type LiveRole = "user" | "assistant";
+
 /** A live voice session (PRT-052). */
 export interface LiveSession {
   /** The connection that started it. */
   owner: LiveOwner;
-  /** The last `live_phase`; `null` until omp reports one. */
+  /** The voice's phase; `null` until it reports one. */
   phase: LivePhase | null;
   /** One line per role and turn, in order of first appearance. */
   transcript: LiveLine[];
@@ -95,18 +94,21 @@ export interface LiveSession {
   context_end: number;
 }
 
-/** The text of one realtime turn of one speaker (`live_transcript`). */
+/** The text of one realtime turn of one speaker. */
 export interface LiveLine {
   role: LiveRole;
   turn: number;
   text: string;
-  /** omp sent the turn's last frame; later frames of the turn are ignored. */
+  /** The turn ended; later text of the turn is ignored. */
   final: boolean;
 }
 
 /** One finished transcript message. */
 export interface TranscriptEntry {
-  /** omp's `messageId`; `null` for history messages and frames without one. */
+  /**
+   * An assistant message's id, shared by its streaming and finished forms: its pi `timestamp` (when its request
+   * started), as a string. `null` for other messages.
+   */
   message_id: string | null;
   message: AgentMessage;
 }
@@ -115,16 +117,16 @@ export interface TranscriptEntry {
 export interface StreamingMessage {
   message_id: string | null;
   /**
-   * Content rebuilt so far. A tool-call block's arguments are complete only after its `toolcall_end`; until then the
-   * block's `partialArgs` key holds the argument JSON received so far.
+   * Content rebuilt so far from pi's `message_update` deltas. A tool-call block's arguments are complete only after
+   * its `toolcall_end`; until then the block's `partialArgs` key holds the argument JSON received so far.
    */
   message: AssistantMessage;
 }
 
-/** Progress of a {@link ToolRun}; `pending` is announced by a `tool_stream_update` before `tool_execution_start`. */
+/** Progress of a {@link ToolRun}. `pending` (announced before the run starts) is set by no pi event. */
 export type ToolStatus = "pending" | "running" | "succeeded" | "failed";
 
-/** One tool execution, keyed by omp's `toolCallId`. */
+/** One tool execution, keyed by pi's `toolCallId`. */
 export interface ToolRun {
   tool_call_id: string;
   tool_name: string;
@@ -133,36 +135,37 @@ export interface ToolRun {
   status: ToolStatus;
   /** Latest `tool_execution_update` partial result. */
   partial_result: JsonValue | null;
-  /** Latest `tool_stream_update` projection of the in-flight call (e.g. a diff preview). */
+  /** A projection of the in-flight call (e.g. a diff preview); omp's, no pi event sets one, so it stays `null`. */
   preview: JsonValue | null;
   /** Final result from `tool_execution_end`. */
   result: JsonValue | null;
-  /** The background job the call became (PRT-100): omp's `details.async` frames, kept across `tool_execution_end`
-   * and the `tool_execution_update`s that follow it. */
+  /** The background job the call became (PRT-100): the `details.async` of its results, kept across
+   * `tool_execution_end` and the `tool_execution_update`s that follow it. */
   background: BackgroundJob | null;
 }
 
-/** `details.async.state` of an omp job frame. */
+/** `details.async.state` of a job's result. */
 export type JobState = "running" | "completed" | "failed" | "cancelled";
 
-/** A tool call running on as an omp background job (`bash` with `async`, or auto-backgrounded), PRT-100. */
+/** A tool call running on as a background job (PRT-100). */
 export interface BackgroundJob {
   job_id: string;
   state: JobState;
-  /** Text of the job's latest frame: its output so far, then its final output. */
+  /** Text of the job's latest result: its output so far, then its final output. */
   output: string | null;
-  /** `details.exitCode` of the job's latest frame, once it reports one. */
+  /** `details.exitCode` of the job's latest result, once it reports one. */
   exit_code: number | null;
 }
 
-/** Queue chips, as sent by omp's `queue_update`. */
+/** Queue chips, as sent by pi's `queue_update`. */
 export interface QueueState {
   steering: string[];
   follow_up: string[];
+  /** Leading `steering` entries the agent already took: omp's; pi does not report it, so it stays `0`. */
   live_steered: number;
 }
 
-/** State set by presentation-only extension UI requests (DMN-053). */
+/** State set by presentation requests of pi's extension UI (DMN-053). */
 export interface Presentation {
   /** `setStatus` texts by status key; a request without text removes the key. */
   statuses: Record<string, string>;
@@ -184,34 +187,30 @@ export interface Widget {
   placement: WidgetPlacement | null;
 }
 
-/** What omp last reported about one subagent. */
+/** What the daemon last reported about one subagent. */
 export interface Subagent {
   lifecycle: SubagentLifecyclePayload | null;
   progress: SubagentProgressPayload | null;
 }
 
-/** A noteworthy frame outside the transcript. */
+/** A noteworthy event outside the transcript. */
 export interface Notice {
-  /** Number of transcript entries when the frame arrived: the row goes after that many messages. */
+  /** Number of transcript entries when the event arrived: the row goes after that many messages. */
   position: number;
   frame: NoticeFrame;
 }
 
-/** The frames kept as {@link Notice}s; `unknown` holds a frame the reducer cannot interpret (DMN-042), as received. */
+/** The events kept as {@link Notice}s; `unknown` holds an event the reducer cannot interpret (DMN-042), as received. */
 export type NoticeFrame =
-  | { type: "auto_compaction_start"; data: AutoCompactionStartEvent }
-  | { type: "auto_compaction_end"; data: AutoCompactionEndEvent }
-  | { type: "manual_compaction_start"; data: ManualCompactionStartEvent }
-  | { type: "manual_compaction_end"; data: ManualCompactionEndEvent }
+  | { type: "compaction_start"; data: CompactionStartEvent }
+  | { type: "compaction_end"; data: CompactionEndEvent }
   | { type: "auto_retry_start"; data: AutoRetryStartEvent }
   | { type: "auto_retry_end"; data: AutoRetryEndEvent }
-  | { type: "notice"; data: NoticeEvent }
   | { type: "extension_error"; data: ExtensionError }
-  /** Output of a local slash command (`/dirs`, `/mcp reauth …`, background ones arriving later), PRT-120. */
+  /** Output of a local slash command, PRT-120. */
   | { type: "command_output"; data: CommandOutputEvent }
-  /** An `open_url` request (`login`): omp asks the client to open a URL, PRT-120. */
+  /** An `open_url` presentation request: the agent asks the client to open a URL, PRT-120. */
   | { type: "open_url"; data: OpenUrlUiRequest }
-  | { type: "rpc_frame_error"; data: RpcFrameErrorEvent }
   | { type: "unknown"; data: JsonValue };
 
 /** A new thread: stopped, settled and empty. */
@@ -234,7 +233,6 @@ export function emptyThreadState(): ThreadState {
       notifications: [],
     },
     commands: [],
-    prompts: {},
     subagents: {},
     goal: null,
     todo_phases: [],

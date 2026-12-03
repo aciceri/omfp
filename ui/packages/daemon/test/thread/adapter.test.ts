@@ -1,12 +1,15 @@
-// A real pi session runs in-process with a faux model; every adapted event must decode with `@omfp/core`'s decoders
+// A real pi session runs in-process with a faux model; every forwarded event must decode with `@omfp/core`'s decoders
 // and fold, through its reducer, into the transcript a window shows.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { isObject, replay, type ThreadEvent } from "@omfp/core";
-import type { EvalParams } from "../../src/contracts.ts";
-import { EventAdapter, extensionErrorEvent, historyEvent } from "../../src/pi/adapter.ts";
+import { replay, type ThreadEvent } from "@omfp/core";
+import { type EvalParams, KernelMethodsForThreads } from "../../src/contracts.ts";
+import { extensionErrorEvent, historyEvent, piEvent } from "../../src/pi/adapter.ts";
+import type { ThreadHostContext } from "../../src/pi/feature.ts";
+import { evalFeature } from "../../src/pi/features/eval.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
+import { Endpoint } from "../../src/rpc.ts";
 import { EVAL_CALL } from "../fixtures/faux-eval.ts";
 import { decodeEvent, PiSandbox, transcript } from "./support.ts";
 
@@ -31,19 +34,28 @@ const EXPECTED = [
 
 test("a prompt with a tool call folds into the transcript and the thread settles", async () => {
   const evals: EvalParams[] = [];
-  const { session, ready } = await createThreadSession(sandbox.init(SCRIPT), {
-    evaluate: async (params) => {
-      evals.push(params);
-      return { output: "2" };
-    },
+  // The kernel side of the host's port: it answers `omfp_eval`.
+  const kernel: Endpoint = new Endpoint({ postMessage: (message) => queueMicrotask(() => endpoint.receive(message)) });
+  const endpoint: Endpoint = new Endpoint({ postMessage: (message) => queueMicrotask(() => kernel.receive(message)) });
+  kernel.handle(KernelMethodsForThreads.eval, async (params) => {
+    evals.push(params as EvalParams);
+    return { output: "2" };
   });
+  const events: ThreadEvent[] = [];
+  const host: ThreadHostContext = {
+    init: sandbox.init(SCRIPT),
+    endpoint,
+    emit: (event) => events.push(event),
+    callKernel: () => Promise.reject(new Error("no kernel.call here")),
+    session: () => session,
+  };
+  const { session, ready } = await createThreadSession(host, [evalFeature]);
   expect(ready.resumed).toBe(false);
-  const events: ThreadEvent[] = [historyEvent(ready, session.messages)];
-  const adapter = new EventAdapter();
+  events.push(historyEvent(ready, session.messages));
   const settled = Promise.withResolvers<void>();
   session.subscribe((event) => {
-    const adapted = adapter.adapt(event);
-    if (adapted !== undefined) events.push(adapted);
+    const forwarded = piEvent(event);
+    if (forwarded !== undefined) events.push(forwarded);
     if (event.type === "agent_settled") settled.resolve();
   });
   await bindThreadSession(session, (error) => events.push(extensionErrorEvent(error)));
@@ -71,31 +83,40 @@ test("a prompt with a tool call folds into the transcript and the thread settles
 
   // The deltas rebuild each assistant reply before its `message_end` replaces it.
   for (const [index, event] of events.entries()) {
-    if (event.kind !== "omp") continue;
-    const frame = event.frame;
-    if (!isObject(frame) || frame.type !== "message_end" || !isObject(frame.message)) continue;
-    if (frame.message.role !== "assistant") continue;
+    if (event.kind !== "pi") continue;
+    const forwarded = event.event;
+    if (forwarded.type !== "message_end" || forwarded.message.role !== "assistant") continue;
     const streaming = replay(events.slice(0, index)).streaming;
-    expect<unknown>(streaming?.message.content).toEqual(frame.message.content);
+    expect<unknown>(streaming?.message.content).toEqual(forwarded.message.content);
+    expect(streaming?.message_id).toBe(String(forwarded.message.timestamp));
+  }
+  // Updates are stripped of pi's partial message; a block's start carries the block it opened.
+  const updates = events.flatMap((event) =>
+    event.kind === "pi" && event.event.type === "message_update" ? [event.event] : [],
+  );
+  expect(updates.length).toBeGreaterThan(0);
+  for (const update of updates) {
+    expect(update.message).toBeUndefined();
+    expect(update.assistantMessageEvent.partial).toBeUndefined();
+    expect(update.assistantMessageEvent.type.endsWith("_start")).toBe(update.assistantMessageEvent.block !== undefined);
   }
 });
 
-test("events the reducer shows outside the transcript decode as omp's frames", () => {
-  const adapter = new EventAdapter();
+test("events the reducer shows outside the transcript are forwarded as pi sends them", () => {
   const events = [
-    adapter.adapt({ type: "queue_update", steering: ["now"], followUp: ["later"] }),
-    adapter.adapt({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: "overloaded" }),
-    adapter.adapt({ type: "auto_retry_end", success: false, attempt: 3, finalError: "overloaded" }),
-    adapter.adapt({ type: "compaction_start", reason: "threshold" }),
-    adapter.adapt({
+    piEvent({ type: "queue_update", steering: ["now"], followUp: ["later"] }),
+    piEvent({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: "overloaded" }),
+    piEvent({ type: "auto_retry_end", success: false, attempt: 3, finalError: "overloaded" }),
+    piEvent({ type: "compaction_start", reason: "threshold" }),
+    piEvent({
       type: "compaction_end",
       reason: "threshold",
       result: { summary: "s", firstKeptEntryId: "e1", tokensBefore: 10 },
       aborted: false,
       willRetry: false,
     }),
-    adapter.adapt({ type: "compaction_start", reason: "manual" }),
-    adapter.adapt({ type: "compaction_end", reason: "manual", result: undefined, aborted: true, willRetry: false }),
+    piEvent({ type: "compaction_start", reason: "manual" }),
+    piEvent({ type: "compaction_end", reason: "manual", result: undefined, aborted: true, willRetry: false }),
     extensionErrorEvent({ extensionPath: "<inline:omfp>", event: "session_start", error: "boom" }),
   ].filter((event) => event !== undefined);
   expect(events).toHaveLength(8);
@@ -105,10 +126,10 @@ test("events the reducer shows outside the transcript decode as omp's frames", (
   expect(state.notices.map((notice) => notice.frame.type)).toEqual([
     "auto_retry_start",
     "auto_retry_end",
-    "auto_compaction_start",
-    "auto_compaction_end",
-    "manual_compaction_start",
-    "manual_compaction_end",
+    "compaction_start",
+    "compaction_end",
+    "compaction_start",
+    "compaction_end",
     "extension_error",
   ]);
 });

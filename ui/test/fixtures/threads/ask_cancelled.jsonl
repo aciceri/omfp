@@ -1,0 +1,57 @@
+{"kind":"history","messages":[],"session":{"resumed":false,"session_file":"<root>/sessions/<time>_<uuid>.jsonl","session_id":"<uuid>"}}
+{"kind":"process","state":{"state":"running"}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_start"}}
+{"kind":"pi","event":{"type":"message_start","message":{"attribution":"user","content":[{"text":"set it up","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_end","message":{"attribution":"user","content":[{"text":"set it up","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_start","message":{"api":"openai-completions","content":[{"arguments":{},"id":"call_ask_1","name":"ask","partialArgs":"{\"html\":\"<form>\\","streamIndex":0,"type":"toolCall"}],"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-1","role":"assistant","stopReason":"stop","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"block":{"arguments":{},"id":"call_ask_1","name":"ask","partialArgs":"{\"html\":\"<form>\\n  <fiel","streamIndex":0,"type":"toolCall"},"contentIndex":0,"type":"toolcall_start"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"{\"html\":","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\"<form>\\","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"n  <fiel","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"dset><le","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"gend>Whi","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ch datab","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ase?</le","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"gend>\\n ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"   <labe","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"l><input","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" type=\\\"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"radio\\\" ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"name=\\\"d","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"b\\\" valu","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"e=\\\"post","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"gres\\\"> ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"Postgres","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"</label>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\n    <l","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"abel><in","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"put type","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"=\\\"radio","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\" name=","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"\\\"db\\\" v","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"alue=\\\"s","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"qlite\\\" ","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"checked>","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":" SQLite<","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"/label>\\","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"n  </fie","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ldset>\\n","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"</form>\"","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":",\"i\":\"Ch","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"oosing t","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"he datab","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"ase\"}","type":"toolcall_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"toolCall":{"arguments":{"html":"<form>\n  <fieldset><legend>Which database?</legend>\n    <label><input type=\"radio\" name=\"db\" value=\"postgres\"> Postgres</label>\n    <label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>\n  </fieldset>\n</form>","i":"Choosing the database"},"id":"call_ask_1","name":"ask","partialArgs":"{\"html\":\"<form>\\n  <fieldset><legend>Which database?</legend>\\n    <label><input type=\\\"radio\\\" name=\\\"db\\\" value=\\\"postgres\\\"> Postgres</label>\\n    <label><input type=\\\"radio\\\" name=\\\"db\\\" value=\\\"sqlite\\\" checked> SQLite</label>\\n  </fieldset>\\n</form>\",\"i\":\"Choosing the database\"}","streamIndex":0,"type":"toolCall"},"type":"toolcall_end"}}}
+{"kind":"pi","event":{"type":"message_end","message":{"api":"openai-completions","completedAt":0,"content":[{"arguments":{"html":"<form>\n  <fieldset><legend>Which database?</legend>\n    <label><input type=\"radio\" name=\"db\" value=\"postgres\"> Postgres</label>\n    <label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>\n  </fieldset>\n</form>","i":"Choosing the database"},"id":"call_ask_1","intent":"Choosing the database","name":"ask","partialArgs":"{\"html\":\"<form>\\n  <fieldset><legend>Which database?</legend>\\n    <label><input type=\\\"radio\\\" name=\\\"db\\\" value=\\\"postgres\\\"> Postgres</label>\\n    <label><input type=\\\"radio\\\" name=\\\"db\\\" value=\\\"sqlite\\\" checked> SQLite</label>\\n  </fieldset>\\n</form>\",\"i\":\"Choosing the database\"}","streamIndex":0,"type":"toolCall"}],"duration":0,"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-1","role":"assistant","stopReason":"toolUse","timestamp":0,"ttft":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":72,"totalTokens":0}}}}
+{"kind":"interaction","request":{"html":"<form>\n  <fieldset><legend>Which database?</legend>\n    <label><input type=\"radio\" name=\"db\" value=\"postgres\"> Postgres</label>\n    <label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>\n  </fieldset>\n</form>","id":"<id>","method":"form"}}
+{"id":"<id>","kind":"interaction_resolved","resolution":{"by":"client","client":"contract-test"}}
+{"kind":"pi","event":{"args":{"html":"<form>\n  <fieldset><legend>Which database?</legend>\n    <label><input type=\"radio\" name=\"db\" value=\"postgres\"> Postgres</label>\n    <label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>\n  </fieldset>\n</form>"},"toolCallId":"call_ask_1","toolName":"ask","type":"tool_execution_start"}}
+{"kind":"pi","event":{"isError":true,"result":{"content":[{"text":"Ask tool was cancelled by the user","type":"text"}],"details":{}},"toolCallId":"call_ask_1","toolName":"ask","type":"tool_execution_end"}}
+{"kind":"pi","event":{"type":"message_start","message":{"content":[{"text":"Ask tool was cancelled by the user","type":"text"}],"details":{},"isError":true,"role":"toolResult","timestamp":0,"toolCallId":"call_ask_1","toolName":"ask"}}}
+{"kind":"pi","event":{"type":"message_end","message":{"content":[{"text":"Ask tool was cancelled by the user","type":"text"}],"details":{},"isError":true,"role":"toolResult","timestamp":0,"toolCallId":"call_ask_1","toolName":"ask"}}}
+{"kind":"pi","event":{"type":"message_start","message":{"api":"openai-completions","content":[],"errorMessage":"Interrupted by user","model":"scripted","provider":"fake","role":"assistant","stopReason":"aborted","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"pi","event":{"type":"message_end","message":{"api":"openai-completions","completedAt":0,"content":[],"errorId":67112960.0,"errorMessage":"Interrupted by user","model":"scripted","provider":"fake","role":"assistant","stopReason":"aborted","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_settled","aborted":false}}

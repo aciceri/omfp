@@ -1,7 +1,4 @@
-/**
- * Property tests of the reducer (TST-011); port of `crates/omfp-core/tests/properties.rs` with a seeded PRNG instead
- * of proptest, so every run checks the same cases. The snapshot property runs exhaustively in `fixtures.test.ts`.
- */
+/** Property tests of the reducer (TST-011), with a seeded PRNG so every run checks the same cases. */
 
 import { describe, expect, test } from "bun:test";
 import {
@@ -13,7 +10,7 @@ import {
   type ThreadEvent,
   type ThreadState,
 } from "../src/index.ts";
-import { canonical, deepFreeze, event, FIXTURE_DIR, fixture, fixtureJson, jsonlNames, omp } from "./helpers.ts";
+import { canonical, conversation, deepFreeze, event, pi, update, userMessage } from "./helpers.ts";
 
 const CASES = 256;
 
@@ -133,21 +130,19 @@ function split(random: Random, text: string, cuts: number): string[] {
   return sorted.slice(1).map((end, at) => chars.slice(sorted[at], end).join(""));
 }
 
-function update(assistantEvent: JsonObject): ThreadEvent {
-  return omp({
-    type: "message_update",
-    messageId: "msg-1",
-    message: { role: "assistant" },
-    assistantMessageEvent: assistantEvent,
-  });
-}
-
 function startEvent(index: number, block: Block): ThreadEvent {
   switch (block.kind) {
     case "text":
       return update({ type: "text_start", contentIndex: index, block: { type: "text", text: "" } });
     case "thinking":
-      return update({ type: "thinking_start", contentIndex: index, block: { type: "thinking", thinking: "" } });
+      return update({
+        type: "thinking_start",
+        contentIndex: index,
+        block:
+          block.signature === undefined
+            ? { type: "thinking", thinking: "" }
+            : { type: "thinking", thinking: "", thinkingSignature: block.signature },
+      });
     case "toolCall":
       return update({
         type: "toolcall_start",
@@ -165,12 +160,9 @@ function deltaEvent(index: number, block: Block, delta: string): ThreadEvent {
 function endEvent(index: number, block: Block): ThreadEvent {
   switch (block.kind) {
     case "text":
-      return update({ type: "text_end", contentIndex: index, content: block.text, block: { type: "text" } });
-    case "thinking": {
-      const shell: JsonObject =
-        block.signature === undefined ? { type: "thinking" } : { type: "thinking", thinkingSignature: block.signature };
-      return update({ type: "thinking_end", contentIndex: index, content: block.thinking, block: shell });
-    }
+      return update({ type: "text_end", contentIndex: index, content: block.text });
+    case "thinking":
+      return update({ type: "thinking_end", contentIndex: index, content: block.thinking });
     case "toolCall":
       return update({ type: "toolcall_end", contentIndex: index, toolCall: blockJson(block) });
   }
@@ -193,11 +185,11 @@ function rebuilt(state: ThreadState, index: number): string | undefined {
 
 /** Events that must not touch the queue, mixed between `queue_update`s. */
 const OTHER_EVENTS: ThreadEvent[] = [
-  omp({ type: "agent_start" }),
-  omp({ type: "session_settled" }),
-  omp({ type: "agent_end", messages: [] }),
-  omp({ type: "message_end", messageId: "m", message: { role: "user", content: "hi" } }),
-  omp({ type: "extension_ui_request", id: "s", method: "select", title: "t", options: ["a"] }),
+  pi({ type: "agent_start" }),
+  pi({ type: "agent_settled", aborted: false }),
+  pi({ type: "agent_end", messages: [], willRetry: false }),
+  pi({ type: "message_end", message: userMessage("hi") }),
+  event({ kind: "interaction", request: { id: "s", method: "select", title: "t", options: ["a"] } }),
   event({ kind: "process", state: { state: "running" } }),
   event({ kind: "process", state: { state: "failed", message: "exit" } }),
   event({ kind: "process", state: { state: "stopped" } }),
@@ -247,8 +239,29 @@ function mutate(random: Random, value: JsonValue, depth: number): JsonValue {
   return { ...value, [key]: mutate(random, member, depth + 1) };
 }
 
-function allFixtureEvents(): ThreadEvent[] {
-  return jsonlNames(FIXTURE_DIR).flatMap((name) => fixture(name));
+/** Every kind of event, in its valid form. */
+function corpus(): ThreadEvent[] {
+  return [
+    ...conversation(),
+    ...OTHER_EVENTS,
+    event({ kind: "interaction_resolved", id: "s", resolution: { by: "client", client: "web" } }),
+    event({ kind: "interaction_cancelled", id: "s" }),
+    event({ kind: "presentation", request: { id: "p", method: "setStatus", statusKey: "k", statusText: "v" } }),
+    event({ kind: "presentation", request: { id: "u", method: "open_url", url: "https://example.test" } }),
+    event({ kind: "commands", commands: [{ name: "review", source: "prompt" }] }),
+    event({
+      kind: "subagent_lifecycle",
+      payload: { id: "sa", agent: "task", agentSource: "bundled", status: "started", index: 0 },
+    }),
+    event({
+      kind: "subagent_progress",
+      payload: { index: 0, agent: "task", agentSource: "bundled", task: "t", progress: { id: "sa" } },
+    }),
+    event({ kind: "extension_error", error: { extensionPath: "/x.ts", event: "e", error: "bad" } }),
+    event({ kind: "command_output", text: "out" }),
+    event({ kind: "open_file", id: "o", connection: 1, path: "a.ts", line: 3 }),
+    event({ kind: "notify", id: "n", connection: 1, title: "t", body: "b" }),
+  ];
 }
 
 describe("properties", () => {
@@ -265,15 +278,9 @@ describe("properties", () => {
         responseId: "r-1",
         timestamp: 0,
       };
-      // omp snapshots `message_start` when it handles it, so it may already hold content the deltas deliver again.
-      const startContent = random.below(2) === 0 ? content : [];
       let state = reduce(
         emptyThreadState(),
-        omp({
-          type: "message_start",
-          messageId: "msg-1",
-          message: { role: "assistant", content: startContent, timestamp: 0 },
-        }),
+        pi({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending", timestamp: 0 } }),
       );
 
       for (const [index, block] of blocks.entries()) {
@@ -287,10 +294,10 @@ describe("properties", () => {
         state = reduce(state, endEvent(index, block));
       }
 
-      expect(state.streaming?.message_id).toBe("msg-1");
+      expect(state.streaming?.message_id).toBe("0");
       expect(canonical(state.streaming?.message.content)).toBe(canonical(content));
 
-      state = reduce(state, omp({ type: "message_end", messageId: "msg-1", message: finalMessage }));
+      state = reduce(state, pi({ type: "message_end", message: finalMessage }));
       expect(state.streaming).toBeNull();
       expect(state.transcript.length).toBe(1);
       expect(canonical(state.transcript[0]?.message)).toBe(canonical(finalMessage));
@@ -308,17 +315,9 @@ describe("properties", () => {
           const queue: QueueState = {
             steering: Array.from({ length: random.below(4) }, () => random.string(PRINTABLE, 0, 12)),
             follow_up: Array.from({ length: random.below(4) }, () => random.string(PRINTABLE, 0, 12)),
-            live_steered: random.below(3),
+            live_steered: 0,
           };
-          state = reduce(
-            state,
-            omp({
-              type: "queue_update",
-              steering: queue.steering,
-              followUp: queue.follow_up,
-              liveSteered: queue.live_steered,
-            }),
-          );
+          state = reduce(state, pi({ type: "queue_update", steering: queue.steering, followUp: queue.follow_up }));
           last = queue;
         } else {
           state = reduce(state, random.pick(OTHER_EVENTS));
@@ -329,8 +328,8 @@ describe("properties", () => {
   });
 
   // spec: ARC-006, TST-010
-  test("any order of recorded events is total and the state survives a JSON round trip", () => {
-    const pool = allFixtureEvents().map((item) => deepFreeze(item));
+  test("any order of events is total and the state survives a JSON round trip", () => {
+    const pool = corpus().map((item) => deepFreeze(item));
     for (let seed = 0; seed < 64; seed += 1) {
       const random = new Random(seed);
       let state = emptyThreadState();
@@ -344,7 +343,7 @@ describe("properties", () => {
 
   // spec: ARC-006, TST-010
   test("reduce never throws on corrupted events and never mutates its inputs", () => {
-    const pool = jsonlNames(FIXTURE_DIR).flatMap((name) => fixtureJson(name));
+    const pool = corpus() as unknown as JsonValue[];
     for (let seed = 0; seed < CASES; seed += 1) {
       const random = new Random(seed);
       let state = emptyThreadState();

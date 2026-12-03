@@ -1,12 +1,14 @@
 /**
- * The thread reducer (port of `omfp-core/src/reducer.rs`; ARC-006, D-04): a total, pure function from (state, event)
- * to state, shared with the daemon's Rust reducer. It never mutates its inputs and never throws on a JSON-decoded
- * event; unchanged parts of the state are shared with the previous state.
+ * The thread reducer (ARC-006, D-04): a total, pure function from (state, event) to state over pi's session events and
+ * the daemon's (`event.ts`). It never mutates its inputs and never throws on a JSON-decoded event; unchanged parts of
+ * the state are shared with the previous state.
  */
 
 import { arrayOf, type Decoder, decodeOrUndefined, Invalid, oneOf } from "./decode.ts";
 import {
+  liveLine,
   liveOwner,
+  livePhase,
   notifyRequest,
   openFileRequest,
   processState,
@@ -15,7 +17,6 @@ import {
   type ThreadEvent,
 } from "./event.ts";
 import { isObject, type JsonValue, withKey, withoutKey } from "./json.ts";
-import { liveErrorMessage } from "./live.ts";
 import type {
   BackgroundJob,
   JobState,
@@ -33,115 +34,68 @@ import { applyStreamEvent, newStreamingMessage } from "./stream.ts";
 import {
   type AgentMessage,
   agentMessage,
-  autoCompactionEndEvent,
-  autoCompactionStartEvent,
   autoRetryEndEvent,
   autoRetryStartEvent,
-  availableCommandsUpdateEvent,
-  commandOutputEvent,
-  type ExtensionUiRequest,
+  availableSlashCommand,
+  compactionEndEvent,
+  compactionStartEvent,
+  type DialogRequest,
+  dialogRequest,
   extensionError,
-  extensionUiRequest,
-  goalUpdatedEvent,
-  liveEndEvent,
-  livePhaseEvent,
-  liveTranscriptEvent,
-  manualCompactionEndEvent,
-  manualCompactionStartEvent,
   messageEvent,
   messageUpdateEvent,
-  noticeEvent,
-  promptResultEvent,
+  type PresentationRequest,
+  presentationRequest,
   queueUpdateEvent,
-  rpcFrameErrorEvent,
-  subagentLifecycleEvent,
-  subagentProgressEvent,
+  subagentLifecyclePayload,
+  subagentProgressPayload,
   type TodoPhase,
   todoPhase,
   toolExecutionEndEvent,
   toolExecutionStartEvent,
   toolExecutionUpdateEvent,
-  toolStreamUpdateEvent,
 } from "./wire.ts";
 
-/** Frames omp-rpc knows that do not change the visible state. */
-const IGNORED_FRAMES: Record<string, true> = {
-  ready: true,
-  subagent_event: true,
-  live_levels: true,
-  dictation_state: true,
-  dictation_transcript: true,
-  dictation_end: true,
-  btw_delta: true,
-  btw_record: true,
-  session_info_update: true,
-  config_update: true,
-  // `agent_end.messages` can be compacted: the transcript comes from `message_end` only (DMN-043).
+/** pi events the daemon does not forward, or that change no visible state. */
+const IGNORED_EVENTS: Record<string, true> = {
+  // `agent_end.messages` repeats the transcript the `message_end`s built (DMN-043).
   agent_end: true,
   turn_start: true,
   turn_end: true,
-  cache_warming_start: true,
-  cache_warming_end: true,
-  retry_fallback_applied: true,
-  retry_fallback_succeeded: true,
-  model_changed: true,
-  config_warnings_changed: true,
-  advisor_cost_changed: true,
-  advisor_yielded: true,
-  ttsr_triggered: true,
-  todo_reminder: true,
-  todo_auto_clear: true,
-  irc_message: true,
+  entry_appended: true,
+  session_info_changed: true,
   thinking_level_changed: true,
+  summarization_retry_scheduled: true,
+  summarization_retry_attempt_start: true,
+  summarization_retry_finished: true,
+  bash_execution_update: true,
 };
 
-/** `open_url` notices come from the `extension_ui_request` frame. */
-type NoticeType = Exclude<NoticeFrame["type"], "unknown" | "open_url">;
+/** pi events kept as notices, with the decoder of their payload. */
+type NoticeType = "compaction_start" | "compaction_end" | "auto_retry_start" | "auto_retry_end";
 
-/** Frames kept as notices, with the decoder of their payload. */
-const NOTICE_FRAMES: { [T in NoticeType]: Decoder<Extract<NoticeFrame, { type: T }>["data"]> } = {
-  auto_compaction_start: autoCompactionStartEvent,
-  auto_compaction_end: autoCompactionEndEvent,
-  manual_compaction_start: manualCompactionStartEvent,
-  manual_compaction_end: manualCompactionEndEvent,
+const NOTICE_EVENTS: { [T in NoticeType]: Decoder<Extract<NoticeFrame, { type: T }>["data"]> } = {
+  compaction_start: compactionStartEvent,
+  compaction_end: compactionEndEvent,
   auto_retry_start: autoRetryStartEvent,
   auto_retry_end: autoRetryEndEvent,
-  notice: noticeEvent,
-  extension_error: extensionError,
-  rpc_frame_error: rpcFrameErrorEvent,
-  command_output: commandOutputEvent,
 };
-
-/** The id of a dialog request (`select`, `confirm`, `input`, `editor`, `ask`, `form`); `undefined` for other methods. */
-export function dialogId(request: ExtensionUiRequest): string | undefined {
-  switch (request.method) {
-    case "select":
-    case "confirm":
-    case "input":
-    case "editor":
-    case "ask":
-    case "form":
-      return request.id;
-    default:
-      return undefined;
-  }
-}
 
 function notice(state: ThreadState, frame: NoticeFrame): ThreadState {
   const entry: Notice = { position: state.transcript.length, frame };
   return { ...state, notices: [...state.notices, entry] };
 }
 
-/** Removes the pending dialog(s) with omp id `id`. */
+/** Removes the pending dialog `id`. */
 function closeInteraction(state: ThreadState, id: string): ThreadState {
-  const interactions = state.interactions.filter((request) => dialogId(request) !== id);
+  const interactions = state.interactions.filter((request) => request.id !== id);
   return interactions.length === state.interactions.length ? state : { ...state, interactions };
 }
 
 const jobState = oneOf<JobState>(["running", "completed", "failed", "cancelled"]);
 
-/** The background job of an omp tool result or partial result (`{ content, details: { async: { state, jobId },
- * exitCode? } }`, PRT-100); `null` without a job frame or with an unknown state. */
+/** The background job of a tool result or partial result (`{ content, details: { async: { state, jobId },
+ * exitCode? } }`, PRT-100); `null` without one or with an unknown state. */
 function jobFrame(result: unknown): BackgroundJob | null {
   const details = isObject(result) ? result.details : undefined;
   const frame = isObject(details) ? details.async : undefined;
@@ -195,20 +149,11 @@ function updateTool(
   return { ...state, tools: [...state.tools, update(run)] };
 }
 
-function applyUiRequest(state: ThreadState, request: ExtensionUiRequest): ThreadState {
+function applyPresentation(state: ThreadState, request: PresentationRequest): ThreadState {
   const presentation = state.presentation;
   switch (request.method) {
-    case "select":
-    case "confirm":
-    case "input":
-    case "editor":
-    case "ask":
-    case "form":
-      return { ...state, interactions: [...state.interactions, request] };
-    case "cancel":
-      return closeInteraction(state, request.targetId);
     case "notify": {
-      const { type: _type, method: _method, ...notify } = request;
+      const { method: _method, ...notify } = request;
       return { ...state, presentation: { ...presentation, notifications: [...presentation.notifications, notify] } };
     }
     case "setStatus": {
@@ -233,42 +178,46 @@ function applyUiRequest(state: ThreadState, request: ExtensionUiRequest): Thread
     case "set_editor_text":
       return { ...state, presentation: { ...presentation, editor_text: request.text } };
     case "open_url": {
-      const { type: _type, method: _method, ...open } = request;
+      const { method: _method, ...open } = request;
       return notice({ ...state, presentation: { ...presentation, open_url: open } }, { type: "open_url", data: open });
     }
   }
 }
 
-function applyMessageUpdate(state: ThreadState, frame: Record<string, unknown>): ThreadState {
-  const { assistantMessageEvent: event, messageId } = messageUpdateEvent(frame);
-  if (event.type === "done" || event.type === "error") {
-    return state;
-  }
-  const id = messageId ?? null;
-  const current: StreamingMessage =
-    state.streaming !== null && state.streaming.message_id === id ? state.streaming : newStreamingMessage(id);
-  return { ...state, streaming: applyStreamEvent(current, event) };
+/** The id of an assistant message: its `timestamp`, shared by `message_start`, the updates and `message_end`. */
+function assistantId(message: AgentMessage): string | null {
+  return message.role === "assistant" && typeof message.timestamp === "number" ? String(message.timestamp) : null;
 }
 
-function endMessage(state: ThreadState, frame: Record<string, unknown>): ThreadState {
-  const { message, messageId } = messageEvent(frame);
-  const entry = { message_id: messageId ?? null, message };
-  const index = messageId === undefined ? -1 : state.transcript.findIndex((item) => item.message_id === messageId);
-  const transcript = [...state.transcript];
-  if (index === -1) {
-    transcript.push(entry);
-  } else {
-    transcript[index] = entry;
+function applyMessageUpdate(state: ThreadState, event: Record<string, unknown>): ThreadState {
+  const { assistantMessageEvent: update } = messageUpdateEvent(event);
+  if (update.type === "start" || update.type === "done" || update.type === "error") {
+    return state;
   }
+  const current: StreamingMessage = state.streaming ?? newStreamingMessage(null);
+  const next = applyStreamEvent(current, update);
+  return next === state.streaming ? state : { ...state, streaming: next };
+}
+
+function endMessage(state: ThreadState, event: Record<string, unknown>): ThreadState {
+  const { message } = messageEvent(event);
+  const assistant = message.role === "assistant";
+  // The finished form of the streaming reply keeps its id; a reply nobody streamed takes its own.
+  const id = assistant ? (state.streaming?.message_id ?? assistantId(message)) : null;
   const todo_phases = committedTodoPhases(message) ?? state.todo_phases;
-  // Records injected mid-stream (IRC, advisor cards) end without ending the streaming reply.
-  return { ...state, transcript, todo_phases, streaming: message.role === "assistant" ? null : state.streaming };
+  return {
+    ...state,
+    transcript: [...state.transcript, { message_id: id, message }],
+    todo_phases,
+    // Messages injected mid-stream (an extension's) end without ending the streaming reply.
+    streaming: assistant ? null : state.streaming,
+  };
 }
 
 /**
- * The phases a successful, state-changing `todo` result committed (omp's `committedTodoPhases`): `undefined` for other
- * messages, failed calls, `view` reads and phases that do not decode. A task of an older omp's `blocked` status (gone
- * since 18.19) reads as `pending`, as omp restores it.
+ * The phases a successful, state-changing `todo` result committed (`details.phases`, omp's `todo` tool's shape):
+ * `undefined` for other messages, failed calls, `view` reads and phases that do not decode. A task's legacy `blocked`
+ * status reads as `pending`.
  */
 function committedTodoPhases(message: AgentMessage): TodoPhase[] | undefined {
   if (message.role !== "toolResult" || message.toolName !== "todo" || message.isError === true) {
@@ -293,69 +242,33 @@ function withoutBlocked(phases: unknown): unknown {
   });
 }
 
-/** One line per role and turn; a later frame replaces the text until the final one (PRT-052). */
-function liveTranscript(live: LiveSession, line: LiveLine): LiveSession {
-  const index = live.transcript.findIndex((known) => known.role === line.role && known.turn === line.turn);
-  if (index === -1) {
-    return { ...live, transcript: [...live.transcript, line] };
-  }
-  if (live.transcript[index]?.final === true) {
-    return live;
-  }
-  return { ...live, transcript: live.transcript.map((known, at) => (at === index ? line : known)) };
-}
-
-/** Applies a frame of known `type`; throws {@link Invalid} when it does not decode. */
-function applyFrame(state: ThreadState, type: string, frame: Record<string, unknown>): ThreadState {
+/** Applies a pi event of known `type`; throws {@link Invalid} when it does not decode. */
+function applyPiEvent(state: ThreadState, type: string, event: Record<string, unknown>): ThreadState {
   switch (type) {
     case "agent_start":
       return { ...state, settled: false };
-    case "session_settled":
+    case "agent_settled":
       return { ...state, settled: true };
-    case "prompt_result": {
-      const result = promptResultEvent(frame);
-      return result.id === undefined ? state : { ...state, prompts: withKey(state.prompts, result.id, result) };
-    }
-    case "extension_ui_request":
-      return applyUiRequest(state, extensionUiRequest(frame));
-    case "available_commands_update":
-      return { ...state, commands: availableCommandsUpdateEvent(frame).commands };
-    case "subagent_lifecycle": {
-      const { payload } = subagentLifecycleEvent(frame);
-      const progress = Object.hasOwn(state.subagents, payload.id)
-        ? (state.subagents[payload.id]?.progress ?? null)
-        : null;
-      return { ...state, subagents: withKey(state.subagents, payload.id, { lifecycle: payload, progress }) };
-    }
-    case "subagent_progress": {
-      const { payload } = subagentProgressEvent(frame);
-      // The subagent id lives in the raw `AgentProgress` record.
-      const id = payload.progress.id;
-      if (typeof id !== "string") {
-        return state;
-      }
-      const lifecycle = Object.hasOwn(state.subagents, id) ? (state.subagents[id]?.lifecycle ?? null) : null;
-      return { ...state, subagents: withKey(state.subagents, id, { lifecycle, progress: payload }) };
-    }
     case "message_start": {
-      const { message, messageId } = messageEvent(frame);
-      return message.role === "assistant" ? { ...state, streaming: { message_id: messageId ?? null, message } } : state;
+      const { message } = messageEvent(event);
+      return message.role === "assistant"
+        ? { ...state, streaming: { message_id: assistantId(message), message } }
+        : state;
     }
     case "message_update":
-      return applyMessageUpdate(state, frame);
+      return applyMessageUpdate(state, event);
     case "message_end":
-      return endMessage(state, frame);
+      return endMessage(state, event);
     case "tool_execution_start": {
-      const start = toolExecutionStartEvent(frame);
+      const start = toolExecutionStartEvent(event);
       return updateTool(state, start.toolCallId, start.toolName, "running", (run) => ({
         ...run,
         status: "running",
         args: start.args ?? null,
-        intent: start.intent ?? null,
       }));
     }
     case "tool_execution_update": {
-      const update = toolExecutionUpdateEvent(frame);
+      const update = toolExecutionUpdateEvent(event);
       return updateTool(state, update.toolCallId, update.toolName, "running", (run) => ({
         ...run,
         args: update.args ?? run.args,
@@ -363,80 +276,51 @@ function applyFrame(state: ThreadState, type: string, frame: Record<string, unkn
         background: jobFrame(update.partialResult) ?? run.background,
       }));
     }
-    case "tool_stream_update": {
-      const update = toolStreamUpdateEvent(frame);
-      return updateTool(state, update.toolCallId, update.toolName, "pending", (run) => ({
-        ...run,
-        preview: update.update ?? null,
-      }));
-    }
     case "tool_execution_end": {
-      const end = toolExecutionEndEvent(frame);
+      const end = toolExecutionEndEvent(event);
       return updateTool(state, end.toolCallId, end.toolName, "running", (run) => ({
         ...run,
         result: end.result ?? null,
-        status: end.isError === true ? "failed" : "succeeded",
-        // The start result of a background job: its text is omp's notice to the model, not the job's output; later
-        // updates, which may have come first, are newer.
+        status: end.isError ? "failed" : "succeeded",
+        // The start result of a background job: its text is the tool's notice to the model, not the job's output;
+        // later updates, which may have come first, are newer.
         background: run.background ?? startedJob(jobFrame(end.result)),
       }));
     }
     case "queue_update": {
-      const queue = queueUpdateEvent(frame);
-      return {
-        ...state,
-        queue: { steering: queue.steering, follow_up: queue.followUp, live_steered: queue.liveSteered },
-      };
-    }
-    case "live_phase": {
-      const { phase } = livePhaseEvent(frame);
-      // omp repeats the `error` phase after `live_end`: phases only apply to an open session (PRT-052).
-      return state.live === null ? state : { ...state, live: { ...state.live, phase } };
-    }
-    case "live_transcript": {
-      const event = liveTranscriptEvent(frame);
-      if (state.live === null) {
-        return state;
-      }
-      const live = liveTranscript(state.live, event);
-      return live === state.live ? state : { ...state, live };
-    }
-    case "goal_updated":
-      return { ...state, goal: goalUpdatedEvent(frame).goal };
-    case "live_end": {
-      const { error } = liveEndEvent(frame);
-      return { ...state, live: null, live_error: error === undefined ? null : liveErrorMessage(error) };
+      const queue = queueUpdateEvent(event);
+      return { ...state, queue: { steering: queue.steering, follow_up: queue.followUp, live_steered: 0 } };
     }
   }
-  if (Object.hasOwn(NOTICE_FRAMES, type)) {
+  if (Object.hasOwn(NOTICE_EVENTS, type)) {
     const noticeType = type as NoticeType;
     // The cast pairs `noticeType` with the payload its own decoder produced.
-    return notice(state, { type: noticeType, data: NOTICE_FRAMES[noticeType](frame) } as NoticeFrame);
+    return notice(state, { type: noticeType, data: NOTICE_EVENTS[noticeType](event) } as NoticeFrame);
   }
-  if (Object.hasOwn(IGNORED_FRAMES, type)) {
+  if (Object.hasOwn(IGNORED_EVENTS, type)) {
     return state;
   }
-  throw new Invalid("unknown frame type");
+  throw new Invalid("unknown pi event");
 }
 
-function applyOmp(state: ThreadState, frame: JsonValue): ThreadState {
-  const type = isObject(frame) ? frame.type : undefined;
-  if (isObject(frame) && typeof type === "string") {
+function applyPi(state: ThreadState, event: unknown): ThreadState {
+  const type = isObject(event) ? event.type : undefined;
+  if (isObject(event) && typeof type === "string") {
     try {
-      return applyFrame(state, type, frame);
+      return applyPiEvent(state, type, event);
     } catch (error) {
       if (!(error instanceof Invalid)) {
         throw error;
       }
     }
   }
-  // A frame omp-rpc cannot decode reaches the reducer as `unknown` (DMN-042).
-  return notice(state, { type: "unknown", data: frame });
+  // An event the reducer cannot interpret is shown as such (DMN-042).
+  return notice(state, { type: "unknown", data: event as JsonValue });
 }
 
 /**
- * Applies one event. Frames that do not change the visible state return `state` itself; an event that is not a valid
- * `ThreadEvent` (it would not have decoded in Rust) is ignored the same way.
+ * Applies one event. Events that do not change the visible state return `state` itself; an event that is not a valid
+ * `ThreadEvent` is ignored the same way.
  */
 export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
   const value: unknown = event;
@@ -444,8 +328,8 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
     return state;
   }
   switch (value.kind) {
-    case "omp":
-      return value.frame === undefined ? state : applyOmp(state, value.frame as JsonValue);
+    case "pi":
+      return value.event === undefined ? state : applyPi(state, value.event);
     case "history": {
       const session = decodeOrUndefined(sessionInfo, value.session);
       const messages = decodeOrUndefined(arrayOf(agentMessage), value.messages);
@@ -455,21 +339,21 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
       return {
         ...state,
         session,
-        transcript: messages.map((message) => ({ message_id: null, message })),
-        // The restored branch has its own list (omp's `getLatestTodoSnapshotIdentity`).
+        transcript: messages.map((message) => ({ message_id: assistantId(message), message })),
+        // The restored branch has its own list.
         todo_phases:
           messages.reduceRight<TodoPhase[] | undefined>(
             (found, message) => found ?? committedTodoPhases(message),
             undefined,
           ) ?? [],
         streaming: null,
-        // Their positions referred to the replaced transcript; a command's output and the URLs omp opened stay (a
-        // restart after `/mcp reauth` resumes the same transcript), at most after its last message.
+        // A navigation shows another branch: the runs of calls it does not hold go, unless they still run.
+        tools: keptRuns(state.tools, messages),
+        // Their positions referred to the replaced transcript; a command's output and the URLs the agent opened stay
+        // (a restart resumes the same transcript), at most after its last message.
         notices: state.notices
           .filter(({ frame }) => frame.type === "command_output" || frame.type === "open_url")
           .map((kept) => ({ ...kept, position: Math.min(kept.position, messages.length) })),
-        // A new process numbers its requests from scratch, so old prompt ids would collide.
-        prompts: {},
       };
     }
     case "process": {
@@ -484,14 +368,62 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
       // (DMN-103).
       return { ...state, process, settled: true, interactions: [], streaming: null, live: null };
     }
+    case "interaction": {
+      const request: DialogRequest | undefined = decodeOrUndefined(dialogRequest, value.request);
+      return request === undefined ? state : { ...state, interactions: [...state.interactions, request] };
+    }
     case "interaction_resolved":
       return typeof value.id === "string" && decodeOrUndefined(resolution, value.resolution) !== undefined
         ? closeInteraction(state, value.id)
         : state;
-    case "live_session": {
-      if (value.owner === undefined || value.owner === null) {
-        return { ...state, live: null };
+    case "interaction_cancelled":
+      return typeof value.id === "string" ? closeInteraction(state, value.id) : state;
+    case "presentation": {
+      const request = decodeOrUndefined(presentationRequest, value.request);
+      return request === undefined ? state : applyPresentation(state, request);
+    }
+    case "commands": {
+      const commands = decodeOrUndefined(arrayOf(availableSlashCommand), value.commands);
+      return commands === undefined ? state : { ...state, commands };
+    }
+    case "subagent_lifecycle": {
+      const payload = decodeOrUndefined(subagentLifecyclePayload, value.payload);
+      if (payload === undefined) {
+        return state;
       }
+      const progress = Object.hasOwn(state.subagents, payload.id)
+        ? (state.subagents[payload.id]?.progress ?? null)
+        : null;
+      return { ...state, subagents: withKey(state.subagents, payload.id, { lifecycle: payload, progress }) };
+    }
+    case "subagent_progress": {
+      const payload = decodeOrUndefined(subagentProgressPayload, value.payload);
+      // The subagent id lives in the raw progress record.
+      const id = payload?.progress.id;
+      if (payload === undefined || typeof id !== "string") {
+        return state;
+      }
+      const lifecycle = Object.hasOwn(state.subagents, id) ? (state.subagents[id]?.lifecycle ?? null) : null;
+      return { ...state, subagents: withKey(state.subagents, id, { lifecycle, progress: payload }) };
+    }
+    case "extension_error": {
+      const error = decodeOrUndefined(extensionError, value.error);
+      return error === undefined ? state : notice(state, { type: "extension_error", data: error });
+    }
+    case "command_output":
+      return typeof value.text === "string"
+        ? notice(state, { type: "command_output", data: { text: value.text } })
+        : state;
+    case "open_file": {
+      const request = decodeOrUndefined(openFileRequest, value);
+      return request === undefined ? state : { ...state, open_file: request };
+    }
+    case "notify": {
+      const request = decodeOrUndefined(notifyRequest, value);
+      return request === undefined ? state : { ...state, notify: request };
+    }
+    case "live_session": {
+      if (value.owner === null) return { ...state, live: null };
       const owner = decodeOrUndefined(liveOwner, value.owner);
       return owner === undefined
         ? state
@@ -501,19 +433,45 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
             live_error: null,
           };
     }
-    case "open_file": {
-      const request = decodeOrUndefined(openFileRequest, value);
-      return request === undefined ? state : { ...state, open_file: request };
+    case "live_phase": {
+      const phase = decodeOrUndefined(livePhase, value.phase);
+      return phase === undefined || state.live === null ? state : { ...state, live: { ...state.live, phase } };
     }
-    case "notify": {
-      const request = decodeOrUndefined(notifyRequest, value);
-      return request === undefined ? state : { ...state, notify: request };
+    case "live_transcript": {
+      const line = decodeOrUndefined(liveLine, value);
+      if (line === undefined || state.live === null) return state;
+      const { role, turn, text, final } = line;
+      const live = liveTranscript(state.live, { role, turn, text, final });
+      return live === state.live ? state : { ...state, live };
     }
+    case "live_end":
+      return { ...state, live: null, live_error: typeof value.error === "string" ? value.error : null };
     case "unknown":
       return value.raw === undefined ? state : notice(state, { type: "unknown", data: value.raw as JsonValue });
     default:
       return state;
   }
+}
+
+/** The runs of `tools` whose call is in `messages` or that still run. */
+function keptRuns(tools: ToolRun[], messages: readonly AgentMessage[]): ToolRun[] {
+  const calls = new Set<string>();
+  for (const message of messages) {
+    if (message.role !== "assistant") continue;
+    for (const block of message.content ?? []) {
+      if (block.type === "toolCall" && block.id !== undefined) calls.add(block.id);
+    }
+  }
+  const kept = tools.filter((run) => run.status === "running" || calls.has(run.tool_call_id));
+  return kept.length === tools.length ? tools : kept;
+}
+
+/** One line per role and turn; a later event replaces its text until the final one (PRT-052). */
+function liveTranscript(live: LiveSession, line: LiveLine): LiveSession {
+  const index = live.transcript.findIndex((known) => known.role === line.role && known.turn === line.turn);
+  if (index === -1) return { ...live, transcript: [...live.transcript, line] };
+  if (live.transcript[index]?.final === true) return live;
+  return { ...live, transcript: live.transcript.with(index, line) };
 }
 
 /** Applies `events` in order to a fresh state. */

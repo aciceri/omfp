@@ -203,12 +203,19 @@ function isSettings(value: unknown): value is Settings {
 }
 
 const THREAD_EVENTS: Record<ThreadEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  omp: (event) => isObject(event.frame),
+  pi: (event) => isObject(event.event) && typeof event.event.type === "string",
   history: (event) => isObject(event.session) && Array.isArray(event.messages),
   process: (event) => isObject(event.state) && typeof event.state.state === "string",
   interaction_resolved: (event) =>
     typeof event.id === "string" && isObject(event.resolution) && typeof event.resolution.by === "string",
-  live_session: (event) => event.owner === undefined || isNullableObject(event.owner),
+  interaction: (event) => isObject(event.request) && typeof event.request.id === "string",
+  interaction_cancelled: (event) => typeof event.id === "string",
+  presentation: (event) => isObject(event.request) && typeof event.request.method === "string",
+  commands: (event) => Array.isArray(event.commands),
+  subagent_lifecycle: (event) => isObject(event.payload),
+  subagent_progress: (event) => isObject(event.payload),
+  extension_error: (event) => isObject(event.error),
+  command_output: (event) => typeof event.text === "string",
   open_file: (event) =>
     typeof event.id === "string" && typeof event.connection === "number" && typeof event.path === "string",
   notify: (event) =>
@@ -216,6 +223,10 @@ const THREAD_EVENTS: Record<ThreadEvent["kind"], (event: Record<string, unknown>
     typeof event.connection === "number" &&
     typeof event.title === "string" &&
     typeof event.body === "string",
+  live_session: (event) => event.owner === null || isObject(event.owner),
+  live_phase: (event) => typeof event.phase === "string",
+  live_transcript: (event) => typeof event.role === "string" && typeof event.text === "string",
+  live_end: (event) => event.error === undefined || typeof event.error === "string",
   unknown: (event) => "raw" in event,
 };
 
@@ -443,9 +454,12 @@ export function decodeHelloResult(value: unknown): Decoded<HelloResult> {
     !isStringArray(value.warnings) ||
     typeof value.widgetBase !== "string" ||
     typeof value.fileBase !== "string" ||
+    !isStringArray(value.methods) ||
     !isSeq(value.connection)
   ) {
-    return invalid("expected `protocol`, `daemon`, `omp`, `warnings`, `widgetBase`, `fileBase` and `connection`");
+    return invalid(
+      "expected `protocol`, `daemon`, `omp`, `warnings`, `widgetBase`, `fileBase`, `methods` and `connection`",
+    );
   }
   return valid({
     protocol: value.protocol,
@@ -454,6 +468,7 @@ export function decodeHelloResult(value: unknown): Decoded<HelloResult> {
     warnings: value.warnings,
     widgetBase: value.widgetBase,
     fileBase: value.fileBase,
+    methods: value.methods,
     connection: value.connection,
   });
 }
@@ -522,7 +537,6 @@ const THREAD_STATE_FIELDS: Record<keyof ThreadState, (field: unknown) => boolean
   interactions: Array.isArray,
   presentation: isObject,
   commands: Array.isArray,
-  prompts: isObject,
   subagents: isObject,
   goal: isNullableObject,
   todo_phases: Array.isArray,

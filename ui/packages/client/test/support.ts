@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { OMP_VERSION, type ThreadEvent } from "@omfp/core";
+import type { ThreadEvent } from "@omfp/core";
 import {
   type EventFrame,
   INDEX_TOPIC,
@@ -13,9 +13,9 @@ import {
   type Workspace,
 } from "@omfp/protocol";
 
-/** The `ThreadEvent`s of a recorded fixture (TST-012). */
+/** The `ThreadEvent`s of a thread fixture (TST-012), `ui/test/fixtures/threads/<name>.jsonl`. */
 export function fixture(name: string): ThreadEvent[] {
-  const path = join(import.meta.dir, "../../../../fixtures/threads", OMP_VERSION, `${name}.jsonl`);
+  const path = join(import.meta.dir, "../../../test/fixtures/threads", `${name}.jsonl`);
   return readFileSync(path, "utf8")
     .split("\n")
     .filter((line) => line.trim() !== "")

@@ -1,0 +1,16 @@
+{"kind":"history","messages":[{"attribution":"user","content":[{"text":"first question","type":"text"}],"role":"user","timestamp":0},{"api":"openai-completions","completedAt":0,"content":[{"text":"first answer","type":"text"}],"contextSnapshot":{"compactionEpoch":0,"nonMessageTokens":9291,"promptTokens":0,"toolSchemaTokens":5873},"duration":0,"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-1","role":"assistant","stopReason":"stop","timestamp":0,"ttft":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":3,"totalTokens":0}}],"session":{"resumed":true,"session_file":"<root>/sessions/<time>_<uuid>.jsonl","session_id":"<uuid>"}}
+{"kind":"process","state":{"state":"running"}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_start"}}
+{"kind":"pi","event":{"type":"message_start","message":{"attribution":"user","content":[{"text":"second question","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_end","message":{"attribution":"user","content":[{"text":"second question","type":"text"}],"role":"user","timestamp":0}}}
+{"kind":"pi","event":{"type":"message_start","message":{"api":"openai-completions","content":[{"text":"second a","type":"text"}],"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-2","role":"assistant","stopReason":"stop","timestamp":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":0,"totalTokens":0}}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"block":{"text":"","type":"text"},"contentIndex":0,"type":"text_start"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"seco","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"nd a","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"nswe","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"contentIndex":0,"delta":"r","type":"text_delta"}}}
+{"kind":"pi","event":{"type":"message_update","assistantMessageEvent":{"content":"second answer","contentIndex":0,"type":"text_end"}}}
+{"kind":"pi","event":{"type":"message_end","message":{"api":"openai-completions","completedAt":0,"content":[{"text":"second answer","type":"text"}],"duration":0,"model":"scripted","provider":"fake","responseId":"chatcmpl-fake-2","role":"assistant","stopReason":"stop","timestamp":0,"ttft":0,"usage":{"cacheRead":0,"cacheWrite":0,"cost":{"cacheRead":0.0,"cacheWrite":0.0,"input":0.0,"output":0.0,"total":0.0},"input":0,"output":4,"totalTokens":0}}}}
+{"kind":"presentation","request":{"id":"<id>","method":"setWidget","widgetKey":"autoresearch"}}
+{"kind":"pi","event":{"type":"agent_settled","aborted":false}}

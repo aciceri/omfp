@@ -66,7 +66,9 @@ export type CallFailure =
    * {@link Client.watch}. */
   | { kind: "reserved"; method: string }
   /** The params did not encode or the response did not decode. */
-  | { kind: "codec"; message: string };
+  | { kind: "codec"; message: string }
+  /** The daemon's `system.hello` did not list the method (`HelloResult.methods`): it was not sent. */
+  | { kind: "unsupported"; method: string };
 
 function describeFailure(failure: CallFailure): string {
   switch (failure.kind) {
@@ -80,6 +82,8 @@ function describeFailure(failure: CallFailure): string {
       return `\`${failure.method}\` is managed by the client session`;
     case "codec":
       return failure.message;
+    case "unsupported":
+      return `this daemon does not offer \`${failure.method}\``;
   }
 }
 
@@ -255,7 +259,7 @@ export class Client {
         if (link === undefined) {
           this.#queued.push(call);
         } else {
-          this.#send(link, method, params, { kind: "call", call });
+          this.#sendCall(link, call);
         }
       });
     });
@@ -367,6 +371,15 @@ export class Client {
   }
 
   /** Runs a host command with the ready connection, or `undefined` while there is none (handled offline). */
+  /** Sends `call` on the ready `link`, or rejects it when the daemon's hello did not list its method. */
+  #sendCall(link: Link, call: Call): void {
+    if (!this.#model.supports(call.method)) {
+      call.reject(new CallError({ kind: "unsupported", method: call.method }));
+      return;
+    }
+    this.#send(link, call.method, call.params, { kind: "call", call });
+  }
+
   #command(step: (link: Link | undefined) => void): void {
     if (this.#stopped) {
       return;
@@ -657,7 +670,7 @@ export class Client {
     this.#queued = [];
     for (const [at, call] of queued.entries()) {
       try {
-        this.#send(link, call.method, call.params, { kind: "call", call });
+        this.#sendCall(link, call);
       } catch (error) {
         // The failed call went back to the queue; the rest follows it.
         this.#queued.push(...queued.slice(at + 1));

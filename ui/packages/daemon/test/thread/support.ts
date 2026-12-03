@@ -1,39 +1,39 @@
 /**
- * Helpers of the thread host tests: a temporary pi environment, the `@omfp/core` decoder of every frame the adapter
- * may produce, and a summary of a reduced transcript.
+ * Helpers of the thread host tests: a temporary pi environment, the `@omfp/core` decoder of every event the host may
+ * send, and a summary of a reduced transcript.
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentMessage, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
-import { arrayOf, type Decoder } from "../../../core/src/decode.ts";
+import { arrayOf, bool, type Decoder, record, str } from "../../../core/src/decode.ts";
 import { sessionInfo } from "../../../core/src/event.ts";
 import {
   agentMessage,
-  autoCompactionEndEvent,
-  autoCompactionStartEvent,
   autoRetryEndEvent,
   autoRetryStartEvent,
+  availableSlashCommand,
+  compactionEndEvent,
+  compactionStartEvent,
+  dialogRequest,
   extensionError,
-  manualCompactionEndEvent,
-  manualCompactionStartEvent,
   messageEvent,
   messageUpdateEvent,
+  presentationRequest,
   queueUpdateEvent,
+  subagentLifecyclePayload,
+  subagentProgressPayload,
   toolExecutionEndEvent,
   toolExecutionStartEvent,
   toolExecutionUpdateEvent,
 } from "../../../core/src/wire.ts";
 import type { ThreadInit } from "../../src/contracts.ts";
 
-/** A frame with nothing but its type. */
-const bare: Decoder<null> = () => null;
-
-/** The decoder of each frame type the adapter produces. */
-const FRAMES: Record<string, Decoder<unknown>> = {
-  agent_start: bare,
-  session_settled: bare,
+/** The decoder of each pi event type the host forwards. */
+const PI_EVENTS: Record<string, Decoder<unknown>> = {
+  agent_start: () => null,
+  agent_settled: record<{ aborted: boolean }>({ aborted: bool }),
   message_start: messageEvent,
   message_update: messageUpdateEvent,
   message_end: messageEvent,
@@ -43,25 +43,48 @@ const FRAMES: Record<string, Decoder<unknown>> = {
   queue_update: queueUpdateEvent,
   auto_retry_start: autoRetryStartEvent,
   auto_retry_end: autoRetryEndEvent,
-  auto_compaction_start: autoCompactionStartEvent,
-  auto_compaction_end: autoCompactionEndEvent,
-  manual_compaction_start: manualCompactionStartEvent,
-  manual_compaction_end: manualCompactionEndEvent,
-  extension_error: extensionError,
+  compaction_start: compactionStartEvent,
+  compaction_end: compactionEndEvent,
 };
 
 /** Decodes `event` with the reducer's own decoders; throws when any part does not decode. */
 export function decodeEvent(event: ThreadEvent): void {
-  if (event.kind === "history") {
-    sessionInfo(event.session);
-    arrayOf(agentMessage)(event.messages);
-    return;
+  switch (event.kind) {
+    case "history":
+      sessionInfo(event.session);
+      arrayOf(agentMessage)(event.messages);
+      return;
+    case "extension_error":
+      extensionError(event.error);
+      return;
+    case "commands":
+      arrayOf(availableSlashCommand)(event.commands);
+      return;
+    case "interaction":
+      dialogRequest(event.request);
+      return;
+    case "presentation":
+      presentationRequest(event.request);
+      return;
+    case "subagent_lifecycle":
+      subagentLifecyclePayload(event.payload);
+      return;
+    case "subagent_progress":
+      subagentProgressPayload(event.payload);
+      return;
+    case "command_output":
+      str(event.text);
+      return;
+    case "pi": {
+      const type = isObject(event.event) ? event.event.type : undefined;
+      const decoder = typeof type === "string" ? PI_EVENTS[type] : undefined;
+      if (decoder === undefined) throw new Error(`no decoder for pi event ${String(type)}`);
+      decoder(event.event);
+      return;
+    }
+    default:
+      throw new Error(`the thread host sent a ${event.kind} event`);
   }
-  if (event.kind !== "omp") throw new Error(`the thread host sent a ${event.kind} event`);
-  const type = isObject(event.frame) ? event.frame.type : undefined;
-  const decoder = typeof type === "string" ? FRAMES[type] : undefined;
-  if (decoder === undefined) throw new Error(`no decoder for frame ${String(type)}`);
-  decoder(event.frame);
 }
 
 /** A temporary pi environment: the init of a thread in it, with `PI_CODING_AGENT_DIR` and `PI_OFFLINE` set. */

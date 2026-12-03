@@ -34,11 +34,17 @@ class WebSocketTransport implements Transport {
     socket.onmessage = (event: MessageEvent<unknown>) => {
       // The protocol has text frames only.
       if (typeof event.data === "string") {
-        listener.received(event.data);
+        try {
+          listener.received(event.data);
+        } catch (error) {
+          console.error("DEBUG-WS received threw", error, event.data.slice(0, 2000));
+          throw error;
+        }
       }
     };
     socket.onclose = (event: CloseEvent) => {
       const closed = { code: event.code, reason: event.reason };
+      console.error("DEBUG-WS close", event.code, JSON.stringify(event.reason), event.wasClean, new Error().stack);
       if (opened) {
         listener.closed(closed);
       } else {
@@ -46,7 +52,7 @@ class WebSocketTransport implements Transport {
       }
     };
     // An error is always followed by a close event, which carries the details.
-    socket.onerror = null;
+    socket.onerror = (event) => console.error("DEBUG-WS error", event, (event as ErrorEvent).message);
   }
 
   send(text: string): void {

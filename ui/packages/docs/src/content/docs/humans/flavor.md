@@ -40,6 +40,7 @@ alone, with a "No flavor loaded" hint saying how to bring it back. Run `:reload-
 | `github` | Agents' `read` of `pr://<n>` and `issue://<n>` of the workspace's repository, through your `gh` login. |
 | `activity` | The log of what agents did through omfp, shown by the activity widget. |
 | `predict` | Word completion in the composer, learned from the prompts you sent. |
+| `live` | Live voice with the thread's agent: the composer's mic, the live panel, `:live`, `:mute`, `:voice` and `:live-mode`, through your `openai-codex` (ChatGPT) login. |
 
 ## Configuring it
 
@@ -63,6 +64,15 @@ ctx.plugin(flavor, {
 | `github` | `gh` and `git` (the commands), `remotes` (`["upstream", "origin"]`), `hosts` (`["github.com"]`), `timeoutMs` (30 s), `listLimit` (30) |
 | `activity` | `keep`: entries kept (10000) |
 | `predict` | `learnChars`: characters of new prompts learned per request (64000) |
+| `live` | `voice` (`sol`), `mode` (`relay` or `direct`, `relay`), `directNote`, `progressMs` (off), `endpoint` (an OpenAI Realtime compatible server instead of Codex), `timeouts` |
+
+Live voice works in one of two modes. In `relay` mode (the default) the voice talks with you and hands your requests to
+the agent, then tells you what it answered. In `direct` mode the voice never answers by itself: what you say goes to
+the agent as your own message (a steer while it works), with a note asking for short spoken answers (`directNote`
+replaces it, `""` drops it), and the voice reads the agent's final answer aloud word for word, Markdown left out.
+`progressMs: 10_000` also has it say a short cue ("Running a command.") when the agent starts a tool, at most once
+every ten seconds. Switch with `:live-mode direct` (`:live-mode` alone toggles) or the live panel's *Direct* toggle:
+the running call switches at once, and the next calls start in that mode until the daemon restarts.
 
 What you declare after `ctx.plugin(flavor)` wins: `ctx.settings({ ui: { theme: "nord" } })`, `ctx.keys.bind(…)` on
 the same keys, your own `default` view, `ctx.shell.slot("left", "./widgets/my-column")`. A workspace's own

@@ -13,7 +13,11 @@
  *   JSON, or `error <code>: <message>` followed by ` <details as JSON>` when the failure has details;
  * - `max depth`: the host says `max depth: <n>`, the `maxDepth` of its init (AGT-411);
  * - `host settings`: the host says `host settings: <JSON>`, the `maxDepth`, `codemode`, `compaction` and `retry` of its
- *   init (AGT-411, AGT-412, AGT-434, AGT-435).
+ *   init (AGT-411, AGT-412, AGT-434, AGT-435);
+ * - `work slowly…`: the run starts (`agent_start`, the user message) and starts a `bash` tool, then waits: the next
+ *   prompt ends it.
+ *
+ * A prompt with `behavior: "steer"` is answered `steered: <text>`.
  *
  * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start; `fail-init-released`
  * fails it once a file `.release-init` exists in its folder (a test does what it must while the start is pending).
@@ -90,8 +94,8 @@ async function reply(text: string): Promise<string> {
   return `echo: ${text}`;
 }
 
-async function run(text: string): Promise<void> {
-  const said = await reply(text);
+async function run(text: string, behavior: PromptParams["behavior"]): Promise<void> {
+  const said = behavior === "steer" ? `steered: ${text}` : await reply(text);
   const user = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 1 };
   const assistant =
     text === "fail silently"
@@ -116,16 +120,27 @@ async function run(text: string): Promise<void> {
   pi({ type: "agent_settled", aborted: false });
 }
 
+/** Starts a run that waits for the next prompt (`work slowly…`). */
+function startSlowly(text: string): void {
+  const user = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 1 };
+  pi({ type: "agent_start" });
+  pi({ type: "message_start", message: user });
+  pi({ type: "message_end", message: user });
+  pi({ type: "tool_execution_start", toolCallId: `slow-${prompts}`, toolName: "bash", args: { command: "sleep" } });
+}
+
 endpoint.handle(ThreadMethods.prompt, (params): PromptAccepted => {
-  const { text } = params as PromptParams;
+  const { text, behavior } = params as PromptParams;
   prompts++;
   if (text === "refuse") throw new RpcFailure("omp_error", "the fake refuses this prompt");
   if (text === "crash") {
     setTimeout(() => {
       throw new Error("the fake thread host crashed");
     }, 0);
+  } else if (text.startsWith("work slowly")) {
+    setTimeout(() => startSlowly(text), 0);
   } else {
-    setTimeout(() => void run(text), 0);
+    setTimeout(() => void run(text, behavior), 0);
   }
   return { promptId: `prompt-${prompts}` };
 });

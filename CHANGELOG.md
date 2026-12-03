@@ -9,6 +9,10 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- Live voice has a direct mode: the voice only listens and reads, what you say goes to the agent as your own message
+  (a steer while it works) and the voice reads the agent's answer word for word. Switch with `:live-mode [relay|direct]`
+  or the panel's *Direct* toggle, also mid-call; `live: { mode: "direct" }` in init.ts makes it the default, and
+  `directNote` and `progressMs` set the note telling the agent it is spoken and optional spoken progress cues.
 - Live voice tells you when it hears you: once a call connects, a short two-note chime plays. What you say before it
   is lost.
 - While a live call runs in the window, its panel takes the composer's place; the composer, with what you had typed,

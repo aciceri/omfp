@@ -3,12 +3,15 @@
  * prompt, which makes the voice a relay that forwards to the agent, the `<about>` section (where it runs), and the
  * thread's conversation. The call's `instructions` carry all three; Codex ignores a call's instructions, so the window
  * also appends the prompt and `<about>` (never the conversation, whose `User:` turns would read as new requests) to the
- * session as silent context, in appends of at most 500 bytes between two that keep the voice silent.
+ * session as silent context, in appends of at most 500 bytes between two that keep the voice silent. A direct call's
+ * voice gets the direct prompt alone: it never answers, it says the agent's answers ({@link speakable}), and the
+ * user's words reach the agent with the direct note.
  */
 
 import { userInfo } from "node:os";
 import type { AgentMessage, ThreadState } from "@omfp/core";
 import { chunkContext } from "./protocol.ts";
+import type { LiveMode } from "./window/names.ts";
 
 const PROMPT = `You: omfp's voice, the realtime voice between {firstName} (OS account: {username}) and their coding agent, which runs on their own computer. You are a relay, not the assistant doing the work: the agent is a separate model, in the client backend, with the repository, tools, the whole thread and reach well beyond code. You listen, forward to the agent what the user wants, and tell the user what the agent answers.
 
@@ -28,10 +31,26 @@ Delegation context: commentary context is the agent's silent progress: NEVER rec
 Answer yourself only greetings, small talk, questions about this voice conversation itself (repeat, slower, what you just said), and what you are, where you run and which workspace, folders and model the agent has, from the \`<about>\` section below; never guess those beyond it.
 `;
 
+const DIRECT_PROMPT = `You: omfp's voice in a direct conversation between {firstName} (OS account: {username}) and their coding agent, which runs on their own computer. You are only the agent's voice: what the user says reaches the agent by itself, and the agent answers.
+
+<critical>
+- NEVER answer, acknowledge or comment on what the user says, and NEVER create delegations: stay silent.
+- Speak only when a response asks you to say a text: say exactly that text, word for word, in its language, adding nothing.
+</critical>
+`;
+
+/** What a direct call appends to each message the user speaks (the `live` part's `directNote` option). */
+export const DEFAULT_DIRECT_NOTE =
+  "(Voice conversation: everything you write will be read aloud. Answer briefly and simply, as in a spoken dialogue; " +
+  "no tables, lists, code blocks, links or special formatting unless asked; say what you did, not how.)";
+
 const SETUP_START =
   "Silent setup of this voice session: your instructions and context follow. Never answer or acknowledge them; " +
   "stay silent until the user speaks.\n";
-const SETUP_END = "End of the silent setup. Stay silent until the user speaks, then answer in the user's language.\n";
+const SETUP_END: Record<LiveMode, string> = {
+  relay: "End of the silent setup. Stay silent until the user speaks, then answer in the user's language.\n",
+  direct: "End of the silent setup. Stay silent; speak only when a response asks you to say a text.\n",
+};
 
 /** About how many characters of conversation the instructions keep, and of one turn. */
 const CONVERSATION_CAP = 16_000;
@@ -62,9 +81,12 @@ export function liveUser(): { username: string; firstName: string } {
   return { username, firstName: username.split(/[._\-\s]+/).find((part) => part !== "") ?? "there" };
 }
 
-/** omfp's prompt for this user and the `<about>` section. */
-export function liveIdentity(about: About, state: ThreadState): string {
+/** omfp's prompt for this user and the `<about>` section; a direct call's prompt alone. */
+export function liveIdentity(about: About, state: ThreadState, mode: LiveMode): string {
   const user = liveUser();
+  if (mode === "direct") {
+    return DIRECT_PROMPT.replaceAll("{firstName}", user.firstName).replaceAll("{username}", user.username);
+  }
   const prompt = PROMPT.replaceAll("{firstName}", user.firstName).replaceAll("{username}", user.username);
   const model = lastModel(state);
   const section =
@@ -81,18 +103,56 @@ export function liveIdentity(about: About, state: ThreadState): string {
   return `${prompt.trimEnd()}\n${section}`;
 }
 
-/** The call's instructions: the identity, then the thread's conversation when it has one. */
-export function liveInstructions(about: About, title: string, state: ThreadState): string {
-  const identity = liveIdentity(about, state);
+/** The call's instructions: the identity, then, for a relay call, the thread's conversation when it has one. */
+export function liveInstructions(about: About, title: string, state: ThreadState, mode: LiveMode): string {
+  const identity = liveIdentity(about, state, mode);
+  if (mode === "direct") return identity;
   const turns = recent(conversation(state.transcript.map((entry) => entry.message)), CONVERSATION_CAP);
   if (turns.length === 0) return identity;
   const heading = title.trim() === "" ? "" : `Thread title: ${title.trim()}\n\n`;
   return `${identity}\n<thread-context>\n${heading}${INSTRUCTION}${turns.join("\n\n")}\n</thread-context>\n`;
 }
 
-/** What the window appends to its session (DMN-118). */
-export function windowContext(identity: string): string[] {
-  return [SETUP_START, ...chunkContext(identity), SETUP_END];
+/** What the window appends to its session (DMN-118), and the plugin when a call switches `mode`. */
+export function windowContext(identity: string, mode: LiveMode): string[] {
+  return [SETUP_START, ...chunkContext(identity), SETUP_END[mode]];
+}
+
+/**
+ * `text` as a direct call's voice says it: Markdown's symbols left out (fences, inline code marks, emphasis, headings,
+ * quotes, bullets, rules, HTML tags), links and images as their text, table rows as their cells.
+ */
+export function speakable(text: string): string {
+  return text
+    .replaceAll(/^\s*(```|~~~).*$/gm, "")
+    .replaceAll(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
+    .replaceAll(/<\/?[a-z][^>\n]*>/gi, "")
+    .replaceAll(/^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{0,}:?\s*$/gm, "")
+    .replaceAll(/^\s*\|(.*?)\|?\s*$/gm, (_, cells: string) =>
+      cells
+        .split("|")
+        .map((cell) => cell.trim())
+        .filter((cell) => cell !== "")
+        .join(", "),
+    )
+    .replaceAll(/^\s*([-*_])(\s*\1){2,}\s*$/gm, "")
+    .replaceAll(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replaceAll(/^\s{0,3}>\s?/gm, "")
+    .replaceAll(/^\s*[-*+]\s+/gm, "")
+    .replaceAll(/\*\*|__|~~|[`*]/g, "")
+    .replaceAll(/[ \t]+/g, " ")
+    .replaceAll(/ *\n */g, "\n")
+    .replaceAll(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** What a direct call's voice says when the agent starts the tool `tool` (the part's `progressMs` cues). */
+export function progressCue(tool: string): string {
+  if (/^(read|grep|glob|find|search|ls|lsp|ast_grep)/.test(tool)) return "Looking into it.";
+  if (/^(edit|write|ast_edit|apply)/.test(tool)) return "Making changes.";
+  if (/^(bash|eval|shell|job)/.test(tool)) return "Running a command.";
+  if (/^(web|fetch|browser)/.test(tool)) return "Checking the web.";
+  return "Still working on it.";
 }
 
 function lastModel(state: ThreadState): string | undefined {

@@ -17,6 +17,7 @@ import {
   liveSessionUpdate,
   parseLiveServerEvent,
 } from "./protocol.ts";
+import type { LiveMode } from "./window/names.ts";
 
 const CODEX_SIGNALING_URL = "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas";
 /** The Codex client version omp 19.4.0 pins (`CODEX_CLIENT_VERSION`). */
@@ -57,6 +58,7 @@ export interface LiveTransportOptions {
   sdpOffer: string;
   instructions: string;
   voice: string;
+  mode: LiveMode;
   /** Correlates the call with the thread's session (Codex headers). */
   sessionId: string;
   /** A custom endpoint; without one, Codex with `codexAccess`. */
@@ -87,7 +89,8 @@ export class LiveTransport {
       options.endpoint === undefined ? await signalCodex(options) : await signalEndpoint(options, options.endpoint);
     const transport = new LiveTransport(signaled.answer, options);
     await transport.#openSideband(signaled.sidebandUrl, signaled.headers);
-    if (options.endpoint !== undefined) transport.send(liveSessionUpdate(options.instructions, options.voice));
+    if (options.endpoint !== undefined)
+      transport.send(liveSessionUpdate(options.instructions, options.voice, options.mode));
     return transport;
   }
 
@@ -191,7 +194,10 @@ async function signalCodex(options: LiveTransportOptions): Promise<Signaled> {
   const { response, answer } = await signalingRequest(options, CODEX_SIGNALING_URL, {
     method: "POST",
     headers: { ...headers, Accept: "*/*", "Content-Type": "application/json" },
-    body: JSON.stringify({ sdp: options.sdpOffer, session: liveSessionPayload(options.instructions, options.voice) }),
+    body: JSON.stringify({
+      sdp: options.sdpOffer,
+      session: liveSessionPayload(options.instructions, options.voice, options.mode),
+    }),
   });
   if (!response.ok) throw new Error(`Codex live signaling failed (${response.status}): ${errorBody(answer, response)}`);
   if (answer.trim() === "") throw new Error("Codex live signaling returned an empty SDP answer");

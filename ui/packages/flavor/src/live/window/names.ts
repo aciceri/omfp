@@ -37,3 +37,12 @@ export const LIVE_VOICES = [
 ] as const;
 
 export type LiveVoice = (typeof LIVE_VOICES)[number];
+
+/**
+ * How a call's voice works (the `live` part's `mode` option, `:live-mode`): `relay` (the default) — the voice answers
+ * the user itself and delegates their requests to the thread's agent; `direct` — it only transcribes the user, whose
+ * words go to the agent as their own messages, and says the agent's answers word for word.
+ */
+export const LIVE_MODES = ["relay", "direct"] as const;
+
+export type LiveMode = (typeof LIVE_MODES)[number];

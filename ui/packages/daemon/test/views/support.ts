@@ -46,17 +46,18 @@ export function writeFiles(dir: string, files: Record<string, string>): void {
 }
 
 /**
- * Starts a daemon whose workspace `ws` holds `files`, with the real workspace host; `userInit` files go to a config
- * folder whose `init.ts` is the user's init file; `bundle` files make the web bundle folder.
+ * Starts a daemon whose workspace `ws` holds `files` (no workspace with `null`), with the real workspace host;
+ * `userInit` files go to a config folder whose `init.ts` is the user's init file; `bundle` files make the web bundle
+ * folder.
  */
 export async function viewsTest(
-  files: Record<string, string>,
+  files: Record<string, string> | null,
   options: { userInit?: Record<string, string>; bundle?: Record<string, string> } = {},
 ): Promise<ViewsTest> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "omfp-views-")));
   const folder = join(dir, "ws");
   mkdirSync(folder);
-  writeFiles(folder, files);
+  if (files !== null) writeFiles(folder, files);
   const config = join(dir, "config");
   if (options.userInit !== undefined) writeFiles(config, options.userInit);
   const bundle = join(dir, "bundle");
@@ -64,7 +65,7 @@ export async function viewsTest(
   const test = await testDaemon(
     {
       workspaceHost: WORKSPACE_HOST,
-      workspaces: [folder],
+      workspaces: files === null ? [] : [folder],
       ...(options.userInit === undefined ? {} : { userInit: join(config, "init.ts") }),
       ...(options.bundle === undefined ? {} : { webDir: bundle }),
     },
@@ -73,7 +74,7 @@ export async function viewsTest(
   const client = wsClient(test.daemon, { name: "views-test" });
   const id = workspaceId(folder);
   client.subscribe(INDEX_TOPIC);
-  client.subscribe(viewsTopic(id));
+  if (files !== null) client.subscribe(viewsTopic(id));
   const socket = await RawSocket.open(test.daemon.url);
   const hello = resultOf(
     await socket.request("system.hello", { token: test.daemon.token, protocol: PROTOCOL_VERSION, client: "probe" }),

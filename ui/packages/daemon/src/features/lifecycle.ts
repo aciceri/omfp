@@ -25,11 +25,14 @@ import { agentJobsOf } from "./jobs.ts";
 export const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60_000;
 
 /**
- * Whether `thread`'s agent has work under way: its turn runs, or a background job its agent started runs (its end
- * wakes it, AGT-324). A daemon stop cuts that work (DMN-370). Its subagents run in threads of their own (AGT-422).
+ * Whether `thread`'s agent has work under way: its turn runs, or a background job its agent started runs or has its
+ * end on its way to it (that end wakes it, AGT-324). A daemon stop cuts that work (DMN-370). Its subagents run in
+ * threads of their own (AGT-422).
  */
 export function hasPendingWork(k: KernelContext, thread: ThreadRuntime): boolean {
-  return !thread.state.settled || (agentJobsOf(k)?.running(thread.id).length ?? 0) > 0;
+  if (!thread.state.settled) return true;
+  const jobs = agentJobsOf(k);
+  return jobs !== undefined && (jobs.running(thread.id).length > 0 || jobs.unread(thread.id) > 0);
 }
 
 /** Whether `thread`'s host runs with nothing to do (see the module's comment), whoever watches it. */

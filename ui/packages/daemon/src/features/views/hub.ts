@@ -19,8 +19,10 @@
  * Window-side code (`ctx.window.load(path)`) reaches the window through the app's init loader: per scope (`user` for
  * what the user's init file declares, in the `index` topic's `init`; the workspace id for the rest, in `views/<id>`'s
  * `init`) the daemon serves `<widgetBase>/init/<scope>/<version>/init.ts`, a module importing each declared module and
- * calling each default export with the window's init API. When an init file of the scope failed to load in the
- * workspace host, that module is a compile stand-in carrying the error, which the window shows as the file's banner.
+ * calling each default export with the window's init API. When an init file of the scope failed to load, that module
+ * is a compile stand-in carrying the error, which the window shows as the file's banner. The `user` scope is what the
+ * user host declares (DMN-1205), so it reaches windows without any workspace, plus what the user's init file declares
+ * only where it loads in a workspace host (a plugin waiting for `ctx.omfp`).
  *
  * Files are served at `<widgetBase>/<scope>/<name>/<version>/<absolute path>` (the scope's folders only: the workspace
  * folder, the user init file's folder and the folders of the declared modules), TypeScript and JSX compiled
@@ -114,6 +116,7 @@ export class ViewsHub {
     k.workspaces.onNotice((workspace, name) => {
       if (name === WorkspaceNotices.registry) this.refresh(workspace.id);
     });
+    k.user.onChange(() => this.#refreshUser());
     // A removed workspace's widget state, live changes, topic and watchers go with it (DMN-086).
     k.workspaces.onRemoved((workspace) => {
       k.store.db.query("DELETE FROM widget_state WHERE workspace_id = ?").run(workspace.id);
@@ -121,6 +124,7 @@ export class ViewsHub {
       this.#logs.delete(workspace.id);
       for (const watcher of this.#watchers.get(workspace.id)?.values() ?? []) watcher.close();
       this.#watchers.delete(workspace.id);
+      this.#refreshUser();
     });
     k.onStop(() => {
       this.#stopped = true;
@@ -166,8 +170,15 @@ export class ViewsHub {
     const log = this.#logs.get(workspaceId);
     if (log !== undefined) for (const event of changes(log.state, this.#compute(workspace))) log.push(event);
     this.#watch(workspace);
+    this.#refreshUser();
+  }
+
+  /** Publishes the user scope's version when it changed (the `index` topic's `init`), and watches its files. */
+  #refreshUser(): void {
+    if (this.#stopped) return;
     const init = this.scopeVersion(USER_SCOPE);
     if ((this.k.index.state.init ?? null) !== init) this.k.index.push({ kind: "init_changed", init });
+    this.#watchFiles(USER_SCOPE, this.windowScope(USER_SCOPE).modules);
   }
 
   /** The manifest windows show now: the live one, else the registry's (the default one without views). */
@@ -241,8 +252,9 @@ export class ViewsHub {
     const userInit = this.k.paths.userInit;
     const userRoots = userInit === undefined ? [] : [dirname(userInit)];
     if (scope === USER_SCOPE) {
-      const modules = new Set<string>();
-      let errors: InitError[] = [];
+      const user = this.k.user.registry;
+      const modules = new Set(user.windowModules.map(({ path }) => path));
+      let errors = user.errors;
       for (const workspace of this.k.workspaces.list()) {
         for (const { path, origin } of workspace.registry.windowModules) if (origin === userInit) modules.add(path);
         const own = workspace.registry.errors.filter((error) => error.file === userInit);
@@ -328,15 +340,18 @@ export class ViewsHub {
   }
 
   /**
-   * Watches the folders of every file the workspace's modules (and the user scope's) load, and of every file their
-   * unresolved relative imports may name (its nearest existing folder), so creating it refreshes them.
+   * Watches the folders of every file the workspace's modules load, and of every file their unresolved relative
+   * imports may name (its nearest existing folder), so creating it refreshes them.
    */
   #watch(workspace: WorkspaceRuntime): void {
-    const entries = [
+    this.#watchFiles(workspace.id, [
       ...this.widgets(workspace).map(({ file }) => file),
       ...this.windowScope(workspace.id).modules,
-      ...this.windowScope(USER_SCOPE).modules,
-    ];
+    ]);
+  }
+
+  /** Watches what the modules `entries` of `scope` (a workspace id or `user`) load; a change refreshes the scope. */
+  #watchFiles(scope: string, entries: readonly string[]): void {
     const files = entries.flatMap((entry) => this.files.graph(entry));
     const dirs = new Set(files.map((file) => dirname(file)));
     for (const missing of this.files.missing(files)) {
@@ -344,8 +359,8 @@ export class ViewsHub {
       while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
       dirs.add(dir);
     }
-    const watchers = this.#watchers.get(workspace.id) ?? new Map<string, FSWatcher>();
-    this.#watchers.set(workspace.id, watchers);
+    const watchers = this.#watchers.get(scope) ?? new Map<string, FSWatcher>();
+    this.#watchers.set(scope, watchers);
     for (const [dir, watcher] of watchers) {
       if (dirs.has(dir)) continue;
       watcher.close();
@@ -356,7 +371,7 @@ export class ViewsHub {
       try {
         watchers.set(
           dir,
-          watch(dir, () => this.#schedule(workspace.id)),
+          watch(dir, () => this.#schedule(scope)),
         );
       } catch {
         // A folder that went: the next refresh forgets it.
@@ -364,13 +379,14 @@ export class ViewsHub {
     }
   }
 
-  /** Refreshes the workspace once the current burst of file events is over (one macrotask later). */
-  #schedule(workspaceId: string): void {
-    if (this.#scheduled.has(workspaceId)) return;
-    this.#scheduled.add(workspaceId);
+  /** Refreshes `scope` once the current burst of file events is over (one macrotask later). */
+  #schedule(scope: string): void {
+    if (this.#scheduled.has(scope)) return;
+    this.#scheduled.add(scope);
     setTimeout(() => {
-      this.#scheduled.delete(workspaceId);
-      this.refresh(workspaceId);
+      this.#scheduled.delete(scope);
+      if (scope === USER_SCOPE) this.#refreshUser();
+      else this.refresh(scope);
     }, 0);
   }
 

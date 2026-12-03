@@ -216,6 +216,29 @@ test("an interactive child takes a window's message, and stays once it ended: th
   expect(user.model.index.threads.get(child?.id ?? "")?.archivedAt).toBeUndefined();
 });
 
+// spec: AGT-324
+// spec: AGT-422
+test("a child whose background job runs ends only after the run the job's end starts: its reply is the result", async () => {
+  const { user, workspaceId, folder } = await daemon();
+  const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "spawn builder" });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "the child", (model) => children(model, parent.id).length === 1);
+  const child = children(user.model, parent.id)[0]?.id ?? "";
+  user.subscribe(threadTopic(child));
+  await until(user, "the child's run to settle with its job running", (model) => {
+    const state = model.thread(child)?.state;
+    return state?.settled === true && lastReply(state) === "build started";
+  });
+  expect(user.model.index.threads.get(child)?.archivedAt).toBeUndefined();
+  writeFileSync(join(folder, "go-build"), "");
+  await until(user, "the parent to read the result", (model) =>
+    lastReply(model.thread(parent.id)?.state).startsWith("parent saw 1"),
+  );
+  expect(lastReply(user.model.thread(parent.id)?.state)).toContain("build ended: Background job");
+  expect(lastReply(user.model.thread(parent.id)?.state)).toContain("exited with code 3");
+  expect(lastReply(user.model.thread(child)?.state)).toStartWith("build ended:");
+});
+
 // spec: AGT-384
 // spec: AGT-411
 // spec: AGT-420

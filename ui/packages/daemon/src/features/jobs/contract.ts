@@ -21,6 +21,11 @@ export interface AgentJobIds {
 /** Payload of {@link BACKGROUND_ENDED}: the ended job, its output cut to {@link RESULT_CHARS}. */
 export type BackgroundEnded = JobOutput;
 
+/** The custom message type of the ends of jobs that wake the agent (AGT-324). */
+export const JOB_MESSAGE = "omfp_job";
+/** The tool that waits for jobs to end, its result carrying their ends (`details.jobs`). */
+export const JOB_WAIT_TOOL = "job_wait";
+
 /** Default size of `jobs.output`. */
 export const OUTPUT_CHARS = 16_000;
 /** Size of the output an end (wake-up message, `job_wait`) carries. */

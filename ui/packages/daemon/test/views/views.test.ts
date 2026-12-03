@@ -210,6 +210,26 @@ test("window modules of the workspace and of the user's init file are served thr
   expect(workspace).not.toContain("user-window");
 });
 
+// spec: DMN-976, DMN-1205
+test("the user's window modules reach windows without any workspace, and follow their files", async () => {
+  const t = await started(null, {
+    userInit: {
+      "init.ts": 'export default (ctx) => { ctx.window.load("./user-window.ts"); };\n',
+      "user-window.ts": "export default () => {};\n",
+    },
+  });
+  await until(t.client, "the user init version", (model) => typeof model.index.init === "string");
+  const version = t.client.model.index.init;
+  const init = await get(t, `${t.widgetBase}/init/user/${version}/init.ts`);
+  expect(init.status).toBe(200);
+  expect(await init.text()).toContain("/config/user-window.ts");
+  writeFileSync(join(t.dir, "config", "user-window.ts"), "export default () => () => {};\n");
+  await until(t.client, "a new user init version", (model) => {
+    const now = model.index.init;
+    return typeof now === "string" && now !== version;
+  });
+});
+
 // spec: DMN-977, DMN-985
 test("a views.set overlay is live only: it survives other changes until the next reload_init", async () => {
   const t = await started(WORKSPACE);

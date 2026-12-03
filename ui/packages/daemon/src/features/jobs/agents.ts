@@ -3,13 +3,14 @@
  * thread as a background job (PRT-351): `tool_execution_update` events pushed to the thread's topic, at most every
  * {@link UPDATE_MS} while output comes and once more when it ends, carrying `details.async { state, jobId }`,
  * `exitCode` and the newest output. When it ends, the thread's host hears it (`thread.background_ended`) while it runs,
- * so it can wake its agent (AGT-324).
+ * so it can wake its agent (AGT-324); until the thread's transcript shows the end (the wake-up message or a
+ * `job_wait` result) or its host stopped, the end is unread: on its way to the agent.
  */
 
-import type { PiEvent } from "@omfp/core";
+import { isObject, type PiEvent } from "@omfp/core";
 import type { JobOutput } from "@omfp/protocol";
 import type { KernelContext } from "../../kernel/context.ts";
-import { BACKGROUND_ENDED, type BackgroundEnded, RESULT_CHARS } from "./contract.ts";
+import { BACKGROUND_ENDED, type BackgroundEnded, JOB_MESSAGE, JOB_WAIT_TOOL, RESULT_CHARS } from "./contract.ts";
 import type { Job, JobEngine } from "./engine.ts";
 
 /** How often a running job's tool run is updated at most. */
@@ -44,9 +45,23 @@ export function backgroundJob(job: Job, maxChars: number): JobOutput {
   };
 }
 
+/** The jobs agents started whose end their agent has not read yet. */
+export interface UnreadEnds {
+  /** How many ended jobs of `threadId`'s agent have their end on its way to it. */
+  unread(threadId: string): number;
+}
+
 /** Follows the jobs agents start: their tool runs' updates and their ends. */
-export function followAgentJobs(k: KernelContext, engine: JobEngine): void {
+export function followAgentJobs(k: KernelContext, engine: JobEngine): UnreadEnds {
   const pending = new Map<string, Timer>();
+  /** The ends told to each thread's host and not in its transcript yet, by thread id. */
+  const unread = new Map<string, Set<string>>();
+  const read = (threadId: string, jobIds: readonly string[]) => {
+    const ids = unread.get(threadId);
+    if (ids === undefined) return;
+    for (const id of jobIds) ids.delete(id);
+    if (ids.size === 0) unread.delete(threadId);
+  };
   const update = (job: Job) => {
     if (job.startedBy === undefined || job.toolCallId === undefined) return;
     const thread = k.threads.get(job.startedBy);
@@ -79,18 +94,40 @@ export function followAgentJobs(k: KernelContext, engine: JobEngine): void {
   engine.onEnded((job) => {
     clearTimeout(pending.get(job.id));
     pending.delete(job.id);
-    update(job);
-    if (job.startedBy === undefined) return;
-    const thread = k.threads.get(job.startedBy);
+    const thread = job.startedBy === undefined ? undefined : k.threads.get(job.startedBy);
     // A thread whose host does not run is not started for it: its agent reads the job when it asks.
-    if (thread === undefined || thread.hostState !== "running") return;
+    const told = thread !== undefined && thread.hostState === "running";
+    // Unread before its tool run's update: whoever that update wakes sees the end on its way.
+    if (told) unread.set(thread.id, (unread.get(thread.id) ?? new Set()).add(job.id));
+    update(job);
+    if (!told) return;
     const ended: BackgroundEnded = backgroundJob(job, RESULT_CHARS);
     thread.call(BACKGROUND_ENDED, ended).catch((error: unknown) => {
       k.log(`thread ${thread.id}: cannot tell its agent job ${job.id} ended: ${String(error)}`);
+      read(thread.id, [job.id]);
     });
+  });
+  k.threads.onEvent((thread, event) => {
+    if (!unread.has(thread.id)) return;
+    if (event.kind === "process" && event.state.state !== "running") unread.delete(thread.id);
+    if (event.kind !== "pi") return;
+    const pi = event.event;
+    if (pi.type === "message_end" && pi.message.role === "custom" && pi.message.customType === JOB_MESSAGE) {
+      read(thread.id, endedIds(pi.message.details));
+    } else if (pi.type === "tool_execution_end" && pi.toolName === JOB_WAIT_TOOL && isObject(pi.result)) {
+      read(thread.id, endedIds(pi.result.details));
+    }
   });
   k.onStop(() => {
     for (const timer of pending.values()) clearTimeout(timer);
     pending.clear();
   });
+  return { unread: (threadId) => unread.get(threadId)?.size ?? 0 };
+}
+
+/** The ids of the jobs whose ends `details` carries: one end, or `{ jobs }` (the wake-up message, `job_wait`). */
+function endedIds(details: unknown): string[] {
+  if (!isObject(details)) return [];
+  const ends = Array.isArray(details.jobs) ? details.jobs : [details];
+  return ends.flatMap((end) => (isObject(end) && typeof end.jobId === "string" ? [end.jobId] : []));
 }

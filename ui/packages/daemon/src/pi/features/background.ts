@@ -16,12 +16,12 @@ import {
   type AgentJobIds,
   BACKGROUND_ENDED,
   type BackgroundEnded,
+  JOB_MESSAGE,
+  JOB_WAIT_TOOL,
   RESULT_CHARS,
 } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 
-/** The custom message type of a job's result that wakes the agent. */
-export const JOB_MESSAGE = "omfp_job";
 /** `job_wait`'s default and longest wait. */
 const WAIT_DEFAULT_MS = 300_000;
 const WAIT_MAX_MS = 3_600_000;
@@ -193,7 +193,7 @@ function installTools(pi: ExtensionAPI, background: Background): void {
     },
   });
   pi.registerTool({
-    name: "job_wait",
+    name: JOB_WAIT_TOOL,
     label: "Wait for jobs",
     description:
       "Blocks until one of the given background jobs ends (default: any of yours still running) or the timeout; " +

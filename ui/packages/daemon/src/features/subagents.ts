@@ -8,8 +8,8 @@
  *
  * The kernel follows each child until it ends: its host failed (`failed`), it was stopped or deleted (`aborted`), or
  * the run of its task settled with nothing left on its way (no prompt in flight, no question waiting, no child of its
- * own running or with a result still to read, no background job of its agent running): its last assistant message is
- * its result (`failed` / `aborted` when the model's reply says so). Then
+ * own running or with a result still to read, no background job of its agent running or with an end its agent has not
+ * read yet): its last assistant message is its result (`failed` / `aborted` when the model's reply says so). Then
  *
  * - the parent's `task` card hears it (a `tool_execution_update` of the call, PRT-391), as it hears each tool call of
  *   the child (`progress`);
@@ -388,7 +388,8 @@ class Subagents {
     if (!state.settled || this.#settled.inFlight(thread) || thread.needsAttention) return;
     if (this.#sending.has(thread.id) || runningChildren(this.k, thread.id).length > 0) return;
     if (this.#pending(thread.id).length > 0) return;
-    if ((agentJobsOf(this.k)?.running(thread.id).length ?? 0) > 0) return;
+    const jobs = agentJobsOf(this.k);
+    if (jobs !== undefined && (jobs.running(thread.id).length > 0 || jobs.unread(thread.id) > 0)) return;
     const [status, error] = outcome(state);
     this.#end(child, thread, status, error);
   }

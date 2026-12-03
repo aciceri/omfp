@@ -182,6 +182,21 @@ const reply: FauxResponseFactory = (context) => {
     }
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
+    case "spawn builder":
+      return parent(context, { tasks: [{ name: "Builder", task: "build in background" }] });
+    case "build in background": {
+      // Starts a job waiting for the file `go-build`, ends its run, then reports the job's end once it reads it.
+      const end = context.messages.find(
+        (message) => message.role === "user" && text(message).startsWith("Background job"),
+      );
+      if (end !== undefined) return fauxAssistantMessage(`build ended: ${text(end).split("\n")[0]}`);
+      if (lastTool === "job_start") return fauxAssistantMessage("build started");
+      return call(
+        "job_start",
+        { command: "while [ ! -e go-build ]; do sleep 0.05; done; exit 3", name: "build" },
+        "call_build",
+      );
+    }
     default:
       return fauxAssistantMessage(`unscripted: ${first}`);
   }

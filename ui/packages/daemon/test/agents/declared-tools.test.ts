@@ -1,7 +1,8 @@
 // Agent tools of init files and evals (`ctx.agents.tool`) through the whole daemon with its real hosts (pi sessions on
 // the scripted model of `faux-tools.ts`): the model calls an init file's tool, which answers text and an image after a
-// partial result; aborting the turn reaches the tool's code; an eval's tools leave new sessions when it is replaced;
-// and the built-in names cover a session's tools. Their approvals: `test/approvals/declared-tools.test.ts`.
+// partial result; aborting the turn, or stopping, deleting or archiving its thread, reaches the tool's code; an eval's
+// tools leave new sessions when it is replaced; and the built-in names cover a session's tools. Their approvals:
+// `test/approvals/declared-tools.test.ts`.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -39,11 +40,11 @@ export default (ctx) => {
     name: "hang",
     description: "Runs until cancelled.",
     parameters: { type: "object", properties: {} },
-    run: (_args, { signal, update }) => {
+    run: (_args, { threadId, signal, update }) => {
       const { promise, reject } = Promise.withResolvers();
       update({ content: [{ type: "text", text: "waiting" }] });
       signal.addEventListener("abort", () => {
-        writeFileSync(${JSON.stringify("MARK")}, "aborted");
+        writeFileSync(${JSON.stringify("MARK")} + "-" + threadId, "aborted");
         reject(new Error("stopped"));
       });
       return promise;
@@ -85,23 +86,43 @@ test("the model calls an init file's tool, which answers text and an image after
   expect(run?.result).toMatchObject({ details: { what: "the page" } });
 });
 
-// spec: DMN-1211, AGT-415
-test("aborting the turn aborts the running tool's signal", async () => {
-  const thread = await newThread(a);
+/** Prompts `thread`'s model to call `hang`, until the tool's code runs. */
+async function hang(thread: string): Promise<void> {
   await prompt(a, thread, JSON.stringify({ calls: [{ name: "hang", args: {} }] }));
   // Its partial result says the tool's code runs: an abort before would only skip the call.
   await until(a.client, "the hang tool to run", (model) =>
     (model.thread(thread)?.state.tools ?? []).some((tool) => tool.tool_name === "hang" && tool.partial_result !== null),
   );
-  await a.client.call("thread.abort", { threadId: thread });
+}
+
+/** Resolves once the `hang` tool of `thread` saw its signal abort. */
+async function aborted(thread: string): Promise<void> {
   await within(
     "the tool to see its abort",
     (async () => {
       // The tool's code runs in the workspace host's worker: the file it writes is the only sign, so it is polled.
-      while (!existsSync(mark)) await Bun.sleep(20);
+      while (!existsSync(`${mark}-${thread}`)) await Bun.sleep(20);
     })(),
   );
+}
+
+// spec: DMN-1211, AGT-415
+test("aborting the turn aborts the running tool's signal", async () => {
+  const thread = await newThread(a);
+  await hang(thread);
+  await a.client.call("thread.abort", { threadId: thread });
+  await aborted(thread);
   await until(a.client, "the turn to settle", (model) => model.thread(thread)?.state.settled === true);
+});
+
+// spec: DMN-1211
+test("stopping, deleting or archiving the thread aborts its running tool's signal", async () => {
+  for (const method of ["thread.stop", "threads.delete", "threads.archive"] as const) {
+    const thread = await newThread(a);
+    await hang(thread);
+    await a.client.call(method, { threadId: thread });
+    await aborted(thread);
+  }
 });
 
 /** Whether a new thread of the workspace is offered `tool` (the tools its system messages declare). */

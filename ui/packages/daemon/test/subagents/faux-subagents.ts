@@ -1,7 +1,8 @@
 /**
  * A scripted model for the subagent tests, run by every thread host of the daemon, parents and their child threads
  * alike: every turn answers from its transcript, by the thread's first user message (a parent's prompt, or a child's
- * task). Delivered subagent results reach the model as user messages starting with "Subagent `".
+ * task). Delivered subagent results reach the model as user messages starting with "Subagent `"; results ending while
+ * the parent's run streams come together in one message, each starting a paragraph with "Subagent `".
  */
 
 import {
@@ -41,11 +42,11 @@ function parent(context: Context, tasks: ToolCall["arguments"]): AssistantMessag
   return fauxAssistantMessage(`parent saw ${results.length}: ${results.join(" | ")}`);
 }
 
-/** The subagent results delivered to the session so far. */
+/** The subagent results delivered to the session so far, one per result whether they came alone or together. */
 function deliveredResults(context: Context): string[] {
   return context.messages
     .filter((message) => message.role === "user" && text(message).startsWith("Subagent `"))
-    .map(text);
+    .flatMap((message) => text(message).split(/\n\n(?=Subagent `)/));
 }
 
 /** The system prompt and the tools (name → description) of the request: its `system` messages replayed in order. */

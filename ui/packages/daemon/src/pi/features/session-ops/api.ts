@@ -3,11 +3,12 @@
  * params and results, without pi, so kernel features import them without loading the SDK.
  */
 
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { SessionUsage } from "@omfp/protocol";
 
 /** Kernel → thread host calls of this feature. */
 export const SessionOps = {
-  /** `null` → `RestoredQueue`: clears the queue, aborts the run, answers the queued texts. */
+  /** `null` → `RestoredQueue`: clears the queue, aborts the run, answers the queued messages. */
   abort: "session.abort",
   /** `QueueEdit` → `null`: takes one queued message out (`not_found` when it is not queued). */
   queueRemove: "session.queue_remove",
@@ -34,10 +35,16 @@ export const SessionOps = {
   title: "session.title",
 } as const;
 
-/** The messages an abort took out of the queue, as the composer restores them (UI-063). */
+/** A queued message an abort took out: its text, and its images when it had some (DMN-1251). */
+export interface RestoredMessage {
+  text: string;
+  images?: ImageContent[];
+}
+
+/** The messages an abort took out of the queue, as the composer restores them (UI-063, UI-1082). */
 export interface RestoredQueue {
-  steering: { text: string }[];
-  followUp: { text: string }[];
+  steering: RestoredMessage[];
+  followUp: RestoredMessage[];
 }
 
 /** Params of `session.queue_remove` / `session.queue_promote`: a queued text and its queue. */

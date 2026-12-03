@@ -512,6 +512,22 @@ export function restoredTexts(result: unknown): { steering: string[]; followUp: 
     : { steering: [], followUp: [] };
 }
 
+/** The images of a `thread.abort` result's messages (`images` of each), steering first, oldest first (UI-1082). */
+export function restoredImages(result: unknown): ImageContent[] {
+  if (!isObject(result)) {
+    return [];
+  }
+  return [result.steering, result.followUp].flatMap((list) =>
+    Array.isArray(list)
+      ? list.flatMap((entry) =>
+          isObject(entry) && Array.isArray(entry.images)
+            ? entry.images.filter((image): image is ImageContent => isObject(image) && image.type === "image")
+            : [],
+        )
+      : [],
+  );
+}
+
 /** An image attachment from pasted or dropped bytes; `undefined` for anything but `image/*` (UI-060). */
 export function imageAttachment(mime: string, bytes: Uint8Array): ImageContent | undefined {
   return mime.startsWith("image/") ? { type: "image", data: base64(bytes), mimeType: mime } : undefined;

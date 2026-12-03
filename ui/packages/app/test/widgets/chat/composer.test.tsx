@@ -417,6 +417,47 @@ describe("composer", () => {
     });
   });
 
+  // spec: UI-1081
+  test("an image over pi's limit is scaled to fit 2000 px and re-encoded, as JPEG when the PNG is still over", async () => {
+    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const canvases: { width: number; height: number; types: string[] }[] = [];
+    class Canvas {
+      readonly types: string[] = [];
+      constructor(
+        readonly width: number,
+        readonly height: number,
+      ) {
+        canvases.push(this);
+      }
+      getContext() {
+        return { drawImage() {} };
+      }
+      async convertToBlob({ type }: { type: string }) {
+        this.types.push(type);
+        // The PNG of a noisy screenshot stays over the limit; its JPEG does not.
+        return new Blob([type === "image/png" ? new Uint8Array(4_000_000) : new Uint8Array([1, 2, 3])], { type });
+      }
+    }
+    const globals = globalThis as Record<string, unknown>;
+    const saved = { createImageBitmap: globals.createImageBitmap, OffscreenCanvas: globals.OffscreenCanvas };
+    globals.createImageBitmap = async () => ({ width: 4000, height: 3000, close() {} });
+    globals.OffscreenCanvas = Canvas;
+    try {
+      const shot = new File([new Uint8Array(3_600_000)], "shot.png", { type: "image/png" });
+      fireEvent.paste(input(), { clipboardData: { files: [shot], getData: () => "" } });
+      await waitFor(() => expect(screen.getAllByTestId("attachment").length).toBe(1));
+    } finally {
+      Object.assign(globals, saved);
+    }
+    expect(canvases.map(({ width, height, types }) => ({ width, height, types }))).toEqual([
+      { width: 2000, height: 1500, types: ["image/png", "image/jpeg"] },
+    ]);
+    await userEvent.click(screen.getByTestId("send"));
+    expect(client.callsTo("thread.prompt")[0]?.params).toMatchObject({
+      images: [{ type: "image", data: "AQID", mimeType: "image/jpeg" }],
+    });
+  });
+
   // spec: UI-061, UI-148, UI-172
   test("while busy, sending steers; ctrl+enter, shift+enter and ctrl+q queue a follow-up; the button says which", async () => {
     const { client } = renderThread(<ComposerWidget />, busyEvents());
@@ -494,6 +535,22 @@ describe("composer", () => {
     await act(async () => abort?.resolve({ steering: [], followUp: [{ text: "later please" }] }));
     expect(input().value).toBe("later please\n\ntyping");
     expect(host.announcer.getSnapshot().message).toBe("Turn aborted");
+  });
+
+  // spec: UI-1082
+  test("an abort puts the queued messages' images back in the draft, before those attached already", async () => {
+    const { client, host } = renderThread(<ChatWidget />, queuedEvents());
+    const image = (data: string) => ({ type: "image", data, mimeType: "image/png" }) as const;
+    act(() => host.window.set(draftKey(THREAD), (draft) => ({ ...draft, images: [image("mine")] })));
+    await userEvent.click(screen.getByTestId("abort"));
+    await act(async () =>
+      client.callsTo("thread.abort")[0]?.resolve({
+        steering: [{ text: "", images: [image("steer")] }],
+        followUp: [{ text: "later please", images: [image("later")] }],
+      }),
+    );
+    expect(host.window.get(draftKey(THREAD)).images.map(({ data }) => data)).toEqual(["steer", "later", "mine"]);
+    expect(input().value).toBe("later please");
   });
 
   // spec: UI-368, UI-063

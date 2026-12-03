@@ -71,6 +71,7 @@ export {
   queueModifier,
   restoreCleared,
   restoreDraft,
+  restoredImages,
   restoredTexts,
   restoreFailedPrompt,
   type SendMode,

@@ -57,6 +57,7 @@ import {
   rawPasteKeys,
   restoreCleared,
   restoreDraft,
+  restoredImages,
   restoredTexts,
   restoreFailedPrompt,
   SCOPE_ATTRIBUTE,
@@ -207,7 +208,7 @@ function ReadOnlyNote({
 
 /**
  * Registers `thread.abort` (UI-368) on `threadId`, enabled while `abortable`, and returns it: `thread.abort`, then the
- * steering and follow-up messages omp gives back go into the thread's draft.
+ * steering and follow-up messages omp gives back go into the thread's draft, their images too (UI-1082).
  */
 function useThreadAbort(threadId: string, abortable: boolean): () => void {
   const call = useCall();
@@ -217,7 +218,11 @@ function useThreadAbort(threadId: string, abortable: boolean): () => void {
     call("thread.abort", { threadId }).then(
       (result) => {
         const { steering, followUp } = restoredTexts(result);
-        setDraft((previous) => ({ ...previous, text: restoreDraft(previous.text, steering, followUp) }));
+        setDraft((previous) => ({
+          ...previous,
+          text: restoreDraft(previous.text, steering, followUp),
+          images: [...restoredImages(result), ...previous.images],
+        }));
         announce(strings.chat.announce.aborted);
       },
       () => announce(strings.chat.announce.abortFailed),
@@ -577,8 +582,8 @@ function watchDraft(host: OmfpHost): { gone: () => boolean; stop: () => void } {
 }
 
 /**
- * Reads the image files among `files` and appends them to the draft (UI-060), each fitted by {@link fitImage};
- * resolves once they are in (never rejects: an unreadable file attaches nothing).
+ * Reads the image files among `files` and appends them to the draft (UI-060), each fitted by {@link fitImage}
+ * (UI-1081); resolves once they are in (never rejects: an unreadable file attaches nothing).
  */
 async function attachImages(
   files: readonly File[],
@@ -597,7 +602,7 @@ async function attachImages(
   }
 }
 
-/** The most base64 an attached image keeps as it is: pi's own limit for a prompt's image (UI-060). */
+/** The most base64 an attached image keeps as it is: pi's own limit for a prompt's image (UI-1081). */
 const IMAGE_MAX_BASE64 = 4.5 * 1024 * 1024;
 /** The longest side of an image scaled down to fit (pi's). */
 const IMAGE_MAX_SIDE = 2000;
@@ -608,7 +613,7 @@ function base64Length(bytes: number): number {
 }
 
 /**
- * `file`'s type and bytes as attached (UI-060). An image whose base64 is over {@link IMAGE_MAX_BASE64} — a full-screen
+ * `file`'s type and bytes as attached (UI-1081). An image whose base64 is over {@link IMAGE_MAX_BASE64} — a full-screen
  * screenshot easily is — is scaled to fit {@link IMAGE_MAX_SIDE} and re-encoded as PNG, or JPEG if still over: pi would
  * shrink it so anyway, and the message travels in one WebSocket frame of at most `MAX_FRAME_BYTES`. One the browser
  * cannot decode is left as it is, for the daemon to say why it cannot take it.

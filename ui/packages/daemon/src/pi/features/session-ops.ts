@@ -52,10 +52,8 @@ export const sessionOps: ThreadFeature = {
       await session.abort();
       // The user's own `!command` is no run of the agent: pi aborts it apart (DMN-1190).
       session.abortBash();
-      return {
-        steering: steering.map(({ text }) => ({ text })),
-        followUp: followUp.map(({ text }) => ({ text })),
-      };
+      const restored = ({ text, images }: Queued) => (images === undefined ? { text } : { text, images });
+      return { steering: steering.map(restored), followUp: followUp.map(restored) };
     });
     endpoint.handle(SessionOps.queueRemove, async (params) => {
       const { message, queue } = params as QueueEdit;

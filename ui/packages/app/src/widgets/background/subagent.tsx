@@ -1,13 +1,15 @@
 /**
  * A subagent's detail under its row of `omfp:background` (UI-490, UI-491): its kind and use, its transcript in a box
- * titled on its border (UI-187), read incrementally with `thread.subagent_messages` (`fromByte`) whenever its progress
- * changes or on request, and, while it runs, a steer field (`thread.subagent_steer`). Its row keeps Cancel (UI-272).
+ * titled on its border (UI-187), read incrementally with `thread.subagent_messages` (`fromByte`, following each page the
+ * daemon cut at its size cap) whenever its progress changes or on request, and, while it runs, a steer field
+ * (`thread.subagent_steer`). Its row keeps Cancel (UI-272).
  */
 
 import { BorderBox, Button, Icon, Markdown, Message, TextField } from "omfp/kit";
 import {
   appendTranscriptPage,
   EMPTY_TRANSCRIPT,
+  nextTranscriptPage,
   type SubagentRow,
   type SubagentTranscript,
   strings,
@@ -50,11 +52,19 @@ export function SubagentDetail({ threadId, row, id }: SubagentDetailProps): Reac
       return;
     }
     let current = true;
-    call("thread.subagent_messages", { threadId, subagentId, fromByte: nextByte.current }).then((page) => {
-      if (current) {
+    const read = (fromByte: number): void => {
+      call("thread.subagent_messages", { threadId, subagentId, fromByte }).then((page) => {
+        if (!current) {
+          return;
+        }
         setTranscript((latest) => appendTranscriptPage(latest ?? EMPTY_TRANSCRIPT, page));
-      }
-    }, reportError);
+        const next = nextTranscriptPage(page);
+        if (next !== undefined) {
+          read(next);
+        }
+      }, reportError);
+    };
+    read(nextByte.current);
     return () => {
       current = false;
     };

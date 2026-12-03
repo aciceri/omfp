@@ -40,7 +40,7 @@ import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { toErrorBody } from "../../kernel/errors.ts";
 import type { EventLog } from "../../kernel/event-log.ts";
 import { ulid } from "../../kernel/ids.ts";
-import type { ThreadRuntime } from "../../kernel/threads.ts";
+import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { isApprovalMode, rememberApprovalMode } from "../approvals.ts";
 import { admitMessage } from "../threads.ts";
@@ -933,7 +933,8 @@ export class DeclaredJobs {
         this.#engine.kill(runId);
       } else if (running.kind === "prompt") {
         const thread = running.info.threadId === null ? undefined : this.#k.threads.get(running.info.threadId ?? "");
-        if (thread !== undefined && thread.hostState === "running") await thread.call(ThreadMethods.abort, null);
+        if (thread !== undefined && thread.hostState === "running")
+          await thread.call(ThreadMethods.abort, null, LONG_CALL_DEADLINE_MS);
       } else {
         await this.#k.workspaces.call(space.id, WorkspaceMethods.jobStop, { runId } satisfies JobStop);
       }

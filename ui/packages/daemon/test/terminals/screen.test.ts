@@ -2,7 +2,8 @@
 // the visible text and cursor xterm.js would show.
 
 import { expect, test } from "bun:test";
-import { Screen } from "../../src/features/terminals/screen.ts";
+import { MAX_PENDING, Screen } from "../../src/features/terminals/screen.ts";
+import { SCREEN_BUDGET } from "../../src/features/terminals.ts";
 
 function screen(cols: number, rows: number, ...writes: string[]): Screen {
   const created = new Screen(cols, rows);
@@ -86,4 +87,33 @@ test("huge parameters are clamped: a forward tab of 309 nines ends at the last c
   expect(screen(20, 2, `\x1b[${"9".repeat(100_000)}Cx`).contents()).toBe("                   x");
   // A sequence cut short by its length limit still ends at its final byte.
   expect(screen(10, 2, `\x1b[${"1;".repeat(1_000)}mok`).contents()).toBe("ok");
+});
+
+// spec: TRM-202
+test("a chunk of thousands of full-screen clears is processed a budget at a time", () => {
+  const shown = new Screen(400, 200);
+  const clears = "\x1b[2J".repeat(16_384);
+  shown.write(new TextEncoder().encode(`text${clears}end`));
+  // One operation writes at most two full grids beyond the budget.
+  const bound = SCREEN_BUDGET + 2 * 400 * 200;
+  let runs = 0;
+  for (;;) {
+    runs += 1;
+    const done = shown.run(SCREEN_BUDGET);
+    expect(shown.lastWork).toBeLessThanOrEqual(bound);
+    if (done) break;
+  }
+  expect(runs).toBeGreaterThan(1_000);
+  expect(shown.contents()).toBe("    end");
+});
+
+// spec: TRM-202
+test("output the emulator has not caught up with is bounded: the oldest is dropped", () => {
+  const shown = new Screen(80, 24);
+  const chunk = new TextEncoder().encode("\r".repeat(MAX_PENDING));
+  for (let n = 0; n < 3; n++) shown.write(chunk);
+  shown.write(new TextEncoder().encode("\x1b[Hstill works"));
+  expect(shown.run()).toBe(true);
+  expect(shown.lastWork).toBeLessThanOrEqual(MAX_PENDING + 20);
+  expect(shown.contents()).toBe("still works");
 });

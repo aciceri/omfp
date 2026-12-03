@@ -8,6 +8,7 @@
 import type { AvailableModels, Empty } from "@omfp/protocol";
 import type { KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
+import { LONG_CALL_DEADLINE_MS } from "../../kernel/threads.ts";
 import {
   type ModelChoiceState,
   ModelHostMethods,
@@ -42,13 +43,14 @@ export function installThreadModels(k: KernelContext): void {
 
   k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
     const thread = k.threads.require(new Params("thread.models", params).string("threadId"));
-    return (await thread.call(ModelHostMethods.list, null)) as AvailableModels;
+    // Listing checks every provider's login, which may refresh a token over the network.
+    return (await thread.call(ModelHostMethods.list, null, LONG_CALL_DEADLINE_MS)) as AvailableModels;
   });
   k.methods.define("thread.set_model", async (params): Promise<Empty> => {
     const checked = new Params("thread.set_model", params);
     const thread = k.threads.require(checked.string("threadId"));
     const choice = { provider: checked.string("provider"), modelId: checked.string("modelId") };
-    const state = (await thread.call(ModelHostMethods.set, choice)) as ModelChoiceState;
+    const state = (await thread.call(ModelHostMethods.set, choice, LONG_CALL_DEADLINE_MS)) as ModelChoiceState;
     // Switching models may clamp the thinking level: both are kept as the host applied them.
     storeModel.run(thread.id, choice.provider, choice.modelId, state.thinkingLevel);
     return {};

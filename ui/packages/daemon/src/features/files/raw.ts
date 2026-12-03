@@ -6,9 +6,9 @@
  * the same `404`. `?rev=HEAD` serves the file's bytes at `HEAD` of the git working tree holding it.
  */
 
-import { statSync } from "node:fs";
-import { open } from "node:fs/promises";
-import { checkReadable, extension, imageMime, locate, readHead, sha1 } from "./files.ts";
+import { open, stat } from "node:fs/promises";
+import { checkReadable, extension, type FileAtHead, imageMime, locate, readHead } from "./files.ts";
+import { blobStream } from "./git.ts";
 
 /** Bytes read to tell a file's type when its extension does not. */
 const SNIFF = 512;
@@ -126,14 +126,15 @@ function ifRangeHolds(request: Request, tag: string, lastModified: string): bool
   return value.startsWith('"') ? value === tag : value === lastModified;
 }
 
-/** The bytes of a file at `HEAD` (DMN-255), whole, with their hex SHA-1 as strong validator; no ranges. */
-function respondHead(request: Request, bytes: Uint8Array<ArrayBuffer>, shown: string): Response {
-  const tag = `"${sha1(bytes)}"`;
+/** The bytes of a file at `HEAD` (DMN-255), whole and streamed, with their hex SHA-1 as strong validator; no ranges. */
+function respondHead(request: Request, head: FileAtHead): Response {
+  const tag = `"${head.hash}"`;
   const current = (request.headers.get("if-none-match") ?? "").split(",").some((named) => named.trim() === tag);
-  const headers = new Headers({ "content-type": contentType(shown, bytes.subarray(0, SNIFF)) });
+  const headers = new Headers({ "content-type": contentType(head.shown, head.start) });
   sharedHeaders(headers, tag, "none");
   if (current) return new Response(null, { status: 304, headers });
-  return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
+  // Streamed from git a second time: the first pass hashed it for the tag without holding it.
+  return new Response(request.method === "HEAD" ? null : blobStream(head.blob), { status: 200, headers });
 }
 
 /** Answers a request of `<fileBase>/<rest>` for the workspace folder `folderOf(id)`. */
@@ -155,8 +156,8 @@ export async function serveRaw(
   }
   try {
     if (new URL(request.url).searchParams.getAll("rev").includes("HEAD")) {
-      const head = await readHead(folder, path);
-      return head === undefined ? notFound() : respondHead(request, head.bytes, head.shown);
+      const head = await readHead(folder, path, SNIFF);
+      return head === undefined ? notFound() : respondHead(request, head);
     }
     const located = await locate(folder, path);
     await checkReadable(located.full, path);
@@ -168,7 +169,7 @@ export async function serveRaw(
 
 /** `304`, `206`, `416` or `200` for a file on disk (DMN-252, DMN-253), streamed, never held whole. */
 async function respondFile(request: Request, full: string, shown: string): Promise<Response> {
-  const info = statSync(full, { bigint: true });
+  const info = await stat(full, { bigint: true });
   const size = Number(info.size);
   const mtimeMs = Number(info.mtimeMs);
   const tag = `"${info.size.toString(16)}-${info.mtimeNs.toString(16)}"`;

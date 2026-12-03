@@ -19,6 +19,12 @@ const TAB_WIDTH = 8;
 const MAX_PARAM = 65_535;
 /** The longest CSI sequence kept; characters past it are dropped, so no sequence grows without bound. */
 const MAX_CSI = 256;
+/**
+ * The most output kept waiting for the emulator, in characters: past it the oldest waiting output is dropped (the
+ * screen is then only approximate until the program redraws it), so a program writing faster than the emulator's
+ * budget cannot pile up memory.
+ */
+export const MAX_PENDING = 1024 * 1024;
 
 type Grid = string[][];
 
@@ -56,6 +62,12 @@ export class Screen {
   /** The CSI sequence collected so far, after `ESC [`. */
   #csi = "";
   readonly #decoder = new TextDecoder("utf-8", { fatal: false });
+  /** Decoded output not processed yet, oldest first, and how far into the first string processing got. */
+  readonly #pending: string[] = [];
+  #pendingChars = 0;
+  #offset = 0;
+  /** Work done by the current `run`: one unit per character and per cell written. */
+  #work = 0;
 
   constructor(cols: number, rows: number) {
     this.#cols = cols;
@@ -89,10 +101,60 @@ export class Screen {
     return lines.join("\n");
   }
 
-  /** Feeds PTY output. */
+  /** Feeds PTY output and processes all of it (tests; the daemon uses `write` and `run`). */
   process(bytes: Uint8Array): void {
+    this.write(bytes);
+    this.run();
+  }
+
+  /** Queues PTY output for `run`. */
+  write(bytes: Uint8Array): void {
     const text = this.#decoder.decode(bytes, { stream: true });
-    for (const char of text) this.#char(char);
+    if (text === "") return;
+    this.#pending.push(text);
+    this.#pendingChars += text.length;
+    while (this.#pendingChars > MAX_PENDING && this.#pending.length > 1) {
+      const dropped = this.#pending.shift() ?? "";
+      this.#pendingChars -= dropped.length - this.#offset;
+      this.#offset = 0;
+      // The dropped output may have ended inside a sequence.
+      this.#state = "ground";
+      this.#csi = "";
+    }
+  }
+
+  /**
+   * Processes queued output until about `budget` units of work were done (one per character and per cell written; one
+   * operation writes at most two full grids); `true` when nothing is left to process.
+   */
+  run(budget = Number.POSITIVE_INFINITY): boolean {
+    this.#work = 0;
+    for (;;) {
+      const text = this.#pending[0];
+      if (text === undefined) return true;
+      while (this.#offset < text.length) {
+        if (this.#work >= budget) return false;
+        const code = text.codePointAt(this.#offset) ?? 0;
+        const char = code > 0xffff ? text.slice(this.#offset, this.#offset + 2) : (text[this.#offset] as string);
+        this.#offset += char.length;
+        this.#pendingChars -= char.length;
+        this.#work += 1;
+        this.#char(char);
+      }
+      this.#pending.shift();
+      this.#offset = 0;
+    }
+  }
+
+  /** The work the last `run` did. */
+  get lastWork(): number {
+    return this.#work;
+  }
+
+  /** Blank rows, counted as work. */
+  #blank(rows: number): Grid {
+    this.#work += rows * this.#cols;
+    return blankGrid(this.#cols, rows);
   }
 
   /** Resizes the screen, keeping the top-left of what it shows. */
@@ -399,7 +461,7 @@ export class Screen {
 
   /** Shows the alternate screen (`alternate`) or the primary one, clearing the alternate one when `clear`. */
   #switchScreen(alternate: boolean, clear: boolean): void {
-    if (clear) this.#alternate = blankGrid(this.#cols, this.#rows);
+    if (clear) this.#alternate = this.#blank(this.#rows);
     this.#alternateActive = alternate;
     this.#grid = alternate ? this.#alternate : this.#primary;
     this.#wrapPending = false;
@@ -434,14 +496,14 @@ export class Screen {
   #scrollUp(count: number, top = this.#top): void {
     const lines = Math.min(count, this.#bottom - top + 1);
     this.#grid.splice(top, lines);
-    this.#grid.splice(this.#bottom - lines + 1, 0, ...blankGrid(this.#cols, lines));
+    this.#grid.splice(this.#bottom - lines + 1, 0, ...this.#blank(lines));
   }
 
   /** Scrolls the region down by `count` lines: blank lines enter at its top. */
   #scrollDown(count: number, top = this.#top): void {
     const lines = Math.min(count, this.#bottom - top + 1);
     this.#grid.splice(this.#bottom - lines + 1, lines);
-    this.#grid.splice(top, 0, ...blankGrid(this.#cols, lines));
+    this.#grid.splice(top, 0, ...this.#blank(lines));
   }
 
   #insertLines(count: number): void {
@@ -461,6 +523,7 @@ export class Screen {
   #insertCells(count: number): void {
     const row = this.#grid[this.#row] as string[];
     const cells = Math.min(count, this.#cols - this.#col);
+    this.#work += this.#cols;
     row.splice(this.#col, 0, ...new Array<string>(cells).fill(BLANK));
     row.length = this.#cols;
     this.#wrapPending = false;
@@ -469,6 +532,7 @@ export class Screen {
   #deleteCells(count: number): void {
     const row = this.#grid[this.#row] as string[];
     const cells = Math.min(count, this.#cols - this.#col);
+    this.#work += this.#cols;
     row.splice(this.#col, cells);
     row.push(...new Array<string>(cells).fill(BLANK));
     this.#wrapPending = false;
@@ -477,6 +541,7 @@ export class Screen {
   /** Blanks columns `from` (included) to `to` (excluded) of `row`. */
   #fill(row: number, from: number, to: number): void {
     const cells = this.#grid[row] as string[];
+    this.#work += to - from;
     for (let col = from; col < to; col++) cells[col] = BLANK;
   }
 
@@ -511,8 +576,8 @@ export class Screen {
   }
 
   #reset(): void {
-    this.#primary = blankGrid(this.#cols, this.#rows);
-    this.#alternate = blankGrid(this.#cols, this.#rows);
+    this.#primary = this.#blank(this.#rows);
+    this.#alternate = this.#blank(this.#rows);
     this.#grid = this.#primary;
     this.#alternateActive = false;
     this.#row = 0;

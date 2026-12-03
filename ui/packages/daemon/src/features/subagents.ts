@@ -2,8 +2,8 @@
  * Subagents of threads (#396): `thread.subagents`, `thread.subagent_steer` and `thread.subagent_cancel` go to the
  * thread's host (`pi/features/subagents.ts`), which runs them; a thread whose host does not run has no running
  * subagent, and these calls never start it (showing a thread starts nothing, UI-998). `thread.subagent_messages`
- * reads the subagent's own session file (`<sessionDir>/subagents/<id>/*.jsonl`, the newest) from `fromByte`, so a
- * transcript stays readable after its subagent, or its thread's host, ended. Thread hosts ask `subagents.user_dir`
+ * reads the subagent's own session file (`<sessionDir>/subagents/<id>/*.jsonl`, the newest) from `fromByte`, at most
+ * {@link PAGE_BYTES} a page (`more` when it has more, DMN-1189), so a transcript stays readable after its subagent, or its thread's host, ended. Thread hosts ask `subagents.user_dir`
  * where the user's agent definitions are (`<config>/agents`). When a thread's host goes away, its subagents went with
  * it: what its state still shows running ends `aborted` (AGT-390).
  */
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { type AgentMessage, isObject } from "@omfp/core";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
-import type { ThreadRuntime } from "../kernel/threads.ts";
+import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../kernel/threads.ts";
 import {
   type HostCancelParams,
   type HostSteerParams,
@@ -32,9 +32,13 @@ export interface SubagentMessagesPage {
   nextByte: number;
   /** The file is shorter than `fromByte` (it was replaced): the page starts from its beginning. */
   reset?: true;
+  /** The page stopped at {@link PAGE_BYTES}: the file has more from `nextByte`. */
+  more?: true;
 }
 
 const NEWLINE = 0x0a;
+/** At most this many bytes of a transcript are read for one page (DMN-1189). */
+export const PAGE_BYTES = 1024 * 1024;
 
 export function install(k: KernelContext): void {
   k.methods.define(SubagentKernelMethods.userDir, (_params, call): UserAgentsDir => {
@@ -60,7 +64,8 @@ export function install(k: KernelContext): void {
   k.methods.define("thread.subagent_cancel", async (raw) => {
     const { thread, subagentId } = subagentOf(k, new Params("thread.subagent_cancel", raw));
     const cancel: HostCancelParams = { subagentId };
-    await thread.call(SubagentHostMethods.cancel, cancel);
+    // It waits for the subagent and its own children to stop.
+    await thread.call(SubagentHostMethods.cancel, cancel, LONG_CALL_DEADLINE_MS);
     return {};
   });
   // A host that went away took its subagents with it (AGT-390); after the event that says so, not inside it.
@@ -145,20 +150,36 @@ async function subagentMessages(k: KernelContext, raw: unknown): Promise<Subagen
   return await readPage(file, fromByte);
 }
 
-/** The complete lines of `file` from byte `fromByte` (from 0, `reset`, when the file is shorter), as messages. */
-export async function readPage(file: string, fromByte: number): Promise<SubagentMessagesPage> {
+/**
+ * The complete lines of `file` from byte `fromByte` (from 0, `reset`, when the file is shorter) within `pageBytes`, as
+ * messages; `more` when the page stopped there. A line longer than `pageBytes` is left out (DMN-1189).
+ */
+export async function readPage(file: string, fromByte: number, pageBytes = PAGE_BYTES): Promise<SubagentMessagesPage> {
   const blob = Bun.file(file);
-  const reset = fromByte > blob.size;
+  const size = blob.size;
+  const reset = fromByte > size;
   const start = reset ? 0 : fromByte;
-  const bytes = new Uint8Array(await blob.slice(start).arrayBuffer());
+  const bytes = new Uint8Array(await blob.slice(start, start + pageBytes).arrayBuffer());
   const end = bytes.lastIndexOf(NEWLINE) + 1;
+  const skipped = end === 0 && bytes.length === pageBytes;
+  const nextByte = skipped ? ((await lineEnd(blob, start + pageBytes, size, pageBytes)) ?? start) : start + end;
   const messages: AgentMessage[] = [];
   const text = new TextDecoder().decode(bytes.subarray(0, end));
   for (const line of text.split("\n")) {
     const message = lineMessage(line);
     if (message !== undefined) messages.push(message);
   }
-  return { messages, nextByte: start + end, ...(reset ? { reset: true as const } : {}) };
+  const more = start + bytes.length < size && nextByte > start && nextByte < size;
+  return { messages, nextByte, ...(reset ? { reset: true as const } : {}), ...(more ? { more: true as const } : {}) };
+}
+
+/** The byte after the first newline of `blob` (`size` bytes) from `from`, read a page at a time; `undefined` without. */
+async function lineEnd(blob: Blob, from: number, size: number, pageBytes: number): Promise<number | undefined> {
+  for (let at = from; at < size; at += pageBytes) {
+    const newline = new Uint8Array(await blob.slice(at, at + pageBytes).arrayBuffer()).indexOf(NEWLINE);
+    if (newline >= 0) return at + newline + 1;
+  }
+  return undefined;
 }
 
 /** The message of a session line: a `message` entry, except pi's `system` messages; `undefined` otherwise. */

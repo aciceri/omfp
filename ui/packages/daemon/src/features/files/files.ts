@@ -9,13 +9,25 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, linkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { type FileHandle, lstat, open, readlink, realpath, stat } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import {
+  chmod,
+  type FileHandle,
+  link,
+  lstat,
+  open,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile as writeBytes,
+} from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import type { FileContent, FileKind, FileWritten } from "@omfp/protocol";
 import { topLevelFolders } from "../../kernel/workspaces.ts";
 import { RpcFailure } from "../../rpc.ts";
-import { showHead, toplevel } from "./git.ts";
+import { type HeadBlob, headBlob, scanBlob, toplevel } from "./git.ts";
 
 /** Text beyond this many bytes is cut at the last line end before it (DMN-089). */
 export const TEXT_CAP = 2 * 1024 * 1024;
@@ -179,7 +191,12 @@ interface Holder {
  */
 export async function holderOf(located: Located): Promise<Holder | undefined> {
   let dir = dirname(located.full);
-  while (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+  while (
+    !(await stat(dir).then(
+      (info) => info.isDirectory(),
+      () => false,
+    ))
+  ) {
     if (dir === "/") return undefined;
     dir = dirname(dir);
   }
@@ -193,9 +210,9 @@ export async function holderOf(located: Located): Promise<Holder | undefined> {
   return { dir, name, inside };
 }
 
-/** The bytes of a held file at `HEAD` of its repository; `undefined` when `HEAD` does not have them. */
-export function atHead(holder: Holder): Promise<Uint8Array<ArrayBuffer> | undefined> {
-  return showHead(holder.dir, holder.inside);
+/** The blob of a held file at `HEAD` of its repository; `undefined` when `HEAD` does not have it. */
+export function atHead(holder: Holder): Promise<HeadBlob | undefined> {
+  return headBlob(holder.dir, holder.inside);
 }
 
 function isMissing(error: unknown): boolean {
@@ -314,8 +331,11 @@ export async function readFile(
   const compared = kind === "image" || (kind === "text" && scanned.size <= TEXT_CAP);
   // Finding the working tree runs git: a file polled as unchanged skips it unless its `HEAD` is compared.
   const holder = same && (knownHeadHash === undefined || !compared) ? undefined : await holderOf(located);
-  const head = holder !== undefined && compared ? await atHead(holder) : undefined;
-  const headHash = head === undefined ? undefined : sha1(head);
+  const blob = holder !== undefined && compared ? await atHead(holder) : undefined;
+  // The blob is streamed: hashed whole, kept only up to the text cap (one byte more tells a longer one), never for
+  // an image.
+  const head = blob === undefined ? undefined : await scanBlob(blob, kind === "text" ? TEXT_CAP + 1 : 0);
+  const headHash = head?.hash;
   const unchanged = same && (knownHeadHash === undefined || (headHash ?? "") === knownHeadHash);
   const result: FileContent = { path: located.shown, kind, size: scanned.size, hash: scanned.hash };
   if (mime !== undefined) result.mime = mime;
@@ -328,9 +348,10 @@ export async function readFile(
     const [content, truncated] = shownText(scanned.start, scanned.size);
     result.content = content;
     if (truncated) result.truncated = true;
-    if (head !== undefined) {
+    // The `HEAD` text is shown only when it fits the cap, like the working copy's.
+    if (head !== undefined && head.size <= TEXT_CAP) {
       try {
-        result.head = new TextDecoder("utf-8", { fatal: true }).decode(head);
+        result.head = new TextDecoder("utf-8", { fatal: true }).decode(head.start);
       } catch {}
     }
   } else if (kind === "image" && scanned.size <= IMAGE_CAP) {
@@ -341,19 +362,28 @@ export async function readFile(
   return result;
 }
 
+/** A file's blob at `HEAD`, with the hex SHA-1 of its bytes and its first bytes (to tell its type). */
+export interface FileAtHead {
+  blob: HeadBlob;
+  hash: string;
+  start: Uint8Array;
+  /** The path results name. */
+  shown: string;
+}
+
 /**
- * The bytes of the file `path` of the workspace `folder` at `HEAD` of the git working tree holding it (DMN-255,
- * DMN-311), with the path results name; the file need not exist any more. `undefined` for a file `HEAD` lacks or
- * outside every working tree.
+ * The file `path` of the workspace `folder` at `HEAD` of the git working tree holding it (DMN-255, DMN-311): its
+ * blob, read once to hash it (never held whole) and keeping its first `keep` bytes; the file need not exist any more.
+ * `undefined` for a file `HEAD` lacks or outside every working tree.
  */
-export async function readHead(
-  folder: string,
-  path: string,
-): Promise<{ bytes: Uint8Array<ArrayBuffer>; shown: string } | undefined> {
+export async function readHead(folder: string, path: string, keep: number): Promise<FileAtHead | undefined> {
   const located = await locate(folder, path);
   const holder = await holderOf(located);
-  const bytes = holder === undefined ? undefined : await atHead(holder);
-  return bytes === undefined ? undefined : { bytes, shown: located.shown };
+  const blob = holder === undefined ? undefined : await atHead(holder);
+  const scanned = blob === undefined ? undefined : await scanBlob(blob, keep);
+  return blob === undefined || scanned === undefined
+    ? undefined
+    : { blob, hash: scanned.hash, start: scanned.start, shown: located.shown };
 }
 
 /** Where a new file at `full` goes: through links (even dangling ones) to the file they name, in an existing folder. */
@@ -366,7 +396,7 @@ async function newFileTarget(full: string, path: string): Promise<string> {
     target = isAbsolute(link) ? link : join(dirname(target), link);
   }
   const parent = await canonical(dirname(target));
-  if (parent === undefined || !statSync(parent).isDirectory()) throw fail.noFolder(path);
+  if (parent === undefined || !(await stat(parent)).isDirectory()) throw fail.noFolder(path);
   return join(parent, basename(target));
 }
 
@@ -393,10 +423,10 @@ export function writeFile(
       const current = await scan(existing, 0);
       if (expectedHash === undefined) throw fail.changed(`${path} already exists`);
       if (expectedHash !== current.hash) throw fail.changed(`${path} changed on disk since it was read`);
-      replaceFile(existing, bytes, statSync(existing).mode & 0o7777);
+      await replaceFile(existing, bytes, (await stat(existing)).mode & 0o7777);
     } else {
       if (expectedHash !== undefined) throw fail.changed(`${path} no longer exists`);
-      createFile(await newFileTarget(full, path), bytes, path);
+      await createFile(await newFileTarget(full, path), bytes, path);
     }
     return { path: resolved.inside, hash: sha1(bytes), size: bytes.length };
   });
@@ -432,28 +462,28 @@ function temporaryFor(target: string): string {
  * which fails when `target` exists (made by anyone since the check, another process included) instead of replacing
  * it: `conflict`.
  */
-function createFile(target: string, bytes: Uint8Array, path: string): void {
+async function createFile(target: string, bytes: Uint8Array, path: string): Promise<void> {
   const temporary = temporaryFor(target);
   try {
-    writeFileSync(temporary, bytes, { flag: "wx" });
-    linkSync(temporary, target);
+    await writeBytes(temporary, bytes, { flag: "wx" });
+    await link(temporary, target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw fail.changed(`${path} already exists`);
     throw error;
   } finally {
-    rmSync(temporary, { force: true });
+    await rm(temporary, { force: true });
   }
 }
 
 /** Writes `bytes` to a temporary file next to `target` and renames it over it, with `mode`. */
-function replaceFile(target: string, bytes: Uint8Array, mode: number): void {
+async function replaceFile(target: string, bytes: Uint8Array, mode: number): Promise<void> {
   const temporary = temporaryFor(target);
   try {
-    writeFileSync(temporary, bytes, { flag: "wx" });
-    chmodSync(temporary, mode);
-    renameSync(temporary, target);
+    await writeBytes(temporary, bytes, { flag: "wx" });
+    await chmod(temporary, mode);
+    await rename(temporary, target);
   } catch (error) {
-    rmSync(temporary, { force: true });
+    await rm(temporary, { force: true });
     throw error;
   }
 }

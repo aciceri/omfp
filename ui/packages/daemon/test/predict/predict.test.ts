@@ -67,6 +67,37 @@ test("a word the user wrote completes, preferring the word that followed the pre
   });
 });
 
+// spec: DMN-949
+test("only the user's sent prompts teach it, from the prompt history, also after a restart", async () => {
+  await say("please refactor the parser");
+  await say("refactor it");
+  // An agent's message to the thread is not the user typing.
+  // The user's own text spells it with JSON escapes, so only the agent's message has the word.
+  const spelled = String.raw`\u0078ylophone \u0078ylophone \u0078ylophone`;
+  await say(`call thread.prompt {"threadId":"${threadId}","text":"${spelled}"}`);
+  await socket.next("the agent's message", (frame: ServerFrame) => {
+    if (frame.type !== "event") return false;
+    const event = frame.event as {
+      kind: string;
+      event?: { type: string; message?: { role: string; content: unknown } };
+    };
+    return (
+      event.kind === "pi" &&
+      event.event?.type === "message_end" &&
+      JSON.stringify(event.event.message?.content).includes('"xylophone xylophone xylophone"')
+    );
+  });
+  expect(await predict("xylo")).toEqual({ suffix: null });
+  expect(await predict("please refa")).toEqual({ suffix: "ctor" });
+
+  socket.close();
+  await daemon.stop();
+  daemon = await testDaemon({}, daemon);
+  await connect();
+  // The fake host keeps no transcript on disk: what it knows again comes from the store's history.
+  expect(await predict("please refa")).toEqual({ suffix: "ctor" });
+});
+
 // spec: DMN-950
 test("no completion in code, commands, paths or mid-word", () => {
   expect(wordQueryAt("please refa", 11)).toEqual({ prefix: "refa", previous: "please" });

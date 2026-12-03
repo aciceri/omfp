@@ -35,6 +35,11 @@ const DRAIN_MS = 200;
 export const FINISHED_KEPT = 16;
 /** How long a daemon stop waits for its terminals' programs after SIGTERM before it SIGKILLs them. */
 const STOP_GRACE_MS = 2_000;
+/**
+ * Emulator work done per kernel tick for one session (characters and cells written, `Screen.run`): output that costs
+ * more (thousands of full-screen clears in one chunk) is finished over later ticks, so the kernel stays responsive.
+ */
+export const SCREEN_BUDGET = 65_536;
 
 /** One session. */
 interface Session {
@@ -51,6 +56,8 @@ interface Session {
   /** Byte length of each kept scrollback chunk, oldest first. */
   chunkBytes: number[];
   retainedBytes: number;
+  /** A later tick will go on with the screen's queued output. */
+  advancing: boolean;
 }
 
 export function install(k: KernelContext): void {
@@ -97,8 +104,20 @@ export function install(k: KernelContext): void {
     return state;
   };
 
+  /** Runs the session's emulator for one budget; what is left runs on a later tick. */
+  const advance = (session: Session) => {
+    const done = session.screen.run(SCREEN_BUDGET);
+    bump(session);
+    if (done || session.advancing) return;
+    session.advancing = true;
+    setImmediate(() => {
+      session.advancing = false;
+      advance(session);
+    });
+  };
+
   const output = (session: Session, data: Uint8Array) => {
-    session.screen.process(data);
+    session.screen.write(data);
     for (let start = 0; start < data.length; start += READ_CHUNK) {
       const chunk = data.subarray(start, start + READ_CHUNK);
       session.log.push({
@@ -106,7 +125,7 @@ export function install(k: KernelContext): void {
         data: Buffer.from(chunk.buffer, chunk.byteOffset, chunk.length).toString("base64"),
       });
     }
-    bump(session);
+    advance(session);
   };
 
   k.methods.define("terminals.start", (raw, call): TerminalInfo => {
@@ -176,6 +195,7 @@ export function install(k: KernelContext): void {
       waiters: new Set(),
       chunkBytes: [],
       retainedBytes: 0,
+      advancing: false,
     };
     sessions.set(id, session);
     const started = session;

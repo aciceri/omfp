@@ -149,6 +149,11 @@ export function appendTranscriptPage(transcript: SubagentTranscript, page: unkno
   return { messages: [...transcript.messages, ...messages], nextByte: page.nextByte };
 }
 
+/** Where the read after `page` starts when the daemon stopped it at its size cap (`more`); `undefined` otherwise. */
+export function nextTranscriptPage(page: unknown): number | undefined {
+  return isObject(page) && page.more === true && typeof page.nextByte === "number" ? page.nextByte : undefined;
+}
+
 /** One line of a subagent's transcript. */
 export interface TranscriptLine {
   readonly role: "user" | "assistant" | "tool";

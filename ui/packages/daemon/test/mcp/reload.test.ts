@@ -10,7 +10,7 @@ import { cleanup } from "../threads/support.ts";
 afterEach(cleanup);
 
 // spec: DMN-1097
-test("a running subagent, a dialog, a waiting card or a live call holds an MCP restart back", async () => {
+test("a running subagent, a dialog, a waiting card, a live call or a host call holds an MCP restart back", async () => {
   const life = await lifecycle();
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);
@@ -51,6 +51,16 @@ test("a running subagent, a dialog, a waiting card or a live call holds an MCP r
   thread.push({ kind: "live_session", owner: { client: "test", connection: 1 } });
   expect(reloadable(life.k, thread)).toBe(false);
   thread.push({ kind: "live_session", owner: null });
+  expect(reloadable(life.k, thread)).toBe(true);
+
+  // A call of its host in flight (`thread.bash`, a `!command` of the composer): its result would be lost.
+  const held = thread.call("test.hold", null);
+  // The call is in flight once its host is known running: `call` awaited the same `start` first.
+  await thread.start();
+  expect(thread.calls).toBe(1);
+  expect(reloadable(life.k, thread)).toBe(false);
+  await thread.call("test.release", null);
+  await held;
   expect(reloadable(life.k, thread)).toBe(true);
 
   thread.stop();

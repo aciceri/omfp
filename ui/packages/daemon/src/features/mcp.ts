@@ -17,6 +17,7 @@ import { join } from "node:path";
 import type { McpCallResult, McpServers, McpTool, McpTools } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError } from "../kernel/errors.ts";
+import { LONG_CALL_DEADLINE_MS } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { RpcFailure } from "../rpc.ts";
 import { loadPiMcp, type McpCredentialStore, type McpServerConnection } from "./mcp/pi-mcp.ts";
@@ -77,6 +78,7 @@ export function install(k: KernelContext): void {
     const states = (await thread.call(
       McpThreadMethods.reconnect,
       name === undefined ? {} : { name },
+      LONG_CALL_DEADLINE_MS,
     )) as ThreadMcpState;
     const { workspace } = thread;
     return mcpServers(workspace.id, workspace.path, await configOf(workspace), {

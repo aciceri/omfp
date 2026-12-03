@@ -16,12 +16,17 @@ import { hasPendingWork } from "../lifecycle.ts";
 const CHECK_MS = 1_000;
 
 /**
- * Whether a restart loses nothing: the host runs, the agent is settled with no subagent or background job running,
- * no live voice call runs (a stopped process ends it), and nothing waits for the user (a dialog or a waiting card).
+ * Whether a restart loses nothing: the host runs with no call of it in flight (`thread.bash`, a composer `!command`),
+ * the agent is settled with no subagent or background job running, no live voice call runs (a stopped process ends
+ * it), and nothing waits for the user (a dialog or a waiting card).
  */
 export function reloadable(k: KernelContext, thread: ThreadRuntime): boolean {
   return (
-    thread.hostState === "running" && thread.state.live === null && !thread.needsAttention && !hasPendingWork(k, thread)
+    thread.hostState === "running" &&
+    thread.calls === 0 &&
+    thread.state.live === null &&
+    !thread.needsAttention &&
+    !hasPendingWork(k, thread)
   );
 }
 

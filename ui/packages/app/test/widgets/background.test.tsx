@@ -147,25 +147,15 @@ describe("omfp:background", () => {
     expect(within(detail).getByTestId("background-subagent-use").textContent).toBe("task · 1 tool · fake/scripted");
     const reads = () => test.client.callsTo("thread.subagent_messages");
     expect(reads().map((call) => call.params)).toEqual([{ threadId: THREAD, subagentId: "Counter", fromByte: 0 }]);
-    reads()[0]?.resolve({
-      sessionFile: "s",
-      fromByte: 0,
-      nextByte: 400,
-      reset: false,
-      entries: [],
-      messages: [TASK, CALL],
-    });
-    await waitFor(() => expect(within(detail).getAllByTestId("subagent-line").length).toBe(2));
+    // A page the daemon cut at its size cap (`more`) is followed at once.
+    reads()[0]?.resolve({ nextByte: 400, more: true, messages: [TASK, CALL] });
+    await waitFor(() => expect(reads()[1]?.params).toEqual({ threadId: THREAD, subagentId: "Counter", fromByte: 400 }));
+    reads()[1]?.resolve({ nextByte: 520, messages: [ANSWER] });
+    await waitFor(() => expect(within(detail).getAllByTestId("subagent-line").length).toBe(3));
+    expect(reads().length).toBe(2);
     await test.user.click(within(detail).getByTestId("subagent-more"));
-    expect(reads()[1]?.params).toEqual({ threadId: THREAD, subagentId: "Counter", fromByte: 400 });
-    reads()[1]?.resolve({
-      sessionFile: "s",
-      fromByte: 400,
-      nextByte: 520,
-      reset: false,
-      entries: [],
-      messages: [ANSWER],
-    });
+    expect(reads()[2]?.params).toEqual({ threadId: THREAD, subagentId: "Counter", fromByte: 520 });
+    reads()[2]?.resolve({ nextByte: 520, messages: [] });
     await waitFor(() =>
       expect(
         within(detail)

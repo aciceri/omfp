@@ -1,12 +1,13 @@
 /**
  * Word completion in the composer (PRT-226, PRT-227, DMN-949..DMN-951): `prompts.predict_word` completes the word at
- * the caret from a word model of what the user wrote (`predict/ngram.ts`, the role of omp's `ngram` engine): every
- * user message of the daemon's threads, read once on the first request, then each new one as it is sent. It needs no
- * thread, no model and no credential, and answers in microseconds. `prompts.predict_word_feedback` records a shown
+ * the caret from a word model of what the user wrote (`predict/ngram.ts`, the role of omp's `ngram` engine): the
+ * prompts the user sent from a window, as the prompt history keeps them (`history.ts`, at most its newest 1,000). Each
+ * request first learns the prompts recorded since the last one, a bounded read of the store; it never reads a thread's
+ * transcript. It needs no thread, no model and no credential. `prompts.predict_word_feedback` records a shown
  * completion accepted or typed past; the counts are kept in the store and weigh later answers.
  */
 
-import type { AgentMessage } from "@omfp/core";
+import type { Database } from "bun:sqlite";
 import type { Empty, PredictedWord } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
@@ -31,11 +32,23 @@ function textCursor(params: Params): { text: string; cursor: number } {
   return { text, cursor };
 }
 
-/** The text the user wrote in a message; `undefined` for other messages. */
-function userText(message: AgentMessage): string | undefined {
-  if (message.role !== "user") return undefined;
-  if (typeof message.content === "string") return message.content;
-  return (message.content ?? []).flatMap((part) => (part.type === "text" && part.text ? [part.text] : [])).join("\n");
+/**
+ * Learns into `model` the prompts the history recorded after `after` (a rowid: a prompt sent again gets a new one),
+ * oldest first; answers the newest rowid seen. Nothing without the history's table (the feature is not installed).
+ */
+function learnHistory(db: Database, model: WordModel, after: number): number {
+  const table = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prompt_history'").get();
+  if (table === null) return after;
+  let newest = after;
+  for (const { rowid, text } of db
+    .query<{ rowid: number; text: string }, [number]>(
+      "SELECT rowid, text FROM prompt_history WHERE rowid > ? ORDER BY rowid",
+    )
+    .iterate(after)) {
+    model.learn(text);
+    newest = rowid;
+  }
+  return newest;
 }
 
 export function install(k: KernelContext): void {
@@ -54,31 +67,13 @@ export function install(k: KernelContext): void {
      ON CONFLICT (word) DO UPDATE SET accepted = ?2, rejected = ?3`,
   );
 
-  // Messages sent from now on; the ones before come from the transcripts, read once.
-  k.threads.onEvent((_thread, event) => {
-    if (event.kind !== "pi" || event.event.type !== "message_end") return;
-    const text = userText(event.event.message);
-    if (text !== undefined) model.learn(text);
-  });
-  let loaded: Promise<void> | undefined;
-  const load = () => {
-    loaded ??= (async () => {
-      for (const thread of k.threads.list()) {
-        await thread.hydrate();
-        for (const { message } of thread.state.transcript) {
-          const text = userText(message);
-          if (text !== undefined) model.learn(text);
-        }
-      }
-    })();
-    return loaded;
-  };
+  let learned = 0;
 
-  k.methods.define("prompts.predict_word", async (raw): Promise<PredictedWord> => {
+  k.methods.define("prompts.predict_word", (raw): PredictedWord => {
     const { text, cursor } = textCursor(new Params("prompts.predict_word", raw));
     const query = wordQueryAt(text, cursor);
     if (query === undefined) return { suffix: null };
-    await load();
+    learned = learnHistory(db, model, learned);
     return { suffix: model.complete(query) };
   });
   k.methods.define("prompts.predict_word_feedback", (raw): Empty => {

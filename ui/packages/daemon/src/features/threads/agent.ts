@@ -11,7 +11,7 @@
 import type { ThreadSession } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
-import type { ThreadRuntime } from "../../kernel/threads.ts";
+import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
 import { BASH_CALL_DEADLINE_MS, type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
 import { approvalMode } from "../approvals.ts";
 import { admitMessage, noImages } from "../threads.ts";
@@ -34,7 +34,7 @@ export function installAgentMethods(k: KernelContext): void {
   k.methods.define("thread.follow_up", queue("followUp"));
   k.methods.define("thread.abort", async (raw) => {
     const [thread] = threadOf("thread.abort", raw);
-    return await thread.call(SessionOps.abort, null);
+    return await thread.call(SessionOps.abort, null, LONG_CALL_DEADLINE_MS);
   });
   k.methods.define("thread.queue.remove", async (raw) => {
     const [thread, params] = threadOf("thread.queue.remove", raw);
@@ -52,6 +52,7 @@ export function installAgentMethods(k: KernelContext): void {
     return await thread.call(
       SessionOps.compact,
       instructions === undefined || instructions === "" ? {} : { instructions },
+      LONG_CALL_DEADLINE_MS,
     );
   });
   k.methods.define("thread.tree", async (raw) => {
@@ -62,11 +63,16 @@ export function installAgentMethods(k: KernelContext): void {
     const [thread, params] = threadOf("thread.navigate", raw);
     const summarize = params.optionalBoolean("summarize");
     const instructions = params.optionalString("instructions");
-    return await thread.call(SessionOps.navigate, {
-      entryId: params.string("entryId"),
-      ...(summarize === undefined ? {} : { summarize }),
-      ...(instructions === undefined ? {} : { instructions }),
-    });
+    // With `summarize`, the branch left is summarized by the model first.
+    return await thread.call(
+      SessionOps.navigate,
+      {
+        entryId: params.string("entryId"),
+        ...(summarize === undefined ? {} : { summarize }),
+        ...(instructions === undefined ? {} : { instructions }),
+      },
+      LONG_CALL_DEADLINE_MS,
+    );
   });
   k.methods.define("thread.label", async (raw) => {
     const [thread, params] = threadOf("thread.label", raw);

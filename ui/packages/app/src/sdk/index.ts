@@ -291,6 +291,7 @@ export { type SlashRoute, slashAction } from "../vm/slash.ts";
 export {
   appendTranscriptPage,
   EMPTY_TRANSCRIPT,
+  nextTranscriptPage,
   type SubagentRow,
   type SubagentTranscript,
   type TranscriptLine as SubagentLine,

@@ -5,14 +5,15 @@
  * folder; files a thread's tool cards name rank first among candidates that match alike.
  */
 
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { existsSync, realpathSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import type { ThreadState } from "@omfp/core";
 import type { FileCandidate, FileCandidates, FileMatch } from "@omfp/protocol";
 import { topLevelFolders } from "../../kernel/workspaces.ts";
 import { resolve } from "./files.ts";
 import { listFiles } from "./git.ts";
+import { checkAll, TopN } from "./select.ts";
 
 /** At most this many candidates are returned. */
 export const MAX_CANDIDATES = 50;
@@ -127,14 +128,20 @@ function cardPaths(name: string, args: unknown, details: unknown, named: Set<str
   }
 }
 
+/** How many of a thread's latest tool runs and transcript messages are read for the files they name. */
+export const NAMED_SCAN = 1_000;
+
 /**
  * The file paths the tool cards of a thread name: the path of `read`, `edit` and `write`, and each file of `grep`,
- * `glob` and `find` results, as the agent wrote them (relative to the workspace folder or absolute).
+ * `glob` and `find` results, as the agent wrote them (relative to the workspace folder or absolute). Only the latest
+ * {@link NAMED_SCAN} tool runs and transcript messages are read: a ranking hint, bounded work on long threads.
  */
 export function namedFiles(state: ThreadState): Set<string> {
   const named = new Set<string>();
-  for (const run of state.tools) cardPaths(run.tool_name, run.args, field(run.result, "details"), named);
-  for (const { message } of state.transcript) {
+  for (const run of state.tools.slice(-NAMED_SCAN)) {
+    cardPaths(run.tool_name, run.args, field(run.result, "details"), named);
+  }
+  for (const { message } of state.transcript.slice(-NAMED_SCAN)) {
     const role = field(message, "role");
     if (role === "assistant") {
       const blocks = field(message, "content");
@@ -240,30 +247,55 @@ export async function findFile(
     }
   }
   const mentionedPaths = mentionedIn(folder, folders, mentioned);
-  const found: FileCandidate[] = [];
-  for (const file of listed) {
-    const inside = file.repo?.inside;
-    const match =
-      matches(query, file.path, inside) ??
-      (fuzzyQuery !== undefined && fuzzyMatches(fuzzyQuery, file.path) ? "fuzzy" : undefined);
-    if (match === undefined) continue;
-    // A tracked file deleted from the working tree is listed by git but cannot be opened.
-    if (statSync(join(folder, file.path), { throwIfNoEntry: false })?.isFile() !== true) continue;
-    found.push({
-      path: file.path,
-      ...(file.repo === undefined ? {} : { repo: file.repo.name }),
-      match,
-      mentioned: mentionedPaths.has(file.path) || (inside !== undefined && mentionedPaths.has(inside)),
-    });
+  // Files listed but gone (a tracked file deleted from the working tree) are learned while picking the best ones.
+  const missing = new Set<string>();
+  for (;;) {
+    const best = new TopN<FileCandidate>(MAX_CANDIDATES + 1, rank);
+    const seen = new Set<string>();
+    for (const file of listed) {
+      if (seen.has(file.path) || missing.has(file.path)) continue;
+      seen.add(file.path);
+      const inside = file.repo?.inside;
+      const match =
+        matches(query, file.path, inside) ??
+        (fuzzyQuery !== undefined && fuzzyMatches(fuzzyQuery, file.path) ? "fuzzy" : undefined);
+      if (match === undefined) continue;
+      best.offer({
+        path: file.path,
+        ...(file.repo === undefined ? {} : { repo: file.repo.name }),
+        match,
+        mentioned: mentionedPaths.has(file.path) || (inside !== undefined && mentionedPaths.has(inside)),
+      });
+    }
+    // Only the picked files are checked on disk, a few at a time.
+    const files = await checkAll(best.items, (candidate) =>
+      stat(join(folder, candidate.path)).then(
+        (info) => info.isFile(),
+        () => false,
+      ),
+    );
+    const gone = best.items.filter((_, at) => files[at] !== true);
+    for (const candidate of gone) missing.add(candidate.path);
+    // Another pass only when a gone file took the place of one left out.
+    if (gone.length === 0 || best.offered === best.items.length) {
+      const kept = best.items.filter((_, at) => files[at] === true);
+      return { candidates: kept.slice(0, MAX_CANDIDATES), truncated: kept.length > MAX_CANDIDATES };
+    }
   }
-  const depth = (path: string) => path.split("/").length;
-  found.sort(
-    (a, b) =>
-      MATCH_ORDER[a.match] - MATCH_ORDER[b.match] ||
-      Number(b.mentioned) - Number(a.mentioned) ||
-      depth(a.path) - depth(b.path) ||
-      (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+}
+
+/** The candidates' order: match, then the files the thread names, then shallower paths, then by path. */
+function rank(a: FileCandidate, b: FileCandidate): number {
+  return (
+    MATCH_ORDER[a.match] - MATCH_ORDER[b.match] ||
+    Number(b.mentioned) - Number(a.mentioned) ||
+    depth(a.path) - depth(b.path) ||
+    (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   );
-  const unique = found.filter((candidate, at) => at === 0 || found[at - 1]?.path !== candidate.path);
-  return { candidates: unique.slice(0, MAX_CANDIDATES), truncated: unique.length > MAX_CANDIDATES };
+}
+
+function depth(path: string): number {
+  let slashes = 0;
+  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) slashes++;
+  return slashes;
 }

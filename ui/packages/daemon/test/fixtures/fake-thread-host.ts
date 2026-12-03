@@ -112,3 +112,12 @@ endpoint.handle(ThreadMethods.prompt, (params): PromptAccepted => {
 });
 
 endpoint.handle(ThreadMethods.abort, () => null);
+
+// A call that stays in flight until `test.release`, as a long `thread.bash` does.
+let held = Promise.withResolvers<null>();
+endpoint.handle("test.hold", () => held.promise);
+endpoint.handle("test.release", () => {
+  held.resolve(null);
+  held = Promise.withResolvers<null>();
+  return null;
+});

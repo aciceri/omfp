@@ -8,6 +8,7 @@ import type { Client } from "../../../client/src/index.ts";
 import { CRASH_RESUME_NOTICE, RESUME_NOTICE } from "../../src/features/threads/interrupted.ts";
 import type { DaemonOptions } from "../../src/index.ts";
 import { type TestDaemon, until } from "../kernel/support.ts";
+import { SLOW_SUMMARY } from "./faux-ops.ts";
 import { cleanup, client, started, workspaceIds } from "./support.ts";
 
 afterEach(cleanup);
@@ -293,4 +294,16 @@ test("a shell command outlasting the host's call deadline still answers with its
   await until(user, "the composer command's card", () =>
     transcript(user, thread.id).includes("bash sleep 2 && echo again: again"),
   );
+});
+
+// spec: DMN-1076
+test("a compaction outlasting the host's call deadline still answers with its result", async () => {
+  const { user, workspaceId } = await setup(undefined, {
+    timing: { deadlineMs: 1_500, heartbeatMs: 300, maxRestarts: 3, restartWindowMs: 60_000 },
+  });
+  const thread = await answered(user, workspaceId, "long");
+  const compacted = (await user.call("thread.compact", { threadId: thread.id, instructions: SLOW_SUMMARY })) as {
+    summary: string;
+  };
+  expect(compacted.summary).toContain("A slow summary.");
 });

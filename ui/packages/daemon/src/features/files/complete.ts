@@ -3,10 +3,11 @@
  * path with completion even when it runs on another machine.
  */
 
-import { existsSync, statSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { access, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { PathEntry } from "@omfp/protocol";
+import { checkAll, TopN } from "./select.ts";
 
 /** At most this many entries are returned. */
 export const MAX_ENTRIES = 200;
@@ -33,17 +34,41 @@ export async function complete(typed: string, home: string | undefined): Promise
   const [dir, prefix] =
     slash < 0 || typed === "~" ? [text, ""] : [slash === 0 ? "/" : text.slice(0, slash), text.slice(slash + 1)];
   if (!isAbsolute(dir)) return [];
-  const names = await readdir(dir).catch(() => undefined);
-  if (names === undefined) return [];
+  const children = await readdir(dir, { withFileTypes: true }).catch(() => undefined);
+  if (children === undefined) return [];
   const showHidden = prefix.startsWith(".");
+  // Plain files are told apart by their entry, without a check on disk.
+  const candidates = children.filter(
+    (child) => child.name.startsWith(prefix) && (showHidden || !child.name.startsWith(".")) && !child.isFile(),
+  );
+  const byName = (a: Dirent, b: Dirent) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const entries: PathEntry[] = [];
-  for (const name of names) {
-    if (!name.startsWith(prefix) || (name.startsWith(".") && !showHidden)) continue;
-    const path = join(dir, name);
-    // `statSync` follows links.
-    if (statSync(path, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
-    entries.push({ name, path, isGitRoot: existsSync(join(path, ".git")) });
+  // The next names by order, a bounded batch at a time, until enough of them are directories: never every child
+  // sorted, never every child checked on disk.
+  let after: string | undefined;
+  while (entries.length < MAX_ENTRIES) {
+    const batch = new TopN<Dirent>(MAX_ENTRIES, byName);
+    for (const child of candidates) if (after === undefined || child.name > after) batch.offer(child);
+    if (batch.items.length === 0) break;
+    const found = await checkAll(batch.items, async (child) => {
+      const path = join(dir, child.name);
+      // A link counts when it leads to a directory; an entry of unknown type is checked too.
+      const directory =
+        child.isDirectory() ||
+        (await stat(path).then(
+          (info) => info.isDirectory(),
+          () => false,
+        ));
+      if (!directory) return undefined;
+      const isGitRoot = await access(join(path, ".git")).then(
+        () => true,
+        () => false,
+      );
+      return { name: child.name, path, isGitRoot };
+    });
+    for (const entry of found) if (entry !== undefined) entries.push(entry);
+    if (batch.offered <= batch.items.length) break;
+    after = batch.items.at(-1)?.name;
   }
-  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return entries.slice(0, MAX_ENTRIES);
 }

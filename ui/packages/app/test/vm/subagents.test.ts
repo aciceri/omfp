@@ -2,7 +2,13 @@
 
 import { describe, expect, test } from "bun:test";
 import { type AgentMessage, replay } from "@omfp/core";
-import { appendTranscriptPage, EMPTY_TRANSCRIPT, subagentRows, transcriptLines } from "../../src/vm/subagents.ts";
+import {
+  appendTranscriptPage,
+  EMPTY_TRANSCRIPT,
+  nextTranscriptPage,
+  subagentRows,
+  transcriptLines,
+} from "../../src/vm/subagents.ts";
 import { fixtureEvents, isEvent } from "../widgets/chat/fixtures.ts";
 
 const events = fixtureEvents("task_tool_call");
@@ -63,6 +69,13 @@ describe("subagent transcripts", () => {
       nextByte: 90,
     });
     expect(appendTranscriptPage(second, { nope: true })).toBe(second);
+  });
+
+  // spec: UI-081
+  test("a page the daemon cut at its size cap names where the next read starts", () => {
+    expect(nextTranscriptPage({ messages: [], nextByte: 4096, more: true })).toBe(4096);
+    expect(nextTranscriptPage({ messages: [], nextByte: 4096 })).toBeUndefined();
+    expect(nextTranscriptPage({ more: true })).toBeUndefined();
   });
 
   // spec: UI-081

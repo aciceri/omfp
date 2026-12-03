@@ -50,6 +50,14 @@ export interface ThreadWatch {
 /** Events of a thread kept for replay. */
 const THREAD_CAPACITY = 4096;
 
+/**
+ * The deadline of a call of a thread's host that waits on a model, the agent's settling or a user's command (a prompt's
+ * acceptance, which may run an extension command or refresh a login; a compaction; a navigation with a summary; an
+ * abort; a login check; an MCP reconnect): ten minutes, where the host's usual deadline is seconds. A dead host is
+ * caught by its heartbeat, not by this deadline.
+ */
+export const LONG_CALL_DEADLINE_MS = 10 * 60_000;
+
 /** What a thread needs from the kernel. */
 export interface ThreadContext {
   dataDir: string;
@@ -292,7 +300,8 @@ export class ThreadRuntime {
 
   /** Sends a prompt to the thread's host, started first when needed. */
   async prompt(params: PromptParams): Promise<PromptAccepted> {
-    return (await this.call(ThreadMethods.prompt, params)) as PromptAccepted;
+    // Accepting may first run an extension command or refresh the model's login.
+    return (await this.call(ThreadMethods.prompt, params, LONG_CALL_DEADLINE_MS)) as PromptAccepted;
   }
 
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */

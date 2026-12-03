@@ -90,7 +90,7 @@ async function call(
   return JSON.parse(String(frame.message)) as Record<string, unknown>;
 }
 
-// spec: DMN-1231
+// spec: DMN-1236
 test("a session whose debugger let go by itself is gone, and the page's debugger goes with the last session", async () => {
   await connected.promise;
   expect(await next((frame) => "token" in frame)).toEqual({ token: "owner" });

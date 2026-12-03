@@ -1,6 +1,6 @@
 /**
  * What the desktop window decides, without Electron: the URLs it opens (UI-214, PRT-002), where its page may go
- * (DMN-182, UI-678), new windows (UI-047), downloads (UI-791), permissions, its settings (UI-1074), the page zoom
+ * (DMN-182, UI-678), new windows (UI-047), downloads (UI-791), permissions, its settings (UI-1080), the page zoom
  * (UI-281, UI-283), and the page saying why the local daemon did not start (UI-1004).
  */
 
@@ -144,7 +144,7 @@ export function numberedPath(directory: string, name: string, exists: (path: str
 }
 
 /**
- * The folder downloads go to (UI-791, UI-1074): `ui.desktop.downloads` (`~/` in `home`), else the system's (`system`,
+ * The folder downloads go to (UI-791, UI-1080): `ui.desktop.downloads` (`~/` in `home`), else the system's (`system`,
  * Electron's), else `~/Downloads` where the system names none (the XDG lookup answers the home itself then).
  */
 export function downloadsFolder(setting: string | undefined, home: string, system: string): string {
@@ -152,7 +152,7 @@ export function downloadsFolder(setting: string | undefined, home: string, syste
   return resolve(system) === resolve(home) ? join(home, "Downloads") : system;
 }
 
-/** The desktop's settings (UI-1074) with their defaults in place. */
+/** The desktop's settings (UI-1080) with their defaults in place. */
 export interface DesktopConfig {
   /** `ui.desktop.downloads`; `undefined`: the system's folder ({@link downloadsFolder}). */
   downloads: string | undefined;

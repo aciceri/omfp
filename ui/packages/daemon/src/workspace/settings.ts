@@ -228,7 +228,7 @@ function checkUi(value: unknown): UiSettings {
   return ui as UiSettings;
 }
 
-/** `ui.desktop` (UI-1074): each value of its type, `null` for the default. */
+/** `ui.desktop` (UI-1080): each value of its type, `null` for the default. */
 function checkDesktop(value: unknown): DesktopSettings {
   const desktop: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(table(value, "`ui.desktop`"))) {

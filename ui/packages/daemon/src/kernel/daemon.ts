@@ -162,7 +162,7 @@ function serve(
   let connections = 0;
   let unauthenticated = 0;
   const maxUnauthenticated = options.unauthenticatedConnections ?? UNAUTHENTICATED_CONNECTIONS;
-  // A desktop shell on the DevTools relay holds a permit too until its token checked out (DMN-1231).
+  // A desktop shell on the DevTools relay holds a permit too until its token checked out (DMN-1236).
   const relay = new CdpRelay(tokenMatches, {
     releasePermit: () => {
       unauthenticated--;

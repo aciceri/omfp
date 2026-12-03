@@ -259,7 +259,7 @@ test("upgrades beyond the connections waiting for their hello are refused with 5
   third.close();
 });
 
-// spec: DMN-1231
+// spec: DMN-1236
 test("a desktop shell on the DevTools relay holds a permit until its token checked out", async () => {
   const { daemon } = await started({ unauthenticatedConnections: 1 });
   const shellUrl = daemon.url.replace(/\/api\/ws$/, "/api/cdp?role=shell");

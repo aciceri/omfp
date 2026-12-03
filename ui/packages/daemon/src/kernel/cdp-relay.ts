@@ -15,7 +15,7 @@
  *
  * Browsers' pages never connect (a request with an `Origin` is refused): only processes on the daemon's machine do. A
  * shell waiting to say its token holds one of the daemon's permits of connections not yet authenticated, as `/api/ws`'s
- * do before `system.hello` (PRT-001, DMN-1231), and is closed when it has not said it within the same deadline.
+ * do before `system.hello` (PRT-001, DMN-1236), and is closed when it has not said it within the same deadline.
  */
 
 import type { ServerWebSocket } from "bun";

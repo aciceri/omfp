@@ -443,7 +443,7 @@ export type DefineJobParams = {
 export type Density = "compact" | "normal";
 
 /**
- * The desktop app's own settings (UI-1074): where it saves downloads and what its pages may use. An absent value is
+ * The desktop app's own settings (UI-1080): where it saves downloads and what its pages may use. An absent value is
  * the default; they apply to the windows on this daemon, on the machine showing them.
  */
 export type DesktopSettings = {

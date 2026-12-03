@@ -422,7 +422,7 @@ test("downloads land in Downloads, numbered rather than replaced", async () => {
   page.close();
 }, 60_000);
 
-// spec: UI-1074
+// spec: UI-1080
 test("ui.desktop changes the web pages' permissions and the downloads folder at once", async () => {
   const page = await guest();
   const geolocation = `navigator.permissions.query({ name: "geolocation" }).then((status) => status.state)`;
@@ -458,7 +458,7 @@ test("agents drive the widget's page through the daemon's relay", async () => {
   relay.close();
 }, 60_000);
 
-// spec: DMN-1231
+// spec: DMN-1236
 test("a daemon's relay shows only the pages of the windows on that daemon", async () => {
   const other = await startDaemon({
     dataDir: join(home.path, "other"),

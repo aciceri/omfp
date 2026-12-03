@@ -45,7 +45,7 @@ function relay(options: CdpRelayOptions = {}) {
   return { cdp, shell, client, send, close };
 }
 
-// spec: DMN-1231
+// spec: DMN-1236
 test("an agent's client goes to the latest desktop; another one taking over closes it, and tells the former one", () => {
   const { shell, client, send } = relay();
   const first = shell();
@@ -65,7 +65,7 @@ test("an agent's client goes to the latest desktop; another one taking over clos
   expect(first.sent).toHaveLength(3);
 });
 
-// spec: DMN-1231
+// spec: DMN-1236
 test("agents are refused while no desktop serves, and clients go when the serving one leaves", () => {
   const { shell, client, close } = relay();
   expect(client().closed[0]?.code).toBe(1013);
@@ -75,7 +75,7 @@ test("agents are refused while no desktop serves, and clients go when the servin
   expect(agent.closed).toEqual([{ code: 1013, reason: "the desktop window left" }]);
 });
 
-// spec: DMN-1231
+// spec: DMN-1236
 test("a shell gives back its permit once its token checked out or it went, and is closed without one in time", async () => {
   let released = 0;
   const { shell, send, close } = relay({ releasePermit: () => released++, tokenTimeoutMs: 0 });

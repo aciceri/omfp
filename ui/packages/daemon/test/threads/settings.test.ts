@@ -396,7 +396,7 @@ test("a change of the agents settings a host starts with restarts the idle threa
   }
 });
 
-// spec: UI-1074
+// spec: UI-1080
 test("ui.desktop takes a downloads folder, permission lists and the popup wait, merged key by key", () => {
   expect(() => checkSettings({ ui: { desktop: { downloads: "Downloads" } } })).toThrow("ui.desktop.downloads");
   expect(() => checkSettings({ ui: { desktop: { popupWait: 0 } } })).toThrow("ui.desktop.popupWait");

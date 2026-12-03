@@ -5,7 +5,7 @@
  * ever shows web pages off the daemon. A page's `window.open` with window features (a sign-in popup), in a view whose
  * widget opens new windows itself, gets a native view of its own (UI-698): the popup keeps its `window.opener` and
  * the opener a live handle on it; it waits hidden under a token the widget gets with `onOpenWindow` until a
- * placeholder with that `data-popup` adopts it, or `ui.desktop.popupWait` passed (UI-1074). Native views are always on
+ * placeholder with that `data-popup` adopts it, or `ui.desktop.popupWait` passed (UI-1080). Native views are always on
  * top of the page, so while omfp's UI covers one it hides behind a capture of itself (S-16's freeze).
  */
 
@@ -97,7 +97,7 @@ export class Host {
   readonly origin: string;
   /** The system accent (UI-512), when the platform has one. */
   readonly accent: string | undefined;
-  /** The desktop settings of its daemon (UI-1074), as the daemon's index last said them. */
+  /** The desktop settings of its daemon (UI-1080), as the daemon's index last said them. */
   desktop: DesktopConfig = DEFAULT_DESKTOP;
   /** Waiting popups by token, and adopted ones by placeholder. */
   readonly #waiting = new Map<string, Popup>();

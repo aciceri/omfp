@@ -200,15 +200,10 @@ export const chat = {
     loopbackNote:
       "OAuth sign-ins send the browser back to a loopback address (localhost) on the daemon's host: if the daemon " +
       "runs on another machine, finish the last step in a browser on that machine.",
-    /** UI-347 when a URL's sign-in returns to omp's loopback listener: its address can be pasted (UI-761). */
-    relayNote:
+    /** UI-347 when a URL's sign-in returns to a loopback listener: pi's sign-in prompt takes its address. */
+    pasteNote:
       "OAuth sign-ins send the browser back to a loopback address (localhost) on the daemon's host: if the daemon " +
-      "runs on another machine, that last page fails to load. Paste its address below and omfp hands it to pi.",
-    /** The field of a sign-in's callback address (UI-761). */
-    relayLabel: "Paste the address your browser ended on",
-    relayPlaceholder: (callback: string) => `${callback}?code=…`,
-    relayAction: "Send",
-    relayed: "pi got the sign-in",
+      "runs on another machine, that last page fails to load. Paste its address where pi asks for it.",
   },
   composer: {
     label: "Message",

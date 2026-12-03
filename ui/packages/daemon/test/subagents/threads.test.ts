@@ -197,6 +197,7 @@ test("a read-only child refuses what a window sends it; its parent's agent steer
 });
 
 // spec: AGT-421
+// spec: AGT-424
 // spec: AGT-425
 test("an interactive child takes a window's message, and stays once it ended: the user owns it", async () => {
   const { user, workspaceId, folder } = await daemon();
@@ -204,16 +205,34 @@ test("an interactive child takes a window's message, and stays once it ended: th
   user.subscribe(threadTopic(parent.id));
   await until(user, "the child", (model) => children(model, parent.id).length === 1);
   const child = children(user.model, parent.id)[0];
+  const childId = child?.id ?? "";
   expect(child?.readOnly).toBeUndefined();
-  user.subscribe(threadTopic(child?.id ?? ""));
-  await until(user, "the child's gate", (model) => gated(model.thread(child?.id ?? "")?.state));
-  await user.call("thread.follow_up", { threadId: child?.id ?? "", text: "from the user" });
+  user.subscribe(threadTopic(childId));
+  await until(user, "the child's gate", (model) => gated(model.thread(childId)?.state));
+  await user.call("thread.follow_up", { threadId: childId, text: "from the user" });
   writeFileSync(join(folder, "go-open"), "");
   await until(user, "the parent to read the result", (model) =>
     lastReply(model.thread(parent.id)?.state).startsWith("parent saw 1"),
   );
   expect(lastReply(user.model.thread(parent.id)?.state)).toContain("told: from the user");
-  expect(user.model.index.threads.get(child?.id ?? "")?.archivedAt).toBeUndefined();
+  expect(user.model.index.threads.get(childId)?.archivedAt).toBeUndefined();
+  // Its task ended, but the turn the user started runs: archiving the parent is a running-child conflict.
+  await user.call("thread.prompt", { threadId: childId, text: "block again" });
+  await until(
+    user,
+    "the child's second command",
+    (model) =>
+      model
+        .thread(childId)
+        ?.state.tools.some((run) => run.tool_call_id === "call_again" && run.status === "running") === true,
+  );
+  expect(await failure(user.call("threads.archive", { threadId: parent.id }))).toBe("conflict");
+  writeFileSync(join(folder, "go-again"), "");
+  await until(user, "the child's second turn to settle", (model) => {
+    const state = model.thread(childId)?.state;
+    return state?.settled === true && lastReply(state).includes("block again");
+  });
+  await user.call("threads.archive", { threadId: parent.id });
 });
 
 // spec: AGT-324

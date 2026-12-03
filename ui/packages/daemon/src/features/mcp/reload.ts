@@ -5,6 +5,9 @@
  * (a config file edited, an init file or an eval declaring others), the thread's host restarts on the same session
  * once the thread is idle (`reloadable`): at once when it is, else as soon as it gets there. Background jobs wake its
  * agent when they end, so a restart waits for them as the idle reaper does.
+ *
+ * The fingerprint is taken when the host starts (its `starting` event, as the kernel builds its init), never later:
+ * what changes while it starts (a workspace's init files finishing meanwhile) may have missed the host, and restarts it.
  */
 
 import type { KernelContext } from "../../kernel/context.ts";
@@ -39,6 +42,8 @@ export function installReload(
 ): void {
   /** Per running thread, the fingerprint of what its session loaded. */
   const loaded = new Map<string, string>();
+  /** Per starting thread, the fingerprint taken as its host started. */
+  const starting = new Map<string, Promise<string>>();
   /** Threads owing a restart, waiting to be idle. */
   const due = new Set<string>();
   const restarting = new Set<string>();
@@ -56,11 +61,23 @@ export function installReload(
 
   k.threads.onEvent((thread, event) => {
     if (event.kind === "process") {
-      if (event.state.state === "running") {
-        void fingerprint(thread.workspace).then((print) => {
-          if (thread.hostState === "running") loaded.set(thread.id, print);
-        });
-      } else if (event.state.state !== "starting") {
+      const state = event.state.state;
+      if (state === "starting") {
+        const print = fingerprint(thread.workspace);
+        // Its failure is logged once the host runs.
+        void print.catch(() => {});
+        starting.set(thread.id, print);
+      } else if (state === "running") {
+        const print = starting.get(thread.id) ?? fingerprint(thread.workspace);
+        starting.delete(thread.id);
+        void print.then(
+          (value) => {
+            if (thread.hostState === "running") loaded.set(thread.id, value);
+          },
+          (error: unknown) => k.log(`thread ${thread.id}: cannot read its ${what}: ${String(error)}`),
+        );
+      } else {
+        starting.delete(thread.id);
         loaded.delete(thread.id);
         due.delete(thread.id);
       }

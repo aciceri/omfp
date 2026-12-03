@@ -65,13 +65,12 @@ omfp://protocol/methods.
 | `useReportSuccess()` | `report(text)`: a success toast for the result of a user action. |
 | `useAnnounce()` | `announce(message)` for screen readers. |
 | `useConversationActions()` | `{ copy(threadId), copyMessage(view), export(threadId) }`: a conversation as Markdown. |
-| `useUrlActions()` | `{ open(url), copy(url), relay(threadId, pasted) }`. |
+| `useUrlActions()` | `{ open(url), copy(url) }`. |
 | `useSettings()`, `useSetSettings()` | The daemon's effective settings, live; `set(patch)` changes them until restart (omfp://docs/settings). |
 | `callUser(host, method, params?)` | Calls a daemon-wide method of the user's `init.ts` (`user.call`); the method learns this window as its `caller`. |
 | `onThreadSignal(host, threadId, name, listener)` | Hears a plugin's `ctx.threads.signal(threadId, name, data)`: `listener(data)` while this window follows the thread; returns its removal. |
 | `usePathSources()` | `{ complete(path) }` for the kit's `PathField`: directories on the daemon's machine. |
 | `ThreadLink` | `<Markdown text={…} threadLink={ThreadLink} />`: renders `omfp://thread/<id>` links as the chat does. |
-| `OAuthCallbackField` | The "paste the address your browser ended on" field for a loopback OAuth sign-in. |
 
 ## Window keys
 

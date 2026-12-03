@@ -151,6 +151,10 @@ const reply: FauxResponseFactory = (context) => {
     case "spawn interactive":
       return parent(context, { tasks: [{ name: "Open", task: "block open", interactive: true }] });
     case "block open":
+      // Continued by the user after its task ended: "block again" runs a command waiting for `go-again`.
+      if (last?.role === "user" && text(last) === "block again") {
+        return call("bash", { command: "while [ ! -e go-again ]; do sleep 0.05; done; echo again" }, "call_again");
+      }
       return blocked(context, "go-open");
     case "spawn blocked":
       return parent(context, { tasks: [{ name: "Blocked", task: "block" }] });

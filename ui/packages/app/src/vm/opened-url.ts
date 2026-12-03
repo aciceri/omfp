@@ -74,11 +74,11 @@ export function urlHost(url: string): string {
   }
 }
 
-/** The hosts omp's OAuth callback listener answers on, the only ones the daemon relays to (DMN-341). */
+/** The hosts pi's OAuth callback listeners answer on. */
 const LOOPBACK_HOSTS: readonly string[] = ["localhost", "127.0.0.1"];
 
 /**
- * The loopback callback an authorization URL omp opened sends the browser back to (UI-761): its `redirect_uri` when
+ * The loopback callback an authorization URL omp opened sends the browser back to (UI-347): its `redirect_uri` when
  * that is a plain `http` address on `localhost` or `127.0.0.1`, as `http://localhost:<port><path>`; `undefined` for
  * any other URL (a device page, a non-loopback redirect), where pasting the address would not help.
  */

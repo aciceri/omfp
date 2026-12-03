@@ -54,6 +54,7 @@ import { lastAssistantText, SettledTimes, WaitCancels } from "./agents/wait.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import { copyStoredChoice, rememberCreatedChoice, rememberCreatedThinking } from "./auth/models.ts";
 import { agentJobsOf } from "./jobs.ts";
+import { hasPendingWork } from "./lifecycle.ts";
 import { resumedAtStart } from "./threads/interrupted.ts";
 import { checkChildDepth, onWindowMessage, promptThread } from "./threads.ts";
 
@@ -150,16 +151,19 @@ interface Waiter {
 const registries = new WeakMap<KernelContext, Subagents>();
 
 /**
- * The child threads of `threadId` still running (AGT-424): a child `task` started that has not ended, or one an
- * agent's `threads.create` made whose agent works.
+ * The child threads of `threadId` still running (AGT-424): a child `task` started that has not ended, or any child
+ * whose thread has work under way — a `threads.create` child or an interactive child the user continued after its
+ * task ended: its turn runs, a prompt is on its way, it waits for the user, or a background job of its agent runs.
  */
 export function runningChildren(k: KernelContext, threadId: string): ThreadRuntime[] {
   const registry = registries.get(k);
   return k.threads.list().filter((thread) => {
     if (thread.row.parentThreadId !== threadId) return false;
-    const child = registry?.children.get(thread.id);
-    if (child !== undefined) return child.status === null;
-    return thread.state.process.state === "running" && !thread.state.settled;
+    if (registry?.children.get(thread.id)?.status === null) return true;
+    return (
+      thread.state.process.state === "running" &&
+      (hasPendingWork(k, thread) || thread.needsAttention || registry?.inFlight(thread) === true)
+    );
   });
 }
 
@@ -251,6 +255,11 @@ class Subagents {
       this.#closing = true;
       for (const waiters of this.#waiters.values()) for (const waiter of waiters) waiter.resolve(undefined);
     });
+  }
+
+  /** Whether a prompt `thread` accepted is still on its way to settling ({@link SettledTimes.inFlight}). */
+  inFlight(thread: ThreadRuntime): boolean {
+    return this.#settled.inFlight(thread);
   }
 
   /** Creates one child per task of the `task` call and sends each its task (AGT-380, AGT-422). */

@@ -143,6 +143,4 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Logs pi in to a provider; the flow (the URL to open, progress, a code to paste) goes to the calling window as `login_*` window requests (PRT-130, PRT-131).",
   "auth.login_cancel": "Cancels the running login, if any; its `auth.login` fails (PRT-132).",
   "auth.logout": "Removes every credential pi stored for a provider (PRT-133).",
-  "oauth.callback":
-    "Relays the address a browser ended on after an OAuth sign-in pi started (a thread's `/mcp reauth`, else the running login) to pi's loopback callback listener on the daemon's host (PRT-212, DMN-340..DMN-342).",
 };

@@ -68,7 +68,7 @@ describe("opened URLs", () => {
     expect(urlHost("not a url")).toBe("not a url");
   });
 
-  // spec: UI-761
+  // spec: UI-347
   test("an authorization URL names the loopback callback its sign-in returns to; other URLs none", () => {
     const authorize = (redirect: string) =>
       `https://auth.example.com/authorize?state=s1&redirect_uri=${encodeURIComponent(redirect)}`;

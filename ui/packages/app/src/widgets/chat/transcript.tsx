@@ -975,6 +975,6 @@ function rowBody(
     case "system":
       return <SystemRowView cardKey={cardKey} row={content.row} />;
     case "notice":
-      return <NoticeRowView threadId={threadId} cardKey={cardKey} row={content.row} />;
+      return <NoticeRowView cardKey={cardKey} row={content.row} />;
   }
 }

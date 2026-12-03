@@ -245,7 +245,6 @@ export function Login(): ReactNode {
                 ...shown,
                 {
                   key: `${urlKey(current.id)}${id}`,
-                  threadId: undefined,
                   url: asked.url,
                   login: { name: asked.name, instructions: asked.instructions ?? undefined },
                 },
@@ -553,7 +552,6 @@ export function IndexLoginUrlToast(): ReactNode {
     <OpenedUrlToast
       opened={{
         key: `login/index/${url}`,
-        threadId: undefined,
         url,
         login: { name: indexed.name, instructions: indexed.instructions ?? undefined },
       }}

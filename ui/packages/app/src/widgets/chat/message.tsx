@@ -23,7 +23,6 @@ import {
   lastOutputLine,
   loopbackCallback,
   markdownChunks,
-  OAuthCallbackField,
   strings,
   ThreadLink,
   useFileUrl,
@@ -533,11 +532,11 @@ function ToolMeta({ card, exitCode }: { card: Card; exitCode: number | undefined
 }
 
 /** An inline notice row (UI-043); unknown frames expand to their JSON, a compaction to its summary (UI-1074). A
- * command's output and an `open_url` request are cards (UI-345) of thread `threadId`. */
-export function NoticeRowView({ threadId, cardKey, row }: { threadId: string; cardKey: string; row: NoticeRow }) {
+ * command's output and an `open_url` request are cards (UI-345). */
+export function NoticeRowView({ cardKey, row }: { cardKey: string; row: NoticeRow }) {
   const [expanded, setExpanded] = useExpanded(cardKey, false);
   if (row.kind === "command" || row.kind === "open-url") {
-    return <CommandOutputCard threadId={threadId} row={row} />;
+    return <CommandOutputCard row={row} />;
   }
   return (
     <div className="omfp-notice" data-testid="notice" data-kind={row.kind} data-level={row.level}>
@@ -561,12 +560,11 @@ export function NoticeRowView({ threadId, cardKey, row }: { threadId: string; ca
 /**
  * The output of a local slash command (`/dirs`, `/mcp reauth …`) or omp's `open_url` request as a compact card
  * (UI-345): the text as omp wrote it, then each URL omp opened on the daemon's host, selectable with Open and Copy,
- * where an OAuth sign-in returns to (UI-347) and, when it returns to omp's loopback listener, the field its address is
- * pasted into (UI-761).
+ * and where an OAuth sign-in returns to (UI-347): for a loopback callback, that its address goes into pi's prompt.
  */
-function CommandOutputCard({ threadId, row }: { threadId: string; row: NoticeRow }): ReactNode {
+function CommandOutputCard({ row }: { row: NoticeRow }): ReactNode {
   const urls = useUrlActions();
-  const relayable = row.urls.some((url) => loopbackCallback(url) !== undefined);
+  const loopback = row.urls.some((url) => loopbackCallback(url) !== undefined);
   return (
     <section
       className="omfp-notice omfp-command"
@@ -602,11 +600,10 @@ function CommandOutputCard({ threadId, row }: { threadId: string; row: NoticeRow
           >
             {text.notice.copyUrlAction}
           </Button>
-          <OAuthCallbackField threadId={threadId} url={url} />
         </div>
       ))}
       {row.urls.length > 0 && (
-        <p data-testid="loopback-note">{relayable ? text.notice.relayNote : text.notice.loopbackNote}</p>
+        <p data-testid="loopback-note">{loopback ? text.notice.pasteNote : text.notice.loopbackNote}</p>
       )}
     </section>
   );

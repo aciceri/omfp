@@ -70,9 +70,16 @@ export class SettledTimes {
     });
   }
 
-  /** Whether a prompt `thread` accepted is still on its way to settling. */
+  /**
+   * Whether a prompt `thread` accepted is still on its way to settling: one heard through `onPromptAccepted` and not
+   * ended yet, or a message admitted (its `updatedAt` moved) after its last settle by a path that tells no prompt id
+   * (a steer, a job, a live call). A thread's creation moves `updatedAt` too, so a thread used only at its creation
+   * has nothing on its way.
+   */
   inFlight(thread: ThreadRuntime): boolean {
-    return thread.row.updatedAt > (this.#at.get(thread.id) ?? this.#start);
+    if ((this.#prompts.get(thread.id)?.running.size ?? 0) > 0) return true;
+    const { updatedAt, createdAt } = thread.row;
+    return updatedAt > createdAt && updatedAt > (this.#at.get(thread.id) ?? this.#start);
   }
 
   /** Whether `thread` was stopped while a prompt was on its way, and has not started again since. */

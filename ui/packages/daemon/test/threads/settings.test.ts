@@ -154,6 +154,33 @@ test("config values are checked like the Rust daemon's", () => {
   expect(setKey('a = "x # y"\n[ui]\n', "ui", "theme", '"nord"')).toBe('a = "x # y"\n[ui]\ntheme = "nord"\n');
 });
 
+// spec: DMN-1063
+test("a table written inline or with dotted keys is edited where it is, so the file still parses", () => {
+  const inline = '[ui]\nfonts = { prose = "Literata", code = "Commit Mono" } # mine\n';
+  const edited = setKey(inline, "ui.fonts", "prose", '"Iosevka"');
+  expect(edited).toBe('[ui]\nfonts = { prose = "Iosevka", code = "Commit Mono" } # mine\n');
+  expect(parseConfig(edited).settings.ui.fonts).toEqual({ prose: "Iosevka", code: "Commit Mono" });
+  expect(setKey(inline, "ui.fonts", "ui", '"Inter"')).toContain(
+    'fonts = { prose = "Literata", code = "Commit Mono", ui = "Inter" }',
+  );
+
+  const dotted = '[ui]\nfonts.prose = "Literata"\nskin = "boring"\n';
+  expect(setKey(dotted, "ui.fonts", "prose", '"Iosevka"')).toBe('[ui]\nfonts.prose = "Iosevka"\nskin = "boring"\n');
+  const added = setKey(dotted, "ui.fonts", "code", '"Commit Mono"');
+  expect(parseConfig(added).settings.ui).toEqual({ fonts: { prose: "Literata", code: "Commit Mono" }, skin: "boring" });
+
+  const root = 'ui.fonts.prose = "Literata"\n';
+  expect(parseConfig(setKey(root, "ui.fonts", "code", '"Mono"')).settings.ui.fonts).toEqual({
+    prose: "Literata",
+    code: "Mono",
+  });
+  const rootInline = 'ui = { skin = "boring" }\n';
+  expect(parseConfig(setKey(rootInline, "ui", "theme", '"nord"')).settings.ui).toEqual({
+    skin: "boring",
+    theme: "nord",
+  });
+});
+
 // spec: DMN-1073
 test("the user theme is read from the config folder, set with theme.set and served at /theme.css", async () => {
   const dir = configDir('[ui]\ntheme = "matugen"\n');

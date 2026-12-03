@@ -337,3 +337,14 @@ test("aborting a turn ends its omfp_thread_wait at once", async () => {
     return state?.settled === true && run?.status === "failed";
   });
 });
+
+// spec: AGT-345
+test("omfp_thread_wait on a thread created without a prompt answers at once", async () => {
+  const a = await started();
+  const waiter = await newThread(a);
+  const idle = await newThread(a);
+  const [waited] = await callTools(a, waiter, [
+    { name: "omfp_thread_wait", args: { threadId: idle, timeoutSeconds: 3600 } },
+  ]);
+  expect(JSON.parse(waited?.text ?? "")).toMatchObject({ threadId: idle, status: "done" });
+});

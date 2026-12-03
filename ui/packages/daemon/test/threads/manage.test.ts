@@ -94,6 +94,28 @@ test("archived threads older than delete_archived_after are deleted with their s
   expect(kernel.threads.require(kept.id).row.position).toBe(0);
 });
 
+// spec: DMN-1067
+test("thread.session says a thread waiting on a card needs attention, as its summary does", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [workspaceId] = await workspaceIds(user);
+  if (workspaceId === undefined) throw new Error("no workspace");
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId }, title: "card" });
+  expect((await user.call("thread.session", { threadId: thread.id })).needsAttention).toBe(false);
+  // An `omfp_card` call waiting for its answer, with no dialog.
+  kernel.threads.require(thread.id).push({
+    kind: "pi",
+    event: {
+      type: "tool_execution_update",
+      toolCallId: "call_card",
+      toolName: "omfp_card",
+      partialResult: { content: [], details: { status: "waiting" } },
+    },
+  });
+  expect(kernel.threads.require(thread.id).summary().needsAttention).toBe(true);
+  expect((await user.call("thread.session", { threadId: thread.id })).needsAttention).toBe(true);
+});
+
 // spec: DMN-1062
 test("deleting a thread removes it, its session files and its place", async () => {
   const { test: daemon, kernel } = await started();

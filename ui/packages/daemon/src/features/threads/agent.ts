@@ -125,7 +125,8 @@ async function session(thread: ThreadRuntime): Promise<ThreadSession> {
     sessionDir: thread.sessionDir,
     process: state.process,
     settled: state.settled,
-    needsAttention: state.interactions.length > 0,
+    // A pending dialog or an `omfp_card` call waiting for its answer, as the summary says (DMN-911).
+    needsAttention: thread.needsAttention,
     // pi has no per-session folder roots: the workspace folder only.
     roots: [thread.workspace.path],
     ...(sessionId === undefined ? {} : { sessionId }),

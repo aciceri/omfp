@@ -17,10 +17,12 @@ const CHECK_MS = 1_000;
 
 /**
  * Whether a restart loses nothing: the host runs, the agent is settled with no subagent or background job running,
- * and nothing waits for the user (a dialog or a waiting card).
+ * no live voice call runs (a stopped process ends it), and nothing waits for the user (a dialog or a waiting card).
  */
 export function reloadable(k: KernelContext, thread: ThreadRuntime): boolean {
-  return thread.hostState === "running" && !thread.needsAttention && !hasPendingWork(k, thread);
+  return (
+    thread.hostState === "running" && thread.state.live === null && !thread.needsAttention && !hasPendingWork(k, thread)
+  );
 }
 
 export function installReload(k: KernelContext, fingerprint: (workspace: WorkspaceRuntime) => Promise<string>): void {

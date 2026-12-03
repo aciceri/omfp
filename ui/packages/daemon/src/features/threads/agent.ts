@@ -12,7 +12,7 @@ import type { ThreadSession } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
-import { type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
+import { BASH_CALL_DEADLINE_MS, type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
 import { approvalMode } from "../approvals.ts";
 import { admitMessage, noImages } from "../threads.ts";
 import { resume } from "./interrupted.ts";
@@ -80,7 +80,8 @@ export function installAgentMethods(k: KernelContext): void {
   k.methods.define("thread.bash", async (raw) => {
     const [thread, params] = threadOf("thread.bash", raw);
     const excludeFromContext = params.optionalBoolean("excludeFromContext") ?? false;
-    return await thread.call(SessionOps.bash, { command: params.string("command"), excludeFromContext });
+    const command = params.string("command");
+    return await thread.call(SessionOps.bash, { command, excludeFromContext }, BASH_CALL_DEADLINE_MS);
   });
   k.methods.define("thread.commands", async (raw) => {
     const [thread] = threadOf("thread.commands", raw);

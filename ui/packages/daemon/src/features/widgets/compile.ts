@@ -44,11 +44,17 @@ export function isCompiled(path: string): boolean {
   return COMPILED[extname(path)] === true;
 }
 
-/** The file a relative import `specifier` of `from` names: itself, else the first of {@link RESOLVE_EXTENSIONS}. */
-export function resolveRelative(from: string, specifier: string): string | undefined {
+/** The files a relative import `specifier` of `from` may name: itself, then with each of {@link RESOLVE_EXTENSIONS}. */
+export function relativeCandidates(from: string, specifier: string): string[] {
   const path = resolve(dirname(from), specifier.split(/[?#]/)[0] ?? specifier);
-  const candidates = extname(path) === "" ? [path, ...RESOLVE_EXTENSIONS.map((ext) => path + ext)] : [path];
-  return candidates.find((candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true);
+  return extname(path) === "" ? [path, ...RESOLVE_EXTENSIONS.map((ext) => path + ext)] : [path];
+}
+
+/** The file a relative import `specifier` of `from` names: the first of its {@link relativeCandidates} that exists. */
+export function resolveRelative(from: string, specifier: string): string | undefined {
+  return relativeCandidates(from, specifier).find(
+    (candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true,
+  );
 }
 
 /** Parses `widget-exports.json` (`{ "<specifier>": ["name", …] }`); `undefined` when absent or invalid. */
@@ -113,13 +119,17 @@ export class CompileFailure extends Error {
 async function compile(source: Source, exports: Exports | undefined): Promise<string> {
   const { path, display, text } = source;
   const loader = extname(path) === ".jsx" ? "jsx" : extname(path) === ".tsx" ? "tsx" : "ts";
+  const transpiler = new Bun.Transpiler({ loader, trimUnusedImports: false });
   let scanned: { path: string; kind: string }[] = [];
+  // The module as Bun prints it: every statement on its own lines, no comment, no type-only import.
+  let transpiled: string | undefined;
   try {
-    scanned = new Bun.Transpiler({ loader }).scanImports(text);
+    scanned = transpiler.scanImports(text);
+    transpiled = transpiler.transformSync(text);
   } catch {
     // A file the scanner cannot parse: the build below says where.
   }
-  const importError = checkImports(source, scanned, exports);
+  const importError = checkImports(source, scanned, transpiled, exports);
   if (importError !== undefined) throw new CompileFailure(importError);
   const result = await Bun.build({
     entrypoints: [path],
@@ -159,6 +169,7 @@ function messageOf(error: unknown): string {
 function checkImports(
   source: Source,
   scanned: readonly { path: string; kind: string }[],
+  transpiled: string | undefined,
   exports: Exports | undefined,
 ): CompileError | undefined {
   const errors: { offset: number; message: string }[] = [];
@@ -168,7 +179,7 @@ function checkImports(
     const reason = specifierError(source, specifier);
     if (reason !== undefined) errors.push({ offset: offsetOf(source.text, specifier), message: reason });
   }
-  if (exports !== undefined) errors.push(...nameErrors(source.text, exports));
+  if (exports !== undefined && transpiled !== undefined) errors.push(...nameErrors(source.text, transpiled, exports));
   const first = errors.sort((a, b) => a.offset - b.offset)[0];
   if (first === undefined) return undefined;
   const { line, column } = lineColumn(source.text, first.offset);
@@ -193,32 +204,84 @@ function specifierError(source: Source, specifier: string): string | undefined {
 const NAMED_IMPORT =
   /\b(import|export)\s+(?!type\b)((?:[A-Za-z_$][\w$]*\s*,?\s*)?(?:\{[^}]*\})?)\s*from\s*(["'])([^"'\n]+)\3/g;
 
-/** Names imported from import-map modules that the module does not export. */
-function nameErrors(text: string, exports: Exports): { offset: number; message: string }[] {
-  const errors: { offset: number; message: string }[] = [];
-  for (const match of text.matchAll(NAMED_IMPORT)) {
-    const [, keyword, clause = "", , specifier = ""] = match;
+/** {@link NAMED_IMPORT} where a transpiled module's statements start: at the start of a line. */
+const STATEMENT_IMPORT = new RegExp(`^${NAMED_IMPORT.source.slice(2)}`, "gm");
+
+/** A clause's default binding (`""` without one) and the names it takes from the braces (type-only ones left out). */
+function clauseNames(clause: string): { head: string; named: string[] } {
+  const braces = clause.indexOf("{");
+  const head = (braces < 0 ? clause : clause.slice(0, braces)).replace(/,\s*$/, "").trim();
+  if (braces < 0) return { head, named: [] };
+  const named = clause
+    .slice(braces + 1, clause.lastIndexOf("}"))
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((item) => item !== "" && !item.startsWith("type "))
+    .map((item) => item.split(/\s+as\s+/)[0]?.trim() ?? "")
+    .filter((name) => name !== "");
+  return { head, named };
+}
+
+/**
+ * Names imported from import-map modules that the module does not export, read from the `transpiled` module (so
+ * comments, strings and type-only imports of `text` are no imports); placed where `text` imports them.
+ */
+function nameErrors(text: string, transpiled: string, exports: Exports): { offset: number; message: string }[] {
+  const missing: { specifier: string; name: string }[] = [];
+  for (const [, keyword, clause = "", , specifier = ""] of transpiled.matchAll(STATEMENT_IMPORT)) {
     const names = exports.get(specifier);
     if (names === undefined) continue;
+    const { head, named } = clauseNames(clause);
+    if (keyword === "import" && head !== "" && !names.has("default")) missing.push({ specifier, name: "default" });
+    for (const name of named) if (!names.has(name)) missing.push({ specifier, name });
+  }
+  if (missing.length === 0) return [];
+  const code = withoutComments(text);
+  return missing.map(({ specifier, name }) => ({
+    offset: nameOffset(code, specifier, name) ?? offsetOf(text, specifier),
+    message: name === "default" ? `${specifier} has no default export` : `${specifier} has no export named ${name}`,
+  }));
+}
+
+/** Where `code` (comments blanked) first imports `name` (`default`: a default binding too) from `specifier`. */
+function nameOffset(code: string, specifier: string, name: string): number | undefined {
+  const word = new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}(?![\\w$])`);
+  for (const match of code.matchAll(NAMED_IMPORT)) {
+    if (match[4] !== specifier) continue;
     const start = match.index ?? 0;
-    const braces = clause.indexOf("{");
-    const head = (braces < 0 ? clause : clause.slice(0, braces)).replace(/,\s*$/, "").trim();
-    if (keyword === "import" && head !== "" && !names.has("default")) {
-      errors.push({ offset: start, message: `${specifier} has no default export` });
-    }
-    if (braces < 0) continue;
-    for (const entry of clause.slice(braces + 1, clause.lastIndexOf("}")).split(",")) {
-      const item = entry.trim();
-      if (item === "" || item.startsWith("type ")) continue;
-      const name = item.split(/\s+as\s+/)[0]?.trim() ?? "";
-      if (name === "" || names.has(name)) continue;
-      errors.push({
-        offset: start + match[0].indexOf(name, match[0].indexOf("{")),
-        message: name === "default" ? `${specifier} has no default export` : `${specifier} has no export named ${name}`,
-      });
+    const { head, named } = clauseNames(match[2] ?? "");
+    if (name === "default" && match[1] === "import" && head !== "") return start;
+    if (!named.includes(name)) continue;
+    const braces = match[0].indexOf("{");
+    return start + braces + Math.max(0, match[0].slice(braces).search(word));
+  }
+  return undefined;
+}
+
+/** `text` with its comments blanked (line breaks kept), so offsets stay; string and template literals kept whole. */
+function withoutComments(text: string): string {
+  const parts: string[] = [];
+  let kept = 0;
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i];
+    if (char === '"' || char === "'" || char === "`") {
+      let end = i + 1;
+      while (end < text.length && text[end] !== char && (char === "`" || text[end] !== "\n")) {
+        end += text[end] === "\\" ? 2 : 1;
+      }
+      i = end + 1;
+    } else if (char === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      const close = text[i + 1] === "/" ? text.indexOf("\n", i) : text.indexOf("*/", i + 2);
+      const end = close < 0 ? text.length : text[i + 1] === "/" ? close : close + 2;
+      parts.push(text.slice(kept, i), text.slice(i, end).replace(/[^\n]/g, " "));
+      kept = i = end;
+    } else {
+      i += 1;
     }
   }
-  return errors;
+  parts.push(text.slice(kept));
+  return parts.join("");
 }
 
 /** Where the string literal of `specifier` first appears. */

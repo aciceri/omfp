@@ -15,13 +15,14 @@ import { checkWorkspace } from "./agents/check.ts";
 import { type AgentContext, AgentMethods, type ReadUri } from "./agents/contract.ts";
 import { agentNotify, agentOpenFile, notifySend } from "./agents/notify.ts";
 import { readUri } from "./agents/uris.ts";
-import { SettledTimes, threadWait } from "./agents/wait.ts";
+import { SettledTimes, threadWait, WaitCancels } from "./agents/wait.ts";
 
 /** Longest title `set_thread_title` accepts, in characters (DMN-060). */
 export const MAX_TITLE_CHARS = 200;
 
 export function install(k: KernelContext): void {
   const settled = new SettledTimes(k);
+  const cancels = new WaitCancels();
   /** The calling agent's thread; `unauthorized` for anyone else. */
   const agent = (call: CallContext, method: string): string => {
     if (call.principal.kind !== "agent") throw new RpcFailure("unauthorized", `${method} is for a thread's agent`);
@@ -64,8 +65,13 @@ export function install(k: KernelContext): void {
   k.methods.define(AgentMethods.notify, (raw, call) => agentNotify(k, agent(call, AgentMethods.notify), raw));
   k.methods.define(AgentMethods.openFile, (raw, call) => agentOpenFile(k, agent(call, AgentMethods.openFile), raw));
   k.methods.define(AgentMethods.threadWait, (raw, call) =>
-    threadWait(k, settled, agent(call, AgentMethods.threadWait), raw),
+    threadWait(k, settled, cancels, agent(call, AgentMethods.threadWait), raw),
   );
+  k.methods.define(AgentMethods.threadWaitCancel, (raw, call) => {
+    const caller = agent(call, AgentMethods.threadWaitCancel);
+    cancels.cancel(caller, new Params("agents.thread_wait_cancel", raw).string("waitId"));
+    return {};
+  });
 
   k.methods.define(AgentMethods.workspaceCheck, (raw, call) => {
     const thread = k.threads.require(agent(call, AgentMethods.workspaceCheck));

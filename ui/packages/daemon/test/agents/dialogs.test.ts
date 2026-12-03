@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { DialogRequest, ThreadEvent } from "@omfp/core";
+import { EARLY_CANCEL_MS, WaitCancels } from "../../src/features/agents/wait.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { Cards, Dialogs } from "../../src/pi/features/tools/interactions.ts";
 
@@ -83,4 +84,39 @@ test("a card wait whose call was aborted before it began ends at once and waits 
   live.abort();
   expect(await waiting).toBeUndefined();
   expect(() => cards.answer({ toolCallId: "call_2", answer: { kind: "cancel" } })).toThrow("no omfp_card call");
+});
+
+// spec: AGT-345
+test("a thread wait's cancel ends it whether it arrives before or during the wait", () => {
+  const cancels = new WaitCancels();
+  let ended = 0;
+  const during = cancels.register("thread-a", "w1", () => ended++);
+  expect(during.cancelled).toBe(false);
+  cancels.cancel("thread-a", "w1");
+  expect(ended).toBe(1);
+  during.forget();
+  cancels.cancel("thread-a", "w2");
+  expect(cancels.register("thread-a", "w2", () => ended++).cancelled).toBe(true);
+  // Another thread's wait of the same id is not touched.
+  const other = cancels.register("thread-b", "w1", () => ended++);
+  cancels.cancel("thread-a", "w1");
+  expect(other.cancelled).toBe(false);
+  expect(ended).toBe(1);
+});
+
+// spec: AGT-345
+test("a cancel for a wait that already answered expires instead of staying", () => {
+  let now = 0;
+  const cancels = new WaitCancels(() => now);
+  const wait = cancels.register("thread-a", "w1", () => {});
+  wait.forget();
+  cancels.cancel("thread-a", "w1");
+  expect(cancels.pending).toBe(1);
+  now += EARLY_CANCEL_MS + 1;
+  cancels.cancel("thread-a", "w2");
+  expect(cancels.pending).toBe(1);
+  // A wait arriving after its cancel expired runs normally.
+  now += EARLY_CANCEL_MS + 1;
+  expect(cancels.register("thread-a", "w2", () => {}).cancelled).toBe(false);
+  expect(cancels.pending).toBe(0);
 });

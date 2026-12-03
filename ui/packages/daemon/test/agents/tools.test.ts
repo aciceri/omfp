@@ -307,3 +307,33 @@ test("omfp_thread_wait answers stopped when the thread it waits for is stopped m
   const text = await answer(a, waiter, "results: ", before);
   expect(text).toContain('\\"status\\": \\"stopped\\"');
 });
+
+// spec: AGT-345
+test("aborting a turn ends its omfp_thread_wait at once", async () => {
+  const a = await started();
+  const waiter = await newThread(a);
+  const busy = await newThread(a);
+  await prompt(a, busy, JSON.stringify({ calls: [{ name: "omfp_card", args: { widget: "omfp:chat", wait: true } }] }));
+  await until(a.client, "the busy thread's waiting card", (model) =>
+    (model.thread(busy)?.state.tools ?? []).some(
+      (tool) => tool.tool_name === "omfp_card" && tool.partial_result !== null,
+    ),
+  );
+  await prompt(
+    a,
+    waiter,
+    JSON.stringify({ calls: [{ name: "omfp_thread_wait", args: { threadId: busy, timeoutSeconds: 3600 } }] }),
+  );
+  await until(a.client, "the wait to start", (model) =>
+    (model.thread(waiter)?.state.tools ?? []).some(
+      (tool) => tool.tool_name === "omfp_thread_wait" && tool.status === "running",
+    ),
+  );
+  await a.client.call("thread.abort", { threadId: waiter });
+  // Well before the wait's hour: the abort ended it.
+  await until(a.client, "the aborted wait", (model) => {
+    const state = model.thread(waiter)?.state;
+    const run = state?.tools.find((tool) => tool.tool_name === "omfp_thread_wait");
+    return state?.settled === true && run?.status === "failed";
+  });
+});

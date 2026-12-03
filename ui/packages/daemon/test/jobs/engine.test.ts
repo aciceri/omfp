@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createReadStream, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JobEngine } from "../../src/features/jobs/engine.ts";
+import { FINISHED_KEPT, JobEngine } from "../../src/features/jobs/engine.ts";
 import { EventLog } from "../../src/kernel/event-log.ts";
 import { within } from "../kernel/support.ts";
 
@@ -56,6 +56,23 @@ test("jobs.kill reaches a finished job's child left in its group", async () => {
 test("the shutdown kills a finished job's child left in its group", async () => {
   const { jobs, folder } = setup();
   const { died } = await leftover(jobs, folder);
+  await jobs.close();
+  await within("the child to die", died);
+});
+
+// spec: DMN-081
+test("a finished job past the kept history lingers while its leftover runs, and the shutdown still kills it", async () => {
+  const { jobs, folder } = setup();
+  const { id, died } = await leftover(jobs, folder);
+  for (let n = 0; n <= FINISHED_KEPT; n++) {
+    const ended = Promise.withResolvers<void>();
+    const stop = jobs.onEnded(() => ended.resolve());
+    jobs.start({ workspaceId: "w", folder, command: "true" });
+    await within("a quick job to finish", ended.promise);
+    stop();
+  }
+  // Past the 32 kept finished jobs, yet still reachable while its child runs.
+  expect(jobs.get(id)?.finished).toBe(true);
   await jobs.close();
   await within("the child to die", died);
 });

@@ -241,3 +241,42 @@ test("the daemon's scheduler follows its clock option", async () => {
     lastRun: { trigger: "schedule", startedAt: ORIGIN + 5 * 60_000 },
   });
 });
+
+const CODE = `import type { Context } from "@omfp/daemon/workspace";
+
+export default function apply(ctx: Context) {
+  ctx.jobs.define("hang", { run: () => new Promise(() => {}) });
+  ctx.methods.define("crash", () => {
+    setTimeout(() => {
+      throw new Error("the host crashes");
+    }, 0);
+    return null;
+  });
+}
+`;
+
+// spec: DMN-994
+test("a code run ends with its crashed workspace host, and the job runs again", async () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "omfp-jobs-")));
+  folders.push(folder);
+  mkdirSync(join(folder, ".omfp"));
+  writeFileSync(join(folder, ".omfp", "init.ts"), CODE);
+  const { test: daemon, workspaceIds } = await jobsDaemon({
+    workspaces: [folder],
+    workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+  });
+  const c = client(daemon);
+  const workspaceId = workspaceIds[0] ?? "";
+  c.subscribe(jobsTopic(workspaceId));
+  const hang = () => c.model.workspaceJobs.get(workspaceId)?.state.jobs.find((job) => job.name === "hang");
+  await until(c, "the declared job", () => hang() !== undefined);
+  const first = await c.call("jobs.run", { workspaceId, job: "hang" });
+  await until(c, "the run to be running", () => hang()?.status === "running");
+
+  await c.call("workspace.call", { workspaceId, method: "crash", params: {} });
+  await until(c, "the run to end with the host", () => hang()?.lastRun?.id === first.id);
+  expect(hang()?.lastRun).toMatchObject({ status: "failed", reason: "the workspace host exited" });
+  expect(hang()?.status).toBe("idle");
+  const second = await c.call("jobs.run", { workspaceId, job: "hang" });
+  expect(second).toMatchObject({ status: "running" });
+});

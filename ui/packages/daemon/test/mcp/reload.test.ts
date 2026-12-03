@@ -10,7 +10,7 @@ import { cleanup } from "../threads/support.ts";
 afterEach(cleanup);
 
 // spec: DMN-1097
-test("a running subagent, a dialog or a waiting card holds an MCP restart back", async () => {
+test("a running subagent, a dialog, a waiting card or a live call holds an MCP restart back", async () => {
   const life = await lifecycle();
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);
@@ -45,6 +45,12 @@ test("a running subagent, a dialog or a waiting card holds an MCP restart back",
   });
   expect(reloadable(life.k, thread)).toBe(false);
   thread.push({ kind: "interaction_cancelled", id: "dialog" });
+  expect(reloadable(life.k, thread)).toBe(true);
+
+  // A stopped process ends a live voice call.
+  thread.push({ kind: "live_session", owner: { client: "test", connection: 1 } });
+  expect(reloadable(life.k, thread)).toBe(false);
+  thread.push({ kind: "live_session", owner: null });
   expect(reloadable(life.k, thread)).toBe(true);
 
   thread.stop();

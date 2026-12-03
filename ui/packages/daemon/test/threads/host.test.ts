@@ -45,8 +45,11 @@ async function answered(user: Client, workspaceId: string, prompt: string): Prom
   return thread;
 }
 
-async function setup(reuse?: TestDaemon): Promise<{ daemon: TestDaemon; user: Client; workspaceId: string }> {
-  const { test: daemon } = await started(REAL, reuse);
+async function setup(
+  reuse?: TestDaemon,
+  overrides: Partial<DaemonOptions> = {},
+): Promise<{ daemon: TestDaemon; user: Client; workspaceId: string }> {
+  const { test: daemon } = await started({ ...REAL, ...overrides }, reuse);
   const user = client(daemon);
   const [workspaceId] = await workspaceIds(user);
   if (workspaceId === undefined) throw new Error("no workspace");
@@ -272,4 +275,22 @@ test("a thread restarts, compacts, reports its model, and cannot move while it w
     .call("threads.reorder", { threadId: working.id, workspaceId: other ?? "" })
     .catch((error) => error);
   expect(String(refused)).toContain("cannot move now");
+});
+
+// spec: DMN-1066
+test("a shell command outlasting the host's call deadline still answers with its result", async () => {
+  const { user, workspaceId } = await setup(undefined, {
+    timing: { deadlineMs: 1_500, heartbeatMs: 300, maxRestarts: 3, restartWindowMs: 60_000 },
+  });
+  const thread = await answered(user, workspaceId, "hello");
+  const result = (await user.call("thread.bash", { threadId: thread.id, command: "sleep 2 && echo slow" })) as {
+    output: string;
+    exitCode: number;
+  };
+  expect(result).toMatchObject({ exitCode: 0, output: "slow\n" });
+  const prompted = await user.call("thread.prompt", { threadId: thread.id, text: "!sleep 2 && echo again" });
+  expect(prompted.agentInvoked).toBe(false);
+  await until(user, "the composer command's card", () =>
+    transcript(user, thread.id).includes("bash sleep 2 && echo again: again"),
+  );
 });

@@ -100,10 +100,63 @@ export class SettledTimes {
   }
 }
 
-/** Runs one wait of thread `caller`'s agent. */
+/** How long a cancel that found no running wait is kept for a wait still on its way. */
+export const EARLY_CANCEL_MS = 60_000;
+
+/**
+ * The running waits by caller and `waitId`, so an aborted `omfp_thread_wait` ends its kernel wait at once
+ * (`agents.thread_wait_cancel`). A cancel that finds no running wait is kept for {@link EARLY_CANCEL_MS}, for a wait
+ * still on its way to the kernel; one for a wait that already answered expires with it, so none is kept for good.
+ */
+export class WaitCancels {
+  readonly #running = new Map<string, () => void>();
+  /** Cancels that found no running wait, with when they arrived, oldest first. */
+  readonly #early = new Map<string, number>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  /** Ends wait `waitId` of thread `caller`, now or as soon as it starts (within {@link EARLY_CANCEL_MS}). */
+  cancel(caller: string, waitId: string): void {
+    const key = `${caller} ${waitId}`;
+    const end = this.#running.get(key);
+    if (end !== undefined) {
+      end();
+      return;
+    }
+    this.#expire();
+    this.#early.delete(key);
+    this.#early.set(key, this.now());
+  }
+
+  /** Registers `end` for wait `waitId`; `cancelled` when a cancel came first. `forget` removes it. */
+  register(caller: string, waitId: string, end: () => void): { cancelled: boolean; forget(): void } {
+    this.#expire();
+    const key = `${caller} ${waitId}`;
+    if (this.#early.delete(key)) return { cancelled: true, forget: () => {} };
+    this.#running.set(key, end);
+    return { cancelled: false, forget: () => this.#running.delete(key) };
+  }
+
+  /** How many cancels are kept for waits not started (for tests). */
+  get pending(): number {
+    return this.#early.size;
+  }
+
+  /** Drops the early cancels older than {@link EARLY_CANCEL_MS}. */
+  #expire(): void {
+    const oldest = this.now() - EARLY_CANCEL_MS;
+    for (const [key, at] of this.#early) {
+      if (at > oldest) break;
+      this.#early.delete(key);
+    }
+  }
+}
+
+/** Runs one wait of thread `caller`'s agent; a cancel of its `waitId` ends it with `timeout`. */
 export async function threadWait(
   k: KernelContext,
   settled: SettledTimes,
+  cancels: WaitCancels,
   caller: string,
   raw: unknown,
 ): Promise<ThreadWaitAnswer> {
@@ -119,6 +172,7 @@ export async function threadWait(
     throw params.invalid("`promptId` must be a non-empty string");
   }
   const promptId = typeof rawPromptId === "string" ? rawPromptId.trim() : undefined;
+  const waitId = params.optionalString("waitId");
   const seconds = params.raw("timeoutSeconds") ?? DEFAULT_TIMEOUT_SECONDS;
   if (!Number.isInteger(seconds) || (seconds as number) < 1 || (seconds as number) > MAX_TIMEOUT_SECONDS) {
     throw params.invalid(`\`timeoutSeconds\` must be an integer from 1 to ${MAX_TIMEOUT_SECONDS}`);
@@ -139,6 +193,9 @@ export async function threadWait(
   const now = status(thread, settled, promptId);
   if (now !== undefined) return answer(now);
   const { promise, resolve } = Promise.withResolvers<ThreadWaitAnswer>();
+  const registered =
+    waitId === undefined ? undefined : cancels.register(caller, waitId, () => resolve(answer("timeout")));
+  if (registered?.cancelled) return answer("timeout");
   const stop = k.threads.onEvent((changed) => {
     if (changed.id !== threadId) return;
     const reached = status(thread, settled, promptId);
@@ -150,6 +207,7 @@ export async function threadWait(
   } finally {
     stop();
     clearTimeout(timer);
+    registered?.forget();
   }
 }
 

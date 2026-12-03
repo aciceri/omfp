@@ -265,6 +265,11 @@ export class JobEngine {
   readonly #jobs = new Map<string, Entry>();
   /** The finished jobs of each workspace, oldest first. */
   readonly #finished = new Map<string, string[]>();
+  /**
+   * Finished jobs past their workspace's kept history whose group still has members: kept (killable, followed,
+   * killed at shutdown) until the group empties.
+   */
+  readonly #lingering = new Set<string>();
   readonly #outputListeners = new Set<(job: Job) => void>();
   readonly #endListeners = new Set<(job: Job) => void>();
   #closed = false;
@@ -451,7 +456,10 @@ export class JobEngine {
     for (const listener of [...this.#outputListeners]) listener(entry);
   }
 
-  /** Keeps `entry` among its workspace's finished jobs, forgetting the oldest beyond {@link FINISHED_KEPT}. */
+  /**
+   * Keeps `entry` among its workspace's finished jobs, forgetting the oldest beyond {@link FINISHED_KEPT} — unless
+   * processes it left still run in its group: it lingers until they end (DMN-081).
+   */
   #keepFinished(entry: Entry): void {
     // A job forgotten meanwhile (replaced) stays forgotten.
     if (this.#jobs.get(entry.id) !== entry) return;
@@ -460,7 +468,12 @@ export class JobEngine {
     this.#finished.set(entry.workspaceId, finished);
     while (finished.length > FINISHED_KEPT) {
       const oldest = finished.shift();
-      if (oldest !== undefined) this.#jobs.delete(oldest);
+      if (oldest !== undefined) this.#lingering.add(oldest);
+    }
+    for (const id of this.#lingering) {
+      if (this.#jobs.get(id)?.groupAlive() === true) continue;
+      this.#lingering.delete(id);
+      this.#jobs.delete(id);
     }
   }
 
@@ -468,6 +481,7 @@ export class JobEngine {
     const entry = this.#jobs.get(id);
     if (entry === undefined) return;
     this.#jobs.delete(id);
+    this.#lingering.delete(id);
     const finished = this.#finished.get(entry.workspaceId);
     if (finished !== undefined) {
       const at = finished.indexOf(id);

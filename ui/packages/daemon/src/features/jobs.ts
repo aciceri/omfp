@@ -87,6 +87,7 @@ export function install(k: KernelContext): void {
     if (name === WorkspaceNotices.registry) declared.apply(workspace.id, payload as Registry);
     else declared.hostNotice(workspace.id, name, payload);
   });
+  k.workspaces.onHostExited((workspace) => declared.hostExited(workspace.id));
   k.workspaces.onRemoved((workspace) => {
     declared.removeWorkspace(workspace.id).catch((error: unknown) => {
       k.log(`jobs: cannot tear down the jobs of workspace ${workspace.name}: ${String(error)}`);

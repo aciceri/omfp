@@ -335,16 +335,33 @@ export class DeclaredJobs {
       space.runs.get(runId)?.virtual?.line(text);
     } else if (name === "workspace.job_ended") {
       const ended = payload as JobEnded;
-      const running = space.runs.get(ended.runId);
-      if (running?.virtual === undefined) return;
-      if (ended.error === undefined) {
-        this.#finish(space, ended.runId, "succeeded", null, running.virtual.end(0, false));
-      } else {
-        const killed = running.kill !== undefined;
-        const exit = running.virtual.end(null, killed);
-        this.#finish(space, ended.runId, killed ? "killed" : "failed", killed ? null : ended.error, exit);
-      }
+      this.#codeEnded(space, ended.runId, ended.error);
     }
+  }
+
+  /**
+   * The workspace's host went away (DMN-994): the code runs it executed ended with it, `failed` (`killed` when the
+   * daemon was stopping them), so a service restarts per its policy and the job can run again.
+   */
+  hostExited(workspaceId: string): void {
+    const space = this.#spaces.get(workspaceId);
+    if (space === undefined) return;
+    for (const [runId, running] of [...space.runs]) {
+      if (running.kind === "run") this.#codeEnded(space, runId, "the workspace host exited");
+    }
+  }
+
+  /** A code run ended: returned (`error` undefined), threw, or was aborted or lost (`error`). */
+  #codeEnded(space: Space, runId: string, error: string | undefined): void {
+    const running = space.runs.get(runId);
+    if (running?.virtual === undefined) return;
+    if (error === undefined) {
+      this.#finish(space, runId, "succeeded", null, running.virtual.end(0, false));
+      return;
+    }
+    const killed = running.kill !== undefined;
+    const exit = running.virtual.end(null, killed);
+    this.#finish(space, runId, killed ? "killed" : "failed", killed ? null : error, exit);
   }
 
   /** Tears the workspace's jobs down and forgets their runs and state (DMN-329). */

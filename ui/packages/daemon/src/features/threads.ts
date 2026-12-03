@@ -23,7 +23,7 @@ import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
-import { SessionOps } from "../pi/features/session-ops/api.ts";
+import { BASH_CALL_DEADLINE_MS, SessionOps } from "../pi/features/session-ops/api.ts";
 import { RpcFailure } from "../rpc.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import { recordPrompt } from "./history.ts";
@@ -189,7 +189,8 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
   const command = bash?.[2]?.trim() ?? "";
   if (bash !== null && command !== "") {
     // The user's `!command`, run in the session as pi's interactive mode runs it; no turn of the agent.
-    await thread.call(SessionOps.bash, { command, excludeFromContext: bash[1] === "!!" });
+    // It answers once the command ended, however long it runs.
+    await thread.call(SessionOps.bash, { command, excludeFromContext: bash[1] === "!!" }, BASH_CALL_DEADLINE_MS);
     recordPrompt(k, call, thread, text);
     return { agentInvoked: false, promptId: crypto.randomUUID() };
   }

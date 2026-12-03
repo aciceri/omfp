@@ -49,6 +49,8 @@ export class LiveCall {
   #muted = false;
   #ended = false;
   #delegation: string | undefined;
+  /** The transcript's length when the running delegation was sent: its answer comes after. */
+  #delegatedAt = 0;
   #silence: Timer | undefined;
   readonly #lines: Record<Role, { text: string; final: boolean; turn: number }> = {
     user: { text: "", final: false, turn: 0 },
@@ -159,6 +161,7 @@ export class LiveCall {
   #delegate(id: string, request: string): void {
     if (request === "") return;
     this.#delegation = id;
+    this.#delegatedAt = this.thread.state.transcript.length;
     this.#heard();
     this.#refreshPhase();
     const busy = !this.thread.state.settled;
@@ -184,9 +187,17 @@ export class LiveCall {
       const progress = assistantText(pi.message.content);
       if (progress !== "") for (const chunk of chunkContext(progress)) this.#append(chunk, "commentary");
     } else if (pi.type === "agent_settled") {
-      const last = this.thread.state.transcript.findLast((entry) => entry.message.role === "assistant")?.message;
+      // Nothing more comes for this delegation: the voice always gets an answer, a failure's reason without text.
+      const last = this.thread.state.transcript
+        .slice(this.#delegatedAt)
+        .findLast((entry) => entry.message.role === "assistant")?.message;
       const text = last?.role === "assistant" ? assistantText(last.content) : "";
       if (text !== "") this.#final(text);
+      else if (pi.aborted || (last?.role === "assistant" && last.stopReason === "aborted")) {
+        this.#final("The agent's work was cancelled before it answered.");
+      } else if (last?.role === "assistant" && last.stopReason === "error") {
+        this.#final(`The agent failed before it answered: ${last.errorMessage ?? "unknown error"}`);
+      } else this.#final("The agent finished without an answer.");
     }
   }
 

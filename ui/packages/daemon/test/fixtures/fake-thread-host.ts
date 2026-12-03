@@ -6,6 +6,8 @@
  *
  * - `crash`: the host throws at its top level right after accepting, as a crashing worker does;
  * - `refuse`: the host refuses the prompt with `omp_error`;
+ * - `fail silently`: the reply is an empty assistant message that failed (`stopReason: "error"`), as a provider error
+ *   before any text;
  * - `eval <code>`: the host runs `<code>` through the kernel's `kernel.workspace_eval` and says its output;
  * - `call <method> <JSON params>`: the host calls the protocol method through `kernel.call` and says its result as
  *   JSON, or `error <code>: <message>`.
@@ -72,12 +74,21 @@ async function reply(text: string): Promise<string> {
 async function run(text: string): Promise<void> {
   const said = await reply(text);
   const user = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 1 };
-  const assistant = {
-    role: "assistant" as const,
-    content: [{ type: "text" as const, text: said }],
-    stopReason: "stop" as const,
-    timestamp: 2,
-  };
+  const assistant =
+    text === "fail silently"
+      ? {
+          role: "assistant" as const,
+          content: [],
+          stopReason: "error" as const,
+          errorMessage: "provider exploded",
+          timestamp: 2,
+        }
+      : {
+          role: "assistant" as const,
+          content: [{ type: "text" as const, text: said }],
+          stopReason: "stop" as const,
+          timestamp: 2,
+        };
   pi({ type: "agent_start" });
   pi({ type: "message_start", message: user });
   pi({ type: "message_end", message: user });

@@ -15,6 +15,10 @@ const BLANK = " ";
 /** The cell right of a wide character. */
 const WIDE_TAIL = "";
 const TAB_WIDTH = 8;
+/** The largest CSI parameter taken (xterm's); larger ones count as this. */
+const MAX_PARAM = 65_535;
+/** The longest CSI sequence kept; characters past it are dropped, so no sequence grows without bound. */
+const MAX_CSI = 256;
 
 type Grid = string[][];
 
@@ -130,7 +134,7 @@ export class Screen {
           this.#state = "ground";
           this.#dispatch(this.#csi, char);
         } else {
-          this.#csi += char;
+          if (this.#csi.length < MAX_CSI) this.#csi += char;
         }
         return;
       case "string":
@@ -270,9 +274,10 @@ export class Screen {
     // Intermediates (SP … /) make another sequence (e.g. `CSI SP q`, cursor style): ignored.
     if (/[\x20-\x2f]/.test(body)) return;
     const params = body === "" ? [] : body.split(";").map((part) => Number.parseInt(part.split(":")[0] ?? "", 10));
+    // A parameter is at most 65535, as xterm takes it: a huge one (`Infinity` past 308 digits) cannot stall the parser.
     const arg = (index: number, fallback = 1) => {
       const value = params[index];
-      return value === undefined || Number.isNaN(value) || value === 0 ? fallback : value;
+      return value === undefined || Number.isNaN(value) || value === 0 ? fallback : Math.min(value, MAX_PARAM);
     };
     if (marker === "?") {
       if (final === "h" || final === "l") this.#privateModes(params, final === "h");
@@ -312,7 +317,7 @@ export class Screen {
         this.#moveTo(arg(0) - 1, arg(1) - 1);
         break;
       case "I":
-        for (let tabs = arg(0); tabs > 0; tabs--) this.#control(0x09);
+        this.#moveTo(this.#row, (Math.floor(this.#col / TAB_WIDTH) + arg(0)) * TAB_WIDTH);
         break;
       case "Z":
         this.#moveTo(this.#row, Math.max(0, (Math.ceil(this.#col / TAB_WIDTH) - arg(0)) * TAB_WIDTH));

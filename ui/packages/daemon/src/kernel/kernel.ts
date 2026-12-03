@@ -75,6 +75,7 @@ export class Kernel implements KernelContext {
   /** Summary fields of features (`ThreadRegistry.extend`). */
   readonly #summaryParts: ((thread: ThreadRuntime) => Partial<ThreadSummary>)[] = [];
   readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
+  readonly #hostExitListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
   #started = false;
 
@@ -187,6 +188,9 @@ export class Kernel implements KernelContext {
         }),
       notice: (from, name, payload) => {
         for (const listener of [...this.#noticeListeners]) listener(from, name, payload);
+      },
+      exited: (from) => {
+        for (const listener of [...this.#hostExitListeners]) listener(from);
       },
     });
     this.#workspaces.set(row.id, workspace);
@@ -477,6 +481,12 @@ export class Kernel implements KernelContext {
         removedListeners.add(listener);
         return () => {
           removedListeners.delete(listener);
+        };
+      },
+      onHostExited: (listener) => {
+        this.#hostExitListeners.add(listener);
+        return () => {
+          this.#hostExitListeners.delete(listener);
         };
       },
     };

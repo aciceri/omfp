@@ -22,6 +22,8 @@ export const AgentMethods = {
   openFile: "agents.open_file",
   /** `ThreadWait` → `ThreadWaitAnswer`: waits until another thread is done (`omfp_thread_wait`). */
   threadWait: "agents.thread_wait",
+  /** `{ waitId }` → `{}`: ends the caller's `agents.thread_wait` call `waitId` now (its tool call was aborted). */
+  threadWaitCancel: "agents.thread_wait_cancel",
   /** `{ workspaceId? }` → `{ text }`: checks the workspace's init files and widgets (`omfp_workspace_check`). */
   workspaceCheck: "agents.workspace_check",
 } as const;
@@ -65,6 +67,8 @@ export interface ThreadWait {
   threadId: string;
   promptId?: string;
   timeoutSeconds?: number;
+  /** Names the wait so `agents.thread_wait_cancel` can end it. */
+  waitId?: string;
 }
 
 /** What `omfp_thread_wait` answers (AGT-043). */

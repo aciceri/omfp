@@ -70,6 +70,12 @@ export const TITLE_TIMEOUT_MS = 120_000;
 /** The kernel's deadline of `session.title`: the model call's, plus room for the answer to come back. */
 export const TITLE_CALL_DEADLINE_MS = TITLE_TIMEOUT_MS + 10_000;
 
+/**
+ * The kernel's deadline of `session.bash`: a day. The user's command answers once it ends, which may take far longer
+ * than a host's usual call deadline (a build); a dead host is caught by its heartbeat, not by this deadline.
+ */
+export const BASH_CALL_DEADLINE_MS = 24 * 60 * 60_000;
+
 /** The system prompt of a title (port of the Rust daemon's `titles::TITLE_INSTRUCTIONS`). */
 export const TITLE_INSTRUCTIONS =
   "You name conversations with a coding agent. The input is either the first message or the current title, earlier " +

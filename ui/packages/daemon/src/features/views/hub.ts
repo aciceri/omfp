@@ -25,11 +25,11 @@
  * Files are served at `<widgetBase>/<scope>/<name>/<version>/<absolute path>` (the scope's folders only: the workspace
  * folder, the user init file's folder and the folders of the declared modules), TypeScript and JSX compiled
  * (`compile.ts`), so relative imports resolve in the browser like on disk, anywhere in those folders. The topics and
- * the user scope's version follow the files: every folder holding a file of a module graph is watched, and a change
- * publishes the new versions.
+ * the user scope's version follow the files: every folder holding a file of a module graph, or one a missing relative
+ * import names, is watched, and a change publishes the new versions.
  */
 
-import { type FSWatcher, watch } from "node:fs";
+import { existsSync, type FSWatcher, watch } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { ViewsEvent, ViewsState, WidgetInfo, WorkspaceBinding } from "@omfp/protocol";
 import { type InitError, type Registry, WorkspaceNotices } from "../../contracts.ts";
@@ -327,14 +327,23 @@ export class ViewsHub {
     return stored;
   }
 
-  /** Watches the folders of every file the workspace's modules (and the user scope's) load. */
+  /**
+   * Watches the folders of every file the workspace's modules (and the user scope's) load, and of every file their
+   * unresolved relative imports may name (its nearest existing folder), so creating it refreshes them.
+   */
   #watch(workspace: WorkspaceRuntime): void {
     const entries = [
       ...this.widgets(workspace).map(({ file }) => file),
       ...this.windowScope(workspace.id).modules,
       ...this.windowScope(USER_SCOPE).modules,
     ];
-    const dirs = new Set(entries.flatMap((entry) => this.files.graph(entry)).map((file) => dirname(file)));
+    const files = entries.flatMap((entry) => this.files.graph(entry));
+    const dirs = new Set(files.map((file) => dirname(file)));
+    for (const missing of this.files.missing(files)) {
+      let dir = dirname(missing);
+      while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+      dirs.add(dir);
+    }
     const watchers = this.#watchers.get(workspace.id) ?? new Map<string, FSWatcher>();
     this.#watchers.set(workspace.id, watchers);
     for (const [dir, watcher] of watchers) {

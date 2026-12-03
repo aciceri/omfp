@@ -78,3 +78,12 @@ test("resizing keeps the top-left and clamps the cursor", () => {
   expect(shown.cursor).toEqual({ row: 1, column: 3, visible: true });
   expect([shown.cols, shown.rows]).toEqual([4, 2]);
 });
+
+// spec: TRM-106
+test("huge parameters are clamped: a forward tab of 309 nines ends at the last column at once", () => {
+  const shown = screen(20, 2, `a\x1b[${"9".repeat(309)}Ib`);
+  expect(shown.contents()).toBe("a                  b");
+  expect(screen(20, 2, `\x1b[${"9".repeat(100_000)}Cx`).contents()).toBe("                   x");
+  // A sequence cut short by its length limit still ends at its final byte.
+  expect(screen(10, 2, `\x1b[${"1;".repeat(1_000)}mok`).contents()).toBe("ok");
+});

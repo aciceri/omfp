@@ -42,6 +42,8 @@ export interface WorkspaceHosting {
   callKernel(workspace: WorkspaceRuntime, method: string, params: unknown): Promise<unknown>;
   /** A notice of the host (`WorkspaceNotices`), after the runtime took what it keeps (the registry). */
   notice(workspace: WorkspaceRuntime, name: string, payload: unknown): void;
+  /** The host went away (crash, missed deadline or heartbeat): what ran in it ended with it. */
+  exited(workspace: WorkspaceRuntime): void;
 }
 
 /** What a workspace defines before its host told otherwise. */
@@ -72,7 +74,7 @@ export class WorkspaceRuntime {
     public name: string,
     /** Its place in the left column; changed by the kernel only (`workspaces.reorder`). */
     public position: number,
-    { entry, timing, dataDir, userInit, log, callKernel, notice }: WorkspaceHosting,
+    { entry, timing, dataDir, userInit, log, callKernel, notice, exited: hostExited }: WorkspaceHosting,
   ) {
     this.#folders = topLevelFolders(row.path);
     const init: WorkspaceInit = {
@@ -106,6 +108,7 @@ export class WorkspaceRuntime {
         exited: (exit, willRestart) => {
           this.#setRegistry(EMPTY_REGISTRY);
           log(`workspace ${this.name}: host ${exit.reason}: ${exit.message}${willRestart ? ", restarting" : ""}`);
+          hostExited(this);
         },
       },
     );

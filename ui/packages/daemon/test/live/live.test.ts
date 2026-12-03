@@ -170,6 +170,38 @@ test("a window's offer is relayed, the voice's request reaches the thread and th
   });
 });
 
+// spec: DMN-947
+test("a delegation the agent ends without text still gets an answer, and the voice listens again", async () => {
+  resultOf(await socket.request("thread.live_connect", { threadId, sdpOffer: "offer" }));
+  await liveEvent("live_phase", (event) => event.phase === "listening");
+  realtime.send({
+    type: "delegation.created",
+    item: { type: "delegation", target: "client", id: "d2", content: [{ type: "input_text", text: "fail silently" }] },
+  });
+  const final = await realtime.next(
+    "the failure answer",
+    (message) => message.type === "delegation.context.append" && message.delegation_item_id === "d2",
+  );
+  expect(final).toEqual({
+    type: "delegation.context.append",
+    delegation_item_id: "d2",
+    content: [
+      { type: "input_text", text: '"Agent Final Message":\n\nThe agent failed before it answered: provider exploded' },
+    ],
+  });
+  const isPhase = (frame: ServerFrame, phase: string) =>
+    frame.type === "event" &&
+    frame.topic === `thread/${threadId}` &&
+    (frame.event as { kind: string; phase?: string }).kind === "live_phase" &&
+    (frame.event as { phase?: string }).phase === phase;
+  const working = socket.frames.findIndex((frame) => isPhase(frame, "working"));
+  expect(working).toBeGreaterThanOrEqual(0);
+  await socket.next(
+    "listening again",
+    (frame) => isPhase(frame, "listening") && socket.frames.indexOf(frame) > working,
+  );
+});
+
 // spec: DMN-101
 test("two windows connecting at once: one gets the call, the other a conflict", async () => {
   const other = await RawSocket.ready(daemon.daemon);

@@ -254,6 +254,11 @@ export interface WorkspaceRegistry {
   onNotice(listener: (workspace: WorkspaceRuntime, name: string, payload: unknown) => void): () => void;
   /** Calls `listener` when `remove` forgets a workspace, after its host stopped; returns the function that stops it. */
   onRemoved(listener: (workspace: WorkspaceRuntime) => void): () => void;
+  /**
+   * Calls `listener` when a workspace's host went away by itself (crash, missed deadline or heartbeat), before its
+   * supervisor starts it again: its calls in flight and the job runs it executed ended with it.
+   */
+  onHostExited(listener: (workspace: WorkspaceRuntime) => void): () => void;
 }
 
 /** Where the daemon keeps things. */

@@ -107,9 +107,25 @@ export function registerOmfpTools(pi: ExtensionAPI, host: ThreadHostContext): vo
         }),
       ),
     }),
-    async execute(_id, args) {
-      const answer = await callKernel<ThreadWaitAnswer>(host, AgentMethods.threadWait, args);
-      return textResult(JSON.stringify(answer, null, 2), answer);
+    async execute(_id, args, signal) {
+      if (signal?.aborted) throw new Error("The wait was cancelled");
+      // The kernel's wait lasts until its timeout: an abort ends it there too, by its id.
+      const waitId = crypto.randomUUID();
+      const aborted = Promise.withResolvers<never>();
+      const onAbort = () => {
+        host.callKernel(AgentMethods.threadWaitCancel, { waitId }).catch(() => undefined);
+        aborted.reject(new Error("The wait was cancelled"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        const answer = await Promise.race([
+          callKernel<ThreadWaitAnswer>(host, AgentMethods.threadWait, { ...args, waitId }),
+          aborted.promise,
+        ]);
+        return textResult(JSON.stringify(answer, null, 2), answer);
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+      }
     },
   });
 

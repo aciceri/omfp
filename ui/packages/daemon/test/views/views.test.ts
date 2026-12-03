@@ -116,6 +116,23 @@ test("a widget whose graph does not compile is served as a stand-in carrying the
   expect(stand).toContain('cannot import \\"left-pad\\"');
 });
 
+// spec: DMN-973, DMN-985
+test("a missing relative import stops failing once the file exists: a new version, compiled", async () => {
+  const parent = 'import { child } from "./child";\nexport default () => <p>{child}</p>;\n';
+  const init = 'export default (ctx) => { ctx.widgets.define("parent", "../ui/parent.tsx"); };\n';
+  const t = await started({ ".omfp/init.ts": init, "ui/parent.tsx": parent });
+  const before = (await views(t, "the widget", (state) => state.widgets.length === 1)).widgets[0];
+  if (before === undefined) throw new Error("no widget");
+  expect(await (await get(t, widgetPath(t, before))).text()).toContain('cannot import \\"./child\\": no such file');
+  writeFileSync(join(t.folder, "ui", "child.tsx"), 'export const child = "here";\n');
+  const saved = await views(t, "the new version", (state) => state.widgets[0]?.version !== before.version);
+  const after = saved.widgets[0];
+  if (after === undefined) throw new Error("no widget");
+  const module = await (await get(t, widgetPath(t, after))).text();
+  expect(module).not.toContain("compileError");
+  expect(module).toContain('from "./child"');
+});
+
 // spec: DMN-974, PRT-330
 test("an edited init.ts changes nothing until workspaces.reload_init evaluates it again", async () => {
   const t = await started(WORKSPACE);
@@ -263,6 +280,24 @@ test("widgets.compile compiles a card's one-file widget and refuses other import
   await expect(call(t, "widgets.compile", { code: 'import "./x.ts";\nexport default 1;\n' })).rejects.toThrow(
     /^card\.tsx:1:8: cannot import "\.\/x\.ts": a card is one file/,
   );
+});
+
+// spec: DMN-973
+test("names an import-map module lacks are refused only in real imports, comments between names allowed", async () => {
+  const t = await started(WORKSPACE, {
+    bundle: { "widget-exports.json": JSON.stringify({ react: ["useState", "useEffect"] }) },
+  });
+  const compile = (code: string) => call(t, "widgets.compile", { code }) as Promise<{ module: string }>;
+  const between = await compile(
+    'import { useState, /* note */ useEffect } from "react";\nexport default () => (useEffect, useState, null);\n',
+  );
+  expect(between.module).toContain("useEffect");
+  await compile(
+    '// import { nope } from "react"\nconst s = \'import { nope } from "react"\';\nexport default () => s;\n',
+  );
+  await expect(
+    compile('// import { nope } from "react"\nimport { /* a */ nope } from "react";\nexport default () => nope;\n'),
+  ).rejects.toThrow(/^card\.tsx:2:18: react has no export named nope \(/);
 });
 
 // spec: DMN-981

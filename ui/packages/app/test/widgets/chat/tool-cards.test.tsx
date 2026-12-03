@@ -599,7 +599,13 @@ describe("bounded bodies", () => {
     ]);
     expect(byTestId(fallback, "tool-result").textContent).toBe(numbered(12).trimEnd());
     cleanup();
-    const update = await open(ended("omfp_ui_update", { id: "board", props: fields }, 'Updated "board".'));
+    const update = await open(
+      ended(
+        "omfp_call",
+        { method: "views.mount_update", params: { id: "board", props: fields } },
+        JSON.stringify({ id: "board" }),
+      ),
+    );
     // 20 props and the braces: 22 lines.
     expect(byTestId(update, "tool-more").textContent).toBe("… 10 more lines");
   });
@@ -1039,21 +1045,22 @@ describe("task card", () => {
 });
 
 describe("widget mount card", () => {
-  // spec: UI-054, UI-695
+  // spec: UI-054, UI-695, UI-1061
   test("while the model writes a mount, its id and code show as written, open; once mounted, the daemon's answer", async () => {
-    const partialArgs = '{"id": "chart", "code": "export default function Chart() {';
-    const call = { type: "toolCall" as const, name: "omfp_ui_mount", arguments: {}, partialArgs };
+    const partialArgs =
+      '{"method": "views.mount", "params": {"id": "chart", "code": "export default function Chart() {';
+    const call = { type: "toolCall" as const, name: "omfp_call", arguments: {}, partialArgs };
     const live = show(toolCard("c-mount", call, undefined, undefined, undefined));
     expect([live.dataset.status, live.dataset.view]).toEqual(["composing", "mount"]);
     expect(byTestId(live, "toggle").getAttribute("aria-expanded")).toBe("true");
     expect(byTestId(live, "tool-subject").textContent).toBe("chart");
     expect(byTestId(live, "tool-content").textContent).toBe("export default function Chart() {");
     cleanup();
-    const answer = 'Mounted ./widgets/chart as "chart" in the side tabs; open windows show it now.';
+    const answer = JSON.stringify({ id: "chart", reference: "./widgets/chart", view: "default" }, null, 2);
     const run: ToolRun = {
       tool_call_id: "c-mounted",
-      tool_name: "omfp_ui_mount",
-      args: { id: "chart", widget: "./widgets/chart", place: "side_tab" },
+      tool_name: "omfp_call",
+      args: { method: "views.mount", params: { id: "chart", widget: "./widgets/chart", place: "side_tab" } },
       intent: null,
       status: "succeeded",
       partial_result: null,
@@ -1062,28 +1069,44 @@ describe("widget mount card", () => {
       background: null,
     };
     const mounted = toolCard("c-mounted", undefined, run, undefined, undefined);
-    expect(mounted.summary).toBe("place: side_tab");
+    expect(mounted.summary).toBe("views.mount place: side_tab");
     const element = await open(mounted);
     expect(byTestId(element, "tool-subject").textContent).toBe("chart");
     expect(byTestId(element, "tool-result").textContent).toBe(answer);
   });
 
-  // spec: UI-050
+  // spec: UI-050, UI-1061
   test("an update shows the props it sets", async () => {
     const run: ToolRun = {
       tool_call_id: "c-update",
-      tool_name: "omfp_ui_update",
-      args: { id: "board", props: { rows: 2, title: null } },
+      tool_name: "omfp_call",
+      args: { method: "views.mount_update", params: { id: "board", props: { rows: 2, title: null } } },
       intent: null,
       status: "succeeded",
       partial_result: null,
       preview: null,
-      result: { content: [{ type: "text", text: 'Updated "board".' }] },
+      result: { content: [{ type: "text", text: '{ "id": "board" }' }] },
       background: null,
     };
     const element = await open(toolCard("c-update", undefined, run, undefined, undefined));
     expect(byTestId(element, "tool-subject").textContent).toBe("board");
     expect(byTestId(element, "tool-props").textContent).toBe('{\n  "rows": 2,\n  "title": null\n}');
+  });
+
+  // spec: UI-050, UI-1061
+  test("any other omfp_call is a generic card summarized by its method and scalar params", () => {
+    const call = {
+      type: "toolCall" as const,
+      id: "c-notify",
+      name: "omfp_call",
+      arguments: { method: "agents.notify", params: { title: "Tests", body: "All pass.", extra: { deep: 1 } } },
+    };
+    const notified = toolCard("c-notify", call, undefined, undefined, undefined);
+    expect(notified.view.kind).toBe("generic");
+    expect(notified.summary).toBe("agents.notify body: All pass., title: Tests");
+    const bareCall = { ...call, id: "c-bare", arguments: { method: "threads.list" } };
+    const bare = toolCard("c-bare", bareCall, undefined, undefined, undefined);
+    expect(bare.summary).toBe("threads.list");
   });
 });
 

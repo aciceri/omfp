@@ -1,8 +1,9 @@
-// The agent tools that reach the user's windows and the workspace's views: what the windows show (`omfp_windows`), a
-// command run in one (`omfp_window_run`), widgets mounted into the views (`omfp_ui_mount`, `omfp_ui_update`,
-// `omfp_ui_remove`), and the tools that need a window when none is open.
+// The methods an agent reaches the user's windows and the workspace's views with, through `omfp_call`: what the
+// windows show (`windows.list`, `windows.state`), a command run in one (`windows.run`), widgets mounted into the views
+// (`views.mount`, `views.mount_update`, `views.unmount`), and the methods that need a window when none is open.
 
 import { afterEach, expect, test } from "bun:test";
+import type { JsonObject } from "@earendil-works/pi-ai";
 import type { ReportWidgetsParams, WindowRequestFrame } from "@omfp/protocol";
 import { viewsTopic } from "@omfp/protocol";
 import { until, within } from "../kernel/support.ts";
@@ -47,34 +48,31 @@ async function showsWorkspace(a: Agents, threadId: string): Promise<void> {
   await a.client.call("widgets.report", report);
 }
 
-// spec: AGT-349
-test("omfp_windows describes the windows showing the workspace as the user sees them", async () => {
+// spec: PRT-123
+test("windows.list and windows.state tell an agent what the windows showing the workspace show", async () => {
   const a = await started();
   const thread = await newThread(a);
+  const list = { method: "windows.list", params: { workspaceId: a.workspaceId } };
   // A window that reported nothing yet shows no workspace.
-  const none = await callTool(a, thread, "omfp_windows", {});
-  expect(none.text).toStartWith("No omfp window is open:");
+  const none = await callTool(a, thread, "omfp_call", list);
+  expect(JSON.parse(none.text)).toEqual({ windows: [] });
   await showsWorkspace(a, thread);
-  const described = await callTool(a, thread, "omfp_windows", {});
-  expect(described.isError).toBe(false);
-  expect(described.text).toBe(
-    [
-      "1 window(s) show this workspace, the most recently focused first.",
-      "",
-      `Window ${a.connection} (agents-test), focused: workspace ${a.workspaceId}, thread ${thread}`,
-      "Views (switcher order; * the one it shows):",
-      '  * default "Default" (builtin, the default view): omfp:chat',
-      "Commands added by init files and widgets:",
-      '  - deploy.run "Deploy" (workspace_init; aliases deploy; keys g d (normal))',
-      "Errors: none.",
-    ].join("\n"),
-  );
-  const one = await callTool(a, thread, "omfp_windows", { windowId: a.connection });
-  expect(one.text).toStartWith(`Window ${a.connection} (agents-test), focused`);
+  const listed = await callTool(a, thread, "omfp_call", list);
+  expect(JSON.parse(listed.text).windows).toMatchObject([
+    { windowId: a.connection, client: "agents-test", workspaceId: a.workspaceId, threadId: thread, focused: true },
+  ]);
+  const state = await callTool(a, thread, "omfp_call", { method: "windows.state", params: { windowId: a.connection } });
+  expect(JSON.parse(state.text)).toMatchObject({
+    windowId: a.connection,
+    activeView: "default",
+    views: [{ id: "default", source: "builtin", widgets: ["omfp:chat"] }],
+    commands: [{ id: "deploy.run", aliases: ["deploy"], bindings: [{ keys: "g d", mode: "normal" }] }],
+    fileErrors: [],
+  });
 });
 
-// spec: AGT-082
-test("omfp_window_run runs a command in the focused window and reports its refusal as the tool's error", async () => {
+// spec: AGT-409, DMN-206
+test("windows.run runs a command in the focused window of the agent's workspace; a refusal is the call's error", async () => {
   const a = await started();
   const thread = await newThread(a);
   await showsWorkspace(a, thread);
@@ -88,13 +86,12 @@ test("omfp_window_run runs a command in the focused window and reports its refus
     void a.client.call("windows.answer", { requestId: frame.id, answer });
   });
   const [ran, refused] = await callTools(a, thread, [
-    { name: "omfp_window_run", args: { command: "view", args: ["default"] } },
-    { name: "omfp_window_run", args: { command: "nope" } },
+    { name: "omfp_call", args: { method: "windows.run", params: { command: "view", args: ["default"] } } },
+    { name: "omfp_call", args: { method: "windows.run", params: { command: "nope" } } },
   ]);
-  expect(ran?.text).toBe(
-    `Window ${a.connection} ran view ["default"] (command view.switch). omfp_windows { "windowId": ${a.connection} } shows what the window shows now.`,
-  );
+  expect(JSON.parse(ran?.text ?? "")).toEqual({ windowId: a.connection, command: "view.switch" });
   expect(refused?.isError).toBe(true);
+  expect(refused?.text).toStartWith("not_found: ");
   expect(refused?.text).toContain("no command nope");
   expect(requests).toEqual([
     { kind: "run_command", command: "view", args: ["default"] },
@@ -102,49 +99,47 @@ test("omfp_window_run runs a command in the focused window and reports its refus
   ]);
 });
 
-// spec: AGT-348, AGT-062
-test("omfp_ui_mount, omfp_ui_update and omfp_ui_remove change the workspace's views live", async () => {
+// spec: AGT-409, AGT-062
+test("views.mount, views.mount_update and views.unmount change the agent's workspace's views live", async () => {
   const a = await started();
   const thread = await newThread(a);
   const topic = viewsTopic(a.workspaceId);
   a.client.subscribe(topic);
   const manifest = () => JSON.stringify(a.client.model.views.get(a.workspaceId)?.manifest ?? null);
-  const mounted = await callTool(a, thread, "omfp_ui_mount", {
-    id: "notes",
-    widget: "omfp:chat",
-    props: { title: "Notes" },
-  });
+  const mount = (method: string, params: JsonObject) => callTool(a, thread, "omfp_call", { method, params });
+  const mounted = await mount("views.mount", { id: "notes", widget: "omfp:chat", props: { title: "Notes" } });
   expect(mounted.isError).toBe(false);
-  expect(mounted.text).toBe('Mounted omfp:chat as "notes" in view "default"; open windows show it now.');
+  expect(JSON.parse(mounted.text)).toMatchObject({ id: "notes", reference: "omfp:chat", view: "default" });
   await until(a.client, "the mounted widget", () => manifest().includes('"instance":"notes"'));
   expect(manifest()).toContain('"title":"Notes"');
-  const updated = await callTool(a, thread, "omfp_ui_update", { id: "notes", props: { title: "Todo" } });
-  expect(updated.text).toBe('Updated notes (omfp:chat in view "default"); open windows re-render it in place.');
+  const updated = await mount("views.mount_update", { id: "notes", props: { title: "Todo" } });
+  expect(JSON.parse(updated.text)).toMatchObject({ id: "notes", reference: "omfp:chat" });
   await until(a.client, "the updated props", () => manifest().includes('"title":"Todo"'));
-  const removed = await callTool(a, thread, "omfp_ui_remove", { id: "notes" });
-  expect(removed.text).toBe('Removed "notes": took it out of view(s) "default".');
+  const removed = await mount("views.unmount", { id: "notes" });
+  expect(JSON.parse(removed.text)).toEqual({ panel: false, views: ["default"], removedViews: [] });
   await until(a.client, "the removed widget", () => !manifest().includes('"instance":"notes"'));
-  const missing = await callTool(a, thread, "omfp_ui_remove", { id: "notes" });
+  const missing = await mount("views.unmount", { id: "notes" });
   expect(missing.isError).toBe(true);
 });
 
 // spec: DMN-1022, DMN-1023
-test("omfp_notify and omfp_open_file without an open window are the tool's errors", async () => {
+test("agents.notify and agents.open_file without an open window are the call's errors", async () => {
   const a = await started();
   const thread = await newThread(a);
   await showsWorkspace(a, thread);
   // The thread's run waits on a command in the window until the window goes; the calls queued after it run then.
   const asked = Promise.withResolvers<void>();
   a.client.onWindowRequest(() => asked.resolve());
-  await prompt(a, thread, JSON.stringify({ calls: [{ name: "omfp_window_run", args: { command: "view.next" } }] }));
+  const next = { name: "omfp_call", args: { method: "windows.run", params: { command: "view.next" } } };
+  await prompt(a, thread, JSON.stringify({ calls: [next] }));
   await within("the run request", asked.promise);
   const channel = new BroadcastChannel(`agents-no-window-${thread}`);
   const reported = Promise.withResolvers<ReportedResult[]>();
   channel.onmessage = (event: MessageEvent<ReportedResult[]>) => reported.resolve(event.data);
   const calls: Calls = {
     calls: [
-      { name: "omfp_notify", args: { title: "Done", body: "All pass." } },
-      { name: "omfp_open_file", args: { path: "src/main.ts" } },
+      { name: "omfp_call", args: { method: "agents.notify", params: { title: "Done", body: "All pass." } } },
+      { name: "omfp_call", args: { method: "agents.open_file", params: { path: "src/main.ts" } } },
     ],
     broadcast: channel.name,
   };
@@ -152,9 +147,9 @@ test("omfp_notify and omfp_open_file without an open window are the tool's error
   a.client.close();
   try {
     const [notified, opened] = await within("the results without a window", reported.promise);
-    expect(notified).toMatchObject({ name: "omfp_notify", isError: true });
+    expect(notified?.isError).toBe(true);
     expect(notified?.text).toContain("no omfp window is open and no device got the push");
-    expect(opened).toMatchObject({ name: "omfp_open_file", isError: true });
+    expect(opened?.isError).toBe(true);
     expect(opened?.text).toContain("no omfp window shows this thread to open the file in");
   } finally {
     channel.close();

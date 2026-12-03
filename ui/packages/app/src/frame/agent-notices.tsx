@@ -1,5 +1,5 @@
 /**
- * Shows the notifications an agent sends the user with its `omfp_notify` tool (DMN-125, UI-215): the daemon names the
+ * Shows the notifications an agent sends the user with `agents.notify` (DMN-125, UI-215): the daemon names the
  * window the user last used on the thread (or the one that keeps it, DMN-376) by its connection number (PRT-051) in
  * the thread's `notify`; that window hands each request once to `host.notices.notify` as an `info` notice about the
  * thread, so it is a system notification while the window has no focus and a mode-line notice while it has, even on

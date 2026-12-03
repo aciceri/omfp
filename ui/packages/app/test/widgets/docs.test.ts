@@ -34,16 +34,16 @@ describe("widget docs", () => {
   test("the docs walk agents through checking their work in the window", () => {
     for (const needle of [
       "## Checking your work in the window",
-      "omfp_widget_check { name }",
+      "`windows.check_widget { widget }`",
       "out of sight",
-      "omfp_windows",
-      'omfp_window_run { command: "view.switch", args: ["<view>"] }',
+      "`windows.list`, then `windows.state { windowId }`",
+      '`windows.run { command: "view.switch", args: ["<view>"] }`',
       "It never runs code",
-      "`windows.list`, `windows.state`, `windows.run` and `windows.check_widget`",
+      "an agent calls with `omfp_call`",
     ]) {
       expect(DOCS).toContain(needle);
     }
-    for (const needle of ["## Agents and the window", "omfp_windows", "omfp_window_run", "never code"]) {
+    for (const needle of ["## Agents and the window", "`windows.state`", "`windows.run`", "never code"]) {
       expect(SHELL).toContain(needle);
     }
   });
@@ -152,7 +152,7 @@ describe("form controls for agents", () => {
     for (const fact of [
       'never from native\n  `<select>`, `<input type="checkbox|radio|range|date|color">` or `<datalist>`',
       "drawn by the platform",
-      "`omfp_widget_check` warns about each one it finds",
+      "`windows.check_widget` warns about each one it finds",
     ]) {
       expect(DOCS.includes(fact) ? fact : `missing: ${fact}`).toBe(fact);
     }
@@ -198,7 +198,7 @@ describe("built-ins for agents", () => {
     expect(missing).toEqual([]);
     for (const fact of [
       "`omfp:web` (`{ url, title? }`",
-      'omfp_ui_mount { id: "preview", widget: "omfp:web", props: { url: "http://localhost:5173/" } }',
+      'views.mount { id: "preview", widget: "omfp:web", props: { url: "http://localhost:5173/" } }',
       "except omfp's own address",
       "The page cannot navigate the window",
       "`X-Frame-Options`, CSP `frame-ancestors`",

@@ -49,7 +49,7 @@ export interface Resolution {
 }
 
 /**
- * A file the agent asked to open with the `omfp_open_file` host tool (DMN-060): the window on connection `connection`
+ * A file the agent asked to open with `agents.open_file` (DMN-060): the window on connection `connection`
  * (the `connection` of its `system.hello` result, PRT-051), the one the user last used on the thread, opens `path` (as
  * the agent wrote it) at `line`, as a click on the path does. `id` tells one request from the next.
  */
@@ -61,7 +61,7 @@ export interface OpenFileRequest {
 }
 
 /**
- * A notification the agent sends the user with the `omfp_notify` host tool (DMN-125): the window on connection
+ * A notification the agent sends the user with `agents.notify` (DMN-125): the window on connection
  * `connection` (PRT-051), the one the user last used on the thread, shows `title` and `body` as a notice about the
  * thread (UI-215). `id` tells one request from the next.
  */

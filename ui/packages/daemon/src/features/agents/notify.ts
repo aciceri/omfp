@@ -1,11 +1,11 @@
 /**
  * Notifications and opened files (DMN-060, DMN-125..DMN-127, DMN-917, DMN-918, PRT-240): `notify.send`, the one way
- * windows, agents (`omfp_call`), widgets and init files notify the user, and the kernel side of the agent tools
- * `omfp_notify` and `omfp_open_file`. A window is "the user's" when it has the focus, else when it was used last
+ * windows, widgets and init files notify the user, and the agents' `agents.notify` and `agents.open_file` (PRT-452),
+ * about their own thread. A window is "the user's" when it has the focus, else when it was used last
  * (`lastActiveAt`); devices get a push while no window has the focus, or always with `urgency: "high"`.
  */
 
-import { type NotifySent, threadTopic, type Urgency } from "@omfp/protocol";
+import { type AgentOpenedFile, type NotifySent, threadTopic, type Urgency } from "@omfp/protocol";
 import type { KernelContext, WindowInfo } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import { RpcFailure } from "../../rpc.ts";
@@ -99,11 +99,11 @@ export async function notifySend(k: KernelContext, raw: unknown): Promise<Notify
 }
 
 /**
- * `omfp_notify` (DMN-1022): a `notify` event naming the user's window among those following
+ * `agents.notify` (DMN-1022): a `notify` event naming the user's window among those following
  * the thread; without one, a `notify` window request to the user's window, whatever it shows; and a push.
  */
 export async function agentNotify(k: KernelContext, threadId: string, raw: unknown): Promise<NotifySent> {
-  const params = new Params("omfp_notify", raw);
+  const params = new Params("agents.notify", raw);
   const title = bounded(params.string("title"), "title", MAX_NOTIFY_TITLE_CHARS);
   const body = bounded(params.string("body"), "body", MAX_NOTIFY_BODY_CHARS);
   const urgency = urgencyOf(params);
@@ -127,9 +127,9 @@ export async function agentNotify(k: KernelContext, threadId: string, raw: unkno
   return { window, devices };
 }
 
-/** `omfp_open_file` (DMN-1023): an `open_file` event naming the user's window. */
-export function agentOpenFile(k: KernelContext, threadId: string, raw: unknown): { connection: number } {
-  const params = new Params("omfp_open_file", raw);
+/** `agents.open_file` (DMN-1023): an `open_file` event naming the user's window. */
+export function agentOpenFile(k: KernelContext, threadId: string, raw: unknown): AgentOpenedFile {
+  const params = new Params("agents.open_file", raw);
   const path = params.string("path").trim();
   if (path === "") throw params.invalid("`path` must be a non-empty string");
   const line = params.raw("line");

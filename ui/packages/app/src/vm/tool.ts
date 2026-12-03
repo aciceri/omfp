@@ -10,6 +10,7 @@ import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { parsePartialJson } from "./partial-json.ts";
 import {
+  calledMethod,
   deviceCall,
   quietFailure,
   type ResultImage,
@@ -248,11 +249,17 @@ const JOB_STATUS: Readonly<Record<JobState, CardStatus>> = {
 
 /**
  * The header's one-line summary: the intent, else the arguments the card does not show elsewhere (`shownArguments`),
- * those parsed so far while the model writes them (UI-054).
+ * those parsed so far while the model writes them (UI-054); for an `omfp_call`, its method and then its params but
+ * those its card shows (UI-050).
  */
 function summaryOf(name: string, intent: string | undefined, args: unknown): string {
   if (intent !== undefined) {
     return oneLine(intent, SUMMARY_CHARS);
+  }
+  const called = calledMethod(name, args);
+  if (called !== undefined) {
+    const params = summarize(called.params, called.shown);
+    return oneLine(params === "" ? called.method : `${called.method} ${params}`, SUMMARY_CHARS);
   }
   return isObject(args) ? summarize(args, shownArguments(name) ?? []) : "";
 }

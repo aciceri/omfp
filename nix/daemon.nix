@@ -43,7 +43,7 @@ stdenvNoCC.mkDerivation {
 
   bunRoot = "ui";
   # As `just ui-install`: the lockfile as committed, nothing from the network. With the root's development tools:
-  # `omfp_workspace_check` type-checks a workspace's files with TypeScript and `@types/bun`.
+  # `workspaces.check` type-checks a workspace's files with TypeScript and `@types/bun`.
   bunInstallFlags = [
     "--frozen-lockfile"
     "--offline"
@@ -56,7 +56,7 @@ stdenvNoCC.mkDerivation {
   '';
 
   # What the daemon runs: its package and the packages it imports, with their links into ui/node_modules, and the
-  # sources `omfp_workspace_check` resolves a workspace's `@omfp/…` imports to (kit, app).
+  # sources `workspaces.check` resolves a workspace's `@omfp/…` imports to (kit, app).
   installPhase = ''
     runHook preInstall
     mkdir -p "$out/lib/omfp/ui/packages" "$out/bin"

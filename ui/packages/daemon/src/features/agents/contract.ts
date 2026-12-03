@@ -1,31 +1,25 @@
 /**
  * What a thread host's agent tools say to the kernel and back (#396), next to `contracts.ts`: the kernel methods the
- * `agents` feature defines for agents only (reached through the host's `kernel.call`, so they run with the thread's
- * agent as principal; the method catalogue leaves them out), and the methods a thread host answers for the
- * `interactions` feature. Plain names and types only: both the kernel and the hosts import this module.
+ * `agents` feature defines for the hosts' plumbing (reached through the host's `kernel.call`, so they run with the
+ * thread's agent as principal; not protocol methods, so the method catalogue leaves them out), and the methods a
+ * thread host answers for the `interactions` feature. Plain names and types only: both the kernel and the hosts
+ * import this module. The agents' protocol methods (`agents.notify`, `agents.open_file`, `agents.set_title`, PRT-452)
+ * are `@omfp/protocol`'s.
  */
 
 import type { Resolution } from "@omfp/core";
-import type { CardAnswer, InteractionResponse, NotifySent, Urgency } from "@omfp/protocol";
+import type { CardAnswer, InteractionResponse } from "@omfp/protocol";
 
-/** Kernel methods for agents (`kernel.call` of a thread host; any other principal gets `unauthorized`). */
+/** Kernel methods for agents (`kernel.call` of a thread host; any other principal gets `unauthorized`, PRT-451). */
 export const AgentMethods = {
   /** `ReadUri` → `UriContent`: an `omfp://` resource (docs, the method catalogue, the built-in widgets). */
   read: "agents.read",
   /** `{}` → `AgentContext`: what the conventions say about the thread's workspace, read before every run. */
   context: "agents.context",
-  /** `{ title }` → `{}`: sets the thread's title (`set_thread_title`). */
-  setTitle: "agents.set_title",
-  /** `{ title, body, urgency? }` → `NotifySent`: notifies the user about the thread (`omfp_notify`). */
-  notify: "agents.notify",
-  /** `{ path, line? }` → `{ connection }`: asks the user's window to open a file (`omfp_open_file`). */
-  openFile: "agents.open_file",
   /** `ThreadWait` → `ThreadWaitAnswer`: waits until another thread is done (`omfp_thread_wait`). */
   threadWait: "agents.thread_wait",
   /** `{ waitId }` → `{}`: ends the caller's `agents.thread_wait` call `waitId` now (its tool call was aborted). */
   threadWaitCancel: "agents.thread_wait_cancel",
-  /** `{ workspaceId? }` → `{ text }`: checks the workspace's init files and widgets (`omfp_workspace_check`). */
-  workspaceCheck: "agents.workspace_check",
 } as const;
 
 /** Methods a thread host answers for the kernel's `interaction.respond` and `card.answer`. */
@@ -45,21 +39,6 @@ export interface ReadUri {
 export interface UriContent {
   text: string;
   contentType: "text/markdown" | "application/json" | "text/plain";
-}
-
-/** Params of `agents.notify`. */
-export interface AgentNotify {
-  title: string;
-  body: string;
-  urgency?: Urgency;
-}
-
-export type { NotifySent };
-
-/** Params of `agents.open_file`. */
-export interface AgentOpenFile {
-  path: string;
-  line?: number;
 }
 
 /** Params of `agents.thread_wait`. */

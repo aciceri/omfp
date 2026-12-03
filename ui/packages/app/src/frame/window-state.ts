@@ -2,8 +2,7 @@
  * What the window tells the daemon about itself for agents (UI-350, UI-351, PRT-122), with its widget report: the
  * selected thread, whether it has the focus, its views after `views.json`, the init files and their transforms (where
  * each comes from, the widgets of its layout), the view it shows, and the commands init files and
- * workspace or user widgets registered beyond the built-ins, with their keys. Agents read it with `windows.state`
- * (`omfp_windows`).
+ * workspace or user widgets registered beyond the built-ins, with their keys. Agents read it with `windows.state`.
  */
 
 import type { ViewSource, WindowCommand, WindowReport, WindowView } from "@omfp/protocol";

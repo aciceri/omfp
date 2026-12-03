@@ -36,6 +36,38 @@ export type ActivityPage = {
   more: boolean;
 };
 
+/**
+ * `agents.notify` params (PRT-452, DMN-1022): a notification about the calling thread; title and body trimmed, at most
+ * 100 and 500 characters.
+ */
+export type AgentNotifyParams = {
+  body: string;
+  title: string;
+  /** `high` reaches the user's devices even while they use an omfp window. Default `normal`. */
+  urgency?: Urgency | null;
+};
+
+/** `agents.open_file` params (PRT-452, DMN-1023): a file the user's window following the calling thread opens. */
+export type AgentOpenFileParams = {
+  /** Line to scroll to, from 1. */
+  line?: number | null;
+  /**
+   * Relative to the workspace folder (or one of its top-level folders), absolute, or a bare or partial name the
+   * window looks up.
+   */
+  path: string;
+};
+
+/** `agents.open_file` result: the window asked to open the file. */
+export type AgentOpenedFile = {
+  connection: number;
+};
+
+/** `agents.set_title` params (PRT-452, DMN-1024): the calling thread's new title, trimmed, 1..200 characters. */
+export type AgentSetTitleParams = {
+  title: string;
+};
+
 /** `"all"`: no bound on the threads a window keeps (UI-996). */
 export type AllThreads = "all";
 
@@ -1141,7 +1173,7 @@ export type MountParams = {
   workspaceId: string;
 };
 
-/** Where `views.mount` puts a widget in a view (PRT-080); `omfp_ui_mount` takes the same `place` (AGT-061). */
+/** Where `views.mount` puts a widget in a view (PRT-080). */
 export type MountPlace =
   /** A tab of the view's `tabs` container whose `id` prop is `side`. */
   | "side_tab"
@@ -1985,7 +2017,7 @@ export type TitleSource =
   | "placeholder"
   /** Generated from the conversation by the daemon. */
   | "generated"
-  /** Set by the user or an agent (`threads.create`, `threads.update`, host tool `set_thread_title`); never replaced. */
+  /** Set by the user or an agent (`threads.create`, `threads.update`, `agents.set_title`); never replaced. */
   | "set";
 
 /** `index`, `thread/<id>`, `views/<id>`, `job/<id>`, `jobs/<id>` or `terminal/<id>`. */
@@ -2361,7 +2393,7 @@ export type WindowRequest =
     providerId: string;
   }
   /**
-   * A notification for the user (`omfp_notify`, DMN-375; `notify.send`, PRT-240), sent to the user's focused window,
+   * A notification for the user (`agents.notify`, DMN-375; `notify.send`, PRT-240), sent to the user's focused window,
    * else the most recently focused one: the window shows `title` and `body` as a notice, about the thread `threadId`
    * if any (UI-936); pressing it goes to `url` if any. A notice: the window does not answer it.
    */
@@ -2480,6 +2512,11 @@ export type WorkspaceRef = {
   workspaceId: string;
 };
 
+/** `workspaces.check` result (AGT-342): the report of the workspace's init files and widgets, as Markdown. */
+export type WorkspaceChecked = {
+  text: string;
+};
+
 /** `workspaces.write_file` params (DMN-090). */
 export type WriteFileParams = {
   /** The new text of the file (UTF-8). */
@@ -2581,6 +2618,9 @@ export interface Methods {
   "windows.check_widget": { params: CheckWidgetParams; result: WidgetChecked };
   "windows.answer": { params: AnswerWindowParams; result: Empty };
   "notify.send": { params: NotifySendParams; result: NotifySent };
+  "agents.notify": { params: AgentNotifyParams; result: NotifySent };
+  "agents.open_file": { params: AgentOpenFileParams; result: AgentOpenedFile };
+  "agents.set_title": { params: AgentSetTitleParams; result: Empty };
   "push.key": { params: Empty; result: PushKey };
   "push.subscribe": { params: PushSubscribeParams; result: Empty };
   "push.unsubscribe": { params: PushUnsubscribeParams; result: Empty };
@@ -2597,6 +2637,7 @@ export interface Methods {
   "workspaces.mcp_servers": { params: WorkspaceRef; result: McpServers };
   "workspace.call": { params: WorkspaceCallParams; result: unknown };
   "workspaces.reload_init": { params: ReloadInitParams; result: ReloadedInit };
+  "workspaces.check": { params: WorkspaceRef; result: WorkspaceChecked };
   "thread.mcp_servers": { params: ThreadRef; result: McpServers };
   "thread.mcp_reconnect": { params: McpReconnectParams; result: McpServers };
   "mcp.tools": { params: McpToolsParams; result: McpTools };
@@ -2701,6 +2742,9 @@ export const METHODS: readonly MethodName[] = [
   "windows.check_widget",
   "windows.answer",
   "notify.send",
+  "agents.notify",
+  "agents.open_file",
+  "agents.set_title",
   "push.key",
   "push.subscribe",
   "push.unsubscribe",
@@ -2717,6 +2761,7 @@ export const METHODS: readonly MethodName[] = [
   "workspaces.mcp_servers",
   "workspace.call",
   "workspaces.reload_init",
+  "workspaces.check",
   "thread.mcp_servers",
   "thread.mcp_reconnect",
   "mcp.tools",

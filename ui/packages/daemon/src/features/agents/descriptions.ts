@@ -106,6 +106,11 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "windows.answer": "A window's answer to the daemon's `window_request` frame (PRT-124).",
   "notify.send":
     'Notifies the user: an omfp window shows it, and the devices subscribed to Web Push get it while no window has the focus (always with `urgency: "high"`) (PRT-240).',
+  "agents.notify":
+    'For a thread\'s agent: notifies the user about its thread, in the omfp window they use and, while no window has the focus (always with `urgency: "high"`), on their subscribed devices; opening it shows the thread. For a finished long task or when the user is needed, once per occasion, never for progress (PRT-452, DMN-1022).',
+  "agents.open_file":
+    "For a thread's agent: opens a file (`path` relative to the workspace, absolute or a partial name; `line`) as a file tab of the user's window following its thread (PRT-452, DMN-1023).",
+  "agents.set_title": "For a thread's agent: renames its thread in the thread list (PRT-452, DMN-1024).",
   "push.key": "The daemon's VAPID public key, for `PushManager.subscribe` (PRT-241).",
   "push.subscribe": "Adds a device's push subscription, or replaces the one of the same endpoint (PRT-242).",
   "push.unsubscribe": "Removes a device's push subscription; an unknown endpoint is no error (PRT-242).",
@@ -127,6 +132,12 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "thread.mcp_servers": "The MCP servers of a thread's workspace, checked by its running pi (`/mcp test`, PRT-111).",
   "thread.mcp_reconnect":
     "Reconnects a thread's MCP servers by restarting its idle thread host, then checks them again (PRT-112).",
+  "workspace.call":
+    "Calls a method the workspace's init files or evals define (`ctx.methods.define`) with `params` (PRT-331).",
+  "workspaces.reload_init":
+    "Evaluates the init files of the workspace (every workspace without `workspaceId`) again and answers what loaded and what failed (PRT-330).",
+  "workspaces.check":
+    "Checks the workspace's init files and widgets without touching what runs: type-check, a dry run in a throwaway host, every declared widget rendered out of sight in an open window; answers a Markdown report (AGT-342).",
   "mcp.tools": "The tools of a workspace's remote MCP server, listed by the daemon itself, no thread needed (PRT-220).",
   "mcp.call":
     "Calls a tool of a workspace's remote MCP server from the daemon, with pi's OAuth login for it (PRT-221).",

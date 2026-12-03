@@ -76,8 +76,9 @@ function docsIndex(): string {
     `- ${METHODS_URL} — the protocol methods \`omfp_call\` accepts; ${METHODS_URL}/<name> gives one's params and`,
     "  result types.",
     "",
-    "Check the workspace's init files and widgets with `omfp_workspace_check` (one widget: `omfp_widget_check`), and",
-    `what the open windows show with \`omfp_windows\` (${WIDGETS_DOCS_URL}, "Checking your work in the window").`,
+    "Check the workspace's init files and widgets with `workspaces.check` (one widget: `windows.check_widget`), and",
+    `what the open windows show with \`windows.list\` / \`windows.state\`, all through \`omfp_call\``,
+    `(${WIDGETS_DOCS_URL}, "Checking your work in the window").`,
     "",
   ].join("\n");
 }

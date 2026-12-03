@@ -48,10 +48,33 @@ export const READS_OWN_WORKSPACE: readonly string[] = [
   "workspaces.read_file",
   "workspaces.find_file",
   "workspaces.mcp_servers",
+  "workspaces.check",
   "mcp.tools",
   "jobs.list",
   "jobs.runs",
   "views.errors",
+  "windows.check_widget",
+];
+
+/** Methods that change one workspace's views or windows: a missing `workspaceId` means the caller's too (AGT-409). */
+export const ACTS_ON_OWN_WORKSPACE: readonly string[] = [
+  "views.mount",
+  "views.mount_update",
+  "views.unmount",
+  "windows.run",
+];
+
+/**
+ * Methods beyond those reading the calling thread or its workspace that change nothing but what the user is told or
+ * shown about the thread: approvals never ask before them (DMN-953).
+ */
+export const UNASKED_METHODS: readonly string[] = [
+  "agents.set_title",
+  "agents.notify",
+  "agents.open_file",
+  "windows.list",
+  "windows.state",
+  "jobs.output",
 ];
 
 /** Why agents cannot call `method`; `undefined` when they can. */
@@ -69,9 +92,9 @@ export function listMethods(defined: (method: string) => boolean): string {
     "# omfp protocol methods",
     "",
     `Call one with ${CALL_TOOL} { method, params }; read ${METHODS_URL}/<name> for its params and result types. From a`,
-    "thread, a read-only `thread.*` method without `threadId` reads the calling thread, and a read-only method of one",
-    `workspace (${READS_OWN_WORKSPACE.map((method) => `\`${method}\``).join(", ")}) without \`workspaceId\` reads the`,
-    "calling thread's workspace.",
+    "thread, a read-only `thread.*` method without `threadId` reads the calling thread, and a method of one workspace",
+    `(${[...READS_OWN_WORKSPACE, ...ACTS_ON_OWN_WORKSPACE].map((method) => `\`${method}\``).join(", ")}) without`,
+    "`workspaceId` acts on the calling thread's workspace.",
     "",
     ...lines,
     "",

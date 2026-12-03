@@ -1,4 +1,4 @@
-/** The files the agent opens with `omfp_open_file` (DMN-060); port of the open-file test of `reducer.rs`. */
+/** The files the agent opens with `agents.open_file` (DMN-060); port of the open-file test of `reducer.rs`. */
 
 import { describe, expect, test } from "bun:test";
 import { reduce, replay } from "../src/index.ts";

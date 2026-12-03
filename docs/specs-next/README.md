@@ -45,7 +45,9 @@ keeps its old ID when the behavior is the same and gets a new ID when it changes
   DMN-186, DMN-385, DMN-913, DMN-941, DMN-942, DMN-1140..DMN-1146, PRT-136, PRT-137, UI-505, UI-506, UI-1040,
   UI-1041 (importing logins, workspaces and settings from standalone pi or the old omfp), E2E-07, ENV-012, PRT-083,
   PRT-084, PRT-096, TRM-001..TRM-007, TRM-010..TRM-012, TRM-020..TRM-022, UI-103, UI-104, UI-213, UI-233, UI-268,
-  UI-269, UI-318, UI-340, UI-484, UI-493, UI-527, UI-528, UI-913 (omp's `/compact` modes; pi compacts one way).
+  UI-269, UI-318, UI-340, UI-484, UI-493, UI-527, UI-528, UI-913 (omp's `/compact` modes; pi compacts one way),
+  AGT-082, AGT-322, AGT-323, AGT-348, AGT-349 and PRT-371 (agent tools and agent-only methods merged into the
+  protocol methods agents call with `omfp_call`).
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,

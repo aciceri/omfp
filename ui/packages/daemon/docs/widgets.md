@@ -11,7 +11,7 @@ files changes, and shows any error in the widget's place.
   methods widgets call (`ctx.methods.define`), modules every window loads (`ctx.window.load`) and what agents read
   (`ctx.agents.context`). Without it, or while it declares no view, the window shows the default view:
   `["row", { "sizes": [3, 1] }, ["col", {}, "omfp:header", ["tabs", { "id": "main" }, "omfp:chat"]], ["tabs", { "id": "side" }, "omfp:canvas"]]`.
-  `omfp:canvas` is an empty panel saying what the agent can put there (`omfp_ui_mount`).
+  `omfp:canvas` is an empty panel saying what the agent can put there (`views.mount`).
 - The user's init file, `~/.config/omfp-next/init.ts`: the same shape, loaded in every workspace before the
   workspace's own.
 - A widget is a module whose default export is a React component (its props are the layout node's props), anywhere
@@ -63,8 +63,8 @@ they differ; Markdown files show rendered, CSV/TSV files as a sortable table and
 read-only, with a toggle to the source), `omfp:web` (`{ url, title? }`: a web page — a dashboard, docs, a local dev
 server's preview, any site — filling its slot and nothing else: no address bar, no buttons; `url` is any absolute
 `http://` or `https://` URL, `localhost` and `127.0.0.1` included, except omfp's own address; `title` labels the tab.
-Place one with `omfp_ui_mount { id: "preview", widget: "omfp:web", props: { url: "http://localhost:5173/" } }` and
-point it elsewhere with `omfp_ui_update { id: "preview", props: { url } }`. The page cannot navigate the window; its
+Place one with `views.mount { id: "preview", widget: "omfp:web", props: { url: "http://localhost:5173/" } }` and
+point it elsewhere with `views.mount_update { id: "preview", props: { url } }`. The page cannot navigate the window; its
 new windows open in the browser. In the desktop app the page is a native web view, so every site shows, signed in
 across restarts. Elsewhere it is a sandboxed frame, and sites that refuse framing
 (`X-Frame-Options`, CSP `frame-ancestors`: GitHub, Linear, Google) stay blank there. A browser of your own — an
@@ -73,19 +73,19 @@ address bar, back, forward — is a widget around the kit's `WebView`),
 `sh -c` in the workspace folder or the workspace-relative `cwd`. Without props it starts the daemon's `$SHELL` (`sh`
 when unset). `shell` picks another shell: a program name or path and its arguments, separated by spaces and each
 passed literally (`"zsh"`, `"/run/current-system/sw/bin/fish"`, `"bash -l"`), as in
-`omfp_ui_mount { id: "shell", widget: "omfp:terminal", props: { shell: "zsh" } }`. `command` runs any other command
+`views.mount { id: "shell", widget: "omfp:terminal", props: { shell: "zsh" } }`. `command` runs any other command
 line, e.g. `"lazygit"`, and wins over `shell`. Its session survives widget remounts while the daemon runs),
 `omfp:browser` (the browser tabs the selected thread's agent drove with pi's browser in its eval cells: name, the
 address of its last `open` or `goto`, its last action as pi describes it, closed or not, and the latest screenshot its
 calls produced, opening at full size; read from the eval calls' results, since pi exposes no live page over RPC).
 Files opened by the user open as tabs after the children of the `tabs` container with `"id": "main"`, never
 declared. Keep the main slot, `["tabs", {"id": "main"}, …"omfp:chat"]`, in every view: the files the
-user opens become its tabs (without it they float in a panel). `:widget add` and `omfp_ui_mount` put side tabs in the
+user opens become its tabs (without it they float in a panel). `:widget add` and `views.mount` put side tabs in the
 `tabs` container with `"id": "side"`. Props every widget accepts: `instance` and `title` (a tab's label; default: the
 built-in's name, else the reference). `instance` names the node's state: `useStored` and `useJob` keep their state per
 workspace, instance and key (default instance: the reference), so two nodes of the same widget with the same instance
 share it — give each its own `instance` when a widget appears twice (`["tests", { "instance": "tests-api" }]`).
-It also names the node in `omfp_widget_check`'s report. Built-ins keep no stored state (`omfp:changes` twice, one per
+It also names the node in `windows.check_widget`'s report. Built-ins keep no stored state (`omfp:changes` twice, one per
 `repo`, works without it), but an `instance` per node costs nothing.
 
 ## Views in the window
@@ -103,7 +103,7 @@ It also names the node in `omfp_widget_check`'s report. Built-ins keep no stored
 - The window remembers the view per thread (in the browser's `localStorage`): selecting a thread shows the view last
   used with it; a thread never shown before, and the draft of a new thread, open on the default view.
 - Splitters between the cells of a `row` or `col` resize them for this window only (a double click goes back to the
-  layout's `sizes`). What the user or an agent changes in the layout (`:widget add`, closing a tab, `omfp_ui_mount`,
+  layout's `sizes`). What the user or an agent changes in the layout (`:widget add`, closing a tab, `views.mount`,
   `views.set`) is a **live change** of the workspace's views, shown by every window, until the init files reload or
   change their views: declarations are owned by code, so what should stay goes into `.omfp/init.ts`.
 - A **reveal** (`REVEAL_WIDGET`: the header's background badge and workspace chip, or any widget's
@@ -113,23 +113,24 @@ It also names the node in `omfp_widget_check`'s report. Built-ins keep no stored
 
 ## Mounts and panels
 
-An agent shows UI to the user at once, without editing the init file: place a widget with omfp_ui_mount { id, widget
-| code, props?, view?, place?, panel? } (`place`: `side_tab`, the default, `main_tab` or `end`): mounting an id again
-replaces it, omfp_ui_update { id, props } drives it, omfp_ui_remove { id } removes it.
+An agent shows UI to the user at once, without editing the init file, through `omfp_call` (`workspaceId` defaults to
+the thread's workspace): place a widget with `views.mount { id, widget | code, props?, view?, place?, panel? }`
+(`place`: `side_tab`, the default, `main_tab` or `end`): mounting an id again replaces it, `views.mount_update
+{ id, props }` drives it, `views.unmount { id }` removes it.
 
-- `omfp_ui_mount` mounts a widget: `code` (a component's source, which becomes the widget `<id>`) or `widget` (a
+- `views.mount` mounts a widget: `code` (a component's source, which becomes the widget `<id>`) or `widget` (a
   declared widget's name, `omfp:<name>`). It goes into the view `view` (default: the default view; a new id creates a
   view showing only it, a dashboard) at `place`: `side_tab` (the last tab of the `tabs` with `"id": "side"`),
   `main_tab` (the last tab of the main slot) or `end` (the end of the view's root container); with `panel: true` it
   floats over every view instead. The node gets `instance: <id>`, so `useStored` state follows the mount.
-- `omfp_ui_update { id, props?, code? }` merges `props` into the mounted widget (`null` deletes one) or replaces its
-  inline code; windows re-render it in place, its state kept. Drive a mounted widget (a progress, a status) this way.
-- `omfp_ui_remove { id }` removes it (a view it filled goes too).
+- `views.mount_update { id, props?, code? }` merges `props` into the mounted widget (`null` deletes one) or replaces
+  its inline code; windows re-render it in place, its state kept. Drive a mounted widget (a progress, a status) this
+  way.
+- `views.unmount { id }` removes it (a view it filled goes too).
 - A mount is a live change: it shows in every window until it is removed, the user closes it, or the workspace's init
   files reload (`workspaces.reload_init`) or change their views. To keep it, declare the widget and its place in
   `.omfp/init.ts`. Show the content of one moment of the conversation in a card instead.
-- Widgets reach the same through `useCall()`, with the same arguments (`place` included) plus `workspaceId`:
-  `views.mount`, `views.mount_update`, `views.unmount`.
+- Widgets reach the same methods through `useCall()`, with `workspaceId` given.
 
 ## Cards in the chat
 
@@ -138,7 +139,7 @@ a question with its own controls, draw a **card**: `omfp_card { widget | code, p
 timeoutSeconds? }` puts the widget in the card of that very tool call in the chat. Nothing goes into the views and
 no file is written; later messages push the card up like any other. A card without `wait` stays open after your
 reply ends, until the user sends the next message, then it collapses; a waiting card collapses once its turn ends.
-Content that should stay belongs in a mount instead (`omfp_ui_mount`).
+Content that should stay belongs in a mount instead (`views.mount`).
 
 - `widget` is a reference (a declared widget's name, `omfp:<name>`); `code` is the source of
   a one-file component (default export) that the daemon compiles at the call: a compile error is the tool's error
@@ -240,7 +241,7 @@ may import `@omfp/daemon/workspace` (types: `Context`), other `@omfp/…` packag
 **Editing an init file does nothing by itself.** It runs again — every declaration of the old run undone first, its
 whole import graph loaded fresh — when the workspace reloads it: `:reload-init` in the window, `workspaces.reload_init`
 over the protocol (an agent: `omfp_call`). A failing file shows its error (`<file>:<line>:<column>: …`) and declares
-nothing; the other file keeps its declarations. `omfp_workspace_check` type-checks the files and loads them in a
+nothing; the other file keeps its declarations. `workspaces.check` type-checks the files and loads them in a
 throwaway host first, without touching what runs.
 
 ```ts
@@ -338,7 +339,7 @@ ones. `:describe-command <name>` shows which command a name reaches.
 A layout node is checked like a declared view's: an invalid one throws. Any failure — a compile error, a throw or rejected
 promise of the run, of a cleanup, of a transform, of a command or listener it registered — shows in a banner naming the
 file; the window keeps working without it, and the next save that runs cleanly removes the banner. Windows report these
-errors to the daemon: `omfp_windows` lists what each window showing the workspace sees now.
+errors to the daemon: `windows.state` reports what each window showing the workspace sees now.
 
 ## Context menus
 
@@ -392,20 +393,21 @@ app, where they open omfp's page menu: editing, the link and image under the poi
 
 ## Checking your work in the window
 
-Errors mostly show only in the user's window, so check there:
+Errors mostly show only in the user's window, so check there. Each step is a method an agent calls with `omfp_call`
+(`workspaceId` defaults to the thread's workspace):
 
 1. Write the widget or the init file.
-2. `omfp_workspace_check`: type-checks the init files, loads them in a throwaway host (what fails to load, what they
+2. `workspaces.check`: type-checks the init files, loads them in a throwaway host (what fails to load, what they
    declare), and renders every widget the workspace declares out of sight in the most recently focused window showing
-   it. `omfp_widget_check { name }` renders one widget.
-3. Reload the init files (`omfp_call { method: "workspaces.reload_init", params: { workspaceId } }`) to apply them.
-4. `omfp_windows`: each window showing the workspace by id, the most recently focused first — its thread, its views
-   (where each comes from, its widgets, the active one), the commands window modules and widgets added with their
-   keys, and its errors.
-5. `omfp_window_run { command: "view.switch", args: ["<view>"] }` shows a view in that window (`windowId` picks one);
+   it. `windows.check_widget { widget }` renders one widget.
+3. Reload the init files (`workspaces.reload_init`) to apply them.
+4. `windows.list`, then `windows.state { windowId }`: each window showing the workspace by id, the most recently
+   focused first — its thread, its views (where each comes from, its widgets, the active one), the commands window
+   modules and widgets added with their keys, and its errors.
+5. `windows.run { command: "view.switch", args: ["<view>"] }` shows a view in that window (`windowId` picks one);
    any registered command id or alias runs the same way, as `:<command> <args>` would. It never runs code: an unknown
-   command, a disabled one or a failure comes back as the tool's error.
-6. `omfp_windows` again for the errors of what it shows now; fix and repeat.
+   command, a disabled one or a failure comes back as the method's error.
+6. `windows.state` again for the errors of what it shows now; fix and repeat.
 
 Phones too: every view, widget, init-file view and card must also work in the `narrow` (frame under 1100 px) and
 `mobile` (under 700 px, or a phone held sideways: one area at a time, the mode line at the top) layouts. Read
@@ -414,7 +416,8 @@ scroll inside the widget), touch-sized controls, no action reachable only by hov
 window's layout only: check the result at a phone width too (a window under 700 px wide, or ask the user to look on
 their phone).
 
-Over the protocol the same steps are `windows.list`, `windows.state`, `windows.run` and `windows.check_widget`.
+Widgets and scripts call the same methods with `workspaceId` given: `windows.list`, `windows.state`, `windows.run` and
+`windows.check_widget`.
 
 ## Imports
 
@@ -456,7 +459,7 @@ export default function Tests({ command = "make test" }: { command?: string }) {
 | `useWidget()` | `{ instance, reference, workspaceId }` of the calling widget. |
 | `useAnswer()` | `{ state, value, submit(value), cancel() }` for the chat card the widget is drawn in (see Cards in the chat): `state` is `"waiting"` while its `omfp_card` call with `wait` runs, `"submitted"` (`value` is what was submitted), `"cancelled"`, `"timeout"`, `"aborted"` (the call ended in an error: pi cancelled it, the thread stopped) or `"none"` (a card without `wait`, or a widget outside a card). `submit(value)` and `cancel()` answer the card (`card.answer`) and reject with the daemon's error (`already_resolved` when another window answered first); they reject at once unless `state` is `"waiting"`. |
 | `useStored(key, initial)` | `[value, set, loaded]`: JSON state the daemon keeps per workspace, widget instance and key, shared live by every window and kept across reloads and restarts. `set(value)` or `set((previous) => next)`; `set(null)` deletes the key. `loaded` is `false` while the state has not arrived yet (`value` is then `initial`). |
-| `useJob(command, { key? })` | `{ status, lines, stdout, stderr, exitCode, signal, runs, startedAt, endedAt, state, refreshing, restart, kill }` for `sh -c <command>` run by the daemon in the workspace folder (environment, limits and retention: see Jobs below). `status` is `"pending"` (no job yet, or a start or restart on its way), `"running"`, `"succeeded"` (exit code 0) or `"failed"` (another code, or a signal). The first mount starts the job; reloads, other windows and moving the widget follow the same job (stored as `job:<command>`: `{ id, runs }`). `lines` are stdout and stderr interleaved, `stdout` and `stderr` each one's lines; `runs` counts the jobs started (a restart adds one), `startedAt`/`endedAt` (ms) date the current one; `restart()` kills a running job and starts a new one; `state` is the raw `job/<id>` state. A mount following the job again (the widget mounted again, its view shown again) shows the window's last copy of it at once, `refreshing: true`, until the daemon's state of the job arrives. Without `key` every distinct command is its own job and its own stored key, so a command built from input (a search per query) leaves one job behind per query: pass `key` (``useJob(`rg -n ${query}`, { key: "search" })``) to keep one job slot (stored as `jobkey:<key>`: `{ id, runs, command }`): a new command under the key replaces the previous job (stopped if it still runs, its output gone; `pending` with no lines until the new one is known), and `restart()` replaces it the same way. `omfp_widget_check` shows each job's status and last lines. |
+| `useJob(command, { key? })` | `{ status, lines, stdout, stderr, exitCode, signal, runs, startedAt, endedAt, state, refreshing, restart, kill }` for `sh -c <command>` run by the daemon in the workspace folder (environment, limits and retention: see Jobs below). `status` is `"pending"` (no job yet, or a start or restart on its way), `"running"`, `"succeeded"` (exit code 0) or `"failed"` (another code, or a signal). The first mount starts the job; reloads, other windows and moving the widget follow the same job (stored as `job:<command>`: `{ id, runs }`). `lines` are stdout and stderr interleaved, `stdout` and `stderr` each one's lines; `runs` counts the jobs started (a restart adds one), `startedAt`/`endedAt` (ms) date the current one; `restart()` kills a running job and starts a new one; `state` is the raw `job/<id>` state. A mount following the job again (the widget mounted again, its view shown again) shows the window's last copy of it at once, `refreshing: true`, until the daemon's state of the job arrives. Without `key` every distinct command is its own job and its own stored key, so a command built from input (a search per query) leaves one job behind per query: pass `key` (``useJob(`rg -n ${query}`, { key: "search" })``) to keep one job slot (stored as `jobkey:<key>`: `{ id, runs, command }`): a new command under the key replaces the previous job (stopped if it still runs, its output gone; `pending` with no lines until the new one is known), and `restart()` replaces it the same way. `windows.check_widget` shows each job's status and last lines. |
 | `useJobs(workspaceId?)` | `{ jobs, error, loaded, run(name), kill(name), enable(name, enabled) }`: the jobs the widget's workspace (or `workspaceId`) declares (`ctx.jobs.define`), live from `jobs/<id>` (see Declared jobs). `jobs` is `[]` and `loaded` `false` until the state arrived; `error` says why the file is refused. `run` calls `jobs.run`, `kill` `jobs.kill` on the job's running run, `enable` `jobs.enable`; each rejects with the method's error. A job's runs: `useCall("jobs.runs", { workspaceId, job })`. |
 | `useTerminal(command, { cwd?, cols?, rows?, key? })` | `{ id, state, status, refreshing, runs, input(data), resize(cols, rows), screen(options?), kill() }` for an interactive `sh -c <command>` on a daemon-owned PTY. The hook stores the session id per widget instance, so remounts and other windows follow the same `terminal/<id>` instead of starting another process. `cwd` is workspace-relative. Input accepts text or bytes and is never stored; output is memory-only and bounded (see Terminal sessions below). `screen({ afterRevision?, waitMs? })` reads the visible plain-text screen and may wait at most 30 seconds for its revision to change. |
 | `useToolRun(toolCallId)` | A tool run of the selected thread, or `useToolRun({ match: /nextest/, threadId? })` for the latest run whose command matches: `{ toolCallId, toolName, status, output, lines, isError }` or `undefined`. While a `bash` command runs, `output` is the latest tail pi streams. |
@@ -713,7 +716,7 @@ What must happen without a window is a job of the daemon: a `schedule`, a `servi
 Use these components for every control a widget shows: they follow the theme (light, dark, a built-in or a user theme) in the
 window's own popovers. Native `<select>`, `<input type="checkbox">`, `radio`, `range`, `date`, `color` and `<datalist>`
 do not: their opened lists and pickers are drawn by the platform (a GTK menu in the Linux desktop window, white with a
-blue highlight), whatever the page's styles say. `omfp_widget_check` warns about each one it finds.
+blue highlight), whatever the page's styles say. `windows.check_widget` warns about each one it finds.
 
 `TerminalEmulator` is the reusable xterm.js surface: pass `sessionKey`, base64 `chunks`, `onData` and
 `onTerminalResize`; optional `cols`, `rows` and xterm `options` configure it. It owns only emulation and fitting.

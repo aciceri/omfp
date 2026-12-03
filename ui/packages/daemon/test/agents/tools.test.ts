@@ -3,7 +3,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { until } from "../kernel/support.ts";
-import { type Agents, agents, answer, callTool, callTools, newThread, prompt, stateOf } from "./support.ts";
+import { type Agents, agents, answer, callRaw, callTool, callTools, newThread, prompt, stateOf } from "./support.ts";
 
 const running: Agents[] = [];
 
@@ -103,32 +103,40 @@ test("omfp_call runs any protocol method as the agent and refuses connection-onl
 });
 
 // spec: DMN-1024
-test("set_thread_title renames the thread for good", async () => {
+test("agents.set_title renames the thread for good", async () => {
   const a = await started();
   const thread = await newThread(a);
-  const result = await callTool(a, thread, "set_thread_title", { title: "  Checkout v2 " });
-  expect(result.text).toBe('The thread is now titled "Checkout v2".');
+  const result = await callTool(a, thread, "omfp_call", {
+    method: "agents.set_title",
+    params: { title: "  Checkout v2 " },
+  });
+  expect(JSON.parse(result.text)).toEqual({});
   await until(a.client, "the new title", (model) => model.index.threads.get(thread)?.title === "Checkout v2");
   expect(a.client.model.index.threads.get(thread)?.titleSource).toBe("set");
-  const refused = await callTool(a, thread, "set_thread_title", { title: "x".repeat(201) });
+  const refused = await callTool(a, thread, "omfp_call", {
+    method: "agents.set_title",
+    params: { title: "x".repeat(201) },
+  });
   expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("at most 200 characters");
 });
 
 // spec: DMN-1022, DMN-1023
-test("omfp_notify and omfp_open_file name the user's window in the thread's events", async () => {
+test("agents.notify and agents.open_file name the user's window in the thread's events", async () => {
   const a = await started();
   const thread = await newThread(a);
   const [notified, opened] = await callTools(a, thread, [
-    { name: "omfp_notify", args: { title: " Tests ", body: "All pass." } },
-    { name: "omfp_open_file", args: { path: "src/main.ts", line: 12 } },
+    { name: "omfp_call", args: { method: "agents.notify", params: { title: " Tests ", body: "All pass." } } },
+    { name: "omfp_call", args: { method: "agents.open_file", params: { path: "src/main.ts", line: 12 } } },
   ]);
-  expect(notified?.text).toBe("Notified the user in their omfp window.");
-  expect(opened?.text).toBe("Opened src/main.ts:12 in the user's omfp window.");
+  expect(JSON.parse(notified?.text ?? "")).toEqual({ window: true, devices: 0 });
+  expect(JSON.parse(opened?.text ?? "")).toEqual({ connection: a.connection });
   const state = stateOf(a, thread);
   expect(state.notify).toMatchObject({ connection: a.connection, title: "Tests", body: "All pass." });
   expect(state.open_file).toMatchObject({ connection: a.connection, path: "src/main.ts", line: 12 });
-  const blank = await callTool(a, thread, "omfp_notify", { title: " ", body: "x" });
+  const blank = await callTool(a, thread, "omfp_call", { method: "agents.notify", params: { title: " ", body: "x" } });
   expect(blank.isError).toBe(true);
+  expect(blank.text).toStartWith("bad_request: ");
 });
 
 // spec: PRT-240
@@ -273,12 +281,23 @@ test("omfp_thread_wait with a promptId waits for that prompt's run, whatever the
   expect(waited.lastAssistantText).toStartWith("results: ");
 });
 
-// spec: PRT-371
-test("the agents' own methods refuse a window", async () => {
+// spec: PRT-451, PRT-452
+test("the agents' methods refuse a window; the catalogue lists only those that are protocol methods", async () => {
   const a = await started();
-  await expect(
-    (a.client.call as (method: string, params: unknown) => Promise<unknown>)("agents.read", { uri: "omfp://docs" }),
-  ).rejects.toThrow("agents.read is for a thread's agent");
+  await expect(callRaw(a, "agents.read", { uri: "omfp://docs" })).rejects.toThrow(
+    "agents.read is for a thread's agent",
+  );
+  await expect(callRaw(a, "agents.notify", { title: "t", body: "b" })).rejects.toThrow(
+    "agents.notify is for a thread's agent",
+  );
+  const thread = await newThread(a);
+  const catalogue = await callTool(a, thread, "read", { path: "omfp://protocol/methods" });
+  for (const method of ["agents.notify", "agents.open_file", "agents.set_title", "workspaces.check"]) {
+    expect(catalogue.text).toContain(`- \`${method}\` — `);
+  }
+  for (const method of ["agents.read", "agents.context", "agents.thread_wait"]) {
+    expect(catalogue.text).not.toContain(`\`${method}\``);
+  }
 });
 
 // spec: AGT-345

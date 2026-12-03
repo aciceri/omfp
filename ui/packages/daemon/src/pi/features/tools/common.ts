@@ -29,8 +29,3 @@ export async function callKernel<T>(host: ThreadHostContext, method: string, par
     throw new Error(errorText(error));
   }
 }
-
-/** The workspace a tool acts on: its `workspaceId` argument, else the thread's own. */
-export function workspaceOf(host: ThreadHostContext, args: { workspaceId?: string | undefined }): string {
-  return args.workspaceId ?? host.init.workspaceId;
-}

@@ -1,11 +1,13 @@
 /**
- * Agents (#396): the kernel side of what a thread's agent gets inside omfp. The protocol method `notify.send`
- * (PRT-240), and the methods only agents call (`agents/contract.ts`, through their thread host's `kernel.call`; any
- * other principal is refused): the `omfp://` resources (`agents/uris.ts`: docs, the method catalogue, the built-in
- * widgets), what the conventions say about the thread's workspace (`agents.context`: its folder and the `AGENTS.md`
- * files its registry's `ctx.agents.context` asks for, `top-level` by default), and the bodies of `set_thread_title`,
- * `omfp_notify`, `omfp_open_file` (`agents/notify.ts`), `omfp_thread_wait` (`agents/wait.ts`) and
- * `omfp_workspace_check` (`agents/check.ts`). The tools themselves live in the thread host (`pi/features/tools.ts`).
+ * Agents (#396): the kernel side of what a thread's agent gets inside omfp. The protocol methods `notify.send`
+ * (PRT-240) and `workspaces.check` (AGT-342, `agents/check.ts`, any principal); the protocol methods only a thread's
+ * agent may call, through `omfp_call` (PRT-452): `agents.set_title`, `agents.notify` and `agents.open_file`
+ * (`agents/notify.ts`); and the kernel's methods for the thread hosts' plumbing (`agents/contract.ts`, PRT-451): the
+ * `omfp://` resources (`agents/uris.ts`: docs, the method catalogue, the built-in widgets), what the conventions say
+ * about the thread's workspace (`agents.context`: its folder and the `AGENTS.md` files its registry's
+ * `ctx.agents.context` asks for, `top-level` by default) and the body of `omfp_thread_wait` (`agents/wait.ts`). Any
+ * other principal calling an agents' method gets `unauthorized`. The tools themselves live in the thread host
+ * (`pi/features/tools.ts`).
  */
 
 import type { CallContext, KernelContext } from "../kernel/context.ts";
@@ -17,7 +19,7 @@ import { agentNotify, agentOpenFile, notifySend } from "./agents/notify.ts";
 import { readUri } from "./agents/uris.ts";
 import { SettledTimes, threadWait, WaitCancels } from "./agents/wait.ts";
 
-/** Longest title `set_thread_title` accepts, in characters (DMN-060). */
+/** Longest title `agents.set_title` accepts, in characters (DMN-1024). */
 export const MAX_TITLE_CHARS = 200;
 
 export function install(k: KernelContext): void {
@@ -51,9 +53,9 @@ export function install(k: KernelContext): void {
     };
   });
 
-  k.methods.define(AgentMethods.setTitle, (raw, call) => {
-    const threadId = agent(call, AgentMethods.setTitle);
-    const params = new Params("set_thread_title", raw);
+  k.methods.define("agents.set_title", (raw, call) => {
+    const threadId = agent(call, "agents.set_title");
+    const params = new Params("agents.set_title", raw);
     const title = params.string("title").trim();
     if (title === "") throw params.invalid("`title` must be a non-empty string");
     if ([...title].length > MAX_TITLE_CHARS)
@@ -62,8 +64,8 @@ export function install(k: KernelContext): void {
     return {};
   });
 
-  k.methods.define(AgentMethods.notify, (raw, call) => agentNotify(k, agent(call, AgentMethods.notify), raw));
-  k.methods.define(AgentMethods.openFile, (raw, call) => agentOpenFile(k, agent(call, AgentMethods.openFile), raw));
+  k.methods.define("agents.notify", (raw, call) => agentNotify(k, agent(call, "agents.notify"), raw));
+  k.methods.define("agents.open_file", (raw, call) => agentOpenFile(k, agent(call, "agents.open_file"), raw));
   k.methods.define(AgentMethods.threadWait, (raw, call) =>
     threadWait(k, settled, cancels, agent(call, AgentMethods.threadWait), raw),
   );
@@ -73,10 +75,8 @@ export function install(k: KernelContext): void {
     return {};
   });
 
-  k.methods.define(AgentMethods.workspaceCheck, (raw, call) => {
-    const thread = k.threads.require(agent(call, AgentMethods.workspaceCheck));
-    const workspaceId = new Params("omfp_workspace_check", raw ?? {}).optionalString("workspaceId");
-    const workspace = workspaceId === undefined ? thread.workspace : k.workspaces.require(workspaceId);
+  k.methods.define("workspaces.check", (raw, call) => {
+    const workspace = k.workspaces.require(new Params("workspaces.check", raw).string("workspaceId"));
     return checkWorkspace(k, workspace, call).then((text) => ({ text }));
   });
 }

@@ -107,10 +107,8 @@ test("a job ending while its agent is idle wakes the agent with the job's result
   );
 });
 
-// spec: AGT-322
-// spec: AGT-323
-// spec: PRT-353
-test("an agent reads a running job's output and kills it, and hears it was killed", async () => {
+// spec: PRT-353, AGT-324
+test("an agent reads a running job's output and kills it through omfp_call, and hears it was killed", async () => {
   const { c, workspaceId } = await setup();
   const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "inspect" });
   c.subscribe(threadTopic(thread.id));
@@ -126,7 +124,9 @@ test("an agent reads a running job's output and kills it, and hears it was kille
   const inspected = said?.find(
     (message) => message.role === "assistant" && JSON.stringify(message.content).includes("inspected:"),
   );
-  expect(JSON.stringify(inspected?.content)).toContain(`Background job ${jobId} (inspect) is running`);
+  const read = JSON.stringify(inspected?.content);
+  expect(read).toContain(`\\"jobId\\": \\"${jobId}\\"`);
+  expect(read).toContain('\\"state\\": \\"running\\"');
   expect(state()?.tools.find((run) => run.tool_name === "job_start")?.background?.state).toBe("cancelled");
 });
 

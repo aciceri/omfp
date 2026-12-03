@@ -1,5 +1,5 @@
 /**
- * `omfp_workspace_check` (AGT-342): what an agent runs after changing a workspace's init files or widgets, since
+ * `workspaces.check` (AGT-342): what an agent runs after changing a workspace's init files or widgets, since
  * editing them does nothing until a reload. Three parts, in one text report:
  *
  * 1. Type-check: the user's init file and the workspace's `.omfp/init.ts` (with what they import) under `tsc --noEmit`,

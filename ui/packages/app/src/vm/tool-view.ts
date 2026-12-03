@@ -168,13 +168,13 @@ export type ToolView =
     }
   | {
       readonly kind: "mount";
-      /** The mount id of an `omfp_ui_mount` or `omfp_ui_update` call. */
+      /** The mount id of an `omfp_call` of `views.mount` or `views.mount_update`. */
       readonly id: string;
       /** The widget reference it mounts, as given. */
       readonly reference: string | undefined;
       /** The widget's source when given inline, shown as it is written (UI-054). */
       readonly code: string | undefined;
-      /** The props it sets (`omfp_ui_update` merges them, a `null` deleting one). */
+      /** The props it sets (`views.mount_update` merges them, a `null` deleting one). */
       readonly props: Readonly<Record<string, unknown>> | undefined;
     };
 
@@ -455,13 +455,35 @@ const SHOWN_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   web_search: ["query"],
   ask: ["html"],
   omfp_card: ["widget", "code", "props", "title"],
-  omfp_ui_mount: ["id", "widget", "code", "props"],
-  omfp_ui_update: ["id", "code", "props"],
+  // Its summary is the method and its params (`calledMethod`).
+  omfp_call: ["method", "params"],
 };
 
 /** The arguments of a call of tool `name` its card shows elsewhere than the header's summary; `undefined` if none. */
 export function shownArguments(name: string): readonly string[] | undefined {
   return Object.hasOwn(SHOWN_ARGUMENTS, name) ? SHOWN_ARGUMENTS[name] : undefined;
+}
+
+/** The params of an `omfp_call` of a method that the card shows outside its summary: a mount's (UI-695). */
+const SHOWN_PARAMS: Readonly<Record<string, readonly string[]>> = {
+  "views.mount": ["id", "widget", "code", "props"],
+  "views.mount_update": ["id", "code", "props"],
+};
+
+/** An `omfp_call`'s method and params (those parsed so far, UI-054); `undefined` for another tool or no method yet. */
+export function calledMethod(
+  name: string,
+  args: unknown,
+): { method: string; params: Readonly<Record<string, unknown>>; shown: readonly string[] } | undefined {
+  if (name !== "omfp_call" || !isRecord(args)) {
+    return undefined;
+  }
+  const method = str(args.method)?.trim();
+  if (method === undefined || method === "") {
+    return undefined;
+  }
+  const shown = Object.hasOwn(SHOWN_PARAMS, method) ? (SHOWN_PARAMS[method] ?? []) : [];
+  return { method, params: isRecord(args.params) ? args.params : {}, shown };
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -713,15 +735,21 @@ export function toolView(
         answer: cardAnswer(wait, ended, succeeded, output?.text),
       };
     }
-    case "omfp_ui_mount":
-    case "omfp_ui_update":
+    case "omfp_call": {
+      // A mount shows its widget's code and props as a mount card does (UI-695); any other method stays generic.
+      const called = calledMethod(name, input);
+      if (called?.method !== "views.mount" && called?.method !== "views.mount_update") {
+        return { kind: "generic" };
+      }
+      const params = called.params;
       return {
         kind: "mount",
-        id: str(input.id) ?? "",
-        reference: str(input.widget),
-        code: str(input.code),
-        props: isRecord(input.props) ? input.props : undefined,
+        id: str(params.id) ?? "",
+        reference: str(params.widget),
+        code: str(params.code),
+        props: isRecord(params.props) ? params.props : undefined,
       };
+    }
     default:
       return { kind: "generic" };
   }

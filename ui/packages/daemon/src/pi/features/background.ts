@@ -1,10 +1,11 @@
 /**
- * Background jobs of an agent (AGT-320..AGT-326): `job_start` runs a shell command as a kernel job owned by the
+ * Background jobs of an agent (AGT-320..AGT-327): `job_start` runs a shell command as a kernel job owned by the
  * thread (`jobs.start`) and returns at once, its tool run showing the job (PRT-351); `job_wait` blocks until one of
- * the awaited jobs ends; `job_output` reads one; `job_kill` stops one. A job that ends while nothing waits for it
- * wakes the session that started it: its result comes as a custom message (`omfp_job`) that starts a turn (AGT-324).
- * While that session's run streams, the result is held until the run settled (the ends held then come as one message),
- * so a `job_wait` of the run takes it instead and the session never reads it twice (AGT-327).
+ * the awaited jobs ends. The agent reads or kills one with `jobs.output` / `jobs.kill` through `omfp_call`. A job
+ * that ends while nothing waits for it wakes the session that started it: its result comes as a custom message
+ * (`omfp_job`) that starts a turn (AGT-324). While that session's run streams, the result is held until the run
+ * settled (the ends held then come as one message), so a `job_wait` of the run takes it instead and the session never
+ * reads it twice (AGT-327).
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -107,7 +108,7 @@ class Background {
   #send(pi: ExtensionAPI | undefined, ends: readonly { job: JobOutput; name: string | undefined }[]): void {
     const [first] = ends;
     if (first === undefined) return;
-    // pi reports a failed delivery itself (the session going away): the agent reads the job with `job_output`.
+    // pi reports a failed delivery itself (the session going away): the agent reads the job with `jobs.output`.
     pi?.sendMessage(
       {
         customType: JOB_MESSAGE,
@@ -164,7 +165,10 @@ function describe(job: JobOutput, name: string | undefined): string {
           ? `ended by signal ${job.signal}`
           : `exited with code ${job.exitCode ?? "?"}`;
   const head = `Background job ${label} ${how}: ${job.command}`;
-  const omitted = job.omittedLines > 0 ? `\n[${job.omittedLines} earlier line(s) omitted; job_output reads more]` : "";
+  const omitted =
+    job.omittedLines > 0
+      ? `\n[${job.omittedLines} earlier line(s) omitted; jobs.output through omfp_call reads more]`
+      : "";
   const output = job.output === "" ? "\n(no output)" : `${omitted}\n${job.output}`;
   return head + output;
 }
@@ -186,8 +190,6 @@ const waitParameters = Type.Object({
   ids: Type.Optional(Type.Array(Type.String(), { description: "Job ids; default: every job of yours still running." })),
   timeoutMs: Type.Optional(Type.Integer({ minimum: 0, description: `Default ${WAIT_DEFAULT_MS}.` })),
 });
-
-const idParameters = Type.Object({ id: Type.String({ description: "The job id `job_start` returned." }) });
 
 function installTools(pi: ExtensionAPI, background: Background): void {
   const host = background.host;
@@ -258,34 +260,6 @@ function installTools(pi: ExtensionAPI, background: Background): void {
         else if (ended.length === 0) parts.unshift(`Timed out after ${timeoutMs} ms.`);
         // The ended jobs' ends, also for a `job_start` card rebuilt from the transcript after a reload (AGT-389).
         return { ...text(parts.join("\n\n")), details: { jobs: ended } };
-      } catch (error) {
-        return failure(error);
-      }
-    },
-  });
-  pi.registerTool({
-    name: "job_output",
-    label: "Job output",
-    description: "Reads a background job's state and its newest output.",
-    parameters: idParameters,
-    async execute(_toolCallId, params) {
-      try {
-        const job = await background.read(params.id);
-        return text(describe(job, background.jobs.get(job.jobId)?.name));
-      } catch (error) {
-        return failure(error);
-      }
-    },
-  });
-  pi.registerTool({
-    name: "job_kill",
-    label: "Kill job",
-    description: "Stops a background job (SIGTERM to its process group, SIGKILL 2 s later).",
-    parameters: idParameters,
-    async execute(_toolCallId, params) {
-      try {
-        await host.callKernel("jobs.kill", { jobId: params.id });
-        return text(`Sent SIGTERM to job ${params.id}.`);
       } catch (error) {
         return failure(error);
       }

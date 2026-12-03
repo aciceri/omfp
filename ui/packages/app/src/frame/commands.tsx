@@ -166,7 +166,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
         return;
       }
       // `navigator.clipboard` is missing outside secure contexts: the throw becomes the rejection. Returned, so an
-      // agent's `omfp_window_run` hears of a refused copy (UI-305).
+      // agent's `windows.run` hears of a refused copy (UI-305).
       return Promise.resolve()
         .then(() => navigator.clipboard.writeText(path))
         .then(

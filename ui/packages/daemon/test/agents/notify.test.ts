@@ -1,4 +1,4 @@
-// Where `omfp_notify` and `omfp_open_file` reach the user (DMN-1022, DMN-1023): a window following the calling
+// Where `agents.notify` and `agents.open_file` reach the user (DMN-1022, DMN-1023): a window following the calling
 // thread gets the thread's event; without one, the user's window gets a `notify` window request. A fake kernel
 // context records what each path does.
 
@@ -37,7 +37,7 @@ function fake(following: number[]): Fake {
 }
 
 // spec: DMN-1022
-test("omfp_notify names a window following the thread, else sends the user's window a notify request", async () => {
+test("agents.notify names a window following the thread, else sends the user's window a notify request", async () => {
   const followed = fake([2]);
   expect(await agentNotify(followed.k, "t1", { title: "Tests", body: "Done" })).toEqual({ window: true, devices: 0 });
   expect(followed.events).toMatchObject([{ kind: "notify", connection: 2, title: "Tests", body: "Done" }]);
@@ -52,7 +52,7 @@ test("omfp_notify names a window following the thread, else sends the user's win
 });
 
 // spec: DMN-1023
-test("omfp_open_file names a window following the thread and fails without one", () => {
+test("agents.open_file names a window following the thread and fails without one", () => {
   const followed = fake([2]);
   expect(agentOpenFile(followed.k, "t1", { path: "src/a.ts", line: 3 })).toEqual({ connection: 2 });
   expect(followed.events).toMatchObject([{ kind: "open_file", connection: 2, path: "src/a.ts", line: 3 }]);

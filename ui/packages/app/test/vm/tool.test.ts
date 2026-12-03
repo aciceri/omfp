@@ -99,7 +99,9 @@ describe("tool cards", () => {
       title: "Load",
       code: "export default () =>",
     });
-    expect(composing("omfp_ui_mount", '{"id": "chart", "code": "export default')).toEqual({
+    expect(
+      composing("omfp_call", '{"method": "views.mount", "params": {"id": "chart", "code": "export default'),
+    ).toEqual({
       kind: "mount",
       id: "chart",
       reference: undefined,

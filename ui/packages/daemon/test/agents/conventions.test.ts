@@ -17,7 +17,7 @@ export default function apply(ctx: Context) {
 }
 `;
 
-// spec: AGT-340, AGT-341
+// spec: AGT-340, AGT-341, AGT-409
 test("the system prompt carries the omfp conventions, the init file's prompt and each top-level folder's AGENTS.md", async () => {
   const a = await agents({
     ".omfp/init.ts": INIT,
@@ -35,10 +35,17 @@ test("the system prompt carries the omfp conventions, the init file's prompt and
   expect(system).toContain("PROMPT-MARK: run the tests with just test.");
   expect(system).toContain("APP-RULES: never touch vendor/.");
   expect(system).toContain("LIB-RULES: keep it small.");
+  // The tools the model gets: omfp_call names the methods agents use most; the old one-method tools are gone.
+  expect(system).toContain('"name":"omfp_call"');
+  expect(system).toContain("agents.notify { title, body }");
+  expect(system).toContain("omfp://protocol/methods");
+  for (const gone of ["omfp_notify", "omfp_ui_mount", "omfp_windows", "set_thread_title", "job_output"]) {
+    expect(system).not.toContain(`"name":"${gone}"`);
+  }
 });
 
-// spec: AGT-342
-test("omfp_workspace_check reports a type error and a throw of the init file without touching the live host", async () => {
+// spec: AGT-342, AGT-041
+test("workspaces.check reports a type error and a throw of the init file without touching the live host", async () => {
   const a = await agents({
     ".omfp/init.ts": `import type { Context } from "@omfp/daemon/workspace";
 
@@ -51,12 +58,14 @@ export default function apply(ctx: Context) {
   });
   running.push(a);
   const thread = await newThread(a);
-  const result = await callTool(a, thread, "omfp_workspace_check", {});
+  // Without `workspaceId`: the calling thread's workspace.
+  const result = await callTool(a, thread, "omfp_call", { method: "workspaces.check" });
   expect(result.isError).toBe(false);
-  expect(result.text).toContain("## Type-check");
-  expect(result.text).toMatch(/\.omfp\/init\.ts\(4,9\): error TS2322/);
-  expect(result.text).toContain("## Dry run");
-  expect(result.text).toContain("FAILED");
-  expect(result.text).toContain("boom at apply");
-  expect(result.text).toContain("## Widgets");
+  const { text } = JSON.parse(result.text) as { text: string };
+  expect(text).toContain("## Type-check");
+  expect(text).toMatch(/\.omfp\/init\.ts\(4,9\): error TS2322/);
+  expect(text).toContain("## Dry run");
+  expect(text).toContain("FAILED");
+  expect(text).toContain("boom at apply");
+  expect(text).toContain("## Widgets");
 });

@@ -1,4 +1,4 @@
-/** The notifications the agent sends with `omfp_notify` (DMN-125, PRT-065); port of the notify test of `reducer.rs`. */
+/** The notifications the agent sends with `agents.notify` (DMN-125, PRT-065); port of the notify test of `reducer.rs`. */
 
 import { describe, expect, test } from "bun:test";
 import { reduce, replay } from "../src/index.ts";

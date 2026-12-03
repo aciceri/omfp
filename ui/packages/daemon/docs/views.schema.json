@@ -15,7 +15,7 @@
     },
     "panels": {
       "type": "object",
-      "description": "Floating panels over every view of the workspace, by id, in id order (AGT-060): each a node like a view's layout; the `title` prop labels the panel. omfp_ui_mount { panel: true } adds one (a live change), closing one removes it.",
+      "description": "Floating panels over every view of the workspace, by id, in id order (AGT-060): each a node like a view's layout; the `title` prop labels the panel. views.mount { panel: true } adds one (a live change), closing one removes it.",
       "additionalProperties": { "$ref": "#/$defs/node" }
     }
   },

@@ -235,7 +235,7 @@ daemon's host (`<data-dir>/pi-agent/auth.json`), shared by every omfp thread and
 ## Agents and the window
 
 Each window reports to the daemon what it shows — its thread, focus, views and where each comes from, the commands
-init files and widgets added, its errors — which agents read with `omfp_windows`. An agent runs a command in a window
-with `omfp_window_run` (`view.switch` with a view id shows that view), as `:<command> <args>` would: only registered
-commands, never code. `omfp_widget_check` and `omfp_workspace_check` mount a widget out of sight for a moment to report how it renders;
-nothing of it appears on screen.
+init files and widgets added, its errors — which agents read with `windows.list` and `windows.state` (through
+`omfp_call`). An agent runs a command in a window with `windows.run` (`view.switch` with a view id shows that view), as
+`:<command> <args>` would: only registered commands, never code. `windows.check_widget` and `workspaces.check` mount a
+widget out of sight for a moment to report how it renders; nothing of it appears on screen.

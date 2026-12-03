@@ -53,6 +53,7 @@ const UNLOGGED = new Set([
   "windows.list",
   "windows.state",
   "workspaces.mcp_servers",
+  "workspaces.check",
   "thread.mcp_servers",
   "mcp.tools",
   "auth.status",

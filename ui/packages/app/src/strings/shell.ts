@@ -763,7 +763,7 @@ export const shell = {
   /** Answers to the daemon's requests for an agent (UI-352, UI-353): never shown in the window. */
   windowRequests: {
     unknown: (name: string) =>
-      `no command ${JSON.stringify(name)}: omfp_windows lists the commands init files and widgets add, omfp://keymap the built-ins`,
+      `no command ${JSON.stringify(name)}: windows.state lists the commands init files and widgets add, omfp://keymap the built-ins`,
     scoped: (name: string, scope: string) => `${scopedCommand(JSON.stringify(name), scope)}; run a global command`,
     disabled: (id: string) => `${id} is disabled now`,
     noWorkspace: "this window shows no workspace, so it renders no workspace or user widget",

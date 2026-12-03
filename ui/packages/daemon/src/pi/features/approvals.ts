@@ -4,7 +4,8 @@
  *
  * - the workspace's `deny` blocks the call, its `{ ask }` asks the user that question (a confirm card);
  * - otherwise the mode decides. Only the tools known to change nothing ({@link READ_ONLY_TOOLS}, and `omfp_call` of a
- *   method that only reads) run without asking; every other tool (the shell, jobs, evals, window code, `omfp_call` of
+ *   method that only reads, or only tells or shows the user something about the thread) run without asking; every
+ *   other tool (the shell, jobs, evals, window code, `omfp_call` of
  *   any other method, MCP tools, extension tools, tools added later) may write or execute, so: `yolo` runs
  *   everything; `write` runs file edits (`edit`, `write`) and asks before the rest;
  *   `always-ask` asks before edits too; `always-ask-cached` asks like `always-ask` but the user may allow a tool (an
@@ -15,14 +16,14 @@
  */
 
 import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
-import { CALL_TOOL, READS_OWN_THREAD, READS_OWN_WORKSPACE } from "../../features/agents/catalog.ts";
+import { CALL_TOOL, READS_OWN_THREAD, READS_OWN_WORKSPACE, UNASKED_METHODS } from "../../features/agents/catalog.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../features/approvals.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 
 /**
- * Tools that only read or wait, or only talk to the user, run in every mode: pi's file reads, the waits and outputs of
- * jobs and subagents, `task` (a subagent's own tool calls go through these approvals), the question and card tools
- * (the user answers them), and notices, titles and opening a file in a window.
+ * Tools that only read or wait, or only talk to the user, run in every mode: pi's file reads, the waits of jobs and
+ * subagents, `task` (a subagent's own tool calls go through these approvals), and the question and card tools (the
+ * user answers them).
  */
 const READ_ONLY_TOOLS: Record<string, true> = {
   read: true,
@@ -30,16 +31,11 @@ const READ_ONLY_TOOLS: Record<string, true> = {
   find: true,
   ls: true,
   job_wait: true,
-  job_output: true,
   task: true,
   task_wait: true,
   omfp_thread_wait: true,
-  omfp_windows: true,
   ask: true,
   omfp_card: true,
-  omfp_notify: true,
-  omfp_open_file: true,
-  set_thread_title: true,
 };
 
 /** File edits: run without asking in `write`. */
@@ -73,7 +69,12 @@ function calledMethod(tool: string, input: unknown): string | undefined {
 export function modeAsks(mode: ApprovalDecision["mode"], tool: string, input: unknown): boolean {
   if (mode === "yolo" || Object.hasOwn(READ_ONLY_TOOLS, tool)) return false;
   const method = calledMethod(tool, input);
-  if (method !== undefined && (READS_OWN_THREAD.includes(method) || READS_OWN_WORKSPACE.includes(method))) return false;
+  if (
+    method !== undefined &&
+    (READS_OWN_THREAD.includes(method) || READS_OWN_WORKSPACE.includes(method) || UNASKED_METHODS.includes(method))
+  ) {
+    return false;
+  }
   return !(mode === "write" && Object.hasOwn(FILE_TOOLS, tool));
 }
 

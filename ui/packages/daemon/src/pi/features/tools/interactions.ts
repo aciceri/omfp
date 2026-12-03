@@ -220,7 +220,7 @@ export function registerInteractionTools(
     description:
       "Draws a widget (a React component, as in views) in this tool call's card in the chat, for one moment of the " +
       "conversation: a terminal showing something (useTerminal), a chart of a result, a question with its own " +
-      "controls. Nothing is written; content that should stay goes in a mount (omfp_ui_mount). Give exactly one of " +
+      "controls. Nothing is written; content that should stay goes in a mount (views.mount). Give exactly one of " +
       "widget, a reference (a widget the workspace declares, by name; omfp:<name>), and code, the source of a " +
       "one-file component (default export) compiled now as card.tsx: it imports only react, react/jsx-runtime, " +
       "react-dom, omfp/sdk and omfp/kit, and a compile error is this tool's error. props are the component's props, " +

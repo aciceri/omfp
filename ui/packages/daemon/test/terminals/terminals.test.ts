@@ -42,17 +42,28 @@ const encode = (text: string) => Buffer.from(text).toString("base64");
 
 type TerminalFrame = Extract<ServerFrame, { type: "event" }> & { event: TerminalEvent };
 
+/** The snapshot each `follow` got: a terminal's output and exit may come before the subscription. */
+const snapshots = new Map<string, TerminalState>();
+
+/** Subscribes to terminal `id`, keeping its snapshot; its events follow as frames. */
+async function follow(id: string): Promise<void> {
+  const subscribed = await call<{ mode: string; state?: TerminalState }>("subscribe", { topic: `terminal/${id}` });
+  if (subscribed.state !== undefined) snapshots.set(id, subscribed.state);
+}
+
 function terminalEvents(id: string): TerminalEvent[] {
   return socket.frames
     .filter((frame): frame is TerminalFrame => frame.type === "event" && frame.topic === `terminal/${id}`)
     .map((frame) => frame.event);
 }
 
-/** Every output byte of terminal `id` received so far. */
+/** Every output byte of terminal `id` received so far: its snapshot's, then its events'. */
 function outputOf(id: string): Buffer {
-  return Buffer.concat(
-    terminalEvents(id).flatMap((event) => (event.kind === "output" ? [Buffer.from(event.data, "base64")] : [])),
-  );
+  const snapshot = snapshots.get(id)?.scrollback ?? [];
+  return Buffer.concat([
+    ...snapshot.map((chunk) => Buffer.from(chunk, "base64")),
+    ...terminalEvents(id).flatMap((event) => (event.kind === "output" ? [Buffer.from(event.data, "base64")] : [])),
+  ]);
 }
 
 /** Waits for terminal `id`'s output to hold `text`. */
@@ -60,7 +71,10 @@ async function outputHolds(id: string, text: string): Promise<void> {
   await socket.next(`output ${JSON.stringify(text)}`, () => outputOf(id).toString().includes(text));
 }
 
-async function exited(id: string): Promise<Extract<TerminalEvent, { kind: "exited" }>> {
+/** Terminal `id`'s exit, in its snapshot or awaited as an event. */
+async function exited(id: string): Promise<{ code?: number | null; endedAt: number }> {
+  const status = snapshots.get(id)?.terminal.status;
+  if (status?.state === "exited") return status;
   const frame = await socket.next(
     `terminal ${id} to exit`,
     (frame): frame is TerminalFrame =>
@@ -76,7 +90,7 @@ test("input reaches the program and its output comes back on the terminal's topi
   );
   expect(terminal).toMatchObject({ workspaceId, cols: 80, rows: 24, status: { state: "running" } });
   expect(terminal.cwd.endsWith("/alpha")).toBe(true);
-  await call("subscribe", { topic: `terminal/${terminal.id}` });
+  await follow(terminal.id);
   await outputHolds(terminal.id, "ready");
 
   await call("terminals.input", { terminalId: terminal.id, data: encode("hello\r") });
@@ -89,7 +103,7 @@ test("input reaches the program and its output comes back on the terminal's topi
 // spec: TRM-101
 test("bytes that are not UTF-8 survive in both directions", async () => {
   const terminal = await start(`stty raw -echo; head -c 3 | od -An -tx1; printf '\\377\\376'`);
-  await call("subscribe", { topic: `terminal/${terminal.id}` });
+  await follow(terminal.id);
 
   await call("terminals.input", { terminalId: terminal.id, data: Buffer.from([0xff, 0x00, 0x1b]).toString("base64") });
 
@@ -102,7 +116,7 @@ test("bytes that are not UTF-8 survive in both directions", async () => {
 // spec: TRM-102, TRM-103
 test("a new subscriber gets the snapshot of the output so far and the status", async () => {
   const terminal = await start("printf 'first\\n'; exit 3");
-  await call("subscribe", { topic: `terminal/${terminal.id}` });
+  await follow(terminal.id);
   expect((await exited(terminal.id)).code).toBe(3);
 
   const late = await RawSocket.ready(daemon.daemon);
@@ -125,7 +139,7 @@ test("a new subscriber gets the snapshot of the output so far and the status", a
 // spec: TRM-103
 test("the snapshot keeps at most 1 MiB of output and counts what it dropped", async () => {
   const terminal = await start("head -c 1200000 /dev/zero | tr '\\0' x");
-  await call("subscribe", { topic: `terminal/${terminal.id}` });
+  await follow(terminal.id);
   await exited(terminal.id);
 
   const late = await RawSocket.ready(daemon.daemon);
@@ -169,7 +183,7 @@ test("bad starts are refused", async () => {
 // spec: TRM-101
 test("kill ends the program and resize changes the PTY's size", async () => {
   const terminal = await start("stty size; read line; stty size; sleep 100");
-  await call("subscribe", { topic: `terminal/${terminal.id}` });
+  await follow(terminal.id);
   await outputHolds(terminal.id, "24 80");
 
   await call("terminals.resize", { terminalId: terminal.id, cols: 100, rows: 30 });
@@ -187,7 +201,7 @@ test("the screen is the visible text with the cursor, and waits for a new revisi
   const terminal = await start(
     "printf 'one\\ntwo\\033[2;2H'; read line; printf '\\033[?1049h\\033[?25lfull'; read line",
   );
-  await call("subscribe", { topic: `terminal/${terminal.id}` });
+  await follow(terminal.id);
   await outputHolds(terminal.id, "two");
   let screen = await call<TerminalScreen>("terminals.screen", { terminalId: terminal.id });
   expect(screen).toMatchObject({
@@ -268,7 +282,7 @@ test("a cascade stop kills the terminals its tree's agents started, not the user
       ? await agentSaid<TerminalInfo>(child.id, "# child")
       : (JSON.parse(answered.content[0]?.text ?? "null") as TerminalInfo);
   for (const terminal of [user, parentTerminal, childTerminal]) {
-    await call("subscribe", { topic: `terminal/${terminal.id}` });
+    await follow(terminal.id);
   }
 
   expect(await call("thread.stop", { threadId: parent.id, cascade: true })).toEqual({
@@ -294,7 +308,7 @@ test("removing a workspace kills and forgets its terminals", async () => {
     cols: 80,
     rows: 24,
   });
-  await call("subscribe", { topic: `terminal/${terminal.id}` });
+  await follow(terminal.id);
 
   await call("workspaces.remove", { workspaceId: beta });
 

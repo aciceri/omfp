@@ -848,6 +848,14 @@
       "aliases": []
     },
     {
+      "id": "thread.approvals",
+      "title": "Show or set the thread's approval mode (:approvals [yolo|write|always-ask|always-ask-cached])",
+      "aliases": [
+        "approvals"
+      ],
+      "description": "Which tool calls of the selected thread ask you first: yolo runs every tool; write runs file edits and asks before the other tools that are not read-only (commands, MCP tools, …); always-ask asks before file edits too; always-ask-cached is always-ask whose question can also allow that tool for the rest of the session. Without a mode it says the current one."
+    },
+    {
       "id": "thread.archive",
       "title": "Archive the thread",
       "aliases": [

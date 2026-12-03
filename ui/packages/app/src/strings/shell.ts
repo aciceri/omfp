@@ -801,6 +801,12 @@ export const shell = {
     failed: (file: string, message: string, more: number) =>
       `${file} failed to load: ${message}${more > 0 ? ` (and ${more} more)` : ""}`,
   },
+  /** `:approvals [mode]` (UI-1050). */
+  approvals: {
+    current: (mode: string) => `This thread's approval mode: ${mode}`,
+    set: (mode: string) => `Approval mode set to ${mode}`,
+    unknown: (mode: string) => `Unknown approval mode ${mode}: use yolo, write, always-ask or always-ask-cached`,
+  },
   importOld: {
     /** `:import-workspace` without a folder (UI-1040). */
     needsPath: "Usage: :import-workspace <folder of an old omfp workspace>",
@@ -924,6 +930,10 @@ export const shell = {
     deleteDescription:
       "Immediately removes the thread's history without confirmation; its workspace is kept. Use Archive to keep the conversation.",
     rename: "Rename the thread (:rename <title>, or in place without one)",
+    approvals: "Show or set the thread's approval mode (:approvals [yolo|write|always-ask|always-ask-cached])",
+    /** `:describe-command approvals` (UI-1050). */
+    approvalsDescription:
+      "Which tool calls of the selected thread ask you first: yolo runs every tool; write runs file edits and asks before the other tools that are not read-only (commands, MCP tools, …); always-ask asks before file edits too; always-ask-cached is always-ask whose question can also allow that tool for the rest of the session. Without a mode it says the current one.",
     stop: "Stop process",
     /** `:describe-command stop` (UI-524, UI-747): what Stop process ends, unlike Abort. */
     stopDescription:

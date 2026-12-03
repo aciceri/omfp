@@ -199,6 +199,8 @@ export const chat = {
       working: "Working…",
       tool: (name: string) => `Running ${name}`,
       running: "Agent working",
+      /** A question (an approval, `ask`, …) waits for the user (UI-1051), as the header's state says. */
+      awaiting: "Awaiting input",
     },
     /** Composer bar hints after their key chips (UI-148, UI-172). */
     hint: { newline: "newline", leave: "view", interrupt: "interrupt", restore: "restore Ctrl-C draft" },

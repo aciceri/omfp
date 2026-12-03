@@ -87,6 +87,38 @@ describe("composer", () => {
     expect(activityOf(settled)).toBeUndefined();
   });
 
+  // spec: UI-1051
+  test("a question waiting for the user beats the tool it holds up: an approval reads as awaiting input", () => {
+    const settled = fixture("text_reply");
+    const approval = {
+      ...settled,
+      settled: false,
+      streaming: null,
+      tools: [
+        {
+          tool_call_id: "call_bash_1",
+          tool_name: "bash",
+          args: { command: "echo hi" },
+          intent: null,
+          status: "running" as const,
+          partial_result: null,
+          preview: null,
+          result: null,
+          background: null,
+        },
+      ],
+      interactions: [
+        { method: "confirm" as const, id: "ask-1", title: "Allow this tool call?", message: "bash: echo hi" },
+      ],
+    };
+    expect(activityOf(approval)).toEqual({ key: "awaiting/ask-1", kind: "awaiting" });
+    expect(activityOf({ ...approval, interactions: [] })).toEqual({
+      key: "tool/call_bash_1",
+      kind: "tool",
+      name: "bash",
+    });
+  });
+
   // spec: UI-693
   test("live thinking previews its latest readable line as plain text, or falls back without text", () => {
     const streamed = (blocks: { type: "thinking"; thinking?: string }[]) => ({

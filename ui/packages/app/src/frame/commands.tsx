@@ -8,9 +8,10 @@
  * view switch (UI-101), the next and previous view (UI-302) and `:view-reset` (UI-107, UI-430), adding a widget to the view
  * (UI-300), copying a widget into the workspace (UI-106) and
  * the current workspace's declared jobs (UI-745); muting this window's live voice session (UI-530); importing the old
- * omfp's workspaces and settings (UI-1040, UI-1041).
+ * omfp's workspaces and settings (UI-1040, UI-1041); the selected thread's approval mode (UI-1050).
  */
 
+import type { ApprovalMode } from "@omfp/protocol";
 import type { ReactNode } from "react";
 import {
   COLOR_SCHEME,
@@ -70,6 +71,13 @@ export interface GlobalCommandsProps {
 
 /** `widget` actions, completed as the first argument of `:widget`. */
 const WIDGET_ACTIONS = ["add", "copy"];
+
+/** The approval modes `:approvals` sets (DMN-952), completed as its argument (UI-1050). */
+const APPROVAL_MODES: readonly ApprovalMode[] = ["yolo", "write", "always-ask", "always-ask-cached"];
+
+function isApprovalMode(mode: string): mode is ApprovalMode {
+  return (APPROVAL_MODES as readonly string[]).includes(mode);
+}
 
 export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: GlobalCommandsProps): ReactNode {
   const host = useHost();
@@ -340,6 +348,32 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
       onSelected((threadId) =>
         args.length > 0 ? actions.rename(threadId, args.join(" ")) : host.window.set(RENAMING_THREAD, threadId),
       )(),
+  });
+  // `:approvals [mode]` (UI-1050): without a mode it says the selected thread's, with one it sets it.
+  useCommand({
+    id: "thread.approvals",
+    title: titles.approvals,
+    description: titles.approvalsDescription,
+    aliases: ["approvals"],
+    enabled: live,
+    args: (before) => (before.length === 0 ? [...APPROVAL_MODES] : []),
+    run: ([mode] = []) =>
+      onSelected(async (threadId) => {
+        const text = strings.shell.approvals;
+        try {
+          if (mode === undefined || mode === "") {
+            const { approvalMode } = await host.client.call("thread.session", { threadId });
+            reportSuccess(host, text.current(approvalMode ?? "yolo"));
+          } else if (!isApprovalMode(mode)) {
+            reportError(host, text.unknown(mode));
+          } else {
+            await host.client.call("threads.update", { threadId, approvalMode: mode });
+            reportSuccess(host, text.set(mode));
+          }
+        } catch (error) {
+          reportError(host, error);
+        }
+      })(),
   });
   useCommand({
     id: "thread.stop",

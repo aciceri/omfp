@@ -67,6 +67,7 @@ import {
   slashAction,
   slashSuggestions,
   strings,
+  type ThreadActivity,
   useAnnounce,
   useCall,
   useCommand,
@@ -122,13 +123,15 @@ export function ComposerWidget(_props: WidgetProps) {
   const { state } = view;
   const activity = activityOf(state);
   const activityLabel =
-    activity?.kind === "thinking"
-      ? (activity.preview ?? text.activity.thinking)
-      : activity?.kind === "tool"
-        ? (activity.intent ?? text.activity.tool(activity.name))
-        : activity?.kind === "working"
-          ? text.activity.working
-          : undefined;
+    activity?.kind === "awaiting"
+      ? text.activity.awaiting
+      : activity?.kind === "thinking"
+        ? (activity.preview ?? text.activity.thinking)
+        : activity?.kind === "tool"
+          ? (activity.intent ?? text.activity.tool(activity.name))
+          : activity?.kind === "working"
+            ? text.activity.working
+            : undefined;
   // While this window talks on the thread the panel replaces the composer (UI-537); the draft stays in the window, and
   // `:live` and `thread.abort` (UI-368: Ctrl-C, e.g. on work the voice delegated) stay registered.
   const talking = (live.local.kind === "starting" || live.local.kind === "running") && live.local.threadId === threadId;
@@ -772,7 +775,7 @@ export const Composer = memo(function Composer({
   abortable: boolean;
   commands: readonly AvailableSlashCommand[];
   activityKey?: string;
-  activityKind?: "thinking" | "tool" | "working";
+  activityKind?: ThreadActivity["kind"];
   activityLabel?: string;
 }) {
   const host = useHost();
@@ -1019,7 +1022,7 @@ function ActivityRow({
 }: {
   threadId: string;
   activityKey: string;
-  kind: "thinking" | "tool" | "working";
+  kind: ThreadActivity["kind"];
   label: string;
   short: boolean;
   onAbort: () => void;
@@ -1027,7 +1030,11 @@ function ActivityRow({
   const elapsed = useObservedElapsed(`activity/${threadId}/${activityKey}`, true) ?? 0;
   return (
     <div className="omfp-composer__activity" data-testid="composer-activity" data-kind={kind}>
-      <StateMark state="running" label={text.activity.running} />
+      {kind === "awaiting" ? (
+        <StateMark state="awaiting" label={text.activity.awaiting} />
+      ) : (
+        <StateMark state="running" label={text.activity.running} />
+      )}
       <span className="omfp-composer__activity-duration" data-testid="activity-duration">
         {formatDuration(elapsed)}
       </span>

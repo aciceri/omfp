@@ -93,15 +93,17 @@ export class CdpRelay {
       return;
     }
     if (data?.cdp !== "shell") return;
-    let frame: Record<string, unknown>;
+    let parsed: unknown;
     try {
-      frame = JSON.parse(text) as Record<string, unknown>;
+      parsed = JSON.parse(text);
     } catch {
-      return;
+      parsed = undefined;
     }
+    // Anything but an object is no frame: a shell not authenticated yet is refused for it, as for a wrong token.
+    const frame = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : undefined;
     if (!data.authenticated) {
       this.#settle(data);
-      if (typeof frame.token !== "string" || !this.#tokenMatches(frame.token)) {
+      if (typeof frame?.token !== "string" || !this.#tokenMatches(frame.token)) {
         socket.close(CLOSE_UNAUTHORIZED, "invalid token");
         return;
       }
@@ -111,10 +113,10 @@ export class CdpRelay {
       this.#dropClients("another desktop window took over", former);
       return;
     }
-    const client = typeof frame.client === "number" ? this.#clients.get(frame.client) : undefined;
+    const client = typeof frame?.client === "number" ? this.#clients.get(frame.client) : undefined;
     if (client === undefined) return;
-    if (frame.close === true) client.close(1000, "closed by the desktop");
-    else if (typeof frame.message === "string") client.send(frame.message);
+    if (frame?.close === true) client.close(1000, "closed by the desktop");
+    else if (typeof frame?.message === "string") client.send(frame.message);
   }
 
   close(socket: Socket): void {

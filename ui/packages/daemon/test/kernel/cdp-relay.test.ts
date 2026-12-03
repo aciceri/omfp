@@ -78,7 +78,7 @@ test("agents are refused while no desktop serves, and clients go when the servin
 // spec: DMN-1231
 test("a shell gives back its permit once its token checked out or it went, and is closed without one in time", async () => {
   let released = 0;
-  const { shell, close } = relay({ releasePermit: () => released++, tokenTimeoutMs: 0 });
+  const { shell, send, close } = relay({ releasePermit: () => released++, tokenTimeoutMs: 0 });
   const good = shell();
   expect(released).toBe(1);
   close(good);
@@ -87,10 +87,16 @@ test("a shell gives back its permit once its token checked out or it went, and i
   expect(wrong.closed).toEqual([{ code: 4401, reason: "invalid token" }]);
   close(wrong);
   expect(released).toBe(2);
+  // A first frame that is no object is no token either.
+  const nothing = shell(null);
+  send(nothing, null);
+  expect(nothing.closed).toEqual([{ code: 4401, reason: "invalid token" }]);
+  close(nothing);
+  expect(released).toBe(3);
   const silent = shell(null);
   await silent.gone;
   expect(silent.closed).toEqual([{ code: 4401, reason: "no token in time" }]);
-  expect(released).toBe(2);
-  close(silent);
   expect(released).toBe(3);
+  close(silent);
+  expect(released).toBe(4);
 });

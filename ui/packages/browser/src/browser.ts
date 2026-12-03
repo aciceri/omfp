@@ -128,6 +128,8 @@ export class Browser {
   #current: Tab | undefined;
   #nextTab = 1;
   readonly #stop: () => void;
+  /** The adoption running, which the next one waits for: two at once would attach to a page twice. */
+  #adopting: Promise<void> = Promise.resolve();
 
   constructor(cdp: Cdp) {
     this.#cdp = cdp;
@@ -293,7 +295,13 @@ export class Browser {
    * plugin reaches with `connect: "desktop"`); the newest becomes current, and the tabs it has already show where
    * their pages are now (a person may have moved them). Closing such a tab only lets go of it.
    */
-  async adopt(action: string): Promise<void> {
+  adopt(action: string): Promise<void> {
+    const adopting = this.#adopting.then(() => this.#adopt(action));
+    this.#adopting = adopting.catch(() => {});
+    return adopting;
+  }
+
+  async #adopt(action: string): Promise<void> {
     const { targetInfos } = await this.#send<{
       targetInfos: { targetId: string; type: string; url: string; title: string }[];
     }>("Target.getTargets");

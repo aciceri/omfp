@@ -53,6 +53,7 @@ import {
   linkedThread,
   navigation,
   numberedPath,
+  redacted,
   savesDownload,
   startFailurePage,
   windowUrl,
@@ -171,7 +172,10 @@ class Windows {
         if (!window.isDestroyed()) window.close();
       });
     }
-    window.loadURL(spec.url).catch((error: unknown) => note(`omfp desktop: cannot load ${spec.url}: ${String(error)}`));
+    window.loadURL(spec.url).catch((error: unknown) => {
+      const token = spec.daemon?.token;
+      note(`omfp desktop: cannot load ${redacted(spec.url, token)}: ${redacted(String(error), token)}`);
+    });
     if (spec.daemon?.token !== undefined) this.#follow(spec.daemon.base, spec.daemon.token, host);
     if (smoke !== undefined)
       smokeCheck(

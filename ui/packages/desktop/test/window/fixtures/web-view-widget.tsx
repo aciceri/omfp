@@ -1,7 +1,7 @@
 // A widget showing a page through the kit's `WebView`, every callback written to its log (one JSON line each) for the
 // window tests to read, with buttons for the handle; a page's new window with a popup token is shown in a second
-// `WebView` adopting it (UI-698), which `drop-popup` takes away; `tick` adds an element, a change of the window's page
-// unrelated to the views. Props: `url`, `scripts`, `windows` (handle new windows).
+// `WebView` adopting it (UI-698), which `drop-popup` takes away, `hold`/`adopt` delay and `popup-mute` gives a new
+// setup; `tick` adds an element, a change of the window's page unrelated to the views. Props: `url`, `scripts`, `windows` (handle new windows).
 import { WEB_VIEW_MENU_EVENT, WebView, type WebViewHandle, type WebViewWindowRequest } from "omfp/kit";
 import { useRef, useState } from "react";
 
@@ -21,6 +21,8 @@ export default function WebViewTest({
   // With `hold`, a page's popup waits until `adopt` shows it.
   const [hold, setHold] = useState(false);
   const [held, setHeld] = useState<WebViewWindowRequest | undefined>(undefined);
+  // With `muted`, the popup's `WebView` takes no messages: a new setup.
+  const [muted, setMuted] = useState(false);
   const [ticks, setTicks] = useState(0);
   const add = (kind: string, value?: unknown) => setLog((lines) => [...lines, JSON.stringify({ kind, value })]);
   const button = (name: string, act: () => void) => (
@@ -54,6 +56,7 @@ export default function WebViewTest({
         {button("drop-popup", () => setPopup(undefined))}
         {button("hold", () => setHold((holding) => !holding))}
         {button("adopt", () => setPopup(held))}
+        {button("popup-mute", () => setMuted((mute) => !mute))}
         {button("popup-find", () => {
           void popupView.current?.find("Click").then((found) => add("popup-found", found));
         })}
@@ -92,7 +95,7 @@ export default function WebViewTest({
           scripts={scripts}
           style={{ flex: "1 1 40%", minHeight: 0 }}
           onNavigate={(location) => add("popup-navigate", location)}
-          onMessage={(data) => add("popup-message", data)}
+          onMessage={muted ? undefined : (data) => add("popup-message", data)}
           onClose={() => add("popup-close")}
         />
       )}

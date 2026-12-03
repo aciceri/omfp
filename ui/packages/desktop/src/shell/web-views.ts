@@ -167,6 +167,8 @@ export class Host {
     this.#waiting.set(token, popup);
     watchGuest(contents, this);
     contents.on("destroyed", () => {
+      // A popup is no `<webview>`: nothing else forgets it (its setup, its host, what it held).
+      guests.delete(contents.id);
       this.#waiting.delete(token);
       if (popup.id !== undefined && this.#placed.get(popup.id) === popup) {
         this.#placed.delete(popup.id);

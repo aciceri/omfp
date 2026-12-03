@@ -215,27 +215,26 @@ function bridge(config, send, bind, adopt, openExternal) {
       present.add(id);
       let slot = slots.get(id);
       // A new element, a new setup (scripts, channel, new windows) or a new popup token makes a new view (every slot
-      // keeps the token it was made for as `popup`).
-      if (
-        slot !== undefined &&
-        (slot.element !== element || slot.popup !== popup || (slot.kind === "webview" && slot.setup !== setup))
-      ) {
+      // keeps the token it was made for as `popup`, and the setup as `setup`).
+      if (slot !== undefined && (slot.element !== element || slot.popup !== popup || slot.setup !== setup)) {
         drop(id);
         slot = undefined;
       }
       if (slot === undefined && popup !== undefined) {
         // UI-698: the page's new window waiting under this token, if it still does.
-        slot = { kind: "adopting", element, popup };
+        slot = { kind: "adopting", element, popup, setup };
         slots.set(id, slot);
         adopt(id, popup).then((adopted) => {
           if (slots.get(id) !== slot) return;
           if (adopted) {
-            slots.set(id, { kind: "view", element, popup, finds: new Map() });
+            slots.set(id, { kind: "view", element, popup, setup, finds: new Map() });
+            // A new view in the place of the last one: placed anew even where the slot did not move.
+            last = "";
           } else if ((element.dataset.url ?? "about:blank") === "about:blank") {
-            slots.set(id, { kind: "gone", element, popup });
+            slots.set(id, { kind: "gone", element, popup, setup });
             reports.closed(id);
           } else {
-            slots.set(id, Object.assign(makeWebview(id, element, element.dataset.setup ?? NO_SETUP), { popup }));
+            slots.set(id, Object.assign(makeWebview(id, element, setup), { popup }));
           }
         });
         continue;

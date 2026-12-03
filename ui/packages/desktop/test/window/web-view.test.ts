@@ -324,6 +324,39 @@ test("a popup's posts wait for the WebView that adopts it, which finds text in i
   page.close();
 }, 60_000);
 
+// spec: UI-698
+test("a popup taking the place of another shows there, and a new setup makes a new view of its page", async () => {
+  const page = await guest();
+  const visible = (target: Cdp) => target.evaluate<boolean>(`document.visibilityState === "visible"`);
+  let mark = (await log()).length;
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await logged("popup-navigate", ends("url", "/two"), mark);
+  const first = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the first popup");
+  await until("the first popup shown", () => visible(first));
+  first.close();
+  // Another popup of the page: the same `WebView` adopts it in the same place.
+  mark = (await log()).length;
+  await page.evaluate(`void (window.second = window.open("/two?second", "other", "popup,width=400,height=300"))`, true);
+  await logged("popup-navigate", ends("url", "/two?second"), mark);
+  await until("the first popup closed", () => page.evaluate<boolean>("window.popped.closed"));
+  const second = await attach((target) => target.type === "page" && target.url.endsWith("/two?second"), "the second");
+  await until("the second popup shown", () => visible(second));
+  second.close();
+  // The `WebView` takes no messages any more: its popup closes, and a view of its own opens its URL without them.
+  await press("popup-mute");
+  await until("the second popup closed", () => page.evaluate<boolean>("window.second.closed"));
+  const fresh = await attach(
+    (target) => target.type === "webview" && target.url.endsWith("/two?second"),
+    "a view of the popup's URL",
+  );
+  await until("its page loaded", () => fresh.evaluate<boolean>(`document.readyState === "complete"`));
+  expect(await fresh.evaluate("typeof window.omfp")).toBe("undefined");
+  fresh.close();
+  await press("drop-popup");
+  await press("popup-mute");
+  page.close();
+}, 60_000);
+
 // spec: UI-1007, UI-688
 test("a right click in the page opens omfp's menu, and the widget hands the page the keys and takes them back", async () => {
   const page = await guest();

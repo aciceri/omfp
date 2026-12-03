@@ -13,8 +13,11 @@ interface Page {
   title: string;
 }
 
-/** A stand-in relay: answers what `Browser` asks; `listeners` gets what it listens with, to send it events. */
-function relay(pages: Page[], listeners = new Set<CdpListener>()) {
+/**
+ * A stand-in relay: answers what `Browser` asks; `listeners` gets what it listens with, to send it events, and
+ * `attached` each target it attaches to.
+ */
+function relay(pages: Page[], listeners = new Set<CdpListener>(), attached: unknown[] = []) {
   const fake = {
     send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<unknown> {
       const page = pages.find((candidate) => candidate.sessionId === sessionId);
@@ -24,6 +27,7 @@ function relay(pages: Page[], listeners = new Set<CdpListener>()) {
         });
       }
       if (method === "Target.attachToTarget") {
+        attached.push(params.targetId);
         const target = pages.find((candidate) => candidate.targetId === params.targetId);
         return Promise.resolve({ sessionId: target?.sessionId });
       }
@@ -51,6 +55,15 @@ test("an adopted page's navigation is known by its main frame's own id, not its 
   expect(browser.tab().loading).toBe(true);
   for (const emit of emitted) emit("Page.loadEventFired", {}, shown.sessionId);
   expect(browser.tab().loading).toBe(false);
+});
+
+test("two adoptions at once take a page once", async () => {
+  const attached: unknown[] = [];
+  const shown = page();
+  const browser = new Browser(relay([shown], new Set(), attached));
+  await Promise.all([browser.adopt("one"), browser.adopt("two")]);
+  expect(browser.tabs()).toHaveLength(1);
+  expect(attached).toEqual(["7"]);
 });
 
 test("adopting again shows where the pages it already has are now", async () => {

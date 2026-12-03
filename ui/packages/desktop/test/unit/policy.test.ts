@@ -14,6 +14,7 @@ import {
   linkedThread,
   navigation,
   numberedPath,
+  redacted,
   savesDownload,
   startFailurePage,
   windowUrl,
@@ -176,6 +177,16 @@ test("ui.desktop sets the permissions, the popup wait and the downloads folder o
   expect(downloadsFolder(undefined, "/home/u", "/home/u/Téléchargements")).toBe("/home/u/Téléchargements");
   // No XDG download folder: the lookup answers the home, the downloads go to ~/Downloads still.
   expect(downloadsFolder(undefined, "/home/u", "/home/u/")).toBe("/home/u/Downloads");
+});
+
+test("the owner's token never reaches the log of a window that failed to load", () => {
+  const url = windowUrl("http://127.0.0.1:7420/", "s3cret", false, {});
+  const error = `Error: ERR_CONNECTION_REFUSED (-102) loading '${url}'`;
+  expect(redacted(url, "s3cret")).not.toContain("s3cret");
+  expect(redacted(error, "s3cret")).toBe(
+    "Error: ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:7420/#token=<token>'",
+  );
+  expect(redacted(url, undefined)).toBe(url);
 });
 
 // spec: UI-283

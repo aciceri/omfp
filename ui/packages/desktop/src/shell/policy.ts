@@ -69,6 +69,11 @@ export function browserLine(
   return `omfp desktop: ${base} (add #token=<token>${tokenFile === undefined ? "" : ` from ${tokenFile}`})`;
 }
 
+/** `text` (a URL, an error naming it) with the owner's `token` in it replaced: for what the shell writes to its log. */
+export function redacted(text: string, token: string | undefined): string {
+  return token === undefined || token === "" ? text : text.replaceAll(token, "<token>");
+}
+
 /** What the window does with a navigation (DMN-182). */
 export type Navigation = "allow" | "external" | "deny";
 

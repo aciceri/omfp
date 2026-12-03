@@ -7,7 +7,8 @@
  * workspace made for it; any other failure of the first prompt keeps it and answers the error with `details.threadId`
  * (DMN-211). Every message the host admits goes through `admitMessage` (other features sending messages to threads
  * call it too): the first names an untitled thread (DMN-073, DMN-226), each may ask for a generated title
- * (`titles.ts`), continues an interrupted turn (DMN-373), and the user's enter the prompt history (DMN-218).
+ * (`titles.ts`), continues an interrupted turn (DMN-373), and the user's enter the prompt history (DMN-218). Features
+ * hear the prompts started this way, with their `promptId`, through `onPromptAccepted` (`omfp_thread_wait`, AGT-345).
  *
  * The other thread methods: `threads/manage.ts` (list, update, archive, delete, reorder, fork), `threads/agent.ts`
  * (steer, follow-up, abort, compact, tree, navigate, label, bash, commands, session, restart, resume) and
@@ -38,6 +39,26 @@ const MODELS_CURRENT = "models.current";
 /** Words and characters of a first message that make a thread's placeholder title (DMN-073). */
 const PLACEHOLDER_WORDS = 6;
 const PLACEHOLDER_CHARS = 48;
+
+type PromptListener = (thread: ThreadRuntime, promptId: string) => void;
+
+/** The listeners of {@link onPromptAccepted}, per kernel. */
+const promptListeners = new WeakMap<KernelContext, Set<PromptListener>>();
+
+/**
+ * Calls `listener` with every prompt a thread's host accepted for a run of its agent through `thread.prompt` or
+ * `threads.create`'s first message, with the `promptId` answered, until the returned function is called.
+ */
+export function onPromptAccepted(k: KernelContext, listener: PromptListener): () => void {
+  let listeners = promptListeners.get(k);
+  if (listeners === undefined) {
+    listeners = new Set();
+    promptListeners.set(k, listeners);
+  }
+  listeners.add(listener);
+  const registered = listeners;
+  return () => registered.delete(listener);
+}
 
 export function install(k: KernelContext): void {
   k.topics.define("thread", async (id) => {
@@ -137,14 +158,16 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       }
       throw error;
     }
+    let promptId: string;
     try {
-      await thread.prompt({ text });
+      ({ promptId } = await thread.prompt({ text }));
     } catch (error) {
       // The thread exists: say which one, so the client can send the prompt again (DMN-211).
       const body = toErrorBody(error);
       const details = typeof body.details === "object" && body.details !== null ? body.details : {};
       throw new ProtocolError({ ...body, details: { ...details, threadId: thread.id } });
     }
+    for (const listener of promptListeners.get(k) ?? []) listener(thread, promptId);
     admitMessage(k, thread, text, call);
   }
   return thread.summary();
@@ -169,6 +192,7 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
   }
   const sent: PromptParams = behavior === undefined ? { text } : { text, behavior: behavior as PromptBehavior };
   const accepted = await thread.prompt(sent);
+  for (const listener of promptListeners.get(k) ?? []) listener(thread, accepted.promptId);
   admitMessage(k, thread, text, call);
   return { agentInvoked: true, promptId: accepted.promptId };
 }

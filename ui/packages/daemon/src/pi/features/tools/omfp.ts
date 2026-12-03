@@ -95,7 +95,8 @@ export function registerOmfpTools(pi: ExtensionAPI, host: ThreadHostContext): vo
       promptId: Type.Optional(
         Type.String({
           minLength: 1,
-          description: "The promptId thread.prompt answered (the wait ends when the thread settles).",
+          description:
+            "The promptId thread.prompt answered: the wait ends once that prompt's run ended, whatever the thread does after it.",
         }),
       ),
       timeoutSeconds: Type.Optional(

@@ -159,15 +159,11 @@ test("ask shows its form as an interaction that interaction.respond answers once
   expect(text).toContain("User answers:");
   expect(text).toContain('\\"store\\": \\"redis\\"');
   expect(stateOf(a, thread).interactions).toEqual([]);
+  // Awaited right as the window handles the settled turn: `expect(…).rejects` spins Bun's event loop there, which
+  // must not cost the window its connection (the next prompt still goes through).
   await expect(
     a.client.call("interaction.respond", { threadId: thread, interactionId, response: { data: {} } }),
   ).rejects.toThrow(/already_resolved|not pending/);
-});
-
-// spec: AGT-343
-test("an ask form without a named control is the tool's error", async () => {
-  const a = await started();
-  const thread = await newThread(a);
   const unnamed = await callTool(a, thread, "ask", { html: "<form><p>hi</p></form>" });
   expect(unnamed.isError).toBe(true);
   expect(unnamed.text).toContain("no named controls");
@@ -190,7 +186,7 @@ test("a cancelled ask form ends the turn", async () => {
   expect(run?.status).toBe("failed");
 });
 
-// spec: AGT-346, PRT-224
+// spec: AGT-346, PRT-224, DMN-911
 test("omfp_card shows at once without wait, and with wait answers what card.answer sent", async () => {
   const a = await started();
   const thread = await newThread(a);
@@ -210,9 +206,16 @@ test("omfp_card shows at once without wait, and with wait answers what card.answ
     toolCallId = run?.status === "running" && run.partial_result !== null ? run.tool_call_id : "";
     return toolCallId !== "";
   });
+  // A waiting card needs the user, as a pending dialog does.
+  await until(
+    a.client,
+    "the thread needing the user",
+    (model) => model.index.threads.get(thread)?.needsAttention === true,
+  );
   await a.client.call("card.answer", { threadId: thread, toolCallId, answer: { kind: "submit", value: 7 } });
   const text = await answer(a, thread, "results: ", before);
   expect(text).toContain('{\\"status\\":\\"submitted\\",\\"value\\":7}');
+  expect(a.client.model.index.threads.get(thread)?.needsAttention).toBe(false);
   await expect(
     a.client.call("card.answer", { threadId: thread, toolCallId, answer: { kind: "cancel" } }),
   ).rejects.toThrow(/already_resolved|no omfp_card call/);
@@ -239,10 +242,68 @@ test("omfp_thread_wait waits for another thread to settle and answers its last r
   expect(self?.text).toContain("cannot wait for itself");
 });
 
+// spec: AGT-345
+test("omfp_thread_wait with a promptId waits for that prompt's run, whatever the thread does after it", async () => {
+  const a = await started();
+  const waiter = await newThread(a);
+  const other = await newThread(a);
+  const before = stateOf(a, other).transcript.length;
+  const hello = await a.client.call("thread.prompt", { threadId: other, text: "hello there" });
+  await answer(a, other, "you said hello there", before);
+  const card = await a.client.call("thread.prompt", {
+    threadId: other,
+    text: JSON.stringify({ calls: [{ name: "omfp_card", args: { widget: "omfp:chat", wait: true } }] }),
+  });
+  await until(a.client, "the waiting card", (model) => model.index.threads.get(other)?.needsAttention === true);
+  const [helloDone, cardWaiting, thread] = await callTools(a, waiter, [
+    { name: "omfp_thread_wait", args: { threadId: other, promptId: hello.promptId } },
+    { name: "omfp_thread_wait", args: { threadId: other, promptId: card.promptId } },
+    { name: "omfp_thread_wait", args: { threadId: other } },
+  ]);
+  expect(JSON.parse(helloDone?.text ?? "")).toMatchObject({ threadId: other, status: "done" });
+  expect(JSON.parse(cardWaiting?.text ?? "")).toMatchObject({ status: "needs_attention" });
+  expect(JSON.parse(thread?.text ?? "")).toMatchObject({ status: "needs_attention" });
+  const toolCallId = stateOf(a, other).tools.findLast((tool) => tool.tool_name === "omfp_card")?.tool_call_id ?? "";
+  await a.client.call("card.answer", { threadId: other, toolCallId, answer: { kind: "submit", value: 1 } });
+  const [cardDone] = await callTools(a, waiter, [
+    { name: "omfp_thread_wait", args: { threadId: other, promptId: card.promptId, timeoutSeconds: 30 } },
+  ]);
+  const waited = JSON.parse(cardDone?.text ?? "") as { status: string; lastAssistantText: string };
+  expect(waited.status).toBe("done");
+  expect(waited.lastAssistantText).toStartWith("results: ");
+});
+
 // spec: PRT-371
 test("the agents' own methods refuse a window", async () => {
   const a = await started();
   await expect(
     (a.client.call as (method: string, params: unknown) => Promise<unknown>)("agents.read", { uri: "omfp://docs" }),
   ).rejects.toThrow("agents.read is for a thread's agent");
+});
+
+// spec: AGT-345
+test("omfp_thread_wait answers stopped when the thread it waits for is stopped mid-turn", async () => {
+  const a = await started();
+  const waiter = await newThread(a);
+  const busy = await newThread(a);
+  // A waiting card keeps the busy thread mid-turn without needing the user through a dialog.
+  await prompt(a, busy, JSON.stringify({ calls: [{ name: "omfp_card", args: { widget: "omfp:chat", wait: true } }] }));
+  await until(a.client, "the busy thread's waiting card", (model) =>
+    (model.thread(busy)?.state.tools ?? []).some(
+      (tool) => tool.tool_name === "omfp_card" && tool.partial_result !== null,
+    ),
+  );
+  const before = await prompt(
+    a,
+    waiter,
+    JSON.stringify({ calls: [{ name: "omfp_thread_wait", args: { threadId: busy, timeoutSeconds: 60 } }] }),
+  );
+  await until(a.client, "the wait to start", (model) =>
+    (model.thread(waiter)?.state.tools ?? []).some(
+      (tool) => tool.tool_name === "omfp_thread_wait" && tool.status === "running",
+    ),
+  );
+  await a.client.call("thread.stop", { threadId: busy });
+  const text = await answer(a, waiter, "results: ", before);
+  expect(text).toContain('\\"status\\": \\"stopped\\"');
 });

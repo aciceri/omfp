@@ -10,8 +10,21 @@ export function webSocketConnector(url: string): Connector {
   return (listener) => new WebSocketTransport(url, listener);
 }
 
+/**
+ * Where the socket's events reach the listener: in Bun, on the next turn of the event loop, outside the socket's read.
+ * Code that spins Bun's event loop while it runs (`expect(promise).rejects` and `.resolves` of `bun:test` do) from the
+ * microtasks of a message handler reads the same socket again, into the receive buffer the interrupted read is still
+ * parsing: Bun then fails the connection (a protocol error on bytes the daemon never sent, close 1006). A browser
+ * dispatches every event as a task of its own: there they run at once.
+ */
+const defer: ((run: () => void) => void) | undefined =
+  typeof setImmediate === "function" ? (run) => setImmediate(run) : undefined;
+
 class WebSocketTransport implements Transport {
   readonly #socket: WebSocket | undefined;
+  /** The socket's events not yet handed to the listener, in order. */
+  readonly #events: (() => void)[] = [];
+  #closed = false;
 
   constructor(url: string, listener: TransportListener) {
     let socket: WebSocket;
@@ -29,30 +42,25 @@ class WebSocketTransport implements Transport {
     socket.binaryType = "arraybuffer";
     socket.onopen = () => {
       opened = true;
-      listener.opened();
+      this.#post(() => listener.opened());
     };
     socket.onmessage = (event: MessageEvent<unknown>) => {
       // The protocol has text frames only.
-      if (typeof event.data === "string") {
-        try {
-          listener.received(event.data);
-        } catch (error) {
-          console.error("DEBUG-WS received threw", error, event.data.slice(0, 2000));
-          throw error;
-        }
+      const { data } = event;
+      if (typeof data === "string") {
+        this.#post(() => listener.received(data));
       }
     };
     socket.onclose = (event: CloseEvent) => {
       const closed = { code: event.code, reason: event.reason };
-      console.error("DEBUG-WS close", event.code, JSON.stringify(event.reason), event.wasClean, new Error().stack);
       if (opened) {
-        listener.closed(closed);
+        this.#post(() => listener.closed(closed));
       } else {
-        listener.failed(`cannot connect: ${describeClosed(closed)}`);
+        this.#post(() => listener.failed(`cannot connect: ${describeClosed(closed)}`));
       }
     };
     // An error is always followed by a close event, which carries the details.
-    socket.onerror = (event) => console.error("DEBUG-WS error", event, (event as ErrorEvent).message);
+    socket.onerror = null;
   }
 
   send(text: string): void {
@@ -64,6 +72,8 @@ class WebSocketTransport implements Transport {
   }
 
   close(): void {
+    this.#closed = true;
+    this.#events.length = 0;
     const socket = this.#socket;
     if (socket === undefined) {
       return;
@@ -73,5 +83,29 @@ class WebSocketTransport implements Transport {
     socket.onclose = null;
     socket.onerror = null;
     socket.close(1000);
+  }
+
+  /** Hands one event to the listener, now or deferred (see {@link defer}). */
+  #post(event: () => void): void {
+    if (defer === undefined) {
+      event();
+      return;
+    }
+    this.#events.push(event);
+    if (this.#events.length === 1) {
+      defer(() => this.#next());
+    }
+  }
+
+  /** Delivers the oldest deferred event, one per turn like the socket's own dispatch (the host's microtasks run in
+   * between), after scheduling the next one so that a listener that throws does not stall the rest. */
+  #next(): void {
+    const event = this.#events.shift();
+    if (this.#events.length > 0) {
+      defer?.(() => this.#next());
+    }
+    if (event !== undefined && !this.#closed) {
+      event();
+    }
   }
 }

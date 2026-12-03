@@ -15,6 +15,7 @@ export const WIDGETS_DOCS_URL = "omfp://docs/widgets";
 export const SHELL_DOCS_URL = "omfp://docs/shell";
 export const BUILTIN_URL = "omfp://widgets/builtin";
 export const KEYMAP_URL = "omfp://keymap";
+export const VIEWS_SCHEMA_URL = "omfp://schemas/views.json";
 
 /** The docs served under `omfp://docs/<name>`, from this package's `docs/<name>.md`. */
 const DOCS: Readonly<Record<string, string>> = {
@@ -39,6 +40,12 @@ export function readUri(uri: string, host: UriHost): UriContent {
     return markdown(readFileSync(new URL(`../../../docs/${doc}.md`, import.meta.url), "utf8"));
   }
   if (url === KEYMAP_URL) return markdown(keymap());
+  if (url === VIEWS_SCHEMA_URL) {
+    return {
+      text: readFileSync(new URL("../../../docs/views.schema.json", import.meta.url), "utf8"),
+      contentType: "application/json",
+    };
+  }
   if (url === METHODS_URL) return markdown(listMethods(host.defined));
   if (url.startsWith(`${METHODS_URL}/`))
     return markdown(describeMethod(url.slice(METHODS_URL.length + 1), host.defined));
@@ -48,7 +55,8 @@ export function readUri(uri: string, host: UriHost): UriContent {
     "not_found",
     `unknown omfp URL ${uri}: omfp serves ${DOCS_URL} (the index of these docs), ${Object.keys(DOCS)
       .map((name) => `${DOCS_URL}/${name}`)
-      .join(", ")}, ${METHODS_URL} (the protocol methods omfp_call accepts) and ${METHODS_URL}/<name> (one's types), ` +
+      .join(", ")}, ${KEYMAP_URL} (the default keys and commands), ${VIEWS_SCHEMA_URL} (the views manifest's JSON ` +
+      `Schema), ${METHODS_URL} (the protocol methods omfp_call accepts) and ${METHODS_URL}/<name> (one's types), ` +
       `${BUILTIN_URL} (the built-in widgets) and ${BUILTIN_URL}/<name>[/<path>] (their sources)`,
   );
 }
@@ -62,6 +70,8 @@ function docsIndex(): string {
     "through a long one):",
     "",
     ...Object.entries(DOCS).map(([name, what]) => `- ${DOCS_URL}/${name} — ${what}.`),
+    `- ${KEYMAP_URL} — the window's default keys and built-in commands.`,
+    `- ${VIEWS_SCHEMA_URL} — the JSON Schema of a workspace's views manifest (the \`views/<id>\` topic, \`views.set\`).`,
     `- ${BUILTIN_URL} — the built-in widgets; ${BUILTIN_URL}/<name>[/<path>] their sources.`,
     `- ${METHODS_URL} — the protocol methods \`omfp_call\` accepts; ${METHODS_URL}/<name> gives one's params and`,
     "  result types.",

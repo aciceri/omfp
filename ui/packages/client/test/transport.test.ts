@@ -349,7 +349,7 @@ describe("transport suite", () => {
   );
 
   // Skipped: live voice is not part of the TypeScript daemon yet (out of scope of the night plan).
-  // spec: TST-030, PRT-050, PRT-051, DMN-100, DMN-101, DMN-102, DMN-103, DMN-118
+  // spec: TST-030, PRT-050, DMN-100, DMN-101, DMN-102, DMN-103, DMN-118
   test.skip(
     "live voice",
     async () => {
@@ -405,7 +405,7 @@ describe("transport suite", () => {
   );
 
   // Skipped: live voice is not part of the TypeScript daemon yet (out of scope of the night plan).
-  // spec: TST-030, PRT-053, PRT-054, DMN-109, DMN-110
+  // spec: TST-030, PRT-053, PRT-054, DMN-110
   test.skip(
     "live voice on the daemon's machine",
     async () => {

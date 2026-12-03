@@ -200,7 +200,7 @@ describe("model", () => {
     expect([...index.workspaces.keys()]).toEqual(["01W1"]);
   });
 
-  // spec: DMN-075
+  // spec: DMN-1073
   test("the index carries the user's theme and follows theme changes", () => {
     const model = new Model();
     expect(model.index.theme).toEqual({ css: null });
@@ -217,7 +217,7 @@ describe("model", () => {
     expect(model.takeDirty().index).toBe(true);
   });
 
-  // spec: DMN-075
+  // spec: DMN-1073
   test("a snapshot without a theme has the built-in themes only", () => {
     const model = new Model();
     model.track(INDEX_TOPIC);
@@ -230,7 +230,7 @@ describe("model", () => {
     expect(model.applySubscribed(INDEX_TOPIC, snapshot("i2", 1, broken)).ok).toBe(false);
   });
 
-  // spec: DMN-009, UI-097
+  // spec: DMN-1063, UI-097
   test("the index carries the UI settings and follows settings changes", () => {
     const model = new Model();
     expect(model.index.settings).toEqual({ ui: {}, keymap: [], error: null });

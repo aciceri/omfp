@@ -19,6 +19,7 @@ import {
   parseTopic,
   type Response,
   type ResultOf,
+  type ServerFrame,
   type Topic,
   type TransientFrame,
   type WindowRequestFrame,
@@ -534,6 +535,23 @@ export class Client {
       return undefined;
     }
     const frame = decoded.value;
+    try {
+      return this.#onFrame(link, frame);
+    } catch (error) {
+      if (error instanceof TransportError) {
+        throw error;
+      }
+      // A bug of the model or of a host's listener loses this frame, never the connection: a topic's stream that can
+      // no longer be trusted starts over from a snapshot.
+      console.error(`@omfp/client: a ${frame.type} frame failed`, error);
+      if (frame.type === "event") {
+        this.#resync(link, frame.topic);
+      }
+      return undefined;
+    }
+  }
+
+  #onFrame(link: Link, frame: ServerFrame): Outcome | undefined {
     switch (frame.type) {
       case "response":
         return this.#onResponse(link, frame);

@@ -52,7 +52,8 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   AGT-082, AGT-322, AGT-323, AGT-348, AGT-349 and PRT-371 (agent tools and agent-only methods merged into the
   protocol methods agents call with `omfp_call`), DMN-1063 (the `config.toml` file, gone with D-39), AGT-381,
   AGT-386, AGT-390..AGT-394, PRT-055, PRT-390, PRT-392..PRT-394, DMN-1040, DMN-1189, UI-081, UI-490..UI-492 (subagents
-  as child pi sessions in their thread's worker, gone with child threads), UI-870..UI-873 (the built-in
+  as child pi sessions in their thread's worker, gone with child threads), UI-860..UI-863 (the transcript's minimap,
+  replaced by the flavor's rail of the user's messages), UI-870..UI-873 (the built-in
   `omfp:browser` widget reading omp's browser calls, replaced by the `@omfp/browser` plugin), DMN-110, DMN-948,
   PRT-050, PRT-052, PRT-053 and UI-189 (live voice's protocol methods, thread events, levels and daemon-side audio,
   gone with live voice moving to the flavor's `live` part), UI-979 (a refused message other than a `/` command stayed

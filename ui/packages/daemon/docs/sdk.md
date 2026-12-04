@@ -51,6 +51,7 @@ omfp://protocol/methods.
 | `useConnection()` | The connection status. |
 | `useHost()` | The window's host (`client`, `window`, `commands`), for `chooseView`, `requestLogin`, `registerCommand`. |
 | `useWindowState(key)` | `[value, set]` of a window key (below). |
+| `useTranscriptView()` | In the widget of the chat's `transcriptRail` slot (`ctx.shell.slot("transcriptRail", …)`, drawn over the transcript's right edge): `outline` (the message rows: `row`, `role`, `text`, `at`), `rows`, `current`, `matches`, `subscribe((position, byUser) => …)`, `topRow()`, `scrollToRow(row, focus)`; `undefined` elsewhere. `omfp:rail` is one. |
 
 ## Actions
 

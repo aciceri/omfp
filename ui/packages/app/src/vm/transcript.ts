@@ -848,3 +848,52 @@ function textOf(value: unknown): string {
   }
   return JSON.stringify(value) ?? "";
 }
+
+/** The longest text an outline entry keeps of its message. */
+const OUTLINE_TEXT = 200;
+
+/**
+ * One message row of the transcript as an outline of the conversation shows it (UI-1250): where it is, who wrote it,
+ * when, and the start of its first text on one line (empty for a message of tool calls only).
+ */
+export interface OutlineEntry {
+  /** The transcript row (`transcriptItems`' index). */
+  readonly row: number;
+  /** The message's index in the state's transcript. */
+  readonly message: number;
+  readonly role: Role;
+  readonly text: string;
+  /** When it was sent (ms), when known. */
+  readonly at: number | undefined;
+  /** A user message sent as steering. */
+  readonly steering: boolean;
+}
+
+const OUTLINES = new WeakMap<readonly Item[], Derived<readonly OutlineEntry[]>>();
+
+/**
+ * The message rows of `items` (`transcriptItems(state)`), in order; pi's bookkeeping rows and notices are left out. Kept
+ * by the item list and the transcript, so a streamed delta gives the same outline.
+ */
+export function transcriptOutline(state: ThreadState, items: readonly Item[]): readonly OutlineEntry[] {
+  return derive(OUTLINES, items, [state.transcript], () =>
+    items.flatMap((item, row): OutlineEntry[] => {
+      const content = rowContent(state, item);
+      if (item.kind.type !== "message" || content?.type !== "message") {
+        return [];
+      }
+      const message = state.transcript[item.kind.index]?.message;
+      const first = content.view.blocks.find((block) => block.type === "text");
+      return [
+        {
+          row,
+          message: item.kind.index,
+          role: content.view.role,
+          text: first === undefined ? "" : oneLine(first.text, OUTLINE_TEXT),
+          at: message === undefined ? undefined : sentAt(message),
+          steering: content.view.steering,
+        },
+      ];
+    }),
+  );
+}

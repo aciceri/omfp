@@ -148,62 +148,24 @@
     padding-block: var(--omfp-s4);
   }
 
-  /* The minimap (UI-860): a zero-height anchor stuck to the top of the scroll container holds the map, which spans the
-     viewport's height from the right gutter, beside the scrollbar, over the text's right edge, as wide as the text's
-     miniature (both set by script), on the app's background. Its prose font gives the miniature its columns and line
-     height. Hidden it takes no pointer; it fades in and out (UI-146; none at motion `none`). */
-  .omfp-minimap {
-    position: sticky;
-    inset-block-start: 0;
+  /* The `transcriptRail` slot (UI-1250): a strip as tall as the view over the transcript's right gutter, beside the
+     scrollbar. It takes no pointer itself: its widget's parts that show take it. */
+  .omfp-transcript__rail {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: var(--omfp-scrollbar-clearance);
     z-index: 1;
-    block-size: 0;
-  }
-
-  .omfp-minimap__map {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-end: calc(-1 * var(--omfp-gutter));
     inline-size: var(--omfp-gutter);
-    overflow: hidden;
-    background: var(--omfp-app-bg);
-    font-family: var(--omfp-font-prose);
-    font-size: var(--omfp-fs-prose);
-    line-height: var(--omfp-lh-prose);
-    opacity: 0;
     pointer-events: none;
-    touch-action: none;
-    user-select: none;
-    transition: opacity var(--omfp-dur-2) var(--omfp-ease);
   }
 
-  .omfp-minimap__map[data-visible="true"] {
-    opacity: 1;
-    pointer-events: auto;
+  /* Its widget may reach out of the strip to the left (a label beside it); while it loads, nothing shows. */
+  .omfp-transcript__rail > .omfp-widget {
+    block-size: 100%;
+    overflow: visible;
   }
 
-  /* The band of the map the canvas holds (its height set by script), moved by a transform as the map scrolls. */
-  .omfp-minimap__canvas {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    display: block;
-    inline-size: 100%;
-    will-change: transform;
-  }
-
-  /* The viewport's box, moved by a transform as the view scrolls. */
-  .omfp-minimap__box {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline: 0;
-    box-sizing: border-box;
-    border-block: var(--omfp-bw) solid color-mix(in oklab, var(--omfp-primary) 55%, transparent);
-    background: color-mix(in oklab, var(--omfp-primary) 14%, transparent);
-    will-change: transform;
-  }
-
-  /* A phone scrolls by touch, with no scrollbar to sit beside (UI-485): no minimap. */
-  .omfp-app[data-layout="mobile"] .omfp-minimap {
+  .omfp-transcript__rail .omfp-widget__loading {
     display: none;
   }
 

@@ -30,7 +30,12 @@ describe("the starter init file", () => {
     try {
       const settings = await a.client.call("settings.get", {});
       expect([settings.error, settings.ui.skin, settings.ui.theme]).toEqual([null, "crush", "synth"]);
-      expect(settings.shell).toEqual({ left: "omfp:threads", modeLine: "omfp:views", phoneBar: "omfp:areas" });
+      expect(settings.shell).toEqual({
+        left: "omfp:threads",
+        modeLine: "omfp:views",
+        phoneBar: "omfp:areas",
+        transcriptRail: "omfp:rail",
+      });
       // The flavor's view stands in, in windows, for a workspace's views not arrived yet.
       expect(settings.views).toEqual({ default: { id: "default", title: "Default", layout: DEFAULT_LAYOUT } });
       expect(settings.keymap).toContainEqual({ mode: "threads", keys: "j", command: "thread.next" });

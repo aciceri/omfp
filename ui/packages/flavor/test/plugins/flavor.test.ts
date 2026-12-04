@@ -120,6 +120,7 @@ describe("the flavor plugin", () => {
     expect(of("slot")).toEqual([
       ["left", "omfp:threads"],
       ["modeLine", "omfp:views"],
+      ["transcriptRail", "omfp:rail"],
       ["main", "omfp:header"],
     ]);
     // No default view, the slots kept.

@@ -36,6 +36,7 @@ in the user's own declarations (the `index` topic's `widgets`). Without the flav
 | `omfp:jobs` | The workspace's declared jobs and their runs; Run, Stop, Enable, Disable. | |
 | `omfp:web` | A web page filling its slot, with no browser chrome. | `url`, `title?` |
 | `omfp:terminal` | An interactive CLI on a daemon-owned PTY. | `command?`, `shell?`, `cwd?`, `cols?`, `rows?`, `key?` |
+| `omfp:rail` | The chat's `transcriptRail` slot: a dial of your messages at the middle of the chat's right edge: while you scroll, a dot (pinned on touch screens); point at it to open the dial on the one you are reading and the ones around, drag on it, tap a label or use the wheel over it to jump between them. | |
 
 ## `omfp:web`
 

@@ -28,6 +28,7 @@ import {
   REVEAL_WIDGET,
   reportError,
   SELECTED_THREAD,
+  ShellSlot,
   SUCCESSES,
   threadActions,
   useCommand,
@@ -65,6 +66,13 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:workspace", stub("workspace")],
   ["omfp:transcript", stub("transcript")],
 ]);
+
+/** A widget drawing the rail slot, as the chat does (UI-1250). */
+const RailHost: WidgetComponent = () => (
+  <div data-testid="rail-host">
+    <ShellSlot slot="transcriptRail" />
+  </div>
+);
 
 /** A text field `i` (`composer.focus`) focuses. */
 const StubComposer: WidgetComponent = () => {
@@ -1240,6 +1248,29 @@ describe("views of the current workspace", () => {
     expect(screen.queryAllByTestId("mode-views")).toEqual([]);
     press(":");
     expect(screen.getByTestId("command-line-input")).toBeDefined();
+  });
+
+  // spec: UI-1250
+  test("a shell slot a widget draws (the chat's rail) shows the workspace's widget for it, else the user's init file's", () => {
+    const { client, flush, host } = setup({ registry: new Map([...registry, ["omfp:railhost", RailHost]]) });
+    act(() => host.window.set(SELECTED_THREAD, "t1"));
+    const views = { work: { layout: "omfp:railhost" } };
+    client.views("w1", { manifest: { default: "work", views, shell: { transcriptRail: "omfp:header" } } });
+    flush();
+    const slot = () => within(screen.getByTestId("rail-host"));
+    expect(slot().getByTestId("stub-header")).toBeDefined();
+    expect(slot().getByTestId("widget").dataset.path).toBe("shell.transcriptRail");
+    // Without the workspace's, the user's init file's (a flavor's); with neither, nothing.
+    client.indexEvents({
+      kind: "settings_changed",
+      settings: { ...FLAVOR_SETTINGS, shell: { transcriptRail: "omfp:workspace" } },
+    });
+    client.viewsEvents("w1", { kind: "views_manifest", manifest: { default: "work", views } });
+    flush();
+    expect(slot().getByTestId("stub-workspace")).toBeDefined();
+    client.indexEvents({ kind: "settings_changed", settings: { ...FLAVOR_SETTINGS, shell: {} } });
+    flush();
+    expect(screen.getByTestId("rail-host").children.length).toBe(0);
   });
 
   // spec: UI-100

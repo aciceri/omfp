@@ -25,11 +25,11 @@ export default (ctx) => {
   ctx.agents.uri("broken", { description: "Fails.", read: () => { throw new Error("no such memo"); } });
   ctx.agents.uri("slow", {
     description: "Hangs until cancelled.",
-    read: (_uri, { signal }) => {
-      writeFileSync(${JSON.stringify("MARK")} + "-started", "reading");
+    read: (_uri, { threadId, signal }) => {
+      writeFileSync(${JSON.stringify("MARK")} + "-started-" + threadId, "reading");
       const { promise, reject } = Promise.withResolvers();
       signal.addEventListener("abort", () => {
-        writeFileSync(${JSON.stringify("MARK")}, "aborted");
+        writeFileSync(${JSON.stringify("MARK")} + "-" + threadId, "aborted");
         reject(new Error("stopped"));
       });
       return promise;
@@ -113,20 +113,37 @@ test("read's description names the workspace's schemes with theirs", async () =>
   expect(system).toContain("`slow://`: Hangs until cancelled.");
 });
 
-// spec: DMN-1217
-test("aborting the turn aborts the running read's signal in the workspace host", async () => {
+/** Resolves once `file` exists: the scheme's code runs in the workspace host's worker, its files the only sign. */
+function written(file: string, what: string): Promise<void> {
+  return within(
+    what,
+    (async () => {
+      while (!existsSync(file)) await Bun.sleep(20);
+    })(),
+  );
+}
+
+/** Starts a `slow://` read in a new thread; resolves once it runs in the workspace host. */
+async function slowRead(): Promise<string> {
   const thread = await newThread(a);
   await prompt(a, thread, JSON.stringify({ calls: [{ name: "read", args: { path: "slow://x" } }] }));
-  /** Resolves once `file` exists: the scheme's code runs in the workspace host's worker, its files the only sign. */
-  const written = (file: string, what: string) =>
-    within(
-      what,
-      (async () => {
-        while (!existsSync(file)) await Bun.sleep(20);
-      })(),
-    );
-  await written(`${mark}-started`, "the read to start in the workspace host");
+  await written(`${mark}-started-${thread}`, "the read to start in the workspace host");
+  return thread;
+}
+
+// spec: DMN-1217
+test("aborting the turn aborts the running read's signal in the workspace host", async () => {
+  const thread = await slowRead();
   await a.client.call("thread.abort", { threadId: thread });
-  await written(mark, "the read to see its abort");
+  await written(`${mark}-${thread}`, "the read to see its abort");
   await until(a.client, "the turn to settle", (model) => model.thread(thread)?.state.settled === true);
+});
+
+// spec: DMN-1217
+test("stopping or deleting the thread aborts its running read's signal in the workspace host", async () => {
+  for (const method of ["thread.stop", "threads.delete"] as const) {
+    const thread = await slowRead();
+    await a.client.call(method, { threadId: thread });
+    await written(`${mark}-${thread}`, `the read to see its abort after ${method}`);
+  }
 });

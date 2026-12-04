@@ -104,6 +104,8 @@ export interface PromptParams {
 /** Result of `thread.prompt`. */
 export interface PromptAccepted {
   promptId: string;
+  /** pi handled it without a run of the agent (an extension command such as `/mcp`, an input hook's answer). */
+  handled?: true;
 }
 
 /** Thread host → kernel: notices. */

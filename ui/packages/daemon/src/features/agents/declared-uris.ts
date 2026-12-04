@@ -24,7 +24,18 @@ export class DeclaredUriReads {
   readonly #running = new Map<string, WorkspaceRuntime>();
   #next = 0;
 
-  constructor(private readonly k: KernelContext) {}
+  constructor(private readonly k: KernelContext) {
+    // A thread's host that stopped or failed cannot cancel its reads itself: they are cancelled for it.
+    k.threads.onEvent((thread, event) => {
+      if (event.kind !== "process" || (event.state.state !== "stopped" && event.state.state !== "failed")) return;
+      for (const readId of this.#running.keys()) {
+        if (!readId.startsWith(`${thread.id}/`)) continue;
+        this.#cancel(readId).catch((error: unknown) => {
+          k.log(`thread ${thread.id}: cannot cancel its read ${readId}: ${String(error)}`);
+        });
+      }
+    });
+  }
 
   /**
    * Reads `uri` for the caller's thread when its workspace declares the scheme (its host started first, when it is
@@ -47,8 +58,11 @@ export class DeclaredUriReads {
   }
 
   /** Cancels the caller's read made by `toolCallId`; none running, nothing to do. */
-  async cancel(threadId: string, toolCallId: string): Promise<void> {
-    const readId = `${threadId}/${toolCallId}`;
+  cancel(threadId: string, toolCallId: string): Promise<void> {
+    return this.#cancel(`${threadId}/${toolCallId}`);
+  }
+
+  async #cancel(readId: string): Promise<void> {
     const workspace = this.#running.get(readId);
     if (workspace === undefined || workspace.host.state !== "running") return;
     await workspace.callHost(WorkspaceMethods.uriCancel, { readId });

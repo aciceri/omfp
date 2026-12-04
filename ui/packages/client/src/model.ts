@@ -35,6 +35,7 @@ import {
   type Topic,
   type ViewsEvent,
   type ViewsState,
+  type WidgetInfo,
   type Workspace,
 } from "@omfp/protocol";
 import { listen } from "./changes.ts";
@@ -81,6 +82,8 @@ export interface Index {
   readonly theme: Theme;
   readonly settings: Settings;
   readonly init: string | null;
+  /** The user host's widgets (PRT-470); none until the daemon sends them. */
+  readonly widgets: readonly WidgetInfo[];
   readonly models: number | null;
   readonly login: LoginActivity | null;
 }
@@ -257,6 +260,7 @@ const EMPTY_INDEX: Index = {
   theme: NO_THEME,
   settings: NO_SETTINGS,
   init: null,
+  widgets: [],
   models: null,
   login: null,
 };
@@ -302,6 +306,7 @@ function indexFromSnapshot(snapshot: IndexSnapshot): Index {
     theme: snapshot.theme,
     settings: snapshot.settings,
     init: snapshot.init ?? null,
+    widgets: snapshot.widgets ?? [],
     models: snapshot.models ?? null,
     login: snapshot.login ?? null,
   };
@@ -323,6 +328,8 @@ function applyIndexEvent(index: Index, event: IndexEvent): Index {
       return { ...index, settings: event.settings };
     case "init_changed":
       return { ...index, init: event.init ?? null };
+    case "widgets_changed":
+      return { ...index, widgets: event.widgets };
     case "models_changed":
       return { ...index, models: event.models };
     case "login_changed":
@@ -755,6 +762,7 @@ export class Model implements ModelView {
       case "theme_changed":
       case "settings_changed":
       case "init_changed":
+      case "widgets_changed":
       case "models_changed":
       case "login_changed":
         if (parsed?.kind === "index") {

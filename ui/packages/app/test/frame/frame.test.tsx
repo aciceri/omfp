@@ -1282,6 +1282,19 @@ describe("views of the current workspace", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  // spec: UI-100, UI-1120
+  test("with no thread selected, the user's default view renders the user's widgets: no unknown widget", () => {
+    const { client, flush } = setup();
+    const canvas = { name: "canvas", source: "user" as const, version: "u1", entry: "c/canvas/index.ts" };
+    client.index({ workspaces: [workspace("w1"), workspace("w2")], threads, widgets: [canvas] });
+    flush();
+    expect(screen.getByTestId("view").dataset.view).toBe("default");
+    const slot = screen.getAllByTestId("widget").find((widget) => widget.dataset.widget === "omfp:canvas");
+    expect(slot?.dataset.source).toBe("user");
+    expect(slot?.querySelectorAll('[data-testid="widget-error"]').length).toBe(0);
+    expect(screen.queryAllByText("Unknown widget omfp:canvas").length).toBe(0);
+  });
+
   // spec: UI-101, UI-301
   test("the mode line's view tabs list views by title in id order; a click switches the thread's view; so does `:view <id>`", async () => {
     const { client, flush, host, user } = inWorkspace({ manifest: MANIFEST });

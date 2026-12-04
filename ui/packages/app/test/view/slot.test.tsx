@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ReportWidgetsParams, ViewsState, WidgetInfo, WidgetReport } from "@omfp/protocol";
 import { act, cleanup, screen } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
+import { createElement, type ReactNode, useEffect } from "react";
 import { OmfpProvider, useStored, useWidget, type WidgetComponent, type WidgetProps } from "../../src/sdk/index.ts";
 import { resolveWidget, type WidgetRegistry, widgetUrl } from "../../src/view/resolve.ts";
 import { WidgetSlot } from "../../src/view/slot.tsx";
@@ -33,6 +33,16 @@ interface Deferred {
   readonly promise: Promise<unknown>;
   resolve(value: unknown): void;
   reject(error: unknown): void;
+}
+
+/** How many times {@link Counted} mounted. */
+const counted = { mounts: 0 };
+
+function Counted(): ReactNode {
+  useEffect(() => {
+    counted.mounts += 1;
+  }, []);
+  return <span data-testid="module">jobs</span>;
 }
 
 /** A fake `import()`: every URL waits until the test settles it. */
@@ -176,6 +186,39 @@ describe("resolveWidget", () => {
     expect(resolveWidget("tests", WS, undefined, REGISTRY)).toEqual({ kind: "pending" });
   });
 
+  // spec: UI-1120
+  test("the user's widgets come after the workspace's and before the built-ins, with or without a workspace", () => {
+    const canvas = folder("user", "canvas", "u1");
+    const header = folder("user", "header", "u2");
+    const user = [canvas, header];
+    const own = folder("workspace", "canvas", "w1");
+    // Without a workspace, or before its views arrive, or while it declares none of that name.
+    for (const [workspaceId, state] of [
+      [undefined, undefined],
+      [WS, undefined],
+      [WS, views()],
+    ] as const) {
+      expect(resolveWidget("omfp:canvas", workspaceId, state, REGISTRY, user)).toEqual({
+        kind: "module",
+        widget: canvas,
+      });
+      expect(resolveWidget("canvas", workspaceId, state, REGISTRY, user)).toEqual({ kind: "module", widget: canvas });
+      expect(resolveWidget("./widgets/canvas", workspaceId, state, REGISTRY, user)).toEqual({
+        kind: "module",
+        widget: canvas,
+      });
+      expect(resolveWidget("omfp:header", workspaceId, state, REGISTRY, user)).toEqual({
+        kind: "module",
+        widget: header,
+      });
+    }
+    // The workspace's widget of the same name wins.
+    expect(resolveWidget("omfp:canvas", WS, views(own), REGISTRY, user)).toEqual({ kind: "module", widget: own });
+    expect(resolveWidget("canvas", WS, views(own), REGISTRY, user)).toEqual({ kind: "module", widget: own });
+    expect(resolveWidget("omfp:canvas", undefined, undefined, REGISTRY)).toEqual({ kind: "missing" });
+    expect(widgetUrl(BASE, "user", canvas, "c/canvas/index.ts")).toBe("/widgets/test/user/canvas/u1/c/canvas/index.ts");
+  });
+
   // spec: UI-105, UI-903
   test("widget URLs follow the daemon's scheme", () => {
     expect(widgetUrl(BASE, WS, folder("workspace", "tests", "v1"), "index.tsx")).toBe(
@@ -198,6 +241,65 @@ describe("widget slot", () => {
     expect(screen.getByTestId("builtin").textContent).toBe("top x");
     expect(widget().dataset).toMatchObject({ widget: "omfp:header", instance: "top", path: "0.1" });
     expect(widget().hasAttribute("data-version")).toBe(false);
+  });
+
+  // spec: UI-1120
+  test("a user's widget renders without any workspace, imported from the user scope", async () => {
+    const imports = new Imports();
+    const client = new FakeClient();
+    client.connected();
+    client.index({ widgets: [folder("user", "canvas", "u1", "c/canvas/index.tsx")] });
+    const test = testHost(client, { importer: imports.importer });
+    test.host.frames.commit();
+    renderWithHost(
+      <WidgetSlot
+        reference="omfp:canvas"
+        props={{ who: "nobody" }}
+        path="0"
+        workspaceId={undefined}
+        views={undefined}
+        registry={REGISTRY}
+      />,
+      test,
+    );
+    expect(screen.queryByTestId("widget-error")).toBeNull();
+    expect(imports.urls).toEqual(["/widgets/test/user/canvas/u1/c/canvas/index.tsx"]);
+    expect(widget().dataset.source).toBe("user");
+    await imports.resolve("/widgets/test/user/canvas/u1/c/canvas/index.tsx", { default: Hello });
+    expect(screen.getByTestId("module").textContent).toBe("hello nobody");
+  });
+
+  // spec: UI-1121
+  test("a user's widget shown before the workspace's views stays mounted when the workspace declares the same one", async () => {
+    const imports = new Imports();
+    const client = new FakeClient();
+    client.connected();
+    const entry = "f/jobs/index.tsx";
+    client.index({ widgets: [folder("user", "jobs", "j1", entry)] });
+    const test = testHost(client, { importer: imports.importer });
+    test.host.frames.commit();
+    counted.mounts = 0;
+    const slot = (state: ViewsState | undefined, reference = "omfp:jobs") => (
+      <WidgetSlot reference={reference} props={{}} path="0" workspaceId={WS} views={state} registry={REGISTRY} />
+    );
+    const { view } = renderWithHost(slot(undefined), test);
+    const url = "/widgets/test/user/jobs/j1/f/jobs/index.tsx";
+    await imports.resolve(url, { default: Counted });
+    const shown = screen.getByTestId("module");
+    expect(counted.mounts).toBe(1);
+
+    // The workspace's views arrive declaring the same module (same files): nothing is imported again or remounted.
+    const rerender = (node: ReactNode) => view.rerender(<OmfpProvider host={test.host}>{node}</OmfpProvider>);
+    rerender(slot(views(folder("workspace", "jobs", "j1", entry))));
+    await act(async () => {});
+    expect(imports.urls).toEqual([url]);
+    expect(counted.mounts).toBe(1);
+    expect(screen.getByTestId("module") === shown).toBe(true);
+    expect(widget().dataset.source).toBe("workspace");
+
+    // A workspace widget of other files is the workspace's own, from its scope.
+    rerender(slot(views(folder("workspace", "jobs", "w2", entry))));
+    expect(imports.urls).toEqual([url, `/widgets/test/${WS}/jobs/w2/f/jobs/index.tsx`]);
   });
 
   // spec: AGT-010, AGT-014

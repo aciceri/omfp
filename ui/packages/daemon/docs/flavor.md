@@ -47,7 +47,9 @@ ctx.plugin(flavor, {
 
 Your own declarations after `ctx.plugin(flavor)` win: `ctx.settings({ ui: { theme: "nord" } })`, `ctx.keys.bind(…)` of
 the same keys, `ctx.views.define("default", …)`, `ctx.shell.slot("left", "./widgets/my-column")`. A workspace's init
-file wins over the user's for its views, slots and widgets.
+file wins over the user's for its views, slots and widgets. The widgets the user's init file declares also reach
+windows without a workspace (the `index` topic's `widgets`): the default view's `omfp:canvas` shows before a thread
+is chosen.
 
 Each part is also a plugin of its own, for a fork that picks some: `layoutPlugin`, `keysPlugin`, `settingsPlugin`,
 `widgetsPlugin`, `webPlugin`, `githubPlugin`, `readersPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin`

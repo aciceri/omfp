@@ -156,6 +156,7 @@ const INDEX_EVENTS: Record<IndexEvent["kind"], (event: Record<string, unknown>) 
   theme_changed: (event) => isTheme(event.theme),
   settings_changed: (event) => isSettings(event.settings),
   init_changed: (event) => isOptionalString(event.init),
+  widgets_changed: (event) => isWidgetList(event.widgets),
   models_changed: (event) => isSeq(event.models),
   login_changed: (event) => isLoginActivity(event.login),
 };
@@ -244,7 +245,7 @@ function isWidgetInfo(value: unknown): value is WidgetInfo {
   return (
     isObject(value) &&
     typeof value.name === "string" &&
-    value.source === "workspace" &&
+    (value.source === "workspace" || value.source === "user") &&
     typeof value.version === "string" &&
     isOptionalString(value.entry)
   );
@@ -486,7 +487,8 @@ export function decodeSubscribeResult(value: unknown): Decoded<SubscribeResult> 
 }
 
 /** Decodes the state of an `index` snapshot; a missing `theme` is {@link NO_THEME}, missing `settings`
- * {@link NO_SETTINGS}, a missing `init` (the user's init file version, PRT-095), a missing `models` (the count of
+ * {@link NO_SETTINGS}, missing `widgets` none (the user host's widgets, PRT-470), a missing `init` (the user's init
+ * file version, PRT-095), a missing `models` (the count of
  * usable models, PRT-141) and a missing `login` (the running login, DMN-290) `null`. */
 export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
   if (
@@ -506,6 +508,9 @@ export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
   if (!isOptionalString(value.init)) {
     return invalid("expected `init` to be a string or `null`");
   }
+  if (!(isNullish(value.widgets) || isWidgetList(value.widgets))) {
+    return invalid("expected `widgets` to be a list of `{ name, source, version, entry }`");
+  }
   if (!(isNullish(value.models) || isSeq(value.models))) {
     return invalid("expected `models` to be a count or `null`");
   }
@@ -519,6 +524,7 @@ export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
     theme,
     settings,
     init: value.init ?? null,
+    widgets: value.widgets ?? [],
     models: value.models ?? null,
     login,
   });

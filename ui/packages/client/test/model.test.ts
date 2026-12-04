@@ -18,6 +18,7 @@ import {
   threadTopic,
   type ViewsState,
   viewsTopic,
+  type WidgetInfo,
   type WorkspaceBinding,
 } from "@omfp/protocol";
 import { decodeServerFrame } from "../src/decode.ts";
@@ -448,6 +449,38 @@ describe("model", () => {
     });
     expect(decodeServerFrame(indexEvent(null)).ok).toBe(true);
     expect(decodeServerFrame(indexEvent({})).ok).toBe(false);
+  });
+
+  // spec: PRT-470
+  test("the user's widgets: the index follows them; snapshots without any have none", () => {
+    const model = new Model();
+    expect(model.index.widgets).toEqual([]);
+    model.track(INDEX_TOPIC);
+    expect(model.applySubscribed(INDEX_TOPIC, snapshot("i1", 1, indexState())).ok).toBe(true);
+    expect(model.index.widgets).toEqual([]);
+    model.takeDirty();
+    const canvas: WidgetInfo = {
+      name: "canvas",
+      source: "user",
+      version: "0123456789abcdef",
+      entry: "c/canvas/index.ts",
+    };
+    expect(model.applyEvent(indexFrame("i1", 2, { kind: "widgets_changed", widgets: [canvas] }))).toBe("applied");
+    expect(model.index.widgets).toEqual([canvas]);
+    expect(model.takeDirty().index).toBe(true);
+    expect(model.applySubscribed(INDEX_TOPIC, snapshot("i2", 1, { ...indexState(), widgets: [canvas] })).ok).toBe(true);
+    expect(model.index.widgets).toEqual([canvas]);
+    expect(model.applySubscribed(INDEX_TOPIC, snapshot("i3", 1, { ...indexState(), widgets: [1] })).ok).toBe(false);
+    const event = (widgets: unknown) => ({
+      type: "event",
+      topic: INDEX_TOPIC,
+      epoch: "i1",
+      seq: 3,
+      event: { kind: "widgets_changed", widgets },
+    });
+    expect(decodeServerFrame(event([canvas])).ok).toBe(true);
+    expect(decodeServerFrame(event([{ ...canvas, source: "elsewhere" }])).ok).toBe(false);
+    expect(decodeServerFrame(event(null)).ok).toBe(false);
   });
 
   // spec: PRT-141

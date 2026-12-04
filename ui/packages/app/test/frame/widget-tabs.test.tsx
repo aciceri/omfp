@@ -5,6 +5,7 @@ import type { ThreadEvent } from "@omfp/core";
 import type { ViewsState } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { Frame } from "../../src/frame/frame.tsx";
 import {
   type KeyValueStorage,
@@ -47,6 +48,13 @@ const STUBS: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:file", () => <p data-testid="stub-file">file</p>],
 ]);
 
+/** Keeps the instance it first rendered as: component-local state. */
+function FirstInstance() {
+  const { instance } = useWidget();
+  const [first] = useState(instance);
+  return <p data-testid="stub-first">{first}</p>;
+}
+
 class MemoryStorage implements KeyValueStorage {
   readonly items = new Map<string, string>();
   getItem(key: string): string | null {
@@ -85,8 +93,15 @@ function setup(
   return { ...test, storage, user: userEvent.setup() };
 }
 
-function reveal(test: { host: OmfpHost; flush: () => void }, reference: string, nonce: number): void {
-  act(() => test.host.window.set(REVEAL_WIDGET, { reference, nonce }));
+function reveal(
+  test: { host: OmfpHost; flush: () => void },
+  reference: string,
+  nonce: number,
+  instance?: string,
+): void {
+  act(() =>
+    test.host.window.set(REVEAL_WIDGET, instance === undefined ? { reference, nonce } : { reference, nonce, instance }),
+  );
   test.flush();
 }
 
@@ -101,6 +116,18 @@ function tabs(): string[] {
 
 function selectedTab(): string | undefined {
   return tabElements().find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent ?? undefined;
+}
+
+function selectedTabId(): string | undefined {
+  return tabElements().find((tab) => tab.getAttribute("aria-selected") === "true")?.dataset.tab;
+}
+
+/** The instances of `omfp:activity` shown, not in a hidden tab. */
+function shownActivities(): string[] {
+  return screen
+    .queryAllByTestId("stub-activity")
+    .filter((stub) => stub.closest("[hidden]") === null)
+    .map((stub) => stub.textContent ?? "");
 }
 
 function widgetTab(reference: string): HTMLElement {
@@ -123,7 +150,7 @@ describe("revealed widgets as tabs of the main slot", () => {
     // never written to views.json.
     expect(test.host.window.get(REVEAL_WIDGET)).toBeUndefined();
     expect(JSON.parse(test.storage.getItem("omfp.openFiles") ?? "{}").w1).toMatchObject({
-      widgets: ["omfp:activity"],
+      widgets: [{ reference: "omfp:activity" }],
     });
     expect(JSON.parse(test.storage.getItem("omfp.tabChoices") ?? "{}").threads).toEqual([
       { threadId: "t1", views: { default: { main: widgetTabId("omfp:activity") } } },
@@ -199,5 +226,89 @@ describe("revealed widgets as tabs of the main slot", () => {
     expect(within(panel).getByTestId("stub-activity").textContent).toBe("omfp:activity");
     expect(test.host.window.get(OPEN_FILES).w1).toBeUndefined();
     expect(tabs()).toEqual([]);
+  });
+});
+
+describe("revealing one instance of a widget", () => {
+  /** A view whose `main` slot holds two instances of one widget, as two `views.mount`s with `place: "main_tab"`. */
+  const TWO_INSTANCES: Partial<ViewsState> = {
+    manifest: {
+      default: "work",
+      views: {
+        work: {
+          layout: [
+            "col",
+            {},
+            "omfp:header",
+            [
+              "tabs",
+              { id: "main" },
+              "omfp:chat",
+              ["omfp:activity", { instance: "item-1" }],
+              ["omfp:activity", { instance: "item-2" }],
+            ],
+          ],
+        },
+      },
+    },
+  };
+
+  // spec: UI-1105, UI-274
+  test("a reveal with an instance selects that instance's tab; without one, the first tab of the widget", () => {
+    const test = setup({ views: TWO_INSTANCES });
+    expect(selectedTab()).toBe("Chat");
+    expect(shownActivities()).toEqual([]);
+    reveal(test, "omfp:activity", 1, "item-2");
+    expect(shownActivities()).toEqual(["item-2"]);
+    reveal(test, "omfp:activity", 2, "item-1");
+    expect(shownActivities()).toEqual(["item-1"]);
+    reveal(test, "omfp:activity", 3, "item-2");
+    expect(shownActivities()).toEqual(["item-2"]);
+    reveal(test, "omfp:activity", 4);
+    expect(shownActivities()).toEqual(["item-1"]);
+    // The view held them: no tab opened, nothing floats.
+    expect(test.host.window.get(OPEN_FILES).w1).toBeUndefined();
+    expect(screen.queryAllByTestId("floating-widget").length).toBe(0);
+  });
+
+  // spec: UI-1105, UI-373
+  test("an instance the view lacks opens as its own tab, rendered with that instance", () => {
+    const test = setup({ views: TWO_INSTANCES });
+    reveal(test, "omfp:activity", 1, "item-3");
+    expect(tabs()).toEqual(["Chat", "Activity", "Activity", "Activity · item-3"]);
+    expect(selectedTabId()).toBe(widgetTabId("omfp:activity", "item-3"));
+    expect(shownActivities()).toEqual(["item-3"]);
+    expect(test.host.window.get(OPEN_FILES).w1?.widgets).toEqual([{ reference: "omfp:activity", instance: "item-3" }]);
+    const shown = screen.getAllByTestId("stub-activity").map((stub) => stub.textContent);
+    expect(shown).toEqual(["item-1", "item-2", "item-3"]);
+    // Revealing it again selects its one tab.
+    reveal(test, "omfp:activity", 2, "item-1");
+    reveal(test, "omfp:activity", 3, "item-3");
+    expect(tabs()).toEqual(["Chat", "Activity", "Activity", "Activity · item-3"]);
+    expect(selectedTabId()).toBe(widgetTabId("omfp:activity", "item-3"));
+  });
+
+  // spec: UI-1105, UI-274
+  test("a view without a main slot floats the instance, rendered with it", () => {
+    const test = setup({
+      views: { manifest: { default: "plain", views: { plain: { layout: ["row", {}, "omfp:chat", "omfp:changes"] } } } },
+    });
+    reveal(test, "omfp:activity", 1, "item-1");
+    const panel = screen.getByTestId("floating-widget");
+    expect(within(panel).getByTestId("floating-widget-title").textContent).toBe("Activity · item-1");
+    expect(within(panel).getByTestId("stub-activity").textContent).toBe("item-1");
+  });
+
+  // spec: UI-1105
+  test("revealing another instance in the floating panel mounts it anew, without the first one's state", () => {
+    const test = setup({
+      views: { manifest: { default: "plain", views: { plain: { layout: ["row", {}, "omfp:chat", "omfp:changes"] } } } },
+      registry: new Map<string, WidgetComponent>([...STUBS, ["omfp:activity", FirstInstance]]),
+    });
+    reveal(test, "omfp:activity", 1, "item-1");
+    expect(screen.getByTestId("stub-first").textContent).toBe("item-1");
+    reveal(test, "omfp:activity", 2, "item-2");
+    expect(screen.getByTestId("floating-widget-title").textContent).toBe("Activity · item-2");
+    expect(screen.getByTestId("stub-first").textContent).toBe("item-2");
   });
 });

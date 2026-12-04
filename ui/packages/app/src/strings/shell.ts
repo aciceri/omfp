@@ -724,6 +724,8 @@ export const shell = {
       'No flavor loaded: this is omfp\'s core. Add `ctx.plugin(flavor)` (`import flavor from "@omfp/flavor"`) to ' +
       "~/.config/omfp/init.ts for the threads column, the keys and the widgets, then run :reload-init. ",
     noFlavorClose: "Hide",
+    /** The label of a tab or panel a reveal opened for one instance of a widget (UI-1105). */
+    instanceTitle: (title: string, instance: string) => `${title} · ${instance}`,
     /** Tab labels of the built-in widgets without a `title` prop (AGT-010). */
     widgetTitles: {
       "omfp:header": "Header",

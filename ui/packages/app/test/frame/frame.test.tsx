@@ -2042,7 +2042,7 @@ describe("responsive frame", () => {
     }
   });
 
-  // spec: UI-1001
+  // spec: UI-1001, UI-1105
   test("the mode line ends with Hide panel, which hides the view's side panel and its splitter, then Show panel", async () => {
     const { host, user } = inWorkspace();
     const toggle = () => screen.getByTestId("side-toggle");
@@ -2060,9 +2060,11 @@ describe("responsive frame", () => {
     await user.click(toggle());
     expect(state()).toEqual(["Hide panel", true, 1]);
     expect(host.window.get(SIDE_COLLAPSED)).toEqual([]);
-    // A reveal of a widget the hidden panel holds shows the panel.
+    // A reveal of a widget the hidden panel holds shows the panel; of another instance of it (UI-1105), it does not.
     await user.click(toggle());
-    act(() => host.window.set(REVEAL_WIDGET, { reference: "omfp:canvas", nonce: 1 }));
+    act(() => host.window.set(REVEAL_WIDGET, { reference: "omfp:canvas", nonce: 1, instance: "elsewhere" }));
+    expect(host.window.get(SIDE_COLLAPSED)).toEqual(["w1/default"]);
+    act(() => host.window.set(REVEAL_WIDGET, { reference: "omfp:canvas", nonce: 2 }));
     expect(state()).toEqual(["Hide panel", true, 1]);
     // A view without a side panel has no toggle; neither has a phone.
     cleanup();

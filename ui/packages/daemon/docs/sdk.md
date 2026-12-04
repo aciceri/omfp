@@ -81,7 +81,7 @@ Read with `useWindowState(KEY)`; the `set` writes a request.
 | `SELECTED_THREAD` | The thread id this window shows. |
 | `DRAFT_THREAD` | `{ workspaceId }` of the draft thread being written, else `undefined`. |
 | `FRAME_LAYOUT` | `"wide"`, `"narrow"` or `"mobile"`: read it to give way on a phone; never set it. |
-| `REVEAL_WIDGET` | `{ reference, nonce }` (a new `nonce` per request): shows that widget (omfp://docs/views, Reveals). |
+| `REVEAL_WIDGET` | `{ reference, nonce, instance? }` (a new `nonce` per request): shows that widget; with `instance`, only the node whose `instance` prop is it (omfp://docs/views, Reveals). |
 | `OPEN_JOB` | `{ workspaceId, job, nonce }`: opens a declared job's runs in `omfp:jobs` (reveal `omfp:jobs` too). |
 | `OPEN_BACKGROUND_JOB` | `{ threadId, jobId, nonce }`: opens a background command's row in `omfp:background` once that thread shows (reveal `omfp:background` too). |
 | `FOCUS_COMPOSER` | The thread whose composer takes the focus once it shows. |

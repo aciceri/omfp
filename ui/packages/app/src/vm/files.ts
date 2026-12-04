@@ -15,13 +15,20 @@ export interface FileTab {
   readonly seq: number;
 }
 
+/** A widget a reveal opened in the `main` slot (UI-373): its reference, and the instance the reveal asked for
+ * (UI-1105), rendered as its `instance` prop. */
+export interface WidgetTab {
+  readonly reference: string;
+  readonly instance?: string | undefined;
+}
+
 /**
  * A workspace's opened tabs of the `main` slot in this window: its open files, then the widgets a reveal opened there
- * (UI-373, by reference). Which tab is selected is per thread and view (UI-372, `TAB_CHOICES`).
+ * (UI-373, by reference and instance). Which tab is selected is per thread and view (UI-372, `TAB_CHOICES`).
  */
 export interface FileTabs {
   readonly tabs: readonly FileTab[];
-  readonly widgets: readonly string[];
+  readonly widgets: readonly WidgetTab[];
 }
 
 export const NO_FILE_TABS: FileTabs = { tabs: [], widgets: [] };
@@ -42,9 +49,14 @@ export function fileTabId(path: string): string {
   return `file:${path}`;
 }
 
-/** The tab id of a widget a reveal opened in the `main` slot (UI-373). */
-export function widgetTabId(reference: string): string {
-  return `widget:${reference}`;
+/** The tab id of a widget a reveal opened in the `main` slot (UI-373), one per instance (UI-1105). */
+export function widgetTabId(reference: string, instance?: string): string {
+  return instance === undefined ? `widget:${reference}` : `widget:${reference}#${instance}`;
+}
+
+/** The tab id of the opened widget `widget`. */
+function openedWidgetId(widget: WidgetTab): string {
+  return widgetTabId(widget.reference, widget.instance);
 }
 
 /**
@@ -111,7 +123,7 @@ export function normalizeTabs(tabs: FileTabs, folder: string | undefined): FileT
 
 /** The ids of the opened tabs in their order: the files, then the widgets. */
 export function openedTabIds(tabs: FileTabs): string[] {
-  return [...tabs.tabs.map((tab) => fileTabId(tab.path)), ...tabs.widgets.map(widgetTabId)];
+  return [...tabs.tabs.map((tab) => fileTabId(tab.path)), ...tabs.widgets.map(openedWidgetId)];
 }
 
 /** `tabs` with `path` open: a new tab at the end, or the open one with the new `line` and `diff`. */
@@ -124,9 +136,13 @@ export function openTab(tabs: FileTabs, path: string, options: OpenFileOptions =
   };
 }
 
-/** `tabs` with the widget `reference` open (UI-373): a new tab after the others, or the open one. */
-export function openWidgetTab(tabs: FileTabs, reference: string): FileTabs {
-  return tabs.widgets.includes(reference) ? tabs : { ...tabs, widgets: [...tabs.widgets, reference] };
+/** `tabs` with the widget `reference` (its `instance`, UI-1105) open (UI-373): a new tab after the others, or the
+ * open one. */
+export function openWidgetTab(tabs: FileTabs, reference: string, instance?: string): FileTabs {
+  const id = widgetTabId(reference, instance);
+  return tabs.widgets.some((widget) => openedWidgetId(widget) === id)
+    ? tabs
+    : { ...tabs, widgets: [...tabs.widgets, instance === undefined ? { reference } : { reference, instance }] };
 }
 
 /** `tabs` without the opened tab `id` (a file's or a widget's); the same object when it is not open. */
@@ -136,7 +152,7 @@ export function closeOpenedTab(tabs: FileTabs, id: string): FileTabs {
   }
   return {
     tabs: tabs.tabs.filter((tab) => fileTabId(tab.path) !== id),
-    widgets: tabs.widgets.filter((reference) => widgetTabId(reference) !== id),
+    widgets: tabs.widgets.filter((widget) => openedWidgetId(widget) !== id),
   };
 }
 
@@ -259,13 +275,34 @@ export function decodeOpenFiles(stored: unknown): OpenFiles | undefined {
         ? [{ path, line: typeof line === "number" ? line : undefined, diff: diff === true ? true : undefined, seq: 0 }]
         : [];
     });
-    // Tabs stored before widget tabs existed have no `widgets`.
-    const references = Array.isArray(widgets)
-      ? widgets.filter((reference: unknown): reference is string => typeof reference === "string")
-      : [];
-    out[workspaceId] = { tabs: decoded, widgets: [...new Set(references)] };
+    // Tabs stored before widget tabs existed have no `widgets`; before instances (UI-1105), a widget was its reference.
+    const seen = new Set<string>();
+    const opened = (Array.isArray(widgets) ? widgets : []).flatMap((widget: unknown): WidgetTab[] => {
+      const decodedWidget = decodeWidgetTab(widget);
+      if (decodedWidget === undefined || seen.has(openedWidgetId(decodedWidget))) {
+        return [];
+      }
+      seen.add(openedWidgetId(decodedWidget));
+      return [decodedWidget];
+    });
+    out[workspaceId] = { tabs: decoded, widgets: opened };
   }
   return out;
+}
+
+/** A stored opened widget: `{ reference, instance? }`, or its reference alone as kept before UI-1105. */
+function decodeWidgetTab(stored: unknown): WidgetTab | undefined {
+  if (typeof stored === "string") {
+    return { reference: stored };
+  }
+  if (typeof stored !== "object" || stored === null) {
+    return undefined;
+  }
+  const { reference, instance } = stored as { reference?: unknown; instance?: unknown };
+  if (typeof reference !== "string") {
+    return undefined;
+  }
+  return typeof instance === "string" ? { reference, instance } : { reference };
 }
 
 /** The last part of a path, the tab's title. */

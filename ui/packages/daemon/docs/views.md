@@ -94,3 +94,15 @@ views.unmount { id: "preview" }
 `REVEAL_WIDGET` (omfp://docs/sdk) shows a widget: the view's tabs holding it are selected, nested ones included.
 A view without it opens it as a closable tab of the `main` slot after the open files;
 only a view without a `main` slot floats it in a panel.
+
+`reference` is the node's reference as the manifest holds it: `./widgets/<name>` for a declared widget, also when it
+was mounted by its bare name. Several nodes of one widget (one `views.mount` per item, each with its own `instance`)
+are told apart by `instance`: `{ reference, instance, nonce }` selects the tab of the node whose `instance` prop is
+`instance` (a mount's is its id); a view without that node opens a tab (or panel) of that instance, rendered with
+`instance` as its only prop. Without `instance` the first node of the widget is shown.
+
+```tsx
+// In a window module (a widget sets it with useWindowState(REVEAL_WIDGET)'s setter),
+// after views.mount { id: "item-12", widget: "./widgets/item", place: "main_tab", props: { … } }:
+host.window.set(REVEAL_WIDGET, { reference: "./widgets/item", instance: "item-12", nonce: Date.now() });
+```

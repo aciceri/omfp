@@ -9,6 +9,7 @@ import {
   citedIds,
   citingFiles,
   definedIds,
+  duplicateDefinitions,
   isSource,
   justfileCitations,
   mentionedIds,
@@ -61,6 +62,20 @@ test("defined IDs come from the first cell of table rows only", () => {
   ].join("\n");
 
   expect(definedIds(markdown)).toEqual(["DMN-012", "E2E-04", "UI-1000"]);
+});
+
+// spec: TST-122
+test("an ID defined by more than one row is a duplicate, named with each place", () => {
+  const rows = (...ids: string[]) => ["| ID | Requirement |", "| --- | --- |", ...ids.map((id) => `| ${id} | x |`)];
+  const files: [string, string][] = [
+    ["02-daemon.md", rows("DMN-001", "DMN-002", "DMN-001").join("\n")],
+    ["04-ui.md", rows("UI-001", "DMN-002").join("\n")],
+  ];
+
+  expect(duplicateDefinitions(files)).toEqual([
+    "DMN-001 is defined more than once: 02-daemon.md:3, 02-daemon.md:5",
+    "DMN-002 is defined more than once: 02-daemon.md:4, 04-ui.md:4",
+  ]);
 });
 
 // spec: TST-040
@@ -260,6 +275,16 @@ test("citations are read from TypeScript and the justfile outside dependency, bu
     "ui/packages/core/src/reducer.ts",
     "ui/packages/core/test/reducer.test.ts",
   ]);
+});
+
+// spec: TST-122
+test("a repository whose specs define an ID twice fails", () => {
+  const root = repository({
+    "docs/specs/04-ui.md": "| UI-001 | A. |\n| UI-001 | B. |\n",
+    "ui/a.test.ts": marked('// @ UI-001\ntest("a", () => {});\n'),
+  });
+
+  expect(run(root, "docs/specs", ["ui"]).errors).toEqual(["UI-001 is defined more than once: 04-ui.md:1, 04-ui.md:2"]);
 });
 
 // spec: TST-040, TST-114, TST-130

@@ -60,14 +60,14 @@ function cards(state: ThreadState): ToolCard[] {
 }
 
 describe("nested calls", () => {
-  // spec: UI-1063, UI-1064
+  // spec: UI-1161, UI-1162
   test("a codemode card shows its script and holds the calls the script made as cards of their own", () => {
     const running = cards(replay(scriptEvents(false)));
     expect(running.map((card) => card.name)).toEqual(["codemode"]);
     const [script] = running;
     expect(script?.view).toEqual({ kind: "codemode", code: CODE });
     expect(script?.status).toBe("running");
-    // Live, the card starts open; settled, collapsed (UI-1063).
+    // Live, the card starts open; settled, collapsed (UI-1161).
     expect(script !== undefined && expandedByDefault(script)).toBe(true);
     expect(script?.nested.map((call) => [call.toolCallId, call.name, call.status, call.result])).toEqual([
       ["cm/1", "read", "succeeded", "alpha"],
@@ -78,7 +78,7 @@ describe("nested calls", () => {
     expect(done !== undefined && expandedByDefault(done)).toBe(false);
   });
 
-  // spec: UI-1064
+  // spec: UI-1162
   test("without runs, the calls the tool result records show with their status, duration and error", () => {
     const result = {
       role: "toolResult" as const,
@@ -110,7 +110,7 @@ describe("nested calls", () => {
     expect(card.nested[1]?.result).toBe("Denied: no.");
   });
 
-  // spec: UI-054, UI-1063
+  // spec: UI-054, UI-1161
   test("while the model writes the script, the card shows it as written", () => {
     const partialArgs = '{"code": "const a = await tools.read({ path: \\"a';
     const card = toolCard(

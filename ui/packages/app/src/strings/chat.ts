@@ -84,7 +84,7 @@ export const chat = {
     cwd: (cwd: string) => `in ${cwd}`,
     output: "Output",
     noOutput: "No output",
-    /** The calls a tool made itself (a `codemode` script's, UI-1064): the list's rule and its accessible name. */
+    /** The calls a tool made itself (a `codemode` script's, UI-1162): the list's rule and its accessible name. */
     nestedCalls: (count: number) => (count === 1 ? "1 tool call" : `${count} tool calls`),
     error: "Error",
     edit: "Edit",

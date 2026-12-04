@@ -332,7 +332,7 @@ export function ToolBody({ threadId, card }: { threadId: string; card: ToolCard 
         </>
       );
     case "codemode":
-      // The script as it is written (UI-054), highlighted, then what it printed; its tool calls follow (UI-1063).
+      // The script as it is written (UI-054), highlighted, then what it printed; its tool calls follow (UI-1161).
       return (
         <>
           <div className="omfp-tool-card__section">

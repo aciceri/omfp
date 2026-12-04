@@ -2,7 +2,7 @@
  * Requirement traceability (TST-040, TST-114), the TypeScript port of `cargo xtask spec-trace` for `docs/specs`:
  * every requirement ID a spec's table defines must be cited with `spec: <ID>` by a test or recipe that runs, and
  * every cited ID must be defined. A citation in a TypeScript file counts only inside a comment, never inside a string
- * literal. Citations of `.skip`/`.todo` tests, of justfile recipes `just ci` does not run and of justfile comments
+ * literal. An ID defined by more than one row is an error (TST-122). Citations of `.skip`/`.todo` tests, of justfile recipes `just ci` does not run and of justfile comments
  * outside any recipe are listed apart and count as none. An ID the specs' README lists as retired may be neither
  * defined nor cited. Sources (files under a `src/` folder) may name requirements anywhere, in comments, method
  * descriptions or other strings (`(TST-040)`), without citing them: each one named must be defined and not retired,
@@ -25,6 +25,23 @@ export function definedIds(markdown: string): string[] {
   return [...markdown.matchAll(new RegExp(String.raw`^\|\s*(${REQUIREMENT})\s*\|`, "gm"))].map(
     (match) => match[1] ?? "",
   );
+}
+
+/**
+ * The requirement IDs more than one table row of the specs defines, each with its places (`file:line`): `files` are
+ * the specs' names and contents. An ID means one behavior, so a second row needs an ID of its own (TST-122).
+ */
+export function duplicateDefinitions(files: [string, string][]): string[] {
+  const places = new Map<string, string[]>();
+  for (const [name, markdown] of files) {
+    for (const [index, line] of markdown.split("\n").entries()) {
+      for (const id of definedIds(line)) places.set(id, [...(places.get(id) ?? []), `${name}:${index + 1}`]);
+    }
+  }
+  return [...places]
+    .filter(([, where]) => where.length > 1)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([id, where]) => `${id} is defined more than once: ${where.join(", ")}`);
 }
 
 /** Requirement IDs cited in `text` through `spec: ID[, ID…]`. */
@@ -303,8 +320,12 @@ export function run(root: string, specs: string, scan: string[]): Report {
   const directory = resolve(root, specs);
   const defined = new Set<string>();
   let retired: string[] = [];
-  for (const name of readdirSync(directory).filter((name) => name.endsWith(".md"))) {
+  const documents: [string, string][] = [];
+  for (const name of readdirSync(directory)
+    .filter((name) => name.endsWith(".md"))
+    .sort()) {
     const markdown = readFileSync(join(directory, name), "utf8");
+    documents.push([name, markdown]);
     for (const id of definedIds(markdown)) defined.add(id);
     if (name === "README.md") retired = retiredIds(markdown);
   }
@@ -324,7 +345,9 @@ export function run(root: string, specs: string, scan: string[]): Report {
       for (const id of cited.ignored) add(notRun, id, `${file} (a test that never runs)`);
     }
   }
-  return trace(defined, citations, notRun, new Set(retired), mentions);
+  const report = trace(defined, citations, notRun, new Set(retired), mentions);
+  report.errors.unshift(...duplicateDefinitions(documents));
+  return report;
 }
 
 if (import.meta.main) {

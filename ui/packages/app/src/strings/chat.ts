@@ -307,6 +307,11 @@ export const chat = {
       unavailable: (name: string) => `/${name}: nothing in this window runs it now`,
       /** pi refused a `/` prompt (UI-1080). */
       failed: (name: string, error: string) => `/${name} failed: ${error}`,
+      /** The `:` line's title of an announced command without a description (UI-1083). */
+      lineTitle: (name: string) => `pi's /${name}`,
+      /** `:describe-command` of an announced command (UI-1083, UI-1084). */
+      lineDescription: (name: string) =>
+        `A command pi announces for this thread: puts /${name} at the start of the composer, before what you typed, without sending it.`,
     },
   },
   queue: {

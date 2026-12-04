@@ -72,6 +72,7 @@ export const KEY_GROUPS = [
   "help",
   "navigation",
   "commands",
+  "pi",
   "other",
 ] as const;
 
@@ -106,6 +107,8 @@ const NAMESPACE_GROUPS: Readonly<Record<string, KeyGroup>> = {
   window: "commands",
   density: "commands",
   settings: "commands",
+  // The thread's announced `/` commands (UI-1083).
+  slash: "pi",
 };
 
 /** The group a command belongs to; `other` for commands of widgets and init files outside the built-in namespaces. */

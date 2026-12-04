@@ -33,6 +33,7 @@ export const keys = {
       help: "help",
       navigation: "move",
       commands: "command line",
+      pi: "pi",
       other: "other",
     },
     /** A key that starts more bindings: their group (`help…`), or how many when they share none. */

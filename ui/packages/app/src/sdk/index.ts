@@ -278,7 +278,7 @@ export {
   searchPattern,
   stepSearch,
 } from "../vm/search.ts";
-export { type SlashRoute, slashAction } from "../vm/slash.ts";
+export { type SlashRoute, slashAction, slashLineCommands, withSlashCommand } from "../vm/slash.ts";
 export type { SystemRow } from "../vm/system.ts";
 export {
   type ForkLineage,

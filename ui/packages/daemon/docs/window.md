@@ -67,6 +67,7 @@ modules add items (omfp://docs/keys).
 | `:app`, `:app-full` | The current view as an installable app of its own (`/app/<workspace>/<view>`). |
 | `:login [<provider>]`, `:logout <provider>`, `:model` | Logging in; the thread's model. |
 | `:help`, `:describe-key`, `:describe-command <name>`, `:messages`, `:notice`, `:push [on\|off]` | Help and notices. |
+| `:/<name> [args]` | A command pi announces for the selected thread (extensions, prompt templates, `/skill:<name>`): puts `/<name> [args]` at the start of the composer, before what you typed, without sending it. |
 
 ## Keys and the composer
 
@@ -75,7 +76,7 @@ steps back (Insert → View → Threads). `Space` opens the leader menu (which-k
 file, `] v`/`[ v` cycle views, `Alt-j`/`Alt-k` threads from anywhere, `Ctrl-c` interrupts the turn.
 
 In the composer Enter sends (while the agent works it steers the turn; Ctrl-Enter queues a follow-up), Alt-Enter adds
-a line, `@` suggests files, `/` pi's commands. `Up` with the caret on the
+a line, `@` suggests files, `/` pi's commands (`:/` lists the thread's own ones too). `Up` with the caret on the
 composer's first line recalls the prompts you sent (this thread's first, then its workspace's, then every other,
 newest first within each); `Down` on the last line goes back and, past the newest, restores what you had typed. `u` in
 Threads/View mode restores the last draft `Ctrl-c` cleared. Readline keys (`Ctrl-a`, `Ctrl-e`, `Ctrl-k`, …) edit.

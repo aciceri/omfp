@@ -234,6 +234,36 @@ describe("composer", () => {
     expect(client.callsTo("thread.prompt")).toEqual([]);
   });
 
+  // spec: UI-1083, UI-1084
+  test("the `:` line runs the thread's announced commands into the composer, never sending them", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, withCommands());
+    const listed = () =>
+      host.commands
+        .list()
+        .filter((command) => command.id.startsWith("slash.") && (command.enabled?.() ?? true))
+        .map((command) => [command.id, command.aliases, command.title]);
+    expect(listed()).toEqual([
+      ["slash.security", ["/security"], "Review the change for security issues"],
+      ["slash.dirs", ["/dirs"], "List the workspace folders"],
+    ]);
+    await userEvent.click(input());
+    await userEvent.keyboard("the login form");
+    act(() => {
+      expect(host.commands.run("/security", ["only"])).toBe(true);
+    });
+    expect(input().value).toBe("/security only the login form");
+    expect(document.activeElement?.getAttribute("data-testid")).toBe("composer-input");
+    expect(input().selectionStart).toBe(input().value.length);
+    act(() => {
+      host.commands.run("/dirs");
+    });
+    expect(input().value).toBe("/dirs only the login form");
+    expect(client.callsTo("thread.prompt")).toEqual([]);
+    // Only the selected thread's commands answer.
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    expect(listed()).toEqual([]);
+  });
+
   // spec: UI-977
   test("a builtin of pi's terminal UI is not sent: the reason is an error and the draft stays", async () => {
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));

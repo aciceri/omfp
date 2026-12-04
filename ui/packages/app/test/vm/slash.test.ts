@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { AvailableSlashCommand } from "@omfp/core";
 import { slashSuggestions } from "../../src/vm/composer.ts";
-import { PI_BUILTIN_COMMANDS, slashAction, slashEntries } from "../../src/vm/slash.ts";
+import {
+  PI_BUILTIN_COMMANDS,
+  slashAction,
+  slashEntries,
+  slashLineCommands,
+  withSlashCommand,
+} from "../../src/vm/slash.ts";
 
 /** What a pi thread announces (`commands`): its extensions' commands, prompt templates and skills. */
 const ANNOUNCED: AvailableSlashCommand[] = [
@@ -119,5 +125,35 @@ describe("slash commands of a pi thread", () => {
       { name: "settings", aliases: [], description: "Project settings", hint: undefined, disabled: false },
     ]);
     expect(entries.some((entry) => entry.name === "quit")).toBe(false);
+  });
+
+  // spec: UI-1083
+  test("the announced commands are window commands named /<name> and /<alias>, titled by their description", () => {
+    const commands = slashLineCommands([...ANNOUNCED, { name: "plan", source: "extension", aliases: ["p"] }]);
+    expect(commands.map(({ id, name, aliases, title }) => [id, name, aliases, title])).toEqual([
+      ["slash.review", "review", ["/review"], "Review the working tree"],
+      ["slash.security", "security", ["/security"], "Look for security issues"],
+      ["slash.skill:release", "skill:release", ["/skill:release"], "Cut a release"],
+      ["slash.plan", "plan", ["/plan", "/p"], "pi's /plan"],
+    ]);
+    expect(commands[0]?.description).toContain("/review");
+    // pi's builtins are no announced commands: the routed ones are `:` commands of their own (UI-976).
+    expect(slashLineCommands([])).toEqual([]);
+  });
+
+  // spec: UI-1084
+  test("running one puts /<name> and its arguments at the start of the draft, the text typed after it", () => {
+    const put = (draft: string, name: string, args: readonly string[] = []) =>
+      withSlashCommand(draft, name, args, ANNOUNCED);
+    expect(put("", "review")).toBe("/review ");
+    expect(put("", "skill:release", ["1.2.0"])).toBe("/skill:release 1.2.0 ");
+    expect(put("the login form", "security")).toBe("/security the login form");
+    expect(put("  the login form", "security", ["only"])).toBe("/security only the login form");
+    // An announced command at the start is replaced, what follows it kept.
+    expect(put("/review the parser", "security")).toBe("/security the parser");
+    expect(put("/review", "security")).toBe("/security ");
+    // A leading path, or a word naming no announced command, is text.
+    expect(put("/etc/hosts has a typo", "review")).toBe("/review /etc/hosts has a typo");
+    expect(put("/settings", "review")).toBe("/review /settings");
   });
 });

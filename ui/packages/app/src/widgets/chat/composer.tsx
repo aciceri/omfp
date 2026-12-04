@@ -61,11 +61,13 @@ import {
   restoredTexts,
   restoreFailedPrompt,
   SCOPE_ATTRIBUTE,
+  SELECTED_THREAD,
   type SendMode,
   type SlashRoute,
   type Suggestion,
   sendMode,
   slashAction,
+  slashLineCommands,
   slashSuggestions,
   strings,
   type ThreadActivity,
@@ -81,6 +83,7 @@ import {
   useThreadSummary,
   useWindowState,
   type WordGhost,
+  withSlashCommand,
 } from "omfp/sdk";
 import {
   type ClipboardEvent,
@@ -853,6 +856,55 @@ function useThreadCommands(
 }
 
 /**
+ * The thread's announced `/` commands as window commands while its thread is the selected one (UI-1083): `:/<name>
+ * [args]` puts `/<name> [args]` at the start of the draft (UI-1084), then the caret at its end in the focused composer;
+ * nothing is sent. The list is the one the composer has, so showing the thread still asks for none (UI-998).
+ */
+function useSlashLineCommands(
+  threadId: string,
+  commands: readonly AvailableSlashCommand[],
+  setDraft: (update: (previous: Draft) => Draft) => void,
+  inputRef: RefObject<HTMLTextAreaElement | null>,
+): void {
+  const host = useHost();
+  const latest = useRef({ commands, setDraft });
+  latest.current = { commands, setDraft };
+  const listed = JSON.stringify(slashLineCommands(commands));
+  useEffect(() => {
+    const removers = (JSON.parse(listed) as ReturnType<typeof slashLineCommands>).map((command) =>
+      host.commands.register({
+        id: command.id,
+        title: command.title,
+        description: command.description,
+        aliases: command.aliases,
+        enabled: () => host.window.get(SELECTED_THREAD) === threadId,
+        run: (args) => {
+          const text = withSlashCommand(
+            host.window.get(draftKey(threadId)).text,
+            command.name,
+            args,
+            latest.current.commands,
+          );
+          // The field's value and caret first, so React, finding the same value, leaves the caret at the end.
+          const input = inputRef.current;
+          if (input !== null) {
+            input.value = text;
+            input.focus();
+            input.setSelectionRange(text.length, text.length);
+          }
+          latest.current.setDraft((previous) => ({ ...previous, text }));
+        },
+      }),
+    );
+    return () => {
+      for (const remove of removers) {
+        remove();
+      }
+    };
+  }, [host, threadId, listed, inputRef]);
+}
+
+/**
  * The composer of one thread; mount it with `key={threadId}`. It takes the few facts of the thread state it needs,
  * so a thread event (a streamed delta) does not render it again, and a key press renders the input but not the
  * action bar (UI-197).
@@ -914,6 +966,7 @@ export const Composer = memo(function Composer({
   const other = alternative(mode);
   const commands = useThreadCommands(threadId, known, draft.text.startsWith("/"));
   const history = usePromptHistory(threadId, draft, setDraft, inputRef);
+  useSlashLineCommands(threadId, commands, setDraft, inputRef);
   const { insert, pastes, word, onSelect, keyDown, field } = useComposerInput({
     draft,
     setDraft,

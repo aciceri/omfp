@@ -5,6 +5,10 @@
  * reach the model as plain text. The window therefore routes the builtins omfp has an equivalent for to it, refuses
  * the others with the reason instead of sending them, and lists both in the suggestions: the routed ones like any
  * command, the refused ones disabled with the reason.
+ *
+ * The announced commands are window commands too (UI-1083, UI-1084): the `:` line lists them as `:/<name>`, and
+ * running one puts `/<name>` in the composer instead of sending it, so `:` finds every command while `/` stays the
+ * composer's shortcut.
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
@@ -130,6 +134,56 @@ export function slashAction(draft: string, commands: readonly AvailableSlashComm
     type: "refuse",
     message: ROUTES[name] === undefined ? text.refused(name, reason(name)) : text.noArguments(name),
   };
+}
+
+/** The namespace of the window commands of the thread's announced `/` commands (UI-1083). */
+export const SLASH_NAMESPACE = "slash";
+
+/** One announced `/` command as a window command (UI-1083). */
+export interface SlashLineCommand {
+  /** `slash.<name>`. */
+  readonly id: string;
+  /** pi's name of the command. */
+  readonly name: string;
+  /** `/<name>` and `/<alias>`: what the `:` line takes. */
+  readonly aliases: readonly string[];
+  readonly title: string;
+  readonly description: string;
+}
+
+/**
+ * The thread's announced commands as window commands (UI-1083), in the daemon's order: `:/<name>` (and `:/<alias>`)
+ * names each, its title is pi's description.
+ */
+export function slashLineCommands(commands: readonly AvailableSlashCommand[]): SlashLineCommand[] {
+  return commands.map((announced) => ({
+    id: `${SLASH_NAMESPACE}.${announced.name}`,
+    name: announced.name,
+    aliases: [announced.name, ...(announced.aliases ?? [])].map((name) => `/${name}`),
+    title: announced.description ?? text.lineTitle(announced.name),
+    description: text.lineDescription(announced.name),
+  }));
+}
+
+/**
+ * The draft once `:/<name> args` ran (UI-1084): `/<name>` and the arguments at its start, before the text typed; a
+ * leading `/<word>` naming one of `commands` is replaced, the text after it kept. Ends with a space when nothing
+ * follows, so the caret waits for the arguments.
+ */
+export function withSlashCommand(
+  draft: string,
+  name: string,
+  args: readonly string[],
+  commands: readonly AvailableSlashCommand[],
+): string {
+  const head = [`/${name}`, ...args].join(" ");
+  const leading = /^\/(\S+)\s*/.exec(draft);
+  const named = leading?.[1];
+  const rest =
+    leading !== null && named !== undefined && commands.some((entry) => names(entry, named))
+      ? draft.slice(leading[0].length)
+      : draft.trimStart();
+  return rest === "" ? `${head} ` : `${head} ${rest}`;
 }
 
 /** One `/` command the composer offers (UI-978). */

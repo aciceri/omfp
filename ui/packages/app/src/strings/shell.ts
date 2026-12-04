@@ -1069,6 +1069,7 @@ export const shell = {
       help: "Help",
       navigation: "Move",
       commands: "Settings and command line",
+      pi: "pi's commands",
       other: "Other",
     },
   },

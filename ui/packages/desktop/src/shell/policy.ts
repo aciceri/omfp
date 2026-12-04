@@ -1,7 +1,7 @@
 /**
  * What the desktop window decides, without Electron: the URLs it opens (UI-214, PRT-002), where its page may go
  * (DMN-182, UI-678), new windows (UI-047), downloads (UI-791), permissions, its settings (UI-1100), the page zoom
- * (UI-281, UI-283), the page saying why the local daemon did not start (UI-1004), and the windows' titles (UI-1110).
+ * (UI-281, UI-283), the page saying why the local daemon did not start (UI-1004), and the windows' titles (UI-1231).
  */
 
 import { existsSync } from "node:fs";
@@ -33,13 +33,25 @@ export function connectBase(connect: string): string {
   return url.href;
 }
 
+/** The suffix of the web app's own `<title>` (UI-1230), which the window's suffix replaces. */
+const PAGE_SUFFIX = " — omfp";
+/** The longest page part of a window title, in characters: the whole title stays under the daemon's 200 (PRT-460). */
+const PAGE_PART_MAX = 120;
+
 /**
- * The title of the `number`th window of the process (UI-1110), from 1: readable, and with the process id unique on the
- * machine, so that scripts find a daemon's window among the window manager's (PRT-460). On Wayland the `app_id` is the
- * process's (`app.setDesktopName`), the same for every window, so the title is what tells them apart.
+ * The title of the `number`th window of the process (UI-1231), from 1, showing a page titled `page`: what the page
+ * shows (its title without the web app's ` — omfp`, on one line, clipped), then ` — omfp · <n>`; `omfp · <n>` alone
+ * when the page shows nothing. The suffix tells the windows apart, so that scripts find a daemon's window among the
+ * window manager's by process id and title (PRT-460). On Wayland the `app_id` is the process's
+ * (`app.setDesktopName`), the same for every window.
  */
-export function windowTitle(number: number): string {
-  return `omfp · ${number}`;
+export function windowTitle(number: number, page = ""): string {
+  let part = ` ${page.replace(/\s+/g, " ").trim()}`;
+  if (part.endsWith(PAGE_SUFFIX)) part = part.slice(0, -PAGE_SUFFIX.length);
+  part = part.trim();
+  if (part === "omfp") part = "";
+  if (part.length > PAGE_PART_MAX) part = `${part.slice(0, PAGE_PART_MAX - 1)}…`;
+  return part === "" ? `omfp · ${number}` : `${part}${PAGE_SUFFIX} · ${number}`;
 }
 
 /** A fragment value percent-encoded as `encodeURIComponent` does, and `!'()*` too. */

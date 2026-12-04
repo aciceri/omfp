@@ -1,7 +1,14 @@
 /** L1: the window state the window reports for agents (UI-1160, UI-351, PRT-122). */
 
 import { describe, expect, test } from "bun:test";
-import { desktopWindow, widgetsOf, windowReport } from "../../src/frame/window-state.ts";
+import {
+  DESKTOP_CHANGED,
+  desktopWindow,
+  documentTitle,
+  followDesktopWindow,
+  widgetsOf,
+  windowReport,
+} from "../../src/frame/window-state.ts";
 import type { Binding } from "../../src/keymap/keymap.ts";
 import type { Command } from "../../src/sdk/index.ts";
 import { parseLayout } from "../../src/view/layout.ts";
@@ -158,7 +165,7 @@ describe("window state", () => {
     expect(widgetsOf(work.tree)).toEqual(["omfp:chat", "./widgets/tests"]);
   });
 
-  // spec: UI-1110
+  // spec: UI-1232
   test("a desktop window reports the native window its shell gave the page; a browser tab reports none", () => {
     const native = { host: "pike", pid: 4242, title: "omfp · 2" };
     expect(desktopWindow({ omfpDesktop: native })).toEqual(native);
@@ -176,5 +183,27 @@ describe("window state", () => {
     };
     expect(windowReport({ ...input, desktop: native }).desktop).toEqual(native);
     expect(windowReport({ ...input, desktop: null }).desktop).toBeNull();
+  });
+
+  // spec: UI-1232
+  test("the page follows the shell retitling its native window, and stops when told", () => {
+    const page = Object.assign(new EventTarget(), { omfpDesktop: { host: "pike", pid: 4242, title: "omfp · 2" } });
+    const seen: unknown[] = [];
+    const stop = followDesktopWindow(page, (desktop) => seen.push(desktop));
+    page.omfpDesktop = { host: "pike", pid: 4242, title: "Fix the parser — omfp · 2" };
+    page.dispatchEvent(new Event(DESKTOP_CHANGED));
+    expect(seen).toEqual([{ host: "pike", pid: 4242, title: "Fix the parser — omfp · 2" }]);
+    stop();
+    page.omfpDesktop = { host: "pike", pid: 4242, title: "omfp · 2" };
+    page.dispatchEvent(new Event(DESKTOP_CHANGED));
+    expect(seen.length).toBe(1);
+  });
+
+  // spec: UI-1230
+  test("the page's title is the selected thread's, else the view's, else omfp", () => {
+    expect(documentTitle("Fix the parser", "work")).toBe("Fix the parser — omfp");
+    expect(documentTitle(undefined, "work")).toBe("work — omfp");
+    expect(documentTitle(undefined, undefined)).toBe("omfp");
+    expect(documentTitle("  ", "  ")).toBe("omfp");
   });
 });

@@ -98,8 +98,8 @@ export class Host {
   readonly origin: string;
   /** The system accent (UI-512), when the platform has one. */
   readonly accent: string | undefined;
-  /** The native window as the page reports it (UI-1110, PRT-460): the shell's machine and process, the title. */
-  readonly native: DesktopWindow;
+  /** The native window as the page reports it (UI-1232, PRT-460): the shell's machine and process, the title. */
+  #native: DesktopWindow;
   /** The desktop settings of its daemon (UI-1100), as the daemon's index last said them. */
   desktop: DesktopConfig = DEFAULT_DESKTOP;
   /** Waiting popups by token, and adopted ones by placeholder. */
@@ -111,7 +111,7 @@ export class Host {
     this.window = window;
     this.origin = origin;
     this.accent = accent;
-    this.native = native;
+    this.#native = native;
     const contents = window.webContents;
     const id = contents.id;
     hosts.set(id, this);
@@ -123,6 +123,22 @@ export class Host {
       hosts.delete(id);
       this.#closePopups();
     });
+  }
+
+  /** The native window as the page reports it (UI-1232, PRT-460): the shell's machine and process, the title. */
+  get native(): DesktopWindow {
+    return this.#native;
+  }
+
+  /**
+   * Gives the window the title `title` (UI-1231) and tells its page, which reports it again (UI-1232); the same title
+   * changes nothing.
+   */
+  retitle(title: string): void {
+    if (title === this.#native.title || this.window.isDestroyed()) return;
+    this.#native = { ...this.#native, title };
+    this.window.setTitle(title);
+    this.window.webContents.send("omfp:desktop", this.#native);
   }
 
   #closePopups(): void {

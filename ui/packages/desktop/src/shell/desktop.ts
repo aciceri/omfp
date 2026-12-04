@@ -4,8 +4,8 @@
  * loads the daemon's own UI over http: no bundled assets, no IPC but the web views' bridge (`web-views.ts`). Every
  * window of a data directory runs in one process, the first `omfp desktop`'s, sharing one web storage
  * (`<data>/electron`); a later `omfp desktop` hands its window over and waits for it to close (UI-225,
- * `instance.ts`). Each window has a title of its own, `omfp · <n>`, which its page reports to the daemon with the
- * process id and host (UI-1110, PRT-460): the page's own `<title>` never replaces it.
+ * `instance.ts`). Each window has a title of its own, what its page's `<title>` shows then ` — omfp · <n>` (UI-1231),
+ * which its page reports to the daemon with the process id and host, again on every change (UI-1232, PRT-460).
  */
 
 import type { ChildProcess } from "node:child_process";
@@ -115,14 +115,15 @@ class Windows {
   readonly #shown = new Map<BrowserWindow, Shown>();
   /** The daemons of the windows, by base URL. */
   readonly #daemons = new Map<string, Followed>();
-  /** The number of the next window (UI-1110), never reused. */
+  /** The number of the next window (UI-1231), never reused. */
   #number = 1;
 
   /** Opens a window on `spec` for `owner` (on the main thread, once the app is ready). */
   open(spec: WindowSpec, smoke: SmokeWait | undefined, owner: Owner): BrowserWindow {
     const url = new URL(spec.url);
     const origin = url.protocol === "data:" ? "null" : url.origin;
-    const title = windowTitle(this.#number++);
+    const number = this.#number++;
+    const title = windowTitle(number);
     const window = new BrowserWindow({
       width: 1280,
       height: 800,
@@ -141,8 +142,12 @@ class Windows {
     const accent = process.platform === "darwin" ? `#${systemPreferences.getAccentColor().slice(0, 6)}` : undefined;
     const host = new Host(window, origin, accent, { host: hostname(), pid: process.pid, title });
     const contents = window.webContents;
-    // UI-1110: the title tells the windows apart; the page's `<title>` does not replace it.
-    window.on("page-title-updated", (event) => event.preventDefault());
+    // UI-1231: the page's `<title>` leads the window's, whose suffix tells the windows apart; a title Chromium made of
+    // the URL is no title.
+    window.on("page-title-updated", (event, page, explicitSet) => {
+      event.preventDefault();
+      host.retitle(windowTitle(number, explicitSet ? page : ""));
+    });
     // DMN-182: the page never leaves the daemon's origin; other web pages and mail links go to the system.
     let home = spec.url;
     const leave = (event: { preventDefault(): void; url: string; isMainFrame: boolean }) => {

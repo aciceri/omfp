@@ -200,7 +200,20 @@ test("zoom steps through the browsers' levels", () => {
   expect(zoomed(2.5, "reset")).toBe(1);
 });
 
-// spec: UI-1110
+// spec: UI-1231
 test("each window of a process gets a title of its own, readable, with its number", () => {
-  expect([1, 2, 12].map(windowTitle)).toEqual(["omfp · 1", "omfp · 2", "omfp · 12"]);
+  expect([1, 2, 12].map((number) => windowTitle(number))).toEqual(["omfp · 1", "omfp · 2", "omfp · 12"]);
+});
+
+// spec: UI-1231
+test("a window's title leads with what its page shows, before the window's own suffix", () => {
+  expect(windowTitle(2, "Fix the parser — omfp")).toBe("Fix the parser — omfp · 2");
+  expect(windowTitle(3, "work")).toBe("work — omfp · 3");
+  // Nothing to show: the bare suffix.
+  for (const page of ["omfp", "", "   ", " — omfp"]) expect(windowTitle(1, page)).toBe("omfp · 1");
+  // One line, spaces folded, clipped well under what the daemon keeps of a title (PRT-460).
+  expect(windowTitle(1, "  two\n lines\t here — omfp")).toBe("two lines here — omfp · 1");
+  const long = windowTitle(12, `${"x".repeat(500)} — omfp`);
+  expect(long).toBe(`${"x".repeat(119)}… — omfp · 12`);
+  expect(long.length).toBeLessThan(200);
 });

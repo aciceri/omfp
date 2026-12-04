@@ -4,7 +4,9 @@
  * their transforms (where each comes from, the widgets of its layout, whether live changes made it differ from what the
  * init files declare and the tabs this window closed in it, PRT-511), the view it shows, and the commands init files
  * and workspace or user widgets registered beyond the built-ins, with their keys, and in `omfp desktop` the native
- * window the shell gave the page as `window.omfpDesktop` (UI-1110, PRT-460). Agents read it with `windows.state`.
+ * window the shell gave the page as `window.omfpDesktop` (UI-1232, PRT-460), again whenever the shell retitles it.
+ * Agents read it with `windows.state`. The page's own `<title>` names what it shows (UI-1230), which the desktop shell
+ * puts in its native window's title (UI-1231).
  */
 
 import type { DesktopWindow, ViewSource, WindowCommand, WindowReport, WindowView } from "@omfp/protocol";
@@ -36,7 +38,7 @@ export function viewSource(view: ResolvedView): ViewSource {
 }
 
 /**
- * The native window `page` is shown in (UI-1110): the `omfpDesktop` the desktop shell's script gives its page, `null`
+ * The native window `page` is shown in (UI-1232): the `omfpDesktop` the desktop shell's script gives its page, `null`
  * in a browser or when malformed.
  */
 export function desktopWindow(page: object): DesktopWindow | null {
@@ -49,6 +51,42 @@ export function desktopWindow(page: object): DesktopWindow | null {
     return null;
   }
   return { host, pid, title };
+}
+
+/** The event the desktop shell's script fires on the page once it changed `window.omfpDesktop` (UI-1232). */
+export const DESKTOP_CHANGED = "omfp-desktop-changed";
+
+/**
+ * Calls `changed` with the native window `page` is shown in ({@link desktopWindow}) each time the desktop shell
+ * retitles it (UI-1232); returns what stops it.
+ */
+export function followDesktopWindow(
+  page: EventTarget & object,
+  changed: (desktop: DesktopWindow | null) => void,
+): () => void {
+  const listener = () => changed(desktopWindow(page));
+  page.addEventListener(DESKTOP_CHANGED, listener);
+  return () => page.removeEventListener(DESKTOP_CHANGED, listener);
+}
+
+/** The brand the page's title ends with (UI-1230). */
+const TITLE_SUFFIX = " — omfp";
+
+/**
+ * The page's `<title>` (UI-1230): the selected thread's title, else the title of the view shown, then ` — omfp`; `omfp`
+ * when neither is there.
+ */
+export function documentTitle(thread: string | undefined, view: string | undefined): string {
+  const shown = [thread, view].map((title) => title?.trim() ?? "").find((title) => title !== "");
+  return shown === undefined ? "omfp" : `${shown}${TITLE_SUFFIX}`;
+}
+
+/** Keeps the page's `<title>` on what the window shows (UI-1230). */
+export function useDocumentTitle(thread: string | undefined, view: string | undefined): void {
+  const title = documentTitle(thread, view);
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
 }
 
 /** What the window state is made of. */
@@ -155,7 +193,8 @@ export function useWindowFocus(hasFocus: () => boolean): boolean {
 /** Sends the window state with the window's reports (UI-1160, UI-351) whenever it or the registered commands change. */
 export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | "desktop">): void {
   const { reports, commands } = useHost();
-  const [desktop] = useState(() => desktopWindow(window));
+  const [desktop, setDesktop] = useState(() => desktopWindow(window));
+  useEffect(() => followDesktopWindow(window, setDesktop), []);
   const [registered, setRegistered] = useState(() => commands.list());
   useEffect(() => {
     setRegistered(commands.list());

@@ -8,7 +8,9 @@
 //   the part of the placeholder that shows and frozen behind a capture while something covers it;
 // - `window.omfpOwnMenus` (UI-1005) and `window.omfpOpenExternal(url)` (UI-380);
 // - the system accent as `--omfp-system-accent` (UI-512, macOS);
-// - `window.omfpDesktop` (UI-1110): `{ host, pid, title }` of the native window, which the page reports (PRT-460);
+// - `window.omfpDesktop` (UI-1232): `{ host, pid, title }` of the native window, which the page reports (PRT-460);
+//   the shell retitles the window after the page's `<title>` (UI-1231), and then `omfp-desktop-changed` on `window`
+//   tells the page to read it again;
 // - the page zoom keys and Ctrl+wheel (UI-281, UI-283) the page left alone.
 //
 // The functions reaching the main process are arguments of `bridge` (contextBridge proxies them): widget code in the
@@ -25,6 +27,7 @@ if (config) {
       (id, guestId, setup) => ipcRenderer.invoke("omfp:bind", id, guestId, setup),
       (id, token) => ipcRenderer.invoke("omfp:adopt", id, token),
       (url) => ipcRenderer.send("omfp:open-external", String(url)),
+      (listener) => ipcRenderer.on("omfp:desktop", (_event, desktop) => listener(desktop)),
     ],
   });
   zoomKeys();
@@ -59,11 +62,18 @@ function zoomKeys() {
 }
 
 /** Runs in omfp's page (its own world). */
-function bridge(config, send, bind, adopt, openExternal) {
+function bridge(config, send, bind, adopt, openExternal, onDesktop) {
   if (window.top !== window || window.__omfpWebViews) return;
   Object.defineProperty(window, "omfpOwnMenus", { value: true });
   Object.defineProperty(window, "omfpOpenExternal", { value: (url) => openExternal(String(url)) });
-  if (config.desktop) Object.defineProperty(window, "omfpDesktop", { value: Object.freeze({ ...config.desktop }) });
+  if (config.desktop) {
+    let desktop = Object.freeze({ ...config.desktop });
+    Object.defineProperty(window, "omfpDesktop", { get: () => desktop });
+    onDesktop((next) => {
+      desktop = Object.freeze({ ...next });
+      window.dispatchEvent(new Event("omfp-desktop-changed"));
+    });
+  }
   if (typeof config.accent === "string") {
     const accent = () => document.documentElement?.style.setProperty("--omfp-system-accent", config.accent);
     if (document.documentElement) accent();
@@ -161,9 +171,12 @@ function bridge(config, send, bind, adopt, openExternal) {
         if (event.isMainFrame) navigated(event.url);
       }),
     );
+    // about:blank may finish loading after the binding: only the loads of the pages from the first navigation on count.
     webview.addEventListener(
       "did-finish-load",
-      live(() => reports.loaded(id)),
+      live(() => {
+        if (!first) reports.loaded(id);
+      }),
     );
     webview.addEventListener("ipc-message", (event) => {
       const json = event.args[0];

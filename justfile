@@ -206,6 +206,11 @@ package-linux out="dist": ui-install
 package-appimage out="dist": ui-install
     contrib/release/package-appimage.sh {{ quote(out) }}
 
+# The Linux x86_64 Flatpak with the desktop shell, whose daemon runs on the host (contrib/release/package-flatpak.sh,
+# with flatpak, flatpak-builder and appstream of the flake's nixpkgs)
+package-flatpak out="dist": ui-install
+    nix shell --inputs-from . nixpkgs#flatpak nixpkgs#flatpak-builder nixpkgs#appstream -c contrib/release/package-flatpak.sh {{ quote(out) }}
+
 # The macOS arm64 `omfp.app` (Electron with Bun, the daemon and the web UI), ad-hoc signed, as .dmg and .zip
 # (contrib/release/package-macos.sh, on an arm64 Mac)
 package-macos out="dist": ui-install

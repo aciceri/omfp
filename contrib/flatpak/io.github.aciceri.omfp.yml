@@ -1,0 +1,49 @@
+# The Linux desktop Flatpak (ENV-071, contrib/release/package-flatpak.sh): the desktop shell in the sandbox, on
+# Flathub's Electron base app (zypak in place of Chromium's sandbox helper), with the daemon that runs on the host.
+# package-flatpak.sh stages this directory with `files/omfp`, the portable tree of contrib/release/lib.sh with Electron
+# in `electron/`, and the icon, and builds it with flatpak-builder. The tree's `omfp-daemon` runs the same tree on the
+# host through `flatpak-spawn --host`: pi runs in the daemon's process, so its tools (bash, find, grep), git, jobs and
+# terminals act on the user's machine and its tools, which is what an agent needs.
+id: io.github.aciceri.omfp
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: "25.08"
+command: omfp
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The microphone of live voice.
+  - --socket=pulseaudio
+  # The daemon's data and config (~/.local/share/omfp, ~/.config/omfp), the workspaces (~/.omfp) and the repositories
+  # in them, at the same paths as on the host, where the daemon runs.
+  - --filesystem=home
+  # `flatpak-spawn --host`: the daemon runs on the host, deliberately with the user's full access.
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.freedesktop.Notifications
+  # The tray icon of `omfp daemon --tray`: it owns `org.kde.StatusNotifierItem-<pid>-1`, whose pid is not known in
+  # advance, and Flatpak's wildcards end at a dot.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.*
+modules:
+  - name: omfp
+    buildsystem: simple
+    # Upstream's builds (Bun carries its code in its executable): no stripping.
+    build-options:
+      strip: false
+      no-debuginfo: true
+    build-commands:
+      - cp -a files/omfp /app/lib/omfp
+      - install -Dm755 electron.sh /app/lib/omfp/electron.sh
+      - install -Dm755 omfp.sh /app/bin/omfp
+      - install -Dm644 files/icon.png /app/share/icons/hicolor/512x512/apps/io.github.aciceri.omfp.png
+      - install -Dm644 io.github.aciceri.omfp.desktop /app/share/applications/io.github.aciceri.omfp.desktop
+      - install -Dm644 io.github.aciceri.omfp.metainfo.xml /app/share/metainfo/io.github.aciceri.omfp.metainfo.xml
+    sources:
+      - type: dir
+        path: .

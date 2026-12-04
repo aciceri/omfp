@@ -4,6 +4,7 @@
  * `@omfp/kit/boring.css` after them for the opt-in boring skin on `<html data-skin="boring">` (UI-794).
  * Every component forwards `id`, `className`, `data-*` and `aria-*` to its root element.
  */
+/// <reference path="./css.d.ts" />
 /** React Aria's unstyled `Autocomplete` (filters a collection from a field; the composer's slash commands use it). */
 export { Autocomplete, type AutocompleteProps } from "react-aria-components";
 export { Badge, type BadgeProps, Chip, type ChipProps, type Tone } from "./badge.tsx";
@@ -129,6 +130,7 @@ export { Kbd, type KbdProps, KeyHint, type KeyHintProps } from "./kbd.tsx";
 export {
   Disclosure,
   type DisclosureProps,
+  Focusable,
   PopoverDialog,
   type PopoverDialogProps,
   Splitter,

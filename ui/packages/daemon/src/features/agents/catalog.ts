@@ -36,6 +36,7 @@ export const READS_OWN_WORKSPACE: readonly string[] = [
   "workspaces.find_file",
   "workspaces.mcp_servers",
   "workspaces.check",
+  "mcp.test",
   "mcp.tools",
   "jobs.list",
   "jobs.runs",

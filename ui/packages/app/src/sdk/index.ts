@@ -218,11 +218,13 @@ export {
   type McpMark,
   type McpPending,
   type McpRow,
+  type McpTests,
   mcpRows,
   mcpStatus,
   type PendingRestart,
   pendingRestart,
   reauthPrompt,
+  withTests,
 } from "../vm/mcp.ts";
 export {
   type MinimapBox,

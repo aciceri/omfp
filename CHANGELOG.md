@@ -55,6 +55,9 @@ The version's section is also the source of the GitHub release notes.
   the phones; `urgency: "high"` pushes even while you are at the computer. Pressing it opens `url` (e.g. a view's app,
   `/app/Home/messaggi`) or the thread; a newer notification with the same `tag` replaces it. Widgets' `notify` and
   init files' `omfp.notify` take the same fields.
+- MCP servers can be tested: `mcp.test { workspaceId, name? }` starts the workspace's servers (stdio and HTTP) afresh
+  from the daemon, lists their tools and stops them, answering each one's tool names or its error with the end of a
+  stdio server's stderr. `omfp:mcp` offers *Test* on each server and *Test all*, with or without a thread.
 
 ### Changed
 
@@ -132,6 +135,9 @@ The version's section is also the source of the GitHub release notes.
 - A thread whose subagent still runs can no longer be moved to another workspace.
 - A prompt job that reuses its thread starts a new one once you archive the old one, instead of working on in the
   archive without notifying you.
+- `thread.mcp_servers` and `omfp:mcp` no longer show a running thread's MCP server as `configured` while its session
+  is still starting it (a slow `nix run` server took minutes) or after its connection closed: it is `connecting`, then
+  `connected` or `failed`, and a stdio server's error ends with what it wrote to stderr.
 
 ## 0.4.11 — 2026-12-01
 

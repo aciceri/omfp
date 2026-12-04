@@ -11,6 +11,7 @@ import { mcpFeature } from "../../src/pi/features/mcp.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
 import { AgentTelemetry } from "../../src/telemetry/agent.ts";
+import { within } from "../kernel/support.ts";
 import { PiSandbox, summary } from "../thread/support.ts";
 import { FIXTURE, writeMcpConfig } from "./support.ts";
 
@@ -59,7 +60,7 @@ async function started(): Promise<{ session: AgentSession; kernel: Endpoint; tra
   return { session: created, kernel, transcript };
 }
 
-// spec: DMN-1091, DMN-1092
+// spec: DMN-1091, DMN-1340
 test("the agent calls a tool of the workspace's server and the host reports the server connected", async () => {
   writeMcpConfig(sandbox.root, { fixture: FIXTURE, off: { command: "true", enabled: false } });
   const { session, kernel, transcript } = await started();
@@ -92,12 +93,47 @@ test("reconnecting a server connects it again in the running session; an unknown
   expect(await kernel.call(McpThreadMethods.reconnect, {})).toEqual({ fixture: { state: "connected", tools: 2 } });
 });
 
-// spec: DMN-1092
-test("a server that cannot start is reported failed with its error", async () => {
-  writeMcpConfig(sandbox.root, { broken: { command: process.execPath, args: ["-e", "process.exit(3)"] } });
+// spec: DMN-1340
+test("a server that cannot start is reported failed with its error and its stderr", async () => {
+  writeMcpConfig(sandbox.root, {
+    broken: { command: process.execPath, args: ["-e", "process.exit(3)"] },
+    crash: { ...FIXTURE, env: { FIXTURE_MODE: "crash" } },
+  });
   const { kernel } = await started();
 
   const states = (await kernel.call(McpThreadMethods.reconnect, {})) as ThreadMcpState;
   expect(states.broken?.state).toBe("failed");
   expect(states.broken?.error).toBeString();
+  expect(states.crash?.state).toBe("failed");
+  expect(states.crash?.error).toContain("fixture: BOOM_TOKEN is not set");
+});
+
+// spec: DMN-1340
+test("a server the session started is connecting until it answers, never configured", async () => {
+  writeMcpConfig(sandbox.root, {
+    silent: { ...FIXTURE, env: { FIXTURE_MODE: "silent" } },
+    off: { command: "true", enabled: false },
+  });
+  const { kernel } = await started();
+
+  expect(await kernel.call(McpThreadMethods.servers, {})).toEqual({ silent: { state: "connecting" } });
+});
+
+// spec: DMN-1340
+test("a server whose connection closes is reported failed, not configured", async () => {
+  writeMcpConfig(sandbox.root, { drop: { ...FIXTURE, env: { FIXTURE_MODE: "drop" } } });
+  const { kernel } = await started();
+
+  const closed = async () => {
+    for (;;) {
+      const states = (await kernel.call(McpThreadMethods.servers, {})) as ThreadMcpState;
+      if (states.drop?.state === "failed") return states.drop;
+      await Bun.sleep(10);
+    }
+  };
+  expect(await within("the server's connection to close", closed())).toMatchObject({
+    state: "failed",
+    tools: 2,
+    error: "the connection closed",
+  });
 });

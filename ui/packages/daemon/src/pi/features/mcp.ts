@@ -5,7 +5,8 @@
  * exposure. Tools are `mcp__<server>__<tool>`; `/mcp` works as in pi.
  *
  * The feature watches each connection's transport to tell the kernel what the session made of each server
- * (`mcp.servers`: connected with its tool count, failed with the error, else configured), and reconnects servers on
+ * (`mcp.servers`, DMN-1340: `connecting` from the session's start until it answers, `connected` with its tool count,
+ * `failed` with the error and a stdio server's stderr tail, or once its connection closed), and reconnects servers on
  * request (`mcp.reconnect`, through pi's `/mcp reconnect <name>`). Connections run in the background: a thread's start
  * never waits for a server. pi's MCP code is loaded by a `session_start` handler that runs before the extension's own.
  * A thread with a tool list (AGT-502) connects only the servers it names a tool of (`mcp__<server>__…`).
@@ -44,19 +45,39 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** The most of a stdio server's stderr an error carries, as pi keeps it. */
+const STDERR_TAIL_CHARS = 2_000;
+
+/** The end of what a stdio transport's server wrote to stderr; nothing for another transport. */
+function stderrTail(transport: McpTransport): string | undefined {
+  const stderr: unknown = (transport as { stderr?: unknown }).stderr;
+  if (typeof stderr !== "string") return undefined;
+  const trimmed = stderr.trim();
+  return trimmed === "" ? undefined : trimmed.slice(-STDERR_TAIL_CHARS);
+}
+
 /**
- * `transport` reporting into `state`: `connected` once the server answers `initialize`, its tool count once a
- * `tools/list` walk ends, `failed` with the error when it cannot connect, `configured` again once it closes.
+ * `transport` reporting into `state`: `connecting` until the server answers `initialize`, `connected` then, its tool
+ * count once a `tools/list` walk ends, `failed` with the error (and the stdio server's stderr tail) when it cannot
+ * connect or once its connection closed.
  */
 function observed(transport: McpTransport, state: ThreadServerState): McpTransport {
   let initialize: unknown;
   /** Ids of the `tools/list` requests of the walk in progress. */
   const listing = new Set<unknown>();
   let counted = 0;
+  /** The first reason it failed for. */
+  let reason: string | undefined;
+  /** Fails with the first reason, and the server's stderr as far as it was read (more may come until it closes). */
+  const failed = (message: string) => {
+    reason ??= message;
+    state.state = "failed";
+    const tail = stderrTail(transport);
+    state.error = tail === undefined ? reason : `${reason}\n${tail}`;
+  };
   const fail = (error: unknown) => {
     if (state.state === "connected") return;
-    state.state = "failed";
-    state.error = error instanceof Error ? error.message : String(error);
+    failed(error instanceof Error ? error.message : String(error));
   };
   transport.onMessage((message: unknown) => {
     if (!isObject(message) || !("id" in message)) return;
@@ -78,7 +99,7 @@ function observed(transport: McpTransport, state: ThreadServerState): McpTranspo
   });
   transport.onError(fail);
   transport.onClose(() => {
-    if (state.state === "connected") state.state = "configured";
+    if (state.state === "connected") failed("the connection closed");
     else fail(new Error("the connection closed"));
   });
   return {
@@ -163,6 +184,8 @@ export const mcpFeature: ThreadFeature = {
         const config = named === undefined ? all : { ...all, servers: all.servers.filter((e) => named.has(e.name)) };
         session.config = config;
         session.states.clear();
+        // pi connects every enabled server as the session starts (DMN-1091).
+        for (const entry of config.servers.filter(isEnabled)) session.states.set(entry.name, { state: "connecting" });
         return {
           ...config,
           servers: config.servers.map((entry) => ({
@@ -172,7 +195,7 @@ export const mcpFeature: ThreadFeature = {
         };
       },
       createTransport: (entry, cwd, authProvider) => {
-        const state: ThreadServerState = { state: "configured" };
+        const state: ThreadServerState = { state: "connecting" };
         session.states.set(entry.name, state);
         return observed(loaded().createDefaultTransport(entry, cwd, authProvider), state);
       },

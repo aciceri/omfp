@@ -125,11 +125,12 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "The prompts the user sent from omfp: the thread's first, then its workspace's, then the rest, newest first within each (PRT-127, DMN-216).",
   "threads.list": "Thread summaries as on the `index` topic, without archived threads unless asked (PRT-090).",
   "workspaces.list": "Every workspace as on the `index` topic (PRT-091).",
-  "workspaces.mcp_servers": "The MCP servers configured for a workspace, where each comes from, unchecked (PRT-110).",
+  "workspaces.mcp_servers":
+    "The MCP servers configured for a workspace, where each comes from, not started (`configured`; `mcp.test` tries them, PRT-430).",
   "thread.mcp_servers":
-    "The MCP servers of a thread's workspace, with what its running session saw of each (connected with its tool count, or failed with the error); never starts the thread host (PRT-111).",
+    "The MCP servers of a thread's workspace as its running session connected them (`connecting`, `connected` with the tool count, `failed` with the error and a stdio server's stderr); a stopped thread's `configured`, never started (PRT-431).",
   "thread.mcp_reconnect":
-    "Reconnects one MCP server of a thread (`name`, enabled), or each, in its session, the thread host started first when it is stopped, and answers what the session then saw (PRT-112).",
+    "Reconnects one MCP server (`name`) or each in the thread's session, started first when stopped, and answers their states (PRT-432).",
   "workspace.call":
     "Calls a method the workspace's init files or evals define (`ctx.methods.define`) with `params` (PRT-331).",
   "user.call":
@@ -138,6 +139,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Evaluates the init files of the workspace (every workspace without `workspaceId`) again, and the user's init file in the user host (dropping the runtime changes of `settings.set`), and answers what loaded and what failed (PRT-330, DMN-1206).",
   "workspaces.check":
     "Checks the workspace's init files and widgets without touching what runs: one type-check of the init files and of the widgets, window modules and live widgets (with the files they import, against omfp/sdk, omfp/kit and React's types), a dry run in a throwaway host, every declared widget rendered out of sight in an open window; answers a Markdown report (AGT-342, AGT-485).",
+  "mcp.test":
+    "Starts the workspace's enabled MCP servers (or `name`) afresh from the daemon, stdio and HTTP, waits for `initialize` and `tools/list` (`timeoutSeconds`, default the entry's `timeout`, else 60), stops them and answers each `connected` with its tool names or `failed` with the error and stderr tail (PRT-500).",
   "mcp.tools": "The tools of a workspace's remote MCP server, listed by the daemon itself, no thread needed (PRT-220).",
   "mcp.call":
     "Calls a tool of a workspace's remote MCP server from the daemon, with pi's OAuth login for it (PRT-221).",

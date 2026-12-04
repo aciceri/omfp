@@ -64,6 +64,12 @@ without one the plugin declares nothing and logs why), `headless` (default `true
 and win on the same name. Threads restart to load a changed server once idle; `omfp:mcp` shows them; widgets call
 them with `useMcp` (omfp://docs/sdk).
 
+To know whether a server starts, `omfp_call mcp.test { workspaceId, name? }` starts it from the daemon (no thread
+needed), lists its tools and stops it: each tested server is `connected` with `toolNames`, or `failed` with the error
+and the end of a stdio server's stderr (`timeoutSeconds`, default the entry's `timeout`, else 60).
+`thread.mcp_servers` reports what a running thread's session made of them: `connecting`, `connected` with the tool
+count, or `failed`.
+
 ## Before a tool call: `tool/before`
 
 ```ts

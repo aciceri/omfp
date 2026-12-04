@@ -95,6 +95,15 @@ export class Params {
     return value;
   }
 
+  /** A finite number, or `undefined` when absent or `null`. */
+  optionalNumber(key: string): number | undefined {
+    const value = this.#value[key];
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== "number" || !Number.isFinite(value))
+      throw this.invalid(`\`${this.path}${key}\` must be a number`);
+    return value;
+  }
+
   /** An object, or `undefined` when absent or `null`. */
   optionalObject(key: string): Params | undefined {
     const value = this.#value[key];

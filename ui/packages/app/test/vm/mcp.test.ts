@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { McpServer, McpServers } from "@omfp/protocol";
-import { mcpRows, mcpStatus, pendingRestart, reauthPrompt } from "../../src/vm/mcp.ts";
+import { mcpRows, mcpStatus, pendingRestart, reauthPrompt, withTests } from "../../src/vm/mcp.ts";
 
 function server(name: string, extra: Partial<McpServer> = {}): McpServer {
   return {
@@ -85,9 +85,65 @@ describe("mcpRows", () => {
     expect(mcpStatus(listing([]))).toBe("Checked by the thread's pi session.");
     expect(mcpStatus(listing([], { running: false }))).toBe("The thread is not running: its servers start with it.");
     expect(mcpStatus(listing([], { threadId: null, running: false }))).toBe(
-      "No thread selected: the servers configured for this workspace, not checked.",
+      "No thread selected: the servers configured for this workspace, not started; Test starts them.",
     );
     expect(mcpRows(listing([server("x", { checkable: false })], { running: false }))[0]?.note).toBeUndefined();
+  });
+
+  // spec: UI-1151
+  test("a server the thread's session is connecting spins with `connecting…`", () => {
+    const rows = mcpRows(listing([server("slow", { state: "connecting" })]));
+    expect(rows.map((row) => [row.mark, row.stateLabel])).toEqual([["running", "connecting…"]]);
+  });
+
+  // spec: UI-1150
+  test("what mcp.test found replaces a server's state, with its tool names, until the listing is read again", () => {
+    const tested = withTests(
+      {},
+      listing(
+        [
+          server("docs", { state: "connected", tested: true, tools: 2, toolNames: ["search", "read"] }),
+          server("fs", { state: "failed", tested: true, error: "exit 3\nmissing token" }),
+          server("old", { state: "disabled", checkable: false }),
+          server("cursor", { checkable: false }),
+        ],
+        { threadId: null, running: false },
+      ),
+    );
+    expect(Object.keys(tested)).toEqual(["docs", "fs"]);
+    const rows = mcpRows(listing(SERVERS), undefined, tested);
+    expect(rows.map((row) => [row.name, row.mark, row.stateLabel, row.tools ?? null, row.tested])).toEqual([
+      ["docs", "done", "connected (tested)", "2 tools", true],
+      ["fs", "failed", "failed (tested)", null, true],
+      ["old", "idle", "disabled", null, false],
+      ["cursor", "idle", "configured", null, false],
+    ]);
+    expect(rows[0]?.toolNames).toBe("search, read");
+    expect(rows[1]?.error).toBe("exit 3\nmissing token");
+    expect(rows.map((row) => row.testable)).toEqual([true, true, false, true]);
+    // A test of one server spins that one with `testing…`.
+    const testing = mcpRows(listing(SERVERS), { kind: "test", name: "fs" }, tested);
+    expect(testing.map((row) => [row.mark, row.stateLabel])).toEqual([
+      ["done", "connected (tested)"],
+      ["running", "testing…"],
+      ["idle", "disabled"],
+      ["idle", "configured"],
+    ]);
+  });
+
+  // spec: UI-1150
+  test("servers named like Object's own properties are untested until mcp.test answers them", () => {
+    const names = ["constructor", "toString", "__proto__"];
+    const rows = mcpRows(listing(names.map((name) => server(name))));
+    expect(rows.map((row) => [row.name, row.stateLabel, row.tested])).toEqual(
+      names.map((name) => [name, "configured", false]),
+    );
+    const tested = withTests({}, listing(names.map((name) => server(name, { state: "connected", tested: true }))));
+    expect(Object.keys(tested)).toEqual(names);
+    const after = mcpRows(listing(names.map((name) => server(name))), undefined, tested);
+    expect(after.map((row) => [row.name, row.stateLabel, row.tested])).toEqual(
+      names.map((name) => [name, "connected (tested)", true]),
+    );
   });
 
   // spec: UI-348

@@ -1137,34 +1137,38 @@ export type McpReconnectParams = {
   threadId: string;
 };
 
-/** One MCP server configured for the workspace (PRT-113). */
+/** One MCP server configured for the workspace (PRT-433). */
 export type McpServer = {
-  /** A thread's session connects to it, so `thread.mcp_servers` reports what it saw: the server is enabled. */
+  /** Enabled: its threads connect it and `mcp.test` can start it. */
   checkable: boolean;
-  /** Why the connection failed (`failed`), as the thread's session reported it. */
+  /** Why it failed (`failed`): pi's error, a stdio server's stderr tail after it. */
   error?: string | null;
   name: string;
   source: McpSource;
   state: McpState;
   /** The command of a stdio server (with its arguments), or the URL of a remote one without its query and user info. */
   target: string;
-  /** Tools the server offered when checked (`connected`). */
+  /** `mcp.test` started the server for this answer (PRT-500): `state` is its outcome, not a thread's. */
+  tested?: boolean | null;
+  /** The names of the tools it listed, in order: `mcp.test` only (PRT-500). */
+  toolNames?: string[] | null;
+  /** Tools the server listed (`connected`). */
   tools?: number | null;
   transport: McpTransport;
 };
 
-/** `workspaces.mcp_servers`, `thread.mcp_servers` and `thread.mcp_reconnect` result (PRT-110..PRT-112). */
+/** `workspaces.mcp_servers`, `thread.mcp_servers`, `thread.mcp_reconnect` and `mcp.test` result (PRT-430..PRT-432, PRT-500). */
 export type McpServers = {
   /** pi's project config of the workspace, `<workspace>/.pi/mcp.json`, whether it exists or not. */
   projectConfig: string;
-  /** The thread's host runs: the states are what its session saw. `false` without a thread. */
+  /** The thread's host runs: its servers' states are its session's. `false` without a thread. */
   running: boolean;
   /**
    * In precedence order (the first definition of a name wins): `.pi/mcp.json`, the workspace's `mcp.json` and
    * `.mcp.json`, the init files' `ctx.mcp.define`, then the daemon's `<data>/pi-agent/mcp.json`.
    */
   servers: McpServer[];
-  /** The thread whose session saw the servers; `null` for `workspaces.mcp_servers`. */
+  /** The thread whose session reported the states; `null` for `workspaces.mcp_servers` and `mcp.test`. */
   threadId?: string | null;
   workspaceId: string;
 };
@@ -1182,15 +1186,17 @@ export type McpSource = {
   workspacePath?: string | null;
 };
 
-/** A server's state as the daemon knows it (PRT-114). */
+/** A server's state as the daemon knows it (PRT-433, DMN-1340). */
 export type McpState =
-  /** Configured and enabled, not seen by a running session of the thread (or without a thread). */
+  /** Configured and enabled, not tried: no thread, or the thread is not running. */
   | "configured"
-  /** The thread's session connected to it and listed its tools. */
+  /** The thread's session started it and waits for its `initialize` and `tools/list` answers. */
+  | "connecting"
+  /** It answered `initialize` and listed its tools. */
   | "connected"
-  /** The thread's session could not connect to it or list its tools. */
+  /** It could not start, answer or list its tools, or its connection closed: see `error`. */
   | "failed"
-  /** `enabled: false`: no session loads it. */
+  /** `enabled: false`: pi does not load it. */
   | "disabled";
 
 /** One tool of an MCP server, as its `tools/list` describes it. */
@@ -1214,6 +1220,15 @@ export type McpTools = {
 };
 
 /** `mcp.tools` params (PRT-220). */
+/** `mcp.test` params (PRT-500). */
+export type McpTestParams = {
+  /** The server to test; without it every enabled server is. */
+  name?: string | null;
+  /** How long each server gets to answer `initialize` and `tools/list`, 1..600; default its entry's `timeout`, else 60. */
+  timeoutSeconds?: number | null;
+  workspaceId: string;
+};
+
 export type McpToolsParams = {
   /** The server's name in the workspace's MCP config. */
   server: string;
@@ -2779,6 +2794,7 @@ export interface Methods {
   "workspaces.check": { params: WorkspaceRef; result: WorkspaceChecked };
   "thread.mcp_servers": { params: ThreadRef; result: McpServers };
   "thread.mcp_reconnect": { params: McpReconnectParams; result: McpServers };
+  "mcp.test": { params: McpTestParams; result: McpServers };
   "mcp.tools": { params: McpToolsParams; result: McpTools };
   "mcp.call": { params: McpCallParams; result: McpCallResult };
   "auth.status": { params: AuthStatusParams; result: AuthStatus };
@@ -2893,6 +2909,7 @@ export const METHODS: readonly MethodName[] = [
   "workspaces.check",
   "thread.mcp_servers",
   "thread.mcp_reconnect",
+  "mcp.test",
   "mcp.tools",
   "mcp.call",
   "auth.status",

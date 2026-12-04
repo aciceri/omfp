@@ -1,6 +1,7 @@
 /**
- * The rows of `omfp:mcp` (UI-290..UI-292): the MCP servers of a workspace or a thread (`workspaces.mcp_servers`,
- * `thread.mcp_servers`, PRT-110..PRT-114) as text, marks and actions.
+ * The rows of `omfp:mcp` (UI-290..UI-292, UI-1150, UI-1151): the MCP servers of a workspace or a thread
+ * (`workspaces.mcp_servers`, `thread.mcp_servers`, PRT-430..PRT-433) as text, marks and actions, with what `mcp.test`
+ * found (PRT-500) over them.
  */
 
 import type { McpServer, McpServers, RestartReason } from "@omfp/protocol";
@@ -8,16 +9,25 @@ import { strings } from "../strings/index.ts";
 
 const text = strings.shell.mcp;
 
-/** The mark of a row: `done` (●) connected, `failed` (●) failed, `running` (the spinner) being checked, `idle` else. */
+/**
+ * The mark of a row: `done` (●) connected, `failed` (●) failed, `running` (the spinner) connecting or being checked or
+ * tested, `idle` else.
+ */
 export type McpMark = "done" | "failed" | "running" | "idle";
 
 export interface McpRow {
   readonly name: string;
   readonly mark: McpMark;
-  /** `connected`, `failed`, `checking…`, … */
+  /** `connected`, `failed`, `connecting…`, `checking…`, `testing…`, … */
   readonly stateLabel: string;
   /** `N tools` once connected. */
   readonly tools: string | undefined;
+  /** The names of its tools, as `mcp.test` found them. */
+  readonly toolNames: string | undefined;
+  /** Its state is what `mcp.test` found, not the thread's. */
+  readonly tested: boolean;
+  /** Enabled: `mcp.test` can start it. */
+  readonly testable: boolean;
   /** `stdio`, `http` or `sse`, then the command or URL. */
   readonly transport: string;
   readonly target: string;
@@ -36,11 +46,33 @@ export interface McpRow {
   readonly reauthorizable: boolean;
 }
 
-/** What is in flight: nothing, a check of every server, or a reconnect of one server (`name`) or all (`all`). */
+/**
+ * What is in flight: nothing, a check of every server, a reconnect or a test (`mcp.test`) of one server (`name`) or
+ * all (`undefined`).
+ */
 export type McpPending =
   | { readonly kind: "none" }
   | { readonly kind: "check" }
-  | { readonly kind: "reconnect"; readonly name: string | undefined };
+  | { readonly kind: "reconnect"; readonly name: string | undefined }
+  | { readonly kind: "test"; readonly name: string | undefined };
+
+/** Per server name, what `mcp.test` found last. */
+export type McpTests = Readonly<Record<string, McpServer>>;
+
+/**
+ * `tests` with the servers `mcp.test` answered `tested`. The map has no prototype, so a server named `constructor` or
+ * `__proto__` is an entry like any other.
+ */
+export function withTests(tests: McpTests, tested: McpServers): McpTests {
+  const next: Record<string, McpServer> = Object.assign(Object.create(null), tests);
+  for (const server of tested.servers) if (server.tested === true) next[server.name] = server;
+  return next;
+}
+
+/** What `mcp.test` found for `name`: own entries only, never what `Object.prototype` holds. */
+function testOf(tests: McpTests, name: string): McpServer | undefined {
+  return Object.hasOwn(tests, name) ? tests[name] : undefined;
+}
 
 export const MCP_IDLE: McpPending = { kind: "none" };
 
@@ -80,6 +112,7 @@ function inFlight(server: McpServer, pending: McpPending, running: boolean): boo
     case "check":
       return running;
     case "reconnect":
+    case "test":
       return pending.name === undefined || pending.name === server.name;
   }
 }
@@ -90,29 +123,46 @@ function mark(server: McpServer): McpMark {
       return "done";
     case "failed":
       return "failed";
+    case "connecting":
+      return "running";
     default:
       return "idle";
   }
 }
 
-/** One row per server of `listing`, in omp's precedence order; `pending` turns the servers it checks into spinners. */
-export function mcpRows(listing: McpServers, pending: McpPending = MCP_IDLE): McpRow[] {
+/**
+ * One row per server of `listing`, in pi's precedence order, what `tests` found replacing a server's state;
+ * `pending` turns the servers it checks or tests into spinners.
+ */
+export function mcpRows(listing: McpServers, pending: McpPending = MCP_IDLE, tests: McpTests = {}): McpRow[] {
   const threadRuns = listing.threadId !== undefined && listing.threadId !== null && listing.running;
-  return listing.servers.map((server) => {
-    const checking = inFlight(server, pending, listing.running);
+  return listing.servers.map((listed) => {
+    const found = listed.state === "disabled" ? undefined : testOf(tests, listed.name);
+    const server = found ?? listed;
+    const checking = inFlight(listed, pending, listing.running);
     const tools = server.tools ?? undefined;
+    const names = server.toolNames ?? [];
     return {
       name: server.name,
       mark: checking ? "running" : mark(server),
-      stateLabel: checking ? text.state.checking : text.state[server.state],
+      stateLabel: checking
+        ? pending.kind === "test"
+          ? text.state.testing
+          : text.state.checking
+        : found === undefined
+          ? text.state[server.state]
+          : text.tested(text.state[server.state]),
       tools: !checking && tools !== undefined ? text.tools(tools) : undefined,
+      toolNames: !checking && names.length > 0 ? names.join(", ") : undefined,
+      tested: found !== undefined,
+      testable: listed.state !== "disabled",
       transport: server.transport,
       target: server.target,
       error: checking ? undefined : (server.error ?? undefined),
       source: server.source.workspacePath ?? server.source.path,
       origin: server.source.tool,
       openPath: server.source.workspacePath ?? undefined,
-      note: threadRuns && !server.checkable && server.state !== "disabled" ? text.notCheckable : undefined,
+      note: threadRuns && !listed.checkable && listed.state !== "disabled" ? text.notCheckable : undefined,
       disabled: server.state === "disabled",
       reauthorizable: server.state !== "disabled" && (server.transport === "http" || server.transport === "sse"),
     };

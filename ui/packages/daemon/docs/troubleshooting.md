@@ -17,6 +17,7 @@
 | `useJob` runs the command again after a restart. | Transient runs live in memory; declare a job for what must persist. |
 | `omfp:web` / `WebView` stays blank. | Outside the desktop app, sites refusing framing (`X-Frame-Options`, CSP) cannot show. omfp's own address is refused. |
 | A new `ctx.agents.tool` or MCP server is missing from a thread. | A running thread picks it up once idle, by restarting its session. |
+| An MCP server does not start, or shows no tools. | `mcp.test { workspaceId, name }` (*Test* in `omfp:mcp`) starts it and answers its tools or its error with its stderr. |
 | An MCP call answers `unauthorized`. | Send `/mcp login <name>` in a thread of the workspace (Reauthorize in `omfp:mcp`). |
 | `omfp_call` answers `unauthorized`. | The method is for windows only; omfp://protocol/methods lists what agents may call. |
 | A window key or command does nothing. | `:describe-key` / `:describe-command <name>` show what it reaches; an alias already taken keeps its older command. |

@@ -51,7 +51,8 @@ test("hello answers the versions, the secret bases and a connection number", asy
     const two = second.model.connection;
     if (one.kind !== "connected" || two.kind !== "connected") throw new Error("not connected");
     expect(one.hello.protocol).toBe(PROTOCOL_VERSION);
-    expect(one.hello.daemon).toBe(await version(new URL("../../package.json", import.meta.url)));
+    // The workspace version (ui/package.json), not the daemon package's own.
+    expect(one.hello.daemon).toBe(await version(new URL("../../../../package.json", import.meta.url)));
     expect(one.hello.omp).toBe(
       `pi ${await version(new URL("../../node_modules/@earendil-works/pi-coding-agent/package.json", import.meta.url))}`,
     );

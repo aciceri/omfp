@@ -210,9 +210,14 @@ describe("transport suite", () => {
         await until(hello, "hello", connected);
         const status = hello.model.connection;
         // The TypeScript daemon reports the pi SDK it runs as `omp`: `pi <version>`.
-        expect(status.kind === "connected" && [status.hello.protocol, status.hello.omp]).toEqual([
+        // The daemon's version is the workspace version (ui/package.json), the one releases are tagged with.
+        const { version } = (await Bun.file(new URL("../../../package.json", import.meta.url)).json()) as {
+          version: string;
+        };
+        expect(status.kind === "connected" && [status.hello.protocol, status.hello.omp, status.hello.daemon]).toEqual([
           PROTOCOL_VERSION,
           expect.stringMatching(/^pi \d+\.\d+\.\d+/),
+          version,
         ]);
         hello.close();
         await until(hello, "closed", (model) => model.connection.kind === "closed");

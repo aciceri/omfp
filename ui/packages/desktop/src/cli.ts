@@ -17,20 +17,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { currentProgram, note } from "./daemon.ts";
 import { resolveTarget, setTheme } from "./remote.ts";
+import { version } from "./version.ts";
 
 const USAGE = `usage: omfp daemon [--tray] [<daemon args>]
        omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>] [--thread <id> | --workspace <ws>
                     [--prompt <text>]] [--view <id>] [-- <daemon args>]
        omfp theme set <file> [--daemon <url>] [--token <token>] [--data-dir <dir>]
        omfp --version`;
-
-/** The workspace version (ui/package.json). */
-export function version(): string {
-  const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../package.json"), "utf8")) as {
-    version?: string;
-  };
-  return manifest.version ?? "0.0.0";
-}
 
 /**
  * Runs `command` with `args`, its output this process's, passing on the stop signals; resolves with its status. The

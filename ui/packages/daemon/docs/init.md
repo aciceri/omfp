@@ -33,8 +33,8 @@ It default-exports `apply(ctx)` (or a plugin object `{ inject?, apply(ctx) }`) a
 **Editing an init file does nothing by itself.** It runs again — every declaration of the old run undone first, its
 whole import graph loaded fresh — when the workspace reloads it: `:reload-init` in the window, `workspaces.reload_init`
 over the protocol (you: `omfp_call`). A failing file shows its error (`<file>:<line>:<column>: …`) and declares
-nothing; the other file keeps its declarations. `workspaces.check` type-checks the files and loads them in a throwaway
-host first, without touching what runs (omfp://docs/checking).
+nothing; the other file keeps its declarations. `workspaces.check` type-checks the files and the widgets and loads
+the files in a throwaway host first, without touching what runs (omfp://docs/checking).
 
 | `ctx.` | Declares | Topic |
 | --- | --- | --- |

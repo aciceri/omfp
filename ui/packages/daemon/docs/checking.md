@@ -4,7 +4,9 @@ Errors of widgets and init files mostly show only in the user's window, so check
 agent calls with `omfp_call` (`workspaceId` defaults to your workspace):
 
 1. Write the widget or the init file.
-2. `workspaces.check`: type-checks the init files, loads them in a throwaway host (what fails, what they declare), and
+2. `workspaces.check`: type-checks the init files and every widget, window module and live widget (`views.mount`
+   code) with the files they import, against the declarations of `omfp/sdk`, `omfp/kit` and React, reporting
+   `<file>(<line>,<column>): error …`; loads the init files in a throwaway host (what fails, what they declare); and
    renders every widget the workspace declares out of sight in the most recently focused window showing it.
    `windows.check_widget { widget }` renders one widget; it also warns about native form controls.
 3. `workspaces.reload_init` applies the init files.

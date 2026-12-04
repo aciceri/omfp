@@ -167,6 +167,58 @@ test("results ending while the parent is idle wake it with a message; each resul
   expect(records.map((record) => (isObject(record) ? record.key : undefined)).sort()).toEqual(["Alpha", "Beta"]);
 });
 
+/** The `todo_reminder` messages of `state`. */
+function todoReminders(state: ThreadState | undefined): number {
+  return (state?.transcript ?? []).filter(
+    ({ message }) => message.role === "custom" && message.customType === "todo_reminder",
+  ).length;
+}
+
+// spec: AGT-520
+test("a run ending with open todos while its subagent runs gets no reminder; once the result came, it does", async () => {
+  const { user, workspaceId, folder } = await daemon();
+  const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "plan and delegate" });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "the parent to end its turn while its child runs", (model) => {
+    const state = model.thread(parent.id)?.state;
+    return state?.settled === true && lastReply(state) === "waiting for Blocked";
+  });
+  const [child] = children(user.model, parent.id);
+  if (child === undefined) throw new Error("no child");
+  user.subscribe(threadTopic(child.id));
+  await until(user, "the child to hold", (model) => gated(model.thread(child.id)?.state));
+  expect(todoReminders(user.model.thread(parent.id)?.state)).toBe(0);
+
+  writeFileSync(join(folder, "go-block"), "");
+  await until(user, "the parent to close its list once reminded", (model) => {
+    const state = model.thread(parent.id)?.state;
+    return state?.settled === true && lastReply(state) === "all done";
+  });
+  const state = user.model.thread(parent.id)?.state;
+  expect(todoReminders(state)).toBe(1);
+  expect(
+    state?.transcript.some(({ message }) => message.role === "custom" && message.customType === "subagent_result"),
+  ).toBe(true);
+});
+
+// spec: AGT-520
+test("a child thread made with threads.create reports nothing: a run ending with open todos is reminded", async () => {
+  const { user, workspaceId, folder } = await daemon();
+  const parent = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "plan and create" });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "the parent to close its list once reminded", (model) => {
+    const state = model.thread(parent.id)?.state;
+    return state?.settled === true && lastReply(state) === "all done";
+  });
+  const [child] = children(user.model, parent.id);
+  if (child === undefined) throw new Error("no child");
+  user.subscribe(threadTopic(child.id));
+  // The child still runs; the parent was reminded anyway.
+  await until(user, "the child to hold", (model) => gated(model.thread(child.id)?.state));
+  expect(todoReminders(user.model.thread(parent.id)?.state)).toBe(1);
+  writeFileSync(join(folder, "go-block"), "");
+});
+
 // spec: AGT-421
 test("a read-only child refuses what a window sends it; its parent's agent steers it", async () => {
   const { user, workspaceId, folder } = await daemon();

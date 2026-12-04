@@ -4,7 +4,10 @@
  * card and `omfp:todos` (thread state `todo_phases`, which `@omfp/core` reads from the last state-changing `todo`
  * result) render it unchanged. The list lives in the session: each successful change is a `todo` tool result on the
  * branch, so a resumed host, a navigation or a fork reads it back from there. When a run is about to settle with open
- * tasks, the agent gets one reminder per run (a hidden custom message `todo_reminder` that continues the run).
+ * tasks, the agent gets one reminder per run (a hidden custom message `todo_reminder` that continues the run), unless
+ * work it started still runs in the background (AGT-520): a job (`jobs.agent_running`) or a `task` subagent whose
+ * result has yet to reach it (`subagents.running`), whose ends reach it as messages; reminded then, it would block the
+ * thread in `task_wait` or `job_wait` just to keep its turn.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -12,6 +15,7 @@ import { isObject } from "@omfp/core";
 import { type Static, Type } from "typebox";
 import { AGENT_JOBS, type AgentJobIds } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { type RunningChildren, SubagentKernelMethods } from "./subagents/contract.ts";
 
 export type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
 export type TodoOp = "init" | "start" | "done" | "rm" | "drop" | "append" | "view";
@@ -491,6 +495,15 @@ function assistantText(message: unknown): string {
     .join("\n");
 }
 
+/** Whether a background job or a subagent the thread's agent started still runs; a kernel that does not say: no. */
+async function backgroundWork(host: ThreadHostContext): Promise<boolean> {
+  const [jobs, children] = await Promise.all([
+    host.callKernel(AGENT_JOBS, {}).catch(() => null) as Promise<AgentJobIds | null>,
+    host.callKernel(SubagentKernelMethods.running, {}).catch(() => null) as Promise<RunningChildren | null>,
+  ]);
+  return (jobs?.jobIds.length ?? 0) > 0 || (children?.threadIds.length ?? 0) > 0;
+}
+
 /** Installs `todo` and its reminder in one session. */
 function installTodo(pi: ExtensionAPI, host: ThreadHostContext): void {
   /** The session's list; `undefined` until read from its branch (at start, after a navigation). */
@@ -551,10 +564,9 @@ function installTodo(pi: ExtensionAPI, host: ThreadHostContext): void {
     if (text === undefined) return;
     const last = event.context.contextMessages.findLast((message) => message.role === "assistant");
     if (asksUser(assistantText(last))) return;
-    // Background jobs wake the agent when they end: it may well stop until then. A kernel that cannot answer (a
-    // test's fake) knows none.
-    const jobs = (await host.callKernel(AGENT_JOBS, {}).catch(() => null)) as AgentJobIds | null;
-    if ((jobs?.jobIds.length ?? 0) > 0) return;
+    // Background jobs and subagents wake the agent when they end: it may well stop until then. A kernel that cannot
+    // answer (a test's fake) knows none.
+    if (await backgroundWork(host)) return;
     reminded = true;
     // A follow-up rather than a boundary entry: it streams as a message (the windows show it at once), and the queued
     // message makes the run continue.

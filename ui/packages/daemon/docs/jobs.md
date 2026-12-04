@@ -30,6 +30,8 @@ omfp_call jobs.kill { jobId: "web" }
   you). More than 10 matches within 5 s (`agents.jobs`) stop the notices, the last one saying so: then read
   `job://<name>`.
 - `read job://…` never takes the end away: it still reaches you as a message (or through `job_wait`).
+- The end reaches you as a message also after your turn ended: with nothing else to do, end your turn instead of
+  calling `job_wait` to stay busy; call it only when your very next step needs the job's result.
 
 ## Declared jobs
 

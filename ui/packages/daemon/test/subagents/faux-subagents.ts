@@ -228,6 +228,45 @@ const reply: FauxResponseFactory = (context) => {
     case "read plan":
       if (lastTool === "read") return fauxAssistantMessage(`plan: ${text(last)}`);
       return call("read", { path: "local://plan.md" }, "call_plan");
+    case "plan and delegate": {
+      // A todo list, a subagent for its first task, then the end of the turn while it runs; once its result came,
+      // it stops with the list still open, and closes it when reminded.
+      if (last?.role === "user" && text(last).includes("incomplete todo item")) {
+        return call("todo", { op: "done", task: ["Delegate", "Review"] }, "call_todo_done");
+      }
+      if (lastTool === "todo" && context.messages.some((message) => text(message).includes("incomplete todo item"))) {
+        return fauxAssistantMessage("all done");
+      }
+      if (lastTool === "todo") return call("task", { tasks: [{ name: "Blocked", task: "block" }] }, "call_spawn");
+      if (lastTool === "task") return fauxAssistantMessage("waiting for Blocked");
+      if (deliveredResults(context).length > 0) return fauxAssistantMessage("reviewed");
+      return call("todo", { op: "init", items: ["Delegate", "Review"] }, "call_todo_init");
+    }
+    case "plan and create": {
+      // A todo list, a child thread made with `threads.create` (no `task`: nothing will report to it), then the end of
+      // the turn; reminded, it closes the list.
+      if (last?.role === "user" && text(last).includes("incomplete todo item")) {
+        return call("todo", { op: "done", task: "Delegate" }, "call_todo_done");
+      }
+      if (lastTool === "todo" && context.messages.some((message) => text(message).includes("incomplete todo item"))) {
+        return fauxAssistantMessage("all done");
+      }
+      if (lastTool === "todo") {
+        const prompt = system(context).prompt;
+        const threadId = /your thread id is ([0-9A-HJKMNP-TV-Z]{26})/.exec(prompt)?.[1] ?? "";
+        const workspaceId = /\(ID: ([^)]+)\)/.exec(prompt)?.[1] ?? "";
+        return call(
+          "omfp_call",
+          {
+            method: "threads.create",
+            params: { workspace: { id: workspaceId }, parentThreadId: threadId, prompt: "block" },
+          },
+          "call_create",
+        );
+      }
+      if (lastTool === "omfp_call") return fauxAssistantMessage(`created: ${text(last).slice(0, 80)}`);
+      return call("todo", { op: "init", items: ["Delegate"] }, "call_todo_init");
+    }
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     case "spawn builder":

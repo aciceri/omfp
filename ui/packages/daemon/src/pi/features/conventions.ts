@@ -104,6 +104,8 @@ function controlNote(context: AgentContext): string {
     "  child with omfp_call thread.steer { threadId, text } and read its transcript with `read thread://<id>`",
     "  (`thread://` lists your children). `read job://<id-or-name>` reads one of your background jobs (`job://` lists",
     "  them).",
+    "- Results of your subagents and background jobs reach you as messages, also after your turn ended: with nothing",
+    "  else to do, end your turn rather than wait in task_wait or job_wait; wait only when your next step needs it.",
   ].join("\n");
 }
 

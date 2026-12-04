@@ -24,7 +24,7 @@ function reminders(state: ThreadState): number {
 }
 
 // spec: AGT-400
-// spec: AGT-402
+// spec: AGT-520
 // spec: AGT-403
 test("todo keeps a phased list in omp's shape and reminds the agent once of open tasks", async () => {
   const host = await thread(sandbox.init());
@@ -90,7 +90,7 @@ test("todo keeps a phased list in omp's shape and reminds the agent once of open
 }, 20_000);
 
 // spec: AGT-401
-// spec: AGT-402
+// spec: AGT-520
 test("the reminder comes once per run, and a new host reads the list back from the session", async () => {
   const init = sandbox.init();
   const first = await thread(init);
@@ -123,7 +123,7 @@ test("the reminder comes once per run, and a new host reads the list back from t
 }, 20_000);
 
 // spec: AGT-400
-// spec: AGT-402
+// spec: AGT-520
 test("a call without op is read by its shape, and a reply asking the user gets no reminder", async () => {
   const host = await thread(sandbox.init());
   const state = await host.prompt("flat");
@@ -136,4 +136,21 @@ test("a call without op is read by its shape, and a reply asking the user gets n
   ]);
   expect(transcript(state).at(-1)).toBe("assistant: Should I go on?");
   expect(reminders(state)).toBe(0);
+}, 20_000);
+
+// spec: AGT-521
+test("task_wait, job_wait and the conventions tell the agent to end its turn rather than wait for what reaches it as a message", async () => {
+  const host = await thread(sandbox.init());
+  const state = await host.prompt("waits");
+  const said: Record<string, string | undefined> = JSON.parse(
+    (transcript(state).at(-1) ?? "").replace(/^assistant: /, ""),
+  );
+  for (const name of ["task_wait", "job_wait"]) {
+    const description = said[name] ?? `${name} missing`;
+    expect(description).toContain("never call this just to keep your turn alive");
+    expect(description).toContain("end your turn instead");
+    expect(description).toContain("only when your very next step needs that result");
+  }
+  // The conventions say it too.
+  expect(said.prompt).toContain("end your turn rather than wait in task_wait or job_wait");
 }, 20_000);

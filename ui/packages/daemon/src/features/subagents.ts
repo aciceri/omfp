@@ -42,6 +42,7 @@ import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../kernel/threads.ts"
 import { SessionOps } from "../pi/features/session-ops/api.ts";
 import {
   type Delivery,
+  type RunningChildren,
   type StartAnswer,
   type StartItem,
   SubagentHostMethods,
@@ -242,6 +243,10 @@ export function install(k: KernelContext): void {
   k.methods.define(SubagentKernelMethods.wait, (raw, call) =>
     registry.wait(agent(call, SubagentKernelMethods.wait), raw),
   );
+  k.methods.define(SubagentKernelMethods.running, (_params, call): RunningChildren => {
+    const caller = agent(call, SubagentKernelMethods.running);
+    return { threadIds: registry.reporting(caller).map((child) => child.threadId) };
+  });
   k.methods.define(SubagentKernelMethods.waitCancel, (raw, call) => {
     const caller = agent(call, SubagentKernelMethods.waitCancel);
     registry.cancels.cancel(caller, new Params(SubagentKernelMethods.waitCancel, raw).string("waitId"));
@@ -260,6 +265,20 @@ class Subagents {
   readonly #sending = new Set<string>();
   /** The daemon stops: hosts going away now end nothing. */
   #closing = false;
+
+  /**
+   * The children of `parentId` a `task` started whose result will still reach it (AGT-520): running, or ended with
+   * their result not delivered yet. Children `threads.create` made, and `task` children the user continued after
+   * their result came, report nothing to it.
+   */
+  reporting(parentId: string): Child[] {
+    return [...this.children.values()].filter(
+      (child) =>
+        child.parentId === parentId &&
+        this.k.threads.get(child.threadId) !== undefined &&
+        (child.status === null || !child.delivered),
+    );
+  }
 
   constructor(private readonly k: KernelContext) {
     // Before this feature's own listener: its prompts' ends are known when that listener runs.

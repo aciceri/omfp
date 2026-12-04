@@ -13,8 +13,9 @@ import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
 import { BASH_CALL_DEADLINE_MS, type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
+import { RpcFailure } from "../../rpc.ts";
 import { approvalMode } from "../approvals.ts";
-import { admitMessage, checkSender, promptImages } from "../threads.ts";
+import { admitMessage, checkSender, promptImages, userBashAllowed } from "../threads.ts";
 import { resume } from "./interrupted.ts";
 
 export function installAgentMethods(k: KernelContext): void {
@@ -87,6 +88,9 @@ export function installAgentMethods(k: KernelContext): void {
   k.methods.define("thread.bash", async (raw, call) => {
     const [thread, params] = threadOf("thread.bash", raw);
     checkSender(k, thread, call);
+    if (!userBashAllowed(thread)) {
+      throw new RpcFailure("unauthorized", `thread ${thread.id} has no \`bash\` in its tools: it runs no command`);
+    }
     const excludeFromContext = params.optionalBoolean("excludeFromContext") ?? false;
     const command = params.string("command");
     return await thread.call(SessionOps.bash, { command, excludeFromContext }, BASH_CALL_DEADLINE_MS);

@@ -49,6 +49,11 @@ export interface ThreadInit {
   localDir: string;
   /** The agent kind of a child `task` started (AGT-422); absent for any other thread. */
   agent?: ChildAgent;
+  /**
+   * The thread's tool list (AGT-500): the only tools its session registers, exact names; `[]` none at all. Absent for
+   * a thread with every tool.
+   */
+  tools?: string[];
 }
 
 /** pi's compaction settings of a thread session (AGT-434): `agents.compaction` with its default `enabled`. */

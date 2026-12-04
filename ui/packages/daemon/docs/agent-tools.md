@@ -89,3 +89,30 @@ shares are the workspace's `agents.subagents`, omfp://docs/settings). `effort` (
 thinking level, over the one it would inherit. The `task` card shows both. Steer a running subagent with
 `omfp_call thread.steer { threadId, text }`; read its transcript with `read thread://<id>` and any background job by
 id (yours by name too) with `read job://<id-or-name>` (omfp://docs/jobs).
+
+## Threads without tools: `threads.create { tools }`
+
+`threads.create { workspace, prompt, tools }` limits the new thread's agent to the tools named, as the model sees them:
+pi registers no other, so neither the model, a `codemode` script nor an extension reaches one. Names are exact (no
+`*`, no `+`/`-`): the thread's own tools (`read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`, `codemode`,
+`omfp_call`, `omfp_eval`, `task`, `ask`, …), the workspace's `ctx.agents.tool` tools, or `mcp__<server>__<tool>`
+(only those servers connect); an unknown name is `bad_request`. Leave it out for every tool.
+
+- `tools: []`: no tool at all. The system prompt says so and carries no omfp conventions, skills or `AGENTS.md`: for
+  reading untrusted text (web pages, issue comments, messages) where an injected instruction must not be able to do
+  anything.
+- A non-empty list keeps the `AGENTS.md` files; the omfp conventions come only with `omfp_call`, the agent kinds
+  only with `task`. A list with `omfp_call`, `omfp_eval`, `bash` or `codemode` is no sandbox.
+- Restricted threads load no pi extensions of their own folders. The list is fixed: restarts keep it, forks copy it,
+  a child gets only the tools of its own list its parent has. `ThreadSummary.tools` shows it.
+- Without `bash` in the list, a `!command` sent to the thread is a plain message and `thread.bash` is `unauthorized`.
+
+```ts
+const { id } = await ctx.call("threads.create", {
+  workspace: { id: ctx.omfp.workspaceId },
+  title: "Page summary",
+  prompt: `Describe this page in three lines:\n\n${page}`,
+  tools: [],
+});
+// Wait for its answer: omfp_thread_wait { threadId: id }, or follow the `thread/<id>` topic.
+```

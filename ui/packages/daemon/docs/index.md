@@ -17,7 +17,7 @@ need.
 - omfp://docs/settings — `ctx.settings`, `:set`, themes and skins.
 - omfp://docs/telemetry — OpenTelemetry export (`telemetry` setting, `@omfp/otel`, Langfuse): spans, metrics, logs.
 - omfp://docs/agent-tools — tools for agents from init files (`ctx.agents.tool`), the browser plugin, MCP servers,
-  `tool/before` hooks.
+  `tool/before` hooks, threads limited to some tools or none (`threads.create { tools }`).
 - omfp://docs/uris — URI schemes for `read` from init files (`ctx.agents.uri`); the flavor's `https://`, `pr://`,
   `issue://`.
 - omfp://docs/readers — file readers for `read` from init files (`ctx.agents.reader`): `<file>:<selector>`, `raw`;

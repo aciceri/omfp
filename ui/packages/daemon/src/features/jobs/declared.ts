@@ -3,7 +3,7 @@
  * each workspace's jobs come from its host's registry (`ctx.jobs.define` in `init.ts` or an eval) and are applied by
  * name; schedules (DMN-323, DMN-325) run on an injectable {@link Clock}, services are kept running with backoff
  * (DMN-326), command runs run on the {@link JobEngine} (DMN-327), prompt runs prompt a thread with the prompt's
- * settings (DMN-992, DMN-993), `run` jobs run their code in the workspace host (DMN-991), every run is stored
+ * settings (DMN-992, DMN-993) and tool list (DMN-1320), `run` jobs run their code in the workspace host (DMN-991), every run is stored
  * (DMN-330), and each workspace has its `jobs/<id>` topic (DMN-336) and its counts (DMN-335). `jobs.enable` overrides
  * a job's `enabled` in memory (PRT-350). A prompt run is a `job` span of its own, the prompt's trace inside it, and
  * counts in `omfp.job.runs` (DMN-1268); command and code runs get theirs from the {@link JobEngine}.
@@ -47,7 +47,7 @@ import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.
 import { RpcFailure } from "../../rpc.ts";
 import { tracer } from "../../telemetry/signals.ts";
 import { isApprovalMode, rememberApprovalMode } from "../approvals.ts";
-import { admitMessage } from "../threads.ts";
+import { admitMessage, threadTools } from "../threads.ts";
 import type { Clock } from "./clock.ts";
 import { latestBetween, nextAfter, parseSchedule, type Schedule } from "./cron.ts";
 import { endJobSpan, type JobEngine, JobTopic, REPLAY_EVENTS, type RunExit, type VirtualJob } from "./engine.ts";
@@ -794,12 +794,42 @@ export class DeclaredJobs {
     const prompt = def.prompt;
     if (prompt === null || prompt === undefined) throw new RpcFailure("internal", `job ${name} has no prompt`);
     const reuse = prompt.thread === "reuse";
+    // The tool list of a thread the run creates (DMN-1320), checked as `threads.create` checks it.
+    let tools: string[] | null = null;
+    if (prompt.tools !== null && prompt.tools !== undefined) {
+      try {
+        const listed: unknown = prompt.tools;
+        if (!Array.isArray(listed)) throw new RpcFailure("bad_request", `job ${name}: \`tools\` must be an array`);
+        tools = await threadTools(
+          this.#k.workspaces.require(space.id),
+          listed,
+          (why) => new RpcFailure("bad_request", `job ${name}: ${why}`),
+        );
+      } catch (error) {
+        const failed: RunInfo = {
+          ...run,
+          status: "failed",
+          endedAt: this.#clock.now(),
+          reason: toErrorBody(error).message,
+        };
+        this.#recordEnded(space, name, failed, true);
+        this.#afterEnd(space, name, failed, this.#changedSince(space, name, generation));
+        if (manual) throw error;
+        return failed;
+      }
+    }
     let thread: ThreadRuntime | undefined;
     if (reuse) {
       const kept = this.#store.job(space.id, name).threadId;
       thread = kept === null ? undefined : this.#k.threads.get(kept);
-      // A thread moved to another workspace, or archived, makes way for a new one.
-      if (thread !== undefined && (thread.row.workspaceId !== space.id || thread.row.archivedAt !== null)) {
+      // A thread moved to another workspace, or archived, makes way for a new one; so does one whose tools are not
+      // the job's now (DMN-1320).
+      if (
+        thread !== undefined &&
+        (thread.row.workspaceId !== space.id ||
+          thread.row.archivedAt !== null ||
+          JSON.stringify(thread.row.tools) !== JSON.stringify(tools))
+      ) {
         thread = undefined;
       }
     }
@@ -818,6 +848,7 @@ export class DeclaredJobs {
       title: reuse ? name : `${name} · ${localMinute(run.startedAt)}`,
       client: null,
       createdBy: { kind: "job", job: name },
+      ...(tools === null ? {} : { tools }),
     });
     const started: RunInfo = { ...run, threadId: thread.id };
     const outcome = this.#follow(thread);

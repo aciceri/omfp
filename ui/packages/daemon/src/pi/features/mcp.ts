@@ -8,6 +8,7 @@
  * (`mcp.servers`: connected with its tool count, failed with the error, else configured), and reconnects servers on
  * request (`mcp.reconnect`, through pi's `/mcp reconnect <name>`). Connections run in the background: a thread's start
  * never waits for a server. pi's MCP code is loaded by a `session_start` handler that runs before the extension's own.
+ * A thread with a tool list (AGT-502) connects only the servers it names a tool of (`mcp__<server>__…`).
  * OAuth credentials are pi's default store, `mcp-auth.json` of `PI_CODING_AGENT_DIR`, which the thread host sets to
  * its init's `agentDir` (the daemon's `<data>/pi-agent`): the store the kernel's MCP client reads too, so a sign-in in
  * a thread (`/mcp login`) or a token refresh holds for every thread and for `mcp.call` (DMN-1275).
@@ -27,6 +28,7 @@ import {
 import { Params } from "../../kernel/errors.ts";
 import { RpcFailure } from "../../rpc.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { mcpServersOf, toolAllowlist } from "../tool-names.ts";
 
 /** What one host's session knows of its servers. */
 interface SessionMcp {
@@ -139,6 +141,8 @@ export const mcpFeature: ThreadFeature = {
   name: "mcp",
   extension(pi, host) {
     const { agentDir } = host.init;
+    const listed = toolAllowlist(host.init);
+    const named = listed === undefined ? undefined : mcpServersOf(listed);
     const session: SessionMcp = { config: undefined, states: new Map() };
     sessions.set(host, session);
     let mcp: PiMcp | undefined;
@@ -154,7 +158,9 @@ export const mcpFeature: ThreadFeature = {
     });
     createMcpExtension({
       loadConfig: (ctx) => {
-        const config = workspaceMcpConfig(loaded(), agentDir, ctx.cwd, declared);
+        const all = workspaceMcpConfig(loaded(), agentDir, ctx.cwd, declared);
+        // A tool list connects only the servers it names a tool of (AGT-502): none for an empty one.
+        const config = named === undefined ? all : { ...all, servers: all.servers.filter((e) => named.has(e.name)) };
         session.config = config;
         session.states.clear();
         return {

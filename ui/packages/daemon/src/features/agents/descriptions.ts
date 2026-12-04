@@ -21,7 +21,7 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "workspaces.write_file": "Writes a file of a workspace unless it changed since it was read (DMN-090).",
   "workspaces.reorder": "Puts a workspace just before another in the left column, or last (PRT-170, DMN-281).",
   "threads.create":
-    "Creates a thread in an existing or a new workspace; an agent's `parentThreadId` (its own thread) makes it a child, nested under the parent (`readOnly` by default for windows, AGT-420, AGT-421).",
+    "Creates a thread in an existing or a new workspace; an agent's `parentThreadId` (its own thread) makes it a child, nested under the parent (`readOnly` by default for windows, AGT-420, AGT-421). `tools` limits its agent to the tools named (exact names the model sees), `[]` to none at all (AGT-500, AGT-501).",
   "threads.update": "Renames a thread or changes its approval mode.",
   "threads.reorder":
     "Puts a thread just before another of a workspace in the left column, or last; another workspace moves it there (PRT-171, DMN-282, DMN-283).",

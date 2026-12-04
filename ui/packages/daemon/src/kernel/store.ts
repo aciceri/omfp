@@ -49,6 +49,8 @@ export interface ThreadRow {
   readOnly: boolean;
   /** Its parents up to a thread without one: 0 without a parent (AGT-420). */
   depth: number;
+  /** Its tool list (AGT-500): the only tools its agent has; `null` for every tool. Fixed when it is created. */
+  tools: string[] | null;
 }
 
 /** The kernel's own tables. */
@@ -78,18 +80,21 @@ const KERNEL_MIGRATIONS = [
   "ALTER TABLE threads ADD COLUMN parent_thread_id TEXT",
   "ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE threads ADD COLUMN depth INTEGER NOT NULL DEFAULT 0",
+  // A JSON array of tool names, or NULL for every tool (AGT-500).
+  "ALTER TABLE threads ADD COLUMN tools TEXT",
 ];
 
 const THREAD_COLUMNS = `id, workspace_id AS workspaceId, title, title_source AS titleSource, client,
   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt, position, archived_at AS archivedAt,
   interrupted_at AS interruptedAt, forked_from AS forkedFrom, parent_thread_id AS parentThreadId,
-  read_only AS readOnly, depth`;
+  read_only AS readOnly, depth, tools`;
 
-/** A thread as SQLite returns it: `createdBy` and `forkedFrom` are JSON text, `readOnly` 0 or 1. */
-type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly"> & {
+/** A thread as SQLite returns it: `createdBy`, `forkedFrom` and `tools` are JSON text, `readOnly` 0 or 1. */
+type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly" | "tools"> & {
   createdBy: string;
   forkedFrom: string | null;
   readOnly: number;
+  tools: string | null;
 };
 
 /** The store of one daemon. */
@@ -160,6 +165,7 @@ export class Store {
         createdBy: JSON.parse(row.createdBy) as CreatedBy,
         forkedFrom: row.forkedFrom === null ? null : (JSON.parse(row.forkedFrom) as ForkOrigin),
         readOnly: row.readOnly !== 0,
+        tools: row.tools === null ? null : (JSON.parse(row.tools) as string[]),
       }));
   }
 
@@ -167,15 +173,16 @@ export class Store {
     this.#db
       .query(
         `INSERT INTO threads (id, workspace_id, title, title_source, client, created_by, created_at, updated_at,
-           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth)
+           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth, tools)
          VALUES ($id, $workspaceId, $title, $titleSource, $client, $createdBy, $createdAt, $updatedAt, $position,
-           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth)`,
+           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth, $tools)`,
       )
       .run({
         ...row,
         createdBy: JSON.stringify(row.createdBy),
         forkedFrom: row.forkedFrom === null ? null : JSON.stringify(row.forkedFrom),
         readOnly: row.readOnly ? 1 : 0,
+        tools: row.tools === null ? null : JSON.stringify(row.tools),
       });
   }
 

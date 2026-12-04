@@ -13,7 +13,8 @@
  *   JSON, or `error <code>: <message>` followed by ` <details as JSON>` when the failure has details;
  * - `max depth`: the host says `max depth: <n>`, the `maxDepth` of its init (AGT-411);
  * - `host settings`: the host says `host settings: <JSON>`, the `maxDepth`, `codemode`, `compaction` and `retry` of its
- *   init (AGT-411, AGT-412, AGT-434, AGT-435).
+ *   init (AGT-411, AGT-412, AGT-434, AGT-435);
+ * - `host tools`: the host says `host tools: <JSON>`, the `tools` of its init, `null` without (AGT-503).
  *
  * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start; `fail-init-released`
  * fails it once a file `.release-init` exists in its folder (a test does what it must while the start is pending).
@@ -39,10 +40,13 @@ let prompts = 0;
 let maxDepth = 0;
 /** The `agents` settings of this start's init. */
 let hostSettings: Pick<ThreadInit, "maxDepth" | "codemode" | "compaction" | "retry"> | undefined;
+/** The tool list of this start's init. */
+let hostTools: string[] | null = null;
 
 const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   maxDepth = init.maxDepth;
   hostSettings = { maxDepth: init.maxDepth, codemode: init.codemode, compaction: init.compaction, retry: init.retry };
+  hostTools = init.tools ?? null;
   if ("id" in init.model && init.model.id === "fail-init") throw new Error("the fake cannot start this model");
   if ("id" in init.model && init.model.id === "fail-init-released") {
     const release = `${init.cwd}/.release-init`;
@@ -87,6 +91,7 @@ async function reply(text: string): Promise<string> {
   }
   if (text === "max depth") return `max depth: ${maxDepth}`;
   if (text === "host settings") return `host settings: ${JSON.stringify(hostSettings)}`;
+  if (text === "host tools") return `host tools: ${JSON.stringify(hostTools)}`;
   return `echo: ${text}`;
 }
 

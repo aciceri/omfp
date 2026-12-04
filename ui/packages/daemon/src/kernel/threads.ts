@@ -273,6 +273,7 @@ export class ThreadRuntime {
             depth: this.row.depth,
             ...(this.row.readOnly && { readOnly: true }),
           }),
+      ...(this.row.tools === null ? {} : { tools: this.row.tools }),
       ...this.context.parts(this),
     };
   }
@@ -380,6 +381,8 @@ export class ThreadRuntime {
       ...hostSettings(this.#workspace.settings().agents),
       depth: this.row.depth,
       localDir: join(sessionDir, "local"),
+      // Stored with the thread: every start of its host, a restart or a new daemon's, keeps it (AGT-503).
+      ...(this.row.tools === null ? {} : { tools: this.row.tools }),
       ...this.context.initParts(this),
     });
     return new Host(

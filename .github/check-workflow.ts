@@ -10,24 +10,22 @@
  * - TST-071: actionlint passes; every action of every workflow (ENV-051 too) is pinned by a major tag or a commit SHA.
  *   The other rules are about `ci.yml` only.
  * - TST-072: the Nix store comes from the `omfp` Cachix cache, which pushes to master fill, and on pull requests from
- *   this repository the `dev-shell` job alone (`push-pull-request`); the cargo cache is saved on master only; exactly
- *   the jobs building the desktop shell (`check`, `test-desktop`) restore it (`rust: "true"`); the dev-shell action
- *   reports the cargo cache in the job summary; every recipe job hands the dev-shell action the Cachix token.
+ *   this repository the `dev-shell` job alone (`push-pull-request`); every recipe job hands the dev-shell action the
+ *   Cachix token.
  * - TST-073: every job running the e2e or desktop tests builds its own web bundle: it sets no `OMFP_WEB_BUNDLE`,
  *   downloads no artifact and waits for no job but `dev-shell`.
  * - TST-075: before installing Nix, the dev-shell action pools the runner's disk into a Btrfs /nix with
  *   `wimpysworld/nothing-but-nix` (Linux runners), Nix builds in /nix/build, and the cachix daemon pushes every path as
  *   it is built.
- * - TST-076: the `dev-shell` job runs no recipe and every other Linux recipe job needs it; CARGO_HOME lives on the Nix volume.
+ * - TST-076: the `dev-shell` job runs no recipe and every other Linux recipe job needs it.
  * - TST-118: one aggregate `required CI` job waits for every job of `just ci`, the mutation gate's shards included, even
  *   after failures or skips.
  * - TST-092: one job on a macOS runner runs `just test-desktop` and `just package` on pushes to master, by hand and on
  *   pull requests labeled `ci/macos` only; `ci.yml` runs by hand, and `ci-macos-label.yml` runs it on the branch of a
  *   pull request that gets that label (and only that one). In a run by hand that job reports itself as the commit
  *   status `macOS (ci/macos)` (pending first, its result last), with `statuses: write` on that job only.
- * - ENV-060: `release.yml` runs on `v*` tags and by hand; its jobs build the packages in the dev shell (`just
- *   package-linux` and `just package-flatpak` on Linux, `just package-macos` on macOS); only its job that runs on tags
- *   alone may write the repository's contents, the workflow reads them.
+ * - ENV-060: `release.yml` runs on `v*` tags; only its job that runs on tags alone may write the repository's contents,
+ *   the workflow reads them.
  */
 import { $ } from "bun";
 
@@ -89,8 +87,6 @@ const RUN = /^nix develop -c just ([\w-]+)$/;
 const expression = (inner: string) => `\${{ ${inner} }}`;
 const ON_MASTER = "github.ref == 'refs/heads/master'";
 const SHELL_JOB = "dev-shell";
-/** The recipes that compile the desktop shell (Rust), whose jobs restore the cargo cache (TST-072). */
-const RUST_RECIPES = ["check", "test-desktop"];
 const REQUIRED_GATE = "required";
 const REQUIRED_JOBS = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package", "mutants"];
 const REQUIRED_RUN = `jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"`;
@@ -221,7 +217,7 @@ const setupStep = (setup: Action, action: string) =>
   setup.runs.steps.find((step) => step.uses?.startsWith(`${action}@`));
 
 /** TST-072 */
-function checkCaches(inputs: Inputs, ranBy: Map<string, string[]>, problems: string[]) {
+function checkCaches(inputs: Inputs, problems: string[]) {
   const { workflow, setup } = inputs;
   const cachix = setupStep(setup, "cachix/cachix-action");
   if (cachix?.with?.name !== "omfp") problems.push(`${SETUP} must use the omfp Cachix cache`);
@@ -238,26 +234,11 @@ function checkCaches(inputs: Inputs, ranBy: Map<string, string[]>, problems: str
       problems.push(`job ${id} must not push to Cachix on pull requests: only ${SHELL_JOB} does`);
     }
   }
-  const rustCache = setupStep(setup, "Swatinem/rust-cache");
-  if (rustCache?.if !== "inputs.rust == 'true'" || rustCache.with?.["save-if"] !== expression(ON_MASTER)) {
-    problems.push(`${SETUP} must restore the cargo cache in Rust jobs only and save it on master only`);
-  }
-  const report = setupStep(setup, "srz-zumix/post-run-action")?.with?.["post-run"] ?? "";
-  if (!report.includes("steps.rust-cache.outputs.cache-hit") || !report.includes("$GITHUB_STEP_SUMMARY")) {
-    problems.push(`${SETUP} must report the cargo cache's hit and sizes in the job summary`);
-  }
-  const rustJobs = new Set(RUST_RECIPES.flatMap((recipe) => ranBy.get(recipe) ?? []));
   for (const [id, job] of Object.entries(workflow.jobs)) {
     if (id === REQUIRED_GATE) continue;
     const setupWith = job.steps?.find((step) => step.uses === SETUP_USES)?.with;
-    const token = setupWith?.["cachix-auth-token"];
-    if (token !== expression("secrets.CACHIX_AUTH_TOKEN")) {
+    if (setupWith?.["cachix-auth-token"] !== expression("secrets.CACHIX_AUTH_TOKEN")) {
       problems.push(`job ${id} must hand ${SETUP_USES} the CACHIX_AUTH_TOKEN secret`);
-    }
-    if ((setupWith?.rust === "true") !== rustJobs.has(id)) {
-      problems.push(
-        `job ${id} must restore the cargo cache (rust: "true") exactly when it builds the desktop shell (${RUST_RECIPES.join(", ")})`,
-      );
     }
   }
 }
@@ -292,7 +273,7 @@ function checkDisk({ setup }: Inputs, problems: string[]) {
 }
 
 /** TST-076 */
-function checkShellJob({ workflow, setup }: Inputs, problems: string[]) {
+function checkShellJob({ workflow }: Inputs, problems: string[]) {
   const isLinux = (job: Job) => job["runs-on"]?.startsWith("ubuntu-") ?? false;
   const shellJob = workflow.jobs[SHELL_JOB];
   if (shellJob === undefined || !isLinux(shellJob) || (shellJob.steps ?? []).some((step) => step.run !== undefined)) {
@@ -302,10 +283,6 @@ function checkShellJob({ workflow, setup }: Inputs, problems: string[]) {
     if (id !== SHELL_JOB && id !== REQUIRED_GATE && isLinux(job) && ![job.needs ?? []].flat().includes(SHELL_JOB)) {
       problems.push(`job ${id} must need ${SHELL_JOB}, which builds the Linux dev shell once`);
     }
-  }
-  const cargoHome = setup.runs.steps.find((step) => /CARGO_HOME=/.test(step.run ?? ""));
-  if (!/^\s*echo "CARGO_HOME=\/var\/tmp\/nothing-but-nix\/[^"]+" >> "\$GITHUB_ENV"$/m.test(cargoHome?.run ?? "")) {
-    problems.push(`${SETUP} must put CARGO_HOME on the Nix volume (/var/tmp/nothing-but-nix)`);
   }
 }
 
@@ -378,24 +355,8 @@ function checkMacos({ workflow, macosLabel }: Inputs, problems: string[]) {
 
 /** ENV-060 */
 function checkRelease({ release }: Inputs, problems: string[]) {
-  const RELEASE_RECIPES: Record<string, RegExp> = {
-    "package-linux": /^ubuntu-/,
-    "package-flatpak": /^ubuntu-/,
-    "package-macos": /^macos-\d+$/,
-  };
-  if (!release.on?.push?.tags?.includes("v*") || !release.on || !("workflow_dispatch" in release.on)) {
-    problems.push(`${RELEASE} must run on pushed v* tags and by hand (workflow_dispatch)`);
-  }
+  if (!release.on?.push?.tags?.includes("v*")) problems.push(`${RELEASE} must run on pushed v* tags`);
   if (release.permissions?.contents !== "read") problems.push(`${RELEASE} must only read the contents by default`);
-  for (const [recipe, runner] of Object.entries(RELEASE_RECIPES)) {
-    const builds = Object.values(release.jobs).some(
-      (job) =>
-        runner.test(job["runs-on"] ?? "") &&
-        (job.steps ?? []).some((step) => step.uses === SETUP_USES) &&
-        (job.steps ?? []).some((step) => recipeOf(step) === recipe),
-    );
-    if (!builds) problems.push(`${RELEASE}: a job on a ${runner} runner must run \`just ${recipe}\` in the dev shell`);
-  }
   for (const [id, job] of Object.entries(release.jobs)) {
     if (job.permissions?.contents === "write" && job.if !== "github.ref_type == 'tag'") {
       problems.push(`${RELEASE}: job ${id} writes the contents, so it must run on tags only`);
@@ -410,7 +371,7 @@ export function check(inputs: Inputs): string[] {
   checkRecipes(inputs, ranBy, problems);
   checkRequiredGate(inputs, problems);
   checkPins(inputs, problems);
-  checkCaches(inputs, ranBy, problems);
+  checkCaches(inputs, problems);
   checkBundle(inputs, ranBy, problems);
   checkDisk(inputs, problems);
   checkShellJob(inputs, problems);

@@ -396,6 +396,20 @@ test("a change of the agents settings a host starts with restarts the idle threa
   }
 });
 
+// spec: UI-1100
+test("ui.desktop takes a downloads folder, permission lists and the popup wait, merged key by key", () => {
+  expect(() => checkSettings({ ui: { desktop: { downloads: "Downloads" } } })).toThrow("ui.desktop.downloads");
+  expect(() => checkSettings({ ui: { desktop: { popupWait: 0 } } })).toThrow("ui.desktop.popupWait");
+  expect(() => checkSettings({ ui: { desktop: { pagePermissions: "notifications" } } })).toThrow(
+    "ui.desktop.pagePermissions",
+  );
+  expect(() => checkSettings({ ui: { desktop: { webPermissions: ["media"] } } })).toThrow("`microphone` or `camera`");
+  expect(() => checkSettings({ ui: { desktop: { proxy: null } } })).toThrow("unknown key `ui.desktop.proxy`");
+  const user = checkSettings({ ui: { desktop: { downloads: "~/Inbox", webPermissions: ["geolocation"] } } });
+  const later = checkSettings({ ui: { desktop: { webPermissions: null, popupWait: 30 } } });
+  expect(mergeSettings(user, later)).toEqual({ ui: { desktop: { downloads: "~/Inbox", popupWait: 30 } } });
+});
+
 // spec: DMN-1073
 // spec: DMN-1077
 test("the user theme is read from the config folder, set with theme.set and served at /theme.css", async () => {

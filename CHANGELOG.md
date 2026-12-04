@@ -37,6 +37,18 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- The desktop app runs on Electron instead of Tauri and the system's WebKit: `omfp desktop`, the tray of
+  `omfp daemon --tray`, notifications, the page zoom keys and the colour scheme of the desktop work as before. Web pages
+  in widgets now show under omfp's own dialogs and command line without freezing, play H.264 video, and can be found
+  in and restyled from their widget (`find`, `insertCSS` of the kit's `WebView`). Agents can drive them with the
+  browser plugin's `connect: "desktop"`, through the daemon. The window's web storage moves to `<data dir>/electron`:
+  sign in to the sites of your widgets again.
+- The desktop app's downloads folder, the permissions of omfp's page and of widgets' web pages, and how long a
+  page's popup waits for its widget are settings: `ctx.settings({ ui: { desktop: { downloads, pagePermissions,
+  webPermissions, popupWait } } })` in `init.ts`, applied at once in open windows. Without a Downloads folder named
+  by the system, downloads go to `~/Downloads`.
+- The `omfp` command is TypeScript, run by Bun. The downloads without Nix (tarball, Flatpak, macOS app) are not built
+  for now: install with Nix (`omfp`, `omfp-headless`).
 - The docs agents read are split into short topic pages: `omfp://docs` lists them (init files, views, built-in
   widgets, the SDK, the kit, cards, jobs, keys, settings, the window, checking, troubleshooting, …) and an agent reads
   only the one it needs, `omfp://docs/<topic>`. `omfp://docs/shell` is now `omfp://docs/window`.

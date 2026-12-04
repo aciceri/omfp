@@ -257,7 +257,7 @@ const FEATURES = [
   {
     icon: "globe" as const,
     title: "One daemon, many windows",
-    body: "A headless local daemon keeps the work running. Connect from a browser, the mobile PWA, or the Tauri app on macOS and Linux. Open several windows on the same daemon and arrange them around your workflow and window manager.",
+    body: "A headless local daemon keeps the work running. Connect from a browser, the mobile PWA, or the desktop app on macOS and Linux. Open several windows on the same daemon and arrange them around your workflow and window manager.",
   },
   {
     icon: "command" as const,

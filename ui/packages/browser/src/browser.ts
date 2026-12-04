@@ -16,6 +16,11 @@ export const actionSignal = new AsyncLocalStorage<AbortSignal>();
 export interface Tab {
   id: string;
   targetId: string;
+  /**
+   * The CDP id of its main frame: its target's for a page this browser opened; an adopted page's from its frame tree
+   * (the desktop's relay names its targets after the shell's own ids).
+   */
+  frameId: string;
   sessionId: string;
   url: string;
   title: string;
@@ -24,6 +29,8 @@ export interface Tab {
   /** The main frame started loading and has not fired its load event yet. */
   loading: boolean;
   loaded: Set<() => void>;
+  /** A page the browser already showed (`adopt`): never closed, only let go of. */
+  adopted: boolean;
 }
 
 /** How long a navigation's load is awaited before the result says the page is still loading. */
@@ -121,6 +128,8 @@ export class Browser {
   #current: Tab | undefined;
   #nextTab = 1;
   readonly #stop: () => void;
+  /** The adoption running, which the next one waits for: two at once would attach to a page twice. */
+  #adopting: Promise<void> = Promise.resolve();
 
   constructor(cdp: Cdp) {
     this.#cdp = cdp;
@@ -166,6 +175,7 @@ export class Browser {
     const tab: Tab = {
       id: String(this.#nextTab++),
       targetId,
+      frameId: targetId,
       sessionId,
       url: "about:blank",
       title: "",
@@ -173,6 +183,7 @@ export class Browser {
       screenshot: null,
       loading: false,
       loaded: new Set(),
+      adopted: false,
     };
     this.#tabs.set(tab.id, tab);
     this.#current = tab;
@@ -279,18 +290,76 @@ export class Browser {
     }
   }
 
-  /** Closes `tab`; the most recent other tab becomes current. */
-  async close(tab: Tab): Promise<void> {
-    this.#forget(tab);
-    await this.#send("Target.closeTarget", { targetId: tab.targetId });
+  /**
+   * Takes the pages the browser shows that are no tab yet as tabs (the desktop window's widget pages, which the
+   * plugin reaches with `connect: "desktop"`); the newest becomes current, and the tabs it has already show where
+   * their pages are now (a person may have moved them). Closing such a tab only lets go of it.
+   */
+  adopt(action: string): Promise<void> {
+    const adopting = this.#adopting.then(() => this.#adopt(action));
+    this.#adopting = adopting.catch(() => {});
+    return adopting;
   }
 
-  /** Closes every tab this browser opened, and stops listening. */
+  async #adopt(action: string): Promise<void> {
+    const { targetInfos } = await this.#send<{
+      targetInfos: { targetId: string; type: string; url: string; title: string }[];
+    }>("Target.getTargets");
+    for (const info of targetInfos) {
+      if (info.type !== "page" && info.type !== "webview") continue;
+      const known = [...this.#tabs.values()].find((tab) => tab.targetId === info.targetId);
+      if (known !== undefined) {
+        known.url = info.url;
+        known.title = info.title;
+        continue;
+      }
+      const { sessionId } = await this.#send<{ sessionId: string }>("Target.attachToTarget", {
+        targetId: info.targetId,
+        flatten: true,
+      });
+      await this.#send("Page.enable", {}, sessionId);
+      const { frameTree } = await this.#send<{ frameTree: { frame: { id: string } } }>(
+        "Page.getFrameTree",
+        {},
+        sessionId,
+      );
+      const tab: Tab = {
+        id: String(this.#nextTab++),
+        targetId: info.targetId,
+        frameId: frameTree.frame.id,
+        sessionId,
+        url: info.url,
+        title: info.title,
+        lastAction: action,
+        screenshot: null,
+        loading: false,
+        loaded: new Set(),
+        adopted: true,
+      };
+      this.#tabs.set(tab.id, tab);
+      this.#current = tab;
+    }
+  }
+
+  /** Closes `tab` (lets go of an adopted one); the most recent other tab becomes current. */
+  async close(tab: Tab): Promise<void> {
+    this.#forget(tab);
+    actionSignal.getStore()?.throwIfAborted();
+    await this.#release(tab);
+  }
+
+  /** Closes every tab this browser opened, lets go of the adopted ones, and stops listening. */
   async closeAll(): Promise<void> {
     const tabs = [...this.#tabs.values()];
     for (const tab of tabs) this.#forget(tab);
     this.#stop();
-    await Promise.allSettled(tabs.map((tab) => this.#cdp.send("Target.closeTarget", { targetId: tab.targetId })));
+    await Promise.allSettled(tabs.map((tab) => this.#release(tab)));
+  }
+
+  #release(tab: Tab): Promise<unknown> {
+    return tab.adopted
+      ? this.#cdp.send("Target.detachFromTarget", { sessionId: tab.sessionId })
+      : this.#cdp.send("Target.closeTarget", { targetId: tab.targetId });
   }
 
   /** The tab's URL, title and snapshot, for the model. */
@@ -400,8 +469,7 @@ export class Browser {
     const tab =
       sessionId === undefined ? undefined : [...this.#tabs.values()].find((found) => found.sessionId === sessionId);
     if (tab === undefined) return;
-    // The main frame's id is its target's.
-    if (method === "Page.frameStartedLoading" && params.frameId === tab.targetId) tab.loading = true;
+    if (method === "Page.frameStartedLoading" && params.frameId === tab.frameId) tab.loading = true;
     if (method === "Page.loadEventFired") {
       tab.loading = false;
       for (const resolve of tab.loaded) resolve();

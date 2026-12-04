@@ -424,8 +424,14 @@ test("stopping or deleting a thread ends its running shell command", async () =>
     while (!existsSync(pidFile) || readFileSync(pidFile, "utf8").trim() === "") await Bun.sleep(20);
     const pid = Number(readFileSync(pidFile, "utf8"));
     await user.call(method, { threadId: thread.id });
-    // Killed, it stays a zombie of the test's process: only a running one counts.
-    const alive = () => existsSync(`/proc/${pid}`) && !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    // Killed, it stays a zombie of the test's process (only a running one counts), or is reaped between the reads.
+    const alive = () => {
+      try {
+        return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+      } catch {
+        return false;
+      }
+    };
     const deadline = Date.now() + 5_000;
     while (alive() && Date.now() < deadline) await Bun.sleep(20);
     expect(alive()).toBe(false);

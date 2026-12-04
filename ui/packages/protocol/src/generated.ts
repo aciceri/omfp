@@ -442,6 +442,30 @@ export type DefineJobParams = {
 /** Row height and spacing of the UI. */
 export type Density = "compact" | "normal";
 
+/**
+ * The desktop app's own settings (UI-1100): where it saves downloads and what its pages may use. An absent value is
+ * the default; they apply to the windows on this daemon, on the machine showing them.
+ */
+export type DesktopSettings = {
+  /**
+   * The folder downloads go to (UI-791): an absolute path, or `~/…` in the home folder; absent is the system's
+   * Downloads folder (`~/Downloads` when the system names none).
+   */
+  downloads?: string | null;
+  /**
+   * The permissions omfp's own page gets (DMN-182), Electron's names with `microphone` and `camera` for media; absent
+   * is `notifications`, `microphone`, `clipboard-read` and `clipboard-sanitized-write`.
+   */
+  pagePermissions?: string[] | null;
+  /** How long a page's popup waits for its widget to show it (UI-698), in seconds (1..=300); absent is 10. */
+  popupWait?: number | null;
+  /**
+   * The permissions the widgets' web pages get (UI-682), the same names; absent is `clipboard-sanitized-write` (a
+   * page's copy button).
+   */
+  webPermissions?: string[] | null;
+};
+
 /** No params, or the `{}` result. */
 export type Empty = Record<string, never>;
 
@@ -2095,6 +2119,7 @@ export type TransientEvent =
 /** The UI's settings; an absent value is the default (UI-097). */
 export type UiSettings = {
   density?: Density | null;
+  desktop?: DesktopSettings | null;
   /** Root font size in px (10..=28, default 17); every rem-based size token scales with it. */
   fontSize?: number | null;
   fonts?: FontSettings | null;

@@ -9,7 +9,8 @@
       "!packages/site/dist",
       "!packages/docs/.astro",
       "!packages/docs/dist",
-      "!packages/kit/src/math/katex.css"
+      "!packages/kit/src/math/katex.css",
+      "!packages/desktop/icons"
     ]
   },
   "formatter": {

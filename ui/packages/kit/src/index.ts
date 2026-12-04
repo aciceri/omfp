@@ -314,6 +314,8 @@ export {
   type WebFrameRefusal,
   type WebFrameUrl,
   WebView,
+  type WebViewFindOptions,
+  type WebViewFound,
   type WebViewHandle,
   type WebViewLocation,
   type WebViewMenu,

@@ -23,6 +23,7 @@ value fails the file.
 | `ui.motion`, `ui.notifications` | `full`/`reduced`/`none`; `always`/`never`/`background`. |
 | `ui.recentThreads` | Hidden threads each window keeps followed for instant switching: 0–100 or `all` (default 20). |
 | `ui.showXdevNotices` | Whether MCP tool mount/unmount notices show in transcripts (default `false`). |
+| `ui.desktop` | The desktop app's, for its windows on this daemon: `downloads` (an absolute path or `~/…`; default the system's Downloads folder), `pagePermissions` (omfp's own page; default `notifications`, `microphone`, `clipboard-read`, `clipboard-sanitized-write`), `webPermissions` (the widgets' web pages; default `clipboard-sanitized-write`), `popupWait` (seconds a page's popup waits for its widget, 1–300, default 10). Permissions are Electron's names, `microphone` and `camera` for media; anything unlisted is denied. Merged key by key. |
 | `daemon.deleteArchivedAfter` | How long an archived thread stays before the daemon deletes it: `<n>m`/`h`/`d`/`w` (default `7d`), `never` or `0`. |
 | `daemon.terminalHangUpGraceMs` | How long a terminal's program (and what it started) may take to end after a hang-up — its kill, its thread stopped, archived or deleted, its workspace removed — before it is killed outright, in ms (default 2000). |
 | `agents.maxDepth` | How deep subagents nest, 1–8 (default 2). Read when a thread's host starts; a change restarts idle threads. |

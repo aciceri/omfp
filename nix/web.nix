@@ -21,7 +21,7 @@ stdenvNoCC.mkDerivation {
       ../docs/brand/icon-32.png
       ../docs/brand/icon.svg
       ../docs/brand/app-icon-192.png
-      ../crates/omfp/icons/icon.png
+      ../ui/packages/desktop/icons/icon.png
     ];
   };
 

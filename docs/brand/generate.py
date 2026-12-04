@@ -6,7 +6,7 @@ Writes, from the repository root (`just brand` runs it, then renders the PNG ima
   `currentColor` (a README's `<picture>`);
 - ui/packages/kit/src/logo-paths.ts: the outlines the kit draws inline with the theme's gradient (Wordmark, LogoMark,
   LogoIcon);
-- crates/omfp/icons/icon.html: the desktop app icon, rendered into icon.png by `just brand`.
+- ui/packages/desktop/icons/icon.html: the desktop app icon, rendered into icon.png by `just brand`.
 
 Run it with fontTools (and brotli for woff2), e.g.:
   nix shell --impure --expr 'with import <nixpkgs> {}; python3.withPackages (p: [p.fonttools p.brotli])' \
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FONT = ROOT / "ui/packages/kit/fonts/commit-mono-latin-700-normal.woff2"
 BRAND = ROOT / "docs/brand"
 KIT_MODULE = ROOT / "ui/packages/kit/src/logo-paths.ts"
-APP_ICON = ROOT / "crates/omfp/icons/icon.html"
+APP_ICON = ROOT / "ui/packages/desktop/icons/icon.html"
 
 # The fixed gradient of the files: the kit's `--omfp-grad` shape (primary → tertiary at 62 % → end) in tones that read
 # on light and dark backgrounds.

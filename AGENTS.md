@@ -5,7 +5,8 @@ Guidance for coding agents working on **omfp**, a GUI client (web + desktop) for
 WebSocket server, method router, registries, SQLite store, supervisor) runs no agent or user code and supervises
 **hosts**, Bun workers it kills and restarts in milliseconds: one per thread holding its pi session in process, one per
 workspace running its `.omfp/init.ts` and live evals as cordis plugins (D-23, D-24, D-29). A workspace is any directory
-with `.omfp/init.ts` (D-28). Rust is only the Tauri desktop shell (`crates/omfp`: `omfp desktop`, D-25). The UI is
+with `.omfp/init.ts` (D-28). The `omfp` command and the desktop shell are TypeScript too (`ui/packages/desktop`: `omfp
+daemon`, `omfp desktop` on Electron, the tray, `omfp theme set`, D-25). The UI is
 TypeScript/React built and tested with Bun. Direction (D-17): agents get full access to the protocol and build widgets
 in JavaScript; never design something only the human UI can reach.
 
@@ -44,12 +45,12 @@ in JavaScript; never design something only the human UI can reach.
 ```sh
 nix develop                      # or: nix develop -c sh -c '<command>'
 just ci                          # everything CI runs (ci_recipes), on one web bundle
-just check                       # lint, spec-trace, deny, check-workflow
+just check                       # lint, spec-trace, check-workflow
 just test [path]                 # fast bun tests without a daemon of their own (protocol, core, client, daemon, devtools)
 just test-ts                     # every bun test in ui/, with coverage; `cov` gates the reports
 just test-contract               # L3: a real pi session against the fake LLM over loopback
 just test-e2e                    # L5 journeys (ui/packages/e2e): headless Chromium; shots in a new /tmp/omfp-shots-*
-just test-desktop                # the Tauri window under xvfb-run (TST-033), one test at a time
+just test-desktop                # the Electron window and tray on Xvfb (TST-033, TST-061), one file at a time
 just mutants-gate; just cov      # mutation and coverage gates; `just mutants-gate-shard i n` for CI's shard i of n, `just mutants <src> <tests>` for one file
 just spec-trace                  # requirement traceability of docs/specs
 just gen-bun-nix                 # ui/bun.nix from ui/bun.lock, after every JS dependency change
@@ -80,8 +81,8 @@ requirement IDs it implements; `rg 'spec: <ID>'` finds the tests of a requiremen
 | `ui/packages/e2e` | WebDriver journeys (L5) against the in-process daemon with a scripted model |
 | `ui/packages/site` | The project site |
 | `ui/test/dom.ts` | happy-dom preload for the kit and app component tests |
-| `crates/omfp` | The desktop shell: `omfp desktop` (Tauri) on the local TypeScript daemon |
-| `docs/specs`, `docs/brand`, `contrib/`, `nix/` | Specs; logo; release scripts, Flatpak, systemd unit; the flake's packages |
+| `ui/packages/desktop` | The `omfp` command (`src/cli.ts`) and the desktop shell on Electron (`src/shell`): windows, web views, tray |
+| `docs/specs`, `docs/brand`, `contrib/`, `nix/` | Specs; logo; release notes, systemd unit; the flake's packages |
 
 ## Version pinning
 
@@ -119,14 +120,12 @@ table of pi's builtin `/` commands (UI-975) and the contract tests.
 - `WebKitWebDriver`'s wheel actions fire DOM `wheel` events in WebKitGTK but scroll nothing: click the wheel buttons on
   the `xvfb-run` display with `xdotool` instead. WebKitGTK then scrolls smoothly, a few pixels per frame, and
   dispatches scroll events at the next frame.
-- The desktop window is plain `cargo build`: no Tauri CLI, no JS, no IPC, no capabilities. `tauri-build` rewrites
-  `crates/omfp/gen/schemas/` on every build (gitignored) and needs `crates/omfp/icons/icon.png` (RGBA). WebKitGTK has
-  no `RTCPeerConnection` and keys `localStorage` by origin, port included. A page wheel handler with side effects of
-  scrolling must skip `ctrlKey` (UI-283). Parallel `xvfb-run -a` can pick the same display: `just test-desktop` runs
-  one test at a time.
-- The web views' pages run in WebKitGTK's sandbox (UI-689), which needs unprivileged user namespaces: Ubuntu 24.04+
-  (GitHub's runners included) restricts them through AppArmor, so CI's desktop job turns that off. When bubblewrap
-  cannot start, WebKitGTK aborts the whole process: `omfp desktop --sandbox-probe` tries it in a child first.
+- The desktop shell (ui/packages/desktop) runs on Electron's Node, which strips the types of `src/shell/*.ts` itself:
+  erasable TypeScript only (no enums, no parameter properties), `.ts` extensions in imports, and its preloads plain
+  CommonJS (`*.cjs`, sandboxed). It talks to the daemon over HTTP and WebSocket only. On Linux its window tests run
+  Electron with `--ozone-platform=x11` on an Xvfb of their own, `WAYLAND_DISPLAY` unset (nixpkgs' wrapper picks Wayland whenever it
+  is set), a private `XDG_RUNTIME_DIR` and either no session bus or a private `dbus-daemon` without service
+  activation: never the user's display or bus. On macOS they run on the logged-in session, the D-Bus ones skipped.
 - macOS: the Mac's login shell may not be POSIX, so run remote commands as `sh -s < script`; Nix there may need
   `--option builders ''`; a flake build sees git-tracked files only (`git add -A` in a scratch copy). The desktop tests
   open windows on the logged-in user's screen (from SSH too); microphone requests from an SSH session are denied

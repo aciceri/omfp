@@ -21,9 +21,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   # TST-076: builds the Linux dev shell once; its cachix daemon pushes it (on master and on pull requests from this
   # repository, TST-072), and every other Linux job waits for it instead of building it again in parallel.
@@ -38,7 +35,7 @@ jobs:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
           push-pull-request: "true"
 
-  # Biome, tsc, spec-trace, the workflow check, and rustfmt, clippy and cargo-deny on the desktop shell.
+  # Biome, tsc, spec-trace and the workflow check.
   check:
     name: lint, spec-trace, deny, workflow
     needs: dev-shell
@@ -49,7 +46,6 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          rust: "true"
       - run: nix develop -c just check
 
   # Every TypeScript test once, with coverage, and the coverage gates (`just cov`, inside the recipe).
@@ -92,7 +88,7 @@ jobs:
       - run: nix develop -c just test-e2e
 
   test-desktop:
-    name: desktop shell (WebKitGTK under xvfb)
+    name: desktop shell (Electron under Xvfb)
     needs: dev-shell
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -101,7 +97,6 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          rust: "true"
       - run: nix develop -c just test-desktop
 
   # TST-092: the macOS desktop (WKWebView; TST-090) and the darwin packages (ENV-041) on GitHub's arm64 macOS runner,
@@ -128,7 +123,6 @@ jobs:
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          rust: "true"
       - run: nix develop -c just test-desktop
       - run: nix develop -c just package
       - if: always() && github.event_name == 'workflow_dispatch'
@@ -144,14 +138,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      # Nix builds the packages in its sandbox (no cargo cache); Cachix keeps them on master.
+      # Nix builds the packages in its sandbox; Cachix keeps them on master.
       - uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - run: nix develop -c just package
 
   # TST-121: the mutation scores of the gated modules against their floors, in three shards balanced by the modules'
-  # run times (the slowest, `declared.ts`, has one to itself); TypeScript only, no cargo cache. Every shard runs to its
+  # run times (the slowest, `declared.ts`, has one to itself); TypeScript only. Every shard runs to its
   # end so each reports its survivors.
   mutants:
     name: mutation gate ${{ matrix.shard }}/${{ strategy.job-total }}

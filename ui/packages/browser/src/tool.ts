@@ -70,6 +70,8 @@ const DESCRIPTION =
 export interface BrowserSession {
   get(): Promise<Browser>;
   peek(): Browser | undefined;
+  /** The browser shows pages the plugin did not open (the desktop's): `tabs` looks for them. */
+  shared?: boolean;
 }
 
 /** What the action did, as `lastAction` and the result say it. */
@@ -104,7 +106,7 @@ function required<K extends keyof BrowserArgs>(args: BrowserArgs, key: K): NonNu
 
 async function act(session: BrowserSession, args: BrowserArgs): Promise<ToolResult> {
   if (args.action === "tabs") {
-    const tabs = session.peek()?.tabs() ?? [];
+    const tabs = (session.shared ? await session.get() : session.peek())?.tabs() ?? [];
     const text = tabs.map((tab) => `${tab.current ? "*" : " "} ${tab.id} ${tab.url} — ${tab.title}`).join("\n");
     return {
       content: [{ type: "text", text: text === "" ? "No tab is open." : text }],

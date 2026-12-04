@@ -28,7 +28,7 @@ jobs:
       - uses: DeterminateSystems/update-flake-lock@v29
         with:
           # Every input of flake.nix.
-          inputs: nixpkgs flake-parts rust-overlay bun2nix git-hooks
+          inputs: nixpkgs flake-parts bun2nix git-hooks
           commit-msg: "chore(nix): update flake.lock"
           pr-title: "chore(nix): update flake.lock"
           branch: update-flake-lock

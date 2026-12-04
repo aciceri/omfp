@@ -1,0 +1,521 @@
+/**
+ * The widgets' web pages in the Electron window (UI-682..UI-698, UI-1007, UI-791): a widget (`fixtures/
+ * web-view-widget.tsx`) shows a local test page through the kit's `WebView`, and the test drives the window's page and
+ * the widget's page over CDP (Chromium's `--remote-debugging-port=0`, a test-only switch), and the agents' relay
+ * through the daemon (`@omfp/browser`, `connect: "desktop"`).
+ */
+
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Server, Subprocess } from "bun";
+import { Browser } from "../../../browser/src/browser.ts";
+import { Cdp as BrowserCdp } from "../../../browser/src/cdp.ts";
+import { type Daemon, startDaemon } from "../../../daemon/src/kernel/daemon.ts";
+import { Connection } from "../../src/remote.ts";
+import { type Cdp, cdp, isolated, onVirtualDisplay, shellCommand, temporary, until, WEB } from "./harness.ts";
+
+onVirtualDisplay();
+
+const PAGE_SCRIPT = `
+  window.__pageScriptRan = true;
+  window.__sawInjectedFirst = !!window.__testInjected;
+  addEventListener("DOMContentLoaded", () => {
+    const out = document.getElementById("out");
+    document.getElementById("button").addEventListener("click", () => { out.textContent = "clicked"; });
+    document.getElementById("push").addEventListener("click", () => history.pushState({}, "", "/pushed"));
+    document.getElementById("popup").addEventListener("click", () => {
+      window.popped = window.open("/two", "login", "popup,width=400,height=300");
+      out.textContent = "popup " + (window.popped ? "returned a window" : "null");
+    });
+  });`;
+
+/** The widget's script (UI-687): what the webbrowser widget's adblock, userstyles and control scripts do. */
+const SCRIPT = `(() => {
+  if (window.__testInjected) return;
+  window.__testInjected = { href: location.href, top: window === top, readyState: document.readyState, pageRanBefore: !!window.__pageScriptRan };
+  if (window.omfp) {
+    window.omfp.listen((message) => {
+      if (message.type === "ping") window.omfp.post({ type: "pong", href: location.href });
+    });
+    window.omfp.post({ type: "hello", top: window === top, href: location.href });
+  }
+})();`;
+
+function page(port: number, title: string, body: string): Response {
+  return new Response(
+    `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>` +
+      `<script nonce="test">${PAGE_SCRIPT}</script></head><body>` +
+      `<h1>${title}</h1><p><button id="button">Click me</button> <button id="push">push</button> ` +
+      `<button id="popup">popup</button></p><p id="out">-</p>` +
+      `<p><a id="link" href="/two">a link</a> <a id="blank" href="/three" target="_blank">blank</a> ` +
+      `<a id="download" href="/notes.txt" download>download</a></p>${body}</body></html>`,
+    {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": `default-src 'self'; script-src 'nonce-test'; frame-src http://localhost:${port}`,
+      },
+    },
+  );
+}
+
+let pages: Server<undefined>;
+let daemon: Daemon;
+let shell: Subprocess;
+let window: Cdp;
+let home: { path: string; dispose(): void };
+let devtools: number;
+
+beforeAll(async () => {
+  pages = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const { pathname } = new URL(request.url);
+      const port = pages.port ?? 0;
+      if (pathname === "/") {
+        return page(port, "Test page", `<iframe id="frame" src="http://localhost:${port}/frame"></iframe>`);
+      }
+      if (pathname === "/notes.txt") return new Response("notes\n", { headers: { "content-type": "text/plain" } });
+      return page(port, pathname.slice(1), "");
+    },
+  });
+  home = temporary();
+  daemon = await startDaemon({
+    dataDir: join(home.path, "daemon"),
+    home: join(home.path, "workspaces"),
+    configDir: join(home.path, "config"),
+    webDir: WEB,
+  });
+  const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
+  const workspace = (await protocol.call("workspaces.create", { name: "web" })) as { id: string };
+  const thread = (await protocol.call("threads.create", { workspace: { id: workspace.id }, title: "Web" })) as {
+    id: string;
+  };
+  await protocol.call("views.mount", {
+    workspaceId: workspace.id,
+    id: "page",
+    view: "web",
+    code: readFileSync(join(import.meta.dir, "fixtures", "web-view-widget.tsx"), "utf8"),
+    props: { url: `http://127.0.0.1:${pages.port}/`, scripts: [SCRIPT], windows: true },
+  });
+  protocol.close();
+  const base = daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, "");
+  const data = join(home.path, "desktop");
+  shell = Bun.spawn(
+    shellCommand(
+      [
+        "desktop",
+        "--connect",
+        base,
+        "--token",
+        daemon.token,
+        "--data-dir",
+        data,
+        "--thread",
+        thread.id,
+        "--view",
+        "web",
+      ],
+      ["--remote-debugging-port=0"],
+      // One shell for the file's tests.
+      "300s",
+    ),
+    { env: isolated(home.path), stdout: "pipe", stderr: "pipe" },
+  );
+  const active = join(data, "electron", "DevToolsActivePort");
+  devtools = await until(
+    "the DevTools port",
+    () => existsSync(active) && Number(readFileSync(active, "utf8").split("\n")[0]),
+    60_000,
+  );
+  window = await attach((target) => target.type === "page" && target.url.startsWith(base), "the window's page");
+  // The widget's page and its frame loaded (UI-685's `onLoad`): the tests start on a page done navigating.
+  await until("the widget's page", async () => (await log()).some((line) => line.kind === "load"), 60_000);
+}, 120_000);
+
+afterAll(async () => {
+  window?.close();
+  shell?.kill("SIGTERM");
+  await shell?.exited;
+  await daemon?.stop();
+  pages?.stop(true);
+  home?.dispose();
+});
+
+type Target = { type: string; url: string; webSocketDebuggerUrl: string };
+
+async function targets(): Promise<Target[]> {
+  return (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json() as Promise<Target[]>;
+}
+
+async function attach(match: (target: Target) => boolean, what: string): Promise<Cdp> {
+  const target = await until(what, async () => (await targets()).find(match));
+  return cdp(target.webSocketDebuggerUrl);
+}
+
+/** The widget's page (a `<webview>` guest) as it is now. */
+async function guest(): Promise<Cdp> {
+  const found = (await targets()).find(
+    (target) => target.type === "webview" && target.url.includes(`127.0.0.1:${pages.port}`),
+  );
+  if (found === undefined) throw new Error("no widget page");
+  return cdp(found.webSocketDebuggerUrl);
+}
+
+/** The widget's log: one `{ kind, value }` per callback. */
+async function log(): Promise<{ kind: string; value: unknown }[]> {
+  const text = await window.evaluate<string>(`document.querySelector("[data-test-log]")?.textContent ?? ""`);
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { kind: string; value: unknown });
+}
+
+/**
+ * The value of the first `kind` entry of the widget's log, from entry `from` on, that `test` accepts, once there is
+ * one (`undefined` for an entry without a value: `load`, `css`, `popup-close`).
+ */
+async function logged(kind: string, test: (value: unknown) => boolean = () => true, from = 0): Promise<unknown> {
+  const entry = await until(`a ${kind} in the widget's log`, async () =>
+    (await log()).slice(from).find((line) => line.kind === kind && test(line.value)),
+  );
+  return entry.value;
+}
+
+/** A field of a logged value. */
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
+const ends = (key: string, suffix: string) => (value: unknown) => String(field(value, key) ?? "").endsWith(suffix);
+
+const press = (name: string) => window.evaluate(`document.querySelector('[data-test="${name}"]').click()`, true);
+
+// spec: UI-682, UI-687
+test("the widget's scripts run first in the page's top frame, under its CSP, and talk with the widget", async () => {
+  const page = await guest();
+  const top = await page.evaluate<{ readyState: string; pageRanBefore: boolean; top: boolean }>(
+    "window.__testInjected",
+  );
+  expect(top).toMatchObject({ readyState: "loading", pageRanBefore: false, top: true });
+  expect(await page.evaluate("window.__sawInjectedFirst")).toBe(true);
+  // A frame of another site gets neither the scripts nor the channel (its page loaded with the top one's).
+  const frame = await attach((target) => target.type === "iframe" && target.url.includes("localhost"), "the frame");
+  expect(await frame.evaluate("[typeof window.__testInjected, typeof window.omfp]")).toEqual([
+    "undefined",
+    "undefined",
+  ]);
+  frame.close();
+  // window.omfp.post → onMessage; the handle's post → window.omfp.listen.
+  await logged("message", (value) => field(value, "type") === "hello" && field(value, "top") === true);
+  await press("post");
+  await logged("message", (value) => field(value, "type") === "pong");
+  expect((await log()).filter((entry) => entry.kind === "message" && field(entry.value, "top") === false)).toEqual([]);
+  page.close();
+}, 60_000);
+
+// spec: UI-685, UI-670
+test("the widget follows the page's navigations and loads, and moves it back and forward", async () => {
+  const page = await guest();
+  await logged("load");
+  await page.evaluate(`document.getElementById("push").click()`, true);
+  await logged("navigate", ends("url", "/pushed"));
+  await page.evaluate(`document.getElementById("link").click()`, true);
+  const two = await logged("navigate", ends("url", "/two"));
+  expect(field(two, "canGoBack")).toBe(true);
+  // The widget's URL is still `/`: a change elsewhere in omfp's page loads nothing. A reload, handed to the view after
+  // whatever that change would have asked of it, shows where the page is.
+  await press("tick");
+  await until("the tick", () => window.evaluate<boolean>(`!!document.querySelector("[data-test-tick]")`));
+  const mark = (await log()).length;
+  await press("reload");
+  await logged("load", undefined, mark);
+  expect(await page.evaluate("location.pathname")).toBe("/two");
+  page.close();
+  await press("back");
+  await until(
+    "the page back on /pushed",
+    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/pushed",
+  );
+  await press("forward");
+  await until(
+    "the page forward on /two",
+    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/two",
+  );
+  // The daemon's own pages never show in a widget (UI-671): the page's navigation there is cancelled, its loading over
+  // with the page where it was.
+  const now = await guest();
+  await now.send("Page.enable");
+  const stopped = now.next("Page.frameStoppedLoading");
+  await now.evaluate(`location.href = ${JSON.stringify(daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, ""))}`);
+  await stopped;
+  expect(await now.evaluate("location.pathname")).toBe("/two");
+  now.close();
+  await press("back");
+  await press("back");
+  await until(
+    "the first page again, loaded",
+    async () =>
+      (await guest().then((p) => p.evaluate<string>(`document.readyState + " " + location.pathname`))) === "complete /",
+  );
+}, 60_000);
+
+// spec: UI-696, UI-698
+test("new windows go to the widget, and a popup keeps its opener in a view the widget adopts", async () => {
+  const page = await guest();
+  await page.evaluate(`document.getElementById("blank").click()`, true);
+  const blank = await logged("open", ends("url", "/three"));
+  expect(field(blank, "userGesture")).toBe(true);
+  expect(field(blank, "popup")).toBeUndefined();
+  expect(await page.evaluate("location.pathname")).not.toBe("/three");
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  const request = await logged("open", (value) => typeof field(value, "popup") === "string");
+  expect(String(field(request, "url"))).toEndWith("/two");
+  expect(await page.evaluate(`document.getElementById("out").textContent`)).toBe("popup returned a window");
+  // The adopted popup: its opener kept, its opener's scripts run, posting to the adopting `WebView`.
+  const popup = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the popup");
+  expect(await popup.evaluate("!!window.opener")).toBe(true);
+  expect(await popup.evaluate("window.__testInjected?.top")).toBe(true);
+  await logged("popup-message", (value) => field(value, "type") === "hello");
+  await logged("popup-navigate", ends("url", "/two"));
+  // The opener closes it: the adopting `WebView` hears it.
+  await page.evaluate("window.popped.close()");
+  await logged("popup-close");
+  popup.close();
+  await press("drop-popup");
+  // Another one, whose `WebView` goes away: its page closes with it, and its opener sees it closed.
+  const mark = (await log()).length;
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await logged("popup-navigate", ends("url", "/two"), mark);
+  await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the second popup").then((p) =>
+    p.close(),
+  );
+  await press("drop-popup");
+  await until("the popup closed", () => page.evaluate<boolean>("window.popped.closed"));
+  await until(
+    "no popup page",
+    async () => !(await targets()).some((target) => target.type === "page" && target.url.endsWith("/two")),
+  );
+  page.close();
+}, 60_000);
+
+// spec: UI-698, UI-685
+test("a popup's posts wait for the WebView that adopts it, which finds text in its page and restyles it", async () => {
+  const page = await guest();
+  await press("hold");
+  const mark = (await log()).length;
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await logged("open", (value) => typeof field(value, "popup") === "string", mark);
+  // The popup's scripts ran, and posted their hello, before any `WebView` took it.
+  const popup = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the held popup");
+  await until("the popup's scripts", () => popup.evaluate<boolean>("window.__testInjected?.top === true"));
+  await until("the popup loaded", () => popup.evaluate<boolean>(`document.readyState === "complete"`));
+  expect((await log()).slice(mark).some((entry) => entry.kind.startsWith("popup-"))).toBe(false);
+  await press("adopt");
+  await logged("popup-message", (value) => field(value, "type") === "hello", mark);
+  // It had loaded before: the adopting `WebView` hears that too.
+  await logged("popup-load", undefined, mark);
+  // The handle's find and insertCSS reach the adopted page too, once it shows and renders (a page not laid out on
+  // screen finds nothing).
+  await until("the popup shown", () => popup.evaluate<boolean>(`document.visibilityState === "visible"`));
+  await popup.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+  await press("popup-find");
+  expect(await logged("popup-found", undefined, mark)).toEqual({ matches: 1, active: 1 });
+  await press("popup-css");
+  await logged("popup-css", undefined, mark);
+  expect(await popup.evaluate("getComputedStyle(document.body).borderTopColor")).toBe("rgb(4, 5, 6)");
+  popup.close();
+  await press("drop-popup");
+  await press("hold");
+  await until("the popup closed", () => page.evaluate<boolean>("window.popped.closed"));
+  page.close();
+}, 60_000);
+
+// spec: UI-698
+test("a popup taking the place of another shows there, and a new setup makes a new view of its page", async () => {
+  const page = await guest();
+  const visible = (target: Cdp) => target.evaluate<boolean>(`document.visibilityState === "visible"`);
+  let mark = (await log()).length;
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await logged("popup-navigate", ends("url", "/two"), mark);
+  const first = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the first popup");
+  await until("the first popup shown", () => visible(first));
+  first.close();
+  // Another popup of the page: the same `WebView` adopts it in the same place.
+  mark = (await log()).length;
+  await page.evaluate(`void (window.second = window.open("/two?second", "other", "popup,width=400,height=300"))`, true);
+  await logged("popup-navigate", ends("url", "/two?second"), mark);
+  await until("the first popup closed", () => page.evaluate<boolean>("window.popped.closed"));
+  const second = await attach((target) => target.type === "page" && target.url.endsWith("/two?second"), "the second");
+  await until("the second popup shown", () => visible(second));
+  second.close();
+  // The `WebView` takes no messages any more: its popup closes, and a view of its own opens its URL without them.
+  await press("popup-mute");
+  await until("the second popup closed", () => page.evaluate<boolean>("window.second.closed"));
+  const fresh = await attach(
+    (target) => target.type === "webview" && target.url.endsWith("/two?second"),
+    "a view of the popup's URL",
+  );
+  await until("its page loaded", () => fresh.evaluate<boolean>(`document.readyState === "complete"`));
+  expect(await fresh.evaluate("typeof window.omfp")).toBe("undefined");
+  fresh.close();
+  await press("drop-popup");
+  await press("popup-mute");
+  page.close();
+}, 60_000);
+
+// spec: UI-1007, UI-688
+test("a right click in the page opens omfp's menu, and the widget hands the page the keys and takes them back", async () => {
+  const page = await guest();
+  const at = await page.evaluate<{ x: number; y: number }>(
+    `(() => { const b = document.getElementById("link").getBoundingClientRect(); return { x: b.x + 5, y: b.y + 5 }; })()`,
+  );
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "right", clickCount: 1 });
+  }
+  const menu = await logged("menu", (value) => typeof field(value, "link") === "string");
+  expect(String(field(menu, "link"))).toEndWith("/two");
+  expect(field(menu, "editable")).toBe(false);
+  // omfp's page menu, which a click outside it closes (a pointer press: whether the keys reached the menu yet or are
+  // still in the page the right click focused, as they come from the page's process apart from its report).
+  const menuElement = `document.querySelector('[data-testid="context-menu"][data-target="page"]')`;
+  await until("omfp's page menu", () => window.evaluate<boolean>(`!!${menuElement}`));
+  const outside = await window.evaluate<{ x: number; y: number }>(
+    `(() => { const b = document.querySelector('[data-test="tick"]').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
+  );
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await window.send("Input.dispatchMouseEvent", { type, ...outside, button: "left", clickCount: 1 });
+  }
+  await until("the menu closed", async () => !(await window.evaluate<boolean>(`!!${menuElement}`)));
+  // From wherever the keys are to omfp's page, to the page and back, each step once the widget heard the last (the
+  // page's focus is reported apart from omfp's page's own).
+  const focused = async () => (await log()).findLast((entry) => entry.kind === "focus")?.value;
+  await press("blur");
+  await until("the keys in omfp's page", async () => (await focused()) === false);
+  await press("focus");
+  await until("the keys in the page", async () => (await focused()) === true);
+  expect(await window.evaluate(`document.activeElement?.tagName`)).toBe("WEBVIEW");
+  await press("blur");
+  await until("the keys in omfp's page again", async () => (await focused()) === false);
+  page.close();
+}, 60_000);
+
+// spec: UI-685
+test("the widget finds text in the page and restyles it", async () => {
+  await press("find");
+  // The button of the page and the one of its cross-site frame.
+  expect(await logged("found")).toEqual({ matches: 2, active: 1 });
+  await press("css");
+  await logged("css");
+  const page = await guest();
+  expect(await page.evaluate("getComputedStyle(document.body).borderTopColor")).toBe("rgb(1, 2, 3)");
+  page.close();
+}, 60_000);
+
+// spec: UI-791
+test("downloads land in Downloads, numbered rather than replaced", async () => {
+  const page = await guest();
+  await page.evaluate(`document.getElementById("download").click()`, true);
+  await page.evaluate(`document.getElementById("download").click()`, true);
+  const downloads = join(home.path, "Downloads");
+  const files = await until("two downloads", () => {
+    const names = existsSync(downloads) ? readdirSync(downloads).filter((name) => !name.endsWith(".crdownload")) : [];
+    return names.length >= 2 ? names.sort() : undefined;
+  });
+  expect(files).toEqual(["notes (1).txt", "notes.txt"]);
+  page.close();
+}, 60_000);
+
+// spec: UI-1100
+test("ui.desktop changes the web pages' permissions and the downloads folder at once", async () => {
+  const page = await guest();
+  const geolocation = `navigator.permissions.query({ name: "geolocation" }).then((status) => status.state)`;
+  expect(await page.evaluate(geolocation)).toBe("denied");
+  const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
+  await protocol.call("settings.set", { ui: { desktop: { webPermissions: ["geolocation"], downloads: "~/Inbox" } } });
+  protocol.close();
+  // The window applies a settings change whole: once the permission shows, so does the folder.
+  await until("geolocation granted", async () => (await page.evaluate(geolocation)) === "granted");
+  await page.evaluate(`document.getElementById("download").click()`, true);
+  const inbox = join(home.path, "Inbox");
+  await until("a download in ~/Inbox", () => existsSync(join(inbox, "notes.txt")));
+  page.close();
+}, 60_000);
+
+test("agents drive the widget's page through the daemon's relay", async () => {
+  const relay = await until("the relay", () =>
+    BrowserCdp.connect(daemon.cdpUrl).then(
+      (connection) => connection,
+      () => undefined,
+    ),
+  );
+  const browser = new Browser(relay);
+  await browser.adopt("test");
+  const tab = browser.tabs().find((info) => info.url.includes(`127.0.0.1:${pages.port}`));
+  expect(tab).toBeDefined();
+  const handle = browser.tab(tab?.id);
+  await browser.click(handle, { selector: "#button" }, "click");
+  expect(await browser.evaluate(handle, `document.getElementById("out").textContent`, "evaluate")).toContain("clicked");
+  // It opens no page of its own.
+  await expect(browser.open("https://example.com/", "open")).rejects.toThrow("opens and closes no page");
+  await browser.closeAll();
+  relay.close();
+}, 60_000);
+
+// spec: DMN-1236
+test("a daemon's relay shows only the pages of the windows on that daemon", async () => {
+  const other = await startDaemon({
+    dataDir: join(home.path, "other"),
+    home: join(home.path, "other-workspaces"),
+    configDir: join(home.path, "other-config"),
+    webDir: WEB,
+  });
+  const base = other.url.replace(/^ws:/, "http:").replace(/api\/ws$/, "");
+  // A window on the other daemon, handed to the shell of the file's tests (one process per data directory).
+  const launcher = Bun.spawn(
+    shellCommand(["desktop", "--connect", base, "--token", other.token, "--data-dir", join(home.path, "desktop")]),
+    { env: isolated(home.path), stdout: "ignore", stderr: "ignore" },
+  );
+  try {
+    type Targets = { targetInfos: { targetId: string; url: string }[] };
+    // A relay answering: its client is closed at once while no desktop window serves it yet.
+    const answering = (url: string) =>
+      until("a relay serving", async () => {
+        const connection = await BrowserCdp.connect(url);
+        try {
+          return { connection, targets: await connection.send<Targets>("Target.getTargets") };
+        } catch {
+          connection.close();
+          return undefined;
+        }
+      });
+    const { connection: relay, targets } = await answering(other.cdpUrl);
+    expect(targets.targetInfos).toEqual([]);
+    // Nor can it attach to the widget page of the first daemon's window.
+    const { connection: mine, targets: theirs } = await answering(daemon.cdpUrl);
+    const widget = theirs.targetInfos.find((info) => info.url.includes(`127.0.0.1:${pages.port}`));
+    expect(widget).toBeDefined();
+    await expect(relay.send("Target.attachToTarget", { targetId: widget?.targetId, flatten: true })).rejects.toThrow(
+      "no widget page",
+    );
+    mine.close();
+    relay.close();
+  } finally {
+    launcher.kill("SIGTERM");
+    await launcher.exited;
+    await other.stop();
+  }
+}, 60_000);
+
+// spec: UI-698
+test("a popup closes with the window's document: a reload leaves none over the new page", async () => {
+  const page = await guest();
+  const mark = (await log()).length;
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await logged("popup-navigate", ends("url", "/two"), mark);
+  page.close();
+  const popupPage = async () =>
+    (await targets()).some((target) => target.type === "page" && target.url.endsWith("/two"));
+  expect(await popupPage()).toBe(true);
+  await window.send("Page.reload");
+  await until("no popup page", async () => !(await popupPage()));
+}, 60_000);

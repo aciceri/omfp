@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import type { ModelChoice } from "../contracts.ts";
 import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
+import { CdpRelay } from "./cdp-relay.ts";
 import { CLOSE_GOING_AWAY, Connection, type ConnectionContext, type SocketData } from "./connection.ts";
 import type { Feature } from "./context.ts";
 import { hostAllowed, originAllowed, serveHttp } from "./http.ts";
@@ -101,6 +102,8 @@ export interface Daemon {
   url: string;
   token: string;
   port: number;
+  /** The desktop's DevTools relay for agents (`ws://<host>:<port>/api/cdp?key=…`, `cdp-relay.ts`). */
+  cdpUrl: string;
   /** Refuses new connections, closes the open ones, marks interrupted turns, stops every host, closes the store. */
   stop(): Promise<void>;
 }
@@ -154,15 +157,23 @@ function serve(
   piVersion: string,
 ): Daemon {
   const expected = new Bun.CryptoHasher("sha256").update(token).digest();
+  const tokenMatches = (candidate: string) =>
+    timingSafeEqual(new Bun.CryptoHasher("sha256").update(candidate).digest(), expected);
   let connections = 0;
   let unauthenticated = 0;
   const maxUnauthenticated = options.unauthenticatedConnections ?? UNAUTHENTICATED_CONNECTIONS;
+  // A desktop shell on the DevTools relay holds a permit too until its token checked out (DMN-1236).
+  const relay = new CdpRelay(tokenMatches, {
+    releasePermit: () => {
+      unauthenticated--;
+    },
+  });
   const allowedOrigins = options.allowedOrigins ?? [];
   const context: ConnectionContext = {
     methods: kernel.methods,
     topics: kernel.topics,
     windows: kernel.windows,
-    tokenMatches: (candidate) => timingSafeEqual(new Bun.CryptoHasher("sha256").update(candidate).digest(), expected),
+    tokenMatches,
     hello: {
       daemon: daemonVersion,
       // The protocol's `omp` field names the agent runtime: here the pi SDK.
@@ -191,7 +202,20 @@ function serve(
       if (!hostAllowed(request.headers.get("host"), server.port ?? 0, server.hostname ?? "", allowedOrigins)) {
         return new Response("host not allowed", { status: 403 });
       }
-      const { pathname } = new URL(request.url);
+      const url = new URL(request.url);
+      const { pathname } = url;
+      if (pathname === "/api/cdp") {
+        const cdp = relay.accept(url, request.headers.get("origin"));
+        if (cdp === undefined) return new Response("not allowed", { status: 403 });
+        if (cdp.cdp === "shell" && unauthenticated >= maxUnauthenticated) {
+          return new Response("too many connections waiting to authenticate", { status: 503 });
+        }
+        if (!server.upgrade(request, { data: { connection: undefined, cdp } })) {
+          return new Response("expected a WebSocket upgrade", { status: 400 });
+        }
+        if (cdp.cdp === "shell") unauthenticated++;
+        return undefined;
+      }
       if (pathname !== "/api/ws") {
         const routed = kernel.http.serve(request);
         if (routed === undefined) return serveHttp(request, webDir);
@@ -220,14 +244,23 @@ function serve(
           socket.close(CLOSE_GOING_AWAY, "daemon shutting down");
           return;
         }
+        if (socket.data.cdp !== undefined) {
+          relay.open(socket);
+          return;
+        }
         const connection = new Connection(socket, context);
         socket.data.connection = connection;
         open.add(connection);
       },
       message(socket, message) {
-        socket.data.connection?.receive(message);
+        if (socket.data.cdp !== undefined) relay.message(socket, message);
+        else socket.data.connection?.receive(message);
       },
       close(socket) {
+        if (socket.data.cdp !== undefined) {
+          relay.close(socket);
+          return;
+        }
         const connection = socket.data.connection;
         if (connection === undefined) return;
         connection.closed();
@@ -235,13 +268,18 @@ function serve(
       },
     },
   });
-  kernel.start();
   const hostname = server.hostname ?? "127.0.0.1";
   const host = hostname.includes(":") ? `[${hostname}]` : hostname;
+  const cdpUrl = `ws://${host}:${server.port}/api/cdp?key=${relay.key}`;
+  // The hosts (workers of this process, started from here on) reach the relay with it (`@omfp/browser`'s
+  // `connect: "desktop"`); process-wide like PI_OFFLINE.
+  process.env.OMFP_DESKTOP_CDP = cdpUrl;
+  kernel.start();
   return {
     url: `ws://${host}:${server.port}/api/ws`,
     token,
     port: server.port ?? 0,
+    cdpUrl,
     stop() {
       stopping ??= (async () => {
         for (const connection of open) connection.close(CLOSE_GOING_AWAY, "daemon shutting down");

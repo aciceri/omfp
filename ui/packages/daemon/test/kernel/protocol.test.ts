@@ -259,6 +259,28 @@ test("upgrades beyond the connections waiting for their hello are refused with 5
   third.close();
 });
 
+// spec: DMN-1236
+test("a desktop shell on the DevTools relay holds a permit until its token checked out", async () => {
+  const { daemon } = await started({ unauthenticatedConnections: 1 });
+  const shellUrl = daemon.url.replace(/\/api\/ws$/, "/api/cdp?role=shell");
+  const shell = await RawSocket.open(shellUrl);
+  await expect(RawSocket.open(daemon.url)).rejects.toThrow("closed before opening");
+  await expect(RawSocket.open(shellUrl)).rejects.toThrow("closed before opening");
+  shell.send({ token: daemon.token });
+  // Its token checked out on its own socket: the permit comes back as soon as the daemon read it.
+  const next = await within(
+    "a connection once the shell's permit is back",
+    (async () => {
+      for (;;) {
+        const opened = await RawSocket.open(daemon.url).catch(() => undefined);
+        if (opened !== undefined) return opened;
+      }
+    })(),
+  );
+  next.close();
+  shell.close();
+});
+
 test("an event or a replay that does not fit the outbound limit drops the topic with resync_required", async () => {
   const { daemon } = await started({ outboundLimitBytes: 64 });
   const live = await RawSocket.ready(daemon);

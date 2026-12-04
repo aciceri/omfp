@@ -87,63 +87,6 @@ describe("check-workflow", () => {
     expect(problems).toContain("job check must not push to Cachix on pull requests: only dev-shell does");
   });
 
-  // spec: TST-072
-  test("a dev-shell action without the cargo cache report fails", () => {
-    const problems = check(
-      withSetup((setup) => {
-        setup.runs.steps = setup.runs.steps.filter((step) => !step.uses?.startsWith("srz-zumix/post-run-action@"));
-      }),
-    );
-    expect(problems).toContain(
-      ".github/actions/dev-shell/action.yml must report the cargo cache's hit and sizes in the job summary",
-    );
-  });
-
-  // spec: TST-072
-  test("saving the cargo cache off master or restoring it in every job fails", () => {
-    const problem =
-      ".github/actions/dev-shell/action.yml must restore the cargo cache in Rust jobs only and save it on master only";
-    const rustCache = (setup: Action) => setup.runs.steps.find((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
-    const everyRef = check(
-      withSetup((setup) => {
-        const step = rustCache(setup);
-        if (step?.with !== undefined) step.with["save-if"] = "true";
-      }),
-    );
-    const everyJob = check(
-      withSetup((setup) => {
-        const step = rustCache(setup);
-        if (step !== undefined) delete step.if;
-      }),
-    );
-    expect(everyRef).toContain(problem);
-    expect(everyJob).toContain(problem);
-  });
-
-  // spec: TST-072
-  test("a cargo cache in a job that builds no Rust, or none in one that does, fails", () => {
-    const setupOf = (workflow: Workflow, id: string) =>
-      workflow.jobs[id]?.steps?.find((step) => step.uses === "./.github/actions/dev-shell");
-    const typescript = check(
-      withWorkflow((workflow) => {
-        const setup = setupOf(workflow, "test-ts");
-        if (setup?.with !== undefined) setup.with.rust = "true";
-      }),
-    );
-    const desktop = check(
-      withWorkflow((workflow) => {
-        const setup = setupOf(workflow, "test-desktop");
-        if (setup?.with !== undefined) delete setup.with.rust;
-      }),
-    );
-    expect(typescript).toContain(
-      'job test-ts must restore the cargo cache (rust: "true") exactly when it builds the desktop shell (check, test-desktop)',
-    );
-    expect(desktop).toContain(
-      'job test-desktop must restore the cargo cache (rust: "true") exactly when it builds the desktop shell (check, test-desktop)',
-    );
-  });
-
   // spec: TST-118
   test("removing the required aggregate gate fails", () => {
     const problems = check(

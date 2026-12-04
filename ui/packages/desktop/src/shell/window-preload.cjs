@@ -1,0 +1,440 @@
+// The preload of omfp's window (sandboxed, context-isolated, CommonJS as sandboxed preloads must be). On the daemon's
+// own top-level page only (the main process answers `omfp:bridge` with null anywhere else, DMN-182) it gives the page,
+// before its own scripts:
+//
+// - `window.__omfpWebViews` (UI-682): the kit's `WebView` then draws a `[data-omfp-web-view]` placeholder, and this
+//   bridge puts a `<webview>` in it, composited into omfp's page so that omfp's UI draws over it. A placeholder adopting
+//   a page's new window (UI-698, `data-popup`) gets the popup's native view instead, placed by the main process over
+//   the part of the placeholder that shows and frozen behind a capture while something covers it;
+// - `window.omfpOwnMenus` (UI-1005) and `window.omfpOpenExternal(url)` (UI-380);
+// - the system accent as `--omfp-system-accent` (UI-512, macOS);
+// - the page zoom keys and Ctrl+wheel (UI-281, UI-283) the page left alone.
+//
+// The functions reaching the main process are arguments of `bridge` (contextBridge proxies them): widget code in the
+// page never gets them.
+const { contextBridge, ipcRenderer } = require("electron");
+
+const config = ipcRenderer.sendSync("omfp:bridge");
+if (config) {
+  contextBridge.executeInMainWorld({
+    func: bridge,
+    args: [
+      config,
+      (json) => ipcRenderer.send("omfp:views", json),
+      (id, guestId, setup) => ipcRenderer.invoke("omfp:bind", id, guestId, setup),
+      (id, token) => ipcRenderer.invoke("omfp:adopt", id, token),
+      (url) => ipcRenderer.send("omfp:open-external", String(url)),
+    ],
+  });
+  zoomKeys();
+}
+
+/** Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 and Ctrl+wheel, unless the page took them first. */
+function zoomKeys() {
+  const STEPS = { "=": "in", "+": "in", "-": "out", 0: "reset" };
+  window.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const step = STEPS[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    ipcRenderer.send("omfp:zoom", step);
+  });
+  // A wheel notch is 100 pixels of deltaY in Chromium; a touchpad's shares add up to a step, a turn the other way
+  // starts again.
+  let shares = 0;
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      if (event.defaultPrevented || !event.ctrlKey) return;
+      event.preventDefault();
+      if (Math.sign(event.deltaY) !== Math.sign(shares)) shares = 0;
+      shares += event.deltaY;
+      if (Math.abs(shares) < 100) return;
+      shares = 0;
+      ipcRenderer.send("omfp:zoom", event.deltaY < 0 ? "in" : "out");
+    },
+    { passive: false },
+  );
+}
+
+/** Runs in omfp's page (its own world). */
+function bridge(config, send, bind, adopt, openExternal) {
+  if (window.top !== window || window.__omfpWebViews) return;
+  Object.defineProperty(window, "omfpOwnMenus", { value: true });
+  Object.defineProperty(window, "omfpOpenExternal", { value: (url) => openExternal(String(url)) });
+  if (typeof config.accent === "string") {
+    const accent = () => document.documentElement?.style.setProperty("--omfp-system-accent", config.accent);
+    if (document.documentElement) accent();
+    else document.addEventListener("readystatechange", accent, { once: true });
+  }
+
+  const SELECTOR = "[data-omfp-web-view]";
+  const NO_SETUP = '{"scripts":[],"channel":false,"windows":false}';
+  const MAX_MESSAGE = 1 << 20;
+
+  function placeholder(id) {
+    for (const element of document.querySelectorAll(SELECTOR)) {
+      if (element.dataset.omfpWebView === id) return element;
+    }
+    return null;
+  }
+  const dispatch = (id, type, detail) =>
+    placeholder(id)?.dispatchEvent(new CustomEvent(type, { detail, bubbles: type === "omfp-web-view-menu" }));
+
+  // What the window reports to a widget's `WebView`.
+  const reports = {
+    menu: (id, detail) => dispatch(id, "omfp-web-view-menu", detail),
+    focused: (id, focused) => dispatch(id, "omfp-web-view-focus", { focused }),
+    navigated: (id, url, canGoBack, canGoForward) =>
+      dispatch(id, "omfp-web-view-navigate", { url, canGoBack, canGoForward }),
+    loaded: (id) => dispatch(id, "omfp-web-view-load"),
+    opened: (id, url, userGesture, popup) =>
+      dispatch(
+        id,
+        "omfp-web-view-open",
+        typeof popup === "string" ? { url, userGesture, popup } : { url, userGesture },
+      ),
+    closed: (id) => dispatch(id, "omfp-web-view-close"),
+    // The main process's answer to `key` of a native view's `find` or `insertCSS`.
+    answered(id, key, value) {
+      const done = slots.get(id)?.finds?.get(key);
+      if (done === undefined) return;
+      slots.get(id).finds.delete(key);
+      done(value);
+    },
+    message(id, json) {
+      let data;
+      try {
+        data = JSON.parse(json);
+      } catch {
+        return;
+      }
+      dispatch(id, "omfp-web-view-message", { data });
+    },
+  };
+
+  // Placeholder id → { kind: "webview", element, webview, setup, requested, ready, finds } (`requested`: the last
+  //   `data-url` it loaded, not where its page went since) | { kind: "view", element, popup, requested, finds } (from
+  //   the adoption's start) | { kind: "gone", ... }; `finds`: the answers awaited.
+  const slots = new Map();
+
+  const makeWebview = (id, element, setupText) => {
+    let setup;
+    try {
+      setup = JSON.parse(setupText);
+    } catch {
+      setup = JSON.parse(NO_SETUP);
+    }
+    const webview = document.createElement("webview");
+    webview.setAttribute("partition", "persist:omfp-web");
+    webview.setAttribute("allowpopups", "");
+    webview.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0";
+    const slot = { kind: "webview", element, webview, setup: setupText, requested: "", ready: false, finds: new Map() };
+    const live = (listener) => (event) => slot.ready && listener(event);
+    // Bound to its placeholder (its scripts, channel and new windows) on about:blank, before it loads the widget's
+    // page; that first entry is then dropped from its history.
+    webview.addEventListener(
+      "dom-ready",
+      async () => {
+        if (!(await bind(id, webview.getWebContentsId(), setup))) return;
+        slot.ready = true;
+        slot.requested = element.dataset.url ?? "about:blank";
+        webview.loadURL(slot.requested).catch(() => {});
+      },
+      { once: true },
+    );
+    const navigated = (url) => reports.navigated(id, url, webview.canGoBack(), webview.canGoForward());
+    let first = true;
+    webview.addEventListener(
+      "did-navigate",
+      live((event) => {
+        if (first) webview.clearHistory();
+        first = false;
+        navigated(event.url);
+      }),
+    );
+    webview.addEventListener(
+      "did-navigate-in-page",
+      live((event) => {
+        if (event.isMainFrame) navigated(event.url);
+      }),
+    );
+    webview.addEventListener(
+      "did-finish-load",
+      live(() => reports.loaded(id)),
+    );
+    webview.addEventListener("ipc-message", (event) => {
+      const json = event.args[0];
+      if (event.channel === "omfp:post" && typeof json === "string" && json.length <= MAX_MESSAGE) {
+        reports.message(id, json);
+      }
+    });
+    webview.addEventListener("found-in-page", (event) => {
+      const waiting = slot.finds.get(event.result.requestId);
+      if (waiting === undefined || !event.result.finalUpdate) return;
+      slot.finds.delete(event.result.requestId);
+      waiting({ matches: event.result.matches, active: event.result.activeMatchOrdinal });
+    });
+    webview.addEventListener("focus", () => reports.focused(id, true));
+    webview.addEventListener("blur", () => reports.focused(id, false));
+    webview.addEventListener("close", () => reports.closed(id));
+    webview.addEventListener("context-menu", (event) => {
+      const box = element.getBoundingClientRect();
+      const params = event.params;
+      reports.menu(id, {
+        x: box.left + params.x,
+        y: box.top + params.y,
+        link: params.linkURL || undefined,
+        image: params.mediaType === "image" ? params.srcURL : undefined,
+        editable: params.isEditable,
+        selection: params.selectionText !== "",
+        canGoBack: webview.canGoBack(),
+        canGoForward: webview.canGoForward(),
+      });
+    });
+    webview.src = "about:blank";
+    element.append(webview);
+    return slot;
+  };
+
+  const drop = (id) => {
+    const slot = slots.get(id);
+    if (slot?.kind === "webview") slot.webview.remove();
+    // A page's popup goes with its placeholder (UI-698), adopted or being adopted (the adoption is answered first).
+    if (slot?.kind === "view") send(JSON.stringify({ id, dispose: true }));
+    for (const waiting of slot?.finds?.values() ?? []) waiting(null);
+    slots.delete(id);
+  };
+
+  const sync = () => {
+    const present = new Set();
+    for (const element of document.querySelectorAll(SELECTOR)) {
+      const id = element.dataset.omfpWebView;
+      const setup = element.dataset.setup ?? NO_SETUP;
+      const popup = element.dataset.popup;
+      present.add(id);
+      let slot = slots.get(id);
+      // A new element, a new setup (scripts, channel, new windows) or a new popup token makes a new view (every slot
+      // keeps the token it was made for as `popup`, and the setup as `setup`).
+      if (slot !== undefined && (slot.element !== element || slot.popup !== popup || slot.setup !== setup)) {
+        drop(id);
+        slot = undefined;
+      }
+      if (slot === undefined && popup !== undefined) {
+        // UI-698: the page's new window waiting under this token, if it still does. The slot is a view at once: what
+        // the main process reports of the popup (its page, its load, its held posts) may come before the answer, and the
+        // widget's replies to it must reach it. `requested`: the `data-url` it was adopted on, which loads nothing.
+        slot = {
+          kind: "view",
+          element,
+          popup,
+          setup,
+          requested: element.dataset.url ?? "about:blank",
+          finds: new Map(),
+        };
+        const adopting = slot;
+        slots.set(id, slot);
+        adopt(id, popup).then((adopted) => {
+          if (slots.get(id) !== adopting) return;
+          if (adopted) {
+            // A new view in the place of the last one: placed anew even where the slot did not move.
+            last = "";
+            return;
+          }
+          for (const waiting of adopting.finds.values()) waiting(null);
+          if ((element.dataset.url ?? "about:blank") === "about:blank") {
+            slots.set(id, { kind: "gone", element, popup, setup });
+            reports.closed(id);
+          } else {
+            slots.set(id, Object.assign(makeWebview(id, element, setup), { popup }));
+          }
+        });
+        continue;
+      }
+      if (slot === undefined) {
+        slot = makeWebview(id, element, setup);
+        slots.set(id, slot);
+      }
+      // A new `data-url` loads, unless the page is there already (a widget following its page's navigations); the page
+      // going elsewhere by itself leaves `requested` as it was, so the rest of the page changing loads nothing.
+      const url = element.dataset.url ?? "about:blank";
+      if (slot.kind === "webview" && slot.ready && url !== slot.requested) {
+        slot.requested = url;
+        if (url !== slot.webview.getURL()) slot.webview.loadURL(url).catch(() => {});
+      } else if (slot.kind === "view" && url !== slot.requested) {
+        // An adopted popup goes there too (the main process loads it unless its page is there already).
+        slot.requested = url;
+        send(JSON.stringify({ id, load: url }));
+      }
+    }
+    for (const id of [...slots.keys()]) if (!present.has(id)) drop(id);
+  };
+  const observe = () => {
+    new MutationObserver(sync).observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-url", "data-setup", "data-popup", "data-omfp-web-view"],
+    });
+    sync();
+  };
+  if (document.documentElement) observe();
+  else document.addEventListener("readystatechange", observe, { once: true });
+
+  // ---- native views (popups, UI-698): placed by the main process, frozen while covered ----
+  const GRID = 5;
+  const INSET = 2;
+  const FRAME = ".omfp-floating-widget, .omfp-floating-file";
+  const EDGE = ".omfp-splitter";
+  let last = "";
+
+  /** The part of `element` that shows: cut by the viewport and every clipping ancestor. */
+  function shown(element) {
+    const box = element.getBoundingClientRect();
+    let left = Math.max(box.left, 0);
+    let top = Math.max(box.top, 0);
+    let right = Math.min(box.right, window.innerWidth);
+    let bottom = Math.min(box.bottom, window.innerHeight);
+    for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const clip = parent.getBoundingClientRect();
+      const clipLeft = clip.left + parent.clientLeft;
+      const clipTop = clip.top + parent.clientTop;
+      left = Math.max(left, clipLeft);
+      top = Math.max(top, clipTop);
+      right = Math.min(right, clipLeft + parent.clientWidth);
+      bottom = Math.min(bottom, clipTop + parent.clientHeight);
+    }
+    return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+  }
+
+  /** Whether anything of the page lies on top of `rect` of `element`: a 5 × 5 grid of samples. */
+  function covered(element, rect) {
+    const frame = element.closest(FRAME) ?? element;
+    for (let row = 0; row < GRID; row += 1) {
+      for (let column = 0; column < GRID; column += 1) {
+        const x = rect.left + INSET + ((rect.width - 2 * INSET) * column) / (GRID - 1);
+        const y = rect.top + INSET + ((rect.height - 2 * INSET) * row) / (GRID - 1);
+        const top = document.elementFromPoint(x, y);
+        if (top !== null && !frame.contains(top) && top.closest(EDGE) === null) return true;
+      }
+    }
+    return false;
+  }
+
+  function report() {
+    const views = [];
+    for (const [id, slot] of slots) {
+      if (slot.kind !== "view") continue;
+      const rect = shown(slot.element);
+      const visible =
+        rect.width > 2 * INSET &&
+        rect.height > 2 * INSET &&
+        slot.element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      views.push({
+        id,
+        x: rect.left,
+        y: rect.top,
+        w: rect.width,
+        h: rect.height,
+        visible,
+        covered: visible && covered(slot.element, rect),
+      });
+    }
+    const json = JSON.stringify({ slots: views });
+    if (json !== last) {
+      last = json;
+      send(json);
+    }
+    requestAnimationFrame(report);
+  }
+  requestAnimationFrame(report);
+
+  const isView = (id) => slots.get(id)?.kind === "view";
+  const withWebview = (id, act) => {
+    const slot = slots.get(id);
+    if (slot?.kind === "webview" && slot.ready) return act(slot.webview, slot);
+    return undefined;
+  };
+  // A native view's `find` or `insertCSS`, which the main process answers under `key` (`answered`); its placeholder
+  // going answers it with nothing (`drop`).
+  let nextKey = 0;
+  const askView = (id, request) => {
+    nextKey += 1;
+    const key = nextKey;
+    const answer = new Promise((done) => slots.get(id).finds.set(key, done));
+    send(JSON.stringify({ id, key, ...request }));
+    return answer;
+  };
+
+  window.__omfpWebViews = {
+    ...reports,
+    command(id, command) {
+      if (isView(id)) {
+        send(JSON.stringify({ id, command }));
+        return;
+      }
+      withWebview(id, (webview) => {
+        if (command === "back") webview.goBack();
+        else if (command === "forward") webview.goForward();
+        else if (command === "reload") webview.reload();
+        else if (command === "focus") webview.focus();
+        else if (command === "blur" && document.activeElement === webview) {
+          webview.blur();
+          window.focus();
+        }
+      });
+    },
+    post(id, json) {
+      if (typeof json !== "string" || json.length > MAX_MESSAGE) return;
+      if (isView(id)) send(JSON.stringify({ id, post: json }));
+      else withWebview(id, (webview) => webview.send("omfp:deliver", json));
+    },
+    edit(id, edit) {
+      if (!["cut", "copy", "paste", "selectAll"].includes(edit)) return;
+      if (isView(id)) send(JSON.stringify({ id, edit }));
+      else withWebview(id, (webview) => webview[edit]());
+    },
+    find(id, text, options) {
+      if (typeof text !== "string" || text === "") return Promise.resolve(null);
+      const forward = options?.forward !== false;
+      const matchCase = options?.matchCase === true;
+      const next = options?.next === true;
+      if (isView(id)) return askView(id, { find: { text, forward, matchCase, next } });
+      const found = withWebview(id, (webview, slot) => {
+        const requestId = webview.findInPage(text, { forward, matchCase, findNext: next });
+        return new Promise((done) => slot.finds.set(requestId, done));
+      });
+      return Promise.resolve(found ?? null);
+    },
+    stopFind(id) {
+      if (isView(id)) send(JSON.stringify({ id, stopFind: true }));
+      else withWebview(id, (webview) => webview.stopFindInPage("clearSelection"));
+    },
+    insertCSS(id, css) {
+      if (typeof css !== "string") return Promise.resolve();
+      if (isView(id)) return askView(id, { css }).then(() => {});
+      return Promise.resolve(withWebview(id, (webview) => webview.insertCSS(css).then(() => {}))).catch(() => {});
+    },
+    freeze(id, generation, src) {
+      const element = placeholder(id);
+      if (element === null) return;
+      let capture = element.querySelector(":scope > img[data-omfp-web-view-capture]");
+      if (capture === null) {
+        capture = document.createElement("img");
+        capture.dataset.omfpWebViewCapture = "";
+        capture.alt = "";
+        element.append(capture);
+      }
+      const box = element.getBoundingClientRect();
+      const rect = shown(element);
+      capture.style.cssText = `position:absolute;left:${rect.left - box.left}px;top:${rect.top - box.top}px;width:${rect.width}px;height:${rect.height}px;object-fit:cover;object-position:left top;pointer-events:none`;
+      capture.src = src;
+      const captured = () =>
+        requestAnimationFrame(() => requestAnimationFrame(() => send(JSON.stringify({ captured: id, generation }))));
+      capture.decode().then(captured, captured);
+    },
+    thaw: (id) => placeholder(id)?.querySelector(":scope > img[data-omfp-web-view-capture]")?.remove(),
+  };
+}

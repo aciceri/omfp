@@ -1,17 +1,12 @@
 name: Dev shell
 description: >-
   The runner's disk pooled into a Btrfs /nix, Nix with the omfp Cachix cache (pushed to by pushes to master, and by the
-  dev-shell job of pull requests from this repository), the flake's dev shell, and for the jobs building the desktop
-  shell (Rust) the cargo registry and target cache.
+  dev-shell job of pull requests from this repository) and the flake's dev shell.
 inputs:
   cachix-auth-token:
     description: The `CACHIX_AUTH_TOKEN` secret; empty (forks) reads the cache only.
     required: false
     default: ""
-  rust:
-    description: Whether the job compiles the desktop shell ("true"/"false"); then the cargo cache is restored (and saved on master).
-    required: false
-    default: "false"
   push-pull-request:
     description: >-
       Whether this job pushes what it builds to Cachix on pull requests from this repository too ("true"/"false"). Only
@@ -22,8 +17,7 @@ inputs:
 runs:
   using: composite
   steps:
-    # TST-075: the dev shell (Chromium, WebKitGTK, the Rust toolchain) and a debug target dir with Tauri do not fit on
-    # the runner's free disk. nothing-but-nix pools the free space and, in the background, what deleting the
+    # TST-075: the dev shell (Chromium, Electron) and the test runs do not fit on the runner's free disk. nothing-but-nix pools the free space and, in the background, what deleting the
     # preinstalled SDKs, browsers and Docker frees into a compressed Btrfs volume on /nix (with
     # /var/tmp/nothing-but-nix and TMPDIR on it); it must run before Nix is installed. Linux runners only: the macOS
     # runner (TST-092) has the disk.
@@ -31,16 +25,6 @@ runs:
       if: runner.os == 'Linux'
       with:
         hatchet-protocol: rampage
-
-    # The purge deletes ~/.cargo in the background, also while cargo downloads into it or after rust-cache restored it:
-    # CARGO_HOME, like target/, lives on the Nix volume (rust-cache reads CARGO_HOME too).
-    - name: Put target/ and CARGO_HOME on the Nix volume
-      if: inputs.rust == 'true' && runner.os == 'Linux'
-      shell: bash
-      run: |
-        mkdir -p /var/tmp/nothing-but-nix/cargo-target /var/tmp/nothing-but-nix/cargo-home target
-        sudo mount --bind /var/tmp/nothing-but-nix/cargo-target target
-        echo "CARGO_HOME=/var/tmp/nothing-but-nix/cargo-home" >> "$GITHUB_ENV"
 
     - uses: cachix/install-nix-action@v32
       with:
@@ -57,8 +41,8 @@ runs:
       shell: bash
       run: sudo mkdir -p /nix/build
 
-    # UI-689: WebKit's sandbox of the desktop's web views needs unprivileged user namespaces, which Ubuntu's AppArmor
-    # rule takes away from a bubblewrap without a profile (the Nix store's).
+    # Chromium's sandbox (the desktop's Electron, the e2e browser) needs unprivileged user namespaces, which Ubuntu's
+    # AppArmor rule takes away from a binary without a profile (the Nix store's).
     - name: Allow unprivileged user namespaces (Linux)
       if: runner.os == 'Linux'
       shell: bash
@@ -77,33 +61,6 @@ runs:
 
     - name: Build the dev shell
       shell: bash
-      # Also puts the shell's Rust toolchain on PATH for rust-cache, which keys on `rustc -vV` and reads
-      # `cargo metadata`; every other step still runs inside `nix develop`.
       run: |
-        nix develop -c sh -c 'dirname "$(command -v cargo)" > "$RUNNER_TEMP/toolchain-bin"'
-        cat "$RUNNER_TEMP/toolchain-bin" >> "$GITHUB_PATH"
+        nix develop -c true
         df -h / /nix
-
-    # TST-072: keyed on the job, Cargo.lock, the Cargo.toml files, rust-toolchain.toml and `rustc -vV`; pull requests
-    # restore master's cache without writing their own.
-    - uses: Swatinem/rust-cache@v2
-      id: rust-cache
-      if: inputs.rust == 'true'
-      with:
-        prefix-key: v2-rust
-        save-if: ${{ github.ref == 'refs/heads/master' }}
-
-    # Cache telemetry in the job summary (and the log) when the job ends: whether rust-cache matched its key exactly and
-    # the sizes of target/ and CARGO_HOME (what a save on master stores after rust-cache prunes them).
-    - name: Report the cargo cache
-      if: inputs.rust == 'true'
-      uses: srz-zumix/post-run-action@v3
-      with:
-        post-run: |
-          {
-            echo "### Cargo cache: ${{ github.job }}"
-            echo
-            echo "| exact hit | target/ | CARGO_HOME |"
-            echo "| --- | --- | --- |"
-            echo "| ${{ steps.rust-cache.outputs.cache-hit || 'false' }} | $(du -sh target/ 2>/dev/null | cut -f1) | $(du -sh "${CARGO_HOME:-$HOME/.cargo}" 2>/dev/null | cut -f1) |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 # 01 — Development environment and versions
 
-The dev shell of the flake provides Bun and the tools the daemon and its tests use, plus the Rust toolchain of the
+The dev shell of the flake provides Bun and the tools the daemon and its tests use, plus Electron for the
 desktop shell (D-25). JavaScript dependencies come from `ui/bun.lock` through `bun2nix` (`ui/bun.nix`), so builds and
 tests run offline under Nix. pi (`@earendil-works/pi-coding-agent` and its `pi-*` packages) and cordis are pinned to
 exact versions there (D-23, D-29); upgrading them is a change of its own, with the contract tests of
@@ -9,8 +9,8 @@ exact versions there (D-23, D-29); upgrading them is a change of its own, with t
 ## Dev shell
 
 `nix develop` gives: Bun (runtime, package manager, test runner), Biome, bun2nix, `fd` and `ripgrep` (pi's `find` and
-`grep` tools run them from `PATH`), git, just, jq, actionlint, Chromium and chromedriver (the journeys), `xvfb-run`,
-WebKitGTK 4.1 and the Rust toolchain of `rust-toolchain.toml` with cargo-nextest and cargo-deny (the desktop shell).
+`grep` tools run them from `PATH`), git, just, jq, actionlint, Chromium and chromedriver (the journeys), Xvfb,
+`dbus-daemon` and Electron (the desktop shell).
 
 | ID | Requirement |
 | --- | --- |

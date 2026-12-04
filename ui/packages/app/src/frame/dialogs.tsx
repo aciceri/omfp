@@ -1,5 +1,5 @@
 /**
- * The frame's dialogs: the workspace delete confirmation (UI-020), the `views.json` reset confirmation (UI-430), the
+ * The frame's dialogs: the workspace delete confirmation (UI-020), the views reset confirmation (UI-1104), the
  * question about a closed thread's running commands (UI-744) and the token screen (UI-002).
  */
 
@@ -23,7 +23,6 @@ import {
   useWorkspaces,
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
-import { DEFAULT_MANIFEST } from "../view/views.ts";
 import { displayTitle } from "../vm/threads.ts";
 
 /**
@@ -114,8 +113,9 @@ function ClosedRun({ run }: { run: RunInfo }): ReactNode {
   );
 }
 /**
- * `:view-reset` (UI-107, UI-430): the current default manifest replaces the workspace's views.json, valid or not, only
- * once confirmed; the result is announced and shown as a success toast, failures go to the error list.
+ * `:view-reset` (UI-1103, UI-1104): once confirmed, `views.reset` drops the workspace's live changes to its views, so
+ * they are the declared ones again; the result is announced and shown as a success toast, failures go to the error
+ * list.
  */
 export function ResetViewsDialog(): ReactNode {
   const host = useHost();
@@ -123,7 +123,7 @@ export function ResetViewsDialog(): ReactNode {
   const text = strings.shell.resetViews;
   const reset = async (id: string) => {
     try {
-      await host.client.call("views.set", { workspaceId: id, manifest: DEFAULT_MANIFEST });
+      await host.client.call("views.reset", { workspaceId: id });
       reportSuccess(host, strings.shell.layout.reset);
     } catch (error) {
       reportError(host, error);

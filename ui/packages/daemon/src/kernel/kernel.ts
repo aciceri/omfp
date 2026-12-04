@@ -123,6 +123,7 @@ export class Kernel implements KernelContext {
   readonly #initParts: ((thread: ThreadRuntime) => Partial<ThreadInit>)[] = [];
   readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
   readonly #hostExitListeners = new Set<(workspace: WorkspaceRuntime) => void>();
+  readonly #hostStartListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
   #started = false;
 
@@ -259,6 +260,9 @@ export class Kernel implements KernelContext {
       },
       exited: (from) => {
         for (const listener of [...this.#hostExitListeners]) listener(from);
+      },
+      started: (from) => {
+        for (const listener of [...this.#hostStartListeners]) listener(from);
       },
     });
     this.#workspaces.set(row.id, workspace);
@@ -581,6 +585,12 @@ export class Kernel implements KernelContext {
         this.#hostExitListeners.add(listener);
         return () => {
           this.#hostExitListeners.delete(listener);
+        };
+      },
+      onHostStarted: (listener) => {
+        this.#hostStartListeners.add(listener);
+        return () => {
+          this.#hostStartListeners.delete(listener);
         };
       },
     };

@@ -114,7 +114,7 @@ export const DRAFT_CREATING = windowKey<boolean>("draftCreating", false);
 /** The workspace whose delete confirmation is open (UI-020, DMN-028). */
 export const DELETE_WORKSPACE = windowKey<string | undefined>("deleteWorkspace", undefined);
 
-/** The workspace whose `views.json` reset confirmation is open (UI-430). */
+/** The workspace whose views reset confirmation is open (UI-1104). */
 export const RESET_VIEWS = windowKey<string | undefined>("resetViews", undefined);
 
 /** The thread whose title is being edited in place (UI-030). */

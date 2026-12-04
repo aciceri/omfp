@@ -3,7 +3,7 @@
 import { Database } from "bun:sqlite";
 
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReloadedInit, ViewsState } from "@omfp/protocol";
 import { until } from "../kernel/support.ts";
@@ -264,7 +264,7 @@ test("a views.set overlay is live only: it survives other changes until the next
   await views(t, "the declared view back", (state) => hasView(state, "main") && !hasView(state, "live"));
 });
 
-// spec: DMN-978
+// spec: DMN-1275
 test("views.mount places code as a live widget and views.unmount takes it away", async () => {
   const t = await started(WORKSPACE);
   await views(t, "the declared view", (state) => hasView(state, "main"));
@@ -294,6 +294,124 @@ test("views.mount places code as a live widget and views.unmount takes it away",
   await expect(call(t, "views.unmount", { workspaceId: t.id, id: "note" })).rejects.toThrow("nothing is mounted");
   await call(t, "workspaces.reload_init", { workspaceId: t.id });
   await views(t, "the live widget gone", (state) => state.widgets.every((widget) => widget.name !== "note"));
+});
+
+/** WORKSPACE with a method to call: `workspace.call` answers once the workspace's host started. */
+const PINGED = {
+  ...WORKSPACE,
+  ".omfp/init.ts": INIT.replace(
+    "export default function apply(ctx) {",
+    'export default function apply(ctx) {\n  ctx.methods.define("ping", () => "pong");',
+  ),
+};
+
+/** Waits until the workspace's host started (a restored overlay was then checked, DMN-1274). */
+async function hostStarted(t: ViewsTest): Promise<void> {
+  expect(await call(t, "workspace.call", { workspaceId: t.id, method: "ping" })).toBe("pong");
+}
+
+function mainLayout(state: ViewsState): unknown {
+  return (state.manifest as { views?: { main?: { layout?: unknown } } } | null)?.views?.main?.layout;
+}
+
+// spec: DMN-1274, DMN-1275
+test("live changes come back after a daemon restart: the live manifest, closed mounts gone, mounted code served", async () => {
+  const t = await started(PINGED);
+  await views(t, "the declared view", (state) => hasView(state, "main"));
+  await call(t, "views.mount", {
+    workspaceId: t.id,
+    id: "note",
+    code: "export default () => <p>note</p>;\n",
+    place: "end",
+  });
+  await call(t, "views.mount", {
+    workspaceId: t.id,
+    id: "pr-1",
+    widget: "omfp:web",
+    props: { url: "https://x/1" },
+    place: "end",
+  });
+  await call(t, "views.mount", {
+    workspaceId: t.id,
+    id: "pr-2",
+    widget: "omfp:web",
+    props: { url: "https://x/2" },
+    place: "end",
+  });
+  // A tab closed before the restart stays closed.
+  await call(t, "views.unmount", { workspaceId: t.id, id: "pr-2" });
+  const before = await views(t, "the mounts", (state) => state.widgets.some((widget) => widget.name === "note"));
+  const layout = mainLayout(before);
+  expect(layout).toEqual([
+    "row",
+    {},
+    "omfp:chat",
+    "./widgets/clock",
+    ["./widgets/note", { instance: "note" }],
+    ["omfp:web", { url: "https://x/1", instance: "pr-1" }],
+  ]);
+  await t.restart();
+  const restored = await views(t, "the restored mounts", (state) =>
+    state.widgets.some((widget) => widget.name === "note"),
+  );
+  expect(mainLayout(restored)).toEqual(layout);
+  await hostStarted(t);
+  const settled = await views(t, "the views once the host started", () => true);
+  expect(mainLayout(settled)).toEqual(layout);
+  const note = settled.widgets.find((widget) => widget.name === "note");
+  if (note === undefined) throw new Error("no note");
+  expect(await (await get(t, widgetPath(t, note))).text()).toContain('jsx("p"');
+});
+
+// spec: DMN-1274
+test("a restored live manifest goes when the declared views changed while the daemon was down", async () => {
+  const t = await started(PINGED);
+  await views(t, "the declared view", (state) => hasView(state, "main"));
+  await call(t, "views.mount", { workspaceId: t.id, id: "pr-1", widget: "omfp:web", place: "end" });
+  await views(t, "the mount", (state) => JSON.stringify(state.manifest).includes("pr-1"));
+  // Editing an init file changes nothing until a reload, here the restart.
+  writeFileSync(
+    join(t.folder, ".omfp", "init.ts"),
+    INIT.replace('title: "Main"', 'title: "Main 2"').replace(
+      "export default function apply(ctx) {",
+      'export default function apply(ctx) {\n  ctx.methods.define("ping", () => "pong");',
+    ),
+  );
+  await t.restart();
+  await hostStarted(t);
+  const state = await views(t, "the declared views", (state) => !JSON.stringify(state.manifest).includes("pr-1"));
+  expect(state.manifest).toEqual({
+    views: { main: { title: "Main 2", layout: ["row", {}, "omfp:chat", "./widgets/clock"] } },
+  });
+  // Dropped for good: the next restart does not bring it back either.
+  await t.restart();
+  await hostStarted(t);
+  expect(JSON.stringify((await views(t, "the views", () => true)).manifest)).not.toContain("pr-1");
+});
+
+// spec: PRT-457
+test("views.reset drops the live changes and their stored copy, mount code included", async () => {
+  const t = await started(PINGED);
+  await views(t, "the declared view", (state) => hasView(state, "main"));
+  await call(t, "views.mount", {
+    workspaceId: t.id,
+    id: "note",
+    code: "export default () => <p>note</p>;\n",
+    place: "end",
+  });
+  await views(t, "the mount", (state) => state.widgets.some((widget) => widget.name === "note"));
+  expect(await call(t, "views.reset", { workspaceId: t.id })).toEqual({});
+  const reset = await views(t, "the declared views", (state) =>
+    state.widgets.every((widget) => widget.name !== "note"),
+  );
+  expect(mainLayout(reset)).toEqual(["row", {}, "omfp:chat", "./widgets/clock"]);
+  expect(existsSync(join(t.test.dataDir, "mounts", t.id))).toBe(false);
+  await expect(call(t, "views.reset", { workspaceId: "nope" })).rejects.toThrow();
+  await t.restart();
+  await hostStarted(t);
+  const state = await views(t, "the views", () => true);
+  expect(mainLayout(state)).toEqual(["row", {}, "omfp:chat", "./widgets/clock"]);
+  expect(state.widgets.map((widget) => widget.name)).toEqual(["clock"]);
 });
 
 // spec: DMN-086

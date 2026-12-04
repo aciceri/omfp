@@ -6,12 +6,19 @@
  *   the Rust daemon wrote into new workspaces (AGT-010, DMN-088; never written now), unless a live manifest replaces
  *   it. UI and agent changes (`views.set`, `views.mount`, `views.mount_update`, `views.unmount`) only ever change the
  *   live manifest, never a file: decision 5 of #396, declarations are owned by code. The live manifest is dropped by
- *   `workspaces.reload_init` and as soon as the registry's views change (a reload, an eval, a restarted host): code
- *   wins. To keep a change, declare it in `init.ts`. The shell's slots (`ctx.shell.slot`) ride in it as `shell`:
- *   `{ <slot>: <widget reference> }`, a module path being the widget `shell.<slot>`.
+ *   `workspaces.reload_init`, `views.reset` and as soon as the registry's views change (a reload, an eval, a restarted
+ *   host): code wins. To keep a change, declare it in `init.ts`.
+ *   The live changes (manifest and widgets) are kept in the kernel's store too (`view_overlays`, DMN-1274), so a daemon
+ *   restart brings them back: a restored overlay is shown at once, then checked when the workspace's host has started
+ *   (its registry is then what the init files declare): its manifest stays only while the declared manifest it was made
+ *   over is still the same JSON, else it goes as any live manifest does. Until then a registry change does not drop it
+ *   (while the host loads, its registry is empty and the user's views stand in). The shell's slots
+ *   (`ctx.shell.slot`) ride in it as `shell`: `{ <slot>: <widget reference> }`, a module path being the widget
+ *   `shell.<slot>`.
  * - `widgets`: the registry's widgets (`ctx.widgets.define(name, path)`, a path anywhere), the slots' modules, plus
- *   the live ones (`widgets.copy`, `views.mount` with code, kept until `workspaces.reload_init`), each with the
- *   version of its import graph (`graph.ts`); `entry` is the entry file's absolute path without its leading `/`.
+ *   the live ones (`widgets.copy`, `views.mount` with code, kept until `workspaces.reload_init` or `views.reset`, also
+ *   across restarts), each with the version of its import graph (`graph.ts`); `entry` is the entry file's absolute
+ *   path without its leading `/`.
  * - `keymap`: the registry's key bindings (`ctx.keys.bind`).
  * - `methods`: the names of the registry's methods (`ctx.methods.define`), what `workspace.call` reaches.
  * - `init`: the version of the workspace's window-side module (below); `null` when it has none.
@@ -55,12 +62,22 @@ export const USER_SCOPE = "user";
 /** The URL name of window-side modules. */
 const WINDOW_NAME = ".window";
 
-/** A live change of one workspace, until `workspaces.reload_init`. */
+/** A live change of one workspace, until `workspaces.reload_init` or `views.reset`; stored across restarts. */
 interface Overlay {
   /** The live manifest, and the registry manifest it replaced (as JSON); `undefined` without one. */
   manifest: { value: unknown; base: string } | undefined;
   /** Live widgets, by name: their entry file. */
   widgets: Map<string, string>;
+  /** Restored from the store and not yet checked against what the workspace declares once its host started. */
+  restored: boolean;
+}
+
+/** A row of `view_overlays`. */
+interface OverlayRow {
+  workspace_id: string;
+  manifest: string | null;
+  base: string | null;
+  widgets: string;
 }
 
 /** A served module: a widget or a window-side module. */
@@ -86,6 +103,14 @@ const STORE_MIGRATIONS = [
      key TEXT NOT NULL,
      value TEXT NOT NULL,
      PRIMARY KEY (workspace_id, instance, key)
+   )`,
+  // The live changes of each workspace (DMN-1274): the live manifest (JSON, `NULL` without one) with the declared
+  // manifest it was made over, and the live widgets (`{ <name>: <entry file> }`).
+  `CREATE TABLE view_overlays (
+     workspace_id TEXT PRIMARY KEY,
+     manifest TEXT,
+     base TEXT,
+     widgets TEXT NOT NULL
    )`,
 ];
 
@@ -114,9 +139,13 @@ export class ViewsHub {
   constructor(private readonly k: KernelContext) {
     this.files = new ModuleFiles(() => this.exports());
     k.store.migrate("views", STORE_MIGRATIONS);
+    this.#restore();
     k.workspaces.onNotice((workspace, name) => {
       if (name === WorkspaceNotices.registry) this.refresh(workspace.id);
     });
+    // A restored overlay is checked once the host's registry is what the init files declare (DMN-1274).
+    k.workspaces.onHostStarted((workspace) => this.#settle(workspace.id));
+    for (const workspace of k.workspaces.list()) if (workspace.host.state === "running") this.#settle(workspace.id);
     // The user's views stand in for those of a workspace whose host has not loaded yet: they follow the user host.
     k.user.onChange(() => {
       for (const workspace of k.workspaces.list()) this.refresh(workspace.id);
@@ -125,6 +154,7 @@ export class ViewsHub {
     // A removed workspace's widget state, live changes, topic and watchers go with it (DMN-086).
     k.workspaces.onRemoved((workspace) => {
       k.store.db.query("DELETE FROM widget_state WHERE workspace_id = ?").run(workspace.id);
+      k.store.db.query("DELETE FROM view_overlays WHERE workspace_id = ?").run(workspace.id);
       this.#overlays.delete(workspace.id);
       this.#logs.delete(workspace.id);
       for (const watcher of this.#watchers.get(workspace.id)?.values() ?? []) watcher.close();
@@ -167,10 +197,13 @@ export class ViewsHub {
     if (workspace === undefined || this.#stopped) return;
     const overlay = this.#overlays.get(workspaceId);
     if (
-      overlay?.manifest !== undefined &&
+      overlay !== undefined &&
+      !overlay.restored &&
+      overlay.manifest !== undefined &&
       overlay.manifest.base !== JSON.stringify(registryManifest(workspace.registry, this.k.user.registry))
     ) {
       overlay.manifest = undefined;
+      this.#save(workspaceId);
     }
     const log = this.#logs.get(workspaceId);
     if (log !== undefined) for (const event of changes(log.state, this.#compute(workspace))) log.push(event);
@@ -197,16 +230,21 @@ export class ViewsHub {
   /** Replaces the live manifest of the workspace, until its next reload or change of its declared views. */
   setManifest(workspaceId: string, manifest: unknown): void {
     const workspace = this.k.workspaces.require(workspaceId);
-    this.#overlay(workspaceId).manifest = {
-      value: manifest,
-      base: JSON.stringify(registryManifest(workspace.registry, this.k.user.registry)),
-    };
+    const overlay = this.#overlay(workspaceId);
+    // An edit of a restored manifest not checked yet is made over the declared manifest that one was made over.
+    const base =
+      overlay.restored && overlay.manifest !== undefined
+        ? overlay.manifest.base
+        : JSON.stringify(registryManifest(workspace.registry, this.k.user.registry));
+    overlay.manifest = { value: manifest, base };
+    this.#save(workspaceId);
     this.refresh(workspaceId);
   }
 
   /** Adds or replaces the live widget `name`, until the workspace's next reload. */
   setLiveWidget(workspaceId: string, name: string, file: string): void {
     this.#overlay(workspaceId).widgets.set(name, file);
+    this.#save(workspaceId);
     this.refresh(workspaceId);
   }
 
@@ -215,9 +253,10 @@ export class ViewsHub {
     return this.#overlays.get(workspaceId)?.widgets.get(name);
   }
 
-  /** Forgets the workspace's live changes (`workspaces.reload_init`). */
+  /** Forgets the workspace's live changes, stored copy included (`workspaces.reload_init`, `views.reset`). */
   clearOverlay(workspaceId: string): void {
     this.#overlays.delete(workspaceId);
+    this.#save(workspaceId);
     this.refresh(workspaceId);
   }
 
@@ -310,10 +349,58 @@ export class ViewsHub {
   #overlay(workspaceId: string): Overlay {
     let overlay = this.#overlays.get(workspaceId);
     if (overlay === undefined) {
-      overlay = { manifest: undefined, widgets: new Map() };
+      overlay = { manifest: undefined, widgets: new Map(), restored: false };
       this.#overlays.set(workspaceId, overlay);
     }
     return overlay;
+  }
+
+  /** Loads the stored overlays (DMN-1274), each still to be checked; live widgets whose entry is gone are left out. */
+  #restore(): void {
+    const rows = this.k.store.db
+      .query<OverlayRow, []>("SELECT workspace_id, manifest, base, widgets FROM view_overlays")
+      .all();
+    for (const row of rows) {
+      const widgets = new Map<string, string>();
+      for (const [name, file] of Object.entries(parseObject(row.widgets))) {
+        if (typeof file === "string" && existsSync(file)) widgets.set(name, file);
+      }
+      const manifest =
+        row.manifest === null || row.base === null ? undefined : { value: JSON.parse(row.manifest), base: row.base };
+      this.#overlays.set(row.workspace_id, { manifest, widgets, restored: true });
+    }
+  }
+
+  /**
+   * Checks a restored overlay once the workspace's host started: its manifest stays only while the declared manifest is
+   * still the one it was made over (DMN-1274).
+   */
+  #settle(workspaceId: string): void {
+    const overlay = this.#overlays.get(workspaceId);
+    if (overlay === undefined || !overlay.restored) return;
+    overlay.restored = false;
+    this.refresh(workspaceId);
+  }
+
+  /** Writes the workspace's overlay to the store, or deletes it when it holds nothing. */
+  #save(workspaceId: string): void {
+    const overlay = this.#overlays.get(workspaceId);
+    if (overlay === undefined || (overlay.manifest === undefined && overlay.widgets.size === 0)) {
+      this.k.store.db.query("DELETE FROM view_overlays WHERE workspace_id = ?").run(workspaceId);
+      return;
+    }
+    this.k.store.db
+      .query(
+        "INSERT INTO view_overlays (workspace_id, manifest, base, widgets) VALUES (?, ?, ?, ?) " +
+          "ON CONFLICT (workspace_id) DO UPDATE SET manifest = excluded.manifest, base = excluded.base, " +
+          "widgets = excluded.widgets",
+      )
+      .run(
+        workspaceId,
+        overlay.manifest === undefined ? null : JSON.stringify(overlay.manifest.value),
+        overlay.manifest?.base ?? null,
+        JSON.stringify(Object.fromEntries(overlay.widgets)),
+      );
   }
 
   #info({ name, file }: Entry): WidgetInfo {
@@ -507,6 +594,18 @@ function initCompileError({ file, message }: InitError, display: (file: string) 
     column: null,
     message: message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message,
   };
+}
+
+/** The JSON object `text` holds; empty when it holds anything else. */
+function parseObject(text: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 function safeDecode(segment: string): string | undefined {

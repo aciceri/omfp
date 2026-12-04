@@ -285,6 +285,11 @@ export interface WorkspaceRegistry {
    * supervisor starts it again: its calls in flight and the job runs it executed ended with it.
    */
   onHostExited(listener: (workspace: WorkspaceRuntime) => void): () => void;
+  /**
+   * Calls `listener` each time a workspace's host started (its init files loaded, its registry what they declare);
+   * returns the function that stops it.
+   */
+  onHostStarted(listener: (workspace: WorkspaceRuntime) => void): () => void;
 }
 
 /** The user host (DMN-1272): the user's init file loaded alone, for what it declares daemon-wide. */

@@ -5,8 +5,8 @@
  * thread id as their argument instead, as a thread's context menu passes it (UI-316) —, a rescan of the current
  * workspace (DMN-023), opening and copying a file's path (UI-116, UI-316), colour scheme (UI-091, window-local),
  * density and `:set` (daemon settings, UI-094, UI-097), the
- * view switch (UI-101), the next and previous view (UI-302) and `:view-reset` (UI-107, UI-430), adding a widget to the view
- * (UI-300), copying a widget into the workspace (UI-106) and
+ * view switch (UI-101), the next and previous view (UI-302) and `:view-reset` (UI-1103, UI-1104), adding a widget to
+ * the view (UI-300), copying a widget into the workspace (UI-106) and
  * the current workspace's declared jobs (UI-745); the selected
  * thread's approval mode (UI-1050).
  */
@@ -541,7 +541,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     enabled: () => viewIds.length > 1,
     run: stepView(-1),
   });
-  // UI-430: the reset of views.json is its own command and asks first (`ResetViewsDialog`).
+  // UI-1104: the reset of the live views is its own command and asks first (`ResetViewsDialog`).
   useCommand({
     id: "view.reset",
     title: titles.resetViews,

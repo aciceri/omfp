@@ -48,6 +48,7 @@ export const ACTS_ON_OWN_WORKSPACE: readonly string[] = [
   "views.mount",
   "views.mount_update",
   "views.unmount",
+  "views.reset",
   "windows.run",
 ];
 

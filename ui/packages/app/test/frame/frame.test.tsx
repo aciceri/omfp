@@ -1735,8 +1735,8 @@ describe("widget copy", () => {
     ]);
   });
 
-  // spec: UI-107, UI-430, UI-520
-  test("`:view-reset` asks first; only Reset writes the default manifest over views.json, with a success toast", async () => {
+  // spec: UI-1103, UI-1104, UI-520
+  test("`:view-reset` asks first; only Reset drops the live changes with views.reset, with a success toast", async () => {
     const { client, host, user } = setup();
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "view-reset{Enter}");
@@ -1744,32 +1744,33 @@ describe("widget copy", () => {
     act(() => host.window.set(ERRORS, []));
     act(() => host.window.set(SELECTED_THREAD, "t1"));
     client.views("w1", { manifest: null, error: "views: expected an object of views" });
-    client.answers.set("views.set", () => ({}));
+    client.answers.set("views.reset", () => ({}));
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "view-reset{Enter}");
-    expect(screen.getByTestId("view-reset-dialog").textContent).toContain("Reset .omfp/views.json?");
+    expect(screen.getByTestId("view-reset-dialog").textContent).toContain("Reset the views?");
+    expect(screen.getByTestId("view-reset-dialog").textContent).toContain(
+      "go back to what its init files declare, in every window",
+    );
     await user.click(screen.getByTestId("cancel-view-reset"));
     expect(screen.queryAllByTestId("view-reset-dialog")).toEqual([]);
-    expect(client.callsTo("views.set")).toEqual([]);
+    expect(client.callsTo("views.reset")).toEqual([]);
     act(() => {
       host.commands.run("view.reset");
     });
     await user.click(screen.getByTestId("confirm-view-reset"));
-    expect(client.callsTo("views.set").map((call) => call.params)).toEqual([
-      { workspaceId: "w1", manifest: DEFAULT_MANIFEST },
-    ]);
+    expect(client.callsTo("views.reset").map((call) => call.params)).toEqual([{ workspaceId: "w1" }]);
     await waitFor(() =>
-      expect(screen.getByTestId("live-region").textContent).toBe(".omfp/views.json reset to the default view"),
+      expect(screen.getByTestId("live-region").textContent).toBe("Views reset to what the init files declare"),
     );
     expect(host.window.get(SUCCESSES).map((success) => success.text)).toEqual([
-      ".omfp/views.json reset to the default view",
+      "Views reset to what the init files declare",
     ]);
-    client.answers.delete("views.set");
+    client.answers.delete("views.reset");
     act(() => {
       host.commands.run("view.reset");
     });
     await user.click(screen.getByTestId("confirm-view-reset"));
-    const [, failing] = client.callsTo("views.set");
+    const [, failing] = client.callsTo("views.reset");
     await act(async () => failing?.reject(new Error("disk full")));
     expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["disk full"]);
   });

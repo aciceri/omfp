@@ -34,6 +34,8 @@ export interface ViewsTest {
   /** `http://127.0.0.1:<port>`. */
   origin: string;
   widgetBase: string;
+  /** Stops the daemon and starts another on the same folders and data, with a new client (`test`, `client` change). */
+  restart(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -62,38 +64,53 @@ export async function viewsTest(
   if (options.userInit !== undefined) writeFiles(config, options.userInit);
   const bundle = join(dir, "bundle");
   if (options.bundle !== undefined) writeFiles(bundle, options.bundle);
-  const test = await testDaemon(
-    {
-      workspaceHost: WORKSPACE_HOST,
-      workspaces: files === null ? [] : [folder],
-      ...(options.userInit === undefined ? {} : { userInit: join(config, "init.ts") }),
-      ...(options.bundle === undefined ? {} : { webDir: bundle }),
-    },
-    { dir } as TestDaemon,
-  );
-  const client = wsClient(test.daemon, { name: "views-test" });
+  const options_ = {
+    workspaceHost: WORKSPACE_HOST,
+    workspaces: files === null ? [] : [folder],
+    ...(options.userInit === undefined ? {} : { userInit: join(config, "init.ts") }),
+    ...(options.bundle === undefined ? {} : { webDir: bundle }),
+  };
   const id = workspaceId(folder);
-  client.subscribe(INDEX_TOPIC);
-  if (files !== null) client.subscribe(viewsTopic(id));
+  const follow = (test: TestDaemon): Client => {
+    const client = wsClient(test.daemon, { name: "views-test" });
+    client.subscribe(INDEX_TOPIC);
+    if (files !== null) client.subscribe(viewsTopic(id));
+    return client;
+  };
+  const test = await testDaemon(options_, { dir } as TestDaemon);
+  const result: ViewsTest = {
+    test,
+    dir,
+    folder,
+    id,
+    client: follow(test),
+    origin: `http://127.0.0.1:${test.daemon.port}`,
+    widgetBase: await widgetBaseOf(test),
+    async restart() {
+      result.client.close();
+      await result.test.stop();
+      result.test = await testDaemon(options_, { dir } as TestDaemon);
+      result.client = follow(result.test);
+      result.origin = `http://127.0.0.1:${result.test.daemon.port}`;
+      result.widgetBase = await widgetBaseOf(result.test);
+    },
+    async stop() {
+      result.client.close();
+      await result.test.stop();
+      removeDir(result.test);
+    },
+  };
+  return result;
+}
+
+/** The daemon's widget base, as `system.hello` answers it. */
+async function widgetBaseOf(test: TestDaemon): Promise<string> {
   const socket = await RawSocket.open(test.daemon.url);
   const hello = resultOf(
     await socket.request("system.hello", { token: test.daemon.token, protocol: PROTOCOL_VERSION, client: "probe" }),
   ) as HelloResult;
   socket.close();
-  return {
-    test,
-    dir,
-    folder,
-    id,
-    client,
-    origin: `http://127.0.0.1:${test.daemon.port}`,
-    widgetBase: hello.widgetBase,
-    async stop() {
-      client.close();
-      await test.stop();
-      removeDir(test);
-    },
-  };
+  return hello.widgetBase;
 }
 
 /** Waits until the workspace's views state satisfies `check`; returns it. */

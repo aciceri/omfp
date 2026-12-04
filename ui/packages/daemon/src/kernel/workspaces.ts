@@ -53,6 +53,8 @@ export interface WorkspaceHosting {
   notice(workspace: WorkspaceRuntime, name: string, payload: unknown): void;
   /** The host went away (crash, missed deadline or heartbeat): what ran in it ended with it. */
   exited(workspace: WorkspaceRuntime): void;
+  /** The host started: its init files loaded, and the registry it sent is what they declare. */
+  started(workspace: WorkspaceRuntime): void;
 }
 
 /** What a workspace defines before its host told otherwise. */
@@ -87,7 +89,18 @@ export class WorkspaceRuntime {
     public name: string,
     /** Its place in the left column; changed by the kernel only (`workspaces.reorder`). */
     public position: number,
-    { entry, timing, dataDir, userInit, log, telemetry, handlers, notice, exited: hostExited }: WorkspaceHosting,
+    {
+      entry,
+      timing,
+      dataDir,
+      userInit,
+      log,
+      telemetry,
+      handlers,
+      notice,
+      exited: hostExited,
+      started: hostStarted,
+    }: WorkspaceHosting,
   ) {
     this.#folders = topLevelFolders(row.path);
     const init: WorkspaceInit = {
@@ -120,6 +133,7 @@ export class WorkspaceRuntime {
           for (const { file, message } of (value as WorkspaceReady).errors) {
             log(`workspace ${this.name}: ${file} failed to load: ${message}`);
           }
+          hostStarted(this);
         },
         exited: (exit, willRestart) => {
           this.#setRegistry(EMPTY_REGISTRY);

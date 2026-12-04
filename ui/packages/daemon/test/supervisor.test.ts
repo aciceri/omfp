@@ -84,6 +84,22 @@ test("a host answers calls once its init answered", async () => {
   expect(await host.call("echo", { hi: 1 })).toEqual({ hi: 1 });
 });
 
+// spec: DMN-1274
+test("a host sees the kernel's environment as it is when the host starts, and keeps its own changes", async () => {
+  const name = "OMFP_SUPERVISOR_TEST_ENV";
+  process.env[name] = "set by the kernel";
+  try {
+    const { host, starts } = supervised();
+    await host.start();
+    await starts.next();
+    expect(await host.call("env", name)).toBe("set by the kernel");
+    await host.call("setEnv", [name, "set by the host"]);
+    expect(process.env[name]).toBe("set by the kernel");
+  } finally {
+    delete process.env[name];
+  }
+});
+
 test("a call stuck in a synchronous loop fails at its deadline and the host comes back", async () => {
   const { host, starts, exits } = supervised();
   await host.start();

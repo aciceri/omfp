@@ -77,6 +77,12 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- An MCP sign-in made in a thread (`/mcp login`, *Reauthorize* in the MCP widget) now holds for widgets too: threads
+  kept MCP credentials in `~/.pi/agent/mcp-auth.json` instead of omfp's `<data>/pi-agent/mcp-auth.json`, so
+  `mcp.call`, `mcp.tools` and the widgets built on them asked to sign in again, and the two copies drifted apart at
+  each token refresh. On its first start the daemon imports the sign-ins it finds in `~/.pi/agent/mcp-auth.json`
+  (or the `PI_CODING_AGENT_DIR` it starts with) that its own store lacks or holds older, so you need not sign in
+  again; that file is left as it is. Threads also run with `PI_OFFLINE` now, as the daemon meant.
 - Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
   often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
   stays silent until the voice answers you, and the live panel no longer shows it speaking meanwhile. Its words are

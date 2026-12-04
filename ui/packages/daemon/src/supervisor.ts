@@ -7,6 +7,10 @@
  * session file, a workspace host runs `init.ts` again). Calls in flight fail with `host_restarted`. A host that keeps
  * failing (`maxRestarts` within `restartWindowMs`) stays `failed` until `start` is called again.
  *
+ * A Bun worker's `process.env` is the process's environment as the OS started it, without what the kernel set since
+ * (DMN-1274): each worker gets a copy of the kernel's `process.env` as it is at the worker's start, so pi in every host
+ * reads the daemon's `PI_CODING_AGENT_DIR` and `PI_OFFLINE`; what a worker sets stays its own.
+ *
  * Telemetry (DMN-1264): each start is a `host.start` span (a restart's is a new trace linked to the `host.exit` span
  * of the failure that caused it, whose status is the error), a stop a `host.stop` span; `omfp.hosts.active` counts the
  * running hosts by kind and `omfp.errors` the failures. A host gets the kernel's telemetry configuration
@@ -19,6 +23,13 @@ import { DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
 import { serveTelemetry, type TelemetryHub } from "./telemetry/hosts.ts";
 import { flushTelemetry } from "./telemetry/sdk.ts";
 import { activeHosts, countError, endSpan, failureOf, tracer } from "./telemetry/signals.ts";
+
+/** A copy of the kernel's `process.env` as it is now, for a worker (DMN-1274). */
+function kernelEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value;
+  return env;
+}
 
 /** What the kernel needs to start a host and keep it alive. */
 export interface HostSpec {
@@ -200,7 +211,7 @@ export class Host {
   private async launch(span: Span): Promise<void> {
     const generation = ++this.generation;
     this.current = "starting";
-    const worker = new Worker(this.spec.entry);
+    const worker = new Worker(this.spec.entry, { env: kernelEnv() });
     const endpoint = new Endpoint(worker);
     this.worker = worker;
     this.endpoint = endpoint;

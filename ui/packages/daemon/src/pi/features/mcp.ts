@@ -8,7 +8,9 @@
  * (`mcp.servers`: connected with its tool count, failed with the error, else configured), and reconnects servers on
  * request (`mcp.reconnect`, through pi's `/mcp reconnect <name>`). Connections run in the background: a thread's start
  * never waits for a server. pi's MCP code is loaded by a `session_start` handler that runs before the extension's own.
- * OAuth credentials are pi's default store, `mcp-auth.json` of `PI_CODING_AGENT_DIR` (the daemon's `<data>/pi-agent`).
+ * OAuth credentials are pi's default store, `mcp-auth.json` of `PI_CODING_AGENT_DIR`, which the thread host sets to
+ * its init's `agentDir` (the daemon's `<data>/pi-agent`): the store the kernel's MCP client reads too, so a sign-in in
+ * a thread (`/mcp login`) or a token refresh holds for every thread and for `mcp.call` (DMN-1275).
  */
 
 import { join } from "node:path";

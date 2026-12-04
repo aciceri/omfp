@@ -104,6 +104,10 @@ The version's section is also the source of the GitHub release notes.
   `:job-disable`) says its change lasts only until the daemon restarts or the job's declaration changes, also in
   omfp://docs/jobs; `thread.state`, the `auth.*` and MCP methods, approval modes, thread sessions, the views topic and
   the keymap no longer mention omp, `views.json`, `jobs.json` or `keymap.json`.
+- A window with no thread selected no longer shows "Unknown widget omfp:canvas" in the default view's side panel,
+  nor does one whose workspace is still loading: the widgets your init file declares (the default flavor's canvas,
+  terminal, jobs, …) now reach every window, workspace or not, and a workspace's own widget of the same name still
+  wins.
 - Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
   often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
   stays silent until the voice answers you, and the live panel no longer shows it speaking meanwhile. Its words are

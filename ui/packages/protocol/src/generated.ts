@@ -739,6 +739,11 @@ export type IndexEvent =
     init?: string | null;
     kind: "init_changed";
   }
+  /** The widgets the user host declares, or their files, changed (PRT-470, DMN-1290): replaces `widgets`. */
+  | {
+    kind: "widgets_changed";
+    widgets: WidgetInfo[];
+  }
   /**
    * The daemon counted the models pi can use and found another count (PRT-141): replaces `models`.
    */
@@ -769,6 +774,12 @@ export type IndexSnapshot = {
   settings: Settings;
   theme: Theme;
   threads: ThreadSummary[];
+  /**
+   * The widgets the user's init file declares in the user host (DMN-1290), `source: "user"`, served under the `user`
+   * scope: what a view resolves `omfp:<name>` and `<name>` to when the workspace declares none (UI-1120). Missing
+   * reads as none.
+   */
+  widgets?: WidgetInfo[];
   workspaces: Workspace[];
 };
 
@@ -2390,8 +2401,11 @@ export type WidgetReport = {
 /** Where a widget instance stands in a window (PRT-043). */
 export type WidgetReportState = "loading" | "rendered" | "compile_error" | "load_error" | "render_error";
 
-/** Where a widget folder lives: `<workspace>/.omfp/widgets/<name>/`, referenced as `./widgets/<name>` (AGT-012). */
-export type WidgetSource = "workspace";
+/**
+ * Where a widget comes from: `workspace` a workspace's declarations (its `views/<id>` topic, served under its id),
+ * `user` the user host's (the `index` topic's `widgets`, served under the `user` scope, DMN-1290).
+ */
+export type WidgetSource = "workspace" | "user";
 
 /** A window's answer to a [`WindowRequest`] (PRT-124). */
 export type WindowAnswer =

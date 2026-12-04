@@ -625,10 +625,11 @@ interface SafetyNetProps {
  * interactions itself (AGT-015). A workspace widget overriding them (AGT-022) does not count.
  */
 function SafetyNet({ view, workspaceId, views, registry }: SafetyNetProps): ReactNode {
+  const user = useSnapshot((snapshot) => snapshot.index.widgets);
   const covered = INTERACTION_WIDGETS.some(
     (reference) =>
       containsWidget(view.tree, [reference]) &&
-      resolveWidget(reference, workspaceId, views, registry).kind === "builtin",
+      resolveWidget(reference, workspaceId, views, registry, user).kind === "builtin",
   );
   if (covered) {
     return null;

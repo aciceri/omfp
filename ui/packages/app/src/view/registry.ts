@@ -1,7 +1,7 @@
 /** The built-in `omfp:*` widgets a view can hold, by reference (AGT-021): the core's header, chat and file viewer. The
  * frame renders the shell's own widgets (`omfp:threads`, `omfp:views`, `omfp:areas`) in the slots that name them
  * (UI-905); a flavor's widgets (`@omfp/flavor`'s terminal, jobs, todos, …) are workspace widgets an `omfp:<name>`
- * reference reaches (AGT-022). */
+ * reference reaches (AGT-022), or the user's (the index's `widgets`) without a workspace that declares them (UI-1120). */
 
 import type { WidgetComponent } from "../sdk/index.ts";
 import { ChatWidget, ComposerWidget, InteractionsWidget, TranscriptWidget } from "../widgets/chat/index.ts";

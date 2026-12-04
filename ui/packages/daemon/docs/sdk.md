@@ -36,7 +36,7 @@ omfp://protocol/methods.
 
 | Export | What it gives |
 | --- | --- |
-| `useIndex()` | Workspaces, threads, theme and settings (the `index` topic), and `models` (how many models pi can use). |
+| `useIndex()` | Workspaces, threads, theme and settings (the `index` topic), `models` (how many models pi can use) and `widgets` (those the user's init file declares). |
 | `useThreads()`, `useThreadSummary(threadId)` | Thread summaries by id; one thread's (title, process state, workspace). |
 | `useThread(threadId)` | `{ state, closed }`: a thread's full state (transcript, tools, queue, pending interactions). |
 | `useThreadCost(threadId)` | `{ session, subagents }` in US dollars, as the header shows. |

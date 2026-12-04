@@ -348,6 +348,7 @@ export class Kernel implements KernelContext {
       theme: { css: null },
       settings: { ui: {}, keymap: [], error: null },
       init: null,
+      widgets: [],
       models: null,
       login: null,
     };
@@ -624,6 +625,8 @@ function applyIndex(state: IndexSnapshot, event: IndexEvent): IndexSnapshot {
       return { ...state, settings: event.settings };
     case "init_changed":
       return { ...state, init: event.init ?? null };
+    case "widgets_changed":
+      return { ...state, widgets: event.widgets };
     case "models_changed":
       return { ...state, models: event.models };
     case "login_changed":

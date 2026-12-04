@@ -18,7 +18,7 @@ import {
   WidgetScope,
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
-import { resolveWidget, type WidgetRegistry, widgetModulePath, widgetUrl } from "./resolve.ts";
+import { resolveWidget, type WidgetRegistry, widgetModulePath, widgetScope, widgetUrl } from "./resolve.ts";
 
 const text = strings.widgets;
 
@@ -66,16 +66,21 @@ export function useWidgetBase(): string | undefined {
  * The module of `widget`: imported once per URL; while a new version loads, the previous one of the same folder stays
  * shown, so a reload replaces the widget without a placeholder flash (AGT-013). `undefined` while nothing is loaded.
  */
-function useWidgetModule(widget: WidgetInfo | undefined, workspaceId: string | undefined): Shown | undefined {
+function useWidgetModule(
+  widget: WidgetInfo | undefined,
+  workspaceId: string | undefined,
+  user: readonly WidgetInfo[],
+): Shown | undefined {
   const { modules } = useHost();
   const base = useWidgetBase();
   const folder = widget === undefined ? undefined : `${widget.source}/${widget.name}`;
   const version = widget?.version;
   const entry = widget?.entry ?? undefined;
+  const scope = widget === undefined ? undefined : widgetScope(widget, workspaceId, user);
   const url =
-    widget === undefined || entry === undefined || base === undefined || workspaceId === undefined
+    widget === undefined || entry === undefined || base === undefined || scope === undefined
       ? undefined
-      : widgetUrl(base, workspaceId, widget, entry);
+      : widgetUrl(base, scope, widget, entry);
   const [shown, setShown] = useState<Shown | undefined>(undefined);
   useEffect(() => {
     if (url === undefined || folder === undefined || version === undefined || modules.get(url) !== undefined) {
@@ -141,19 +146,21 @@ function useModuleReport(
   workspaceId: string | undefined,
   element: RefObject<HTMLDivElement | null>,
   reporter: WidgetReporter | undefined,
+  user: readonly WidgetInfo[],
 ): SlotReport | undefined {
   const host = useHost();
   const reports = reporter ?? host.reports;
   const base = useWidgetBase() ?? "";
+  const scope = widget === undefined ? undefined : widgetScope(widget, workspaceId, user);
   const identity =
-    widget === undefined || workspaceId === undefined
+    widget === undefined || scope === undefined
       ? undefined
       : {
           reference,
           instance,
           source: widget.source,
           name: widget.name,
-          modulePath: widgetModulePath(base, workspaceId, widget),
+          modulePath: widgetModulePath(base, scope, widget),
         };
   const slot = useRef<SlotReport | undefined>(undefined);
   if (identity === undefined) {
@@ -220,11 +227,12 @@ export function WidgetSlot({
 }: WidgetSlotProps): ReactNode {
   const instance = typeof props.instance === "string" ? props.instance : reference;
   const scope = useMemo(() => ({ instance, reference, workspaceId }), [instance, reference, workspaceId]);
-  const resolved = resolveWidget(reference, workspaceId, views, registry);
+  const user = useSnapshot((snapshot) => snapshot.index.widgets);
+  const resolved = resolveWidget(reference, workspaceId, views, registry, user);
   const widget = resolved.kind === "module" ? resolved.widget : undefined;
-  const module = useWidgetModule(widget, workspaceId);
+  const module = useWidgetModule(widget, workspaceId, user);
   const element = useRef<HTMLDivElement>(null);
-  const report = useModuleReport(widget, module, reference, instance, workspaceId, element, reporter);
+  const report = useModuleReport(widget, module, reference, instance, workspaceId, element, reporter, user);
 
   let body: ReactNode;
   switch (resolved.kind) {

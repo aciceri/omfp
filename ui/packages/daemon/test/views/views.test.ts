@@ -243,6 +243,58 @@ test("the user's window modules reach windows without any workspace, and follow 
   });
 });
 
+// spec: DMN-1290, PRT-470
+test("the user's widgets reach windows without any workspace, served under the user scope, and follow their files", async () => {
+  const t = await started(null, {
+    userInit: {
+      "init.ts": 'export default (ctx) => { ctx.widgets.define("canvas", "./canvas/index.tsx"); };\n',
+      "canvas/index.tsx": 'import { text } from "./text.ts";\nexport default () => <p>{text}</p>;\n',
+      "canvas/text.ts": 'export const text = "empty";\n',
+    },
+  });
+  await until(t.client, "the user's widgets", (model) => model.index.widgets.length === 1);
+  const [canvas] = t.client.model.index.widgets;
+  if (canvas === undefined) throw new Error("no canvas");
+  const file = join(t.dir, "config", "canvas", "index.tsx");
+  expect(canvas).toEqual({
+    name: "canvas",
+    source: "user",
+    version: expect.stringMatching(/^[0-9a-f]{16}$/),
+    entry: file.slice(1),
+  });
+  const url = `${t.widgetBase}/user/canvas/${canvas.version}/${canvas.entry}`;
+  const entry = await get(t, url);
+  expect(entry.status).toBe(200);
+  expect(await entry.text()).toContain('jsx("p"');
+  // Its relative imports load from the same URL tree; files outside the user scope's folders do not.
+  expect((await get(t, new URL("./text.ts", `${t.origin}${url}`).pathname)).status).toBe(200);
+  expect((await get(t, `${t.widgetBase}/user/canvas/${canvas.version}${t.dir}/elsewhere.ts`)).status).toBe(404);
+  // A saved file publishes a new version.
+  writeFileSync(join(t.dir, "config", "canvas", "text.ts"), 'export const text = "saved";\n');
+  await until(t.client, "a new version", (model) => {
+    const now = model.index.widgets[0]?.version;
+    return now !== undefined && now !== canvas.version;
+  });
+});
+
+// spec: DMN-1290
+test("the user scope serves a user widget's whole graph, the files its relative imports reach outside its folders too", async () => {
+  const t = await started(null, {
+    userInit: {
+      "init.ts": 'export default (ctx) => { ctx.widgets.define("panel", "../project/ui/panel.tsx"); };\n',
+      "../project/ui/panel.tsx": 'import { text } from "../shared.ts";\nexport default () => <p>{text}</p>;\n',
+      "../project/shared.ts": 'export const text = "shared";\n',
+    },
+  });
+  await until(t.client, "the user's widgets", (model) => model.index.widgets.length === 1);
+  const [panel] = t.client.model.index.widgets;
+  if (panel === undefined) throw new Error("no panel");
+  const url = `${t.widgetBase}/user/panel/${panel.version}/${panel.entry}`;
+  expect((await get(t, url)).status).toBe(200);
+  expect((await get(t, new URL("../shared.ts", `${t.origin}${url}`).pathname)).status).toBe(200);
+  expect((await get(t, `${t.widgetBase}/user/panel/${panel.version}${t.dir}/elsewhere.ts`)).status).toBe(404);
+});
+
 // spec: DMN-977, DMN-985
 test("a views.set overlay is live only: it survives other changes until the next reload_init", async () => {
   const t = await started(WORKSPACE);

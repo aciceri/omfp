@@ -32,6 +32,11 @@
  * user host declares (DMN-1272), so it reaches windows without any workspace, plus what the user's init file declares
  * only where it loads in a workspace host (a plugin waiting for `ctx.omfp`).
  *
+ * The widgets the user host declares (`ctx.widgets.define` in the user's init file, e.g. the flavor's `omfp:canvas`)
+ * are the `index` topic's `widgets` (`source: "user"`, DMN-1290), served under the `user` scope like the workspaces'
+ * are under theirs: windows resolve the user's views with them where no workspace declares the name (with no current
+ * workspace, before its views arrive, while its host loads; UI-1120).
+ *
  * Files are served at `<widgetBase>/<scope>/<name>/<version>/<absolute path>` (the scope's folders only: the workspace
  * folder, the user init file's folder and the folders of the declared modules), TypeScript and JSX compiled
  * (`compile.ts`), so relative imports resolve in the browser like on disk, anywhere in those folders. The topics and
@@ -211,12 +216,26 @@ export class ViewsHub {
     this.#refreshUser();
   }
 
-  /** Publishes the user scope's version when it changed (the `index` topic's `init`), and watches its files. */
+  /**
+   * Publishes the user scope's version and widgets when they changed (the `index` topic's `init` and `widgets`), and
+   * watches their files.
+   */
   #refreshUser(): void {
     if (this.#stopped) return;
     const init = this.scopeVersion(USER_SCOPE);
     if ((this.k.index.state.init ?? null) !== init) this.k.index.push({ kind: "init_changed", init });
-    this.#watchFiles(USER_SCOPE, this.windowScope(USER_SCOPE).modules);
+    const entries = this.userWidgets();
+    const widgets = entries.map((entry) => this.#info(entry, "user"));
+    if (!Bun.deepEquals(this.k.index.state.widgets ?? [], widgets)) {
+      this.k.index.push({ kind: "widgets_changed", widgets });
+    }
+    this.#watchFiles(USER_SCOPE, [...this.windowScope(USER_SCOPE).modules, ...entries.map(({ file }) => file)]);
+  }
+
+  /** The widgets the user host declares, by name (DMN-1290). */
+  userWidgets(): Entry[] {
+    const byName = new Map(this.k.user.registry.widgets.map(({ name, path }) => [name, path]));
+    return [...byName].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, file]) => ({ name, file }));
   }
 
   /** The manifest windows show now: the live one, else the registry's (the default one without views). */
@@ -307,7 +326,10 @@ export class ViewsHub {
         if (errors.length === 0) errors = own;
       }
       const sorted = [...modules].sort();
-      return { modules: sorted, errors, roots: [...userRoots, ...sorted.map((file) => dirname(file))] };
+      // A user widget's whole graph: a workspace widget with the same name, version and entry is served from here
+      // too (UI-1121), however far outside the user's folders its relative imports reach.
+      const widgets = this.userWidgets().flatMap(({ file }) => this.files.graph(file).map((dep) => dirname(dep)));
+      return { modules: sorted, errors, roots: [...userRoots, ...sorted.map((file) => dirname(file)), ...widgets] };
     }
     const workspace = this.k.workspaces.get(scope);
     if (workspace === undefined) return { modules: [], errors: [], roots: [] };
@@ -403,9 +425,9 @@ export class ViewsHub {
       );
   }
 
-  #info({ name, file }: Entry): WidgetInfo {
+  #info({ name, file }: Entry, source: WidgetInfo["source"] = "workspace"): WidgetInfo {
     const files = this.files.graph(file);
-    return { name, source: "workspace", version: this.files.version(files), entry: file.slice(1) };
+    return { name, source, version: this.files.version(files), entry: file.slice(1) };
   }
 
   #compute(workspace: WorkspaceRuntime): Omit<ViewsState, "stored"> {
@@ -522,14 +544,9 @@ export class ViewsHub {
     if (!isCompiled(file)) return new Response(Bun.file(file), { headers: { "cache-control": "no-cache" } });
     const display = this.#display(scope);
     const workspace = this.k.workspaces.get(scope);
+    const widgets = scope === USER_SCOPE ? this.userWidgets() : workspace === undefined ? [] : this.widgets(workspace);
     const entries =
-      name === WINDOW_NAME
-        ? modules
-        : workspace === undefined
-          ? []
-          : this.widgets(workspace)
-              .filter((widget) => widget.name === name)
-              .map((widget) => widget.file);
+      name === WINDOW_NAME ? modules : widgets.filter((widget) => widget.name === name).map((widget) => widget.file);
     // An entry stands for its whole graph: the first file that does not compile replaces it (DMN-085).
     const error = entries.includes(file) ? await this.files.firstError(this.files.graph(file), display) : undefined;
     if (error !== undefined) return javascript(standIn(error));

@@ -18,8 +18,9 @@ Every window has them. Their sources are at omfp://widgets/builtin: copy one as 
 ## The default flavor's
 
 `@omfp/flavor`'s `widgets` part (omfp://docs/flavor) declares these in every workspace when the user's init file loads
-it; without the flavor (or with `widgets: { exclude: [...] }`) a reference to one is unknown. `:widget copy
-omfp:<name>` copies one's folder into the workspace.
+it, and daemon-wide too: a window with no workspace yet (no thread selected) or whose workspace still loads finds them
+in the user's own declarations (the `index` topic's `widgets`). Without the flavor (or with `widgets: { exclude: [...]
+}`) a reference to one is unknown. `:widget copy omfp:<name>` copies one's folder into the workspace.
 
 | Reference | What it shows | Props |
 | --- | --- | --- |

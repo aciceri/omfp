@@ -76,6 +76,7 @@ export class TelemetryHub {
   /** Asks every host to export what it holds and waits for the stopping hosts' last exports, {@link FLUSH_MS} at most. */
   async flushHosts(): Promise<void> {
     if (this.#config === undefined) return;
+    // A host that cannot answer in time is going away: what it holds is lost either way, the others still flush.
     await Promise.all([
       ...[...this.#hosts.keys()].map((endpoint) => endpoint.call(FLUSH_METHOD, null, FLUSH_MS).catch(() => {})),
       ...this.#flushing,

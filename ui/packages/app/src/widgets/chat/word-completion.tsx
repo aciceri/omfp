@@ -102,7 +102,7 @@ export function useWordCompletion({
       cursor: shownGhost.cursor,
       suggestion: shownGhost.suffix,
       accepted,
-    } satisfies PredictWordFeedbackParams).catch(() => undefined);
+    } satisfies PredictWordFeedbackParams).catch(() => undefined); // Best effort: lost feedback only tunes less.
   };
   const clear = () => {
     last.current = undefined;

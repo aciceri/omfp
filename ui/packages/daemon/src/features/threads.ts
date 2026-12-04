@@ -320,6 +320,7 @@ export async function threadTools(
   const undeclared = checkToolList(listed, []);
   if (!("error" in undeclared)) return undeclared.tools;
   const own = call?.principal.kind === "workspace" && call.principal.workspaceId === workspace.row.id;
+  // A failed start is logged by the host's `exited` hook; the check below then sees no declared tool.
   if (!own && workspace.host.state === "starting") await workspace.host.start().catch(() => {});
   const checked = checkToolList(
     listed,

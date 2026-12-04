@@ -76,6 +76,7 @@ let pending: Promise<unknown> = Promise.resolve();
 
 function serial<T>(run: () => Promise<T>): Promise<T> {
   const result = pending.then(run, run);
+  // The queue only keeps the order: the caller gets `result` and its failure.
   pending = result.catch(() => undefined);
   return result;
 }

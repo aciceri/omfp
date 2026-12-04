@@ -34,6 +34,6 @@ export function renderDiagram(source: string, themeVariables: ThemeVariables): P
     const { svg } = await mermaid.render(id, source);
     return svg;
   });
-  pending = drawing.catch(() => undefined);
+  pending = drawing.catch(() => undefined); // Only the order: the caller gets `drawing` and its failure.
   return drawing;
 }

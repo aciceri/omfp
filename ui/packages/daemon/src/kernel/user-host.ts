@@ -85,6 +85,7 @@ export class UserHostRuntime implements UserHost {
 
   /** Starts the host; one that fails is restarted by its supervisor. */
   start(): void {
+    // A failed start is logged by the host's `exited` hook.
     this.#host?.start().catch(() => {});
   }
 
@@ -98,7 +99,7 @@ export class UserHostRuntime implements UserHost {
     const host = this.#host;
     if (host === undefined) return;
     // A failed start its supervisor retries (`starting` again) is no outcome yet: before the retry ends, the registry
-    // is empty and the user's settings would read as the defaults.
+    // is empty and the user's settings would read as the defaults. Each failure is logged by the `exited` hook.
     while (!this.#stopped && host.state !== "running" && host.state !== "failed") await host.start().catch(() => {});
   }
 
@@ -128,6 +129,7 @@ export class UserHostRuntime implements UserHost {
   async stopping(ms: number): Promise<void> {
     const host = this.#host;
     if (host === undefined || this.#stopped || host.state !== "running") return;
+    // The host logs its listeners' failures, the `exited` hook a host that died: the daemon stops either way.
     await Promise.race([host.call(WorkspaceMethods.stopping, null).catch(() => {}), Bun.sleep(ms)]);
   }
 

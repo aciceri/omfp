@@ -31,7 +31,7 @@ export function holdScreenAwake(lock: Pick<WakeLock, "request"> | undefined, pag
       (sentinel) => {
         asking = false;
         if (done) {
-          void sentinel.release().catch(() => undefined);
+          void sentinel.release().catch(() => undefined); // Already released: nothing to undo.
         } else {
           held = sentinel;
         }
@@ -51,7 +51,7 @@ export function holdScreenAwake(lock: Pick<WakeLock, "request"> | undefined, pag
     done = true;
     stop();
     if (held !== undefined && !held.released) {
-      void held.release().catch(() => undefined);
+      void held.release().catch(() => undefined); // Already released: nothing to undo.
     }
     held = undefined;
   };

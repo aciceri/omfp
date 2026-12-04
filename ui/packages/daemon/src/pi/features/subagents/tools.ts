@@ -144,6 +144,7 @@ export function installSubagentTools(pi: ExtensionAPI, host: ThreadHostContext):
       // The kernel's wait lasts until a result: an abort ends it there, by its id.
       const waitId = crypto.randomUUID();
       const onAbort = () => {
+        // Best effort: a kernel that cannot take it has no wait left to end.
         host.callKernel(SubagentKernelMethods.waitCancel, { waitId }).catch(() => undefined);
       };
       signal?.addEventListener("abort", onAbort, { once: true });

@@ -158,6 +158,7 @@ const recoveries = new WeakMap<OmfpHost, Promise<unknown>>();
 /** Runs `task` once the recoveries `host` queued before ended. */
 function takeTurn(host: OmfpHost, task: () => Promise<WindowAnswer>): Promise<WindowAnswer> {
   const turn = (recoveries.get(host) ?? Promise.resolve()).then(task);
+  // The queue only keeps the order: the caller gets `turn` and its failure.
   recoveries.set(
     host,
     turn.catch(() => {}),
@@ -212,6 +213,7 @@ async function runCommand(host: OmfpHost, command: Command, args: readonly strin
 
 /** Sends the answer to request `requestId`; a lost answer makes the daemon's request time out. */
 function answer(host: OmfpHost, requestId: string, answer: WindowAnswer): void {
+  // Safe to drop: the daemon's request times out on its own and reports it there.
   host.client.call("windows.answer", { requestId, answer }).catch(() => {});
 }
 

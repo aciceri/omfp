@@ -122,6 +122,7 @@ async function callRead(
   signal: AbortSignal | undefined,
 ): Promise<FileText | UriContent> {
   const cancel = () => {
+    // Best effort: a kernel that cannot take it has no read left to cancel.
     host.callKernel(AgentMethods.readCancel, { toolCallId }).catch(() => {});
   };
   signal?.addEventListener("abort", cancel, { once: true });

@@ -72,7 +72,7 @@ export function install(k: KernelContext): void {
   k.methods.define(DeclaredToolMethods.declared, async (_raw, call): Promise<Declared> => {
     const { workspace } = callerThread(DeclaredToolMethods.declared, call);
     // A thread starting along with its workspace's host gets the tools once its init files loaded; a host that
-    // cannot start declares none.
+    // cannot start declares none (its failure is logged by the host's `exited` hook).
     if (workspace.host.state === "starting") await workspace.host.start().catch(() => {});
     return declaredOf(workspace);
   });

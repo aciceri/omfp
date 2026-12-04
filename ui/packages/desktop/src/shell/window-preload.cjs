@@ -151,6 +151,7 @@ function bridge(config, send, bind, adopt, openExternal, onDesktop) {
         if (!(await bind(id, webview.getWebContentsId(), setup))) return;
         slot.ready = true;
         slot.requested = element.dataset.url ?? "about:blank";
+        // A failed load shows in the page itself (or was superseded by a newer one).
         webview.loadURL(slot.requested).catch(() => {});
       },
       { once: true },
@@ -275,6 +276,7 @@ function bridge(config, send, bind, adopt, openExternal, onDesktop) {
       const url = element.dataset.url ?? "about:blank";
       if (slot.kind === "webview" && slot.ready && url !== slot.requested) {
         slot.requested = url;
+        // A failed load shows in the page itself (or was superseded by a newer one).
         if (url !== slot.webview.getURL()) slot.webview.loadURL(url).catch(() => {});
       } else if (slot.kind === "view" && url !== slot.requested) {
         // An adopted popup goes there too (the main process loads it unless its page is there already).
@@ -430,6 +432,7 @@ function bridge(config, send, bind, adopt, openExternal, onDesktop) {
     insertCSS(id, css) {
       if (typeof css !== "string") return Promise.resolve();
       if (isView(id)) return askView(id, { css }).then(() => {});
+      // Best effort, as for a view: a page that is gone or reloading takes no style.
       return Promise.resolve(withWebview(id, (webview) => webview.insertCSS(css).then(() => {}))).catch(() => {});
     },
     freeze(id, generation, src) {

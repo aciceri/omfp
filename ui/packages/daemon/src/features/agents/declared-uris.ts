@@ -83,6 +83,7 @@ export class DeclaredReads {
   /** The caller's workspace, its host started first when it is starting with the thread. */
   async #workspace(threadId: string): Promise<WorkspaceRuntime> {
     const { workspace } = this.k.threads.require(threadId);
+    // A failed start is logged by the host's `exited` hook; a host that cannot start declares no scheme.
     if (workspace.host.state === "starting") await workspace.host.start().catch(() => {});
     return workspace;
   }

@@ -142,6 +142,7 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
       // Chromium feeds a remote WebRTC stream into Web Audio only while a media element plays it.
       audio.autoplay = true;
       audio.srcObject = stream;
+      // Refused without a user activation: Web Audio plays the voice then (see `voiceOutput`).
       void audio.play().catch(() => undefined);
       const remote = context.createMediaStreamSource(stream);
       remote.connect(output);

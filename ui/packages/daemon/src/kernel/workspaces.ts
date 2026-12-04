@@ -247,6 +247,7 @@ export class WorkspaceRuntime {
   /** Tells a running host the daemon stops and waits for its `daemon/stopping` listeners, at most `ms`. */
   async stopping(ms: number): Promise<void> {
     if (this.host.state !== "running") return;
+    // The host logs its listeners' failures, the `exited` hook a host that died: the daemon stops either way.
     await Promise.race([this.host.call(WorkspaceMethods.stopping, null).catch(() => {}), Bun.sleep(ms)]);
   }
 

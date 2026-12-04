@@ -155,6 +155,7 @@ export class Host {
   /** Calls the window's script: `__omfpWebViews[name](...args)`. */
   report(name: string, ...args: unknown[]): void {
     const call = `window.__omfpWebViews?.${name}(${args.map((arg) => JSON.stringify(arg) ?? "null").join(",")})`;
+    // Best effort: a window whose page is gone or reloading has nobody to tell.
     this.window.webContents.executeJavaScript(call, false).catch(() => {});
   }
 
@@ -266,6 +267,7 @@ export class Host {
     if (typeof message.load === "string") {
       // Its widget's new URL (a web page off the daemon, UI-671), unless its page is there already.
       if (message.load !== contents.getURL() && guestNavigation(message.load, this.origin)) {
+        // A failed load shows in the page itself (or was superseded by a newer one).
         contents.loadURL(message.load).catch(() => {});
       }
       return;
@@ -364,6 +366,7 @@ export class Host {
     contents.setWindowOpenHandler((details) => {
       const guest = guests.get(contents.id);
       if (guest === undefined || !guest.setup.windows) {
+        // A failed load shows in the page itself (or was superseded by a newer one).
         if (guestNavigation(details.url, this.origin)) contents.loadURL(details.url).catch(() => {});
         return { action: "deny" };
       }
@@ -480,7 +483,9 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
     if (host === undefined || typeof text !== "string") return;
     try {
       host.views(JSON.parse(text) as Record<string, unknown>);
-    } catch {}
+    } catch {
+      // Not JSON: no state of the window's views, nothing to follow.
+    }
   });
   ipcMain.on("omfp:guest-setup", (event) => {
     const guest = guests.get(event.sender.id);

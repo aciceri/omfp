@@ -103,6 +103,7 @@ export async function followColorScheme(apply: (scheme: Scheme) => void): Promis
     changed = true;
     apply(schemeOf(value));
   });
+  // A bus refusing the match still answers the read below: the scheme is applied once, only its changes are missed.
   await bus
     .addMatch(`type='signal',interface='${SETTINGS}',member='SettingChanged',path='${PORTAL_PATH}'`)
     .catch(() => {});

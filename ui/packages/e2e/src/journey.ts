@@ -162,6 +162,7 @@ export class Journey {
    */
   async stop(): Promise<void> {
     try {
+      // A session that cannot close goes with chromedriver's process group below.
       await Promise.race([this.session.close(), Bun.sleep(5_000)]).catch(() => {});
     } finally {
       await this.driver.stop();

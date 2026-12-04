@@ -20,7 +20,7 @@ import {
   useHost,
   WidgetReporter,
 } from "../sdk/index.ts";
-import { SHOWN_VIEW } from "../sdk/keys.ts";
+import { SHOWN_VIEW, type ShownView } from "../sdk/keys.ts";
 import { strings } from "../strings/index.ts";
 import type { WidgetRegistry } from "../view/resolve.ts";
 import { WidgetSlot } from "../view/slot.tsx";
@@ -43,12 +43,22 @@ const globalTimers: ReportTimers = {
  * running again) before it counts as unknown; the daemon gives the whole run 5 s (DMN-206). */
 export const SHOW_WAIT_MS = 3000;
 
+/** Whether `next` shows the same view for the same workspace and thread as `shown`. */
+function sameShown(shown: ShownView, next: ShownView | undefined): boolean {
+  return (
+    next !== undefined &&
+    next.workspaceId === shown.workspaceId &&
+    next.threadId === shown.threadId &&
+    next.viewId === shown.viewId
+  );
+}
+
 /**
  * The command `name` once a widget of the view this window shows that names it (`<widget>.<…>`) came into sight and
  * registered it (UI-1132): a widget in a tab not selected of its `tabs` container (its effects paused, so its commands
  * unregistered), or in a declared tab this window closed (UI-1130), shown again. The tab is selected through a reveal
  * of that widget. `undefined` without such a widget, when one is already active (another of its commands registered),
- * or when it did not register within `waitMs`.
+ * when it did not register within `waitMs`, or when the window showed another workspace, thread or view meanwhile.
  */
 function fromTabOutOfSight(
   host: OmfpHost,
@@ -69,18 +79,32 @@ function fromTabOutOfSight(
   if (reference === undefined) {
     return Promise.resolve(undefined);
   }
-  // The reveal shows the hidden tabs holding it, level by level, and selects them (UI-1132).
+  // The reveal shows the hidden tabs holding it and selects every tab around it, level by level (UI-1132).
   host.window.set(REVEAL_WIDGET, { reference, nonce: Date.now() });
   const { promise, resolve } = Promise.withResolvers<Command | undefined>();
   const timer = setTimeout(() => done(undefined), waitMs);
+  // Another workspace, thread or view shown meanwhile: its widgets may register the same command, which must not run
+  // there, so the wait gives up.
+  const moved = () => !sameShown(shown, host.window.get(SHOWN_VIEW));
+  const unwatch = host.window.subscribe(SHOWN_VIEW, () => {
+    if (moved()) {
+      done(undefined);
+    }
+  });
   const unsubscribe = host.commands.subscribe(() => {
-    const command = host.commands.resolve(name, [], args);
+    const command = moved() ? undefined : host.commands.resolve(name, [], args);
     if (command !== undefined) {
       done(command);
     }
   });
+  let finished = false;
   function done(command: Command | undefined) {
+    if (finished) {
+      return;
+    }
+    finished = true;
     clearTimeout(timer);
+    unwatch();
     unsubscribe();
     resolve(command);
   }

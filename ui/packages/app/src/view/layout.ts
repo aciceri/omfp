@@ -106,6 +106,17 @@ export function containsWidget(tree: LayoutTree, names: readonly string[]): bool
 }
 
 /**
+ * Whether a `tabs` container of `tree` (`tree` itself included) holds a widget of `names`: a reveal of it is done only
+ * once that container selected the tab holding it (UI-274).
+ */
+export function tabsHold(tree: LayoutTree, names: readonly string[]): boolean {
+  if (tree.kind === "widget") {
+    return false;
+  }
+  return tree.kind === "tabs" ? containsWidget(tree, names) : tree.children.some((child) => tabsHold(child, names));
+}
+
+/**
  * Each child's identity among its siblings: its widget instance (the `instance` prop, else the reference) or its
  * container kind, numbered among equal siblings (`omfp:changes#0`). A path is a position, so a tab closed before a
  * sibling would move it (UI-375); this key stays: the renderer keys and names tabs by it, and a close finds its node

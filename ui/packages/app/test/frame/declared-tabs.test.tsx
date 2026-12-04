@@ -1,12 +1,14 @@
 /**
  * L4: closing a tab the init files declare hides it in this window only (UI-1130), the ways it comes back (UI-1131,
- * UI-1132), and the mark of a view with live changes (UI-1133), over a fake client.
+ * UI-1132), reveals selecting every tab around their widget (UI-274), and the mark of a view with live changes
+ * (UI-1133), over a fake client.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ViewsState } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useSyncExternalStore } from "react";
 import { Frame } from "../../src/frame/frame.tsx";
 import { runRequested } from "../../src/frame/window-requests.tsx";
 import {
@@ -39,6 +41,32 @@ function Todos() {
   return <p>todos</p>;
 }
 
+/** Whether `omfp:slow` registers `slow.ping` (a widget whose command comes late), with its listeners. */
+const gate = { open: false, listeners: new Set<() => void>() };
+function openGate() {
+  gate.open = true;
+  for (const listener of gate.listeners) {
+    listener();
+  }
+}
+function subscribeGate(listener: () => void) {
+  gate.listeners.add(listener);
+  return () => gate.listeners.delete(listener);
+}
+function SlowCommand() {
+  useCommand({ id: "slow.ping", title: "Ping", run: (args) => void pings.push(["slow", ...args]) });
+  return null;
+}
+function Slow() {
+  const open = useSyncExternalStore(subscribeGate, () => gate.open);
+  return (
+    <>
+      <p>slow</p>
+      {open && <SlowCommand />}
+    </>
+  );
+}
+
 const STUBS: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:header", stub("header")],
   ["omfp:chat", stub("chat")],
@@ -46,6 +74,7 @@ const STUBS: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:changes", stub("changes")],
   ["omfp:activity", stub("activity")],
   ["omfp:todos", Todos],
+  ["omfp:slow", Slow],
   ["omfp:file", stub("file")],
 ]);
 
@@ -71,8 +100,24 @@ const LIVE = {
   },
 };
 
+/** {@link DECLARED} with `work`'s side tabs `Workspace` and a tabs container of `Changes` and `Todos`. */
+const NESTED = {
+  ...DECLARED,
+  views: {
+    ...DECLARED.views,
+    work: {
+      ...WORK,
+      layout: [
+        ...WORK.layout.slice(0, 3),
+        ["tabs", { id: "side" }, "omfp:workspace", ["tabs", {}, "omfp:changes", "omfp:todos"]],
+      ],
+    },
+  },
+};
+
 function setup(views: Partial<ViewsState> = { manifest: DECLARED }) {
   pings.length = 0;
+  gate.open = false;
   const base = testHost(undefined, {
     importer: () => new Promise<unknown>(() => {}),
     reportTimers: new ManualTimers(),
@@ -354,6 +399,71 @@ describe("hidden tabs come back", () => {
     expect(answer).toEqual({ kind: "ran", command: "todos.ping" });
     expect(pings).toEqual([["b"]]);
     expect(tab("Todos").getAttribute("aria-selected")).toBe("true");
+  });
+
+  // spec: UI-1132
+  test("windows.run of a command of a widget in a tab not selected inside another tab not selected selects both", async () => {
+    const test = setup({ manifest: NESTED });
+    expect(tab("Workspace").getAttribute("aria-selected")).toBe("true");
+    let answer: unknown;
+    await act(async () => {
+      answer = await runRequested(test.host, "todos.ping", ["d"], 2000);
+    });
+    expect(answer).toEqual({ kind: "ran", command: "todos.ping" });
+    expect(pings).toEqual([["d"]]);
+    expect(tab("tabs").getAttribute("aria-selected")).toBe("true");
+    expect(tab("Todos").getAttribute("aria-selected")).toBe("true");
+  });
+
+  // spec: UI-1132
+  test("windows.run gives up as unknown when the shown view changes before the command registers", async () => {
+    const both = {
+      ...DECLARED,
+      views: {
+        work: {
+          ...WORK,
+          layout: [
+            ...WORK.layout.slice(0, 3),
+            ["tabs", { id: "side" }, "omfp:workspace", ["omfp:slow", { title: "Slow" }]],
+          ],
+        },
+        other: { title: "Other", layout: "omfp:slow" },
+      },
+    };
+    const test = setup({ manifest: both });
+    let answer: unknown;
+    let running: Promise<unknown> = Promise.resolve();
+    act(() => {
+      running = runRequested(test.host, "slow.ping", ["e"], 2000).then((result) => {
+        answer = result;
+      });
+    });
+    test.flush();
+    await waitFor(() => expect(tab("Slow").getAttribute("aria-selected")).toBe("true"));
+    // The window switches to a view whose own `omfp:slow` registers the command: it must not run there.
+    await act(() => test.host.commands.run("view.switch", ["other"]));
+    act(() => openGate());
+    await act(() => running);
+    expect(answer).toMatchObject({ kind: "not_run", reason: "unknown" });
+    expect(pings).toEqual([]);
+  });
+});
+
+describe("reveals select every tab around their widget", () => {
+  // spec: UI-274
+  test("a reveal of a widget in a tab not selected inside another tab not selected selects both", async () => {
+    const test = setup({ manifest: NESTED });
+    expect(tab("Workspace").getAttribute("aria-selected")).toBe("true");
+    act(() => test.host.window.set(REVEAL_WIDGET, { reference: "omfp:todos", nonce: 1 }));
+    test.flush();
+    await waitFor(() => expect(tab("tabs").getAttribute("aria-selected")).toBe("true"));
+    await waitFor(() => expect(tab("Todos").getAttribute("aria-selected")).toBe("true"));
+    expect(test.host.window.get(REVEAL_WIDGET)).toBeUndefined();
+    // Done: the user's choice inside stays when the outer tab is left and selected again.
+    await test.user.click(tab("Changes"));
+    await test.user.click(tab("Workspace"));
+    await test.user.click(tab("tabs"));
+    expect(tab("Changes").getAttribute("aria-selected")).toBe("true");
   });
 });
 

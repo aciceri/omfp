@@ -63,8 +63,9 @@ changes replace it (`null` without any).
   `windows.run` of a command named `<widget>.<…>` (e.g. `viewer.open`), which shows the tab, waits for the
   widget to register the command and runs it. `windows.state` lists such tabs per view as `hiddenTabs`.
 - **A tab not selected** pauses its widget: its commands are not registered until it shows. `windows.run` of a
-  command named `<widget>.<…>` of a widget of the shown view in such a tab selects the tab, waits (up to 3 s) for the
-  widget to register the command and runs it, so a script can run `viewer.open` while a file tab is selected.
+  command named `<widget>.<…>` of a widget of the shown view in such a tab selects the tab (and every tab around it),
+  waits (up to 3 s) for the widget to register the command and runs it, so a script can run `viewer.open` while a
+  file tab is selected. If the window shows another workspace, thread or view meanwhile, it answers `unknown` instead.
 - **A live tab** (`views.mount`, `:widget add`, `views.set`) closes for every window, as a live change; the toast's
   Undo puts it back.
 - Declare a widget in `.omfp/init.ts` when scripts or other windows rely on it being there.
@@ -90,5 +91,6 @@ views.unmount { id: "preview" }
 
 ## Reveals
 
-`REVEAL_WIDGET` (omfp://docs/sdk) shows a widget: the view's tab holding it is selected; a view without it opens it as
-a closable tab of the `main` slot after the open files; only a view without a `main` slot floats it in a panel.
+`REVEAL_WIDGET` (omfp://docs/sdk) shows a widget: the view's tabs holding it are selected, nested ones included.
+A view without it opens it as a closable tab of the `main` slot after the open files;
+only a view without a `main` slot floats it in a panel.

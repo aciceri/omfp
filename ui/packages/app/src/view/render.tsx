@@ -53,6 +53,7 @@ import {
   type LayoutTree,
   MAIN_SLOT,
   nodeAtKeys,
+  tabsHold,
   widgetsIn,
 } from "./layout.ts";
 import type { WidgetRegistry } from "./resolve.ts";
@@ -208,7 +209,9 @@ function Node({ tree, path, scope }: { tree: LayoutTree; path: string; scope: Sc
  * Selects the tab whose subtree holds the widget of the window's latest reveal request (UI-274), when it arrives; a
  * declared tab this window closed shows again first (UI-1132), unless the request names another workspace than the
  * view's (`workspaceId`), whose widget floats instead (UI-741). `tabs` are the container's own children with their tab
- * ids, `show` shows hidden ones again.
+ * ids, `show` shows hidden ones again. The request stays until the innermost container holding the widget selected its
+ * tab, which then drops it: a container inside a tab not selected (its effects paused) or hidden (not mounted) selects
+ * its own once the outer one showed it, so every tab around the widget ends up selected.
  */
 function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean }>(
   tabs: readonly T[],
@@ -216,7 +219,7 @@ function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean
   show: (tabs: readonly T[]) => void,
   workspaceId: string | undefined,
 ): void {
-  const [request] = useWindowState(REVEAL_WIDGET);
+  const [request, setRequest] = useWindowState(REVEAL_WIDGET);
   const ours = request?.workspaceId === undefined || request.workspaceId === workspaceId;
   const found =
     request === undefined ? undefined : tabs.find(({ child }) => containsWidget(child, [request.reference]));
@@ -225,6 +228,7 @@ function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean
   const target = found?.id;
   // A boolean, not the tab: its object is new at every render.
   const hidden = found?.hidden === true;
+  const innermost = request !== undefined && found !== undefined && !tabsHold(found.child, [request.reference]);
   useEffect(() => {
     const tab = latest.current.found;
     if (request !== undefined && target !== undefined) {
@@ -232,8 +236,11 @@ function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean
         latest.current.show([tab]);
       }
       latest.current.select(target);
+      if (ours && innermost) {
+        setRequest((current) => (current === request ? undefined : current));
+      }
     }
-  }, [request, target, hidden, ours]);
+  }, [request, target, hidden, ours, innermost, setRequest]);
 }
 
 /**

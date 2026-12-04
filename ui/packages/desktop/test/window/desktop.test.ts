@@ -92,10 +92,12 @@ test("a second window reuses the background daemon that outlives the first", asy
   // DMN-180, DMN-181: neither the log nor its directory are open to others.
   expect(statSync(data).mode & 0o777).toBe(0o700);
   expect(statSync(join(data, "daemon.log")).mode & 0o777).toBe(0o600);
-  // DMN-128: this test has no session bus.
-  await until("the tray's note", () =>
-    readFileSync(join(data, "daemon.log"), "utf8").includes("omfp daemon: no tray icon: no session bus"),
-  );
+  // DMN-128: this test has no session bus, which Linux says in the log; macOS has its menu bar item, and says nothing.
+  if (LINUX) {
+    await until("the tray's note", () =>
+      readFileSync(join(data, "daemon.log"), "utf8").includes("omfp daemon: no tray icon: no session bus"),
+    );
+  }
   // UI-004: the URL a browser opens on the same daemon; with the token only on a terminal, not this pipe (DMN-181).
   const url = `omfp desktop: http://${listen}/ (add #token=<token> from ${join(data, "token")})`;
   expect(first.stdout).toContain(url);

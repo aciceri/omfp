@@ -120,11 +120,14 @@ jobs:
           STATE: pending
         run: gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$STATE" -f context="macOS (ci/macos)" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/dev-shell
+      - id: shell
+        uses: ./.github/actions/dev-shell
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - run: nix develop -c just test-desktop
-      - run: nix develop -c just package
+      # Whatever the tests' result: one run of the costly runner reports both.
+      - if: ${{ !cancelled() && steps.shell.outcome == 'success' }}
+        run: nix develop -c just package
       - if: always() && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}

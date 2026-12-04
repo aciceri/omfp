@@ -33,7 +33,8 @@ export function temporary(): { path: string; dispose(): void } {
 
 /**
  * The environment of a shell process in `home`: on Linux the file's virtual display, never the user's display,
- * session bus or places; on macOS the user's session, a home of its own.
+ * session bus or places; on macOS the user's session, a home of its own (`CFFIXED_USER_HOME` too: Cocoa, so Chromium's
+ * home and Downloads folder, reads the user database rather than `HOME`).
  */
 export function isolated(home: string, extra: Record<string, string> = {}): Record<string, string> {
   const {
@@ -45,7 +46,7 @@ export function isolated(home: string, extra: Record<string, string> = {}): Reco
     ...rest
   } = process.env;
   const common = { HOME: home, OMFP_DAEMON_BIN: process.env.OMFP_DAEMON_BIN ?? DAEMON };
-  if (!LINUX) return { ...(rest as Record<string, string>), ...common, ...extra };
+  if (!LINUX) return { ...(rest as Record<string, string>), ...common, CFFIXED_USER_HOME: home, ...extra };
   if (display === undefined) throw new Error("no virtual display: call onVirtualDisplay() in the test file");
   const run = join(home, "run");
   mkdirSync(run, { recursive: true, mode: 0o700 });

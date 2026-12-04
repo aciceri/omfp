@@ -15,7 +15,7 @@ import {
   readToken,
 } from "./daemon.ts";
 
-/** Client name announced in `system.hello`, recorded as provenance (PRT-033). */
+/** Client name announced in `system.hello`, recorded as provenance. */
 export const CLIENT_NAME = "omfp/cli";
 /** The protocol version spoken (PRT-004). */
 export const PROTOCOL_VERSION = 1;

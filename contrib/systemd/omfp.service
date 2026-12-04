@@ -2,6 +2,9 @@
 # with their own omfp in ExecStart (home-manager: the flake's module, ENV-066). Elsewhere copy it to
 # ~/.config/systemd/user/, put the path of your omfp in ExecStart, then `systemctl --user enable --now omfp`.
 # Upgrades: `systemctl --user restart omfp`. The log is in the journal.
+# Its places follow XDG_DATA_HOME and XDG_CONFIG_HOME of the user manager's environment (else ~/.local/share/omfp and
+# ~/.config/omfp): when your session sets them, import them (`systemctl --user import-environment XDG_DATA_HOME
+# XDG_CONFIG_HOME`) or add `Environment=` lines here, so the daemon and `omfp desktop` agree.
 [Unit]
 Description=omfp daemon
 Documentation=https://github.com/aciceri/omfp

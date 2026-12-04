@@ -8,9 +8,14 @@ omfp call <method> [<params JSON> | -] [--connect <url>] [--token <token>] [--da
 ```
 
 It connects to the daemon's WebSocket (`/api/ws`), says `system.hello` with the owner's token, calls the one method and
-prints its result as one line of JSON on stdout (`--pretty` indents it). Without options it reaches the local daemon
-on `127.0.0.1:7420` with the token in `~/.local/share/omfp/token`; `--connect` names another daemon (`http(s)://`,
+prints its result as one line of JSON on stdout (`--pretty` indents it). Without options it reaches `$OMFP_URL` with
+`$OMFP_TOKEN` when they are set, else the local daemon on `127.0.0.1:7420` with the token in the data directory's
+`token` file (`$XDG_DATA_HOME/omfp`, else `~/.local/share/omfp`); `--connect` names another daemon (`http(s)://`,
 `ws(s)://` or `host:port`), `--token` gives the token, `--data-dir` the data directory holding the token file.
+
+Inside omfp, the commands of jobs (`ctx.jobs.define` commands, `jobs.start`, an agent's background jobs) and of
+terminals run with `OMFP_URL` (the daemon's `http://<host>:<port>`) and `OMFP_TOKEN` set: `omfp call` there reaches
+the daemon that started them with no options.
 
 - Params are one JSON argument (default `{}`); `-` reads them from stdin, so a script never has to quote JSON in a
   shell word: `jq -n --arg t "$TITLE" '{title: $t, body: "done"}' | omfp call notify.send -`.

@@ -10,6 +10,9 @@
 }:
 let
   cfg = config.services.omfp;
+  # DMN-1410: with home-manager's XDG directories, the daemon keeps its places where the session's omfp looks for them
+  # (`omfp desktop`, `omfp call`): the unit's environment would otherwise lack the variables the session sets.
+  xdg = config.xdg or { };
 in
 {
   options.services.omfp = {
@@ -61,6 +64,10 @@ in
         );
         Restart = "on-failure";
         RestartSec = 2;
+        Environment = lib.optionals (xdg.enable or false) [
+          "XDG_DATA_HOME=${xdg.dataHome}"
+          "XDG_CONFIG_HOME=${xdg.configHome}"
+        ];
         # SIGTERM to the daemon alone (with the tray, to omfp, which passes it on): it stops its workers and jobs
         # itself.
         KillMode = "mixed";

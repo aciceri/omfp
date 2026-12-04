@@ -9,7 +9,7 @@
  * its init's `agentDir` (DMN-1275). With `legacyAgentDir`, the MCP sign-ins found there are imported once, after the
  * data directory is claimed (DMN-1276).
  *
- * `stop` (DMN-005, DMN-370) refuses new connections and closes the open ones, then stops the kernel: its features hear
+ * `stop` (DMN-1120, DMN-1071) refuses new connections and closes the open ones, then stops the kernel: its features hear
  * it first (the threads whose turn it cuts are marked interrupted, jobs are killed), every host stops for good, and
  * once the jobs' processes ended (a SIGKILL 2 s after the SIGTERM at most) the store closes. A second `stop` waits for
  * the first.
@@ -30,13 +30,14 @@ import { hostAllowed, originAllowed, serveHttp } from "./http.ts";
 import { secret } from "./ids.ts";
 import { Kernel } from "./kernel.ts";
 import { claimDataDir, type DataDirClaim } from "./ownership.ts";
+import { scriptVariables } from "./script-env.ts";
 import type { HostTiming } from "./workspaces.ts";
 
 /** The largest frame a client may send (`omfp_protocol::MAX_FRAME_BYTES`). */
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 /** What a client may have buffered before its topics are dropped with `resync_required`. */
 const OUTBOUND_LIMIT_BYTES = 8 * 1024 * 1024;
-/** Connections that may wait for their `system.hello` at once; further upgrades get `503` (DMN-184). */
+/** Connections that may wait for their `system.hello` at once; further upgrades get `503` (PRT-001). */
 const UNAUTHENTICATED_CONNECTIONS = 64;
 
 const DEFAULT_TIMING: HostTiming = { deadlineMs: 10_000, heartbeatMs: 2_000, maxRestarts: 3, restartWindowMs: 60_000 };
@@ -250,7 +251,7 @@ function serve(
       if (!originAllowed(request.headers.get("origin"), request.headers.get("host"), allowedOrigins)) {
         return new Response("origin not allowed", { status: 403 });
       }
-      // A connection holds its permit until `system.hello` checked its token or it closes (DMN-184).
+      // A connection holds its permit until `system.hello` checked its token or it closes (PRT-001).
       if (unauthenticated >= maxUnauthenticated) {
         return new Response("too many connections waiting for system.hello", { status: 503 });
       }
@@ -297,6 +298,7 @@ function serve(
   // The hosts (workers of this process, started from here on) reach the relay with it (`@omfp/browser`'s
   // `connect: "desktop"`); process-wide like PI_OFFLINE.
   process.env.OMFP_DESKTOP_CDP = cdpUrl;
+  kernel.setScriptEnv(scriptVariables(hostname, server.port ?? 0, token));
   kernel.start();
   return {
     url: `ws://${host}:${server.port}/api/ws`,

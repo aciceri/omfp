@@ -35,8 +35,9 @@ in JavaScript; never design something only the human UI can reach.
   row style in `docs/specs/README.md`; implementation detail goes in the module's doc comment.
 - No new dependencies without a reason. No placeholder stubs; in the desktop shell no `Box::leak` and no `unwrap()` in
   non-test code where an error can be returned.
-- Places: omfp keeps its data in `~/.local/share/omfp`, its workspaces root in `~/.omfp` and its config in
-  `~/.config/omfp` (`init.ts`, `theme.css`), port 7420 (D-40). Tests use temporary directories, never these.
+- Places: omfp keeps its data in `$XDG_DATA_HOME/omfp` (else `~/.local/share/omfp`), its workspaces root in `~/.omfp`
+  and its config in `$XDG_CONFIG_HOME/omfp` (else `~/.config/omfp`: `init.ts`, `theme.css`), port 7420 (D-40). Tests
+  use temporary directories, never these.
 
 ## Commands (always inside the dev shell)
 

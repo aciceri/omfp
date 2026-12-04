@@ -101,6 +101,13 @@ test("input reaches the program and its output comes back on the terminal's topi
   expect(outputOf(terminal.id).toString()).toContain("xterm-256color truecolor");
 });
 
+// spec: DMN-1411
+test("a terminal's program gets the daemon's URL and token", async () => {
+  const terminal = await start(`printf 'url=%s token=%s\\n' "$OMFP_URL" "$OMFP_TOKEN"`);
+  await follow(terminal.id);
+  await outputHolds(terminal.id, `url=http://127.0.0.1:${daemon.daemon.port} token=${daemon.daemon.token}`);
+});
+
 // spec: TRM-101
 test("bytes that are not UTF-8 survive in both directions", async () => {
   const terminal = await start(`stty raw -echo; head -c 3 | od -An -tx1; printf '\\377\\376'`);

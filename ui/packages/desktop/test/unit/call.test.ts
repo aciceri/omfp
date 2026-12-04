@@ -30,10 +30,17 @@ interface Run {
   stderr: string;
 }
 
-/** Runs `omfp <args>` with `stdin` on its standard input and HOME in the temporary directory. */
-async function omfp(args: string[], stdin = ""): Promise<Run> {
+/** Runs `omfp <args>` with `stdin` on its standard input, HOME in the temporary directory and `env` added. */
+async function omfp(args: string[], stdin = "", env: Record<string, string> = {}): Promise<Run> {
+  const {
+    XDG_DATA_HOME: _data,
+    XDG_CONFIG_HOME: _config,
+    OMFP_URL: _url,
+    OMFP_TOKEN: _token,
+    ...inherited
+  } = process.env;
   const child = spawn(process.execPath, [CLI, ...args], {
-    env: { ...process.env, HOME: join(dir, "home") },
+    env: { ...inherited, HOME: join(dir, "home"), ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stdout = "";
@@ -98,7 +105,7 @@ test("omfp call takes its params as one JSON argument or, with -, from stdin", a
   expect(listed).toContain("from stdin");
 });
 
-// spec: DMN-1302
+// spec: DMN-1412
 test("omfp call reads the token from the data directory's token file without --token", async () => {
   const dataDir = join(dir, "data");
   mkdirSync(dataDir, { recursive: true });
@@ -114,6 +121,30 @@ test("omfp call reads the token from the data directory's token file without --t
   const byHome = await omfp(["call", "workspaces.list", `--connect=${daemon.daemon.url}`]);
   expect(byHome.stderr).toBe("");
   expect(byHome.status).toBe(0);
+});
+
+// spec: DMN-1410
+test("omfp call reads the token file of $XDG_DATA_HOME/omfp", async () => {
+  const data = join(dir, "xdg-data");
+  mkdirSync(join(data, "omfp"), { recursive: true });
+  writeFileSync(join(data, "omfp", "token"), daemon.daemon.token);
+  const run = await omfp(["call", "workspaces.list", "--connect", daemon.daemon.url], "", { XDG_DATA_HOME: data });
+  expect(run.stderr).toBe("");
+  expect(run.status).toBe(0);
+});
+
+// spec: DMN-1412
+test("omfp call reaches OMFP_URL with OMFP_TOKEN without options; --connect takes no OMFP_TOKEN", async () => {
+  const url = `http://127.0.0.1:${daemon.daemon.port}`;
+  const env = { OMFP_URL: url, OMFP_TOKEN: daemon.daemon.token };
+  const run = await omfp(["call", "workspaces.list"], "", env);
+  expect(run.stderr).toBe("");
+  expect(run.status).toBe(0);
+  expect(JSON.parse(run.stdout)).toEqual(await direct("workspaces.list", {}));
+  // A daemon named by --connect is not OMFP_URL's: its token comes from --token or the token file.
+  const other = await omfp(["call", "workspaces.list", "--connect", url, "--data-dir", join(dir, "none")], "", env);
+  expect(other.status).toBe(3);
+  expect(other.stderr).toContain("token file");
 });
 
 // spec: DMN-1303

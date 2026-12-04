@@ -1,7 +1,8 @@
 /**
  * `omfp call <method> [<params JSON> | -]` (DMN-1300..DMN-1304): one protocol method on a daemon, for scripts outside
- * omfp. It reaches the daemon as `omfp theme set` does ({@link resolveTarget}: `--connect`, else the local daemon on
- * 127.0.0.1:7420; `--token`, else the data directory's token file), says `system.hello`, sends the one request and
+ * omfp. It reaches the daemon as `omfp theme set` does ({@link resolveTarget}: `--connect`, else `OMFP_URL`, else the
+ * local daemon on 127.0.0.1:7420; `--token`, else `OMFP_TOKEN` unless `--connect` names the daemon, else the data
+ * directory's token file; DMN-1411: a job's command gets both from the daemon), says `system.hello`, sends the one request and
  * prints its result as JSON on stdout (compact, `--pretty` indented). Failures go to stderr with an exit status per
  * kind ({@link EXIT}).
  */
@@ -30,9 +31,14 @@ Calls one protocol method on an omfp daemon and prints its result as JSON on std
 
   <method>             a protocol method, e.g. threads.list, notify.send, threads.create
   <params JSON>        its params as one JSON argument; \`-\` reads them from stdin; default {}
-  --connect <url>      the daemon (http(s)://, ws(s)://, host:port); default: the local one on 127.0.0.1:7420
-  --token <token>      its access token; default: the token file of the data directory
-  --data-dir <dir>     the data directory holding the token file; default: ~/.local/share/omfp
+  --connect <url>      the daemon (http(s)://, ws(s)://, host:port); default: $OMFP_URL, else the local one on
+                       127.0.0.1:7420
+  --token <token>      its access token; default: $OMFP_TOKEN (without --connect), else the token file of the data
+                       directory
+  --data-dir <dir>     the data directory holding the token file; default: $XDG_DATA_HOME/omfp, else
+                       ~/.local/share/omfp
+
+The commands of omfp's jobs and terminals get OMFP_URL and OMFP_TOKEN, so \`omfp call\` there reaches their daemon.
   --pretty             indent the JSON (compact, one line, by default)
   --timeout <seconds>  give up after this long (default: wait for the answer)
 
@@ -49,9 +55,12 @@ export interface CallIo {
   stdout(text: string): void;
   stderr(text: string): void;
   stdin(): Promise<string>;
+  /** The environment: `OMFP_URL` and `OMFP_TOKEN` (DMN-1412); default none. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 const processIo: CallIo = {
+  env: process.env,
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),
   stdin: async () => {
@@ -115,6 +124,11 @@ function parse(args: string[]): Parsed | "help" {
   return { method, params, values, pretty };
 }
 
+/** `value` unless it is empty. */
+function nonEmpty(value: string | undefined): string | undefined {
+  return value === undefined || value === "" ? undefined : value;
+}
+
 /** The params of `text` (`-`: stdin), parsed as JSON. */
 async function readParams(text: string | undefined, io: CallIo): Promise<unknown> {
   if (text === undefined) return {};
@@ -142,12 +156,15 @@ async function callOnce(
   params: unknown,
   deadline: Promise<never>,
   resolve: typeof resolveTarget,
+  env: Readonly<Record<string, string | undefined>>,
 ): Promise<unknown> {
   let target: Target;
   let connection: Connection;
   try {
-    const connect = parsed.values.get("connect");
-    const token = parsed.values.get("token");
+    const given = parsed.values.get("connect");
+    // A job's command reaches its daemon without options (DMN-1412); `OMFP_TOKEN` is that daemon's, not `--connect`'s.
+    const connect = given ?? nonEmpty(env.OMFP_URL);
+    const token = parsed.values.get("token") ?? (given === undefined ? nonEmpty(env.OMFP_TOKEN) : undefined);
     const dataDir = parsed.values.get("data-dir");
     // Finding the local daemon probes it: the deadline bounds that too.
     target = await Promise.race([
@@ -205,7 +222,7 @@ export async function call(
     }
     // The deadline runs from the start: params on a stdin that never ends count against it too.
     const params = await Promise.race([readParams(parsed.params, io), deadline]);
-    const result = await callOnce(parsed, params, deadline, resolve);
+    const result = await callOnce(parsed, params, deadline, resolve, io.env ?? {});
     io.stdout(`${JSON.stringify(result ?? null, null, parsed.pretty ? 2 : undefined)}\n`);
     return EXIT.ok;
   } catch (error) {

@@ -14,6 +14,7 @@ import type { CreatedBy, JobInfo, JobOutput, JobRuns, JobsState, JobView, RunInf
 import { type Registry, WorkspaceNotices } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
+import { LAUNCH_ENV } from "../kernel/script-env.ts";
 import { RpcFailure } from "../rpc.ts";
 import { backgroundJob, followAgentJobs } from "./jobs/agents.ts";
 import { systemClock } from "./jobs/clock.ts";
@@ -43,7 +44,7 @@ const READY_MAX_MS = 3_600_000;
  * that wait for a thread to be done (`subagents`).
  */
 export interface AgentJobs {
-  /** The running jobs the agent of `threadId` started, as runs (PRT-208). */
+  /** The running jobs the agent of `threadId` started, as runs (DMN-1075). */
   running(threadId: string): RunInfo[];
   /** How many of its ended jobs have their end on its way to it: told to its host, not in its transcript yet. */
   unread(threadId: string): number;
@@ -65,6 +66,8 @@ export function install(k: KernelContext): void {
   const engine = new JobEngine(
     (name, state, apply, capacity) => k.topics.log(name, state, apply, capacity),
     () => clock.now(),
+    // The environment the daemon started with, and how to reach it (DMN-1411).
+    () => ({ ...LAUNCH_ENV, ...k.scriptEnv() }),
   );
   const store = new RunStore(k.store);
   const interrupted = store.recover(clock.now());
@@ -78,7 +81,7 @@ export function install(k: KernelContext): void {
   /** Threads whose next removal keeps their agent's jobs. */
   const kept = new Set<string>();
   // DMN-162, AGT-325: a cascade stop or a deletion takes the jobs the thread's agent started; a plain stop leaves them,
-  // and so does a deletion with `jobs: "keep"` (PRT-208).
+  // and so does a deletion with `jobs: "keep"` (DMN-1075).
   k.threads.onStopped((thread, how) => {
     const keep = how === "remove" && kept.delete(thread.id);
     if (how !== "stop" && !keep) engine.killStartedBy([thread.id]);
@@ -121,7 +124,7 @@ export function install(k: KernelContext): void {
       k.log(`jobs: cannot tear down the jobs of workspace ${workspace.name}: ${String(error)}`);
     });
   });
-  // Shutdown waits for the killed processes to end (DMN-005): a job ignoring SIGTERM gets its SIGKILL, and runs end
+  // Shutdown waits for the killed processes to end (DMN-1121): a job ignoring SIGTERM gets its SIGKILL, and runs end
   // in the store before it closes.
   k.onStop(() => {
     declared.close();
@@ -251,7 +254,7 @@ export function install(k: KernelContext): void {
   }
 }
 
-/** Who started a run by hand (PRT-201). */
+/** Who started a run by hand (DMN-330). */
 function starter(call: CallContext): CreatedBy {
   return call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" };
 }

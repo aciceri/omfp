@@ -361,7 +361,7 @@ export type HttpHandler = (request: Request, rest: string) => Response | Promise
 
 /** HTTP routes of features. */
 export interface HttpRoutes {
-  /** `/widgets/<key>`: where windows load widget modules (DMN-084); the key is secret and new at every start. */
+  /** `/widgets/<key>`: where windows load widget modules (DMN-972); the key is secret and new at every start. */
   readonly widgetBase: string;
   /** `/files/<key>`: where windows load raw workspace files (DMN-250); the key is secret and new at every start. */
   readonly fileBase: string;
@@ -387,8 +387,13 @@ export interface KernelContext {
   readonly options: Readonly<DaemonOptions>;
   log(line: string): void;
   /**
+   * `OMFP_URL` and `OMFP_TOKEN` for the commands of jobs and terminals (DMN-1411), once the daemon listens; none
+   * before.
+   */
+  scriptEnv(): Record<string, string>;
+  /**
    * Calls `listener` when the daemon stops, before its hosts stop; the store closes once every promise a listener
-   * returned settled (a job's processes ending, DMN-005).
+   * returned settled (a job's processes ending).
    */
   onStop(listener: () => void | Promise<void>): void;
 }

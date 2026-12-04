@@ -343,6 +343,33 @@ describe("omfp:header", () => {
     expect(client.callsTo("threads.unarchive")).toHaveLength(1);
   });
 
+  // spec: UI-1241, UI-1242
+  test("a thread with a tool list shows a small tools chip whose kit tooltip lists them; every tool: none", async () => {
+    const test = setup(thread("t1", "checkout", "w1", { tools: ["read", "bash"] }));
+    const chip = screen.getByTestId("thread-tools");
+    expect(chip.textContent).toBe("2 tools");
+    expect(chip.getAttribute("aria-label")).toBe("Only these tools: read, bash");
+    expect(chip.getAttribute("tabindex")).toBe("0");
+    for (let step = 0; step < 20 && document.activeElement?.getAttribute("data-testid") !== "thread-tools"; step++) {
+      await test.user.tab();
+    }
+    expect(document.activeElement?.getAttribute("data-testid")).toBe("thread-tools");
+    expect((await screen.findByTestId("thread-tools-tip")).textContent).toBe("Only these tools: read, bash");
+    act(() => {
+      test.client.indexEvents({ kind: "thread_upserted", thread: thread("t1", "checkout", "w1", { tools: [] }) });
+      test.flush();
+    });
+    expect(screen.getByTestId("thread-tools").textContent).toBe("no tools");
+    expect(screen.getByTestId("thread-tools").getAttribute("aria-label")).toBe(
+      "No tools: this thread's agent can use no tool",
+    );
+    act(() => {
+      test.client.indexEvents({ kind: "thread_upserted", thread: thread("t1", "checkout", "w1") });
+      test.flush();
+    });
+    expect(screen.queryAllByTestId("thread-tools").length).toBe(0);
+  });
+
   // spec: UI-1052
   test("an approval mode other than yolo shows as a chip beside the model, following the summary", async () => {
     const test = setup(thread("t1", "checkout", "w1", { approvalMode: "always-ask" }));
@@ -421,22 +448,6 @@ describe("omfp:header", () => {
     }
   });
 
-  // spec: UI-349
-  test("the held-back restart shows named by its reasons; a refusal is an error toast", async () => {
-    expect(setup().view.container.querySelector("[data-testid=restart-pending]")).toBeNull();
-    cleanup();
-    const { client, host, user } = setup(thread("t1", "checkout", "w1", { restartPending: ["login"] }));
-    const reload = screen.getByTestId("restart-pending");
-    expect(reload.textContent).toBe("Restart to load new models");
-    await user.click(reload);
-    const [reconnect] = client.callsTo("thread.mcp_reconnect");
-    expect(reconnect?.params).toEqual({ threadId: "t1" });
-    reconnect?.reject(new Error("busy: the turn has not settled"));
-    await waitFor(() =>
-      expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["busy: the turn has not settled"]),
-    );
-  });
-
   // spec: UI-388
   test("a start that failed for want of a login offers Log in beside Restart; another failure does not", async () => {
     const noDefault =
@@ -463,7 +474,7 @@ describe("omfp:header", () => {
     const base = testHost();
     answer(base.client);
     base.client.answers.set("auth.models", () => ({ models: [opus] }));
-    base.client.answers.set("thread.session", () => ({ sessionModel: "anthropic/claude-opus-5-5" }));
+    base.client.answers.set("thread.session", () => ({ model: "anthropic/claude-opus-5-5" }));
     base.host.window.set(SELECTED_THREAD, "t1");
     const { client, host, flush } = renderWithHost(<HeaderWidget />, base);
     client.connected();

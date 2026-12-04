@@ -93,6 +93,27 @@ test("thread.mcp_reconnect reconnects in the running session and answers the ser
   expect(unknown.ok ? undefined : unknown.error.code).toBe("not_found");
 });
 
+// spec: PRT-432, DMN-1093
+test("thread.mcp_reconnect keeps the session running and starts a stopped thread's", async () => {
+  const before = socket.frames.length;
+  const restarted = () =>
+    socket.frames
+      .slice(before)
+      .some(
+        (frame) =>
+          frame.type === "event" &&
+          frame.topic === `thread/${threadId}` &&
+          JSON.stringify(frame.event).includes('"state":"running"'),
+      );
+  resultOf(await socket.request("thread.mcp_reconnect", { threadId }));
+  expect(restarted()).toBe(false);
+
+  resultOf(await socket.request("thread.stop", { threadId }));
+  const listed = resultOf(await socket.request("thread.mcp_reconnect", { threadId })) as McpServers;
+  expect(listed.running).toBe(true);
+  expect(listed.servers.find((server) => server.name === "fixture")).toMatchObject({ state: "connected", tools: 2 });
+});
+
 /** The thread's servers once `check` holds for them. */
 async function serversWhen(what: string, check: (servers: McpServers) => boolean): Promise<McpServers> {
   const polled = async () => {

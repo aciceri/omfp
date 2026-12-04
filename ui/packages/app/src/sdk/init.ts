@@ -67,11 +67,10 @@ export interface InitContext {
   readonly workspaceId: string | undefined;
   /** `views.json` as on the `views/<id>` topic; `undefined` before it arrives. */
   readonly manifest: unknown;
-  readonly manifestError: string | null | undefined;
   readonly folders: readonly InitFolder[];
 }
 
-const NO_CONTEXT: InitContext = { workspaceId: undefined, manifest: undefined, manifestError: undefined, folders: [] };
+const NO_CONTEXT: InitContext = { workspaceId: undefined, manifest: undefined, folders: [] };
 
 /** `omfp.views` (UI-267). */
 export interface ViewsApi {
@@ -99,7 +98,7 @@ export interface InitJobs extends JobActions {
   list(): readonly JobView[];
   /** The job named `name` of {@link InitJobs.list}. */
   get(name: string): JobView | undefined;
-  /** Why its `jobs.json` is refused; `null` when valid, absent or not known yet. */
+  /** Why its job declarations are refused; `null` when valid, absent or not known yet. */
   readonly error: string | null;
 }
 
@@ -130,7 +129,7 @@ export interface InitApi {
   composer(part: ComposerPart): () => void;
   /** Registers a command for the keymap and the `:` line; returns its removal. */
   command(command: InitCommand): () => void;
-  /** Binds keys over the defaults, `[keymap]` and `.omfp/keymap.json`; returns the removal of these bindings. */
+  /** Binds keys over the defaults, the daemon's settings and the workspace's `ctx.keys.bind`; returns the removal of these bindings. */
   bind(bindings: InitBinding | readonly InitBinding[]): () => void;
   /**
    * Adds items to the context menus on `on` (`message`, `file`, `thread`): registered commands by id or alias, or
@@ -502,9 +501,9 @@ export class InitFiles {
           if (name !== "views.json") {
             throw new Error(text.views.loadOnly(String(name)));
           }
-          const { manifest, manifestError } = this.#context;
+          const { manifest } = this.#context;
           run.readManifest = manifest;
-          return InitViews.load(manifest, manifestError, run.file);
+          return InitViews.load(manifest, run.file);
         },
         use: (views) => {
           if (!(views instanceof InitViews)) {
@@ -603,11 +602,10 @@ export class InitFiles {
     if (used === undefined && transforms.length === 0) {
       return undefined;
     }
-    const { manifestError } = this.#context;
     // Views a file used are those of the manifest it read: until it runs again with a new one, the frame shows
     // `views.json`'s own, so the window never mixes views of two manifests.
     const manifest = used === undefined ? this.#context.manifest : owner.readManifest;
-    let views = used ?? InitViews.load(manifest, manifestError, "user");
+    let views = used ?? InitViews.load(manifest, "user");
     for (const { file, transform } of transforms) {
       // Each transform changes a copy, so one that throws halfway changes nothing.
       const given = InitViews.copy(views, file);

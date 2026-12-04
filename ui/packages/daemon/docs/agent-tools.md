@@ -68,7 +68,8 @@ To know whether a server starts, `omfp_call mcp.test { workspaceId, name? }` sta
 needed), lists its tools and stops it: each tested server is `connected` with `toolNames`, or `failed` with the error
 and the end of a stdio server's stderr (`timeoutSeconds`, default the entry's `timeout`, else 60).
 `thread.mcp_servers` reports what a running thread's session made of them: `connecting`, `connected` with the tool
-count, or `failed`.
+count, or `failed`. A server whose connection drops is reconnected by the thread on its own, after 1 s, then waits
+doubling up to 30 s: `failed` with the error between attempts, `connecting` during one.
 
 ## Before a tool call: `tool/before`
 
@@ -121,4 +122,21 @@ const { id } = await ctx.call("threads.create", {
   tools: [],
 });
 // Wait for its answer: omfp_thread_wait { threadId: id }, or follow the `thread/<id>` topic.
+```
+
+## Disposable threads: `threads.create { ephemeral: true }`
+
+A thread a script or a job makes for one run can be disposable: `threads.create { …, ephemeral: true }` deletes it,
+with its session, once a run of its agent settled and nothing waits for it. A dialog or card waiting for the user,
+a background job its agent started or a child that still runs keeps it until a later run settled without them. The
+left column does not list it unless it needs the user; `ThreadSummary.ephemeral` marks it. Read its answer before it
+goes: follow the `thread/<id>` topic, or wait with `omfp_thread_wait { threadId }`, which answers before the thread
+is deleted. A prompt job takes `ephemeral: true` too (not with `thread: "reuse"`).
+
+```ts
+await ctx.call("threads.create", {
+  workspace: { id: ctx.omfp.workspaceId },
+  prompt: "Tidy the notes folder and say what you moved.",
+  ephemeral: true,
+});
 ```

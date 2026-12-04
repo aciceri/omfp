@@ -226,7 +226,6 @@ describe("tabs per thread", () => {
     client.viewsEvents("w1", {
       kind: "views_manifest",
       manifest: { ...MANIFEST, panels: { files: ["tabs", { id: "main" }, "omfp:workspace"] } },
-      error: null,
     });
     flush();
     select(test, "t1");
@@ -308,7 +307,7 @@ describe("tabs per thread", () => {
         ...MANIFEST.views,
         work: { ...MANIFEST.views.work, layout: ["row", {}, MANIFEST.views.work.layout[2], ["tabs", {}, ...children]] },
       };
-      client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, views }, error: null });
+      client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, views } });
       flush();
     };
     side("omfp:workspace", "omfp:changes");

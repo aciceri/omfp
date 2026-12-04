@@ -17,7 +17,7 @@ import {
   type Parsed,
   parseLayout,
 } from "./layout.ts";
-import { DEFAULT_MANIFEST } from "./views.ts";
+import { DEFAULT_MANIFEST, resolveViews } from "./views.ts";
 
 /** One keyboard step of a splitter: 5 % of the container. */
 export const RESIZE_STEP = 0.05;
@@ -112,27 +112,25 @@ export function addWidget(layout: LayoutNode, reference: string): LayoutNode {
 
 /** What the views topic says about the workspace's manifest (a `ViewsState`). */
 export interface ManifestSource {
-  /** The valid manifest; `null` or absent without a file (or when it is invalid). */
+  /** The workspace's manifest; `null` or absent without one. */
   readonly manifest?: unknown;
-  /** Why the file is refused; `null` or absent when valid or missing. */
-  readonly error?: string | null;
 }
 
 type JsonObject = Readonly<Record<string, unknown>>;
 
 /**
  * The manifest whose view `viewId` the window changes, with its views and that view: the current manifest, or, for a
- * workspace without `views.json`, the default one. An invalid file is never overwritten: the change is refused until
- * it is fixed.
+ * workspace without one, the default one. A manifest the window finds invalid (AGT-011) is never overwritten: the
+ * change is refused until it is fixed.
  */
 function writtenView(
   source: ManifestSource,
   viewId: string,
 ): Parsed<{ manifest: JsonObject; views: JsonObject; view: JsonObject }> {
-  if (source.error !== undefined && source.error !== null) {
+  const manifest = source.manifest ?? DEFAULT_MANIFEST;
+  if (resolveViews(manifest).error !== undefined) {
     return { ok: false, error: text.invalidManifest };
   }
-  const manifest = source.manifest ?? DEFAULT_MANIFEST;
   const views = isObject(manifest) ? manifest.views : undefined;
   const view = isObject(views) ? views[viewId] : undefined;
   if (!isObject(manifest) || !isObject(views) || !isObject(view) || !Object.hasOwn(view, "layout")) {

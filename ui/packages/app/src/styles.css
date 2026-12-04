@@ -1073,6 +1073,29 @@
     font-size: var(--omfp-fs-2xs);
   }
 
+  /* A thread with a tool list: a small muted wrench before its title (UI-1240); its tooltip lists the tools. */
+  .omfp-threads__tools {
+    display: inline-flex;
+    margin-inline-end: var(--omfp-s1);
+    color: var(--omfp-on-surface-variant);
+    vertical-align: middle;
+  }
+
+  /* Its header chip (UI-1241): muted, focusable for its tooltip, and dropped to the bare wrench on narrow widths. */
+  .omfp-thread-header__tools {
+    color: var(--omfp-on-surface-variant);
+    cursor: default;
+  }
+
+  .omfp-thread-header__tools:focus-visible {
+    outline: var(--omfp-focus-w) solid var(--omfp-focus-color);
+    outline-offset: var(--omfp-focus-off);
+  }
+
+  .omfp-app[data-layout="narrow"] .omfp-thread-header__tools .omfp-chip__label {
+    display: none;
+  }
+
   /* A forked thread's mark before its title (UI-665). */
   .omfp-threads__forked {
     display: inline-flex;

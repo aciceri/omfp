@@ -85,4 +85,4 @@ Props are typed; the table names the main ones.
 | `Dialog` | A modal dialog: `title`, children (or a function of `{ close }`), `isOpen`, `onOpenChange`, `isDismissable`; or inside a `DialogTrigger`. |
 | `ConfirmDialog` | A confirmation step: `isOpen`, `onOpenChange`, `title`, `message`, `confirmLabel`, `onConfirm`, `tone: "danger"`, `busy`, `error`. Use it for every confirmation. |
 | `Popover`, `PopoverDialog` | A non-modal overlay anchored to a trigger; a non-modal dialog in one, inside a `DialogTrigger`. |
-| `Tooltip` | `<TooltipTrigger><Button …/><Tooltip>hint</Tooltip></TooltipTrigger>`. |
+| `Tooltip` | `<TooltipTrigger><Button …/><Tooltip>hint</Tooltip></TooltipTrigger>`; around a mark that is no button, wrap it in `<Focusable>` (it must take a `ref` and a `role`, e.g. `role="img"`). |

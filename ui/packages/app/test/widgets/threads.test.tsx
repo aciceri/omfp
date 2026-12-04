@@ -794,6 +794,29 @@ describe("a fork's row", () => {
   });
 });
 
+describe("a thread with a tool list", () => {
+  // spec: UI-1240, UI-1242
+  test("its row carries a wrench whose tooltip lists the tools, or says there is none; every tool: no mark", () => {
+    setup({
+      ...INDEX,
+      threads: [
+        ...(INDEX.threads ?? []),
+        thread("t4", "reader", "w1", { tools: ["read", "grep"] }),
+        thread("t5", "talker", "w1", { tools: [] }),
+      ],
+    });
+    const marks = screen.getAllByTestId("thread-tools");
+    const byThread = new Map(
+      marks.map((mark) => [mark.closest<HTMLElement>("[data-testid=thread-row]")?.dataset.threadId, mark]),
+    );
+    expect([...byThread.keys()].sort()).toEqual(["t4", "t5"]);
+    expect(byThread.get("t4")?.getAttribute("title")).toBe("Only these tools: read, grep");
+    expect(byThread.get("t4")?.textContent).toBe("Only these tools: read, grep");
+    expect(byThread.get("t5")?.getAttribute("title")).toBe("No tools: this thread's agent can use no tool");
+    expect(byThread.get("t4")?.querySelectorAll("svg").length).toBe(1);
+  });
+});
+
 describe("child threads in the column", () => {
   /** A window whose storage outlives its mounts: a reload. */
   function memoryStorage(): KeyValueStorage {

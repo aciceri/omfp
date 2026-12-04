@@ -57,7 +57,7 @@ describe("add", () => {
 describe("manifest to write", () => {
   // spec: UI-300
   test("without views.json: a new manifest holding the core's default view with the widget", () => {
-    expect(manifestWithWidget({ manifest: null, error: null }, "default", "omfp:transcript")).toEqual({
+    expect(manifestWithWidget({ manifest: null }, "default", "omfp:transcript")).toEqual({
       ok: true,
       value: {
         $schema: "omfp://schemas/views.json",
@@ -92,9 +92,9 @@ describe("manifest to write", () => {
       },
     });
     expect(manifestWithWidget({ manifest }, "gone", "omfp:todos")).toEqual({ ok: false, error: "No view gone" });
-    expect(manifestWithWidget({ manifest: null, error: "views: no view" }, "default", "omfp:chat")).toEqual({
+    expect(manifestWithWidget({ manifest: { views: {} } }, "default", "omfp:chat")).toEqual({
       ok: false,
-      error: "The layout cannot change while .omfp/views.json is invalid: fix the file first",
+      error: "The layout cannot change while the views manifest is invalid: fix it first",
     });
   });
 });
@@ -121,14 +121,14 @@ describe("closing a layout tab", () => {
   // spec: UI-375
   test("without views.json: the default view's canvas, its side tabs' only tab, does not close", () => {
     const changes = manifestWithoutTab(
-      { manifest: null, error: null },
+      { manifest: null },
       "default",
       ["tabs#0", "omfp:canvas#0"],
       widget("omfp:canvas"),
     );
     expect(changes).toEqual({
       ok: false,
-      error: "View default no longer has that tab: .omfp/views.json changed meanwhile",
+      error: "View default no longer has that tab: the views changed meanwhile",
     });
   });
 
@@ -202,16 +202,16 @@ describe("closing a layout tab", () => {
     const todos = widget("omfp:todos", { a: 1 });
     const invalid = {
       ok: false,
-      error: "The layout cannot change while .omfp/views.json is invalid: fix the file first",
+      error: "The layout cannot change while the views manifest is invalid: fix it first",
     } as const;
-    expect(
-      manifestWithoutTab({ manifest: null, error: "views: no view" }, "default", ["tabs#1", "omfp:todos#0"], todos),
-    ).toEqual(invalid);
+    expect(manifestWithoutTab({ manifest: { views: {} } }, "default", ["tabs#1", "omfp:todos#0"], todos)).toEqual(
+      invalid,
+    );
     expect(manifestWithoutTab({ manifest }, "gone", ["tabs#1", "omfp:todos#0"], todos)).toEqual({
       ok: false,
       error: "No view gone",
     });
-    const gone = { ok: false, error: "View work no longer has that tab: .omfp/views.json changed meanwhile" } as const;
+    const gone = { ok: false, error: "View work no longer has that tab: the views changed meanwhile" } as const;
     // A row's cell is no tab, nor is a key no child has; the last tab of a container stays.
     expect(manifestWithoutTab({ manifest }, "work", ["tabs#1"], todos)).toEqual(gone);
     expect(manifestWithoutTab({ manifest }, "work", ["tabs#1", "omfp:tree#0"], todos)).toEqual(gone);

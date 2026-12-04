@@ -18,7 +18,7 @@ export interface JobActions {
   run(name: string): Promise<RunInfo>;
   /** Kills the job's running run (`jobs.kill`); rejects when it runs none. */
   kill(name: string): Promise<void>;
-  /** Sets the job's `enabled` in `.omfp/jobs.json` (`jobs.enable`, PRT-207). */
+  /** Sets the job's `enabled` (`jobs.enable`, PRT-207). */
   enable(name: string, enabled: boolean): Promise<JobView>;
 }
 
@@ -53,7 +53,7 @@ export function jobActions(client: SdkClient, workspaceId: string | undefined): 
 export interface Jobs extends JobActions {
   /** The declared jobs by name; `[]` until the topic's state arrived. */
   readonly jobs: readonly JobView[];
-  /** Why the current `jobs.json` is refused, `null` when it is valid or absent. */
+  /** Why the workspace's job declarations are refused, `null` when they are valid or absent. */
   readonly error: string | null;
   /** The topic's state arrived. */
   readonly loaded: boolean;

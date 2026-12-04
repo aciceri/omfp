@@ -22,7 +22,7 @@ export default function live(omfp: InitApi): () => void {
   document.head.append(style);
   omfp.composer(livePart(client, host));
   // `:mute` (UI-530): Space and the Mute button of the live panel (UI-183), for the `:` line, the phone's commands
-  // sheet (UI-462) and keymap.json.
+  // sheet (UI-462) and key bindings (`ctx.keys.bind`).
   omfp.command({
     id: "live.mute",
     title: text.muteCommand,

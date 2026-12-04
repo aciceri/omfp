@@ -111,23 +111,23 @@ describe("omfp:jobs", () => {
     expect(within(row("watch")).getByTestId("job-last-run").textContent).toBe("");
   });
 
-  // spec: UI-742
-  test("a refused file shows its error above the rows; without jobs an empty state says how; both open jobs.json", async () => {
+  // spec: UI-742, UI-1200
+  test("refused declarations show their error above the rows; without jobs an empty state says how; both open init.ts", async () => {
     const test = setup();
     test.client.jobs("w1", { jobs: [jobView("deploy")], error: "jobs.deploy.schedule: hour: 25 is out of range" });
     test.flush();
     expect(screen.getByTestId("jobs-error").textContent).toContain(
-      "jobs.json is invalid: jobs.deploy.schedule: hour: 25 is out of range",
+      "job declarations refused: jobs.deploy.schedule: hour: 25 is out of range",
     );
     expect(screen.getAllByTestId("job-row")).toHaveLength(1);
     await test.user.click(within(screen.getByTestId("jobs-error")).getByTestId("jobs-open-file"));
-    expect(test.host.window.get(OPEN_FILES).w1?.tabs.map((tab) => tab.path)).toEqual([".omfp/jobs.json"]);
+    expect(test.host.window.get(OPEN_FILES).w1?.tabs.map((tab) => tab.path)).toEqual([".omfp/init.ts"]);
 
     test.client.jobsEvents("w1", { kind: "jobs_set", jobs: [], error: null });
     test.flush();
     const empty = screen.getByTestId("jobs-none");
-    expect(empty.textContent).toContain(".omfp/jobs.json");
-    expect(within(empty).getByTestId("jobs-open-file").textContent).toBe("Open jobs.json");
+    expect(empty.textContent).toContain(".omfp/init.ts with ctx.jobs.define");
+    expect(within(empty).getByTestId("jobs-open-file").textContent).toBe("Open init.ts");
   });
 
   // spec: UI-742
@@ -279,14 +279,14 @@ describe("omfp:jobs", () => {
     expect(test.host.window.get(SELECTED_THREAD)).toBe("t9");
   });
 
-  // spec: UI-742
-  test("another workspace's widget opens that workspace's jobs.json, not the current one's", async () => {
+  // spec: UI-742, UI-1200
+  test("another workspace's widget opens that workspace's init.ts, not the current one's", async () => {
     const test = setup({ workspaceId: "w2" });
     test.client.jobs("w2", { jobs: [], error: "jobs: expected an object" });
     test.flush();
     await test.user.click(within(screen.getByTestId("jobs-error")).getByTestId("jobs-open-file"));
     const files = test.host.window.get(OPEN_FILES);
-    expect([files.w1, files.w2?.tabs.map((tab) => tab.path)]).toEqual([undefined, [".omfp/jobs.json"]]);
+    expect([files.w1, files.w2?.tabs.map((tab) => tab.path)]).toEqual([undefined, [".omfp/init.ts"]]);
   });
 
   // spec: UI-743

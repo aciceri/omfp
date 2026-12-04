@@ -7,8 +7,7 @@
  * (`mcp.test`, PRT-500), with or without a thread, and show what they answered (tool names, or the error) over the
  * listing until it is read again. "Reconnect" and "Reload all" reconnect them in the thread's session
  * (`thread.mcp_reconnect`, PRT-432). "Reauthorize" sends `/mcp login <name>` to the thread for an HTTP or SSE server
- * (UI-348); while the daemon holds a restart for new MCP tools, "Reload to load MCP tools" (or "Restart to load new
- * models and MCP tools" when a login waits for it too) does it (UI-349).
+ * (UI-348).
  */
 
 import type { McpServers } from "@omfp/protocol";
@@ -19,7 +18,6 @@ import {
   type McpTests,
   mcpRows,
   mcpStatus,
-  pendingRestart,
   reauthPrompt,
   SELECTED_THREAD,
   strings,
@@ -68,7 +66,6 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
   const summary = useThreadSummary(threadId);
   // A thread that starts or stops changes what its omp can check: list again.
   const process = summary?.process.state;
-  const restart = pendingRestart(summary?.restartPending);
   const [listing, setListing] = useState<McpServers | undefined>(undefined);
   const [pending, setPending] = useState<McpPending>(MCP_IDLE);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -195,21 +192,6 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
           </>
         )}
       </div>
-      {threadId !== undefined && canReconnect && restart?.mcp === true && (
-        <div className="omfp-mcp__reload" data-testid="mcp-reload-pending">
-          <Button
-            size="sm"
-            variant="primary"
-            icon={<Icon name="refresh-cw" />}
-            isDisabled={busy}
-            onPress={() => reconnect(undefined)}
-            aria-description={restart.hint}
-            data-testid="mcp-reload-tools"
-          >
-            {restart.label}
-          </Button>
-        </div>
-      )}
       {error !== undefined && (
         <p className="omfp-mcp__error" role="alert" data-testid="mcp-error">
           {error}

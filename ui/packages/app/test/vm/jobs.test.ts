@@ -45,9 +45,9 @@ describe("job counts", () => {
       awaiting: 0,
       failing: 0,
       error: true,
-      label: "1 job: 2 services · jobs.json is invalid: jobs.a: unknown key",
+      label: "1 job: 2 services · job declarations refused: jobs.a: unknown key",
     });
-    expect(jobCountsView({ ...NONE, error: true }, undefined).label).toBe("jobs.json is invalid");
+    expect(jobCountsView({ ...NONE, error: true }, undefined).label).toBe("job declarations refused");
   });
 });
 

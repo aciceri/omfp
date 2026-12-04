@@ -201,7 +201,7 @@ describe("views of init files in the window", () => {
     await command("widget add omfp:mcp");
     expect(written(test).length).toBe(1);
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "View review comes from the workspace's .omfp/init.ts: add the widget there (layout.addTab), :widget add writes only views.json",
+      "View review comes from the workspace's .omfp/init.ts: add the widget there (layout.addTab), :widget add changes only the workspace's views",
     ]);
 
     // A new top-level folder runs the file again: the computed view follows.
@@ -221,7 +221,6 @@ describe("views of init files in the window", () => {
     test.client.viewsEvents("w1", {
       kind: "views_manifest",
       manifest: { ...MANIFEST, views: { ...MANIFEST.views, extra: { title: "Extra", layout: "omfp:chat" } } },
-      error: null,
     });
     test.flush();
     await settle(test);
@@ -271,7 +270,7 @@ describe("views of init files in the window", () => {
     expect(written(test)).toEqual([{ workspaceId: "w1", manifest: pushed }]);
 
     // The daemon pushes the new file back: the transform applies to it again.
-    test.client.viewsEvents("w1", { kind: "views_manifest", manifest: pushed, error: null });
+    test.client.viewsEvents("w1", { kind: "views_manifest", manifest: pushed });
     test.flush();
     await settle(test);
     expect(test.host.init.getSnapshot().views?.manifest).toBe(pushed);

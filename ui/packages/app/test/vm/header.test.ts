@@ -94,14 +94,6 @@ describe("header", () => {
     expect(headerView(thread("t", "x", "w"), NO_DETAILS).archived).toBe(false);
   });
 
-  // spec: UI-349
-  test("a thread whose daemon holds a restart offers it, named by its reasons", () => {
-    const restart = (summary: ReturnType<typeof thread>) => headerView(summary, NO_DETAILS).restart?.label;
-    expect(restart(thread("t", "x", "w", { restartPending: ["mcp_config"] }))).toBe("Reload to load MCP tools");
-    expect(restart(thread("t", "x", "w", { restartPending: ["login"] }))).toBe("Restart to load new models");
-    expect(restart(thread("t", "x", "w"))).toBeUndefined();
-  });
-
   // spec: UI-388
   test("a start that failed for want of a login, or no model at all, offers Log in", () => {
     const failed = (message: string, stderr_tail?: string) =>
@@ -154,10 +146,8 @@ describe("header", () => {
     expect(headerView(thread("t", "x", "w"), saved).unavailable).toBeUndefined();
     expect(headerView(failed, { ...saved, modelsLoaded: false }).unavailable).toBeUndefined();
 
-    // The model set on the thread wins over the one its session file saved.
-    expect(savedModel({ model: "fake/scripted", sessionModel: "anthropic/claude-opus-5-5" })).toBe("fake/scripted");
-    expect(savedModel({ sessionModel: "anthropic/claude-opus-5-5" })).toBe("anthropic/claude-opus-5-5");
-    expect(savedModel({ model: null, sessionModel: null })).toBeUndefined();
+    expect(savedModel({ model: "fake/scripted" })).toBe("fake/scripted");
+    expect(savedModel({ model: null })).toBeUndefined();
   });
 
   // spec: UI-030, UI-691

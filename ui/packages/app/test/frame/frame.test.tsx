@@ -1304,6 +1304,26 @@ describe("views of the current workspace", () => {
     expect(screen.getByTestId("view").dataset.view).toBe("work");
   });
 
+  // spec: UI-1211, UI-905
+  test("with no thread selected, a slot the user's init file fills with a module renders the user's widget shell.<slot>", () => {
+    const { client, flush } = setup();
+    const left = { name: "shell.left", source: "user" as const, version: "u1", entry: "c/left/index.tsx" };
+    client.index({
+      workspaces: [workspace("w1"), workspace("w2")],
+      threads,
+      widgets: [left],
+      settings: { ui: {}, keymap: [], error: null, shell: { left: "./widgets/shell.left" } },
+    });
+    flush();
+    const slot = within(screen.getByTestId("left-column"))
+      .getAllByTestId("widget")
+      .find((widget) => widget.dataset.widget === "./widgets/shell.left");
+    expect(slot?.dataset.source).toBe("user");
+    expect(slot?.querySelectorAll('[data-testid="widget-error"]').length).toBe(0);
+    expect(screen.queryAllByText("Unknown widget ./widgets/shell.left").length).toBe(0);
+    expect(within(screen.getByTestId("left-column")).queryAllByTestId("workspace-section").length).toBe(0);
+  });
+
   // spec: UI-1110, UI-301
   test("the mode line's view tabs list views by title in the manifest's order; a click switches the thread's view; so does `:view <id>`", async () => {
     const { client, flush, host, user } = inWorkspace({ manifest: MANIFEST });
@@ -1322,7 +1342,6 @@ describe("views of the current workspace", () => {
     client.viewsEvents("w1", {
       kind: "views_manifest",
       manifest: { ...MANIFEST, views: { work: MANIFEST.views.work, review: MANIFEST.views.review } },
-      error: null,
     });
     flush();
     expect(screen.getByTestId("view").dataset.view).toBe("work");
@@ -1523,7 +1542,7 @@ describe("views of the current workspace", () => {
     act(() => host.commands.run("view.switch", ["lean"]));
     select(test, "t1");
     const manifest = (views: Partial<typeof MANIFEST.views>) => {
-      client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, views }, error: null });
+      client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, views } });
       flush();
     };
     manifest({ work: MANIFEST.views.work, lean: MANIFEST.views.lean });
@@ -1550,14 +1569,16 @@ describe("views of the current workspace", () => {
     expect(host.window.get(VIEW_CHOICES)).toEqual({ threads: [] });
   });
 
-  // spec: UI-102, AGT-011
-  test("an invalid manifest shows the daemon's error above the default view, until a valid one arrives", () => {
-    const { client, flush } = inWorkspace({ manifest: null, error: "views.broken.layout: row has no children" });
+  // spec: AGT-011
+  test("an invalid manifest shows the window's check's error above the default view, until a valid one arrives", () => {
+    const { client, flush } = inWorkspace({
+      manifest: { views: { broken: { title: "Broken", layout: ["row", {}] } } },
+    });
     expect(screen.getByTestId("view-error").textContent).toBe(
       "The view is invalid, showing the default view: views.broken.layout: row has no children",
     );
     expect(screen.getByTestId("view").dataset.view).toBe("default");
-    client.viewsEvents("w1", { kind: "views_manifest", manifest: MANIFEST, error: null });
+    client.viewsEvents("w1", { kind: "views_manifest", manifest: MANIFEST });
     flush();
     expect(screen.queryByTestId("view-error")).toBeNull();
     expect(screen.getByTestId("view").dataset.view).toBe("work");
@@ -1673,7 +1694,7 @@ describe("adding a widget", () => {
     expect(screen.getAllByTestId("success").map((success) => success.textContent)).toEqual([added]);
     // Rendering follows the daemon's push, not the local change.
     expect(shownWidgets()).toEqual(["omfp:chat", "omfp:workspace"]);
-    client.viewsEvents("w1", { kind: "views_manifest", manifest, error: null });
+    client.viewsEvents("w1", { kind: "views_manifest", manifest });
     flush();
     expect(shownWidgets()).toEqual(["omfp:chat", "omfp:workspace", "./widgets/clock"]);
   });
@@ -1708,12 +1729,12 @@ describe("adding a widget", () => {
     await act(async () => pending?.reject(new Error("views.json: permission denied")));
     expect(failing.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["views.json: permission denied"]);
     cleanup();
-    const invalid = adding({ manifest: null, error: "views: no view" });
+    const invalid = adding({ manifest: { views: {} } });
     press(":");
     await invalid.user.type(screen.getByTestId("command-line-input"), "widget add omfp:header{Enter}");
     expect(written(invalid)).toEqual([]);
     expect(invalid.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "The layout cannot change while .omfp/views.json is invalid: fix the file first",
+      "The layout cannot change while the views manifest is invalid: fix it first",
     ]);
     cleanup();
     const none = setup();
@@ -1765,7 +1786,7 @@ describe("widget copy", () => {
     expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["No current workspace"]);
     act(() => host.window.set(ERRORS, []));
     act(() => host.window.set(SELECTED_THREAD, "t1"));
-    client.views("w1", { manifest: null, error: "views: expected an object of views" });
+    client.views("w1", { manifest: null });
     client.answers.set("views.reset", () => ({}));
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "view-reset{Enter}");

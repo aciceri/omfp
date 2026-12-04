@@ -7,8 +7,12 @@ agent calls with `omfp_call` (`workspaceId` defaults to your workspace):
 2. `workspaces.check`: type-checks the init files and every widget, window module and live widget (`views.mount`
    code) with the files they import, against the declarations of `omfp/sdk`, `omfp/kit` and React, reporting
    `<file>(<line>,<column>): error …`; loads the init files in a throwaway host (what fails, what they declare); and
-   renders every widget the workspace declares out of sight in the most recently focused window showing it.
-   `windows.check_widget { widget }` renders one widget; it also warns about native form controls.
+   renders every widget the workspace declares, then every live widget (a `views.mount` code mount, named
+   `mount <id>`), out of sight in the most recently focused window showing it, with each one's errors.
+   `windows.check_widget { widget }` renders one widget; it also warns about native form controls. It resolves the
+   name as the window does: the workspace's widget first, then one the user's init file declares. Without
+   `workspaceId` it checks in the most recently focused window (or `windowId`), with or without a workspace: that is
+   how to check the user's widgets, or a shell slot module of the user's init file (the widget `shell.<slot>`).
 3. `workspaces.reload_init` applies the init files.
 4. `windows.list`, then `windows.state { windowId }`: each window showing the workspace (most recently focused first)
    — its thread, its views (where each comes from: `manifest`, the workspace's declared or live views; `user_init`

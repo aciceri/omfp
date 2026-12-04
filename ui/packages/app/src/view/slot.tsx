@@ -34,7 +34,7 @@ export interface WidgetSlotProps {
   readonly views: ViewsState | undefined;
   readonly registry: WidgetRegistry;
   /** Where the module widget's report goes; the window's reports by default (an out-of-sight check passes its own,
-   * UI-353). */
+   * UI-1210). */
   readonly reporter?: WidgetReporter | undefined;
 }
 

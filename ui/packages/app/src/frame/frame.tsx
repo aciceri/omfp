@@ -4,7 +4,7 @@
  * UI-301, the phone's area bar, UI-204), the view of the current workspace with its error banner (UI-100..102,
  * AGT-011) or, while pi has no usable model, the first run's welcome (UI-500), the keymap, `:` command line (UI-095),
  * which-key panel (UI-320) and help panel (UI-198), the runtime errors of init files reported to the daemon (UI-304),
- * the window's state for agents and their requests to it (UI-1160, UI-351..UI-353), the safety net for pending
+ * the window's state for agents and their requests to it (UI-1160, UI-351, UI-352, UI-1210), the safety net for pending
  * interactions (AGT-015), floating panels (UI-230), notices and notifications (UI-096, UI-192), the live region (UI-092), dialogs,
  * the files the agent opens (DMN-060), and theme/density on `<html>` (UI-091, UI-094). Everything else is a widget of
  * the view. With no slot filled (no flavor loaded) the window is the view, the mode line and the `:` line.
@@ -16,7 +16,7 @@ import { Activity, type ReactNode, type RefObject, useEffect, useLayoutEffect, u
 import { createKeyHandler, THREADS_ATTRIBUTE } from "../keymap/handler.ts";
 import { type Binding, CORE_BINDINGS } from "../keymap/keymap.ts";
 import { globalKeyTimers, type KeyTimers, WhichKeyState } from "../keymap/which-key.ts";
-import { KeymapError, useBindings } from "../keymap/workspace.tsx";
+import { useBindings } from "../keymap/workspace.tsx";
 import { useShownView } from "../sdk/active-view.ts";
 import { CardWidgetScope } from "../sdk/card.tsx";
 import {
@@ -30,6 +30,7 @@ import {
   useHost,
   useSettings,
   useSnapshot,
+  useThreadSummary,
   useViewChoicesUpkeep,
   useViews,
   useWindowState,
@@ -47,6 +48,7 @@ import { resolveWidget, type WidgetRegistry } from "../view/resolve.ts";
 import { hasSideSlot, sideKey } from "../view/side.ts";
 import { WidgetBoundary, WidgetSlot } from "../view/slot.tsx";
 import { type ResolvedView, resolveViews, shellSlot, type Views, withInitPanels } from "../view/views.ts";
+import { displayTitle } from "../vm/threads.ts";
 import { InteractionsWidget } from "../widgets/chat/index.ts";
 import { ThreadsWidget } from "../widgets/threads/index.ts";
 import { AgentFiles } from "./agent-files.tsx";
@@ -95,7 +97,7 @@ import { ViewPicker } from "./view-picker.tsx";
 import { useWelcome, Welcome } from "./welcome.tsx";
 import { WhichKey } from "./which-key.tsx";
 import { WindowRequests } from "./window-requests.tsx";
-import { useWindowFocus, useWindowStateReport } from "./window-state.ts";
+import { useDocumentTitle, useWindowFocus, useWindowStateReport } from "./window-state.ts";
 import { WorkspaceFilePicker } from "./workspace-file-picker.tsx";
 
 /** The threads column's widget, for the `left` slot. */
@@ -122,7 +124,7 @@ export interface FrameProps {
   readonly push?: PushBrowser;
   readonly hasFocus?: () => boolean;
   readonly focusWindow?: () => void;
-  /** Timers of the out-of-sight widget checks agents ask for (UI-353); the global timers by default. */
+  /** Timers of the out-of-sight widget checks agents ask for (UI-1210); the global timers by default. */
   readonly checkTimers?: ReportTimers;
 }
 
@@ -145,7 +147,6 @@ export function Frame({
   const state = useViews(workspaceId);
   useWindowReports(workspaceId);
   const manifest = state?.manifest;
-  const manifestError = state?.error;
   // The shell's slots (UI-905): the workspace's (`ctx.shell.slot`), else the user's init file's (a flavor's,
   // `Settings.shell`), so they show before any workspace exists; an empty slot leaves its part out.
   const settings = useSettings();
@@ -162,10 +163,10 @@ export function Frame({
   const standIn = settings.views?.default;
   const arrived = state !== undefined;
   const views = useMemo(() => {
-    const own = arrived ? viewsOf(manifest, manifestError) : standInViews(standIn);
+    const own = arrived ? resolveViews(manifest) : standInViews(standIn);
     const used = init.views !== undefined && init.views.manifest === manifest ? init.views.views : undefined;
     return withInitPanels(used === undefined ? own : { ...used, error: own.error }, init.panels);
-  }, [arrived, manifest, manifestError, standIn, init]);
+  }, [arrived, manifest, standIn, init]);
   // The views live changes made different from what the init files declare (UI-1133).
   const declared = state?.declared;
   const source = useMemo(() => ({ manifest, declared }), [manifest, declared]);
@@ -204,7 +205,7 @@ export function Frame({
     [init.errors],
   );
   useFileErrorReports(fileErrors);
-  // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `.omfp/keymap.json` < the
+  // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `ctx.keys.bind` < the
   // init files', live (UI-097, UI-210, UI-262).
   const bindings = useBindings(defaults, settings.keymap, state, init.bindings);
   const [whichKey] = useState(() => new WhichKeyState());
@@ -213,6 +214,12 @@ export function Frame({
   const welcome = useWelcome(selectedThread);
   const focused = useWindowFocus(hasFocus);
   useWindowStateReport({ workspaceId, threadId: selectedThread, focused, views, shown: view, bindings, live, source });
+  // The page's title names the thread, else the view shown (UI-1230): the desktop shell titles its window with it.
+  const selectedSummary = useThreadSummary(selectedThread);
+  useDocumentTitle(
+    selectedSummary === undefined ? undefined : displayTitle(selectedSummary),
+    workspaceId === undefined ? undefined : view?.title,
+  );
   useAppearance();
   useUserTheme();
   const appRef = useRef<HTMLDivElement>(null);
@@ -271,7 +278,6 @@ export function Frame({
               {strings.shell.frame.invalidView(views.error)}
             </div>
           )}
-          <KeymapError views={state} />
           <InitErrors errors={init.errors} />
           <NoFlavorHint settings={settings} />
           {settings.error !== null && settings.error !== undefined && (
@@ -541,14 +547,6 @@ function FrameModeLine({
       <WorkspaceFilePicker />
     </WindowModeLine>
   );
-}
-
-/** The views of the workspace's manifest; the default view without one or with the daemon's error (AGT-011). */
-function viewsOf(manifest: unknown, error: string | null | undefined): Views {
-  if (error !== undefined && error !== null) {
-    return { ...resolveViews(undefined), error };
-  }
-  return resolveViews(manifest);
 }
 
 /** The views shown before the workspace's arrive (UI-100): the user's default view, else (or invalid) the core's. */

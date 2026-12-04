@@ -21,7 +21,7 @@ const MANIFEST = {
 };
 
 function context(patch: Partial<InitContext> = {}): InitContext {
-  return { workspaceId: "w1", manifest: MANIFEST, manifestError: null, folders: [], ...patch };
+  return { workspaceId: "w1", manifest: MANIFEST, folders: [], ...patch };
 }
 
 function setup(modules: Record<string, Main>) {
@@ -47,7 +47,7 @@ function shown(snapshot: InitSnapshot) {
 describe("InitViews", () => {
   // spec: UI-267
   test("load gives views.json's views; every change mutates them and returns them, remembering who made each view", () => {
-    const views = InitViews.load(MANIFEST, null, "workspace");
+    const views = InitViews.load(MANIFEST, "workspace");
     expect([views.ids, views.default, views.panels.map((panel) => panel.id)]).toEqual([
       ["logs", "work"],
       "work",
@@ -91,10 +91,10 @@ describe("InitViews", () => {
   });
 
   // spec: UI-267
-  test("an invalid or missing views.json loads the default view; invalid changes throw", () => {
-    expect(InitViews.load(null, null, "user").ids).toEqual(["default"]);
-    expect(InitViews.load(MANIFEST, "views: no view", "user").ids).toEqual(["default"]);
-    const views = InitViews.load(MANIFEST, null, "user");
+  test("an invalid or missing manifest loads the default view; invalid changes throw", () => {
+    expect(InitViews.load(null, "user").ids).toEqual(["default"]);
+    expect(InitViews.load({ views: {} }, "user").ids).toEqual(["default"]);
+    const views = InitViews.load(MANIFEST, "user");
     expect(() => views.add("bad", { layout: ["row", {}] })).toThrow(
       "invalid view: views.bad.layout: row has no children",
     );
@@ -108,7 +108,7 @@ describe("InitViews", () => {
     expect(() => views.remove("logs").remove("work")).toThrow("cannot remove the last view");
     expect(() => views.withDefault("nope")).toThrow('no view "nope"');
     // A layout of a view removed since changes nothing.
-    const fresh = InitViews.load(MANIFEST, null, "user");
+    const fresh = InitViews.load(MANIFEST, "user");
     const stale = fresh.get("logs")?.layout;
     fresh.remove("logs");
     expect(() => stale?.removeWidget("nope")).toThrow('no view "logs"');

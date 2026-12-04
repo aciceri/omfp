@@ -253,7 +253,6 @@ describe("kept views", () => {
     client.viewsEvents("w1", {
       kind: "views_manifest",
       manifest: { ...MANIFEST, views: { a: MANIFEST.views.a, c: MANIFEST.views.c } },
-      error: null,
     });
     flush();
     expect(mounted()).toEqual({ shown: "c", kept: ["a"] });

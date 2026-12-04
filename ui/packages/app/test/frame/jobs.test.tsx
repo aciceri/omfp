@@ -139,7 +139,7 @@ describe("jobs in the left column", () => {
     test.client.jobs("w3", { error: "jobs.a: unknown key" });
     test.flush();
     expect(inSection("w3", "job-counts")?.getAttribute("aria-label")).toBe(
-      "3 jobs: 1 service, 1 scheduled, 1 manual · jobs.json is invalid: jobs.a: unknown key",
+      "3 jobs: 1 service, 1 scheduled, 1 manual · job declarations refused: jobs.a: unknown key",
     );
     expect(
       [...(inSection("w3", "job-counts")?.querySelectorAll("[data-part]") ?? [])].map((part) =>

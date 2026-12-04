@@ -1,4 +1,4 @@
-/** Texts of the workspace keymap, `.omfp/keymap.json` (UI-210..212), and of the which-key panel (UI-320..UI-326). */
+/** Texts of the workspace's key bindings, `ctx.keys.bind` in its `.omfp/init.ts` (UI-210, UI-211), and of the which-key panel (UI-320..UI-326). */
 
 const MODES = {
   normal: "normal",
@@ -9,9 +9,6 @@ const MODES = {
 } as const;
 
 export const keys = {
-  /** The banner while the file is refused (UI-212). */
-  invalid: (error: string) =>
-    `The workspace keymap .omfp/keymap.json is invalid, its last valid bindings stay: ${error}`,
   /** The help panel's group of the workspace's bindings (UI-211). */
   help: {
     section: "workspace",

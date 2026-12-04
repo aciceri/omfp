@@ -186,7 +186,7 @@ describe("declared tabs close in this window only", () => {
       manifest: DECLARED,
       expected: LIVE,
     });
-    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: DECLARED, error: null }));
+    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: DECLARED }));
     test.flush();
     await test.user.click(within(tab("Workspace")).getByTestId("layout-tab-close"));
     await test.user.click(within(tab("Changes")).getByTestId("layout-tab-close"));
@@ -206,7 +206,7 @@ describe("declared tabs close in this window only", () => {
         },
       },
     };
-    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: changed, error: null }));
+    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: changed }));
     test.flush();
     expect(tabs()).toEqual(["Files", "Todos"]);
   });
@@ -220,7 +220,7 @@ describe("declared tabs close in this window only", () => {
     expect(closable()).toEqual([]);
     expect(test.client.callsTo("views.set")).toEqual([]);
     // Another window closes that live tab: the first tab this window hid shows again rather than nothing.
-    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: DECLARED, error: null }));
+    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: DECLARED }));
     test.flush();
     await waitFor(() => expect(tabs()).toEqual(["Workspace"]));
     expect(hidden(test)).toEqual(["Changes", "Todos"]);
@@ -354,7 +354,7 @@ describe("hidden tabs come back", () => {
         },
       },
     };
-    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: without, error: null }));
+    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: without }));
     test.flush();
     expect(hidden(test)).toEqual(["Todos"]);
     expect(await runRequested(test.host, "todos.ping", [], 50)).toMatchObject({ kind: "not_run", reason: "unknown" });

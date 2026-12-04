@@ -88,7 +88,7 @@ function setup(views: Partial<ViewsState> = { manifest: MANIFEST, declared: DECL
 
 /** What the daemon pushes after `views.set` wrote `manifest`. */
 function pushed(test: { client: FakeClient; flush(): void }, manifest: unknown): void {
-  act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest, error: null, declared: DECLARED }));
+  act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest, declared: DECLARED }));
   test.flush();
 }
 
@@ -135,8 +135,8 @@ describe("closing layout tabs", () => {
   });
 
   // spec: UI-375
-  test("the default view's chat stays without ×, and so does a view while views.json is invalid", () => {
-    const test = setup({ manifest: null, error: "views: no view" });
+  test("the default view's chat stays without ×, and so does a view while the manifest is invalid", () => {
+    const test = setup({ manifest: { views: {} } });
     // The default view's slots hold one tab each (the chat, the canvas): no tab bar until a file opens beside the chat.
     expect(tabs()).toEqual([]);
     act(() => openFile(test.host, "fe/src/lib.rs"));
@@ -187,7 +187,7 @@ describe("closing layout tabs", () => {
     await test.user.click(screen.getByTestId("success-undo"));
     await waitFor(() =>
       expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-        "Nothing restored: .omfp/views.json changed since Activity was closed",
+        "Nothing restored: the views changed since Activity was closed",
       ]),
     );
     expect(written(test.client).length).toBe(1);
@@ -241,14 +241,7 @@ describe("closing layout tabs", () => {
     await waitFor(() => expect(written(test.client)).toEqual([set(withoutSide(0), MANIFEST)]));
 
     // The daemon publishes the file, then answers; only then does the second close write, without both tabs.
-    act(() =>
-      test.client.viewsEvents("w1", {
-        kind: "views_manifest",
-        manifest: withoutSide(0),
-        error: null,
-        declared: DECLARED,
-      }),
-    );
+    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: withoutSide(0), declared: DECLARED }));
     await act(async () => test.client.callsTo("views.set")[0]?.resolve({}));
     test.flush();
     const [row, sizes, main] = MANIFEST.views.work.layout;
@@ -301,7 +294,7 @@ describe("closing layout tabs", () => {
     await act(async () => test.client.callsTo("views.set")[0]?.reject(refused));
     await waitFor(() =>
       expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-        "Changes not closed: .omfp/views.json changed meanwhile, close it again",
+        "Changes not closed: the views changed meanwhile, close it again",
       ]),
     );
     expect(test.host.window.get(SUCCESSES)).toEqual([]);
@@ -314,14 +307,7 @@ describe("closing layout tabs", () => {
     await test.user.click(within(tab("Workspace")).getByTestId("layout-tab-close"));
     await waitFor(() => expect(written(test.client).length).toBe(1));
     await test.user.click(tab("Todos"));
-    act(() =>
-      test.client.viewsEvents("w1", {
-        kind: "views_manifest",
-        manifest: withoutSide(0),
-        error: null,
-        declared: DECLARED,
-      }),
-    );
+    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: withoutSide(0), declared: DECLARED }));
     await act(async () => test.client.callsTo("views.set")[0]?.resolve({}));
     test.flush();
     expect(tabs()).toEqual(["Chat", "Activity", "Changes", "Todos"]);

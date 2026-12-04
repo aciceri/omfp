@@ -155,14 +155,11 @@ export class InitViews {
   }
 
   /**
-   * The views of `views.json` (`manifest` and its `error` as on the `views/<id>` topic), changed by `file`: the
-   * default view's manifest while the file is missing or invalid.
+   * The views of the workspace's manifest (`manifest` as on the `views/<id>` topic), changed by `file`: the default
+   * view's manifest while there is none or it is invalid.
    */
-  static load(manifest: unknown, error: string | null | undefined, file: InitFile): InitViews {
-    const shown =
-      manifest === undefined || manifest === null || (error !== undefined && error !== null)
-        ? DEFAULT_MANIFEST
-        : manifest;
+  static load(manifest: unknown, file: InitFile): InitViews {
+    const shown = manifest === undefined || manifest === null ? DEFAULT_MANIFEST : manifest;
     const views = resolveViews(shown);
     const wanted = isObject(shown) && typeof shown.default === "string" ? shown.default : undefined;
     return new InitViews(

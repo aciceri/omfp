@@ -304,13 +304,20 @@ export type CardAnswerParams = {
   toolCallId: string;
 };
 
-/** `windows.check_widget` params (PRT-124). */
+/** `windows.check_widget` params (PRT-124, PRT-610). */
 export type CheckWidgetParams = {
-  /** The widget reference: `./widgets/<name>`. */
+  /**
+   * The widget: `./widgets/<name>`, `omfp:<name>` or a bare `<name>`, resolved in the window's workspace first, then
+   * among the user's init file's widgets (DMN-1440).
+   */
   widget: string;
-  /** The window; default: the most recently focused window showing the workspace. */
+  /**
+   * The window; default: the most recently focused window showing `workspaceId`, else the most recently focused one,
+   * with or without a workspace.
+   */
   windowId?: number | null;
-  workspaceId: string;
+  /** The workspace whose widgets come first; default: the one the window shows (none: only the user's widgets). */
+  workspaceId?: string | null;
 };
 
 /** What closing a thread does with the transient runs its agent started and its running children (PRT-208, AGT-424). */
@@ -373,6 +380,12 @@ export type CopyWidgetParams = {
 export type CreateThreadParams = {
   /** The thread's approval mode; default `yolo` (DMN-952). An agent may not set it (DMN-956). */
   approvalMode?: ApprovalMode | null;
+  /**
+   * A disposable thread (DMN-1400): deleted with its session once a run of its agent settled and nothing waits for
+   * it (no dialog, background job or running child); the left column lists it only while it needs the user (UI-1205).
+   * Default `false`.
+   */
+  ephemeral?: boolean | null;
   /** Images of the first message, sent with `prompt`; a first message may be images only (DMN-211). */
   images?: unknown[];
   /** `provider/id`. */
@@ -489,16 +502,17 @@ export type DesktopSettings = {
 };
 
 /**
- * The native window of an `omfp desktop` window (PRT-460, UI-1110), as its shell made it: the machine and process of
- * the shell (every window of a data directory shares the process) and the window's title, unique among the windows of
- * the process. The window manager's list of windows finds it by `pid` and `title`.
+ * The native window of an `omfp desktop` window (PRT-460, UI-1231, UI-1232), as its shell made it: the machine and
+ * process of the shell (every window of a data directory shares the process) and the window's current title, unique
+ * among the windows of the process. The window manager's list of windows finds it by `pid` and `title`; the title
+ * follows the window's thread, so read it right before matching.
  */
 export type DesktopWindow = {
   /** The host name of the machine the shell runs on. */
   host: string;
   /** The shell's process id. */
   pid: number;
-  /** The native window's title. */
+  /** The native window's current title, `<thread or view> — omfp · <n>` or `omfp · <n>` (UI-1231). */
   title: string;
 };
 
@@ -520,8 +534,6 @@ export type ErrorBody = {
   code: ErrorCode;
   details?: unknown;
   message: string;
-  /** The agent's own error code, for `omp_error`; this daemon sends none. */
-  ompCode?: string | null;
 };
 
 /** Error codes (PRT-011); a closed set. */
@@ -916,6 +928,8 @@ export type JobOutputParams = {
 /** The prompt a prompt job sends (DMN-328). */
 export type JobPrompt = {
   approvalMode?: string | null;
+  /** The thread a run creates is disposable, as `threads.create`'s `ephemeral` (DMN-1403); not with `reuse`. */
+  ephemeral?: boolean | null;
   model?: string | null;
   text: string;
   thinkingLevel?: string | null;
@@ -1148,7 +1162,7 @@ export type McpCallResult = {
   structuredContent?: unknown;
 };
 
-/** `thread.mcp_reconnect` params (PRT-112). */
+/** `thread.mcp_reconnect` params (PRT-432). */
 export type McpReconnectParams = {
   /** The server checked again after the restart; without it every checkable server is. */
   name?: string | null;
@@ -1648,18 +1662,6 @@ export type RespondParams = {
 /** When a service starts again after its run ended (DMN-326). */
 export type RestartPolicy = "always" | "on-failure";
 
-/**
- * Why a thread's host should restart (PRT-134), as a window names it (UI-349). This daemon sends none: it restarts
- * an idle thread whose MCP servers or tools changed by itself (DMN-1097, DMN-1213).
- */
-export type RestartReason =
-  /** The MCP servers the thread's session would load changed. */
-  | "mcp_config"
-  /** An MCP server was reauthorized. */
-  | "mcp_reauth"
-  /** A login stored a provider's credential. */
-  | "login";
-
 /** Why a window did not run a command (PRT-124). */
 export type RunFailure =
   /** No command answers to the name in the global scope. */
@@ -1798,8 +1800,10 @@ export type Settings = {
    */
   keymap: KeymapEntry[];
   /**
-   * The shell's slots the user's init file fills (`ctx.shell.slot(name, "omfp:…")`, e.g. a flavor's `left`), by slot:
-   * every window shows them, before any workspace and under a workspace's own slots; absent when it fills none.
+   * The shell's slots the user's init file fills (`ctx.shell.slot(name, ref)`, e.g. a flavor's `left`), by slot: a
+   * widget reference as declared, a module path as `./widgets/shell.<slot>`, the user's widget of that name (the
+   * index's `widgets`, PRT-611). Every window shows them, before any workspace and under a workspace's own slots;
+   * absent when it fills none.
    */
   shell?: Record<string, string> | null;
   /** How the daemon resumes interrupted turns by itself (DMN-1228, DMN-1229); absent when nothing declares it. */
@@ -2056,8 +2060,6 @@ export type ThreadSession = {
   sessionFile?: string | null;
   /** pi's session id; absent before the session was first loaded. */
   sessionId?: string | null;
-  /** The model a stored session restores when the host could not start; this daemon sends none. */
-  sessionModel?: string | null;
   /** Idle with nothing queued or pending (pi's `agent_settled`); `false` while the agent works. */
   settled: boolean;
   /** The running session's thinking level; absent while the host does not run. */
@@ -2082,6 +2084,8 @@ export type ThreadSummary = {
   approvalMode?: ApprovalMode | null;
   archivedAt?: number | null;
   createdAt: number;
+  /** A disposable thread (`threads.create { ephemeral: true }`, DMN-1400); absent for any other. */
+  ephemeral?: boolean;
   /**
    * How many parents up to a thread without one (AGT-420): 1 for a child, 2 for a child's child; absent for a thread
    * without a parent (depth 0).
@@ -2113,11 +2117,6 @@ export type ThreadSummary = {
   provenance: Provenance;
   /** A child that windows may show but not send anything (AGT-421); absent when they may. */
   readOnly?: boolean;
-  /**
-   * Why the thread's host should restart while background work holds the restart back (PRT-134): each reason once,
-   * in the order they came. This daemon never sets it (it restarts idle threads by itself, DMN-1097).
-   */
-  restartPending?: RestartReason[];
   /** Idle with nothing queued or pending (pi's `agent_settled`). */
   settled: boolean;
   /** `""` until the first message (DMN-073). */
@@ -2293,11 +2292,10 @@ export type ViewSource =
 
 /** Change on a `views/<workspaceId>` topic, whose state is a `ViewsState` (PRT-040). */
 export type ViewsEvent =
-  /** The manifest changed: replaces `manifest`, `error` and `declared` (PRT-510). */
+  /** The manifest changed: replaces `manifest` and `declared` (PRT-510). */
   | {
     /** The declared manifest while live changes replace it; `null` or absent without live changes. */
     declared?: unknown;
-    error?: string | null;
     kind: "views_manifest";
     manifest?: unknown;
   }
@@ -2312,11 +2310,9 @@ export type ViewsEvent =
     widgets: WidgetInfo[];
   }
   /**
-   * The key bindings the workspace's init files and evals declare (`ctx.keys.bind`) changed: replaces `keymap` and
-   * `keymapError`.
+   * The key bindings the workspace's init files and evals declare (`ctx.keys.bind`) changed: replaces `keymap`.
    */
   | {
-    error?: string | null;
     keymap: WorkspaceBinding[];
     kind: "views_keymap";
   }
@@ -2344,8 +2340,6 @@ export type ViewsState = {
    * code declares from live ones, and the views with live changes, by it.
    */
   declared?: unknown;
-  /** Why the manifest is refused; this daemon always sends `null` (declarations are checked when declared). */
-  error?: string | null;
   /**
    * The version of the workspace's window modules (`ctx.window.load`, served under the widget base with their
    * files); `null` when its init files load none and none failed.
@@ -2353,8 +2347,6 @@ export type ViewsState = {
   init?: string | null;
   /** The key bindings the workspace's init files and evals declare (`ctx.keys.bind`), in declaration order. */
   keymap?: WorkspaceBinding[];
-  /** Why the workspace's bindings are refused; this daemon always sends `null`. */
-  keymapError?: string | null;
   /**
    * The views manifest the workspace shows (AGT-010): the live one (`views.set`, mounts), else the one its
    * declarations make (the default manifest without any declared view, DMN-971).

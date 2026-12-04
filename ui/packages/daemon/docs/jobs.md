@@ -48,7 +48,7 @@ ctx.jobs.define("digest", { schedule: "@daily", run: async ({ signal, log }) => 
 | `trigger` | `manual`, `schedule` (the default with a `schedule`) or `service` (kept running). |
 | `schedule` | Five cron fields (minute hour day-of-month month day-of-week; names like `mon`, `jan` work) or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`; the daemon host's local time. No seconds, no `@reboot` (use a `service`). |
 | `missed` | `skip` (default) or `run`: a time reached more than 60 s late (daemon down, host asleep) runs once with `run`. |
-| `command` / `prompt` / `run` | Exactly one: a shell command (`sh -c`); `{ text, thread?, model?, thinkingLevel?, tools? }` (`thread`: `new`, the default, or `reuse` one thread of the job, a new one when `tools` changed; `tools`: the thread's only tools, `[]` none, omfp://docs/agent-tools); a function run in the workspace's host (`signal` aborts on stop or reload). |
+| `command` / `prompt` / `run` | Exactly one: a shell command (`sh -c`); `{ text, thread?, model?, thinkingLevel?, tools?, ephemeral? }` (`thread`: `new`, the default, or `reuse` one thread of the job, a new one when `tools` changed; `tools`: the thread's only tools, `[]` none, omfp://docs/agent-tools; `ephemeral: true`: each run's thread is deleted once its run settled, not with `reuse`); a function run in the workspace's host (`signal` aborts on stop or reload). |
 | `cwd` | With `command`: a folder relative to the workspace folder. |
 | `restart` | With `service`: `on-failure` (default) or `always`; backoff from 1 s doubling to 60 s. |
 | `enabled`, `description` | Default `true`; what it is for. |

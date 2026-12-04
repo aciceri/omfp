@@ -382,6 +382,12 @@ export type CreateThreadParams = {
   thinkingLevel?: unknown;
   /** For scripts and agents; without it the title is generated from the conversation (DMN-073). */
   title?: string | null;
+  /**
+   * The thread's only tools, by the names the model sees (AGT-500): `[]` gives its agent no tool at all (AGT-501).
+   * Exact names of the thread's tools, of the workspace's declared tools or `mcp__<server>__<tool>`; an unknown name
+   * is `bad_request`. Absent or `null`: every tool. Fixed for the thread's life; its children and forks inherit it.
+   */
+  tools?: string[] | null;
   /** Required: `{ "id": … }` for an existing workspace or `{ "new": { "name"?, "link"? } }` for a new one. */
   workspace: ThreadWorkspace;
 };
@@ -876,6 +882,8 @@ export type JobPrompt = {
   text: string;
   thinkingLevel?: string | null;
   thread: PromptThread;
+  /** The tool list of the thread a run creates, as `threads.create`'s `tools` (DMN-1320); absent: every tool. */
+  tools?: string[] | null;
 };
 
 /** Params naming one job. */
@@ -2060,6 +2068,8 @@ export type ThreadSummary = {
   /** `""` until the first message (DMN-073). */
   title: string;
   titleSource: TitleSource;
+  /** The thread's only tools (`threads.create`'s `tools`, AGT-500, PRT-490); absent for a thread with every tool. */
+  tools?: string[];
   updatedAt: number;
   /** The workspace the thread lives in: its omp cwd (ARC-008, DMN-029). */
   workspaceId: string;

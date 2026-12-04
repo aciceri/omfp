@@ -279,6 +279,8 @@ async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<
       ...(entryId === undefined ? {} : { entryId }),
       ...(message === undefined || message === "" ? {} : { message }),
     },
+    // The same conversation, the same tools (AGT-504).
+    ...(source.row.tools === null ? {} : { tools: source.row.tools }),
   });
   try {
     mkdirSync(thread.sessionDir, { recursive: true });

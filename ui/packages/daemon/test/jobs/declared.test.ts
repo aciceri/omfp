@@ -246,6 +246,37 @@ test("a prompt job's settings apply to the thread it makes; a thread that cannot
   });
 });
 
+// spec: DMN-1320
+test("a prompt job's tools are its new thread's list; a reused thread with another list makes way", async () => {
+  const s = await setup();
+  const apply = (tools: string[] | undefined) =>
+    s.declared.apply(
+      s.workspaceId,
+      registry({
+        digest: job({ prompt: { text: "sum up", thread: "reuse", ...(tools === undefined ? {} : { tools }) } }),
+        typo: job({ prompt: { text: "sum up", thread: "new", tools: ["bsh"] } }),
+      }),
+    );
+  apply([]);
+  const first = await s.declared.run(s.workspaceId, "digest", { kind: "user" });
+  expect(s.k.threads.require(first.threadId ?? "").row.tools).toEqual([]);
+  await untilLog(s.log, "the first run to end", (state) => view(state, "digest").lastRun?.id === first.id);
+  const same = await s.declared.run(s.workspaceId, "digest", { kind: "user" });
+  expect(same.threadId).toBe(first.threadId);
+  await untilLog(s.log, "the second run to end", (state) => view(state, "digest").lastRun?.id === same.id);
+  apply(["read"]);
+  const other = await s.declared.run(s.workspaceId, "digest", { kind: "user" });
+  expect(other.threadId).not.toBe(first.threadId);
+  expect(s.k.threads.require(other.threadId ?? "").row.tools).toEqual(["read"]);
+  await untilLog(s.log, "the third run to end", (state) => view(state, "digest").lastRun?.id === other.id);
+
+  const before = s.k.threads.list().length;
+  await expect(s.declared.run(s.workspaceId, "typo", { kind: "user" })).rejects.toMatchObject({ code: "bad_request" });
+  expect(s.k.threads.list()).toHaveLength(before);
+  expect(view(s.log.state, "typo").lastRun).toMatchObject({ status: "failed", threadId: null });
+  expect(view(s.log.state, "typo").lastRun?.reason).toContain("unknown tool `bsh`");
+});
+
 // spec: DMN-326
 // spec: DMN-992
 test("a prompt service whose thread cannot start retries after its backoff and leaves no thread behind", async () => {

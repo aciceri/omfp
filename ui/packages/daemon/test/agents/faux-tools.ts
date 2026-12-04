@@ -5,6 +5,8 @@
  *   `results: <JSON>`, the list of `{ name, isError, text }` of their results in order; with `"broadcast": <name>`
  *   it also posts that list on the `BroadcastChannel` `<name>`, for a test that has no window to read the thread;
  * - `system prompt`: it answers `system: <the system prompt it was given>`;
+ * - `tools`: it answers `tools: <JSON>`, the sorted names of the tools it was given (the system messages' `toolsAdded`
+ *   less their `toolsRemoved`);
  * - anything else: it answers `you said <prompt>`.
  */
 
@@ -72,6 +74,15 @@ const reply: FauxResponseFactory = (context) => {
       message.role === "system" ? [JSON.stringify(message)] : [],
     );
     return fauxAssistantMessage(`system: ${sections.join("\n")}`);
+  }
+  if (prompt === "tools") {
+    const names = new Set<string>();
+    for (const message of context.messages) {
+      if (message.role !== "system") continue;
+      for (const tool of message.toolsAdded ?? []) names.add(tool.name);
+      for (const tool of message.toolsRemoved ?? []) names.delete(tool.name);
+    }
+    return fauxAssistantMessage(`tools: ${JSON.stringify([...names].sort())}`);
   }
   if (prompt.startsWith("{")) {
     const { calls } = JSON.parse(prompt) as Calls;

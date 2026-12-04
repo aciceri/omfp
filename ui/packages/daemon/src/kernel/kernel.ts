@@ -12,6 +12,7 @@ import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
 import { type KernelCall, KernelMethodsForHosts, type ModelChoice, type ThreadInit } from "../contracts.ts";
+import { narrowTools } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { TelemetryHub } from "../telemetry/hosts.ts";
 import { emitLog, Severity } from "../telemetry/signals.ts";
@@ -402,6 +403,7 @@ export class Kernel implements KernelContext {
           parentThreadId: parent?.id ?? null,
           readOnly: parent !== undefined && spec.parent?.readOnly === true,
           depth: parent === undefined ? 0 : parent.row.depth + 1,
+          tools: narrowTools(spec.tools ?? null, parent?.row.tools ?? null),
         };
         this.#store.insertThread(row);
         const thread = this.#thread(row, workspace);

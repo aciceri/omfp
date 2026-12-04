@@ -188,6 +188,11 @@ export interface NewThread {
   forkedFrom?: ForkOrigin;
   /** The thread whose child it is (AGT-420), and whether windows may only show it (AGT-421); its depth follows. */
   parent?: { threadId: string; readOnly: boolean };
+  /**
+   * Its tool list (AGT-500), checked by the caller; absent for every tool. A child gets the tools of this list its
+   * parent has, or its parent's list without one (AGT-504).
+   */
+  tools?: string[];
 }
 
 /** What `threads.update` may change of a thread. */

@@ -81,9 +81,14 @@ export function install(k: KernelContext): void {
     const thread = callerThread(DeclaredToolMethods.run, call);
     const params = new Params(DeclaredToolMethods.run, raw);
     const toolCallId = params.string("toolCallId");
+    const name = params.string("name");
+    // Its host registers no tool outside the thread's list; a run of one is refused all the same (AGT-500).
+    if (thread.row.tools !== null && !thread.row.tools.includes(name)) {
+      throw new RpcFailure("unauthorized", `thread ${thread.id} has no tool \`${name}\` in its tools`);
+    }
     const run: ToolRun = {
       runId: `${thread.id}/${toolCallId}`,
-      name: params.string("name"),
+      name,
       threadId: thread.id,
       toolCallId,
       args: params.raw("args") ?? {},

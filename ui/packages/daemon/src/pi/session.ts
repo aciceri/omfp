@@ -5,6 +5,12 @@
  * own session directory or starts one there. An inline extension `omfp` installs the thread features (`feature.ts`,
  * `features/index.ts`): their tools, commands and hooks. A child thread `task` started (AGT-422) gets its agent kind's
  * prompt appended to pi's system prompt, and the kind's `tools` as its whole tool set when it lists them.
+ *
+ * A thread with a tool list (`init.tools`, AGT-500) gives it to pi as its tool allowlist (a child's kind's tools
+ * narrowed to it): pi registers no other tool, its MCP tools included, so neither the model, a `codemode` script nor
+ * an extension's `executeTool` reaches one. It loads no pi extension of the agent or project folders (they run code and
+ * add tools); `codemode` only when listed. An empty list (AGT-501) also loads no skills and no context files, and
+ * replaces pi's coding-agent prompt, which presents tools, with {@link NO_TOOLS_PROMPT}.
  */
 
 import { existsSync } from "node:fs";
@@ -24,6 +30,7 @@ import { withToolSpans } from "../telemetry/agent.ts";
 import { loadFauxModel } from "./faux.ts";
 import type { ThreadFeature, ThreadHostContext } from "./feature.ts";
 import { createModelRuntime } from "./models.ts";
+import { toolAllowlist } from "./tool-names.ts";
 
 /** A created session, not bound to its host UI yet (see `bindThreadSession`). */
 export interface ThreadSession {
@@ -44,6 +51,11 @@ export const SEARCH_TOOLS: readonly string[] = ["+grep", "+find", "+ls"];
  */
 const CODEMODE_TOOL = "+codemode";
 
+/** The system prompt of a thread without tools (AGT-501), in place of pi's coding-agent prompt. */
+export const NO_TOOLS_PROMPT =
+  "You are a helpful assistant. You have no tools: you cannot read files, run commands, browse or act on anything. " +
+  "Answer from the conversation alone.";
+
 /** Creates the session of `host.init`, its inline extension installing `features` in order. */
 export async function createThreadSession(
   host: ThreadHostContext,
@@ -57,13 +69,20 @@ export async function createThreadSession(
     compaction: init.compaction,
     retry: maxDelayMs === undefined ? retry : { ...retry, maxAgentDelayMs: maxDelayMs },
   });
+  const allowed = toolAllowlist(init);
+  const codemode = init.codemode && (allowed === undefined || allowed.includes("codemode"));
+  const bare = allowed !== undefined && allowed.length === 0;
   const resourceLoader = new DefaultResourceLoader({
     cwd: init.cwd,
     agentDir: init.agentDir,
     settingsManager,
+    // A tool list leaves out the extensions of pi's folders: code of their own, tools outside the list (AGT-500).
+    ...(allowed === undefined ? {} : { noExtensions: true }),
+    // No tools: no skills to read nor project instructions about tools, and no prompt presenting tools (AGT-501).
+    ...(bare ? { noSkills: true, noContextFiles: true, systemPromptOverride: () => NO_TOOLS_PROMPT } : {}),
     extensionFactories: [
       // Only with `agents.codemode`: unregistered, a resumed session that had it activated cannot keep it.
-      ...(init.codemode ? [{ name: "codemode", factory: createCodemodeExtension() }] : []),
+      ...(codemode ? [{ name: "codemode", factory: createCodemodeExtension() }] : []),
       {
         name: "omfp",
         factory: (pi) => {
@@ -91,7 +110,7 @@ export async function createThreadSession(
     settingsManager,
     resourceLoader,
     sessionManager,
-    tools: init.agent?.tools ?? [...SEARCH_TOOLS, ...(init.codemode ? [CODEMODE_TOOL] : [])],
+    tools: allowed ?? init.agent?.tools ?? [...SEARCH_TOOLS, ...(codemode ? [CODEMODE_TOOL] : [])],
   });
   return { session, ready: { sessionId: session.sessionId, sessionFile, resumed } };
 }

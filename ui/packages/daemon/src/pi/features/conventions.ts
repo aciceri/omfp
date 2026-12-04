@@ -10,6 +10,9 @@
  *   names (`top-level`, the default: each visible top-level folder of the workspace; `self`: none beyond pi's own,
  *   the workspace folder and its ancestors; a list: those files), after pi's own and without duplicates.
  *
+ * A thread with a tool list (AGT-501, AGT-502) gets the section only when the list has `omfp_call`, and nothing at all
+ * with an empty list.
+ *
  * `before_agent_start` rather than the resource loader: the registry changes whenever the init files reload, and the
  * next run sees it without restarting the session. pi persists the resulting system prompt in the session as a
  * `system` message (the UI does not show it).
@@ -17,8 +20,10 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { CALL_TOOL } from "../../features/agents/catalog.ts";
 import { type AgentContext, AgentMethods } from "../../features/agents/contract.ts";
 import type { ThreadFeature } from "../feature.ts";
+import { toolAllowlist } from "../tool-names.ts";
 
 /** pi's context file names, in its order of preference (one per folder). */
 const CONTEXT_FILES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
@@ -130,10 +135,14 @@ export function contextFiles(context: AgentContext): { path: string; content: st
 export const conventionsFeature: ThreadFeature = {
   name: "conventions",
   extension(pi, host) {
+    const listed = toolAllowlist(host.init);
+    // A thread without tools is told nothing of omfp nor of its workspace's folders (AGT-501).
+    if (listed?.length === 0) return;
     pi.on("before_agent_start", async (event) => {
       const context = (await host.callKernel(AgentMethods.context, {})) as AgentContext;
       const options = event.systemPromptOptions;
-      options.sections[SECTION] = conventions(context);
+      // The conventions are about driving omfp: a tool list without `omfp_call` gets none (AGT-502).
+      if (listed === undefined || listed.includes(CALL_TOOL)) options.sections[SECTION] = conventions(context);
       const known = new Set(options.contextFiles.map((file) => file.path));
       for (const file of contextFiles(context)) {
         if (!known.has(file.path)) {

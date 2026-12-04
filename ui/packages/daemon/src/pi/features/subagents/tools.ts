@@ -12,6 +12,7 @@ import type { AgentSession, ExtensionAPI } from "@earendil-works/pi-coding-agent
 import type { JsonObject } from "@omfp/core";
 import { Type } from "typebox";
 import type { ThreadHostContext } from "../../feature.ts";
+import { toolAllowlist } from "../../tool-names.ts";
 import { callKernel, textResult } from "../tools/common.ts";
 import { type AgentDefinition, DEFAULT_AGENT, discoverAgents } from "./agents.ts";
 import {
@@ -98,7 +99,10 @@ class Preflight extends Error {}
 export function installSubagentTools(pi: ExtensionAPI, host: ThreadHostContext): void {
   const agents = agentKinds(host);
   // Every run lists the kinds found now, so a definition added during the session is offered from the next run.
+  // A tool list without `task` is told of no agent kinds (AGT-502).
+  const listed = toolAllowlist(host.init);
   pi.on("before_agent_start", async (event) => {
+    if (listed !== undefined && !listed.includes(TASK_TOOL)) return;
     event.systemPromptOptions.sections[KINDS_SECTION] = kindsSection((await agents()).values());
   });
   pi.registerTool({

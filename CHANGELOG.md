@@ -20,6 +20,11 @@ The version's section is also the source of the GitHub release notes.
   and `windows.list` and `windows.state` give its native window as `desktop: { host, pid, title }`, so a script can
   focus the window manager's window of a daemon window (the entry of the window manager's list of windows with that
   `pid` and `title`) instead of guessing.
+- Threads limited to some tools, or to none: `threads.create { tools: [...] }` (and a prompt job's `tools`) gives the
+  thread's agent only the tools named, as the model sees them; `tools: []` gives it no tool at all, a system prompt
+  saying so and no skills, `AGENTS.md` or omfp conventions, so a thread reading untrusted text (web pages, issue
+  comments) cannot be made to act. The list is kept across restarts, copied by forks and children, shown as
+  `ThreadSummary.tools`; without `bash` in it a `!command` is sent to the model as text. Unknown names are refused.
 - Agents' `read` understands more file types: an init file declares a file reader with `ctx.agents.reader`, and
   `<file>:<selector>` reads inside a file (`dist.zip:src/main.ts`, `shop.sqlite:users`, `package.json:.dependencies`);
   `raw: true` reads the file itself. The default flavor's new `readers` part reads zip and tar archives, SQLite

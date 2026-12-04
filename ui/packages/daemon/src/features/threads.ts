@@ -16,6 +16,9 @@
  * otherwise. What a window sends a read-only child is refused, and every other message a window sends a thread is
  * heard by `onWindowMessage` listeners (`checkSender`, AGT-421, AGT-425).
  *
+ * `threads.create { tools }` limits the thread's agent to the tools named (AGT-500, checked by `threadTools`), stored
+ * with the thread; a thread whose list lacks `bash` takes a `!command` as a message (AGT-505, `userBashAllowed`).
+ *
  * The other thread methods: `threads/manage.ts` (list, update, archive, delete, reorder, fork), `threads/agent.ts`
  * (steer, follow-up, abort, compact, tree, navigate, label, bash, commands, session, restart, resume) and
  * `threads/interrupted.ts` (turns a daemon stop or a crash interrupted).
@@ -32,6 +35,7 @@ import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { BASH_CALL_DEADLINE_MS, SessionOps } from "../pi/features/session-ops/api.ts";
+import { checkToolList } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
@@ -220,6 +224,10 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     optionalApprovalMode(params, call) ??
     (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
   const choice = await createdChoice(k, params);
+  const listed = params.raw("tools");
+  if (listed !== undefined && listed !== null && !Array.isArray(listed)) {
+    throw params.invalid("`tools` must be an array of tool names");
+  }
   const fresh = parent === undefined ? target?.optionalObject("new") : undefined;
   let created: WorkspaceRuntime | undefined;
   if (fresh !== undefined) {
@@ -234,6 +242,21 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     });
   }
   const workspaceId = created?.id ?? parent?.row.workspaceId ?? target?.string("id") ?? "";
+  let tools: string[] | undefined;
+  if (Array.isArray(listed)) {
+    try {
+      tools = await threadTools(k.workspaces.require(workspaceId), listed, (why) => params.invalid(why), call);
+    } catch (error) {
+      // The workspace made for the thread goes with the refused call, unless someone adopted it while the check
+      // waited for its host (another thread there, its own init files' included): it is theirs now, and stays.
+      const adopted = created !== undefined && k.threads.list().some((other) => other.row.workspaceId === created.id);
+      if (created !== undefined && !adopted) {
+        k.workspaces.remove(created.id);
+        await rm(created.path, { recursive: true, force: true });
+      }
+      throw error;
+    }
+  }
   const thread = k.threads.create({
     workspaceId,
     ...(title === "" ? {} : { title }),
@@ -243,6 +266,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     ...(parent === undefined
       ? {}
       : { parent: { threadId: parent.id, readOnly: params.optionalBoolean("readOnly") ?? true } }),
+    ...(tools === undefined ? {} : { tools }),
   });
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
   // Before its host starts: the host applies it, so the first prompt runs on the chosen model.
@@ -273,6 +297,39 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     }
   }
   return thread.summary();
+}
+
+/**
+ * The tool list `listed` checked for a thread of `workspace` (AGT-500): exact names of a thread's tools, of the tools
+ * the workspace declares now (its host's registry, once a starting host loaded its init files) or MCP tools; `invalid`
+ * makes the error of a list that is not one. A list of a thread's own tools and MCP tools needs no declarations, so it
+ * never waits for the host; nor does a call of the workspace's own host (its init files calling `threads.create`
+ * while it starts), which would wait for itself: it is checked against what the registry holds now.
+ */
+export async function threadTools(
+  workspace: WorkspaceRuntime,
+  listed: readonly unknown[],
+  invalid: (why: string) => Error,
+  call?: CallContext,
+): Promise<string[]> {
+  const undeclared = checkToolList(listed, []);
+  if (!("error" in undeclared)) return undeclared.tools;
+  const own = call?.principal.kind === "workspace" && call.principal.workspaceId === workspace.row.id;
+  if (!own && workspace.host.state === "starting") await workspace.host.start().catch(() => {});
+  const checked = checkToolList(
+    listed,
+    workspace.registry.tools.map((tool) => tool.name),
+  );
+  if ("error" in checked) throw invalid(checked.error);
+  return checked.tools;
+}
+
+/**
+ * Whether the user's `!command` may run in `thread` (AGT-505): a thread with a tool list runs none unless it lists
+ * `bash`.
+ */
+export function userBashAllowed(thread: ThreadRuntime): boolean {
+  return thread.row.tools === null || thread.row.tools.includes("bash");
 }
 
 /**
@@ -310,7 +367,8 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
     throw params.invalid("`behavior` must be `steer` or `followUp`");
   }
   const images = promptImages(params);
-  const bash = /^(!!?)(.*)$/s.exec(text);
+  // A thread without `bash` in its tool list takes a `!command` as a message (AGT-505).
+  const bash = userBashAllowed(thread) ? /^(!!?)(.*)$/s.exec(text) : null;
   const command = bash?.[2]?.trim() ?? "";
   if (bash !== null && command !== "") {
     if (images !== undefined) throw params.invalid("a `!command` takes no images");

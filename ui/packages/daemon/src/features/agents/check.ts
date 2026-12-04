@@ -1,10 +1,16 @@
 /**
- * `workspaces.check` (AGT-342): what an agent runs after changing a workspace's init files or widgets, since
+ * `workspaces.check` (AGT-342, AGT-485): what an agent runs after changing a workspace's init files or widgets, since
  * editing them does nothing until a reload. Three parts, in one text report:
  *
- * 1. Type-check: the user's init file and the workspace's `.omfp/init.ts` (with what they import) under `tsc --noEmit`,
- *    `@omfp/daemon/workspace` pointed at this daemon's API; only errors in the workspace's or the user's files are
- *    reported. Skipped, saying so, when TypeScript is not installed next to the daemon.
+ * 1. Type-check (AGT-485): one `tsc --noEmit` program over the user's init file and the workspace's `.omfp/init.ts`
+ *    (with what they import), `@omfp/daemon/workspace` pointed at this daemon's API, and over the window's modules:
+ *    the widgets and window modules the init files declare (in the dry run's registry and the live one), the shell
+ *    slots' modules and the live widgets (`views.mount` code, `widgets.copy`), with what they import from their folder,
+ *    `omfp/sdk` and `omfp/kit` pointed at the app's and the kit's sources installed with the daemon, `react`,
+ *    `react/jsx-runtime` and `react-dom` at the `@types/react` and `@types/react-dom` installed with it. Modules of
+ *    omfp's own packages (the default flavor's widgets) are left out; only errors in the workspace's folder, the init
+ *    files' folders and the checked modules' folders are reported. Skipped, saying so, when TypeScript is not
+ *    installed next to the daemon.
  * 2. Dry run: the init files loaded fresh in a throwaway workspace host (its own worker and cache, never restarted,
  *    terminated after loading), so a throw or a bad declaration shows without touching the live host: what failed to
  *    load and what the files declare. The dry run's `kernel.call` is refused.
@@ -12,9 +18,9 @@
  *    window (`windows.check_widget`), when a window is open.
  */
 
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { WidgetChecked } from "@omfp/protocol";
 import {
@@ -28,6 +34,7 @@ import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import type { WorkspaceRuntime } from "../../kernel/workspaces.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { Host } from "../../supervisor.ts";
+import { hubOf } from "../views/hub.ts";
 
 /** How long the type-check may take. */
 const TYPECHECK_MS = 60_000;
@@ -48,15 +55,19 @@ export async function checkWorkspace(
 ): Promise<string> {
   const files = initFiles(k, workspace);
   const sections = [`# Check of workspace ${workspace.name} (${workspace.path})`, ""];
+  // The dry run runs first, so the type-check covers the widgets the init files declare now; its section comes first.
+  const dry = files.length === 0 ? undefined : await dryRun(k, workspace);
+  const modules = windowModules(k, workspace, dry?.registry);
   if (files.length === 0) {
     sections.push(
       `No init file: neither ${join(workspace.path, ".omfp", "init.ts")} nor the user's init file exists.`,
       "",
     );
-  } else {
-    sections.push("## Type-check", "", await typecheck(files, workspace.path), "");
-    sections.push("## Dry run", "", await dryRun(k, workspace), "");
   }
+  if (files.length > 0 || modules.length > 0) {
+    sections.push("## Type-check", "", await typecheck(files, modules, workspace.path), "");
+  }
+  if (dry !== undefined) sections.push("## Dry run", "", dry.report, "");
   sections.push("## Widgets", "", await renderWidgets(k, workspace, call), "");
   return sections.join("\n");
 }
@@ -72,6 +83,59 @@ function tscBinary(): string | undefined {
   }
 }
 
+/** The folder of omfp's own packages (`ui/packages`), installed with the daemon. */
+const PACKAGES = fileURLToPath(new URL("../../../../", import.meta.url));
+
+/** Extensions `tsc` checks; a widget in JavaScript is left out. */
+const TYPED: Record<string, true> = { ".ts": true, ".tsx": true, ".mts": true };
+
+/**
+ * The window's modules of the workspace to type-check: the widgets, window modules and shell slot modules the dry run's
+ * `declared` registry and the live one name, the live widgets, and the user host's; each once, existing TypeScript
+ * files only, none of omfp's own packages.
+ */
+function windowModules(k: KernelContext, workspace: WorkspaceRuntime, declared: Registry | undefined): string[] {
+  const paths = (registry: Registry) => [
+    ...registry.widgets.map(({ path }) => path),
+    ...registry.windowModules.map(({ path }) => path),
+    ...registry.slots.map(({ ref }) => ref).filter((ref) => isAbsolute(ref)),
+  ];
+  const all = [
+    ...(declared === undefined ? [] : paths(declared)),
+    ...hubOf(k)
+      .widgets(workspace)
+      .map(({ file }) => file),
+    ...workspace.registry.windowModules.map(({ path }) => path),
+    ...paths(k.user.registry),
+  ];
+  return [...new Set(all)]
+    .filter((file) => TYPED[extname(file)] === true && existsSync(file) && !file.startsWith(PACKAGES))
+    .sort();
+}
+
+/** The declarations of `name` installed next to the daemon (its real folder); `undefined` without them. */
+function installed(name: string): string | undefined {
+  try {
+    return realpathSync(dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`))));
+  } catch {
+    return undefined;
+  }
+}
+
+/** `paths` resolving the window's import map (AGT-012) to declarations installed with the daemon. */
+function importMapPaths(): Record<string, string[]> {
+  const react = installed("@types/react");
+  const reactDom = installed("@types/react-dom");
+  return {
+    "omfp/sdk": [join(PACKAGES, "app", "src", "sdk", "index.ts")],
+    "omfp/kit": [join(PACKAGES, "kit", "src", "index.ts")],
+    ...(react === undefined ? {} : { react: [join(react, "index.d.ts")], "react/*": [join(react, "*")] }),
+    ...(reactDom === undefined
+      ? {}
+      : { "react-dom": [join(reactDom, "index.d.ts")], "react-dom/*": [join(reactDom, "*")] }),
+  };
+}
+
 /** `typeRoots` and `types` giving the init files Bun's globals; none without `@types/bun` next to the daemon. */
 function bunTypes(): { typeRoots?: string[]; types: string[] } {
   try {
@@ -83,14 +147,13 @@ function bunTypes(): { typeRoots?: string[]; types: string[] } {
 }
 
 /**
- * `tsc --noEmit` over `files`, run in the workspace folder so paths print relative to it; the errors in the workspace's
- * folder or the init files' folders, else a line saying so.
+ * `tsc --noEmit` over the init `files` and the window's `modules` in one program, run in the workspace folder so paths
+ * print relative to it; the errors in the workspace's folder or the checked files' folders, else a line saying so.
  */
-async function typecheck(files: string[], folder: string): Promise<string> {
+async function typecheck(files: string[], modules: string[], folder: string): Promise<string> {
   const tsc = tscBinary();
   if (tsc === undefined) return "Skipped: TypeScript is not installed with this omfp daemon.";
   const api = fileURLToPath(new URL("../../workspace/api.ts", import.meta.url));
-  const packages = fileURLToPath(new URL("../../../../", import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), "omfp-check-"));
   try {
     const config = join(dir, "tsconfig.json");
@@ -112,10 +175,12 @@ async function typecheck(files: string[], folder: string): Promise<string> {
           jsx: "react-jsx",
           paths: {
             "@omfp/daemon/workspace": [api],
-            "@omfp/*": [join(packages, "*", "src", "index.ts")],
+            "@omfp/*": [join(PACKAGES, "*", "src", "index.ts")],
+            // The window's import map, for widgets and window modules.
+            ...importMapPaths(),
           },
         },
-        files,
+        files: [...files, ...modules],
       }),
     );
     // `tsc` is a Node script: Bun runs it, with no `node` needed on the PATH.
@@ -129,11 +194,22 @@ async function typecheck(files: string[], folder: string): Promise<string> {
     });
     const [output, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
     const exit = await child.exited;
-    const roots = [folder, ...files.map((file) => dirname(file))].map((root) => root + sep);
-    const lines = `${output}\n${errors}`.split("\n").filter((line) => {
+    const roots = [folder, ...[...files, ...modules].map((file) => dirname(file))].map((root) => root + sep);
+    // An error of ours with the indented lines that go on with its message; a file outside the workspace folder (a
+    // live widget, the user's init file) by its absolute path.
+    const lines: string[] = [];
+    let kept = false;
+    for (const line of `${output}\n${errors}`.split("\n")) {
       const file = /^(.+?)\(\d+,\d+\): /.exec(line)?.[1];
-      return file !== undefined && roots.some((root) => resolve(folder, file).startsWith(root));
-    });
+      if (file === undefined) {
+        if (kept && line.startsWith(" ")) lines.push(line);
+        else kept = false;
+        continue;
+      }
+      const path = resolve(folder, file);
+      kept = roots.some((root) => path.startsWith(root));
+      if (kept) lines.push(path.startsWith(folder + sep) ? line : path + line.slice(file.length));
+    }
     if (lines.length > 0) return lines.join("\n");
     // A failure that names no file of ours (the compiler could not run, a broken configuration) is reported as is.
     const failure = `${output}\n${errors}`
@@ -141,14 +217,19 @@ async function typecheck(files: string[], folder: string): Promise<string> {
       .filter((line) => /error/i.test(line) && !/\(\d+,\d+\): /.test(line));
     return exit !== 0 && failure.length > 0
       ? `The type-check could not run:\n${failure.join("\n")}`
-      : "No type errors in the init files.";
+      : modules.length === 0
+        ? "No type errors in the init files."
+        : `No type errors in the init files and the ${modules.length} widget and window module${modules.length === 1 ? "" : "s"}.`;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-/** Loads the init files in a throwaway workspace host; what failed and what they declare. */
-async function dryRun(k: KernelContext, workspace: WorkspaceRuntime): Promise<string> {
+/** Loads the init files in a throwaway workspace host: what failed and what they declare, and their registry. */
+async function dryRun(
+  k: KernelContext,
+  workspace: WorkspaceRuntime,
+): Promise<{ report: string; registry: Registry | undefined }> {
   // Throwaway: its plugins' data goes with it.
   const dir = mkdtempSync(join(k.paths.dataDir, "check-"));
   const deadlineMs = k.options.timing?.deadlineMs ?? 30_000;
@@ -189,7 +270,10 @@ async function dryRun(k: KernelContext, workspace: WorkspaceRuntime): Promise<st
   try {
     await host.start();
   } catch (error) {
-    return `The init files did not load: ${error instanceof Error ? error.message : String(error)}`;
+    return {
+      report: `The init files did not load: ${error instanceof Error ? error.message : String(error)}`,
+      registry: undefined,
+    };
   } finally {
     host.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -198,7 +282,7 @@ async function dryRun(k: KernelContext, workspace: WorkspaceRuntime): Promise<st
   for (const file of ready?.loaded ?? []) lines.push(`- loaded ${file}`);
   for (const { file, message } of ready?.errors ?? []) lines.push(`- FAILED ${file}: ${message}`);
   if (registry !== undefined) lines.push("", ...describeRegistry(registry));
-  return lines.join("\n");
+  return { report: lines.join("\n"), registry };
 }
 
 /** What a registry declares, one line per kind. */

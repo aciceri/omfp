@@ -25,6 +25,10 @@ The version's section is also the source of the GitHub release notes.
   saying so and no skills, `AGENTS.md` or omfp conventions, so a thread reading untrusted text (web pages, issue
   comments) cannot be made to act. The list is kept across restarts, copied by forks and children, shown as
   `ThreadSummary.tools`; without `bash` in it a `!command` is sent to the model as text. Unknown names are refused.
+- `workspaces.check` type-checks the workspace's widgets too: every widget and window module the init files declare
+  and every live widget (`views.mount` code), with the files they import, against the declarations of `omfp/sdk`,
+  `omfp/kit` and React, in the same `tsc` run as the init files. A type error in a widget, which the window only
+  strips, now shows in the report with its file and line.
 - Agents' `read` understands more file types: an init file declares a file reader with `ctx.agents.reader`, and
   `<file>:<selector>` reads inside a file (`dist.zip:src/main.ts`, `shop.sqlite:users`, `package.json:.dependencies`);
   `raw: true` reads the file itself. The default flavor's new `readers` part reads zip and tar archives, SQLite

@@ -2,7 +2,7 @@
 // real daemon and hosts with the scripted model of `faux-tools.ts`.
 
 import { afterEach, expect, test } from "bun:test";
-import { type Agents, agents, answer, callTool, newThread, prompt } from "./support.ts";
+import { type Agents, agents, answer, callRaw, callTool, newThread, prompt } from "./support.ts";
 
 const running: Agents[] = [];
 
@@ -68,4 +68,71 @@ export default function apply(ctx: Context) {
   expect(text).toContain("FAILED");
   expect(text).toContain("boom at apply");
   expect(text).toContain("## Widgets");
+});
+
+// spec: AGT-485
+test("workspaces.check type-checks the declared widgets, the window modules and the live widgets against omfp/sdk, omfp/kit and react", async () => {
+  const a = await agents({
+    ".omfp/init.ts": `import type { Context } from "@omfp/daemon/workspace";
+
+export default function apply(ctx: Context) {
+  ctx.widgets.define("good", "./widgets/good/index.tsx");
+  ctx.widgets.define("bad", "./widgets/bad/index.tsx");
+  ctx.window.load("./window/index.ts");
+}
+`,
+    // Uses the sdk, the kit and react as their declarations say: no error.
+    ".omfp/widgets/good/index.tsx": `import { useStored } from "omfp/sdk";
+import { Button } from "omfp/kit";
+import { useState } from "react";
+import { label } from "./label.ts";
+
+export default function Good() {
+  const [count, setCount] = useStored("count", 0);
+  const [step] = useState(1);
+  return <Button onPress={() => setCount(count + step)}>{label(count)}</Button>;
+}
+`,
+    ".omfp/widgets/good/label.ts": "export const label = (count: number): string => `clicked ${count}`;\n",
+    // A wrong type in the entry, a wrong prop of a kit component and an error in a file of its folder.
+    ".omfp/widgets/bad/index.tsx": `import { useStored } from "omfp/sdk";
+import { Button } from "omfp/kit";
+import { twice } from "./helper.ts";
+
+export default function Bad() {
+  const [count] = useStored("count", 0);
+  const text: string = count;
+  return <Button onPress={() => twice("two")} noSuchProp>{text}</Button>;
+}
+`,
+    ".omfp/widgets/bad/helper.ts": "export function twice(value: number): number {\n  return value.toUpperCase();\n}\n",
+    ".omfp/window/index.ts": `import type { InitApi } from "omfp/sdk";
+
+export default function load(init: InitApi) {
+  const id: number = "window";
+  return [init, id];
+}
+`,
+  });
+  running.push(a);
+  // A live widget mounted from code, never written in the workspace.
+  await callRaw(a, "views.mount", {
+    workspaceId: a.workspaceId,
+    id: "livecode",
+    code: 'export default function Live() {\n  const n: number = "live";\n  return <p>{n}</p>;\n}\n',
+  });
+  const { text } = (await callRaw(a, "workspaces.check", { workspaceId: a.workspaceId })) as { text: string };
+  const typecheck = text.slice(text.indexOf("## Type-check"), text.indexOf("## Dry run"));
+  expect(typecheck).toMatch(/\.omfp\/widgets\/bad\/index\.tsx\(7,9\): error TS2322/);
+  expect(typecheck).toMatch(/\.omfp\/widgets\/bad\/index\.tsx\(8,\d+\): error TS2345/);
+  expect(typecheck).toMatch(/\.omfp\/widgets\/bad\/index\.tsx\(8,\d+\): error TS2322.*noSuchProp/);
+  expect(typecheck).toMatch(/\.omfp\/widgets\/bad\/helper\.ts\(2,16\): error TS2339/);
+  expect(typecheck).toMatch(/\.omfp\/window\/index\.ts\(4,9\): error TS2322/);
+  // The rest of a message on the lines after it.
+  expect(typecheck).toMatch(/noSuchProp.*\n {2}\S/);
+  // Outside the workspace folder: its absolute path.
+  expect(typecheck).toMatch(/^\/.*\/livecode\/index\.tsx\(2,9\): error TS2322/m);
+  expect(typecheck).not.toContain("widgets/good/");
+  // Only the workspace's files: none of omfp's own sources.
+  expect(typecheck).not.toContain("packages/");
 });

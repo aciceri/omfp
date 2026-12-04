@@ -32,8 +32,8 @@ Only these resolve; everything else must be a relative file of the widget's fold
 - `omfp/sdk`: hooks over the daemon (omfp://docs/sdk).
 - `omfp/kit`: the window's components, styled by the theme (omfp://docs/kit).
 
-JSX needs no import. TypeScript types are stripped, not checked (`workspaces.check` type-checks). CSS files cannot be
-imported.
+JSX needs no import. The window strips TypeScript types without checking them: `workspaces.check` type-checks every
+widget and the files it imports against these modules' declarations. CSS files cannot be imported.
 
 ## Rules
 

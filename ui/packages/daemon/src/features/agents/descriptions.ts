@@ -137,7 +137,7 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "workspaces.reload_init":
     "Evaluates the init files of the workspace (every workspace without `workspaceId`) again, and the user's init file in the user host (dropping the runtime changes of `settings.set`), and answers what loaded and what failed (PRT-330, DMN-1206).",
   "workspaces.check":
-    "Checks the workspace's init files and widgets without touching what runs: type-check, a dry run in a throwaway host, every declared widget rendered out of sight in an open window; answers a Markdown report (AGT-342).",
+    "Checks the workspace's init files and widgets without touching what runs: one type-check of the init files and of the widgets, window modules and live widgets (with the files they import, against omfp/sdk, omfp/kit and React's types), a dry run in a throwaway host, every declared widget rendered out of sight in an open window; answers a Markdown report (AGT-342, AGT-485).",
   "mcp.tools": "The tools of a workspace's remote MCP server, listed by the daemon itself, no thread needed (PRT-220).",
   "mcp.call":
     "Calls a tool of a workspace's remote MCP server from the daemon, with pi's OAuth login for it (PRT-221).",

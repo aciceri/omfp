@@ -1,6 +1,6 @@
 /**
  * Agents (#396): the kernel side of what a thread's agent gets inside omfp. The protocol methods `notify.send`
- * (PRT-240) and `workspaces.check` (AGT-342, `agents/check.ts`, any principal); the protocol methods only a thread's
+ * (PRT-240) and `workspaces.check` (AGT-342, AGT-485, `agents/check.ts`, any principal); the protocol methods only a thread's
  * agent may call, through `omfp_call` (PRT-452): `agents.set_title`, `agents.notify` and `agents.open_file`
  * (`agents/notify.ts`); and the kernel's methods for the thread hosts' plumbing (`agents/contract.ts`, PRT-451): the
  * `omfp://` resources (`agents/uris.ts`: docs, the method catalogue, the built-in widgets) and the `thread://`

@@ -6,7 +6,7 @@
 | The init file declares nothing; an error names `<file>:<line>:<column>`. | A failing file declares nothing. `workspaces.check` type-checks and dry-runs it. |
 | A declaration fails with a plain-data error. | Layouts and settings cross to the daemon as JSON: no functions or class instances. |
 | A widget shows an error in its place. | Its module failed to compile or threw: `windows.state` reports it. Only `react`, `react-dom`, `omfp/sdk`, `omfp/kit` and relative files import; CSS cannot be imported. |
-| A type error the window never reported. | Widgets' types are stripped, not checked: `workspaces.check` type-checks. |
+| A type error the window never reported. | The window strips widgets' types: `workspaces.check` type-checks the widgets and their files. |
 | A mount, `:widget add` or closed tab vanished. | Live changes last until the init files reload: declare what should stay (omfp://docs/views). |
 | Opened files float in a panel. | The view has no `["tabs", { "id": "main" }, …]` slot. |
 | Two widgets of the same kind share their state. | Same reference, same `instance`: give each node its own `instance`. |

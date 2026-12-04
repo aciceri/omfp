@@ -52,6 +52,8 @@ const reply: FauxResponseFactory = (context, options) => {
       return parent(context, { tasks: [{ name: "Thinker", task: "think", effort: "high" }] });
     case "spawn modelled":
       return parent(context, { tasks: [{ name: "Modelled", task: "think", model: "faux-thinking" }] });
+    case "spawn plain":
+      return parent(context, { tasks: [{ name: "Plain", task: "think" }] });
     case "think":
       return fauxAssistantMessage(`thought at ${options?.reasoning ?? "off"}`);
     default:

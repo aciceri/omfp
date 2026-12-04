@@ -3,7 +3,8 @@
  * bindings, which `ctx.keys.bind` declares — checked where it is declared, and how declarations merge. Shared by the
  * hosts (a declaration is checked before it reaches the kernel) and the kernel (`settings.set`, the effective
  * settings). `ui`, `daemon`, `threads` and `telemetry` are daemon-wide: only the user's init file declares them, and
- * the kernel reads them from the user host (DMN-1272, DMN-1261); `agents` is per workspace (DMN-1204). `telemetry`
+ * the kernel reads them from the user host (DMN-1272, DMN-1261); `agents` is per workspace (DMN-1204), its `model` and
+ * `thinkingLevel` stored with each new thread rather than read when a host starts (DMN-1362). `telemetry`
  * never reaches the windows: its headers may hold credentials.
  */
 
@@ -338,17 +339,37 @@ const KNOBS = {
 /** The knob tables that also take `enabled`, and `true` or `false` for `{ enabled }`. */
 const SWITCHED: readonly string[] = ["compaction", "retry"];
 
+/**
+ * pi's thinking levels, which `agents.thinkingLevel` takes (DMN-1362); the same as `pi/features/models.ts`'s, kept here
+ * so the plugin hosts do not load pi.
+ */
+const THINKING_LEVELS: readonly string[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 /** The queues of `agents.queue` (DMN-1361) and the modes each takes. */
 const QUEUES = ["steering", "followUp"] as const;
 const QUEUE_MODES: readonly string[] = ["all", "one-at-a-time"];
 
+/** The keys of `agents` that are no knob table. */
+const AGENT_KEYS: readonly string[] = ["maxDepth", "codemode", "queue", "model", "thinkingLevel"];
+
 function checkAgents(value: unknown): AgentsSettings {
   const agents: AgentsSettings = {};
   for (const [key, field] of Object.entries(table(value, "`agents`"))) {
-    if (key !== "maxDepth" && key !== "codemode" && key !== "queue" && !Object.hasOwn(KNOBS, key)) {
+    if (!AGENT_KEYS.includes(key) && !Object.hasOwn(KNOBS, key)) {
       throw new TypeError(`unknown key \`agents.${key}\``);
     }
     if (field === undefined) continue;
+    if (key === "model") {
+      agents.model = field === null ? null : checkModel(field);
+      continue;
+    }
+    if (key === "thinkingLevel") {
+      if (field !== null && !(typeof field === "string" && THINKING_LEVELS.includes(field))) {
+        throw new TypeError(`\`agents.thinkingLevel\` must be one of ${THINKING_LEVELS.join(", ")}`);
+      }
+      agents.thinkingLevel = field as string | null;
+      continue;
+    }
     if (key === "queue") {
       agents.queue = field === null ? null : checkQueue(field);
       continue;
@@ -368,6 +389,15 @@ function checkAgents(value: unknown): AgentsSettings {
     agents.maxDepth = field as number | null;
   }
   return agents;
+}
+
+/** `agents.model` (DMN-1362): `<provider>/<id>`, both parts non-empty; whether pi knows it is checked when used. */
+function checkModel(value: unknown): string {
+  const slash = typeof value === "string" ? value.indexOf("/") : -1;
+  if (typeof value !== "string" || slash <= 0 || slash === value.length - 1) {
+    throw new TypeError('`agents.model` must be "<provider>/<id>", e.g. "anthropic/claude-opus-5-5"');
+  }
+  return value;
 }
 
 /** `agents.queue`: an object of `steering` and `followUp`, each `all`, `one-at-a-time` or `null` (the default). */

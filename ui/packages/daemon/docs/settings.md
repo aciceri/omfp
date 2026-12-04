@@ -8,7 +8,7 @@ ctx.settings({
   ui: { theme: "nord", skin: "boring", density: "compact" },   // the user's init file only
   daemon: { deleteArchivedAfter: "30d" },                       // the user's init file only
   threads: { autoResume: true },                                // the user's init file only
-  agents: { maxDepth: 3, codemode: false, retry: { maxRetries: 5 } }, // per workspace
+  agents: { model: "anthropic/claude-opus-5-5", maxDepth: 3, retry: { maxRetries: 5 } }, // per workspace
 });
 ```
 
@@ -26,6 +26,7 @@ value fails the file.
 | `ui.desktop` | The desktop app's, for its windows on this daemon: `downloads` (an absolute path or `~/…`; default the system's Downloads folder), `pagePermissions` (omfp's own page; default `notifications`, `microphone`, `clipboard-read`, `clipboard-sanitized-write`), `webPermissions` (the widgets' web pages; default `clipboard-sanitized-write`), `popupWait` (seconds a page's popup waits for its widget, 1–300, default 10). Permissions are Electron's names, `microphone` and `camera` for media; anything unlisted is denied. Merged key by key. |
 | `daemon.deleteArchivedAfter` | How long an archived thread stays before the daemon deletes it: `<n>m`/`h`/`d`/`w` (default `7d`), `never` or `0`. |
 | `daemon.terminalHangUpGraceMs` | How long a terminal's program (and what it started) may take to end after a hang-up — its kill, its thread stopped, archived or deleted, its workspace removed — before it is killed outright, in ms (default 2000). |
+| `agents.model`, `agents.thinkingLevel` | The model (`"<provider>/<id>"`, one of `auth.models`) and thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) new threads start with, unless created with their own (`threads.create`'s `model`/`thinkingLevel`, the draft's model picker, a `task` item's `model`/`effort`, a prompt job's `model`/`thinkingLevel`; a subagent takes its parent's choice, if it has one). Kept with each thread when it is created: a change affects only threads created afterwards and restarts nothing. Unset: the daemon's `--model`. A model the thread cannot use (no login) is skipped when it starts. |
 | `agents.maxDepth` | How deep subagents nest, 1–8 (default 2). Read when a thread's host starts; a change restarts idle threads. |
 | `agents.codemode` | Whether agents get pi's `codemode` tool (default `true`). Read when a thread's host starts; a change restarts idle threads. |
 | `agents.compaction` | pi's automatic compaction (default on): when the context fills up or the provider says the prompt overflowed, pi summarizes the older part with the thread's model and goes on. `false`/`true`, or `{ enabled?, reserveTokens?, keepRecentTokens? }`: tokens kept free for the prompt and reply (pi's default 16384), recent tokens kept verbatim (20000). The transcript shows one row: `Compacting context…`, then `Context compacted (N → M tokens)` with the summary to expand. |

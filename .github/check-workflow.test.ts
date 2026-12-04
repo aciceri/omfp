@@ -292,7 +292,7 @@ describe("check-workflow", () => {
           job(release, "macos")["runs-on"] = "macos-15-intel";
         }),
       ),
-    ).toContain(`${RELEASE}: job macos must run on macos-14`);
+    ).toContain(`${RELEASE}: job macos must run on macos-15`);
     const writing = check(
       withRelease((release) => {
         job(release, "linux").permissions = { contents: "write" };

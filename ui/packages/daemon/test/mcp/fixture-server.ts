@@ -1,8 +1,12 @@
 /**
  * A tiny MCP server over stdio for the tests (newline-delimited JSON-RPC): it offers `echo` (answers `echo: <text>`,
  * with `structuredContent`) and `fail` (a tool failure, `isError: true`); any other tool is a JSON-RPC error -32602.
- * Run with `bun fixture-server.ts`; with `PID_FILE` set it writes its pid there first.
+ * Run with `bun fixture-server.ts`; with `PID_FILE` set it writes its pid there first. `FIXTURE_MODE` makes it
+ * misbehave: `crash` writes a line to stderr and exits with 3 before reading anything, `silent` reads and never
+ * answers, `drop` exits once it answered `tools/list`.
  */
+
+const MODE = process.env.FIXTURE_MODE;
 
 const TOOLS = [
   {
@@ -15,8 +19,8 @@ const TOOLS = [
   { name: "fail", description: "Always fails.", inputSchema: { type: "object", properties: {} } },
 ];
 
-function answer(id: unknown, result: unknown): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+function answer(id: unknown, result: unknown, then?: () => void): void {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`, then);
 }
 
 function refuse(id: unknown, code: number, message: string): void {
@@ -43,7 +47,7 @@ function handle(request: RpcRequest): void {
       answer(request.id, {});
       return;
     case "tools/list":
-      answer(request.id, { tools: TOOLS });
+      answer(request.id, { tools: TOOLS }, MODE === "drop" ? () => process.exit(0) : undefined);
       return;
     case "tools/call": {
       const name = request.params?.name;
@@ -64,6 +68,10 @@ function handle(request: RpcRequest): void {
 
 // Tells a test which process serves it.
 if (process.env.PID_FILE) await Bun.write(process.env.PID_FILE, String(process.pid));
+if (MODE === "crash") {
+  process.stderr.write("fixture: BOOM_TOKEN is not set\n", () => process.exit(3));
+  await new Promise(() => {});
+}
 
 let buffered = "";
 for await (const chunk of Bun.stdin.stream()) {
@@ -72,7 +80,7 @@ for await (const chunk of Bun.stdin.stream()) {
   while (newline >= 0) {
     const line = buffered.slice(0, newline).trim();
     buffered = buffered.slice(newline + 1);
-    if (line !== "") handle(JSON.parse(line) as RpcRequest);
+    if (line !== "" && MODE !== "silent") handle(JSON.parse(line) as RpcRequest);
     newline = buffered.indexOf("\n");
   }
 }

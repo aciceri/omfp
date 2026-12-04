@@ -183,10 +183,66 @@ describe("omfp:mcp", () => {
     await waitFor(() => expect(boxes().map((box) => box.text)).toEqual(["configured", "disabled"]));
     expect(test.client.callsTo("workspaces.mcp_servers").map((call) => call.params)).toEqual([{ workspaceId: "w1" }]);
     expect(screen.getByTestId("mcp-status").textContent).toBe(
-      "No thread selected: the servers configured for this workspace, not checked.",
+      "No thread selected: the servers configured for this workspace, not started; Test starts them.",
     );
     expect(screen.queryAllByTestId("mcp-reconnect").length).toBe(0);
     expect(screen.queryAllByTestId("mcp-reload-all").length).toBe(0);
+  });
+
+  // spec: UI-1150, PRT-500
+  test("Test starts a server from the daemon and shows its tools or its error over the listing", async () => {
+    const base = testHost(new FakeClient());
+    base.client.answers.set("workspaces.mcp_servers", () =>
+      listing([server("docs"), server("fs"), server("old", { state: "disabled", checkable: false })], {
+        threadId: null,
+        running: false,
+      }),
+    );
+    base.host.window.set(DRAFT_THREAD, { workspaceId: "w1" });
+    const test = renderWithHost(<McpWidget />, base);
+    const user = userEvent.setup();
+    test.client.connected();
+    test.client.index({ workspaces: [workspace("w1")], threads: [] });
+    test.flush();
+    await waitFor(() => expect(boxes().length).toBe(3));
+    // A disabled server offers no test.
+    expect(screen.getAllByTestId("mcp-test").length).toBe(2);
+
+    await user.click(screen.getByRole("button", { name: "Test fs: start it, list its tools and stop it" }));
+    const [one] = test.client.callsTo("mcp.test");
+    expect(one?.params).toEqual({ workspaceId: "w1", name: "fs" });
+    await waitFor(() => expect(boxes().map((box) => box.text)).toEqual(["configured", "testing…", "disabled"]));
+    one?.resolve(
+      listing([server("docs"), server("fs", { state: "failed", tested: true, error: "exited with 3\nno token" })], {
+        threadId: null,
+        running: false,
+      }),
+    );
+    await waitFor(() => expect(boxes().map((box) => box.text)).toEqual(["configured", "failed (tested)", "disabled"]));
+    expect(screen.getAllByTestId("mcp-server-error").map((line) => line.textContent)).toEqual([
+      "exited with 3\nno token",
+    ]);
+
+    await user.click(screen.getByTestId("mcp-test-all"));
+    const all = test.client.callsTo("mcp.test")[1];
+    expect(all?.params).toEqual({ workspaceId: "w1" });
+    all?.resolve(
+      listing(
+        [
+          server("docs", { state: "connected", tested: true, tools: 2, toolNames: ["search", "read"] }),
+          server("fs", { state: "connected", tested: true, tools: 1, toolNames: ["ls"] }),
+        ],
+        { threadId: null, running: false },
+      ),
+    );
+    await waitFor(() =>
+      expect(boxes().map((box) => box.text)).toEqual([
+        "connected (tested) · 2 tools",
+        "connected (tested) · 1 tool",
+        "disabled",
+      ]),
+    );
+    expect(screen.getAllByTestId("mcp-tool-names").map((line) => line.textContent)).toEqual(["search, read", "ls"]);
   });
 
   // spec: UI-290, UI-300

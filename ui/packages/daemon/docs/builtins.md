@@ -32,7 +32,7 @@ in the user's own declarations (the `index` topic's `widgets`). Without the flav
 | `omfp:debug` | The thread's debug session from its `debug` tool results (read-only). | |
 | `omfp:tree` | The thread's session tree: go to an entry, fork from it, label it. | |
 | `omfp:activity` | What agents did through omfp (`activity.list`). | `threadId?` |
-| `omfp:mcp` | The MCP servers of the thread or the workspace: state, tools, errors; reconnect, reauthorize. | |
+| `omfp:mcp` | The MCP servers of the thread or the workspace: state, tools, errors; test (start, list tools, stop), reconnect, reauthorize. | |
 | `omfp:jobs` | The workspace's declared jobs and their runs; Run, Stop, Enable, Disable. | |
 | `omfp:web` | A web page filling its slot, with no browser chrome. | `url`, `title?` |
 | `omfp:terminal` | An interactive CLI on a daemon-owned PTY. | `command?`, `shell?`, `cwd?`, `cols?`, `rows?`, `key?` |

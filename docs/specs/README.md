@@ -54,7 +54,8 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   PRT-050, PRT-052, PRT-053 and UI-189 (live voice's protocol methods, thread events, levels and daemon-side audio,
   gone with live voice moving to the flavor's `live` part), UI-979 (a refused message other than a `/` command stayed
   quiet; now every refusal says why), DMN-934, DMN-1205 and DMN-1073 (the side-by-side default places and port,
-  restated on omfp's with D-40). DMN-978, UI-107 and UI-430 (live widgets gone with a daemon restart, and
+  restated on omfp's with D-40), DMN-1092 (a session's server reported `configured` while it connected and after its
+  connection closed; now `connecting` and `failed`). DMN-978, UI-107 and UI-430 (live widgets gone with a daemon restart, and
   `:view-reset` setting the default manifest: live changes now survive a restart and the reset drops them), DMN-1231..DMN-1235
   and UI-1079 (live voice's direct mode: Codex refuses its turn detection and `response.create`), UI-350 (a view's
   origin `views_json`, now `manifest`).

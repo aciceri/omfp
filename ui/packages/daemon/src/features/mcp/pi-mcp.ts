@@ -45,6 +45,12 @@ interface McpClientLike {
 export interface McpServerConnection {
   readonly entry: McpServerEntry;
   readonly timeoutMs: number;
+  /** The tools it listed when it connected last. */
+  readonly tools: readonly McpToolInfo[];
+  /** Why it failed to connect last, a stdio server's stderr tail after the reason. */
+  readonly error: string | undefined;
+  /** The stderr of the last stdio server that failed to connect. */
+  readonly stderrTail: string | undefined;
   getClient(): Promise<McpClientLike>;
   callTool(name: string, args: Record<string, unknown>, options: { timeoutMs?: number }): Promise<McpCallToolResult>;
   close(): Promise<void>;

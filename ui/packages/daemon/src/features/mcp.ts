@@ -7,6 +7,7 @@
  *   thread's running session saw (connected with its tool count, or failed with the error), never starting it;
  *   `thread.mcp_reconnect` reconnects one server or each in the thread's session (started first when stopped).
  * - `mcp.declared` gives a thread's host the servers its workspace's init files declare (agents only).
+ * - `mcp.test` starts each enabled server (or the named one) afresh, lists its tools and stops it (`mcp/probe.ts`).
  * - `mcp.tools` / `mcp.call` reach a server from the daemon with pi's own connection (stdio or Streamable HTTP, OAuth
  *   credentials from `<data>/pi-agent/mcp-auth.json`), one per workspace and server, opened on first use and opened
  *   again when its config entry changes.
@@ -14,13 +15,14 @@
  */
 
 import { join } from "node:path";
-import type { McpCallResult, McpServers, McpTool, McpTools } from "@omfp/protocol";
+import type { McpCallResult, McpServer, McpServers, McpTool, McpTools } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError } from "../kernel/errors.ts";
 import { LONG_CALL_DEADLINE_MS } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { RpcFailure } from "../rpc.ts";
 import { loadPiMcp, type McpCredentialStore, type McpServerConnection } from "./mcp/pi-mcp.ts";
+import { probeServer } from "./mcp/probe.ts";
 import { installReload } from "./mcp/reload.ts";
 import {
   type DeclaredMcpServer,
@@ -43,6 +45,13 @@ export function install(k: KernelContext): void {
   const open = new Map<string, Open>();
   let credentials: McpCredentialStore | undefined;
   let log: object | undefined;
+
+  /** The daemon's MCP OAuth credentials and server log, shared by its connections. */
+  const shared = (mcp: Awaited<ReturnType<typeof loadPiMcp>>) => {
+    credentials ??= mcp.credentialStore(agentDir);
+    log ??= new mcp.McpServerLog(join(agentDir, "mcp.log"));
+    return { credentials, log };
+  };
 
   const configOf = async (workspace: WorkspaceRuntime) =>
     workspaceMcpConfig(await loadPiMcp(), agentDir, workspace.path, workspace.registry.mcp);
@@ -88,6 +97,53 @@ export function install(k: KernelContext): void {
     });
   });
 
+  k.methods.define("mcp.test", async (raw): Promise<McpServers> => {
+    const params = new Params("mcp.test", raw);
+    const workspace = k.workspaces.require(params.string("workspaceId"));
+    const name = params.optionalString("name");
+    const timeoutSeconds = params.optionalNumber("timeoutSeconds");
+    if (timeoutSeconds !== undefined && !(timeoutSeconds >= 1 && timeoutSeconds <= MAX_TEST_SECONDS)) {
+      throw new RpcFailure("bad_request", `mcp.test: \`timeoutSeconds\` must be 1..${MAX_TEST_SECONDS}`);
+    }
+    const mcp = await loadPiMcp();
+    const config = await configOf(workspace);
+    if (name !== undefined) {
+      const entry = config.servers.find((found) => found.name === name);
+      if (entry === undefined) {
+        throw new RpcFailure("not_found", `no MCP server \`${name}\` in workspace ${workspace.id}'s config`);
+      }
+      if (!isEnabled(entry)) throw new RpcFailure("bad_request", `mcp.test: MCP server \`${name}\` is disabled`);
+    }
+    const tested = config.servers.filter((entry) => isEnabled(entry) && (name === undefined || entry.name === name));
+    const results = new Map(
+      await Promise.all(
+        tested.map(
+          async (entry) =>
+            [
+              entry.name,
+              await probeServer(mcp, {
+                entry,
+                cwd: workspace.path,
+                ...shared(mcp),
+                timeoutMs: (timeoutSeconds ?? entry.config.timeout ?? DEFAULT_TEST_SECONDS) * 1000,
+              }),
+            ] as const,
+        ),
+      ),
+    );
+    const listing = mcpServers(workspace.id, workspace.path, config, undefined);
+    return {
+      ...listing,
+      servers: listing.servers.map((server): McpServer => {
+        const result = results.get(server.name);
+        if (result === undefined) return server;
+        return result.state === "connected"
+          ? { ...server, state: "connected", tested: true, tools: result.toolNames.length, toolNames: result.toolNames }
+          : { ...server, state: "failed", tested: true, error: result.error };
+      }),
+    };
+  });
+
   /** The connection to `server` of the workspace, opened when needed. */
   const connection = async (method: string, workspaceId: string, server: string): Promise<McpServerConnection> => {
     const workspace = k.workspaces.require(workspaceId);
@@ -102,15 +158,12 @@ export function install(k: KernelContext): void {
     const kept = open.get(key);
     if (kept?.config === config) return kept.connection;
     void kept?.connection.close();
-    credentials ??= mcp.credentialStore(agentDir);
-    log ??= new mcp.McpServerLog(join(agentDir, "mcp.log"));
     const created = new mcp.McpServerConnection({
       entry,
       cwd: workspace.path,
       createTransport: mcp.createDefaultTransport,
-      credentials,
+      ...shared(mcp),
       onTools: () => {},
-      log,
     });
     open.set(key, { config, connection: created });
     return created;
@@ -180,6 +233,11 @@ export function install(k: KernelContext): void {
     return JSON.stringify(servers.map(({ name, config }) => [name, config]));
   });
 }
+
+/** How long `mcp.test` gives a server whose entry sets no `timeout`, as pi does (seconds). */
+const DEFAULT_TEST_SECONDS = 60;
+/** The longest `timeoutSeconds` of `mcp.test`. */
+const MAX_TEST_SECONDS = 600;
 
 /**
  * The protocol error of a failed MCP request: a JSON-RPC error of the server is `bad_request` with its code in

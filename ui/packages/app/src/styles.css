@@ -1577,6 +1577,7 @@
 
   .omfp-mcp__target,
   .omfp-mcp__server-error,
+  .omfp-mcp__tool-names,
   .omfp-mcp__note,
   .omfp-mcp__source,
   .omfp-mcp__error {
@@ -1604,6 +1605,18 @@
   .omfp-mcp__server-error,
   .omfp-mcp__error {
     color: var(--omfp-error);
+    overflow-wrap: anywhere;
+  }
+
+  /* A stdio server's stderr tail keeps its lines, capped so a long one scrolls inside the box. */
+  .omfp-mcp__server-error {
+    white-space: pre-wrap;
+    max-block-size: 12lh;
+    overflow-y: auto;
+  }
+
+  .omfp-mcp__tool-names {
+    color: var(--omfp-secondary);
     overflow-wrap: anywhere;
   }
 

@@ -362,17 +362,25 @@ export const shell = {
       '{ "mcpServers": { "<name>": { "type": "http", "url": "<url>" } } }. pi also reads the workspace\'s mcp.json ' +
       "and .mcp.json (Claude Code's), the servers its init.ts declares with ctx.mcp.define, and the daemon's own " +
       "pi-agent/mcp.json.",
-    workspaceOnly: "No thread selected: the servers configured for this workspace, not checked.",
+    workspaceOnly: "No thread selected: the servers configured for this workspace, not started; Test starts them.",
     notRunning: "The thread is not running: its servers start with it.",
     checked: "Checked by the thread's pi session.",
     notCheckable: "pi loads this server without a check.",
     state: {
       configured: "configured",
+      connecting: "connecting…",
       connected: "connected",
       failed: "failed",
       disabled: "disabled",
       checking: "checking…",
+      testing: "testing…",
     },
+    /** A state `mcp.test` found (UI-1150). */
+    tested: (state: string) => `${state} (tested)`,
+    test: "Test",
+    testLabel: (name: string) => `Test ${name}: start it, list its tools and stop it`,
+    testAll: "Test all",
+    testAllHint: "Starts every enabled MCP server from the daemon, lists its tools and stops it",
     tools: (count: number) => (count === 1 ? "1 tool" : `${count} tools`),
     openSource: (path: string) => `Open ${path}`,
     checkAgain: "Check again",

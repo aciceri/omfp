@@ -1,12 +1,14 @@
 /**
- * `omfp:mcp` (UI-290..UI-294): the MCP servers of the selected thread — checked by its running omp
- * (`thread.mcp_servers`, PRT-111) — or, without a thread, those configured for the current workspace
- * (`workspaces.mcp_servers`, PRT-110). One box per server, in omp's precedence order: its state mark (● connected or
- * failed, the spinner while checked), tool count, error line, command or URL, and the config file it comes from (a
- * workspace file opens in a file tab). "Reconnect" and "Reload all" restart the thread's omp, the only reconnect omp
- * offers over RPC (`thread.mcp_reconnect`, PRT-112). "Reauthorize" sends `/mcp reauth <name>` to the thread for an
- * HTTP or SSE server (UI-348); while the daemon holds a restart for new MCP tools, "Reload to load MCP tools" (or
- * "Restart to load new models and MCP tools" when a login waits for it too) does it (UI-349).
+ * `omfp:mcp` (UI-290..UI-294, UI-1150, UI-1151): the MCP servers of the selected thread, as its running pi session
+ * connected them (`thread.mcp_servers`, PRT-431), or, without a thread, those configured for the current workspace
+ * (`workspaces.mcp_servers`, PRT-430). One box per server, in pi's precedence order: its state mark (● connected or
+ * failed, the spinner while connecting, checked or tested), tool count, error line, command or URL, and the config file
+ * it comes from (a workspace file opens in a file tab). "Test" and "Test all" start the servers afresh from the daemon
+ * (`mcp.test`, PRT-500), with or without a thread, and show what they answered (tool names, or the error) over the
+ * listing until it is read again. "Reconnect" and "Reload all" reconnect them in the thread's session
+ * (`thread.mcp_reconnect`, PRT-432). "Reauthorize" sends `/mcp login <name>` to the thread for an HTTP or SSE server
+ * (UI-348); while the daemon holds a restart for new MCP tools, "Reload to load MCP tools" (or "Restart to load new
+ * models and MCP tools" when a login waits for it too) does it (UI-349).
  */
 
 import type { McpServers } from "@omfp/protocol";
@@ -14,6 +16,7 @@ import { BorderBox, Button, EmptyState, Icon, StateMark } from "omfp/kit";
 import {
   MCP_IDLE,
   type McpPending,
+  type McpTests,
   mcpRows,
   mcpStatus,
   pendingRestart,
@@ -28,6 +31,7 @@ import {
   useThreadSummary,
   useWindowState,
   type WidgetProps,
+  withTests,
 } from "omfp/sdk";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -58,6 +62,7 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
   const call = useCall();
   // Reconnecting restarts the thread's agent through the daemon: offered only when it has `thread.mcp_reconnect`.
   const canReconnect = useSupports("thread.mcp_reconnect");
+  const canTest = useSupports("mcp.test");
   const openFile = useOpenFile();
   const report = useReportError();
   const summary = useThreadSummary(threadId);
@@ -67,6 +72,8 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
   const [listing, setListing] = useState<McpServers | undefined>(undefined);
   const [pending, setPending] = useState<McpPending>(MCP_IDLE);
   const [error, setError] = useState<string | undefined>(undefined);
+  /** What `mcp.test` found, shown over the listing until it is read again. */
+  const [tests, setTests] = useState<McpTests>({});
   const latest = useRef(0);
 
   const run = useCallback(async (next: McpPending, request: () => Promise<McpServers>) => {
@@ -75,7 +82,12 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
     try {
       const result = await request();
       if (id === latest.current) {
-        setListing(result);
+        if (next.kind === "test") {
+          setTests((kept) => withTests(kept, result));
+        } else {
+          setListing(result);
+          setTests({});
+        }
         setError(undefined);
       }
     } catch (failure) {
@@ -113,13 +125,21 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
     });
   };
 
+  const test = (name: string | undefined) =>
+    void run({ kind: "test", name }, () =>
+      call("mcp.test", name === undefined ? { workspaceId } : { workspaceId, name }),
+    );
+
   useEffect(() => {
     if (!reconnecting.current && process !== "starting") {
       void check();
     }
   }, [check, process]);
 
-  const rows = useMemo(() => (listing === undefined ? [] : mcpRows(listing, pending)), [listing, pending]);
+  const rows = useMemo(
+    () => (listing === undefined ? [] : mcpRows(listing, pending, tests)),
+    [listing, pending, tests],
+  );
   const busy = pending.kind !== "none";
 
   // The output and the URL omp opens arrive in the thread as a command card and a toast (UI-345, UI-346).
@@ -135,6 +155,19 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
         <span className="omfp-mcp__status" data-testid="mcp-status">
           {listing === undefined ? text.loading : mcpStatus(listing)}
         </span>
+        {canTest && rows.some((row) => row.testable) && (
+          <Button
+            size="sm"
+            variant="quiet"
+            icon={<Icon name="play" />}
+            isDisabled={busy}
+            onPress={() => test(undefined)}
+            aria-description={text.testAllHint}
+            data-testid="mcp-test-all"
+          >
+            {text.testAll}
+          </Button>
+        )}
         {threadId !== undefined && (
           <>
             <Button
@@ -211,6 +244,11 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
                 {row.target}
               </span>
             </p>
+            {row.toolNames !== undefined && (
+              <p className="omfp-mcp__tool-names" data-testid="mcp-tool-names">
+                {row.toolNames}
+              </p>
+            )}
             {row.error !== undefined && (
               <p className="omfp-mcp__server-error" data-testid="mcp-server-error">
                 {row.error}
@@ -234,6 +272,18 @@ function Mcp({ workspaceId, threadId }: { workspaceId: string; threadId: string 
                 </button>
               )}
               <span className="omfp-mcp__origin">{row.origin}</span>
+              {canTest && row.testable && (
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  isDisabled={busy}
+                  onPress={() => test(row.name)}
+                  aria-label={text.testLabel(row.name)}
+                  data-testid="mcp-test"
+                >
+                  {text.test}
+                </Button>
+              )}
               {threadId !== undefined && canReconnect && !row.disabled && (
                 <Button
                   size="sm"

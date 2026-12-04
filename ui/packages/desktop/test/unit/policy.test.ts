@@ -17,6 +17,7 @@ import {
   redacted,
   savesDownload,
   startFailurePage,
+  windowTitle,
   windowUrl,
   zoomed,
 } from "../../src/shell/policy.ts";
@@ -197,4 +198,9 @@ test("zoom steps through the browsers' levels", () => {
   expect(zoomed(0.5, "out")).toBe(0.5);
   expect(zoomed(1.05, "out")).toBe(1);
   expect(zoomed(2.5, "reset")).toBe(1);
+});
+
+// spec: UI-1110
+test("each window of a process gets a title of its own, readable, with its number", () => {
+  expect([1, 2, 12].map(windowTitle)).toEqual(["omfp · 1", "omfp · 2", "omfp · 12"]);
 });

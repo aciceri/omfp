@@ -96,3 +96,8 @@ Each window reports to the daemon what it shows: its thread, focus, views and wh
 init files and widgets added, its errors. You read them with `windows.list` and `windows.state` (through
 `omfp_call`), and run a command in a window with `windows.run`, as `:<command> <args>` would: only registered
 commands, never code. omfp://docs/checking puts them in a loop.
+
+A window of `omfp desktop` also reports its native window as `desktop: { host, pid, title }` (`null` in a browser):
+every window of the desktop app's process has the same `app_id` (`omfp`) and pid, but a title of its own, `omfp · 1`,
+`omfp · 2`, …, so a script finds the window manager's window of a `windows.list` entry by `pid` and `title` (in the window
+manager's list of windows) when `host` is its machine.

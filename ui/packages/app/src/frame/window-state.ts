@@ -2,10 +2,11 @@
  * What the window tells the daemon about itself for agents (UI-350, UI-351, PRT-122), with its widget report: the
  * selected thread, whether it has the focus, its views after `views.json`, the init files and their transforms (where
  * each comes from, the widgets of its layout), the view it shows, and the commands init files and
- * workspace or user widgets registered beyond the built-ins, with their keys. Agents read it with `windows.state`.
+ * workspace or user widgets registered beyond the built-ins, with their keys, and in `omfp desktop` the native window
+ * the shell gave the page as `window.omfpDesktop` (UI-1110, PRT-460). Agents read it with `windows.state`.
  */
 
-import type { ViewSource, WindowCommand, WindowReport, WindowView } from "@omfp/protocol";
+import type { DesktopWindow, ViewSource, WindowCommand, WindowReport, WindowView } from "@omfp/protocol";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Binding } from "../keymap/keymap.ts";
 import { type Command, useHost } from "../sdk/index.ts";
@@ -43,6 +44,22 @@ export function viewSource(view: ResolvedView): ViewSource {
   }
 }
 
+/**
+ * The native window `page` is shown in (UI-1110): the `omfpDesktop` the desktop shell's script gives its page, `null`
+ * in a browser or when malformed.
+ */
+export function desktopWindow(page: object): DesktopWindow | null {
+  const given = (page as { omfpDesktop?: unknown }).omfpDesktop;
+  if (typeof given !== "object" || given === null) {
+    return null;
+  }
+  const { host, pid, title } = given as Record<string, unknown>;
+  if (typeof host !== "string" || typeof pid !== "number" || typeof title !== "string") {
+    return null;
+  }
+  return { host, pid, title };
+}
+
 /** What the window state is made of. */
 export interface WindowStateInput {
   readonly workspaceId: string | undefined;
@@ -55,6 +72,8 @@ export interface WindowStateInput {
   readonly commands: readonly Command[];
   /** The window's effective bindings. */
   readonly bindings: readonly Binding[];
+  /** The native desktop window showing it ({@link desktopWindow}); left out of the report when absent. */
+  readonly desktop?: DesktopWindow | null;
 }
 
 function windowView(view: ResolvedView): WindowView {
@@ -81,8 +100,17 @@ export function windowReport(input: WindowStateInput): WindowReport {
   const commands = input.commands
     .filter((command) => command.init !== undefined || command.widget !== undefined)
     .map((command) => windowCommand(command, input.bindings));
+  const desktop = input.desktop === undefined ? {} : { desktop: input.desktop };
   if (workspaceId === undefined) {
-    return { threadId: threadId ?? null, focused, activeView: null, defaultView: null, views: [], commands };
+    return {
+      threadId: threadId ?? null,
+      focused,
+      activeView: null,
+      defaultView: null,
+      views: [],
+      commands,
+      ...desktop,
+    };
   }
   return {
     threadId: threadId ?? null,
@@ -91,6 +119,7 @@ export function windowReport(input: WindowStateInput): WindowReport {
     defaultView: views.defaultId,
     views: views.views.map(windowView),
     commands,
+    ...desktop,
   };
 }
 
@@ -107,8 +136,9 @@ export function useWindowFocus(hasFocus: () => boolean): boolean {
 }
 
 /** Sends the window state with the window's reports (UI-350, UI-351) whenever it or the registered commands change. */
-export function useWindowStateReport(input: Omit<WindowStateInput, "commands">): void {
+export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | "desktop">): void {
   const { reports, commands } = useHost();
+  const [desktop] = useState(() => desktopWindow(window));
   const [registered, setRegistered] = useState(() => commands.list());
   useEffect(() => {
     setRegistered(commands.list());
@@ -116,6 +146,8 @@ export function useWindowStateReport(input: Omit<WindowStateInput, "commands">):
   }, [commands]);
   const { workspaceId, threadId, focused, views, shown, bindings } = input;
   useEffect(() => {
-    reports.setWindow(windowReport({ workspaceId, threadId, focused, views, shown, bindings, commands: registered }));
-  }, [reports, workspaceId, threadId, focused, views, shown, bindings, registered]);
+    reports.setWindow(
+      windowReport({ workspaceId, threadId, focused, views, shown, bindings, commands: registered, desktop }),
+    );
+  }, [reports, workspaceId, threadId, focused, views, shown, bindings, registered, desktop]);
 }

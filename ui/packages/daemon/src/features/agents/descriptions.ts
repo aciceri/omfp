@@ -94,9 +94,9 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "jobs.enable": "Enables or disables a job in `.omfp/jobs.json` (PRT-207).",
   "views.errors": "The init file errors every window showing the workspace reports (PRT-116).",
   "windows.list":
-    "The windows that reported to the daemon, the most recently focused first: workspace, thread, view, errors (PRT-123).",
+    "The windows that reported to the daemon, the most recently focused first: workspace, thread, view, errors, and the native window of an `omfp desktop` window (`desktop: { host, pid, title }`, PRT-123, PRT-460).",
   "windows.state":
-    "All a window reports: its views and where each comes from, its added commands and bindings, its errors and widgets (PRT-123).",
+    "All a window reports: its views and where each comes from, its added commands and bindings, its errors and widgets, its native desktop window (PRT-123, PRT-460).",
   "windows.run":
     "Runs a registered command (id or alias) in a window, by default the most recently focused one showing the workspace; never JavaScript (PRT-124).",
   "windows.check_widget":

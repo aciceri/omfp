@@ -8,6 +8,7 @@
 //   the part of the placeholder that shows and frozen behind a capture while something covers it;
 // - `window.omfpOwnMenus` (UI-1005) and `window.omfpOpenExternal(url)` (UI-380);
 // - the system accent as `--omfp-system-accent` (UI-512, macOS);
+// - `window.omfpDesktop` (UI-1110): `{ host, pid, title }` of the native window, which the page reports (PRT-460);
 // - the page zoom keys and Ctrl+wheel (UI-281, UI-283) the page left alone.
 //
 // The functions reaching the main process are arguments of `bridge` (contextBridge proxies them): widget code in the
@@ -62,6 +63,7 @@ function bridge(config, send, bind, adopt, openExternal) {
   if (window.top !== window || window.__omfpWebViews) return;
   Object.defineProperty(window, "omfpOwnMenus", { value: true });
   Object.defineProperty(window, "omfpOpenExternal", { value: (url) => openExternal(String(url)) });
+  if (config.desktop) Object.defineProperty(window, "omfpDesktop", { value: Object.freeze({ ...config.desktop }) });
   if (typeof config.accent === "string") {
     const accent = () => document.documentElement?.style.setProperty("--omfp-system-accent", config.accent);
     if (document.documentElement) accent();

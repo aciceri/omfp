@@ -466,6 +466,20 @@ export type DesktopSettings = {
   webPermissions?: string[] | null;
 };
 
+/**
+ * The native window of an `omfp desktop` window (PRT-460, UI-1110), as its shell made it: the machine and process of
+ * the shell (every window of a data directory shares the process) and the window's title, unique among the windows of
+ * the process. The window manager's list of windows finds it by `pid` and `title`.
+ */
+export type DesktopWindow = {
+  /** The host name of the machine the shell runs on. */
+  host: string;
+  /** The shell's process id. */
+  pid: number;
+  /** The native window's title. */
+  title: string;
+};
+
 /** No params, or the `{}` result. */
 export type Empty = Record<string, never>;
 
@@ -2429,6 +2443,8 @@ export type WindowReport = {
   commands?: WindowCommand[];
   /** The view shown when none is chosen. */
   defaultView?: string | null;
+  /** Its native desktop window (PRT-460); `null` or absent in a browser. */
+  desktop?: DesktopWindow | null;
   /** Whether the window has the focus. */
   focused?: boolean;
   /** The thread the window shows; `null` for none. */
@@ -2503,6 +2519,8 @@ export type WindowState = {
   client: string;
   commands: WindowCommand[];
   defaultView?: string | null;
+  /** Its native desktop window (PRT-460); `null` in a browser. */
+  desktop: DesktopWindow | null;
   /** The errors it shows of init files (PRT-115). */
   fileErrors: FileErrorReport[];
   focused: boolean;
@@ -2519,6 +2537,8 @@ export type WindowSummary = {
   activeView?: string | null;
   /** The `client` of its `system.hello`. */
   client: string;
+  /** Its native desktop window (PRT-460): find it among the window manager's by `pid` and `title`; `null` in a browser. */
+  desktop: DesktopWindow | null;
   /** How many errors it shows: init files (`fileErrors`) and widgets in an error state. */
   errors: number;
   focused: boolean;

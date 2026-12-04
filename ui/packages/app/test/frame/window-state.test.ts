@@ -1,7 +1,7 @@
 /** L1: the window state the window reports for agents (UI-350, UI-351, PRT-122). */
 
 import { describe, expect, test } from "bun:test";
-import { widgetsOf, windowReport } from "../../src/frame/window-state.ts";
+import { desktopWindow, widgetsOf, windowReport } from "../../src/frame/window-state.ts";
 import type { Binding } from "../../src/keymap/keymap.ts";
 import type { Command } from "../../src/sdk/index.ts";
 import { parseLayout } from "../../src/view/layout.ts";
@@ -121,5 +121,25 @@ describe("window state", () => {
   // spec: UI-350
   test("a layout's widgets are listed once each, in layout order", () => {
     expect(widgetsOf(work.tree)).toEqual(["omfp:chat", "./widgets/tests"]);
+  });
+
+  // spec: UI-1110
+  test("a desktop window reports the native window its shell gave the page; a browser tab reports none", () => {
+    const native = { host: "pike", pid: 4242, title: "omfp · 2" };
+    expect(desktopWindow({ omfpDesktop: native })).toEqual(native);
+    for (const page of [{}, { omfpDesktop: null }, { omfpDesktop: { host: "pike", pid: "4242", title: "omfp · 2" } }]) {
+      expect(desktopWindow(page)).toBeNull();
+    }
+    const input = {
+      workspaceId: undefined,
+      threadId: undefined,
+      focused: true,
+      views,
+      shown: work,
+      commands: [],
+      bindings,
+    };
+    expect(windowReport({ ...input, desktop: native }).desktop).toEqual(native);
+    expect(windowReport({ ...input, desktop: null }).desktop).toBeNull();
   });
 });

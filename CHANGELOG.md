@@ -16,6 +16,10 @@ The version's section is also the source of the GitHub release notes.
   with `views.mount` or `:widget add`, tabs you closed, `views.set`) come back after the daemon restarts, as long as
   the views the init files declare are still the same; and a window reopens on the thread (or the new thread's
   workspace) it showed, with its view and tabs. Reloading the init files still drops the live changes.
+- Desktop windows can be told apart from outside: each window of `omfp desktop` is titled `omfp · 1`, `omfp · 2`, …,
+  and `windows.list` and `windows.state` give its native window as `desktop: { host, pid, title }`, so a script can
+  focus the window manager's window of a daemon window (the entry of the window manager's list of windows with that
+  `pid` and `title`) instead of guessing.
 - Live voice has a direct mode: the voice only listens and reads, what you say goes to the agent as your own message
   (a steer while it works) and the voice reads the agent's answer word for word. Switch with `:live-mode [relay|direct]`
   or the panel's *Direct* toggle, also mid-call; `live: { mode: "direct" }` in init.ts makes it the default, and

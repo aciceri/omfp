@@ -191,3 +191,31 @@ test("a wrong setting, or a daemon-wide one outside the user's init file, fails 
   expect(await ws.eval(`ctx.settings({ agents: { maxDepth: 2 } }); return 1;`)).toEqual({ output: "1" });
   expect((await rejection(ws.eval(`ctx.settings({ keymap: [] });`))).message).toContain("bind keys with ctx.keys.bind");
 });
+
+// spec: DMN-1280
+test("views keep declaration order: the user's file, then the workspace's, then evals; a redefinition keeps its place", async () => {
+  const ws = workspace();
+  const view = (id: string, title: string) => `ctx.views.define("${id}", { title: "${title}", layout: "omfp:chat" });`;
+  ws.write(ws.userInit, `export default (ctx) => { ${view("default", "Mine")} ${view("zeta", "Zeta")} };`);
+  ws.write(
+    ws.initFile,
+    `export default (ctx) => { ${view("notes", "Notes")} ${view("default", "Ours")} ${view("tasks", "Tasks")} };`,
+  );
+  await ws.start({ userInit: true });
+  const order = (registry: Registry) => registry.views.map(({ id, title }) => `${id}:${title}`);
+  const declared = ["default:Ours", "zeta:Zeta", "notes:Notes", "tasks:Tasks"];
+  expect(order(await ws.registry.when((registry) => registry.views.length === 4))).toEqual(declared);
+  // An eval's new view comes last; one it declares again keeps its place.
+  await ws.eval(`${view("extra", "Extra")} ${view("zeta", "Live")}`, "live");
+  const live = ["default:Ours", "zeta:Live", "notes:Notes", "tasks:Tasks", "extra:Extra"];
+  expect(order(await ws.registry.when((registry) => registry.views.length === 5))).toEqual(live);
+  // A reload declares the files' views afresh (on top, so the user's `zeta` is live again): the eval's view does not
+  // jump ahead of them.
+  ws.write(
+    ws.initFile,
+    `export default (ctx) => { ${view("tasks", "Tasks")} ${view("notes", "Notes")} ${view("default", "Ours")} };`,
+  );
+  await ws.reload();
+  const reordered = ["default:Ours", "zeta:Zeta", "tasks:Tasks", "notes:Notes", "extra:Extra"];
+  expect(order(await ws.registry.when((registry) => order(registry).join() === reordered.join()))).toEqual(reordered);
+});

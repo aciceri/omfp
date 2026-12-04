@@ -3,7 +3,8 @@
  * over its JSON, after the Rust daemon's `widgets/manifest.rs`, `layout.rs` and `mounts.rs`: the check `views.set`
  * runs (the rules and messages the app shares), and the mount edits of `views.mount`, `views.mount_update` and
  * `views.unmount` (AGT-061..063): widget nodes whose `instance` prop is the mount id, in a view or as the floating
- * panel `panels.<id>`.
+ * panel `panels.<id>`. Views keep the manifest's key order, which is the windows' order (AGT-395); a view a mount
+ * creates goes last.
  */
 
 /** Layout containers (AGT-010). */
@@ -37,12 +38,20 @@ function sortedKeys(object: JsonObject): string[] {
   return Object.keys(object).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+/**
+ * The view ids of `views` in the manifest's order (AGT-395): its key order, which JSON text, `JSON.parse`,
+ * `structuredClone` and the store keep (except that ids which are array indices, like `"2"`, come first, ascending).
+ */
+export function viewIds(views: JsonObject): string[] {
+  return Object.keys(views);
+}
+
 /** The first rule of AGT-010 / AGT-060 `manifest` breaks, as `<JSON path>: <reason>`; `undefined` when valid. */
 export function checkManifest(manifest: Json): string | undefined {
   if (!isObject(manifest) || !isObject(manifest.views)) return "views: expected an object of views";
   const views = manifest.views;
   if (Object.keys(views).length === 0) return "views: no view";
-  for (const id of sortedKeys(views)) {
+  for (const id of viewIds(views)) {
     const view = views[id];
     if (!isObject(view)) return `views.${id}: expected { title, layout }`;
     const error = checkNode(view.layout, `views.${id}.layout`);
@@ -90,9 +99,16 @@ function checkNode(node: Json, path: string): string | undefined {
   return undefined;
 }
 
-/** Whether two manifests are the same JSON, whatever their key order. */
+/** Whether two manifests are the same JSON with their views in the same order (AGT-395), whatever other key order. */
 export function sameManifest(a: Json, b: Json): boolean {
-  return Bun.deepEquals(a, b, true);
+  return Bun.deepEquals(a, b, true) && sameViewOrder(a, b);
+}
+
+/** Whether two manifests list their views in the same order (AGT-395). */
+export function sameViewOrder(a: Json, b: Json): boolean {
+  const order = (manifest: Json): string =>
+    isObject(manifest) && isObject(manifest.views) ? JSON.stringify(viewIds(manifest.views)) : "";
+  return order(a) === order(b);
 }
 
 /**
@@ -184,12 +200,12 @@ function viewsOf(manifest: JsonObject): JsonObject {
   return manifest.views;
 }
 
-/** The view a widget goes to without a `view`: the manifest's `default` when it names a view, else the first id. */
+/** The view a widget goes to without a `view`: the manifest's `default` when it names a view, else the first one. */
 function defaultView(manifest: JsonObject): string | undefined {
   const views = isObject(manifest.views) ? manifest.views : {};
   const wanted = manifest.default;
   if (typeof wanted === "string" && wanted in views) return wanted;
-  return sortedKeys(views)[0];
+  return viewIds(views)[0];
 }
 
 /** A manifest without panel `id` and the nodes of mount `id` in every view but `except`. */
@@ -207,7 +223,7 @@ function remove(manifest: JsonObject, id: string, except: string | undefined): R
     if (Object.keys(manifest.panels).length === 0) delete manifest.panels;
   }
   const views = viewsOf(manifest);
-  for (const viewId of sortedKeys(views)) {
+  for (const viewId of viewIds(views)) {
     const view = views[viewId];
     if (viewId === except || !isObject(view) || view.layout === undefined) continue;
     const removed = { value: false };
@@ -264,7 +280,10 @@ function findSlot(node: Json, id: string): [string, JsonObject, ...Json[]] | und
   return undefined;
 }
 
-/** `manifest` with the widget node added to view `viewId` at `place`; a new id creates a view showing only it. */
+/**
+ * `manifest` with the widget node added to view `viewId` at `place`; a new id creates a view showing only it, after
+ * the others (AGT-395).
+ */
 function add(manifest: JsonObject, node: Json, viewId: string, place: Place): void {
   const views = viewsOf(manifest);
   const view = views[viewId];
@@ -380,7 +399,7 @@ export function update(current: Json, id: string, props: JsonObject): Placed {
     found = { reference: referenceOf(panel) ?? "", view: undefined };
   }
   const views = isObject(manifest.views) ? manifest.views : {};
-  for (const viewId of sortedKeys(views)) {
+  for (const viewId of viewIds(views)) {
     const view = views[viewId];
     if (!isObject(view) || view.layout === undefined) continue;
     if (isMount(view.layout, id)) {

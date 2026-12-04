@@ -134,6 +134,11 @@ The version's section is also the source of the GitHub release notes.
   meanwhile, it answers `unknown` rather than run the command there.
 - Revealing a widget in a tab not selected inside another tab not selected selects both, not only the outer one; on
   a phone it also picks the cell tab of a row or column holding it.
+- The mode line's view tabs and the view picker list the views in the order the init files declare them, no
+  longer alphabetically by id: the user's init file's views first, then the workspace's, then those of evals; a view
+  declared again (a workspace redefining the user's `default`) keeps its place, and a view `views.mount` creates comes
+  last. Without a `default` view, the first declared one opens. A `views.transform` that only reordered the views can
+  go.
 - Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
   often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
   stays silent until the voice answers you, and the live panel no longer shows it speaking meanwhile. Its words are

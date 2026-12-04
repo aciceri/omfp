@@ -11,11 +11,11 @@ type Main = (omfp: InitApi) => unknown;
 const MANIFEST = {
   default: "work",
   views: {
+    logs: { layout: "./widgets/logs" },
     work: {
       title: "Work",
       layout: ["row", {}, ["tabs", { id: "main" }, "omfp:chat"], ["tabs", { id: "side" }, "omfp:changes"]],
     },
-    logs: { layout: "./widgets/logs" },
   },
   panels: { clock: "./widgets/clock" },
 };
@@ -262,7 +262,7 @@ describe("views of init files", () => {
       }),
     );
     await host.init.settled();
-    expect(seen.at(-1)).toBe("w1: logs,more,work | api,web");
+    expect(seen.at(-1)).toBe("w1: logs,work,more | api,web");
     // The user's file read neither: it ran once.
     expect(seen.filter((line) => line === "user").length).toBe(1);
     expect(runs.filter((url) => url === "/w").length).toBe(3);

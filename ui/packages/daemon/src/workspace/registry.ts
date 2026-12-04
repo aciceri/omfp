@@ -59,15 +59,27 @@ export interface Declared<T> {
   origin: string;
 }
 
+/** The origin prefix of evals' declarations. */
+const EVAL_ORIGIN = "eval:";
+
+/** A declaration with its place in the host's declaration order. */
+interface Placed<T> extends Declared<T> {
+  /** Counts every declaration of every `Stacks` of the host, so it orders across a reload. */
+  seq: number;
+}
+
+/** The next `Placed.seq`. */
+let nextSeq = 0;
+
 /** The declarations of one kind, by key. */
 export class Stacks<T> {
-  private readonly stacks = new Map<string, Declared<T>[]>();
+  private readonly stacks = new Map<string, Placed<T>[]>();
 
   constructor(private readonly changed: () => void) {}
 
   /** Declares `key` on top of its earlier declarations; the returned function removes this declaration only. */
   add(key: string, value: T, origin: string): () => void {
-    const declared: Declared<T> = { value, origin };
+    const declared: Placed<T> = { value, origin, seq: nextSeq++ };
     const stack = this.stacks.get(key);
     if (stack) stack.push(declared);
     else this.stacks.set(key, [declared]);
@@ -98,6 +110,31 @@ export class Stacks<T> {
   /** `live()` sorted by key. */
   sorted(): [string, Declared<T>][] {
     return this.live().sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  }
+
+  /**
+   * `live()` in declaration order (DMN-1280): each key where its earliest standing declaration of an init file or the
+   * host was made, init files loading in order (the user's, then the workspace's) and afresh at each reload; a key only
+   * evals declare comes after those, by its earliest eval declaration. A key declared again (another file, an eval)
+   * so keeps its place, and an eval's key does not jump ahead of the init files' when they reload.
+   */
+  ordered(): [string, Declared<T>][] {
+    const place = (stack: Placed<T>[]): [number, number] => {
+      let best: [number, number] = [2, Number.POSITIVE_INFINITY];
+      for (const { origin, seq } of stack) {
+        const rank = origin.startsWith(EVAL_ORIGIN) ? 1 : 0;
+        if (rank < best[0] || (rank === best[0] && seq < best[1])) best = [rank, seq];
+      }
+      return best;
+    };
+    return [...this.stacks]
+      .filter(([, stack]) => stack.length > 0)
+      .map(([key, stack]) => ({ key, stack, at: place(stack) }))
+      .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1])
+      .flatMap(({ key, stack }) => {
+        const live = stack.at(-1);
+        return live ? [[key, { value: live.value, origin: live.origin }] as [string, Declared<T>]] : [];
+      });
   }
 }
 
@@ -155,7 +192,7 @@ export class Declarations {
     const agents = this.agents.get(AGENTS_KEY);
     return {
       methods: this.methods.sorted().map(([name, { origin }]) => ({ name, origin })),
-      views: this.views.sorted().map(([id, { value, origin }]) => ({ id, ...value, origin })),
+      views: this.views.ordered().map(([id, { value, origin }]) => ({ id, ...value, origin })),
       widgets: this.widgets.sorted().map(([name, { value, origin }]) => ({ name, path: value, origin })),
       keys: this.keys.sorted().map(([, { value, origin }]) => ({ ...value, origin })),
       jobs: this.jobs.sorted().map(([name, { value, origin }]) => ({

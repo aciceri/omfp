@@ -480,6 +480,31 @@ test("views.reset drops the live changes and their stored copy, mount code inclu
   expect(state.widgets.map((widget) => widget.name)).toEqual(["clock"]);
 });
 
+// spec: AGT-395, DMN-1280
+test("the topic lists views in declaration order: reorders publish, a mount's new view goes last", async () => {
+  const declare = (...ids: string[]) =>
+    `export default (ctx) => {\n${ids.map((id) => `  ctx.views.define("${id}", { title: "${id}", layout: "omfp:chat" });`).join("\n")}\n};\n`;
+  const t = await started(
+    { ".omfp/init.ts": declare("notes", "tasks", "logs") },
+    { userInit: { "init.ts": declare("default", "review") } },
+  );
+  const ids = (state: ViewsState) => Object.keys((state.manifest as { views: Record<string, unknown> }).views);
+  const first = await views(t, "the declared views", (state) => hasView(state, "logs"));
+  expect(ids(first)).toEqual(["default", "review", "notes", "tasks", "logs"]);
+  // The same views in another order are a new manifest, and `expected` tells the two orders apart.
+  writeFiles(t.folder, { ".omfp/init.ts": declare("logs", "tasks", "notes") });
+  await call(t, "workspaces.reload_init", { workspaceId: t.id });
+  const reordered = await views(t, "the new order", (state) => ids(state).join() !== ids(first).join());
+  expect(ids(reordered)).toEqual(["default", "review", "logs", "tasks", "notes"]);
+  await expect(
+    call(t, "views.set", { workspaceId: t.id, manifest: reordered.manifest, expected: first.manifest }),
+  ).rejects.toThrow("no longer are the expected manifest");
+  // A live view made by a mount comes after the declared ones.
+  await call(t, "views.mount", { workspaceId: t.id, id: "dash", widget: "omfp:chat", view: "dash" });
+  const mounted = await views(t, "the mount's view", (state) => hasView(state, "dash"));
+  expect(ids(mounted)).toEqual(["default", "review", "logs", "tasks", "notes", "dash"]);
+});
+
 // spec: DMN-086
 test("widgets.state_set stores useStored values in the daemon and the topic", async () => {
   const t = await started(WORKSPACE);

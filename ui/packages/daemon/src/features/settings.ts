@@ -178,10 +178,8 @@ function effective(k: KernelContext, state: State): Settings {
   // The user's slots filled by a widget reference reach every window; a module path is a workspace's widget.
   const shell = registry.slots.filter(({ ref }) => !isAbsolute(ref)).map(({ name, ref }) => [name, ref]);
   // The user's default view stands in, in every window, for a workspace's views not arrived yet (UI-100): the one the
-  // daemon's manifest of a workspace still loading picks (`registryManifest`), id `default`, else the first by id.
-  const view =
-    registry.views.find(({ id }) => id === "default") ??
-    registry.views.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
+  // daemon's manifest of a workspace still loading picks (`registryManifest`), id `default`, else the first declared.
+  const view = registry.views.find(({ id }) => id === "default") ?? registry.views[0];
   return {
     ui: ui ?? {},
     keymap: [...registry.keys.map(({ origin: _origin, ...binding }) => binding), ...state.keymap.values()],

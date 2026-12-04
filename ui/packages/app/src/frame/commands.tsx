@@ -5,7 +5,7 @@
  * thread id as their argument instead, as a thread's context menu passes it (UI-316) —, a rescan of the current
  * workspace (DMN-023), opening and copying a file's path (UI-116, UI-316), colour scheme (UI-091, window-local),
  * density and `:set` (daemon settings, UI-094, UI-097), the
- * view switch (UI-101), the next and previous view (UI-302) and `:view-reset` (UI-1103, UI-1104), adding a widget to
+ * view switch (UI-1110), the next and previous view (UI-302) and `:view-reset` (UI-1103, UI-1104), adding a widget to
  * the view (UI-300), copying a widget into the workspace (UI-106) and
  * the current workspace's declared jobs (UI-745); the selected
  * thread's approval mode (UI-1050).

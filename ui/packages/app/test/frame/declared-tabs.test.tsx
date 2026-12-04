@@ -485,6 +485,75 @@ describe("hidden tabs come back", () => {
     expect(pings).toEqual([["slow", "f"], ["g"]]);
     expect(tab("Todos").getAttribute("aria-selected")).toBe("true");
   });
+
+  // spec: UI-1132
+  test("a queued recovery gives up when the shown view changed before its turn", async () => {
+    const both = {
+      ...DECLARED,
+      views: {
+        work: {
+          ...WORK,
+          layout: [
+            ...WORK.layout.slice(0, 3),
+            ["tabs", { id: "side" }, "omfp:workspace", ["omfp:slow", { title: "Slow" }], "omfp:todos"],
+          ],
+        },
+        other: { title: "Other", layout: "omfp:todos" },
+      },
+    };
+    const test = setup({ manifest: both });
+    const answers: unknown[] = [];
+    let all: Promise<unknown> = Promise.resolve();
+    act(() => {
+      all = Promise.all([
+        runRequested(test.host, "slow.ping", ["i"], 2000).then((answer) => answers.push(answer)),
+        runRequested(test.host, "todos.ping", ["j"], 2000).then((answer) => answers.push(answer)),
+      ]);
+    });
+    test.flush();
+    await waitFor(() => expect(tab("Slow").getAttribute("aria-selected")).toBe("true"));
+    // The other view shows its own `omfp:todos`, registering `todos.ping`: neither request runs there.
+    await act(() => test.host.commands.run("view.switch", ["other"]));
+    await act(() => all);
+    expect(answers).toMatchObject([
+      { kind: "not_run", reason: "unknown" },
+      { kind: "not_run", reason: "unknown" },
+    ]);
+    expect(pings).toEqual([]);
+  });
+
+  // spec: UI-1132
+  test("a queued recovery whose time ran out while it waited for its turn reveals and runs nothing", async () => {
+    const three = {
+      ...DECLARED,
+      views: {
+        ...DECLARED.views,
+        work: {
+          ...WORK,
+          layout: [
+            ...WORK.layout.slice(0, 3),
+            ["tabs", { id: "side" }, "omfp:workspace", ["omfp:slow", { title: "Slow" }], "omfp:todos"],
+          ],
+        },
+      },
+    };
+    const test = setup({ manifest: three });
+    const answers: unknown[] = [];
+    let all: Promise<unknown> = Promise.resolve();
+    act(() => {
+      all = Promise.all([
+        runRequested(test.host, "slow.ping", ["k"], 300).then((answer) => answers.push(answer)),
+        runRequested(test.host, "todos.ping", ["l"], 100).then((answer) => answers.push(answer)),
+      ]);
+    });
+    await act(() => all);
+    expect(answers).toMatchObject([
+      { kind: "not_run", reason: "unknown" },
+      { kind: "not_run", reason: "unknown" },
+    ]);
+    expect(pings).toEqual([]);
+    expect(tab("Slow").getAttribute("aria-selected")).toBe("true");
+  });
 });
 
 describe("on a phone", () => {

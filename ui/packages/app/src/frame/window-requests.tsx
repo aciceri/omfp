@@ -57,17 +57,19 @@ function sameShown(shown: ShownView, next: ShownView | undefined): boolean {
  * The command `name` once a widget of the view this window shows that names it (`<widget>.<…>`) came into sight and
  * registered it (UI-1132): a widget in a tab not selected of its `tabs` container (its effects paused, so its commands
  * unregistered), or in a declared tab this window closed (UI-1130), shown again. The tab is selected through a reveal
- * of that widget. `undefined` without such a widget, when one is already active (another of its commands registered),
- * when it did not register within `waitMs`, or when the window showed another workspace, thread or view meanwhile.
+ * of that widget, in the view `shown` the request arrived in. `undefined` without such a widget, when one is already
+ * active (another of its commands registered), when it did not register by `deadline` (epoch ms), or when the window
+ * showed another workspace, thread or view meanwhile.
  */
 function fromTabOutOfSight(
   host: OmfpHost,
   name: string,
   args: readonly string[],
-  waitMs: number,
+  shown: ShownView,
+  deadline: number,
 ): Promise<Command | undefined> {
-  const shown = host.window.get(SHOWN_VIEW);
-  if (shown?.workspaceId === undefined) {
+  const waitMs = deadline - Date.now();
+  if (shown.workspaceId === undefined || waitMs <= 0) {
     return Promise.resolve(undefined);
   }
   const registered = host.commands.list();
@@ -116,7 +118,8 @@ function fromTabOutOfSight(
  * a throw or rejection, or an error the command reported (the window's error list, an init file's error) is the
  * answer instead of `ran`. An unknown command of a widget of the shown view out of sight (a tab not selected, a declared
  * tab this window closed) selects that tab, showing it again, and runs once its widget registered it (UI-1132); such
- * recoveries take turns, each one's command run before the next one selects its tab.
+ * recoveries take turns, each one's command run before the next one selects its tab, and one whose view changed or
+ * whose `waitMs` ran out before its turn resolves and runs nothing.
  */
 export async function runRequested(
   host: OmfpHost,
@@ -128,10 +131,22 @@ export async function runRequested(
   if (command !== undefined) {
     return runCommand(host, command, args);
   }
+  // The view the request arrived in, and its time: a turn that comes after either changed resolves and runs nothing.
+  const shown = host.window.get(SHOWN_VIEW);
+  const deadline = Date.now() + waitMs;
+  const stillShown = () => shown === undefined || sameShown(shown, host.window.get(SHOWN_VIEW));
   // Recoveries take turns: another one selecting its own tab meanwhile would pause this widget before it registered.
   return takeTurn(host, async () => {
-    const recovered = host.commands.resolve(name, [], args) ?? (await fromTabOutOfSight(host, name, args, waitMs));
-    return recovered === undefined ? notRun(host, name) : runCommand(host, recovered, args);
+    if (!stillShown() || Date.now() >= deadline) {
+      return unknown(name);
+    }
+    const recovered =
+      host.commands.resolve(name, [], args) ??
+      (shown === undefined ? undefined : await fromTabOutOfSight(host, name, args, shown, deadline));
+    if (recovered === undefined) {
+      return stillShown() ? notRun(host, name) : unknown(name);
+    }
+    return runCommand(host, recovered, args);
   });
 }
 
@@ -159,11 +174,14 @@ function notRun(host: OmfpHost, name: string): WindowAnswer {
     return { kind: "not_run", reason: "disabled", message: text.disabled(global.id) };
   }
   const scoped = onlyScope(name, registered);
-  return {
-    kind: "not_run",
-    reason: "unknown",
-    message: scoped === undefined ? text.unknown(name) : text.scoped(name, scoped),
-  };
+  return scoped === undefined
+    ? unknown(name)
+    : { kind: "not_run", reason: "unknown", message: text.scoped(name, scoped) };
+}
+
+/** The answer to a command `name` no window command is. */
+function unknown(name: string): WindowAnswer {
+  return { kind: "not_run", reason: "unknown", message: text.unknown(name) };
 }
 
 /** Runs `command` with `args`: a throw or rejection, or an error it reported, is the answer instead of `ran`. */

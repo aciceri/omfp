@@ -79,3 +79,23 @@ test("a daemon start deletes the ephemeral threads a stop left behind", async ()
   await gone(second.kernel, created.id);
   expect(second.kernel.threads.get(kept.id)).toBeDefined();
 });
+
+// spec: DMN-1401
+test("an ephemeral thread stays while a call of its host is in flight, as a delivery of its children's results", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [workspaceId] = await workspaceIds(user);
+  const created = await user.call("threads.create", { workspace: { id: workspaceId ?? "" }, ephemeral: true });
+  const thread = kernel.threads.require(created.id);
+  await thread.start();
+  const held = thread.call("test.hold", null);
+  thread.push({ kind: "pi", event: { type: "agent_settled", aborted: false } } as never);
+  // The check runs in a later turn of the event loop: wait for one after it.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(kernel.threads.get(created.id)).toBe(thread);
+
+  await thread.call("test.release", null);
+  await held;
+  thread.push({ kind: "pi", event: { type: "agent_settled", aborted: false } } as never);
+  await gone(kernel, created.id);
+});

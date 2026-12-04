@@ -308,9 +308,12 @@ test("a popup's posts wait for the WebView that adopts it, which finds text in i
   // The popup's scripts ran, and posted their hello, before any `WebView` took it.
   const popup = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the held popup");
   await until("the popup's scripts", () => popup.evaluate<boolean>("window.__testInjected?.top === true"));
+  await until("the popup loaded", () => popup.evaluate<boolean>(`document.readyState === "complete"`));
   expect((await log()).slice(mark).some((entry) => entry.kind.startsWith("popup-"))).toBe(false);
   await press("adopt");
   await logged("popup-message", (value) => field(value, "type") === "hello", mark);
+  // It had loaded before: the adopting `WebView` hears that too.
+  await logged("popup-load", undefined, mark);
   // The handle's find and insertCSS reach the adopted page too, once it shows and renders (a page not laid out on
   // screen finds nothing).
   await until("the popup shown", () => popup.evaluate<boolean>(`document.visibilityState === "visible"`));

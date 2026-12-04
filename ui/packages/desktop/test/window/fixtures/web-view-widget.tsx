@@ -96,6 +96,7 @@ export default function WebViewTest({
           style={{ flex: "1 1 40%", minHeight: 0 }}
           onNavigate={(location) => add("popup-navigate", location)}
           onMessage={muted ? undefined : (data) => add("popup-message", data)}
+          onLoad={() => add("popup-load")}
           onClose={() => add("popup-close")}
         />
       )}

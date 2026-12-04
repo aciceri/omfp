@@ -204,11 +204,14 @@ export class Host {
     this.#placed.set(id, popup);
     const guest = guests.get(popup.view.webContents.id);
     this.window.contentView.addChildView(popup.view);
-    // Where its page is already, unless it has not committed one yet: its own navigation reports it then.
+    // Where its page is already, and that it loaded, unless it has not committed one yet or still loads: its own
+    // navigation and load report those then.
     const contents = popup.view.webContents;
     const history = contents.navigationHistory;
-    if (contents.getURL() !== "")
+    if (contents.getURL() !== "") {
       this.report("navigated", id, contents.getURL(), history.canGoBack(), history.canGoForward());
+      if (!contents.isLoading()) this.report("loaded", id);
+    }
     if (guest !== undefined) {
       guest.id = id;
       for (const text of guest.held ?? []) this.report("message", id, text);

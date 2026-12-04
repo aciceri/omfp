@@ -9,6 +9,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- The `:` line lists the commands pi announces for the selected thread (its extensions' commands, prompt templates
+  and skills) as `:/<name>`, and the phone's *Commands* shows them under *pi's commands*. Running one puts `/<name>`
+  at the start of the composer, before what you typed, for you to send.
 - Live voice has a direct mode: the voice only listens and reads, what you say goes to the agent as your own message
   (a steer while it works) and the voice reads the agent's answer word for word. Switch with `:live-mode [relay|direct]`
   or the panel's *Direct* toggle, also mid-call; `live: { mode: "direct" }` in init.ts makes it the default, and

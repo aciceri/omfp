@@ -59,6 +59,26 @@ describe("commands sheet content", () => {
     ]);
   });
 
+  // spec: UI-1083
+  test("the thread's announced `/` commands come in their own group, named as the `:` line takes them", () => {
+    const pi: Command[] = [
+      ...COMMANDS,
+      { id: "slash.security", title: "Look for security issues", aliases: ["/security"], args: () => [], run },
+      { id: "slash.dirs", title: "List the workspace folders", aliases: ["/dirs"], args: () => [], run },
+    ];
+    const groups = sheetGroups(pi, [], "").map((group) => [
+      group.group,
+      group.commands.map((command) => [command.id, command.name]),
+    ]);
+    expect(groups.at(-2)).toEqual([
+      "pi",
+      [
+        ["slash.dirs", "/dirs"],
+        ["slash.security", "/security"],
+      ],
+    ]);
+  });
+
   // spec: UI-463
   test("the search looks in the ids, aliases, whole titles and descriptions, any case", () => {
     expect(shape([], "SCHEME")).toEqual([["commands", [["window.theme", "theme", true]]]]);

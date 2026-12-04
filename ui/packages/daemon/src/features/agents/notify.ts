@@ -2,7 +2,8 @@
  * Notifications and opened files (DMN-060, DMN-125..DMN-127, DMN-917, DMN-918, PRT-240): `notify.send`, the one way
  * windows, widgets and init files notify the user, and the agents' `agents.notify` and `agents.open_file` (PRT-452),
  * about their own thread. A window is "the user's" when it has the focus, else when it was used last
- * (`lastActiveAt`); devices get a push while no window has the focus, or always with `urgency: "high"`.
+ * (`lastActiveAt`), among the connections that reported their state (`k.windows.connections()`, DMN-1360: never a
+ * script's `omfp call`); devices get a push while no window has the focus, or always with `urgency: "high"`.
  */
 
 import { type AgentOpenedFile, type NotifySent, threadTopic, type Urgency } from "@omfp/protocol";

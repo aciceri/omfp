@@ -28,6 +28,9 @@ omfp call threads.create "{\"workspace\":{\"id\":\"$WS\"},\"prompt\":\"Summarize
 omfp call windows.run '{"command":"view.switch","args":["review"]}'
 ```
 
+A script's connection is no window: whatever picks a window (`notify.send`, `windows.run` without `windowId`, a
+login) picks among those `windows.list` lists, never the script itself.
+
 ## Without the command
 
 Any WebSocket client works: open `ws://127.0.0.1:7420/api/ws`, send

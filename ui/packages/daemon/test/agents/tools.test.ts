@@ -11,6 +11,11 @@ afterEach(async () => {
   for (const a of running.splice(0)) await a.cleanup();
 });
 
+/** Makes the test's client a window: one that reported its state, as the app's windows do (DMN-1360). */
+async function reported(a: Agents): Promise<void> {
+  await a.client.call("widgets.report", { workspaceId: a.workspaceId, widgets: [] });
+}
+
 async function started(...args: Parameters<typeof agents>): Promise<Agents> {
   const a = await agents(...args);
   running.push(a);
@@ -159,6 +164,7 @@ test("agents.set_title renames the thread for good", async () => {
 // spec: DMN-1022, DMN-1023
 test("agents.notify and agents.open_file name the user's window in the thread's events", async () => {
   const a = await started();
+  await reported(a);
   const thread = await newThread(a);
   const [notified, opened] = await callTools(a, thread, [
     { name: "omfp_call", args: { method: "agents.notify", params: { title: " Tests ", body: "All pass." } } },
@@ -177,6 +183,7 @@ test("agents.notify and agents.open_file name the user's window in the thread's 
 // spec: PRT-240
 test("notify.send notifies the user's window and refuses bad params", async () => {
   const a = await started();
+  await reported(a);
   expect(await a.client.call("notify.send", { title: "Deploy", body: "Done" })).toEqual({ window: true, devices: 0 });
   await expect(a.client.call("notify.send", { title: " ", body: "x" })).rejects.toThrow("`title` must not be blank");
   await expect(a.client.call("notify.send", { title: "t", body: "b", url: "//evil" })).rejects.toThrow("`url`");

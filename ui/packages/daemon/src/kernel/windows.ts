@@ -1,6 +1,9 @@
 /**
- * The connected windows (`KernelContext.windows`): every connection that completed `system.hello` is a window. The
- * daemon asks a window something with a `window_request` frame (`{ type: "window_request", id, request }`, PRT-124)
+ * The connected windows (`KernelContext.windows`, DMN-1360): every connection that completed `system.hello` is linked
+ * here, so that requests, broadcasts and transient frames reach it, but only one that reported its state (the window
+ * reports the app sends, `widgets.report`, which call `setFocus`) counts as a window in `connections()`: the shell's
+ * own connections (`omfp call`, the tray, the desktop shell's control connection) say hello and never report, so the
+ * daemon never picks one to notify or to ask something. The daemon asks a window something with a `window_request` frame (`{ type: "window_request", id, request }`, PRT-124)
  * and the window answers with `windows.answer { requestId, answer }`; only the window a request went to may answer it,
  * and a window that goes fails its pending requests with `not_found`. A window's `lastActiveAt` moves with every
  * request it sends and when it gains focus: the window the user used last has the greatest. Its `focused` is what it
@@ -33,7 +36,7 @@ interface Pending {
 
 /** The connected windows. */
 export class Windows implements WindowRegistry {
-  readonly #links = new Map<number, { link: WindowLink; info: WindowInfo }>();
+  readonly #links = new Map<number, { link: WindowLink; info: WindowInfo; reported: boolean }>();
   readonly #pending = new Map<string, Pending>();
   readonly #closed = new Set<(connection: number) => void>();
   readonly #focus = new Set<(connection: number, focused: boolean) => void>();
@@ -45,6 +48,7 @@ export class Windows implements WindowRegistry {
     this.#links.set(link.connection, {
       link,
       info: { connection: link.connection, client: link.client, connectedAt: now, lastActiveAt: now, focused: false },
+      reported: false,
     });
   }
 
@@ -68,7 +72,9 @@ export class Windows implements WindowRegistry {
 
   setFocus(connection: number, focused: boolean): void {
     const entry = this.#links.get(connection);
-    if (entry === undefined || entry.info.focused === focused) return;
+    if (entry === undefined) return;
+    entry.reported = true;
+    if (entry.info.focused === focused) return;
     entry.info = { ...entry.info, focused, ...(focused ? { lastActiveAt: Date.now() } : {}) };
     for (const listener of [...this.#focus]) listener(connection, focused);
   }
@@ -81,7 +87,7 @@ export class Windows implements WindowRegistry {
   }
 
   connections(): WindowInfo[] {
-    return [...this.#links.values()].map(({ info }) => info);
+    return [...this.#links.values()].filter(({ reported }) => reported).map(({ info }) => info);
   }
 
   request(connection: number, request: WindowRequest, options: { timeoutMs?: number } = {}): Promise<WindowAnswer> {

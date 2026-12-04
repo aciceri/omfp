@@ -121,7 +121,7 @@ export interface TopicRegistry {
   transient(name: string, event: unknown): void;
 }
 
-/** A connected window. */
+/** A connected window: a connection that reported its state (DMN-1360). */
 export interface WindowInfo {
   connection: number;
   /** Its `system.hello` client name. */
@@ -135,7 +135,10 @@ export interface WindowInfo {
 
 /** The connected windows. */
 export interface WindowRegistry {
-  /** The windows connected now, in connection order. */
+  /**
+   * The windows connected now, in connection order: only connections that reported their state (`setFocus`), never
+   * one that only said `system.hello` (DMN-1360).
+   */
   connections(): WindowInfo[];
   /** Whether window `connection` is subscribed to topic `topic` now. */
   follows(connection: number, topic: string): boolean;
@@ -150,7 +153,10 @@ export interface WindowRegistry {
   broadcast(frame: ServerFrame): void;
   /** Calls `listener` when a window's connection closes; returns the function that stops it. */
   onClosed(listener: (connection: number) => void): () => void;
-  /** Records a window's focus (from what the window reports); `onFocus` listeners hear changes only. */
+  /**
+   * Records a window's focus from what it reported; from then on the connection counts as a window (DMN-1360).
+   * `onFocus` listeners hear changes only.
+   */
   setFocus(connection: number, focused: boolean): void;
   /** Calls `listener` when a window gains or loses focus; returns the function that stops it. */
   onFocus(listener: (connection: number, focused: boolean) => void): () => void;

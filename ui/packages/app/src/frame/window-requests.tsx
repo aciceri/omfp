@@ -3,7 +3,9 @@
  * the global scope, as `:<command> <args>` would — never JavaScript (UI-352), selecting first the tab out of sight (not
  * selected, or a declared tab this window closed) whose widget names the command (UI-1132); `check_widget` renders a
  * workspace or user widget out of sight, in a hidden container outside every view with the same slot, error boundary
- * and SDK host as a view, until it rendered or failed (at most the request's time), then unmounts it (UI-353). Each answer goes
+ * and SDK host as a view, until it rendered or failed (at most the request's time), then unmounts it (UI-1210). The
+ * reference resolves as a view's does: the workspace's widget first, then the user's, so a window without any
+ * workspace checks the user's widgets. Each answer goes
  * back with `windows.answer`. A login's requests (`login_url`, `login_progress`, `login_input`) are the login's
  * (`login.tsx`, UI-380, UI-384): never answered here.
  */
@@ -238,18 +240,13 @@ export function WindowRequests({
 }: WindowRequestsProps): ReactNode {
   const host = useHost();
   const [checks, setChecks] = useState<readonly Check[]>([]);
-  const workspace = useRef(workspaceId);
-  workspace.current = workspaceId;
   useEffect(
     () =>
       host.client.onWindowRequest(({ id, request }) => {
         if (request.kind === "run_command") {
           void runRequested(host, request.command, request.args).then((ran) => answer(host, id, ran));
-        } else if (request.kind !== "check_widget") {
-          return;
-        } else if (workspace.current === undefined) {
-          answer(host, id, { kind: "not_run", reason: "failed", message: text.noWorkspace });
-        } else {
+        } else if (request.kind === "check_widget") {
+          // Without a workspace the slot resolves the user's widgets (UI-1210).
           const { reference, version, timeoutMs } = request;
           setChecks((running) => [...running, { id, reference, version: version ?? null, timeoutMs }]);
         }
@@ -291,7 +288,7 @@ function settledOn(report: WidgetReport | undefined, version: string | null): re
 }
 
 /**
- * One widget check (UI-353): the widget in a hidden container, reporting to its own reporter (not the window's
+ * One widget check (UI-1210): the widget in a hidden container, reporting to its own reporter (not the window's
  * report); answered `SETTLE_MS` after it rendered or failed, or when the request's time is up.
  */
 function OffscreenCheck({ check, workspaceId, views, registry, timers, onDone }: OffscreenCheckProps): ReactNode {
@@ -339,6 +336,7 @@ function OffscreenCheck({ check, workspaceId, views, registry, timers, onDone }:
           },
         },
         host.reports.timers,
+        { anyWorkspace: true },
       ),
   );
   useEffect(() => reporter.show(workspaceId, undefined), [reporter, workspaceId]);

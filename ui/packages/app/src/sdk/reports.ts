@@ -166,10 +166,16 @@ export class WidgetReporter {
   #window: WindowReport | undefined;
   #scheduled = false;
   #last: string | undefined;
+  readonly #anyWorkspace: boolean;
 
-  constructor(sink: ReportSink, timers: ReportTimers = globalTimers) {
+  /**
+   * `anyWorkspace`: reports its slots without a workspace too, for an out-of-sight check of a user widget (UI-1210);
+   * the window's own reporter reports none then (AGT-026).
+   */
+  constructor(sink: ReportSink, timers: ReportTimers = globalTimers, { anyWorkspace = false } = {}) {
     this.#sink = sink;
     this.#timers = timers;
+    this.#anyWorkspace = anyWorkspace;
   }
 
   /** The timers its batching runs on. */
@@ -257,7 +263,7 @@ export class WidgetReporter {
     return {
       workspaceId: this.#workspaceId,
       views: this.#views,
-      widgets: this.#workspaceId === null ? [] : [...this.#slots].map((slot) => slot.report()),
+      widgets: this.#workspaceId === null && !this.#anyWorkspace ? [] : [...this.#slots].map((slot) => slot.report()),
       fileErrors: [...this.#fileErrors],
       ...(this.#window === undefined ? {} : { window: this.#window }),
     };

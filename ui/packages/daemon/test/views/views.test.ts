@@ -295,6 +295,57 @@ test("the user scope serves a user widget's whole graph, the files its relative 
   expect((await get(t, `${t.widgetBase}/user/panel/${panel.version}${t.dir}/elsewhere.ts`)).status).toBe(404);
 });
 
+// spec: DMN-1441, PRT-611
+test("a shell slot the user's init file fills with a module path reaches windows without any workspace", async () => {
+  const t = await started(null, {
+    userInit: {
+      "init.ts":
+        'export default (ctx) => { ctx.shell.slot("left", "./left/index.tsx"); ctx.shell.slot("modeLine", "omfp:views"); };\n',
+      "left/index.tsx": 'import { text } from "./text.ts";\nexport default () => <nav>{text}</nav>;\n',
+      "left/text.ts": 'export const text = "repos";\n',
+    },
+  });
+  await until(t.client, "the slot's widget", (model) => model.index.widgets.length === 1);
+  expect(t.client.model.index.settings.shell).toEqual({ left: "./widgets/shell.left", modeLine: "omfp:views" });
+  const [left] = t.client.model.index.widgets;
+  if (left === undefined) throw new Error("no slot widget");
+  expect(left).toMatchObject({
+    name: "shell.left",
+    source: "user",
+    entry: join(t.dir, "config", "left", "index.tsx").slice(1),
+  });
+  const url = `${t.widgetBase}/user/shell.left/${left.version}/${left.entry}`;
+  const entry = await get(t, url);
+  expect(entry.status).toBe(200);
+  expect(await entry.text()).toContain('jsx("nav"');
+  expect((await get(t, new URL("./text.ts", `${t.origin}${url}`).pathname)).status).toBe(200);
+  // A saved file publishes a new version.
+  writeFileSync(join(t.dir, "config", "left", "text.ts"), 'export const text = "saved";\n');
+  await until(t.client, "a new version", (model) => {
+    const now = model.index.widgets[0]?.version;
+    return now !== undefined && now !== left.version;
+  });
+});
+
+// spec: DMN-1441
+test("a workspace that fills no slot of its own shows the user's slot module, served as the same user widget", async () => {
+  const t = await started(
+    { ".omfp/init.ts": "export default () => {};\n" },
+    {
+      userInit: {
+        "init.ts": 'export default (ctx) => { ctx.shell.slot("left", "./left.tsx"); };\n',
+        "left.tsx": "export default () => <nav>repos</nav>;\n",
+      },
+    },
+  );
+  await until(t.client, "the slot's widget", (model) => model.index.widgets.length === 1);
+  const state = await views(t, "the slot", (state) => state.widgets.length === 1);
+  expect(state.manifest).toMatchObject({ shell: { left: "./widgets/shell.left" } });
+  // The same files: the window imports it from the user scope (UI-1121).
+  const [user] = t.client.model.index.widgets;
+  expect(state.widgets[0]).toEqual({ ...user, source: "workspace" } as (typeof state.widgets)[0]);
+});
+
 // spec: DMN-977, DMN-985
 test("a views.set overlay is live only: it survives other changes until the next reload_init", async () => {
   const t = await started(WORKSPACE);

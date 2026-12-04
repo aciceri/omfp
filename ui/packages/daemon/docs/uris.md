@@ -25,7 +25,8 @@ The code runs in the workspace's host. `read` pages the text by lines (`offset`,
 longer than 4 MB is cut with a note. Reads change nothing, so none asks for approval; `write`, `edit`, `grep`, `find`
 and `ls` refuse the URIs. A thread reads its workspace's schemes when its session starts: a scheme declared or removed
 later reaches a running thread once it is idle, by restarting its session. A scheme goes with the plugin that declared
-it, aborting its running reads.
+it, aborting its running reads. Local files of a type of their own (archives, databases, …) take a file reader
+instead (`ctx.agents.reader`, omfp://docs/readers).
 
 ## The default flavor's schemes
 

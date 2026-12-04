@@ -19,6 +19,10 @@
  *   `pr://`, …), read when the session starts (`tools.declared`, with the declared tools) and listed in `read`'s
  *   description: the kernel reads it in the workspace's host (`agents.read`), paged like `omfp://`; an aborted call
  *   cancels it there (`agents.read_cancel`). The other tools refuse it.
+ * - `<file>[:<selector>]` (`read` only) of a file whose name ends with an extension a file reader of the workspace
+ *   declares (`ctx.agents.reader`, `readers.ts`): the kernel reads it with the reader in the workspace's host
+ *   (`agents.read_file`), paged like `omfp://` unless the reader paged it itself; an aborted call cancels it there.
+ *   `read` takes `raw: true` then, for pi's own read of the file.
  *
  * Every other path is pi's built-in behavior.
  */
@@ -36,10 +40,18 @@ import {
   type ReadToolDetails,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import type { TSchema } from "typebox";
-import { AgentMethods, JOB_SCHEME, THREAD_SCHEME, type UriContent } from "../../features/agents/contract.ts";
+import { type TObject, type TSchema, Type } from "typebox";
+import type { FileText } from "../../contracts.ts";
+import {
+  AgentMethods,
+  JOB_SCHEME,
+  type ReadFile,
+  THREAD_SCHEME,
+  type UriContent,
+} from "../../features/agents/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { declaredOfWorkspace } from "./declared-tools.ts";
+import { FileReaders, type ReaderTarget } from "./readers.ts";
 import { errorText, textResult } from "./tools/common.ts";
 
 export const LOCAL_SCHEME = "local://";
@@ -99,9 +111,41 @@ function withLocal<P extends TSchema, D>(
 }
 
 /**
- * Reads `omfp://…`, `thread://…`, `job://…` or a declared scheme's URI from the kernel, `offset`/`limit` applied by
- * lines; `signal` aborted cancels a declared scheme's read.
+ * Calls the kernel's `method` for the `read` call `toolCallId`; `signal` aborted cancels a declared scheme's or
+ * reader's read there.
  */
+async function callRead(
+  host: ThreadHostContext,
+  method: string,
+  params: unknown,
+  toolCallId: string,
+  signal: AbortSignal | undefined,
+): Promise<FileText | UriContent> {
+  const cancel = () => {
+    host.callKernel(AgentMethods.readCancel, { toolCallId }).catch(() => {});
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    return (await host.callKernel(method, params)) as FileText | UriContent;
+  } catch (error) {
+    throw new Error(errorText(error));
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+/** `text` from line `offset` (1-based), `limit` lines (`PAGE_LINES` without), with how to read on. */
+function page(text: string, offset: number | undefined, limit: number | undefined): string {
+  const lines = text.split("\n");
+  const start = Math.max(1, offset ?? 1);
+  const end = Math.min(lines.length, start - 1 + (limit ?? PAGE_LINES));
+  const shown = lines.slice(start - 1, end).join("\n");
+  return end < lines.length
+    ? `${shown}\n\n[lines ${start}-${end} of ${lines.length}; read on with offset ${end + 1}]`
+    : shown;
+}
+
+/** Reads `omfp://…`, `thread://…`, `job://…` or a declared scheme's URI from the kernel, paged by lines. */
 async function readKernel(
   host: ThreadHostContext,
   uri: string,
@@ -110,25 +154,28 @@ async function readKernel(
   toolCallId: string,
   signal: AbortSignal | undefined,
 ): Promise<AgentToolResult<ReadToolDetails | undefined>> {
-  const cancel = () => {
-    host.callKernel(AgentMethods.readCancel, { toolCallId }).catch(() => {});
+  const content = await callRead(host, AgentMethods.read, { uri, toolCallId }, toolCallId, signal);
+  return textResult(page(content.text, offset, limit), undefined);
+}
+
+/** Reads a file with its reader through the kernel, paged by lines unless the reader paged it itself. */
+async function readFile(
+  host: ThreadHostContext,
+  target: ReaderTarget,
+  offset: number | undefined,
+  limit: number | undefined,
+  toolCallId: string,
+  signal: AbortSignal | undefined,
+): Promise<AgentToolResult<ReadToolDetails | undefined>> {
+  const params: ReadFile = {
+    ...target,
+    ...(offset === undefined ? {} : { offset }),
+    ...(limit === undefined ? {} : { limit }),
+    toolCallId,
   };
-  signal?.addEventListener("abort", cancel, { once: true });
-  let content: UriContent;
-  try {
-    content = (await host.callKernel(AgentMethods.read, { uri, toolCallId })) as UriContent;
-  } catch (error) {
-    throw new Error(errorText(error));
-  } finally {
-    signal?.removeEventListener("abort", cancel);
-  }
-  const lines = content.text.split("\n");
-  const start = Math.max(1, offset ?? 1);
-  const end = Math.min(lines.length, start - 1 + (limit ?? PAGE_LINES));
-  const page = lines.slice(start - 1, end).join("\n");
-  const more =
-    end < lines.length ? `\n\n[lines ${start}-${end} of ${lines.length}; read on with offset ${end + 1}]` : "";
-  return textResult(page + more, undefined);
+  const content = await callRead(host, AgentMethods.readFile, params, toolCallId, signal);
+  const paged = "paged" in content && content.paged;
+  return textResult(paged ? content.text : page(content.text, offset, limit), undefined);
 }
 
 /** Lists the thread's `local://` folder. */
@@ -156,11 +203,24 @@ const READ_NOTE =
   "`thread://<id>` reads a thread's transcript (`thread://` alone lists this thread's child threads). " +
   "`job://<id-or-name>` reads one of your background jobs, status and output (`job://` alone lists them).";
 
-/** `READ_NOTE` with the workspace's declared schemes. */
-function readNote(schemes: ReadonlyMap<string, string>): string {
-  if (schemes.size === 0) return READ_NOTE;
+/** `READ_NOTE` with the workspace's declared schemes and file readers. */
+function readNote(schemes: ReadonlyMap<string, string>, readers: FileReaders): string {
   const lines = [...schemes].map(([scheme, description]) => `- \`${scheme}://\`: ${description}`);
-  return `${READ_NOTE}\n\nThis workspace's URI schemes, read-only and paged like omfp://:\n${lines.join("\n")}`;
+  const declared =
+    schemes.size === 0
+      ? READ_NOTE
+      : `${READ_NOTE}\n\nThis workspace's URI schemes, read-only and paged like omfp://:\n${lines.join("\n")}`;
+  return readers.size === 0 ? declared : `${declared}\n\n${readers.note()}`;
+}
+
+/** `read`'s parameters with `raw`, once the workspace has file readers. */
+function withRaw<P extends TObject>(parameters: P): P {
+  const raw = Type.Optional(
+    Type.Boolean({ description: "Read the file itself as plain text, not through this workspace's file reader" }),
+  );
+  // `raw` is optional, so the schema still takes every value of `P`; `execute` reads `raw` itself.
+  const widened: TSchema = Type.Object({ ...parameters.properties, raw });
+  return widened as P;
 }
 
 export const uris: ThreadFeature = {
@@ -169,15 +229,19 @@ export const uris: ThreadFeature = {
     const cwd = host.init.cwd;
     /** The workspace's declared schemes and their descriptions, read when the session starts. */
     const schemes = new Map<string, string>();
+    /** The workspace's file readers, read when the session starts. */
+    let readers = new FileReaders();
     const declared = (path: string) => {
       const scheme = SCHEME.exec(path)?.[1];
       return scheme !== undefined && schemes.has(scheme);
     };
     const registerRead = () => {
-      const read = withLocal(host, createReadToolDefinition(cwd), readNote(schemes), declared);
+      const read = withLocal(host, createReadToolDefinition(cwd), readNote(schemes, readers), declared);
       pi.registerTool({
         ...read,
-        execute(toolCallId, params, signal, onUpdate, ctx) {
+        parameters: readers.size === 0 ? read.parameters : withRaw(read.parameters),
+        execute(toolCallId, given, signal, onUpdate, ctx) {
+          const { raw, ...params } = given as typeof given & { raw?: boolean };
           const path = params.path;
           if (
             path.startsWith(OMFP_SCHEME) ||
@@ -188,16 +252,19 @@ export const uris: ThreadFeature = {
             return readKernel(host, path, params.offset, params.limit, toolCallId, signal);
           }
           if (params.path === LOCAL_SCHEME) return Promise.resolve(listLocal(host));
+          const target = raw === true ? undefined : readers.match(path, cwd, localDir(host));
+          if (target !== undefined) return readFile(host, target, params.offset, params.limit, toolCallId, signal);
           return read.execute(toolCallId, params, signal, onUpdate, ctx);
         },
       });
     };
     registerRead();
     pi.on("session_start", async () => {
-      const { uris: declaredUris } = await declaredOfWorkspace(host);
+      const { uris: declaredUris, readers: declaredReaders } = await declaredOfWorkspace(host);
       schemes.clear();
       for (const { scheme, description } of declaredUris) schemes.set(scheme, description);
-      if (schemes.size > 0) registerRead();
+      readers = new FileReaders(declaredReaders);
+      if (schemes.size > 0 || readers.size > 0) registerRead();
     });
     pi.registerTool(withLocal(host, createWriteToolDefinition(cwd), LOCAL_NOTE, declared));
     pi.registerTool(withLocal(host, createEditToolDefinition(cwd), LOCAL_NOTE, declared));

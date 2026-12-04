@@ -54,3 +54,4 @@ smaller tool set.
 | `thread://<id>` | A thread's transcript as text, read without starting it; `thread://` lists the caller's child threads. Read-only. |
 | `job://<id-or-name>` | A background job's output; `job://` lists the caller's jobs. Read-only. |
 | declared schemes | Schemes the init files declare with `ctx.agents.uri`, read in the workspace host: the [flavor](../flavor/)'s `https://`, `http://`, `pr://` and `issue://`. Read-only. |
+| `<file>:<selector>` | A file of a type a reader declared with `ctx.agents.reader` (the [flavor](../flavor/)'s archives, SQLite databases, JSON, PDF, notebooks), read in the workspace host; the selector picks something inside (`dist.zip:src/main.ts`, `shop.sqlite:users`, `package.json:.dependencies`). `raw: true` reads the file itself. Read-only. |

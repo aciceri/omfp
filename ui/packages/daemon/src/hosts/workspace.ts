@@ -4,11 +4,11 @@
  * (`workspace/init-files.ts`, through `workspace/loader.ts`), sends the first `workspace.registry` notice and answers
  * `WorkspaceReady`. It then answers `workspace.call` (a method the init files or evals defined), `workspace.eval`
  * (`workspace/eval.ts`), `workspace.reload` (the init files again, evals kept), `workspace.tool_before`, the job
- * runs (`workspace/runs.ts`), the agent tools' runs (`workspace/tools.ts`) and the declared URI schemes' reads
- * (`workspace/uris.ts`). The kernel's `host.agent_call` notices reach its plugins as `agent/call` events, its
- * `host.lifecycle` notices as `window/closed` and `thread/stopped`, `workspace.stopping` as `daemon/stopping`, and its
- * `host.thread_event` notices the listeners of `ctx.threads.follow`. A restart (heartbeat or deadline) starts from
- * scratch: the init files load again, evals are gone.
+ * runs (`workspace/runs.ts`), the agent tools' runs (`workspace/tools.ts`) and the reads of the declared URI schemes
+ * and file readers (`workspace/uris.ts`). The kernel's `host.agent_call` notices reach its plugins as `agent/call`
+ * events, its `host.lifecycle` notices as `window/closed` and `thread/stopped`, `workspace.stopping` as
+ * `daemon/stopping`, and its `host.thread_event` notices the listeners of `ctx.threads.follow`. A restart (heartbeat
+ * or deadline) starts from scratch: the init files load again, evals are gone.
  */
 
 import { join } from "node:path";
@@ -16,16 +16,17 @@ import { Context } from "cordis";
 import {
   type AgentCall,
   type EvalParams,
+  type FileRead,
   type HostLifecycle,
   HostNotices,
   type JobRun,
   type JobStop,
   type MethodCall,
+  type ReadCancel,
   type ThreadEventOf,
   type ToolCall,
   type ToolCancel,
   type ToolRun,
-  type UriCancel,
   type UriRead,
   type WorkspaceInit,
   WorkspaceMethods,
@@ -41,7 +42,7 @@ import { Declarations, Origins } from "../workspace/registry.ts";
 import { decideTool, JobRuns } from "../workspace/runs.ts";
 import { emitAgentCall, emitLifecycle, emitStopping, provideServices } from "../workspace/services.ts";
 import { readOnlyCall, ToolRuns } from "../workspace/tools.ts";
-import { UriReads } from "../workspace/uris.ts";
+import { DeclaredReads } from "../workspace/uris.ts";
 
 serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   const declarations = new Declarations((registry) => endpoint.notify(WorkspaceNotices.registry, registry));
@@ -69,7 +70,7 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
     (ended) => endpoint.notify(WorkspaceNotices.jobEnded, ended),
   );
   const tools = new ToolRuns(declarations, (update) => endpoint.notify(WorkspaceNotices.toolUpdate, update));
-  const uriReads = new UriReads(declarations);
+  const reads = new DeclaredReads(declarations);
   const files = [...(init.userInit === undefined ? [] : [init.userInit]), join(init.path, ".omfp", "init.ts")];
   const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), files);
   const load = async (): Promise<WorkspaceReady> => {
@@ -92,8 +93,9 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.handle(WorkspaceMethods.toolRun, (params) => tools.run(params as ToolRun));
   endpoint.handle(WorkspaceMethods.toolCancel, (params) => tools.cancel(params as ToolCancel));
   endpoint.handle(WorkspaceMethods.toolReadOnly, (params) => readOnlyCall(declarations, params as ToolCall));
-  endpoint.handle(WorkspaceMethods.uriRead, (params) => uriReads.read(params as UriRead));
-  endpoint.handle(WorkspaceMethods.uriCancel, (params) => uriReads.cancel(params as UriCancel));
+  endpoint.handle(WorkspaceMethods.uriRead, (params) => reads.uri(params as UriRead));
+  endpoint.handle(WorkspaceMethods.fileRead, (params) => reads.file(params as FileRead));
+  endpoint.handle(WorkspaceMethods.readCancel, (params) => reads.cancel(params as ReadCancel));
   endpoint.handle(WorkspaceMethods.stopping, () => emitStopping(root));
 
   const ready = await load();

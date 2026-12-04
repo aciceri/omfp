@@ -17,7 +17,7 @@ import { Declarations, Origins } from "../../src/workspace/registry.ts";
 import { decideTool } from "../../src/workspace/runs.ts";
 import { DISPOSED, emitAgentCall, emitLifecycle, emitStopping, provideServices } from "../../src/workspace/services.ts";
 import { readOnlyCall, ToolRuns } from "../../src/workspace/tools.ts";
-import { MAX_URI_TEXT, UriReads } from "../../src/workspace/uris.ts";
+import { DeclaredReads, MAX_URI_TEXT } from "../../src/workspace/uris.ts";
 
 const folders: string[] = [];
 
@@ -597,7 +597,7 @@ test("a tool declaration with a taken or malformed name, or a wrong field, throw
 // spec: DMN-1217
 test("a declared scheme reads, lists, types and cuts its text; cancels abort it; a taken scheme throws", async () => {
   const { path, load, declarations, registry } = await host();
-  const reads = new UriReads(declarations);
+  const reads = new DeclaredReads(declarations);
   const signals: AbortSignal[] = [];
   const errors: string[] = [];
   const fiber = await load(join(path, "init.ts"), (ctx) => {
@@ -641,7 +641,7 @@ test("a declared scheme reads, lists, types and cuts its text; cancels abort it;
     { scheme: "issue", description: "Issues", origin: join(path, "init.ts") },
     { scheme: "pr", description: "Pull requests", origin: join(path, "init.ts") },
   ]);
-  const read = (readId: string, uri: string) => reads.read({ readId, uri, threadId: "t1", folders: ["/repo"] });
+  const read = (readId: string, uri: string) => reads.uri({ readId, uri, threadId: "t1", folders: ["/repo"] });
 
   expect(await read("a", "pr://")).toEqual({ text: "open PRs of /repo", contentType: "text/markdown" });
   expect(await read("b", "pr://12")).toEqual({ text: "pr://12 for t1", contentType: "text/markdown" });

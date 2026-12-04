@@ -47,6 +47,7 @@ host first, without touching what runs (omfp://docs/checking).
 | `agents.context({ agentsFiles, prompt? })` | Which `AGENTS.md` files agents load (`"top-level"`, the default: the workspace's top-level folders'; `"self"`: the workspace folder's own; or a list of files) and a prompt added to their system prompt. | agent-tools |
 | `agents.tool(definition)` | A tool the workspace's agents call, run in the host. | agent-tools |
 | `agents.uri(scheme, { description, read, list? })` | A URI scheme the workspace's agents read with `read`, read in the host. | uris |
+| `agents.reader({ name, description, extensions, read })` | A reader of the files with those extensions for the workspace's agents' `read` (`<file>:<selector>` inside), read in the host. | readers |
 | `mcp.define(name, config)` | An MCP server (an `mcpServers` entry) for the workspace's threads and widgets. | agent-tools |
 | `on("tool/before", hook)` | A hook asked before an agent's tool call. | agent-tools |
 | `on("agent/call", (call) => …)` | Told after each call an agent made of a protocol method: `{ at, threadId, client, method, params, error }`, strings in `params` over 200 characters cut. In the user's own host every agent's, in a workspace host its own agents'. Never waited for. | |

@@ -2,8 +2,8 @@
 # installed with their dependencies from the same Bun install cache as the dev shell (`bunDeps`, built from
 # ui/bun.nix), and serving the release web bundle (`--web`, which a later `--web` replaces). pi's `find` and `grep`
 # tools run fd and ripgrep from PATH (never downloading them, PI_OFFLINE), omfp's `ast_grep`/`ast_edit` run ast-grep,
-# and its tools and the daemon run git: fd, ripgrep and ast-grep first on PATH, git and gh (`@omfp/flavor`'s `pr://`
-# and `issue://`) last, so the user's own win.
+# and its tools and the daemon run git: fd, ripgrep and ast-grep first on PATH, git, gh (`@omfp/flavor`'s `pr://`
+# and `issue://`) and jq (its JSON file reader) last, so the user's own win.
 # `bin/omfp` is the `omfp` command (ui/packages/desktop/src/cli.ts on Bun: `omfp daemon`, `omfp theme set`), the same
 # as the desktop package's, so the systemd unit and the home-manager module work with either package (ENV-066,
 # ENV-067); without Electron its `omfp desktop` and `omfp daemon --tray` fail saying so.
@@ -22,6 +22,7 @@
   ast-grep,
   gitMinimal,
   gh,
+  jq,
   web,
   version,
 }:
@@ -84,6 +85,7 @@ stdenvNoCC.mkDerivation {
         lib.makeBinPath [
           gitMinimal
           gh
+          jq
         ]
       }
     makeWrapper ${lib.getExe bun} "$out/bin/omfp" \

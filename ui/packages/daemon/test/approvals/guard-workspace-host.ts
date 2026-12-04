@@ -20,6 +20,7 @@ const endpoint = serveHost(() => {
     mcp: [],
     tools: [],
     uris: [],
+    readers: [],
     settings: [],
     errors: [],
   };

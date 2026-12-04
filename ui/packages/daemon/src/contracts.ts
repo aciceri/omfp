@@ -227,8 +227,16 @@ export const WorkspaceMethods = {
    * `list` for the bare `<scheme>://` when it has one, else its `read`. A cancelled read fails with `aborted` at once.
    */
   uriRead: "workspace.uri_read",
-  /** `UriCancel` → `null`: aborts the read's signal; a cancel that comes before its read keeps it from running. */
-  uriCancel: "workspace.uri_cancel",
+  /**
+   * `FileRead` → `FileText` once the file reader `ctx.agents.reader` declared under `reader` answered the file at
+   * `path` (`not_found` without one). A cancelled read fails with `aborted` at once.
+   */
+  fileRead: "workspace.file_read",
+  /**
+   * `ReadCancel` → `null`: aborts the signal of a declared scheme's or reader's read; a cancel that comes before its
+   * read keeps it from running.
+   */
+  readCancel: "workspace.read_cancel",
   /**
    * `null` → `null` once the plugins' `daemon/stopping` listeners settled: the daemon is stopping and terminates the
    * host next (the kernel waits a bounded time).
@@ -343,9 +351,41 @@ export interface UriRead {
   folders: string[];
 }
 
-/** Params of `workspace.uri_cancel`. */
-export interface UriCancel {
+/** Params of `workspace.read_cancel`. */
+export interface ReadCancel {
   readId: string;
+}
+
+/** A file reader agents' `read` uses, as the workspace's init files declare it (`ctx.agents.reader`), without its code. */
+export interface DeclaredReader {
+  /** Its name (`archive`, `sqlite`): a later declaration of the same name shadows it. */
+  name: string;
+  /** What it reads and its selectors, as `read`'s description tells the model. */
+  description: string;
+  /** The file name endings it reads, lowercase with their dot (`.zip`, `.tar.gz`). */
+  extensions: string[];
+}
+
+/** Params of `workspace.file_read`; the kernel picks `readId`. */
+export interface FileRead {
+  readId: string;
+  /** The declared reader's name. */
+  reader: string;
+  /** The file's absolute path. */
+  path: string;
+  /** What the path names inside the file (`<file>:<selector>`), when it names something. */
+  selector?: string;
+  /** The agent's `offset` and `limit`, for a reader that pages its answer itself. */
+  offset?: number;
+  limit?: number;
+  threadId: string;
+  /** The workspace's top-level folders (absolute paths). */
+  folders: string[];
+}
+
+/** What a reader answers: `paged` when it applied `offset` and `limit` itself, so the core shows its text as it is. */
+export interface FileText extends UriText {
+  paged: boolean;
 }
 
 /** What a declared scheme's read answers. */
@@ -533,6 +573,8 @@ export interface Registry {
   tools: (DeclaredTool & { origin: string })[];
   /** URI schemes declared with `ctx.agents.uri`, by scheme. */
   uris: (DeclaredUri & { origin: string })[];
+  /** File readers declared with `ctx.agents.reader`, by name. */
+  readers: (DeclaredReader & { origin: string })[];
   /**
    * Every `ctx.settings` declaration, in declaration order (the user's init file before the workspace's): merged in
    * that order, later values win (DMN-1203).

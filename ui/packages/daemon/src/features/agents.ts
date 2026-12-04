@@ -14,8 +14,15 @@ import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { RpcFailure } from "../rpc.ts";
 import { checkWorkspace } from "./agents/check.ts";
-import { type AgentContext, AgentMethods, JOB_SCHEME, type ReadUri, THREAD_SCHEME } from "./agents/contract.ts";
-import { DeclaredUriReads, schemeOf } from "./agents/declared-uris.ts";
+import {
+  type AgentContext,
+  AgentMethods,
+  JOB_SCHEME,
+  type ReadFile,
+  type ReadUri,
+  THREAD_SCHEME,
+} from "./agents/contract.ts";
+import { DeclaredReads, schemeOf } from "./agents/declared-uris.ts";
 import { agentNotify, agentOpenFile, notifySend } from "./agents/notify.ts";
 import { readThread } from "./agents/thread-uri.ts";
 import { readUri } from "./agents/uris.ts";
@@ -36,22 +43,45 @@ export function install(k: KernelContext): void {
 
   k.methods.define("notify.send", (params) => notifySend(k, params));
 
-  const declaredUris = new DeclaredUriReads(k);
+  const declaredReads = new DeclaredReads(k);
   k.methods.define(AgentMethods.read, async (raw, call) => {
     const caller = agent(call, AgentMethods.read);
     const { uri, toolCallId } = raw as ReadUri;
     if (uri.startsWith(THREAD_SCHEME)) return readThread(k, caller, uri.slice(THREAD_SCHEME.length));
     if (uri.startsWith(JOB_SCHEME)) return readJob(k, caller, uri.slice(JOB_SCHEME.length));
     if (schemeOf(uri) !== "omfp") {
-      const declared = await declaredUris.read(caller, uri, toolCallId);
+      const declared = await declaredReads.read(caller, uri, toolCallId);
       if (declared !== undefined) return declared;
     }
     return readUri(uri, { defined: (method) => k.methods.has(method), webDir: k.options.webDir });
   });
   k.methods.define(AgentMethods.readCancel, async (raw, call) => {
     const caller = agent(call, AgentMethods.readCancel);
-    await declaredUris.cancel(caller, new Params(AgentMethods.readCancel, raw).string("toolCallId"));
+    await declaredReads.cancel(caller, new Params(AgentMethods.readCancel, raw).string("toolCallId"));
     return {};
+  });
+  k.methods.define(AgentMethods.readFile, (raw, call) => {
+    const caller = agent(call, AgentMethods.readFile);
+    const params = new Params(AgentMethods.readFile, raw);
+    const selector = params.optionalString("selector");
+    const toolCallId = params.optionalString("toolCallId");
+    const number = (key: string): number | undefined => {
+      const value = params.raw(key);
+      if (value === undefined || value === null) return undefined;
+      if (typeof value !== "number") throw params.invalid(`\`${key}\` must be a number`);
+      return value;
+    };
+    const offset = number("offset");
+    const limit = number("limit");
+    const file: ReadFile = {
+      reader: params.string("reader"),
+      path: params.string("path"),
+      ...(selector === undefined ? {} : { selector }),
+      ...(offset === undefined ? {} : { offset }),
+      ...(limit === undefined ? {} : { limit }),
+      ...(toolCallId === undefined ? {} : { toolCallId }),
+    };
+    return declaredReads.readFile(caller, file);
   });
 
   k.methods.define(AgentMethods.context, (_raw, call): AgentContext => {

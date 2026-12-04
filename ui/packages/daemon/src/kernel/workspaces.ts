@@ -69,6 +69,7 @@ export const EMPTY_REGISTRY: Registry = {
   mcp: [],
   tools: [],
   uris: [],
+  readers: [],
   settings: [],
   errors: [],
 };

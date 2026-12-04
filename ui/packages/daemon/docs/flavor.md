@@ -15,7 +15,7 @@ export default (ctx) => {
 ```
 
 Without it the window is the core alone and says so ("No flavor loaded"). Loaded from the user's init file, its
-layout, keys and look reach every window daemon-wide; its widgets and URI schemes reach every workspace.
+layout, keys and look reach every window daemon-wide; its widgets, URI schemes and file readers reach every workspace.
 
 ## Parts and options
 
@@ -25,6 +25,7 @@ Each part is an option: `false` leaves it out, an object configures it, absent o
 ctx.plugin(flavor, {
   web: { private: false, timeoutMs: 10_000 },
   github: { remotes: ["origin"], hosts: ["github.com", "ghe.example.com"] },
+  readers: { pdf: false, sqlite: { rows: 50, timeoutMs: 5_000 } },
   widgets: { exclude: ["terminal"] },
   layout: { slots: { phoneBar: false } },
   keys: false,
@@ -39,6 +40,7 @@ ctx.plugin(flavor, {
 | `widgets` | The ready widgets as `omfp:<name>` (omfp://docs/builtins): activity, background, canvas, changes, debug, jobs, mcp, terminal, todos, tree, web, workspace. | `exclude` (names) |
 | `web` | `https://` and `http://` for agents' `read`: a page as Markdown (omfp://docs/uris). | `private`, `timeoutMs`, `maxBytes`, `maxRedirects`, `cacheSize`, `cacheTtlMs`, `userAgent`, `readability` |
 | `github` | `pr://` and `issue://` for agents' `read`, through the user's `gh`. | `gh`, `git`, `remotes`, `hosts`, `timeoutMs`, `listLimit` |
+| `readers` | File readers for agents' `read` (omfp://docs/readers), each `false` or its options: `archive` (zip, tar, tar.gz, tar.zst), `sqlite` (read-only), `json` (JSON and JSON Lines through `jq`), `pdf` (text by page), `notebook` (`.ipynb`). | `archive`: `zip`, `tar` (extensions), `maxMemberBytes` (8 MiB), `timeoutMs` (30 s); `sqlite`: `extensions`, `rows` (100), `maxCellChars` (500), `timeoutMs` (10 s); `json`: `jq` (command), `json`, `jsonl` (extensions), `maxOutputBytes` (4 MiB), `timeoutMs` (30 s); `pdf`: `extensions`, `maxBytes` (64 MiB), `maxPages` (100), `timeoutMs` (60 s); `notebook`: `extensions`, `maxBytes` (32 MiB), `maxOutputChars` (2000) |
 | `activity` | The log of what agents did through omfp (`omfp:activity`), as the workspace method `activity.list` (`workspace.call`). | `keep` (entries kept, 10000) |
 | `predict` | The composer's word completion from the user's sent prompts, as the workspace methods `prompts.predict_word` and `prompts.predict_word_feedback`. | `learnChars` (characters learned per request, 64000) |
 | `live` | Live voice: the composer's mic, the live panel, `:live`, `:mute`, `:voice <voice>` and `:live-mode [relay\|direct]`; a call with Codex realtime (your `openai-codex` login) with the thread's agent. `relay` (the default): the voice talks with you and hands what you ask to the agent. `direct`: the voice never answers itself; what you say goes to the agent as your own message (a steer while it works) with a note that it is spoken, and the voice reads the agent's final answer word for word (Markdown left out). `:live-mode`, the panel's *Direct* toggle and the user method `live.mode { mode?, threadId? }` switch the running call at once and the next calls until the daemon restarts. It runs daemon-wide in the user's own host and ends with its window, its thread or the daemon. | `voice` (the calls' voice, `sol`), `mode` (`relay` or `direct`, `relay`), `directNote` (appended to what you say in direct calls; `""`: none), `progressMs` (direct calls say a short cue when the agent starts a tool, at most one per that many ms; off by default), `endpoint` (`{ baseUrl, apiKey? }`: an OpenAI Realtime compatible server instead of Codex; default from `OMFP_LIVE_ENDPOINT`, `OMFP_LIVE_API_KEY`), `timeouts` (`{ signalingMs, sidebandMs }`, 30 s and 15 s) |
@@ -48,8 +50,9 @@ the same keys, `ctx.views.define("default", …)`, `ctx.shell.slot("left", "./wi
 file wins over the user's for its views, slots and widgets.
 
 Each part is also a plugin of its own, for a fork that picks some: `layoutPlugin`, `keysPlugin`, `settingsPlugin`,
-`widgetsPlugin`, `webPlugin`, `githubPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin` (`ctx.plugin(webPlugin, { private: false })`).
-`web`, `github`, `activity` and `predict` load in workspace hosts only (`inject: ["omfp"]`), `live` in the user's own
+`widgetsPlugin`, `webPlugin`, `githubPlugin`, `readersPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin`
+(`ctx.plugin(webPlugin, { private: false })`). `web`, `github`, `readers`, `activity` and `predict` load in workspace
+hosts only (`inject: ["omfp"]`), `live` in the user's own
 host only (`inject: ["auth"]`); `activity` and
 `predict` keep their data in their `ctx.dataDir` (`<data>/workspaces/<id>/plugins/flavor-activity|flavor-predict/`). The exports `BINDINGS`,
 `DEFAULT_LAYOUT`, `SLOTS`, `UI` and `WIDGETS` are the parts' data.

@@ -17,7 +17,7 @@
  * same place, holding the user theme while the theme is `matugen` and nothing otherwise, and follows both
  * (`theme_changed`, `settings_changed`) without asking the daemon again. The tokens and the built-in themes live in
  * `@layer omfp-tokens`, so the unlayered user theme always wins over them. The contrast guard (guard.ts, UI-196) then
- * keeps the theme's text roles readable: it runs with the appearance.
+ * keeps the theme's text roles readable: it runs with the appearance, as does the scrollbar probe (scrollbars.ts, UI-1102).
  */
 
 import {
@@ -42,6 +42,7 @@ import {
   useWindowState,
 } from "../sdk/index.ts";
 import { installContrastGuard } from "./guard.ts";
+import { markScrollbars } from "./scrollbars.ts";
 
 export const THEME_ATTRIBUTE = "data-omfp-theme";
 /**
@@ -156,7 +157,7 @@ function useIndexLive(): boolean {
 
 /**
  * Keeps `<html>`'s colour scheme (window state), built-in theme, skin, density, motion, font size and fonts (daemon
- * settings) current, and the contrast guard (UI-196) on it. The daemon settings apply from the window's first `index`
+ * settings) current, the contrast guard (UI-196) on it and the scrollbar kind (UI-1102) marked. The daemon settings apply from the window's first `index`
  * snapshot on: until then they are only the defaults, and `<html>` keeps what the daemon served it with (UI-091),
  * except that the system's reduced motion caps the motion at `none` at once (UI-145).
  */
@@ -187,6 +188,9 @@ export function useAppearance(root: HTMLElement = document.documentElement): voi
     }
   }, [known, systemReduced, root, theme, skin, density, fontSize, motion, fonts]);
   useEffect(() => installContrastGuard(root.ownerDocument, root), [root]);
+  useEffect(() => {
+    markScrollbars(root);
+  }, [root]);
 }
 
 /**

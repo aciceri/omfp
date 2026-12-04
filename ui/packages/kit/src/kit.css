@@ -26,6 +26,45 @@
     background: color-mix(in oklab, var(--omfp-primary) 28%, transparent);
   }
 
+  /* Thin scrollbars (UI-1102): Chromium (the Electron window) and WebKit draw classic scrollbars, wide and boxed,
+     unless styled: a rounded thumb in the theme's colors, inset by a clear border, on a clear track, no arrows.
+     Only under `data-scrollbars="classic"`, which the window sets after measuring its native scrollbars: sizing
+     `::-webkit-scrollbar` would turn overlay scrollbars (macOS, phones) into always visible ones. Chromium drops these
+     pseudo-elements wherever `scrollbar-width` or `scrollbar-color` is set, so the standard properties only reach
+     engines without them. */
+  :root[data-scrollbars="classic"] ::-webkit-scrollbar {
+    width: var(--omfp-scrollbar-w);
+    height: var(--omfp-scrollbar-w);
+    background: transparent;
+  }
+
+  :root[data-scrollbars="classic"] ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: var(--omfp-scrollbar-w);
+    background-color: color-mix(in oklab, var(--omfp-on-surface-variant) 35%, transparent);
+    background-clip: padding-box;
+  }
+
+  :root[data-scrollbars="classic"] ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--omfp-on-surface-variant) 60%, transparent);
+  }
+
+  :root[data-scrollbars="classic"] ::-webkit-scrollbar-track,
+  :root[data-scrollbars="classic"] ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  :root[data-scrollbars="classic"] ::-webkit-scrollbar-button {
+    display: none;
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    :root[data-scrollbars="classic"] * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--omfp-on-surface-variant) 35%, transparent) transparent;
+    }
+  }
+
   /* Screen-reader-only text. Anchored at its containing block's top-left corner, never at its static position: with no
      positioned ancestor that block is the page's, and a hidden span low in a scrolled list would otherwise lengthen
      the document and scroll the whole window (UI-967). */

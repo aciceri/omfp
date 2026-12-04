@@ -179,6 +179,8 @@
     --omfp-key-col: 13em;
     /* Native overlay scrollbars do not shrink with text or density (UI-159, UI-165, UI-166). */
     --omfp-scrollbar-clearance: 20px;
+    /* Classic scrollbars' thickness (UI-1102): fixed, like the clearance. */
+    --omfp-scrollbar-w: 10px;
 
     /* Radii and borders (UI-129) */
     --omfp-r-ctl: 0.375rem;

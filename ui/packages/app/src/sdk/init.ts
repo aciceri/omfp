@@ -113,7 +113,7 @@ export interface InitApi {
   /** Every protocol method, typed: `call("thread.prompt", { threadId, text })`. */
   readonly call: SdkClient["call"];
   /**
-   * Calls `method`, a method the workspace's `init.ts` or an eval defines (`workspace.call`, UI-901): of this file's
+   * Calls `method`, a method the workspace's `init.ts` or an eval defines (`workspace.call`, PRT-331): of this file's
    * workspace, else (the user's file) the window's current one.
    */
   callWorkspace<R = unknown>(method: string, params?: unknown): Promise<R>;

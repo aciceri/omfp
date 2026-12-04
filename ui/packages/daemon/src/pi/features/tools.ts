@@ -1,5 +1,5 @@
 /**
- * The omfp agent tools of every thread (AGT-040, #396): the tools acting through the kernel (`tools/omfp.ts`), `ask`
+ * The omfp agent tools of every thread (#396): the tools acting through the kernel (`tools/omfp.ts`), `ask`
  * and `omfp_card` (`tools/interactions.ts`), and the routing of pi extensions' `ctx.ui` dialogs to the windows. The
  * kernel's `interaction.respond` and `card.answer` reach this host as `ThreadHostMethods`.
  */

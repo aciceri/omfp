@@ -7,7 +7,7 @@ import type { ProcessState } from "@omfp/core";
 /** Protocol version announced in `system.hello` (PRT-004). */
 export const PROTOCOL_VERSION = 1;
 
-/** Largest text frame either side may send (PRT-013). */
+/** Largest text frame either side may send. */
 export const MAX_FRAME_BYTES = 16777216;
 
 /**
@@ -253,9 +253,9 @@ export type BtwParams = {
 };
 
 /**
- * A colour theme of the UI (UI-510, PRT-143): an official palette mapped onto the Material 3 roles in light and dark,
+ * A colour theme of the UI (UI-510): an official palette mapped onto the Material 3 roles in light and dark,
  * one of omfp's calm palettes for the boring skin (UI-794), one derived from the system accent colour where the web
- * view exposes it (`accent`, UI-512), or the user theme (`matugen`, DMN-075).
+ * view exposes it (`accent`, UI-512), or the user theme (`matugen`, DMN-1273).
  */
 export type BuiltinTheme =
   /** omfp's own palette, cyan to indigo (UI-139; default). */
@@ -282,7 +282,7 @@ export type BuiltinTheme =
   | "primer"
   /** Follows the system accent colour (macOS); elsewhere Synth. */
   | "accent"
-  /** The user theme (DMN-075: `theme.set`, the theme file matugen writes) over Synth; Synth without one. */
+  /** The user theme (DMN-1273: `theme.set`, the theme file matugen writes) over Synth; Synth without one. */
   | "matugen";
 
 /** What the user answered a waiting card (PRT-224). */
@@ -297,7 +297,7 @@ export type CardAnswer =
     kind: "cancel";
   };
 
-/** `card.answer` params (PRT-224): the answer to the thread's waiting `omfp_card` call `tool_call_id` (AGT-097). */
+/** `card.answer` params (PRT-224): the answer to the thread's waiting `omfp_card` call `tool_call_id` (AGT-346). */
 export type CardAnswerParams = {
   answer: CardAnswer;
   threadId: string;
@@ -320,7 +320,7 @@ export type CheckWidgetParams = {
   workspaceId?: string | null;
 };
 
-/** What closing a thread does with the transient runs its agent started and its running children (PRT-208, AGT-424). */
+/** What closing a thread does with the transient runs its agent started and its running children (DMN-1075, AGT-424). */
 export type CloseJobs =
   /** Kill them as `jobs.kill` does and stop the children with their own (`thread.stop` with `cascade`), then close the
    * thread. */
@@ -367,7 +367,7 @@ export type ContextUsage = {
   tokens: number;
 };
 
-/** `widgets.copy` params (DMN-087). */
+/** `widgets.copy` params (DMN-981). */
 export type CopyWidgetParams = {
   /** Folder name in `.omfp/widgets/`; default: the widget's own name. */
   name?: string | null;
@@ -407,7 +407,7 @@ export type CreateThreadParams = {
    */
   prompt?: string | null;
   thinkingLevel?: unknown;
-  /** For scripts and agents; without it the title is generated from the conversation (DMN-073). */
+  /** For scripts and agents; without it the title is generated from the conversation (DMN-1070). */
   title?: string | null;
   /**
    * The thread's only tools, by the names the model sees (AGT-500): `[]` gives its agent no tool at all (AGT-501).
@@ -419,7 +419,7 @@ export type CreateThreadParams = {
   workspace: ThreadWorkspace;
 };
 
-/** `workspaces.create` params (DMN-020). */
+/** `workspaces.create` params (DMN-930). */
 export type CreateWorkspaceParams = {
   /** An existing directory to link into the new folder (a symlink named after it) in the same call. */
   link?: string | null;
@@ -428,7 +428,7 @@ export type CreateWorkspaceParams = {
 };
 
 /**
- * The principal behind a created entity: the user, the agent of a thread, or an MCP client outside omfp (PRT-093),
+ * The principal behind a created entity: the user, the agent of a thread, or an MCP client outside omfp,
  * named by the provenance's `client`.
  */
 export type CreatedBy =
@@ -448,10 +448,10 @@ export type CreatedBy =
     kind: "job";
   };
 
-/** Daemon-wide values that apply without a restart (DMN-396); an absent value is the default. */
+/** Daemon-wide values that apply without a restart (PRT-231); an absent value is the default. */
 export type DaemonSettings = {
   /**
-   * How long a thread stays archived before the daemon deletes it (DMN-395, PRT-231): `<n>m`, `<n>h`, `<n>d` or
+   * How long a thread stays archived before the daemon deletes it (DMN-1061, PRT-231): `<n>m`, `<n>h`, `<n>d` or
    * `<n>w`, or `never` (also `0`) to keep archived threads; absent is `7d`.
    */
   deleteArchivedAfter?: string | null;
@@ -536,7 +536,7 @@ export type ErrorBody = {
   message: string;
 };
 
-/** Error codes (PRT-011); a closed set. */
+/** Error codes; a closed set. */
 export type ErrorCode =
   | "unauthorized" | "bad_request" | "not_found" | "conflict" | "already_resolved" | "limit_reached" | "version_mismatch" | "thread_failed" | "git_error" | "internal"
   /**
@@ -611,7 +611,7 @@ export type FileContent = {
   unchanged?: boolean;
 };
 
-/** One runtime error a window shows of an init file (PRT-115). */
+/** One runtime error a window shows of an init file (UI-304). */
 export type FileErrorReport = {
   /** `user` for the user's init file, else `.omfp/init.ts`. */
   file: string;
@@ -666,7 +666,7 @@ export type FontSettings = {
   ui?: string | null;
 };
 
-/** Where a forked thread comes from (PRT-181): the source thread and the message it was forked at. */
+/** Where a forked thread comes from (PRT-401): the source thread and the message it was forked at. */
 export type ForkOrigin = {
   /** The pi session entry the fork ends at; absent when the whole session was copied. */
   entryId?: string | null;
@@ -698,7 +698,7 @@ export type GoalParams = {
 
 /** `system.hello`: first frame of every connection (PRT-001). */
 export type HelloParams = {
-  /** Client name, recorded as provenance (PRT-033), e.g. `omfp/web`. */
+  /** Client name, recorded as provenance, e.g. `omfp/web`. */
   client: string;
   /** Protocol version the client speaks (PRT-004). */
   protocol: number;
@@ -709,8 +709,7 @@ export type HelloParams = {
 /** `system.hello` result (PRT-005). */
 export type HelloResult = {
   /**
-   * Number of this connection, unique while the daemon runs: the `caller.window` plugin methods see for its calls
-   * (PRT-051).
+   * Number of this connection, unique while the daemon runs: the `caller.window` plugin methods see for its calls.
    */
   connection: number;
   /** Daemon version. */
@@ -729,7 +728,7 @@ export type HelloResult = {
   omp: string;
   protocol: number;
   warnings: string[];
-  /** Path under which this daemon serves widget modules to this client (`/widgets/<key>`, DMN-084, PRT-042). */
+  /** Path under which this daemon serves widget modules to this client (`/widgets/<key>`, DMN-972). */
   widgetBase: string;
 };
 
@@ -751,7 +750,7 @@ export type IndexEvent =
     kind: "thread_removed";
     threadId: string;
   }
-  /** The user's theme changed (DMN-075). */
+  /** The user's theme changed (DMN-1273). */
   | {
     kind: "theme_changed";
     theme: Theme;
@@ -925,7 +924,7 @@ export type JobOutputParams = {
   maxChars?: number | null;
 };
 
-/** The prompt a prompt job sends (DMN-328). */
+/** The prompt a prompt job sends (DMN-992). */
 export type JobPrompt = {
   approvalMode?: string | null;
   /** The thread a run creates is disposable, as `threads.create`'s `ephemeral` (DMN-1403); not with `reuse`. */
@@ -1002,7 +1001,7 @@ export type JobStatus =
 /** Which output of a job a line comes from. */
 export type JobStream = "stdout" | "stderr";
 
-/** When a declared job runs (DMN-320). */
+/** When a declared job runs (DMN-990). */
 export type JobTrigger =
   /** Only when asked. */
   | "manual"
@@ -1089,7 +1088,7 @@ export type LabelParams = {
   threadId: string;
 };
 
-/** `threads.list` params (PRT-090). */
+/** `threads.list` params (PRT-400). */
 export type ListThreadsParams = {
   /** Archived threads too (default `false`). */
   includeArchived?: boolean;
@@ -1144,7 +1143,7 @@ export type LoginCancelled = {
   providerId?: string | null;
 };
 
-/** `mcp.call` params (PRT-221). */
+/** `mcp.call` params (PRT-435). */
 export type McpCallParams = {
   /** The tool's arguments, an object; none sends `{}`. */
   arguments?: Record<string, unknown> | null;
@@ -1153,7 +1152,7 @@ export type McpCallParams = {
   workspaceId: string;
 };
 
-/** `mcp.call` result (PRT-221): the server's `tools/call` result. */
+/** `mcp.call` result (PRT-435): the server's `tools/call` result. */
 export type McpCallResult = {
   /** The result's content blocks (`{ type: "text", text }`, `image`, `audio`, `resource_link`, `resource`), as sent. */
   content: unknown[];
@@ -1205,7 +1204,7 @@ export type McpServers = {
   workspaceId: string;
 };
 
-/** Where a server is defined (PRT-113). */
+/** Where a server is defined. */
 export type McpSource = {
   /** Absolute path of the config file, or of the init file declaring it (`omfp`). */
   path: string;
@@ -1244,14 +1243,14 @@ export type McpTool = {
   title?: string | null;
 };
 
-/** `mcp.tools` result (PRT-220): every tool the server lists, in its order. */
+/** `mcp.tools` result (PRT-434): every tool the server lists, in its order. */
 export type McpTools = {
   server: string;
   tools: McpTool[];
   workspaceId: string;
 };
 
-/** `mcp.tools` params (PRT-220). */
+/** `mcp.tools` params (PRT-434). */
 /** `mcp.test` params (PRT-500). */
 export type McpTestParams = {
   /** The server to test; without it every enabled server is. */
@@ -1292,7 +1291,7 @@ export type Motion =
   /** No animation or transition. */
   | "none";
 
-/** `views.mount` params (PRT-080, AGT-061): exactly one of `widget` and `code`; `panel` excludes `view` and `place`. */
+/** `views.mount` params (DMN-1275): exactly one of `widget` and `code`; `panel` excludes `view` and `place`. */
 export type MountParams = {
   /**
    * The source of a component (TSX), a live widget kept in the daemon's data folder
@@ -1317,7 +1316,7 @@ export type MountParams = {
   workspaceId: string;
 };
 
-/** Where `views.mount` puts a widget in a view (PRT-080). */
+/** Where `views.mount` puts a widget in a view (DMN-1275). */
 export type MountPlace =
   /** A tab of the view's `tabs` container whose `id` prop is `side`. */
   | "side_tab"
@@ -1326,7 +1325,7 @@ export type MountPlace =
   /** The end of the view's root container. */
   | "end";
 
-/** `views.mount_update` params (PRT-081, AGT-062). */
+/** `views.mount_update` params (AGT-062). */
 export type MountUpdateParams = {
   /** New source of `.omfp/widgets/<id>/index.tsx`, for a mount of `./widgets/<id>`. */
   code?: string | null;
@@ -1336,7 +1335,7 @@ export type MountUpdateParams = {
   workspaceId: string;
 };
 
-/** `views.mount` and `views.mount_update` result (PRT-080, PRT-081). */
+/** `views.mount` and `views.mount_update` result (DMN-1275, AGT-062). */
 export type Mounted = {
   id: string;
   /** Whether it is the floating panel `id`. */
@@ -1451,7 +1450,7 @@ export type PromptHistory = {
   prompts: PromptHistoryEntry[];
 };
 
-/** One prompt of the history (PRT-128, DMN-216): each text once, with its latest submission. */
+/** One prompt of the history (PRT-127, DMN-216): each text once, with its latest submission. */
 export type PromptHistoryEntry = {
   /** When it was last sent (Unix milliseconds). */
   at: number;
@@ -1493,16 +1492,16 @@ export type PromptResult = {
   promptId: string;
 };
 
-/** Which thread a prompt run sends to (DMN-328). */
+/** Which thread a prompt run sends to (DMN-992). */
 export type PromptThread =
   /** A new thread per run. */
   | "new"
   /** The job's own thread, made on first use. */
   | "reuse";
 
-/** Who created an entity (ARC-009). */
+/** Who created an entity. */
 export type Provenance = {
-  /** `client` of the creating connection's `system.hello` (PRT-033). */
+  /** `client` of the creating connection's `system.hello`. */
   client?: string | null;
   createdBy: CreatedBy;
 };
@@ -1627,7 +1626,7 @@ export type ReorderThreadParams = {
   /** The thread of that workspace it goes just before; absent: last. */
   beforeId?: string | null;
   threadId: string;
-  /** The workspace it goes to; absent: its own. Another one moves the thread there (DMN-283). */
+  /** The workspace it goes to; absent: its own. Another one moves the thread there (DMN-282). */
   workspaceId?: string | null;
 };
 
@@ -1640,7 +1639,7 @@ export type ReorderWorkspaceParams = {
 
 /** `widgets.report` params (PRT-043, AGT-026): what this connection's window shows of a workspace's own widgets. */
 export type ReportWidgetsParams = {
-  /** The runtime errors the window shows of init files (PRT-115); absent means none. */
+  /** The runtime errors the window shows of init files (UI-304); absent means none. */
   fileErrors?: FileErrorReport[];
   /** The position of `views/<workspaceId>` the window rendered; `null` before that topic arrived. */
   views?: Position | null;
@@ -1681,7 +1680,7 @@ export type RunInWindowParams = {
   workspaceId?: string | null;
 };
 
-/** One run of a job (PRT-201); its id is a job id (`job/<id>`, `jobs.kill`). */
+/** One run of a job (DMN-330); its id is a job id (`job/<id>`, `jobs.kill`). */
 export type RunInfo = {
   /** The command a command run ran (its output is `job/<id>`); `null` for a prompt run. */
   command?: string | null;
@@ -1703,7 +1702,7 @@ export type RunInfo = {
   workspaceId: string;
 };
 
-/** What started a run (PRT-201). */
+/** What started a run (DMN-330). */
 export type RunTrigger =
   | "manual" | "schedule" | "service"
   /** A catch-up run for missed times (DMN-325). */
@@ -1747,7 +1746,7 @@ export type SetModelParams = {
  * `workspaces.reload_init` (DMN-1206); nothing is written. Absent ones are unchanged.
  */
 export type SetSettingsParams = {
-  /** Daemon-wide values to set (DMN-396); absent fields are unchanged. */
+  /** Daemon-wide values to set (PRT-231); absent fields are unchanged. */
   daemon?: DaemonSettings | null;
   /** Bindings replacing the ones with the same mode and keys (`command: ""` unbinds the default). */
   keymap?: KeymapEntry[] | null;
@@ -1830,7 +1829,7 @@ export type SettingsView = {
   layout: unknown;
 };
 
-/** The look of the whole UI (UI-794, PRT-213): Crush (default) or the opt-in boring skin. Any palette works with either. */
+/** The look of the whole UI (UI-794): Crush (default) or the opt-in boring skin. Any palette works with either. */
 export type Skin =
   /** omfp's own look (UI-120): monospace chrome, box-drawing glyphs, gradients and motion (default). */
   | "crush"
@@ -1862,7 +1861,7 @@ export type StartTerminalParams = {
 
 /** `thread.stop` params (PRT-085). */
 export type StopThreadParams = {
-  /** Also stop every thread of its spawned tree: the threads it spawned, transitively (AGT-070, AGT-071). */
+  /** Also stop every thread of its spawned tree: the threads it spawned, transitively (AGT-070, DMN-162). */
   cascade?: boolean;
   threadId: string;
 };
@@ -1996,13 +1995,13 @@ export type TerminalStatus =
     state: "exited";
   };
 
-/** The user's theme: CSS applied after the built-in tokens (DMN-075). */
+/** The user's theme: CSS applied after the built-in tokens (DMN-1273). */
 export type Theme = {
   /** `null`: the built-in themes only. */
   css: string | null;
 };
 
-/** `threads.archive` and `threads.delete` params (PRT-208). */
+/** `threads.archive` and `threads.delete` params (DMN-1075). */
 export type ThreadCloseParams = {
   /**
    * Required while runs the thread's agent started, or its children (AGT-424), still run; otherwise `conflict`.
@@ -2011,7 +2010,7 @@ export type ThreadCloseParams = {
   threadId: string;
 };
 
-/** `threads.list` result (PRT-090). */
+/** `threads.list` result (PRT-400). */
 export type ThreadList = {
   /** In the order of the `index` topic. */
   threads: ThreadSummary[];
@@ -2091,12 +2090,12 @@ export type ThreadSummary = {
    * without a parent (depth 0).
    */
   depth?: number;
-  /** The thread this one was forked from (`threads.fork`, DMN-300); absent for a thread that is no fork. */
+  /** The thread this one was forked from (`threads.fork`, DMN-1072); absent for a thread that is no fork. */
   forkedFrom?: ForkOrigin | null;
   id: string;
   /**
    * When the daemon stopped (unix ms) while the thread's agent was mid-turn or waiting on async work: its last turn
-   * was interrupted by a daemon restart and nothing continued it since (PRT-229, DMN-370). `thread.resume`
+   * was interrupted by a daemon restart and nothing continued it since (PRT-229, DMN-1071). `thread.resume`
    * continues it; any message to the thread clears it. Absent otherwise.
    */
   interruptedAt?: number | null;
@@ -2104,7 +2103,7 @@ export type ThreadSummary = {
   needsAttention: boolean;
   /**
    * Its place among the threads of its workspace (archived ones included) in the left column, from 0; the same in
-   * every window (PRT-172, DMN-284).
+   * every window (DMN-282).
    */
   position: number;
   /**
@@ -2119,7 +2118,7 @@ export type ThreadSummary = {
   readOnly?: boolean;
   /** Idle with nothing queued or pending (pi's `agent_settled`). */
   settled: boolean;
-  /** `""` until the first message (DMN-073). */
+  /** `""` until the first message (DMN-1070). */
   title: string;
   titleSource: TitleSource;
   /** The thread's only tools (`threads.create`'s `tools`, AGT-500, PRT-490); absent for a thread with every tool. */
@@ -2165,7 +2164,7 @@ export type ThreadsSettings = {
   autoResumeCrashWindowMinutes?: number | null;
 };
 
-/** Where a thread's title comes from (DMN-073). */
+/** Where a thread's title comes from (DMN-1070). */
 export type TitleSource =
   /** The first words of the first message (or `""` before it), until a title is generated or set. */
   | "placeholder"
@@ -2219,13 +2218,13 @@ export type UiSettings = {
   theme?: BuiltinTheme | null;
 };
 
-/** `views.unmount` params (PRT-082, AGT-063). */
+/** `views.unmount` params (DMN-1275). */
 export type UnmountParams = {
   id: string;
   workspaceId: string;
 };
 
-/** `views.unmount` result (PRT-082). */
+/** `views.unmount` result (DMN-1275). */
 export type Unmounted = {
   /** Whether it removed the floating panel `id`. */
   panel: boolean;
@@ -2332,7 +2331,7 @@ export type ViewsEvent =
 /** The views manifest a workspace shows, as `views.set`'s `expected` names it (DMN-364). */
 export type ViewsFile = null | unknown;
 
-/** State of a `views/<workspaceId>` topic (PRT-040, DMN-082). */
+/** State of a `views/<workspaceId>` topic (PRT-040, DMN-970). */
 export type ViewsState = {
   /**
    * What the workspace's init files declare (PRT-510), while live changes (`views.set`, `views.mount`, …) make
@@ -2384,7 +2383,7 @@ export type WidgetCopied = {
   name: string;
 };
 
-/** A widget folder the daemon serves (DMN-082). */
+/** A widget folder the daemon serves (DMN-970). */
 export type WidgetInfo = {
   /** The entry file (`index.tsx`, `index.ts`, `index.jsx` or `index.js`, the first present); `null` without one. */
   entry?: string | null;
@@ -2594,7 +2593,7 @@ export type WindowState = {
   defaultView?: string | null;
   /** Its native desktop window (PRT-460); `null` in a browser. */
   desktop: DesktopWindow | null;
-  /** The errors it shows of init files (PRT-115). */
+  /** The errors it shows of init files (UI-304). */
   fileErrors: FileErrorReport[];
   focused: boolean;
   threadId?: string | null;
@@ -2635,7 +2634,7 @@ export type WindowView = {
   widgets: string[];
 };
 
-/** A folder threads work in (D-11, DMN-020). */
+/** A folder threads work in (D-11). */
 export type Workspace = {
   createdAt: number;
   /** The visible top-level directories of the folder, symlinks to directories included, by name (D-11, DMN-022). */
@@ -2647,7 +2646,7 @@ export type Workspace = {
   name: string;
   /** Absolute path of the folder (under the daemon's workspaces root), unique among workspaces. */
   path: string;
-  /** Its place among the workspaces in the left column, from 0; the same in every window (PRT-172, DMN-284). */
+  /** Its place among the workspaces in the left column, from 0; the same in every window (DMN-281). */
   position: number;
   provenance: Provenance;
   /** Threads living in the workspace, archived ones included, oldest first (DMN-027). */
@@ -2676,7 +2675,7 @@ export type WorkspaceFolder = {
   target?: string | null;
 };
 
-/** `workspaces.list` result (PRT-091). */
+/** `workspaces.list` result. */
 export type WorkspaceList = {
   /** In the order of the `index` topic. */
   workspaces: Workspace[];

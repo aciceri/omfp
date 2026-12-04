@@ -526,7 +526,7 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
   });
 }
 
-/** Zooms `window` by `step` (UI-281, UI-283). */
+/** Zooms `window` by `step` (UI-283). */
 export function zoomWindow(window: BrowserWindow, step: Zoom): void {
   const contents = window.webContents;
   contents.setZoomFactor(zoomed(contents.getZoomFactor(), step));

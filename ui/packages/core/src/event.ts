@@ -1,6 +1,6 @@
 /**
  * Inputs of the thread reducer: everything that changes a thread's visible state, in the order the daemon applies
- * them (ARC-006, DMN-040). Two families:
+ * them (ARC-006). Two families:
  *
  * - `pi`: one of pi's session events (`AgentSessionEvent` of `@earendil-works/pi-coding-agent`), only the kinds the
  *   UI reads ({@link PiEvent}). The daemon strips the duplicated payloads of `message_update` (see
@@ -46,7 +46,7 @@ export interface Resolution {
 
 /**
  * A file the agent asked to open with `agents.open_file` (DMN-060): the window on connection `connection`
- * (the `connection` of its `system.hello` result, PRT-051), the one the user last used on the thread, opens `path` (as
+ * (the `connection` of its `system.hello` result), the one the user last used on the thread, opens `path` (as
  * the agent wrote it) at `line`, as a click on the path does. `id` tells one request from the next.
  */
 export interface OpenFileRequest {
@@ -58,7 +58,7 @@ export interface OpenFileRequest {
 
 /**
  * A notification the agent sends the user with `agents.notify` (DMN-125): the window on connection
- * `connection` (PRT-051), the one the user last used on the thread, shows `title` and `body` as a notice about the
+ * `connection` (PRT-065), the one the user last used on the thread, shows `title` and `body` as a notice about the
  * thread (UI-215). `id` tells one request from the next.
  */
 export interface NotifyRequest {

@@ -2,7 +2,7 @@
  * The agent's own bookkeeping in the transcript (UI-043): `custom` records kept out of the model's view of the
  * transcript (`display: false`), that wrap a `<system-notice>`, or that tell the agent a background job ended
  * (`omfp_job`, the follow-up that woke it) or deliver a subagent's result (`subagent_result`, AGT-387). Each renders as one muted `system` row: its first line, expandable to the
- * whole text when there is more. The spoken conversation of an ended live session (`omfp-voice`, DMN-113) is such a
+ * whole text when there is more. The spoken conversation of an ended live session (`omfp-voice`, UI-199) is such a
  * row too (UI-199): `Voice conversation · N turns`, expandable to its turns.
  */
 
@@ -16,7 +16,7 @@ export interface SystemRow {
   readonly text: string | undefined;
 }
 
-/** The `customType` of the spoken conversation of an ended live session (DMN-113). */
+/** The `customType` of the spoken conversation of an ended live session (UI-199). */
 const VOICE_LOG = "omfp-voice";
 
 /** The `customType` of the message that tells the agent one of its background jobs ended (PRT-100). */

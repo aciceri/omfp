@@ -21,7 +21,7 @@ export const MOTIONS: readonly Motion[] = ["full", "reduced", "none"];
 const NOTIFICATIONS: readonly NotificationMode[] = ["background", "always", "never"];
 /**
  * The themes (UI-510): Synth (the default), the six palettes, the four calm ones for the boring skin, the system
- * accent's and `matugen`, the user theme (DMN-075) over Synth.
+ * accent's and `matugen`, the user theme (DMN-1273) over Synth.
  */
 export const THEMES: readonly BuiltinTheme[] = [
   "synth",
@@ -42,7 +42,7 @@ export const THEMES: readonly BuiltinTheme[] = [
 export const SKINS: readonly Skin[] = ["crush", "boring"];
 const FONT_ROLES: readonly FontRole[] = ["prose", "ui", "code"];
 const MODES: readonly Mode[] = ["normal", "threads", "view", "insert", "cmdline"];
-/** `delete_archived_after`'s values (DMN-395): minutes, hours, days or weeks, or `never` (also `0`). */
+/** `delete_archived_after`'s values (DMN-1061): minutes, hours, days or weeks, or `never` (also `0`). */
 const ARCHIVED_LIFETIME = /^(?:\d+[mhdw]|never|0)$/;
 
 /** Completions of the key part (`:set ` …). */

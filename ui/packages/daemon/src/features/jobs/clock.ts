@@ -1,6 +1,6 @@
 /**
  * The time the scheduler and the service backoff follow (DMN-323, DMN-326); tests pass a {@link ManualClock} they move
- * by hand (TST-003).
+ * by hand.
  */
 
 /** Unix milliseconds and timers on them. */

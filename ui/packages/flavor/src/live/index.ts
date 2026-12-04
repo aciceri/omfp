@@ -1,5 +1,5 @@
 /**
- * Live voice (DMN-100..DMN-105, DMN-114, DMN-118, DMN-946, DMN-947, DMN-1230): a talk with the voice of Codex realtime that
+ * Live voice (DMN-100..DMN-105, DMN-118, DMN-946, DMN-947, DMN-1230): a talk with the voice of Codex realtime that
  * hands the user's requests to a thread's agent. It runs in the user host (`inject: ["auth"]`): daemon-wide, with
  * omfp's `openai-codex` login (`ctx.auth.token`). Windows reach it with `user.call` and load its window module
  * (`window/index.tsx`: the mic button, the live panel, `:live`, `:mute`, `:voice`) through `ctx.window.load`.

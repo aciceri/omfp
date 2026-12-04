@@ -1,5 +1,5 @@
 /**
- * A forked thread's session (DMN-300..DMN-304): a new pi session file in the new thread's session directory, copied
+ * A forked thread's session (DMN-1072, DMN-303, DMN-304): a new pi session file in the new thread's session directory, copied
  * from the source thread's newest session file, which is only read. The copy has its own session id, the source file
  * as its `parentSession` and the new thread's workspace as its cwd (pi's `SessionManager.forkFrom`); a fork at an entry
  * keeps only the branch from the root to that entry (pi's `createBranchedSession`), through the tool results answering

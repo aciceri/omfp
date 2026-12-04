@@ -1,5 +1,5 @@
 /**
- * Line coverage floors per folder (TST-005: coverage is a floor, never a goal), the TypeScript side of the `cov` gates:
+ * Line coverage floors per folder (TST-120: coverage is a floor, never a goal), the TypeScript side of the `cov` gates:
  * reads the LCOV file `bun test --coverage --coverage-reporter=lcov --coverage-dir=<dir>` writes and fails when the
  * lines covered under a folder fall below its minimum, or when no covered file lies under it (a gate measuring nothing
  * is no gate).

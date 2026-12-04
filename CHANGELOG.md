@@ -73,6 +73,15 @@ The version's section is also the source of the GitHub release notes.
 - MCP servers can be tested: `mcp.test { workspaceId, name? }` starts the workspace's servers (stdio and HTTP) afresh
   from the daemon, lists their tools and stops them, answering each one's tool names or its error with the end of a
   stdio server's stderr. `omfp:mcp` offers *Test* on each server and *Test all*, with or without a thread.
+- Disposable threads for scripts and jobs: `threads.create { …, ephemeral: true }` (and a prompt job's
+  `ephemeral: true`) deletes the thread with its session once its run settled and nothing waits for it (a dialog, a
+  background job of its agent, a running child). The left column leaves such a thread out unless it needs you;
+  `ThreadSummary.ephemeral` marks it.
+- Scripts started by omfp reach it back: the commands of jobs (declared, `jobs.start`, an agent's background jobs) and
+  of terminals get `OMFP_URL` (the daemon's address) and `OMFP_TOKEN`, and `omfp call` uses them when `--connect` and
+  `--token` are not given.
+- Threads created with a tool list show a small wrench in the thread list and the chat header; its tooltip lists the
+  allowed tools, or says the thread has none.
 
 ### Changed
 
@@ -115,6 +124,23 @@ The version's section is also the source of the GitHub release notes.
 - Finishing an OAuth sign-in from a browser on another machine: paste the address the browser ended on where pi asks
   for it (the login's prompt, or `/mcp reauth`'s). The separate "Paste the address your browser ended on" field under
   opened URLs is gone.
+- omfp's default places follow `XDG_DATA_HOME` and `XDG_CONFIG_HOME` when they are set: data in
+  `$XDG_DATA_HOME/omfp`, config in `$XDG_CONFIG_HOME/omfp`, in the daemon, `omfp desktop`, the tray and `omfp call`.
+  Without them nothing moves (`~/.local/share/omfp`, `~/.config/omfp`). The home-manager module passes home-manager's
+  XDG directories to the service when `xdg.enable` is on; for the plain systemd unit, import the variables into the
+  user manager if your session sets them.
+- Each desktop window's title shows its thread (or view) before its number, e.g. `Fix the parser — omfp · 1`, and
+  follows it live; `windows.list` reports the current title, so scripts matching windows by pid and title should read
+  it right before matching. Browser tabs show the thread's title too.
+- A thread reconnects an MCP server whose connection dropped by itself, without waiting for a call: after 1 s, then
+  twice as long after each failure (at most 30 s), showing the server `connecting` during an attempt and `failed` with
+  the error in between.
+- `windows.check_widget` checks the widgets your init file declares too, also in a window with no workspace;
+  `workspaceId` is now optional and the name resolves as the window resolves it.
+- `workspaces.check` also renders the live mounted widgets (`views.mount` code, `widgets.copy`) out of sight and
+  reports their errors under "Widgets", each named by its mount id.
+- The jobs widget's button opens `.omfp/init.ts`, where jobs are declared with `ctx.jobs.define`, and messages no
+  longer name `jobs.json`, `keymap.json` or `views.json`.
 
 ### Fixed
 
@@ -176,6 +202,17 @@ The version's section is also the source of the GitHub release notes.
 - `thread.mcp_servers` and `omfp:mcp` no longer show a running thread's MCP server as `configured` while its session
   is still starting it (a slow `nix run` server took minutes) or after its connection closed: it is `connecting`, then
   `connected` or `failed`, and a stdio server's error ends with what it wrote to stderr.
+- A shell slot your init file fills with a module (`ctx.shell.slot("left", "./my-column.tsx")`) shows in windows with
+  no workspace, and in workspaces that fill no slot of their own.
+- Type-checking a widget that uses `omfp/kit` no longer fails on the kit's stylesheet imports.
+- A widget's `WebView` no longer reports `onLoad` for the blank page it starts on, before its own page loaded.
+
+### Removed
+
+- Protocol fields the daemon never sent: `ThreadSummary.restartPending` and `RestartReason`,
+  `ThreadSession.sessionModel`, `ViewsState.error` and `keymapError` (and the `error` of `views_manifest` and
+  `views_keymap`), `ErrorBody.ompCode`; with them the chat header's and `omfp:mcp`'s held-back restart button and the
+  workspace keymap error banner, which never showed.
 
 ## 0.4.11 — 2026-12-01
 

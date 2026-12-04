@@ -2,7 +2,7 @@
  * One WebSocket connection (port of the Rust daemon's `server/connection.rs`): `system.hello` first, within
  * `HELLO_TIMEOUT_MS` (anything else closes with 4401; a wrong token answers `unauthorized` and closes with 4401; an
  * unsupported protocol answers `version_mismatch` and closes with 4426), then requests and topic subscriptions. Until
- * its token checked out the connection holds one of the daemon's unauthenticated permits (DMN-184).
+ * its token checked out the connection holds one of the daemon's unauthenticated permits (PRT-001).
  *
  * Requests run concurrently and may be answered out of order. A subscription's response is followed by its replayed
  * events, then its live ones, in `seq` order; a thread topic is first hydrated from its session file, and a later
@@ -33,9 +33,9 @@ export const CLOSE_UNAUTHORIZED = 4401;
 export const CLOSE_VERSION_MISMATCH = 4426;
 /** Close code when the daemon shuts down. */
 export const CLOSE_GOING_AWAY = 1001;
-/** How long a connection has to complete `system.hello` (DMN-184). */
+/** How long a connection has to complete `system.hello` (PRT-001). */
 export const HELLO_TIMEOUT_MS = 10_000;
-/** Protocol versions `system.hello` accepts (PRT-032). */
+/** Protocol versions `system.hello` accepts (PRT-004). */
 export const SUPPORTED_PROTOCOLS = [PROTOCOL_VERSION];
 
 /** What every connection of one daemon shares. */

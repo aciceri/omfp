@@ -1,10 +1,10 @@
 /**
  * `omfp desktop` (M7): Electron windows on the local TypeScript daemon of the data directory, found on its address or
- * started in the background under the tray (ARC-003, D-16, DMN-128), or with `--connect` on another daemon. A window
+ * started in the background under the tray (D-16, DMN-128), or with `--connect` on another daemon. A window
  * loads the daemon's own UI over http: no bundled assets, no IPC but the web views' bridge (`web-views.ts`). Every
  * window of a data directory runs in one process, the first `omfp desktop`'s, sharing one web storage
- * (`<data>/electron`); a later `omfp desktop` hands its window over and waits for it to close (UI-225,
- * `instance.ts`). Each window has a title of its own, what its page's `<title>` shows then ` — omfp · <n>` (UI-1231),
+ * (`<data>/electron`); a later `omfp desktop` hands its window over and waits for it to close
+ * (`instance.ts`). Each window has a title of its own, what its page's `<title>` shows then ` — omfp · <n>` (UI-1231),
  * which its page reports to the daemon with the process id and host, again on every change (UI-1232, PRT-460).
  */
 
@@ -70,7 +70,7 @@ import { GUEST_PARTITION, guestHost, Host, installWebViews, pageHost, zoomWindow
 const SMOKE_DEADLINE_MS = process.platform === "darwin" ? 180_000 : 60_000;
 /** How often a window opened with `--connect` pushes this machine's theme file (UI-091). */
 const THEME_POLL_MS = 1_000;
-/** The lines of the daemon's log the start-failure page shows (UI-1004). */
+/** The lines of the daemon's log the start-failure page shows. */
 const FAILURE_LOG_LINES = 20;
 
 /**
@@ -93,7 +93,7 @@ const PROBE = `((wait) => {
   };
 })`;
 
-/** Who waits for a window (UI-225). */
+/** Who waits for a window. */
 type Owner = { kind: "process"; code: { value: number } } | { kind: "client"; client: Client } | { kind: "nobody" };
 
 /** An open window. */
@@ -171,7 +171,7 @@ class Windows {
       else if (navigation(target, origin) === "external") openExternal(target);
       return { action: "deny" };
     });
-    // UI-697: the keys go to the page from the start.
+    // The keys go to the page from the start.
     contents.on("did-finish-load", () => contents.focus());
     contents.on("render-process-gone", () => window.loadURL(home).catch(() => {}));
     const shown: Shown = { owner, daemon: spec.daemon, host, code: 0 };
@@ -204,7 +204,7 @@ class Windows {
     return window;
   }
 
-  /** One more window on the daemon of `window`, on what `launch` names (UI-047, UI-282). */
+  /** One more window on the daemon of `window`, on what `launch` names. */
   openBeside(window: BrowserWindow | undefined, launch: Launch): void {
     const daemon = (window === undefined ? undefined : this.#shown.get(window)) ?? [...this.#shown.values()][0];
     if (daemon?.daemon === undefined) {
@@ -215,7 +215,7 @@ class Windows {
     this.open({ url: windowUrl(base, token, local, launch), daemon: daemon.daemon }, undefined, { kind: "nobody" });
   }
 
-  /** A launch asked for a window (UI-225). */
+  /** A launch asked for a window. */
   request(request: Request, client: Client): void {
     if (request.version !== version()) {
       note(`omfp desktop: a window of omfp ${request.version} opens in this omfp ${version()} process`);
@@ -295,7 +295,7 @@ function iconPath(): string {
 
 /**
  * Polls {@link PROBE} every 100 ms; once the shell is ready (in `scheme` and with `wait` matching, when given) says the
- * state (with `pageFocus`, UI-697) and closes the window like the user would, else fails it after the deadline.
+ * state (with `pageFocus`) and closes the window like the user would, else fails it after the deadline.
  */
 function smokeCheck(window: BrowserWindow, smoke: SmokeWait, ready: (state: string) => void, fail: () => void): void {
   const probe = `${PROBE}(${JSON.stringify(smoke.wait ?? null)})`;
@@ -406,7 +406,7 @@ function downloads(
   });
 }
 
-/** The macOS app menu (UI-281, UI-282): New Window, editing (Cmd+V needs it), the zoom items. */
+/** The macOS app menu: New Window, editing (Cmd+V needs it), the zoom items. */
 function macMenu(windows: Windows): void {
   const zoom = (step: Zoom) => () => {
     const window = windows.focused();
@@ -461,7 +461,7 @@ export async function runDesktop(args: string[]): Promise<number> {
     throw new Error(`OMFP_SMOKE must be \`1\` or \`local\`, not \`${smoke}\``);
   }
   const local: LocalDaemon = plan(options.dataDir, options.daemonArgs);
-  // Per data directory: the windows' web storage, and the single-instance lock (UI-225).
+  // Per data directory: the windows' web storage, and the single-instance lock (UI-1101).
   useProfile(join(local.dataDir, "electron"));
   let own: ChildProcess | undefined;
   let spec: WindowSpec;
@@ -549,7 +549,7 @@ function setupSessions(): void {
   downloads(guests, () => true, guestHost);
 }
 
-/** Opens the window on a page saying why the local daemon did not start (UI-1004); exit status 1 once it closes. */
+/** Opens the window on a page saying why the local daemon did not start; exit status 1 once it closes. */
 async function startFailure(error: unknown, dataDir: string): Promise<number> {
   const message = error instanceof Error ? error.message : String(error);
   note(`omfp desktop: ${message}`);

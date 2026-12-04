@@ -2,7 +2,7 @@
  * What the window writes into `views.json` itself: a widget added with `:widget add` (UI-300) and a layout tab closed
  * (UI-375), written with `views.set` before the window renders what the daemon pushes back. Splitter sizes stay this
  * window's own (UI-206): {@link resizeSizes} computes them. Agents change views through the daemon (`views.mount`,
- * `views.set`, AGT-061).
+ * `views.set`, DMN-1275).
  */
 
 import { isObject, sameJson } from "../sdk/json.ts";
@@ -96,7 +96,7 @@ function addToSide(node: LayoutNode, reference: string): LayoutNode | undefined 
 
 /**
  * Adds `reference` as the last tab of the `tabs` with `"id": "side"`, else at the end of the root container (a root
- * widget becomes a `row` of both), as the daemon's `views.mount` places it (UI-300, PRT-080).
+ * widget becomes a `row` of both), as the daemon's `views.mount` places it (UI-300, DMN-1275).
  */
 export function addWidget(layout: LayoutNode, reference: string): LayoutNode {
   const side = addToSide(layout, reference);

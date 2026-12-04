@@ -1,7 +1,7 @@
 /**
  * Window reports (AGT-026, PRT-043): what this window shows of the workspace and user widgets of its view — import
  * state and errors, error boundary errors, console errors from the widget's module, the rendered text and its
- * `useJob` jobs — sent to the daemon with `widgets.report`, so the agent's `windows.check_widget` sees them (DMN-063),
+ * `useJob` jobs — sent to the daemon with `widgets.report`, so the agent's `windows.check_widget` sees them (PRT-043),
  * the errors of its init files (`fileErrors`, UI-304), which agents read with `views.errors`, and the
  * window's own state (`window`, UI-1160, UI-351: thread, focus, views and where each comes from, added commands), which
  * agents read with `windows.list` / `windows.state`. Each widget slot owns a {@link SlotReport}; the

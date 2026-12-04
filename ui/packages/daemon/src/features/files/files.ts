@@ -402,7 +402,7 @@ async function newFileTarget(full: string, path: string): Promise<string> {
 
 /**
  * Writes `content` to the file `path` of the workspace `folder` (DMN-090) only when it still has `expectedHash` or,
- * without one, when it does not exist; otherwise `conflict` and nothing is written. The write is atomic (DMN-225),
+ * without one, when it does not exist; otherwise `conflict` and nothing is written. The write is atomic,
  * keeps the file's permissions, goes through links and creates no folder. A path outside the folder is refused,
  * absolute or not, before the disk is touched (DMN-313).
  */

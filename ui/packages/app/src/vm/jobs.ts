@@ -269,7 +269,7 @@ export interface RunRow {
   readonly reason: string | undefined;
   /** A prompt run's thread. */
   readonly threadId: string | undefined;
-  /** A command run that started: its output is `job/<id>` (PRT-201). */
+  /** A command run that started: its output is `job/<id>` (DMN-330). */
   readonly output: boolean;
 }
 

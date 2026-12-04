@@ -1,7 +1,7 @@
 /**
  * Views (#396): the `views/<workspaceId>` topics built from each workspace's registry (`features/views/hub.ts`), the
- * live edits of their manifest — `views.set` (DMN-083, DMN-364), `views.mount`, `views.mount_update`, `views.unmount`
- * (PRT-080..082) — which never write a file and last until the workspace's next `workspaces.reload_init`, `views.reset`
+ * live edits of their manifest — `views.set` (DMN-977, DMN-364), `views.mount`, `views.mount_update`, `views.unmount`
+ * (DMN-1275) — which never write a file and last until the workspace's next `workspaces.reload_init`, `views.reset`
  * (PRT-457) or change of its declared views (decision 5: declarations are owned by code), across daemon restarts
  * (DMN-1350: the hub stores them, and the code of live mounts stays in `<data>/mounts`), and `workspaces.reload_init`,
  * which evaluates the workspace's init files again (Emacs' `load-file`: editing them does nothing by itself), forgets
@@ -197,7 +197,7 @@ function entries(dir: string): string[] {
   }
 }
 
-/** Runs a mount edit; its errors as the protocol's (PRT-080..082). */
+/** Runs a mount edit; its errors as the protocol's (DMN-1275). */
 function edit<T>(work: () => T): T {
   try {
     return work();
@@ -220,7 +220,7 @@ function mountId(id: string): string {
   return trimmed;
 }
 
-/** A widget reference as an agent wrote it: a bare name means `./widgets/<name>` (AGT-061). */
+/** A widget reference as an agent wrote it: a bare name means `./widgets/<name>` (UI-902). */
 function widgetReference(widget: string): string {
   const trimmed = widget.trim();
   if (trimmed === "") throw new RpcFailure("bad_request", "`widget` is empty");

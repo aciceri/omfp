@@ -1,6 +1,6 @@
 /**
  * {@link Transport} over the standard `WebSocket` API (the browser's, or Bun's global). A browser sends the page's
- * `Origin`, which the daemon checks (PRT-003); Bun sends none, which the daemon accepts as a non-browser client.
+ * `Origin`, which the daemon checks; Bun sends none, which the daemon accepts as a non-browser client.
  */
 
 import { type Connector, describeClosed, type Transport, TransportError, type TransportListener } from "./transport.ts";

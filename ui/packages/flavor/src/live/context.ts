@@ -1,5 +1,5 @@
 /**
- * What the live voice knows (port of the Rust daemon's `live_context.rs`, DMN-105, DMN-115, DMN-117, DMN-118): omfp's
+ * What the live voice knows (port of the Rust daemon's `live_context.rs`, DMN-105, DMN-118): omfp's
  * prompt, which makes the voice a relay that forwards to the agent, the `<about>` section (where it runs), and the
  * thread's conversation. The call's `instructions` carry all three; Codex ignores a call's instructions, so the window
  * also appends the prompt and `<about>` (never the conversation, whose `User:` turns would read as new requests) to the
@@ -44,7 +44,7 @@ const INSTRUCTION =
   "around …). `[used: …]` names the tools the agent ran. It is background so you follow what the user refers to; " +
   "questions and requests about it still go to the agent.\n\n";
 
-/** Where the voice runs (DMN-117). */
+/** Where the voice runs. */
 export interface About {
   workspace: string;
   folder: string;

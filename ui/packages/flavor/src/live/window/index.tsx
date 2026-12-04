@@ -1,7 +1,7 @@
 /**
  * The live voice's window module (`ctx.window.load` of the flavor's `live` part, loaded by every window): this
  * window's {@link LiveClient} over the browser's media, its composer part (the mic buttons and the live panel,
- * `parts.tsx`), its styles, and the commands `:mute` (`live.mute`, UI-530) and `:voice` (`live.voice`, UI-999). With
+ * `parts.tsx`), its styles, and the commands `:mute` (`live.mute`, UI-183) and `:voice` (`live.voice`, UI-999). With
  * no `live` part none of it exists: no mic, no panel, no error.
  */
 
@@ -21,7 +21,7 @@ export default function live(omfp: InitApi): () => void {
   style.textContent = LIVE_CSS;
   document.head.append(style);
   omfp.composer(livePart(client, host));
-  // `:mute` (UI-530): Space and the Mute button of the live panel (UI-183), for the `:` line, the phone's commands
+  // `:mute`: Space and the Mute button of the live panel (UI-183), for the `:` line, the phone's commands
   // sheet (UI-462) and key bindings (`ctx.keys.bind`).
   omfp.command({
     id: "live.mute",

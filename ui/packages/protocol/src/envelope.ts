@@ -27,7 +27,7 @@ export type Request<M extends MethodName = MethodName> = {
 /** A successful response: `result` is the method's result (`ResultOf<M>` of the request's method). */
 export type SuccessResponse = { type: "response"; id: string; ok: true; result: unknown };
 
-/** A failed response (PRT-011). */
+/** A failed response. */
 export type FailureResponse = { type: "response"; id: string; ok: false; error: ErrorBody };
 
 /** The answer to a request. */

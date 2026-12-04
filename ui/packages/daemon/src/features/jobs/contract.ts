@@ -1,6 +1,6 @@
 /**
  * What the kernel's jobs and a thread host's background tools (`pi/features/background.ts`) say to each other
- * (AGT-320..AGT-325, AGT-450..AGT-453): the agent starts jobs with `jobs.start` (its thread is their owner; its `name`
+ * (AGT-320..AGT-325, AGT-460..AGT-463): the agent starts jobs with `jobs.start` (its thread is their owner; its `name`
  * and `notify` too), waits for one to be ready with {@link AGENT_JOB_READY}, reads them with `jobs.output` (PRT-353),
  * and its host hears each one end through `thread.background_ended` and each notified line through
  * `thread.background_notice`.

@@ -155,10 +155,10 @@ const INDEX_EVENTS: Record<IndexEvent["kind"], (event: Record<string, unknown>) 
   login_changed: (event) => isLoginActivity(event.login),
 };
 
-/** The theme when the daemon sends none (DMN-075): the built-in themes only. */
+/** The theme when the daemon sends none (DMN-1273): the built-in themes only. */
 export const NO_THEME: Theme = { css: null };
 
-/** The settings when the daemon sends none (DMN-009): every default, no binding over the default keymap. */
+/** The settings when the daemon sends none: every default, no binding over the default keymap. */
 export const NO_SETTINGS: Settings = { ui: {}, keymap: [], error: null };
 
 function isTheme(value: unknown): value is Theme {
@@ -437,7 +437,7 @@ export function decodeServerFrame(value: unknown): Decoded<ServerFrame> {
   }
 }
 
-/** Decodes the result of `system.hello` (PRT-005, PRT-051, PRT-150). */
+/** Decodes the result of `system.hello` (PRT-005, PRT-150). */
 export function decodeHelloResult(value: unknown): Decoded<HelloResult> {
   if (
     !isObject(value) ||

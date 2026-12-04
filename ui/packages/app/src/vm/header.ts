@@ -1,5 +1,5 @@
 /**
- * The thread header (UI-030): title (placeholder until named, DMN-073), model and thinking options, context usage, the
+ * The thread header (UI-030): title (placeholder until named, DMN-1070), model and thinking options, context usage, the
  * cost with its subagents' (UI-690), and process state with its action; archive
  * state (UI-026); the saved model a failed start could not use (UI-751); an approval mode other than `yolo` (UI-1052).
  */
@@ -60,7 +60,7 @@ export type ProcessAction = "stop" | "restart";
 
 export interface HeaderView {
   readonly title: string;
-  /** The title is the "New thread" placeholder (DMN-073). */
+  /** The title is the "New thread" placeholder (DMN-1070). */
   readonly placeholder: boolean;
   /** `provider/id` of the current model. */
   readonly model: string | undefined;

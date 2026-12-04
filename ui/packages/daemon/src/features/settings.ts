@@ -130,7 +130,7 @@ export async function reloadUserInit(k: KernelContext) {
 }
 
 /**
- * How long archived threads stay before the daemon deletes them (DMN-395); `undefined`: they stay. Waits for the user
+ * How long archived threads stay before the daemon deletes them (DMN-1061); `undefined`: they stay. Waits for the user
  * host's first load: before it, the default would delete threads a longer retention keeps.
  */
 export async function deleteArchivedAfterMs(k: KernelContext): Promise<number | undefined> {

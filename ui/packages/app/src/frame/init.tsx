@@ -25,7 +25,7 @@ import { threadNotices } from "./notifications.ts";
 
 const text = strings.init;
 
-/** The URL of an init file (DMN-185): `<widgetBase>/init/<user | workspace id>/<version>/init.ts`. */
+/** The URL of an init file (PRT-095): `<widgetBase>/init/<user | workspace id>/<version>/init.ts`. */
 export function initUrl(widgetBase: string, scope: string, version: string): string {
   return `${widgetBase}/init/${encodeURIComponent(scope)}/${encodeURIComponent(version)}/init.ts`;
 }

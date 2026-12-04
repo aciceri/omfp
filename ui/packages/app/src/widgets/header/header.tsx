@@ -662,7 +662,7 @@ function useSessionChange(onChanged: () => void): (request: Promise<unknown>) =>
 }
 
 /** The model list; when omp offers no model, Log in instead (UI-388). Picking a usable model for a thread whose start
- * failed on its saved one stores it and starts omp with it on the same conversation (DMN-339, UI-751). `:model`
+ * failed on its saved one stores it and starts omp with it on the same conversation (UI-751). `:model`
  * (`thread.pickModel`, omp's `/model` too) opens the list, or logs in without a model (UI-980). */
 function ModelSelect({
   threadId,
@@ -906,7 +906,7 @@ function ToolsChip({ summary }: { summary: ThreadSummary }): ReactNode {
           icon={<Icon name="wrench" />}
           role="img"
           aria-label={tools.tip}
-          className="omfp-thread-header__tools"
+          className="omfp-thread-header__tools omfp-focus-ring"
           data-testid="thread-tools"
           data-count={tools.tools.length}
         >

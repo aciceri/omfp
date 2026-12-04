@@ -112,7 +112,7 @@ export function optionalApprovalMode(params: Params, call: CallContext): Approva
 }
 
 /**
- * Before `threads.archive` or `threads.delete` (PRT-208, DMN-333, AGT-424): the background jobs the thread's agent
+ * Before `threads.archive` or `threads.delete` (DMN-1075, AGT-424): the background jobs the thread's agent
  * started and its children that still run. Without `jobs` they make the call a `conflict` listing them
  * (`details.runs`, `details.children`); `kill` kills the jobs without waiting for their end and stops the children
  * with what they started (`thread.stop` with `cascade`); `keep` leaves them running, also when the thread is deleted
@@ -194,7 +194,7 @@ async function removeAllButLocal(sessionDir: string): Promise<void> {
   }
 }
 
-/** Deletes the threads archived for longer than `daemon.deleteArchivedAfter` (DMN-395). */
+/** Deletes the threads archived for longer than `daemon.deleteArchivedAfter` (DMN-1061). */
 export async function deleteExpired(k: KernelContext, now: number): Promise<void> {
   const keep = await deleteArchivedAfterMs(k);
   if (keep === undefined) return;
@@ -202,7 +202,7 @@ export async function deleteExpired(k: KernelContext, now: number): Promise<void
     const archived = thread.row.archivedAt;
     // A thread deleted meanwhile went with its parent.
     if (k.threads.get(thread.id) === undefined || archived === null || now - archived < keep) continue;
-    // A thread whose agent's jobs still run waits for a later check (DMN-395).
+    // A thread whose agent's jobs still run waits for a later check (DMN-1061).
     if ((agentJobsOf(k)?.running(thread.id).length ?? 0) > 0) continue;
     k.log(`thread ${thread.id}: archived for longer than delete_archived_after, deleted`);
     await deleteThread(k, thread);
@@ -224,7 +224,7 @@ function renumber(k: KernelContext, threads: readonly ThreadRuntime[]): void {
   });
 }
 
-/** Moves `threadId` just before `beforeId` (last without it), into `workspaceId` when given (DMN-282, DMN-283). */
+/** Moves `threadId` just before `beforeId` (last without it), into `workspaceId` when given (DMN-282). */
 function reorder(k: KernelContext, threadId: string, workspaceId?: string, beforeId?: string): void {
   if (beforeId === threadId) throw new RpcFailure("bad_request", "a thread cannot go before itself");
   const thread = k.threads.require(threadId);
@@ -259,14 +259,14 @@ function reorder(k: KernelContext, threadId: string, workspaceId?: string, befor
   renumber(k, order);
 }
 
-/** The title a fork starts with (DMN-300): its source's, marked as a fork. */
+/** The title a fork starts with (DMN-1072): its source's, marked as a fork. */
 export function forkTitle(source: string): string {
   const title = source.trim();
   return title === "" ? "Fork" : `${title} (fork)`;
 }
 
 /**
- * `threads.fork` (DMN-300..DMN-304): a new thread in the source's workspace, last in it, whose session is a copy of
+ * `threads.fork` (DMN-1072, DMN-303, DMN-304): a new thread in the source's workspace, last in it, whose session is a copy of
  * the source's newest session, cut after `entryId` when given; its lineage is the summary's `forkedFrom`. Fails before
  * anything is created when the source has no conversation yet or `entryId` is no message of it.
  */

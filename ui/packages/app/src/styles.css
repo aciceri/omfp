@@ -1087,11 +1087,6 @@
     cursor: default;
   }
 
-  .omfp-thread-header__tools:focus-visible {
-    outline: var(--omfp-focus-w) solid var(--omfp-focus-color);
-    outline-offset: var(--omfp-focus-off);
-  }
-
   .omfp-app[data-layout="narrow"] .omfp-thread-header__tools .omfp-chip__label {
     display: none;
   }

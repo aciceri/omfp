@@ -85,7 +85,7 @@ export interface ThreadWait {
   waitId?: string;
 }
 
-/** What `omfp_thread_wait` answers (AGT-043). */
+/** What `omfp_thread_wait` answers (AGT-345). */
 export interface ThreadWaitAnswer {
   threadId: string;
   status: "done" | "needs_attention" | "stopped" | "failed" | "timeout";

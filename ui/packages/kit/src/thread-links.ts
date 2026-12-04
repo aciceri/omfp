@@ -1,5 +1,5 @@
 /**
- * Links to a thread in text (UI-045): `omfp://thread/<id>`, the one form agents (AGT-045), widgets and users write.
+ * Links to a thread in text (UI-045): `omfp://thread/<id>`, the one form agents, widgets and users write.
  * Which thread it names and what a click does is the app's business (`ThreadLink` in `omfp/sdk`); this only tells such
  * a link from other links.
  */

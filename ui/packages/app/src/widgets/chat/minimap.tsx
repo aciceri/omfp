@@ -69,7 +69,7 @@ const PAINTS: readonly { readonly paint: MinimapPaint; readonly token: string; r
   { paint: "focus", token: "focus-bar", alpha: 1 },
 ];
 
-/** The User Timing measure of each redraw, for the transcript benchmark (TST-052). */
+/** The User Timing measure of each redraw, for the transcript benchmark. */
 const DRAW_MEASURE = "omfp:minimap-draw";
 
 /** What the transcript tells its minimap. */

@@ -5,7 +5,7 @@
  * answer to the delegation so the voice tells the user. It follows the thread's events (`ctx.threads.follow`, which
  * the plugin hands to {@link LiveCall.threadEvent}) through the core reducer. Its phase is `listening`, `working` while
  * a delegation runs, or `muted`; the window's peer carries the audio, so there are no levels and no `speaking` phase.
- * A call nobody spoke in for ten minutes, with no delegation running, ends (DMN-114). Every change of its
+ * A call nobody spoke in for ten minutes, with no delegation running, ends. Every change of its
  * {@link LiveSession} goes to `changed`, which the plugin signals to the windows.
  */
 

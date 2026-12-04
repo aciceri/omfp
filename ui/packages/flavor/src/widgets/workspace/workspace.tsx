@@ -1,7 +1,7 @@
 /**
  * `omfp:workspace` (UI-025): the current workspace — the selected thread's, else the draft thread's (UI-023). Header:
  * name (renamed in place), folder path (copyable), a warning when several threads work in it (DMN-027). Then its
- * top-level folders (DMN-022): name, and the target of a symlink. The daemon rescans on its own (DMN-023); `:rescan`
+ * top-level folders (DMN-022): name, and the target of a symlink. The daemon rescans on its own; `:rescan`
  * forces it.
  */
 

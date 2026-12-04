@@ -4,7 +4,7 @@
  * the URL has it, `""` for `prefix` itself). Routes come before the kernel's own answers (`/theme.css`, the web
  * bundle, `404` under the secret bases), so a path nobody routes keeps those. `/api/ws` is the kernel's.
  *
- * The secret bases are made per daemon start: `widgetBase` (`/widgets/<key>`, widget modules, DMN-084) and `fileBase`
+ * The secret bases are made per daemon start: `widgetBase` (`/widgets/<key>`, widget modules, DMN-972) and `fileBase`
  * (`/files/<key>`, raw workspace files, DMN-250), as `system.hello` reports them; a feature serving them routes them.
  */
 

@@ -1,7 +1,7 @@
 /**
  * The files a window module (a widget or a window-side init module) loads: its entry and every file its relative
  * imports reach, recursively (Bun's import scanner, type-only imports excluded). Their paths, sizes and modification
- * times make the module's version (DMN-082's folder version, over the import graph instead of a folder), which its URLs
+ * times make the module's version (DMN-985's folder version, over the import graph instead of a folder), which its URLs
  * carry, so a saved file is a new import in the windows (AGT-013). Scans and compiles are cached per file while its
  * size and modification time stay and each of its relative imports still resolves to the same file (or to none).
  */

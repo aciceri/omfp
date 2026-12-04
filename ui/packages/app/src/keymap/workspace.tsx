@@ -1,6 +1,6 @@
 /**
  * The current workspace's keymap in the window (UI-210): the bindings its init files declare (`ctx.keys.bind`),
- * which the daemon pushes on the `views/<id>` topic (DMN-121, PRT-060), over the defaults and the daemon's `[keymap]`
+ * which the daemon pushes on the `views/<id>` topic (PRT-060), over the defaults and the daemon's `[keymap]`
  * entries.
  */
 

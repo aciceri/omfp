@@ -70,9 +70,9 @@ const JOBS_CAPACITY = 256;
 type Kill =
   /** `jobs.kill`: a service stays stopped (DMN-326). */
   | "protocol"
-  /** The job was removed or disabled (DMN-322). */
+  /** The job was removed or disabled (DMN-990). */
   | "teardown"
-  /** A running service changed: it starts again with the new definition (DMN-322). */
+  /** A running service changed: it starts again with the new definition (DMN-990). */
   | "replace";
 
 /** What a run runs. */
@@ -115,7 +115,7 @@ interface Entry {
   nextAt: number | null;
   cancelSchedule: (() => void) | undefined;
   service: Service;
-  /** Bumped by every change of the definition, so a run that was starting meanwhile is reconciled (DMN-322). */
+  /** Bumped by every change of the definition, so a run that was starting meanwhile is reconciled (DMN-990). */
   generation: number;
 }
 
@@ -151,7 +151,7 @@ function applyJobs(state: JobsState, event: JobsEvent): JobsState {
   }
 }
 
-/** `YYYY-MM-DD HH:MM` of `atMs` in local time (DMN-328). */
+/** `YYYY-MM-DD HH:MM` of `atMs` in local time (DMN-992). */
 function localMinute(atMs: number): string {
   const at = new Date(atMs);
   const two = (value: number) => String(value).padStart(2, "0");
@@ -236,7 +236,7 @@ export class DeclaredJobs {
   }
 
   /**
-   * `jobs.kill` of a running declared run (DMN-326, DMN-328): `false` when `runId` is no such run. A command run is
+   * `jobs.kill` of a running declared run (DMN-326, DMN-992): `false` when `runId` is no such run. A command run is
    * killed as `jobs.kill` kills a job, a prompt run's turn is aborted, a `run` run's signal is aborted.
    */
   async kill(runId: string): Promise<boolean> {
@@ -368,7 +368,7 @@ export class DeclaredJobs {
     this.#finish(space, runId, killed ? "killed" : "failed", killed ? null : error, exit);
   }
 
-  /** Tears the workspace's jobs down and forgets their runs and state (DMN-329). */
+  /** Tears the workspace's jobs down and forgets their runs and state. */
   async removeWorkspace(workspaceId: string): Promise<void> {
     const space = this.#spaces.get(workspaceId);
     if (space !== undefined) {
@@ -505,7 +505,7 @@ export class DeclaredJobs {
   // ── Setting jobs up ──────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Sets up an enabled job (DMN-322): a schedule waits for its next time, a service starts — or, while a run of it is
+   * Sets up an enabled job (DMN-990): a schedule waits for its next time, a service starts — or, while a run of it is
    * still being killed, starts once that run ended (DMN-326).
    */
   #setUp(space: Space, name: string, entry: Entry): void {
@@ -530,7 +530,7 @@ export class DeclaredJobs {
   }
 
   /**
-   * A changed job (DMN-322): its running run goes on under the old definition, except a command run of the service
+   * A changed job (DMN-990): its running run goes on under the old definition, except a command run of the service
    * (trigger `service`), stopped and started again with the new definition when the job is still an enabled service;
    * its timers follow the new definition.
    */
@@ -564,7 +564,7 @@ export class DeclaredJobs {
     this.#setUp(space, name, entry);
   }
 
-  /** Stops what sets the job up (DMN-322): its timers, and its running command or code run. */
+  /** Stops what sets the job up (DMN-990): its timers, and its running command or code run. */
   #tearDown(space: Space, entry: Entry): void {
     entry.cancelSchedule?.();
     entry.cancelSchedule = undefined;
@@ -679,7 +679,7 @@ export class DeclaredJobs {
 
   /**
    * Clears a job's `starting` mark when its start gave up (DMN-324): a job changed meanwhile is reconciled at once
-   * (DMN-322), an unchanged service restarts after its backoff as after a failed run (DMN-326).
+   * (DMN-990), an unchanged service restarts after its backoff as after a failed run (DMN-326).
    */
   #release(space: Space, name: string, run: RunInfo, generation: number): void {
     space.starting.delete(name);
@@ -694,7 +694,7 @@ export class DeclaredJobs {
     return entry !== undefined && entry.generation !== generation ? "replace" : undefined;
   }
 
-  /** Records `run` as `skipped` for `reason`, started and ended now (DMN-324, DMN-328). */
+  /** Records `run` as `skipped` for `reason`, started and ended now (DMN-324). */
   #skip(space: Space, name: string, run: RunInfo, reason: string): RunInfo {
     const now = this.#clock.now();
     const skipped: RunInfo = { ...run, id: ulid(), startedAt: now, endedAt: now, status: "skipped", reason };
@@ -715,7 +715,7 @@ export class DeclaredJobs {
 
   /**
    * Stores a running run and publishes `run_started` then the job (DMN-336); it is the job's run by name (DMN-324). A
-   * run started under a definition that is no longer the job's is reconciled (DMN-322): killed if the job was removed
+   * run started under a definition that is no longer the job's is reconciled (DMN-990): killed if the job was removed
    * or disabled meanwhile, a service run killed and started again if the job still is an enabled service.
    */
   #register(space: Space, name: string, run: RunInfo, kind: RunKind, generation: number, virtual?: VirtualJob): void {
@@ -782,7 +782,7 @@ export class DeclaredJobs {
     return space.runs.get(run.id)?.info ?? this.#store.run(run.id)?.run ?? run;
   }
 
-  /** A prompt run (DMN-328): a new thread with the text as its first message, or the text sent to the job's thread. */
+  /** A prompt run (DMN-992): a new thread with the text as its first message, or the text sent to the job's thread. */
   async #startPrompt(
     space: Space,
     name: string,
@@ -882,7 +882,7 @@ export class DeclaredJobs {
         reason: toErrorBody(error).message,
       };
       this.#recordEnded(space, name, failed, true);
-      // A service restarts after its backoff (DMN-326), or at once when it changed meanwhile (DMN-322).
+      // A service restarts after its backoff (DMN-326), or at once when it changed meanwhile (DMN-990).
       this.#afterEnd(space, name, failed, this.#changedSince(space, name, generation));
       // Nor its folder (`<data>/threads/<id>`, its sessions), once the run's end is recorded.
       if (created) await rm(dirname(thread.sessionDir), { recursive: true, force: true });
@@ -958,7 +958,7 @@ export class DeclaredJobs {
     return { ended: promise, stop };
   }
 
-  /** A prompt run's turn ended (DMN-328): `succeeded`, else `failed` (`killed` when `jobs.kill` aborted it). */
+  /** A prompt run's turn ended (DMN-992): `succeeded`, else `failed` (`killed` when `jobs.kill` aborted it). */
   #promptEnded(space: Space, runId: string, outcome: PromptOutcome, span: Span): void {
     if (this.#closed) {
       endJobSpan(span, "killed");
@@ -1071,7 +1071,7 @@ export class DeclaredJobs {
   }
 }
 
-/** A reused thread that cannot take a prompt now (DMN-328). */
+/** A reused thread that cannot take a prompt now (DMN-992). */
 function isBusy(thread: ThreadRuntime): boolean {
   const state = thread.state;
   return state.process.state === "starting" || !state.settled || state.interactions.length > 0;

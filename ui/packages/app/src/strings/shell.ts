@@ -304,7 +304,7 @@ export const shell = {
       start: "transient",
     },
     startedBy: (who: string) => `by ${who}`,
-    /** Who asked for a run (its `startedBy`, PRT-201). */
+    /** Who asked for a run (its `startedBy`, DMN-330). */
     who: { user: "you", mcp: "an MCP client", agent: (title: string) => title, job: (name: string) => `job ${name}` },
     run: "Run",
     start: "Start",

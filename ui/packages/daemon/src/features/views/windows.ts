@@ -1,5 +1,5 @@
 /**
- * The windows' reports (after the Rust daemon's `server/services/windows.rs`, DMN-205..DMN-207): every window's latest
+ * The windows' reports (after the Rust daemon's `server/services/windows.rs`, DMN-205, DMN-1440): every window's latest
  * `widgets.report` (PRT-043, PRT-122), trimmed, with the order the user focused them in; `windows.list` and
  * `windows.state` read them (PRT-123), `windows.run` runs a command in one and `windows.check_widget` renders a widget
  * out of sight in one (PRT-124), through the kernel's window requests. A report also tells the kernel whether the window
@@ -29,12 +29,12 @@ import type { ViewsHub } from "./hub.ts";
 
 /** How long a window has to run a command (DMN-206). */
 const RUN_TIMEOUT_MS = 5_000;
-/** How long a window waits for an out-of-sight widget to render or fail (DMN-207). */
+/** How long a window waits for an out-of-sight widget to render or fail (DMN-1440). */
 export const RENDER_TIMEOUT_MS = 4_000;
 /** How much longer than the render the daemon waits for the window's answer. */
 const ANSWER_MARGIN_MS = 2_000;
 
-/** What the daemon keeps of a report (PRT-043, DMN-195, DMN-205). */
+/** What the daemon keeps of a report (PRT-043, DMN-205). */
 const MAX_TEXT = 4000;
 const MAX_ENTRIES = 20;
 const MAX_TAIL = 10;
@@ -65,7 +65,7 @@ function nativeWindow(raw: unknown): DesktopWindow | null {
   return { host: clip(host, MAX_NAME), pid, title: clip(title, MAX_NAME) };
 }
 
-/** A report as the daemon keeps it (PRT-043, DMN-195, DMN-205). */
+/** A report as the daemon keeps it (PRT-043, DMN-205). */
 function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
   const window = report.window;
   return {
@@ -318,7 +318,7 @@ export class WindowReports {
     return this.#render(window, `./widgets/${name}`, info.version);
   }
 
-  /** Asks `window` to render `reference` out of sight, waiting for `version` (DMN-207). */
+  /** Asks `window` to render `reference` out of sight, waiting for `version` (DMN-1440). */
   async #render(window: Window, reference: string, version: string | null): Promise<WidgetChecked> {
     const answer = await this.#ask(
       window,

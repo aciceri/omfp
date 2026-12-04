@@ -97,8 +97,38 @@ test("workspaces.check names a live mounted widget it cannot render and why", as
   running.push(t);
   await call(t, "views.mount", { workspaceId: t.id, id: "livecode", code: "export default () => <p>live</p>;\n" });
   await views(t, "the live widget", (state) => state.widgets.some((widget) => widget.name === "livecode"));
-  const { text } = (await call(t, "workspaces.check", { workspaceId: t.id })) as { text: string };
-  const widgets = text.slice(text.indexOf("## Widgets"));
-  // The test's client is a connection, but no window reported what it shows.
-  expect(widgets).toContain("- mount livecode (views.mount code): not rendered: no omfp window is open");
+  const socket = await RawSocket.open(t.test.daemon.url);
+  sockets.push(socket);
+  resultOf(
+    await socket.request("system.hello", { token: t.test.daemon.token, protocol: PROTOCOL_VERSION, client: "w" }),
+  );
+  resultOf(
+    await socket.request("widgets.report", {
+      workspaceId: t.id,
+      widgets: [],
+      fileErrors: [],
+      window: { focused: true, activeView: "default", threadId: null, views: [], commands: [] },
+    }),
+  );
+  const checking = call(t, "workspaces.check", { workspaceId: t.id }) as Promise<{ text: string }>;
+  // The window renders the declared widget, and cannot run the mount's.
+  const seen = new Set<string>();
+  for (let i = 0; i < 2; i++) {
+    const request = await socket.next(
+      "a check request",
+      (frame): frame is Request => isRequest(frame) && !seen.has(frame.id),
+    );
+    seen.add(request.id);
+    if (request.request.kind !== "check_widget") throw new Error(`unexpected ${request.request.kind}`);
+    const name = request.request.reference.replace("./widgets/", "");
+    const answer =
+      name === "livecode"
+        ? { kind: "not_run", message: "the window is busy" }
+        : { kind: "checked", report: rendered(name), settled: true };
+    resultOf(await socket.request("windows.answer", { requestId: request.id, answer }));
+  }
+  const widgets = (await checking).text;
+  expect(widgets.slice(widgets.indexOf("## Widgets"))).toMatch(
+    /- mount livecode \(views\.mount code\): not rendered: omfp window \d+ could not render \.\/widgets\/livecode: the window is busy/,
+  );
 }, 60_000);

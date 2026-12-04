@@ -1,5 +1,5 @@
 /**
- * What the agent waits on the user for (DMN-050..DMN-052, DMN-055, AGT-096, AGT-097), in the thread host:
+ * What the agent waits on the user for (DMN-050..DMN-052, AGT-096, AGT-346), in the thread host:
  *
  * - Dialogs: the `ask` tool's HTML form (`form` request, as omp's `ask`: the app's form card renders it) and every pi
  *   extension's `ctx.ui` `select` / `confirm` / `input` / `editor` become `interaction` events; the kernel's

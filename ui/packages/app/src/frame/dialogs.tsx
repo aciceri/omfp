@@ -28,7 +28,7 @@ import { withoutWorkspace } from "../vm/hidden-tabs.ts";
 import { displayTitle } from "../vm/threads.ts";
 
 /**
- * Closing a thread whose agent's commands or child threads still run (UI-744, PRT-208, AGT-424): asked once, the
+ * Closing a thread whose agent's commands or child threads still run (UI-744, DMN-1075, AGT-424): asked once, the
  * dialog lists them (a command and how long it ran, a subagent's title) and repeats the archive or delete with
  * *Stop them* (`jobs: "kill"`) or *Keep them running* (`jobs: "keep"`); Cancel, which has the focus, leaves the thread
  * as it was.
@@ -104,7 +104,7 @@ export function CloseThreadDialog(): ReactNode {
   );
 }
 
-/** One run of {@link CloseThreadDialog}: its command (PRT-201) and how long it ran. */
+/** One run of {@link CloseThreadDialog}: its command (DMN-1075) and how long it ran. */
 function ClosedRun({ run }: { run: RunInfo }): ReactNode {
   const text = strings.shell.closeRuns;
   const command = run.command ?? undefined;

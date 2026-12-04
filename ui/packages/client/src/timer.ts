@@ -1,6 +1,6 @@
 /**
  * The clock port: the session waits through a {@link Timer} (`setTimeout` for real, a manual one in tests), so
- * reconnect backoff is testable without real time (TST-003).
+ * reconnect backoff is testable without real time.
  */
 
 /** Runs callbacks after a delay. */

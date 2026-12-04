@@ -17,7 +17,7 @@ export const browserImporter: Importer = (url) => import(url);
 /** Compiles a card's source into its ES module (`widgets.compile`, PRT-225). */
 export type Compiler = (code: string) => Promise<string>;
 
-/** Why a widget module cannot render: the daemon's stand-in for a compile error (DMN-085), or a failed import. */
+/** Why a widget module cannot render: the daemon's stand-in for a compile error (DMN-973), or a failed import. */
 export interface WidgetLoadError {
   readonly kind: "compile" | "load";
   readonly message: string;

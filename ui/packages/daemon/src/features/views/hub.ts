@@ -1,10 +1,10 @@
 /**
- * What the `views/<workspaceId>` topics (PRT-040) and the widget base (DMN-084) serve, built from each workspace's
+ * What the `views/<workspaceId>` topics (PRT-040) and the widget base (DMN-972) serve, built from each workspace's
  * registry (what its init files and evals declare) plus the workspace's live overlay:
  *
  * - `manifest`: the registry's views as a views manifest (`{ default?, views }`), in their declaration order (the
  *   registry's, DMN-1280: the manifest's key order is the windows' order, AGT-395); without any, the default manifest
- *   the Rust daemon wrote into new workspaces (AGT-010, DMN-088; never written now), unless a live manifest replaces
+ *   the Rust daemon wrote into new workspaces (AGT-010; never written now), unless a live manifest replaces
  *   it. UI and agent changes (`views.set`, `views.mount`, `views.mount_update`, `views.unmount`) only ever change the
  *   live manifest, never a file: decision 5 of #396, declarations are owned by code. The live manifest is dropped by
  *   `workspaces.reload_init`, `views.reset` and as soon as the registry's views change (a reload, an eval, a restarted
@@ -562,7 +562,7 @@ export class ViewsHub {
     const widgets = scope === USER_SCOPE ? this.userWidgets() : workspace === undefined ? [] : this.widgets(workspace);
     const entries =
       name === WINDOW_NAME ? modules : widgets.filter((widget) => widget.name === name).map((widget) => widget.file);
-    // An entry stands for its whole graph: the first file that does not compile replaces it (DMN-085).
+    // An entry stands for its whole graph: the first file that does not compile replaces it (DMN-973).
     const error = entries.includes(file) ? await this.files.firstError(this.files.graph(file), display) : undefined;
     if (error !== undefined) return javascript(standIn(error));
     const compiled = await this.files.compile(file, display(file));

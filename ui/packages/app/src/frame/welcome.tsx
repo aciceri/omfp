@@ -43,7 +43,7 @@ export function useWelcome(selectedThread: string | undefined): boolean {
   return models === 0 && selectedThread === undefined;
 }
 
-/** Where omp reads API keys (`auth.status`'s `keysFile`, DMN-914), asked once when the welcome shows, and the check
+/** Where omp reads API keys (`auth.status`'s `keysFile`, PRT-140), asked once when the welcome shows, and the check
  * that looks for usable models again once the user added one: `undefined` until the daemon answers. */
 function useKeys(): { file: string | undefined; checking: boolean; none: boolean; check: () => void } {
   const host = useHost();
@@ -78,7 +78,7 @@ function useKeys(): { file: string | undefined; checking: boolean; none: boolean
   return { file, checking, none, check };
 }
 
-/** The welcome (UI-500, UI-501): why nothing can start yet, the login that fixes it, and the file an API key goes in with the check that finds it (DMN-914). */
+/** The welcome (UI-500, UI-501): why nothing can start yet, the login that fixes it, and the file an API key goes in with the check that finds it (PRT-140). */
 export function Welcome(): ReactNode {
   const host = useHost();
   const [run] = useWindowState(LOGIN_RUN);

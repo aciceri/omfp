@@ -1,6 +1,6 @@
 /**
  * What each kind of caller may reach (#396): the methods that need a window's connection are for windows only. An
- * agent's `omfp_call` refuses them before calling (AGT-042), and a workspace host's `kernel.call` (`ctx.call` in init
+ * agent's `omfp_call` refuses them before calling (AGT-041), and a workspace host's `kernel.call` (`ctx.call` in init
  * files and evals) is answered `unauthorized` (DMN-1201), checked here in the kernel since code in the host could post
  * the call itself.
  */

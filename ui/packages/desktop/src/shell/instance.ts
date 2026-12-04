@@ -1,5 +1,5 @@
 /**
- * One process per data directory (UI-225, D-16): the first `omfp desktop` of a data directory holds Electron's
+ * One process per data directory (D-16): the first `omfp desktop` of a data directory holds Electron's
  * single-instance lock of its web storage and shows every window of it; a later one hands its window over and waits
  * there until it closes, printing what the first one tells it (opened, the smoke state, the exit status) over a unix
  * socket of its own, whose path travels with the request. Its window closes when it stops.
@@ -20,7 +20,7 @@ export const PROTOCOL = 1;
 /** The window a launch asks for. */
 export interface WindowSpec {
   url: string;
-  /** The daemon its new windows open on (UI-047), when it shows one. */
+  /** The daemon its new windows open on, when it shows one. */
   daemon?: { base: string; token: string | undefined; local: boolean } | undefined;
 }
 

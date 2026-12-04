@@ -140,7 +140,7 @@ export function ComposerWidget(_props: WidgetProps) {
             ? text.activity.working
             : undefined;
   // While a composer part holds the thread (the flavor's live voice talking on it) its panel replaces the composer
-  // (UI-537); the draft stays in the window, and `thread.abort` (UI-368: Ctrl-C, e.g. on work the voice delegated)
+  // (UI-1078); the draft stays in the window, and `thread.abort` (UI-368: Ctrl-C, e.g. on work the voice delegated)
   // stays registered.
   return (
     <div className="omfp-composer-area">
@@ -168,7 +168,7 @@ export function ComposerWidget(_props: WidgetProps) {
   );
 }
 
-/** `thread.abort` while the composer is hidden (UI-537). */
+/** `thread.abort` while the composer is hidden (UI-1078). */
 function ThreadAbortCommand({ threadId, abortable }: { threadId: string; abortable: boolean }) {
   useThreadAbort(threadId, abortable);
   return null;
@@ -907,7 +907,7 @@ function useSlashLineCommands(
 /**
  * The composer of one thread; mount it with `key={threadId}`. It takes the few facts of the thread state it needs,
  * so a thread event (a streamed delta) does not render it again, and a key press renders the input but not the
- * action bar (UI-197).
+ * action bar.
  */
 export const Composer = memo(function Composer({
   threadId,
@@ -1232,7 +1232,7 @@ function AbortButton({ short, ...props }: { short: boolean; className?: string; 
 const TIGHT_BELOW_REM = 34;
 
 /**
- * The hints and buttons under the input; memoized with stable callbacks, so typing does not render them (UI-197). The
+ * The hints and buttons under the input; memoized with stable callbacks, so typing does not render them. The
  * actions in one order at the bar's end, the primary last (UI-480): the mic, Abort, the other send mode, then the
  * send button. Without keys (a touch screen, a phone: UI-423) and in a tight composer (UI-481) the mic and Abort are
  * icons and the send buttons have short labels; only without keys does it drop the key hints and chips.

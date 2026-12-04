@@ -5,7 +5,7 @@
  * messages it took back, UI-063), `thread.compact`, `thread.tree`, `thread.navigate`, `thread.label`, `thread.bash`,
  * `thread.commands`, `thread.session`, `thread.restart` and `thread.resume`, answered by the thread host's session
  * operations (`pi/features/session-ops.ts`). Each starts the thread's host when needed, except `thread.commands`
- * (DMN-358) and `thread.session`, which answer what the thread shows while its host does not run.
+ * and `thread.session`, which answer what the thread shows while its host does not run.
  */
 
 import type { ThreadSession } from "@omfp/protocol";
@@ -129,7 +129,7 @@ export function installAgentMethods(k: KernelContext): void {
   });
 }
 
-/** `thread.session`: the thread's facts, with the session's own (model, usage) while its host runs (DMN-214). */
+/** `thread.session`: the thread's facts, with the session's own (model, usage) while its host runs (DMN-1067). */
 async function session(thread: ThreadRuntime): Promise<ThreadSession> {
   const state = thread.state;
   const facts =

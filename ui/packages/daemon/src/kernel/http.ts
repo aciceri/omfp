@@ -4,7 +4,7 @@
  * of an allowed origin; a page reaching it under another name (DNS rebinding: an attacker's name resolving to the
  * daemon's address) gets 403 and so cannot even take the slots of connections waiting for their hello. Then: the
  * WebSocket upgrade at `/api/ws`, refused with 403 when the request carries an `Origin` other than the daemon's own
- * (`http(s)://<Host>`, PRT-003) or one of the allowed origins (exact strings; a client without `Origin` is no browser
+ * (`http(s)://<Host>`) or one of the allowed origins (exact strings; a client without `Origin` is no browser
  * and may connect); `/theme.css`, empty while there is no user theme; `404` under the secret widget and file bases
  * nobody routes; and the web bundle's static files, with `index.html` (never cached) for every other path so the app
  * can route it.

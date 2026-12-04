@@ -85,7 +85,7 @@ export interface ThreadActions {
 }
 
 /** The message of a failed call or any thrown value; a daemon error carrying omp's stderr tail (a failed start,
- * `thread_failed`, DMN-212) ends with it on the lines after, so omp's own words show (UI-381). */
+ * `thread_failed`) ends with it on the lines after, so omp's own words show (UI-381). */
 export function errorMessage(error: unknown): string {
   if (!(error instanceof Error)) {
     return String(error);
@@ -318,7 +318,7 @@ function adoptView(host: OmfpHost, draft: DraftThread, threadId: string): void {
 }
 
 /**
- * The runs and the running child threads a `conflict` of `threads.archive` or `threads.delete` lists (PRT-208,
+ * The runs and the running child threads a `conflict` of `threads.archive` or `threads.delete` lists (DMN-1075,
  * AGT-424); `undefined` for another failure, or a conflict listing neither.
  */
 function conflictWork(error: unknown): Pick<CloseRequest, "runs" | "children"> | undefined {
@@ -327,7 +327,7 @@ function conflictWork(error: unknown): Pick<CloseRequest, "runs" | "children"> |
   }
   const { details } = error.failure.error;
   if (!isObject(details)) return undefined;
-  // The daemon's `RunInfo`s (PRT-208).
+  // The daemon's `RunInfo`s (DMN-1075).
   const runs = Array.isArray(details.runs) ? (details.runs as RunInfo[]) : [];
   const children = (Array.isArray(details.children) ? details.children : []).flatMap((child) =>
     isObject(child) && typeof child.threadId === "string"
@@ -339,7 +339,7 @@ function conflictWork(error: unknown): Pick<CloseRequest, "runs" | "children"> |
 
 /**
  * Archives or deletes `threadId` (UI-026) — every entry point goes through here — with `jobs` saying what becomes of
- * the commands its agent started and its running child threads (PRT-208, AGT-424). Without `jobs`, a `conflict`
+ * the commands its agent started and its running child threads (DMN-1075, AGT-424). Without `jobs`, a `conflict`
  * listing them asks the frame's dialog ({@link CLOSE_THREAD}, UI-744), which calls again with the choice; any other
  * failure is reported. The window forgets the thread once it is closed; when the window showed it, it shows the next
  * thread of its workspace instead, else the workspace's draft thread, so the workspace and its view stay (UI-1023).
@@ -387,7 +387,7 @@ export async function removeWorkspace(
   try {
     for (const threadId of threadIds) {
       forget(host, threadId);
-      // The workspace goes with its folder: what the threads' agents started there goes too (PRT-208).
+      // The workspace goes with its folder: what the threads' agents started there goes too (DMN-1075).
       await host.client.call("threads.delete", { threadId, jobs: "kill" });
     }
     await host.client.call("workspaces.remove", { workspaceId });

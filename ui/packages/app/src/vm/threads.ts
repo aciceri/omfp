@@ -48,7 +48,7 @@ export function statusLabel(status: ThreadStatus): string {
   return strings.shell.status[status];
 }
 
-/** The title to show: the thread's, or "New thread" while it has none (DMN-073). */
+/** The title to show: the thread's, or "New thread" while it has none (DMN-1070). */
 export function displayTitle(thread: Pick<ThreadSummary, "title">): string {
   return thread.title.trim() === "" ? strings.shell.untitled : thread.title;
 }
@@ -93,7 +93,7 @@ function matchesFilter(thread: ThreadSummary, workspace: Workspace | undefined, 
   );
 }
 
-/** The thread whose agent created `thread` (ARC-009), if an agent did. */
+/** The thread whose agent created `thread` (AGT-070), if an agent did. */
 export function spawnerOf(thread: ThreadSummary): string | undefined {
   const { createdBy } = thread.provenance;
   return createdBy.kind === "thread" ? createdBy.threadId : undefined;
@@ -649,7 +649,7 @@ export function threadTools(thread: {
   return { tools, label: text.label(tools.length), tip: text.tip(tools) };
 }
 
-/** The lineage of `thread`, `undefined` when it is no fork (PRT-181). */
+/** The lineage of `thread`, `undefined` when it is no fork (PRT-401). */
 export function forkLineage(
   thread: Pick<ThreadSummary, "forkedFrom">,
   threads: ReadonlyMap<string, Pick<ThreadSummary, "title">>,

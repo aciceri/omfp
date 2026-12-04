@@ -1,5 +1,5 @@
 /**
- * Widget and window modules to browser ES modules (DMN-084, DMN-085, after the Rust daemon's `widgets/compile.rs`):
+ * Widget and window modules to browser ES modules (DMN-972, DMN-973, after the Rust daemon's `widgets/compile.rs`):
  * types stripped and JSX on the automatic runtime (`react/jsx-runtime`, resolved by the window's import map) by
  * `Bun.build` on the one file, every import left as written, an inline source map, no down-levelling. A file fails on a
  * syntax error, on an import that is neither relative (`./`, `../`, to a file that exists) nor in the import map, and on
@@ -253,7 +253,7 @@ function lineColumn(text: string, offset: number): { line: number; column: numbe
   return { line, column: [...before.slice(before.lastIndexOf("\n") + 1)].length + 1 };
 }
 
-/** The module served in place of one that does not compile (DMN-085): `compileError` and a component rendering it. */
+/** The module served in place of one that does not compile (DMN-973): `compileError` and a component rendering it. */
 export function standIn(error: CompileError): string {
   return [
     'import { createElement } from "react";',

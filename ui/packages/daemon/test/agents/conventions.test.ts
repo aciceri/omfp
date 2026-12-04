@@ -2,6 +2,8 @@
 // real daemon and hosts with the scripted model of `faux-tools.ts`.
 
 import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Agents, agents, answer, callRaw, callTool, newThread, prompt } from "./support.ts";
 
 const running: Agents[] = [];
@@ -17,7 +19,7 @@ export default function apply(ctx: Context) {
 }
 `;
 
-// spec: AGT-340, AGT-341, AGT-409
+// spec: AGT-340, AGT-507, AGT-409
 test("the system prompt carries the omfp conventions, the init file's prompt and each top-level folder's AGENTS.md", async () => {
   const a = await agents({
     ".omfp/init.ts": INIT,
@@ -42,6 +44,72 @@ test("the system prompt carries the omfp conventions, the init file's prompt and
   for (const gone of ["omfp_notify", "omfp_ui_mount", "omfp_windows", "set_thread_title", "job_output"]) {
     expect(system).not.toContain(`"name":"${gone}"`);
   }
+});
+
+/** The system messages the model was given, from its `system: ` answer (one JSON message per line). */
+function systemMessages(text: string): { sections?: Record<string, string | null> }[] {
+  return text
+    .slice("system: ".length)
+    .split("\n")
+    .map((line) => JSON.parse(line) as { sections?: Record<string, string | null> });
+}
+
+// spec: AGT-507
+test("by default only the workspace's AGENTS.md loads, and the agent is told to read its folders' own", async () => {
+  const a = await agents({
+    "AGENTS.md": "WORKSPACE-RULES: for every thread.",
+    "repo/AGENTS.md": "REPO-RULES: read when working there.",
+    "lib/CLAUDE.md": "LIB-RULES: read when working there.",
+  });
+  running.push(a);
+  const thread = await newThread(a);
+  const system = await answer(a, thread, "system: ", await prompt(a, thread, "system prompt"));
+  expect(system).toContain("WORKSPACE-RULES: for every thread.");
+  expect(system).not.toContain("REPO-RULES");
+  expect(system).not.toContain("LIB-RULES");
+  expect(system).toContain("Before working in a repository or folder of the workspace, read its `AGENTS.md`");
+});
+
+// spec: AGT-507
+test("two listed files with the same content load once", async () => {
+  const a = await agents({
+    ".omfp/init.ts": `import type { Context } from "@omfp/daemon/workspace";
+
+export default function apply(ctx: Context) {
+  ctx.agents.context({ agentsFiles: ["../docs/AGENTS.md", "../site/AGENTS.md"] });
+}
+`,
+    "docs/AGENTS.md": "SHARED-RULES: written twice.",
+    "site/AGENTS.md": "SHARED-RULES: written twice.",
+  });
+  running.push(a);
+  const thread = await newThread(a);
+  const system = await answer(a, thread, "system: ", await prompt(a, thread, "system prompt"));
+  expect(system.split("SHARED-RULES").length - 1).toBe(1);
+});
+
+// spec: AGT-508
+test("a section changed since an earlier system message reaches the model folded into one leading system message", async () => {
+  const a = await agents({
+    ".omfp/init.ts": `import type { Context } from "@omfp/daemon/workspace";
+
+export default function apply(ctx: Context) {
+  ctx.agents.context({ agentsFiles: ["../rules/AGENTS.md"] });
+}
+`,
+    "rules/AGENTS.md": "FIRST-RULES: as the thread started.",
+  });
+  running.push(a);
+  const thread = await newThread(a);
+  const first = await answer(a, thread, "system: ", await prompt(a, thread, "system prompt"));
+  expect(systemMessages(first)[0]?.sections?.project_context).toContain("FIRST-RULES");
+  // A new version of the file changes pi's `project_context` section: pi appends a system message carrying it.
+  writeFileSync(join(a.folder, "rules/AGENTS.md"), "SECOND-RULES: edited since.");
+  const second = systemMessages(await answer(a, thread, "system: ", await prompt(a, thread, "system prompt")));
+  // The superseded copy is gone from the request; the leading message holds the current text.
+  expect(second.some((message) => JSON.stringify(message).includes("FIRST-RULES"))).toBe(false);
+  expect(second[0]?.sections?.project_context).toContain("SECOND-RULES: edited since.");
+  expect(second.filter((message) => message.sections?.project_context !== undefined)).toHaveLength(1);
 });
 
 // spec: AGT-342, AGT-041

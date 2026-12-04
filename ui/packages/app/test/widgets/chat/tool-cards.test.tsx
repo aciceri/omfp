@@ -1385,7 +1385,7 @@ describe("opening files from cards", () => {
   });
 
   // spec: UI-702
-  test("an absolute path outside the workspace folder (an agent's worktree elsewhere) opens as given", async () => {
+  test("an absolute path outside the workspace folder (a checkout elsewhere) opens as given", async () => {
     const path = "/tmp/elsewhere/README.md";
     const read = toolCard(
       "c1",

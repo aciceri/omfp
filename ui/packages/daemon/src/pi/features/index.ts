@@ -13,6 +13,7 @@ import { mcpFeature } from "./mcp.ts";
 import { models } from "./models.ts";
 import { sessionOps } from "./session-ops.ts";
 import { subagentsFeature } from "./subagents.ts";
+import { systemFoldFeature } from "./system-fold.ts";
 import { todoFeature } from "./todo.ts";
 import { tools } from "./tools.ts";
 import { uris } from "./uris.ts";
@@ -28,6 +29,7 @@ export const THREAD_FEATURES: readonly ThreadFeature[] = [
   tools,
   uris,
   conventionsFeature,
+  systemFoldFeature,
   mcpFeature,
   declaredToolsFeature,
   todoFeature,

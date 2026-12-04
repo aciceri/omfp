@@ -30,7 +30,7 @@ data.*
 - **Agents on a schedule.** Workspaces declare jobs: shell commands or agent
   prompts run by hand, on a cron schedule or as services, like a nightly
   cleanup or a morning digest.
-- **Workspaces are directories.** Keep repositories, worktrees, skills and
+- **Workspaces are directories.** Keep repositories, skills and
   omfp's views, widgets, jobs and keys (declared in `.omfp/init.ts`) together.
   Threads share the directory; its contents remain ordinary files.
 - **One daemon, many windows.** A local headless daemon keeps the work running.

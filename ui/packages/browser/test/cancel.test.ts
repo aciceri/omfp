@@ -34,7 +34,7 @@ test("a call cancelled while the browser starts runs none of its action", async 
   const controller = new AbortController();
   const result = tool.run({ action: "open", url: "about:blank" } as never, call(controller.signal));
   controller.abort();
-  expect(result).rejects.toThrow("cancelled");
+  await expect(result).rejects.toThrow("cancelled");
   start.resolve(browser);
   await Bun.sleep(10);
   expect(sent).toEqual([]);
@@ -48,7 +48,7 @@ test("a call cancelled while a command is in flight sends no further command", a
   await Bun.sleep(10);
   expect(sent).toEqual(["Target.createTarget"]);
   controller.abort();
-  expect(result).rejects.toThrow("cancelled");
+  await expect(result).rejects.toThrow("cancelled");
   for (const release of held.splice(0)) release();
   await Bun.sleep(10);
   expect(sent).toEqual(["Target.createTarget"]);

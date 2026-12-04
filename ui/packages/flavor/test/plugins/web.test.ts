@@ -76,14 +76,14 @@ describe("web reads", () => {
     expect(await reader.read(`${base}/json`)).toEqual({ text: '{"a":1}', contentType: "application/json" });
     expect(await reader.read(`${base}/notes.md`)).toEqual({ text: "# Notes\n\n- one", contentType: "text/markdown" });
     expect(await reader.read(`${base}/plain`)).toEqual({ text: "just text", contentType: "text/plain" });
-    expect(reader.read(`${base}/image`)).rejects.toThrow(`${base}/image is image/png (3 bytes), not text`);
-    expect(reader.read(`${base}/missing`)).rejects.toThrow(`${base}/missing answered 404 Not Found`);
+    await expect(reader.read(`${base}/image`)).rejects.toThrow(`${base}/image is image/png (3 bytes), not text`);
+    await expect(reader.read(`${base}/missing`)).rejects.toThrow(`${base}/missing answered 404 Not Found`);
   });
 
   // spec: DMN-1221
   test("redirects are followed up to maxRedirects; bodies are cut at maxBytes; the user agent is the option's", async () => {
     expect((await new WebReader().read(`${base}/hop`)).text).toBe("just text");
-    expect(new WebReader({ maxRedirects: 3 }).read(`${base}/loop`)).rejects.toThrow(
+    await expect(new WebReader({ maxRedirects: 3 }).read(`${base}/loop`)).rejects.toThrow(
       `${base}/loop: more than 3 redirects`,
     );
     expect((await new WebReader({ maxBytes: 10 }).read(`${base}/big`)).text).toBe(
@@ -114,10 +114,10 @@ describe("web reads", () => {
   test("loopback and private addresses are read by default; `private: false` refuses them, after a redirect too", async () => {
     expect((await new WebReader().read(`${base}/plain`)).text).toBe("just text");
     const closed = new WebReader({ private: false });
-    expect(closed.read(`${base}/plain`)).rejects.toThrow(
+    await expect(closed.read(`${base}/plain`)).rejects.toThrow(
       `${base}/plain is a private address (127.0.0.1); this workspace's web reads refuse those`,
     );
-    expect(closed.read(`http://localhost:${server.port}/plain`)).rejects.toThrow("is a private address");
+    await expect(closed.read(`http://localhost:${server.port}/plain`)).rejects.toThrow("is a private address");
     // The URL parser writes an IPv4-mapped address in hex (`[::ffff:7f00:1]`): it is still the loopback.
     for (const host of ["[::ffff:127.0.0.1]", "[0:0:0:0:0:ffff:7f00:1]", "[::ffff:a00:1]"]) {
       await expect(closed.read(`http://${host}:${server.port}/plain`)).rejects.toThrow("is a private address");

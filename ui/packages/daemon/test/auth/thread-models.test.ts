@@ -66,7 +66,7 @@ test("thinking levels are the model's and a set level is applied", async () => {
   const state = (await kernel.call(ModelHostMethods.setThinking, { level: "high" })) as ModelChoiceState;
   expect(state).toEqual({ model: { id: "faux-1", name: "Faux 1", provider: "faux" }, thinkingLevel: "high" });
   expect(session.thinkingLevel).toBe("high");
-  expect(kernel.call(ModelHostMethods.setThinking, { level: "loud" })).rejects.toThrow("unknown thinking level");
+  await expect(kernel.call(ModelHostMethods.setThinking, { level: "loud" })).rejects.toThrow("unknown thinking level");
   session.dispose();
 });
 
@@ -74,10 +74,10 @@ test("thinking levels are the model's and a set level is applied", async () => {
 test("a model needs a credential; a credential written while the session runs makes it usable", async () => {
   const { kernel, session } = await started(null);
   const choice = { provider: DEFAULT_MODEL.provider, modelId: DEFAULT_MODEL.id };
-  expect(kernel.call(ModelHostMethods.set, { provider: "anthropic", modelId: "nope" })).rejects.toThrow(
+  await expect(kernel.call(ModelHostMethods.set, { provider: "anthropic", modelId: "nope" })).rejects.toThrow(
     "unknown model",
   );
-  expect(kernel.call(ModelHostMethods.set, choice)).rejects.toThrow("anthropic");
+  await expect(kernel.call(ModelHostMethods.set, choice)).rejects.toThrow("anthropic");
   const listed = (await kernel.call(ModelHostMethods.list, null)) as { models: { provider: string }[] };
   expect(listed.models.some(({ provider }) => provider === "anthropic")).toBe(false);
 

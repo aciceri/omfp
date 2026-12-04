@@ -27,7 +27,7 @@
  * - ENV-071: `release.yml` runs on `v*` tags and by hand; each release package's recipe (`package-linux`,
  *   `package-appimage`, `package-flatpak`, `package-macos`, recipes of the justfile) has a job of its own that sets up
  *   the dev shell, runs only that recipe on every run (no `if:`), uploads `dist/` as an artifact and writes nothing,
- *   `package-macos` on the arm64 `macos-14` runner; the packages get the tag as `OMFP_RELEASE_TAG` (empty by hand).
+ *   `package-macos` on the arm64 `macos-15` runner; the packages get the tag as `OMFP_RELEASE_TAG` (empty by hand).
  *   Exactly one job writes the repository's contents: it runs on tags alone, after every package job, and drafts the
  *   release from the artifacts with their `SHA256SUMS` and the notes of `contrib/release/notes.sh`. The workflow reads
  *   the contents.
@@ -365,7 +365,7 @@ export const RELEASE_RECIPES: Record<string, string> = {
   "package-linux": "ubuntu-latest",
   "package-appimage": "ubuntu-latest",
   "package-flatpak": "ubuntu-latest",
-  "package-macos": "macos-14",
+  "package-macos": "macos-15",
 };
 const TAG_ONLY = "github.ref_type == 'tag'";
 const RELEASE_TAG = expression(`${TAG_ONLY} && github.ref_name || ''`);

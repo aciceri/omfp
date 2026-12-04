@@ -553,7 +553,7 @@ export interface AgentsContext {
 export interface Registry {
   /** Methods callable through `workspace.call`, by name. */
   methods: { name: string; origin: string }[];
-  /** Views, by id. */
+  /** Views, in declaration order (DMN-1280). */
   views: ({ id: string; origin: string } & ViewSpec)[];
   /** Window-side widget modules, by name. */
   widgets: { name: string; path: string; origin: string }[];

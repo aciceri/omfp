@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "omfp://schemas/views.json",
   "title": "omfp views manifest",
-  "description": "A workspace's views manifest (AGT-010): the views its init files declare (`ctx.views.define(id, { title, layout })`, each `layout` a node below) plus the live changes of windows and agents (`views.set`, `views.mount`), as the `views/<workspaceId>` topic carries it. `default` (else the first id) is the view a window opens. Unknown keys are ignored.",
+  "description": "A workspace's views manifest (AGT-010): the views its init files declare (`ctx.views.define(id, { title, layout })`, each `layout` a node below) plus the live changes of windows and agents (`views.set`, `views.mount`), as the `views/<workspaceId>` topic carries it. Windows list the views in the order of `views`' keys, which is the order the init files declare them (AGT-395); `default` (else the first view) is the view a window opens. Unknown keys are ignored.",
   "type": "object",
   "required": ["views"],
   "properties": {
@@ -11,6 +11,7 @@
     "views": {
       "type": "object",
       "minProperties": 1,
+      "description": "The views by id, in the order windows list them (the key order; ids that are array indices, like \"2\", come first in JavaScript, ascending).",
       "additionalProperties": { "$ref": "#/$defs/view" }
     },
     "panels": {

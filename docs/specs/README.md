@@ -58,7 +58,7 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   connection closed; now `connecting` and `failed`). DMN-978, UI-107 and UI-430 (live widgets gone with a daemon restart, and
   `:view-reset` setting the default manifest: live changes now survive a restart and the reset drops them), DMN-1231..DMN-1235
   and UI-1079 (live voice's direct mode: Codex refuses its turn detection and `response.create`), UI-350 (a view's
-  origin `views_json`, now `manifest`).
+  origin `views_json`, now `manifest`), UI-101 (views listed in id order; now in the manifest's order).
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,

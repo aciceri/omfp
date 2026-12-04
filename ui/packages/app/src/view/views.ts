@@ -1,6 +1,7 @@
 /**
  * The views a window can show (AGT-010): the built-in default view, or those of a workspace's `.omfp/views.json`
- * manifest, checked in id order with the same rules and messages as the daemon (`fixtures/views/cases.json`).
+ * manifest, listed and checked in the manifest's order (its key order, AGT-395: the order the init files declare them)
+ * with the same rules and messages as the daemon (`fixtures/views/cases.json`).
  */
 
 import { isObject } from "../sdk/json.ts";
@@ -71,7 +72,7 @@ export const BUILTIN_VIEW: ResolvedView = resolveDefault();
 const DEFAULT_VIEWS: Views = { views: [BUILTIN_VIEW], defaultId: DEFAULT_VIEW.id, panels: [], error: undefined };
 
 /**
- * The views of `manifest` (`{ default?, views: { <id>: { title, layout } }, panels? }`) in id order, or the default
+ * The views of `manifest` (`{ default?, views: { <id>: { title, layout } }, panels? }`) in its order, or the default
  * view when there is none or it is invalid (with the error, which the frame shows in a banner).
  */
 export function resolveViews(manifest: unknown): Views {
@@ -135,7 +136,7 @@ function parseManifest(manifest: unknown): Parsed<Views> {
     return { ok: false, error: "views: expected an object of views" };
   }
   const views: ResolvedView[] = [];
-  for (const [id, view] of Object.entries(manifest.views).sort(([a], [b]) => compareIds(a, b))) {
+  for (const [id, view] of Object.entries(manifest.views)) {
     const parsed = parseView(id, view);
     if (!parsed.ok) {
       return parsed;
@@ -186,7 +187,7 @@ function parsePanels(panels: unknown): Parsed<ResolvedPanel[]> {
   return { ok: true, value: parsed };
 }
 
-/** View ids in code unit order (the order the daemon lists them in). */
+/** Panel ids in code unit order (the order the daemon lists them in). */
 function compareIds(a: string, b: string): number {
   if (a === b) {
     return 0;

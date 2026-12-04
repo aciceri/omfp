@@ -1,5 +1,5 @@
 {
-  "description": "Views manifests (AGT-010) and the error each one gets: null when valid. The daemon (crates/omfp-daemon) and the app (ui/packages/app) both check every case, so they apply the same rules with the same messages. View ids are checked in id order.",
+  "description": "Views manifests (AGT-010) and the error each one gets: null when valid. The daemon (crates/omfp-daemon) and the app (ui/packages/app) both check every case, so they apply the same rules with the same messages. Views are checked in the order of their keys (AGT-395).",
   "cases": [
     {
       "name": "the smallest manifest",
@@ -108,9 +108,9 @@
       "error": "views.work.layout[3][3]: expected a widget name, [widget, props] or [container, props, ...children]"
     },
     {
-      "name": "views are checked in id order",
+      "name": "views are checked in the manifest's order",
       "manifest": { "views": { "zeta": { "layout": [] }, "alpha": { "layout": ["row", {}] } } },
-      "error": "views.alpha.layout: row has no children"
+      "error": "views.zeta.layout: expected a widget name, [widget, props] or [container, props, ...children]"
     },
     {
       "name": "an unknown default view",

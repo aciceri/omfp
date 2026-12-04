@@ -2,7 +2,8 @@
  * What the `views/<workspaceId>` topics (PRT-040) and the widget base (DMN-084) serve, built from each workspace's
  * registry (what its init files and evals declare) plus the workspace's live overlay:
  *
- * - `manifest`: the registry's views as a views manifest (`{ default?, views }`); without any, the default manifest
+ * - `manifest`: the registry's views as a views manifest (`{ default?, views }`), in their declaration order (the
+ *   registry's, DMN-1280: the manifest's key order is the windows' order, AGT-395); without any, the default manifest
  *   the Rust daemon wrote into new workspaces (AGT-010, DMN-088; never written now), unless a live manifest replaces
  *   it. UI and agent changes (`views.set`, `views.mount`, `views.mount_update`, `views.unmount`) only ever change the
  *   live manifest, never a file: decision 5 of #396, declarations are owned by code. The live manifest is dropped by
@@ -63,7 +64,7 @@ import {
 } from "../widgets/compile.ts";
 import { ModuleFiles } from "../widgets/graph.ts";
 
-import { defaultManifest } from "./manifest.ts";
+import { defaultManifest, sameViewOrder } from "./manifest.ts";
 /** The scope of what the user's init file declares for windows. */
 export const USER_SCOPE = "user";
 /** The URL name of window-side modules. */
@@ -570,7 +571,7 @@ export class ViewsHub {
 }
 
 /**
- * The registry's views as a manifest; `default` when a view has that id. Without views, the user host's (`user`):
+ * The registry's views as a manifest, in the registry's order (DMN-1280); `default` when a view has that id. Without views, the user host's (`user`):
  * while a workspace's host loads, its registry is empty, and the user's init file's views (a flavor's default view)
  * stand in for what it will declare, so a window does not show the core's view then swap its layout (remounting the
  * chat under the user's typing). Without either, the default manifest.
@@ -682,6 +683,8 @@ function changes(state: ViewsState, fresh: Omit<ViewsState, "stored">): ViewsEve
   if (
     !Bun.deepEquals(state.manifest ?? null, fresh.manifest ?? null) ||
     !Bun.deepEquals(state.declared ?? null, fresh.declared ?? null) ||
+    // A new order of the same views is a change too (AGT-395): `deepEquals` ignores key order.
+    !sameViewOrder(state.manifest ?? null, fresh.manifest ?? null) ||
     (state.error ?? null) !== (fresh.error ?? null)
   ) {
     events.push({

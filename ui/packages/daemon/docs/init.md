@@ -38,7 +38,7 @@ the files in a throwaway host first, without touching what runs (omfp://docs/che
 
 | `ctx.` | Declares | Topic |
 | --- | --- | --- |
-| `views.define(id, { title, layout })` | A view. The view with id `default` opens first, else the first by id. | views |
+| `views.define(id, { title, layout })` | A view. Views are listed in declaration order (the user's init file, then the workspace's, then evals; one declared again keeps its place). The view with id `default` opens first, else the first one. | views |
 | `widgets.define(name, path)` | A widget: the module at `path` (relative to the declaring file), used by `name` in layouts. | widgets |
 | `keys.bind(keys, command, ...args)`, `keys.bindIn(mode, …)` | A key binding. | keys |
 | `jobs.define(name, spec)` | A declared job: by hand, on a schedule, or kept running. | jobs |

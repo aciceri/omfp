@@ -226,10 +226,11 @@ describe("views of init files in the window", () => {
     test.flush();
     await settle(test);
     expect(viewTitles()).toContain("Extra");
+    // views.json's views in its order (the new one last), then the one the file adds.
     expect(test.host.init.getSnapshot().views?.views.views.map((view) => view.id)).toEqual([
-      "extra",
       "same",
       "work",
+      "extra",
       "review",
     ]);
   });

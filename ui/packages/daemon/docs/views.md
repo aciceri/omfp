@@ -33,7 +33,10 @@ positive flex weight per child. omfp://schemas/views.json is the manifest's JSON
 
 ## Switching views
 
-The mode line shows the views as tabs (`Default · Review · Ops`); a click, `:view <id>`, `Space v` (fuzzy picker) or
+The mode line shows the views as tabs (`Default · Review · Ops`) in the order the init files declare them: the user's
+init file's first, then the workspace's, then those of evals; a view declared again (a workspace redefining the user's
+`default`, an eval) keeps its place, and a view a live change creates (`views.mount` with a new `view`) comes last. The
+picker lists them in the same order. The window opens `default` when it exists, else the first view. A click, `:view <id>`, `Space v` (fuzzy picker) or
 `] v` / `[ v` switch. The window remembers the view per thread; a new thread and a draft open on the default view.
 From code: `windows.run { command: "view.switch", args: ["<id>"] }`, or `chooseView(host, id)` in a widget.
 
@@ -81,7 +84,8 @@ views.unmount { id: "preview" }
 ```
 
 - `widget` is a reference; `code` is a component's source instead (it becomes the widget `<id>`).
-- `view` picks the view (default: the default view; a new id creates a view showing only the mount — a dashboard).
+- `view` picks the view (default: the default view; a new id creates a view showing only the mount — a dashboard —,
+  listed after the others).
 - `place`: `side_tab` (last tab of `side`), `main_tab` (last tab of `main`) or `end` (end of the root container);
   without one, `side_tab` when the view has `side` tabs, else `end`. `panel: true` floats it over every view instead.
 - Mounting an id again replaces it. `views.mount_update` merges `props` (`null` deletes one) or replaces `code`; the

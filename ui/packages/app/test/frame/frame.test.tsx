@@ -224,9 +224,9 @@ function shownView(): string | undefined {
 const MANIFEST = {
   default: "work",
   views: {
-    work: { title: "Work", layout: ["row", {}, "omfp:chat", "omfp:workspace"] },
-    review: { title: "Review", layout: ["col", {}, "omfp:transcript", "omfp:chat"] },
     lean: { title: "Lean", layout: "omfp:header" },
+    review: { title: "Review", layout: ["col", {}, "omfp:transcript", "omfp:chat"] },
+    work: { title: "Work", layout: ["row", {}, "omfp:chat", "omfp:workspace"] },
   },
 };
 
@@ -1295,8 +1295,17 @@ describe("views of the current workspace", () => {
     expect(screen.queryAllByText("Unknown widget omfp:canvas").length).toBe(0);
   });
 
-  // spec: UI-101, UI-301
-  test("the mode line's view tabs list views by title in id order; a click switches the thread's view; so does `:view <id>`", async () => {
+  // spec: UI-1110, AGT-395
+  test("the view tabs follow the manifest's order, not the ids'; without a default the first one shows", () => {
+    const { views } = MANIFEST;
+    inWorkspace({ manifest: { views: { work: views.work, lean: views.lean, review: views.review } } });
+    const tabs = screen.getAllByTestId("mode-view");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Work", "Lean", "Review"]);
+    expect(screen.getByTestId("view").dataset.view).toBe("work");
+  });
+
+  // spec: UI-1110, UI-301
+  test("the mode line's view tabs list views by title in the manifest's order; a click switches the thread's view; so does `:view <id>`", async () => {
     const { client, flush, host, user } = inWorkspace({ manifest: MANIFEST });
     const tabs = () => screen.getAllByTestId("mode-view");
     expect(tabs().map((tab) => tab.textContent)).toEqual(["Lean", "Review", "Work"]);

@@ -78,7 +78,7 @@ describe("layouts", () => {
   });
 
   // spec: AGT-010, AGT-011
-  test("every shared manifest case gets the daemon's error, views listed in id order", () => {
+  test("every shared manifest case gets the daemon's error", () => {
     expect(CASES.length).toBeGreaterThan(10);
     for (const { name, manifest, error } of CASES) {
       const resolved = resolveViews(manifest);
@@ -93,9 +93,18 @@ describe("layouts", () => {
       ["work", "Work"],
     ]);
     expect(everything.defaultId).toBe("work");
-    const ordered = resolveViews({ views: { zeta: { layout: "omfp:chat" }, alpha: { layout: "omfp:header" } } });
-    expect([ordered.views.map((view) => view.id), ordered.defaultId]).toEqual([["alpha", "zeta"], "alpha"]);
     expect(resolveViews({ views: { work: { title: 3, layout: "omfp:chat" } } }).views[0]?.title).toBe("work");
+  });
+
+  // spec: AGT-395
+  test("views keep the manifest's order, the first opening without a default; errors follow that order too", () => {
+    const ordered = resolveViews({ views: { zeta: { layout: "omfp:chat" }, alpha: { layout: "omfp:header" } } });
+    expect([ordered.views.map((view) => view.id), ordered.defaultId]).toEqual([["zeta", "alpha"], "zeta"]);
+    const named = resolveViews({ default: "alpha", views: { zeta: { layout: "omfp:chat" }, alpha: { layout: "a" } } });
+    expect([named.views.map((view) => view.id), named.defaultId]).toEqual([["zeta", "alpha"], "alpha"]);
+    expect(resolveViews({ views: { zeta: { layout: 1 }, alpha: { layout: 2 } } }).error).toStartWith(
+      "views.zeta.layout",
+    );
   });
 
   // spec: UI-024

@@ -12,8 +12,8 @@
  * - `call <method> <JSON params>`: the host calls the protocol method through `kernel.call` and says its result as
  *   JSON, or `error <code>: <message>` followed by ` <details as JSON>` when the failure has details;
  * - `max depth`: the host says `max depth: <n>`, the `maxDepth` of its init (AGT-411);
- * - `host settings`: the host says `host settings: <JSON>`, the `maxDepth`, `codemode`, `compaction` and `retry` of its
- *   init (AGT-411, AGT-412, AGT-434, AGT-435);
+ * - `host settings`: the host says `host settings: <JSON>`, the `maxDepth`, `codemode`, `compaction`, `retry` and
+ *   `queue` of its init (AGT-411, AGT-412, AGT-434, AGT-435, DMN-1361);
  * - `host tools`: the host says `host tools: <JSON>`, the `tools` of its init, `null` without (AGT-503).
  *
  * A host whose model id is `fail-init` fails its `init`, as a thread whose agent cannot start; `fail-init-released`
@@ -39,13 +39,14 @@ let prompts = 0;
 /** `ThreadInit.maxDepth` of this start. */
 let maxDepth = 0;
 /** The `agents` settings of this start's init. */
-let hostSettings: Pick<ThreadInit, "maxDepth" | "codemode" | "compaction" | "retry"> | undefined;
+let hostSettings: Pick<ThreadInit, "maxDepth" | "codemode" | "compaction" | "retry" | "queue"> | undefined;
 /** The tool list of this start's init. */
 let hostTools: string[] | null = null;
 
 const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   maxDepth = init.maxDepth;
-  hostSettings = { maxDepth: init.maxDepth, codemode: init.codemode, compaction: init.compaction, retry: init.retry };
+  const { codemode, compaction, retry, queue } = init;
+  hostSettings = { maxDepth: init.maxDepth, codemode, compaction, retry, queue };
   hostTools = init.tools ?? null;
   if ("id" in init.model && init.model.id === "fail-init") throw new Error("the fake cannot start this model");
   if ("id" in init.model && init.model.id === "fail-init-released") {

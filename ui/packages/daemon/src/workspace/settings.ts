@@ -10,6 +10,8 @@
 import type {
   AgentCompactionSettings,
   AgentJobsSettings,
+  AgentQueueMode,
+  AgentQueueSettings,
   AgentRetrySettings,
   AgentSubagentsSettings,
   AgentsSettings,
@@ -134,8 +136,8 @@ export function checkSettings(value: unknown): DeclaredSettings {
 }
 
 /**
- * `patch` over `base`: its absent values keep `base`'s, its `null` ones remove them; `ui.fonts`, `ui.desktop`, `agents.compaction`
- * and `agents.retry` merge by key.
+ * `patch` over `base`: its absent values keep `base`'s, its `null` ones remove them; `ui.fonts`, `ui.desktop` and the
+ * tables of `agents` (`compaction`, `retry`, `jobs`, `subagents`, `queue`) merge by key.
  */
 export function mergeSettings(base: DeclaredSettings, patch: DeclaredSettings): DeclaredSettings {
   const ui = merged(base.ui, patch.ui);
@@ -156,6 +158,12 @@ export function mergeSettings(base: DeclaredSettings, patch: DeclaredSettings): 
     const knobs = merged<Knobs>((base.agents?.[key] ?? undefined) as Knobs | undefined, patched);
     if (knobs === undefined) delete agents[key];
     else agents[key] = knobs;
+  }
+  const queue = patch.agents?.queue;
+  if (agents !== undefined && queue != null) {
+    const modes = merged<AgentQueueSettings>(base.agents?.queue ?? undefined, queue);
+    if (modes === undefined) delete agents.queue;
+    else agents.queue = modes;
   }
   return {
     ...(ui === undefined ? {} : { ui }),
@@ -330,13 +338,21 @@ const KNOBS = {
 /** The knob tables that also take `enabled`, and `true` or `false` for `{ enabled }`. */
 const SWITCHED: readonly string[] = ["compaction", "retry"];
 
+/** The queues of `agents.queue` (DMN-1361) and the modes each takes. */
+const QUEUES = ["steering", "followUp"] as const;
+const QUEUE_MODES: readonly string[] = ["all", "one-at-a-time"];
+
 function checkAgents(value: unknown): AgentsSettings {
   const agents: AgentsSettings = {};
   for (const [key, field] of Object.entries(table(value, "`agents`"))) {
-    if (key !== "maxDepth" && key !== "codemode" && !Object.hasOwn(KNOBS, key)) {
+    if (key !== "maxDepth" && key !== "codemode" && key !== "queue" && !Object.hasOwn(KNOBS, key)) {
       throw new TypeError(`unknown key \`agents.${key}\``);
     }
     if (field === undefined) continue;
+    if (key === "queue") {
+      agents.queue = field === null ? null : checkQueue(field);
+      continue;
+    }
     if (key === "codemode") {
       if (field !== null && typeof field !== "boolean") throw new TypeError("`agents.codemode` must be true or false");
       agents.codemode = field;
@@ -352,6 +368,25 @@ function checkAgents(value: unknown): AgentsSettings {
     agents.maxDepth = field as number | null;
   }
   return agents;
+}
+
+/** `agents.queue`: an object of `steering` and `followUp`, each `all`, `one-at-a-time` or `null` (the default). */
+function checkQueue(value: unknown): AgentQueueSettings {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("`agents.queue` must be an object");
+  }
+  const queue: AgentQueueSettings = {};
+  for (const [key, field] of Object.entries(value)) {
+    if (field === undefined) continue;
+    if (!(QUEUES as readonly string[]).includes(key)) {
+      throw new TypeError(`unknown key \`agents.queue.${key}\`: it takes ${QUEUES.join(", ")}`);
+    }
+    if (field !== null && !(typeof field === "string" && QUEUE_MODES.includes(field))) {
+      throw new TypeError(`\`agents.queue.${key}\` must be \`all\` or \`one-at-a-time\``);
+    }
+    queue[key as (typeof QUEUES)[number]] = field as AgentQueueMode | null;
+  }
+  return queue;
 }
 
 /**
@@ -385,18 +420,24 @@ function checkKnobs(key: keyof typeof KNOBS, value: unknown): Knobs {
 }
 
 /**
- * What a thread's host takes from its workspace's `agents` when it starts (AGT-411, AGT-412, AGT-434, AGT-435): the
- * depth limit, `codemode`, and pi's automatic compaction and retries, on unless `enabled` is `false`, with the knobs
- * set (pi's defaults for the others). A change restarts the workspace's idle threads (`features/settings.ts`).
+ * What a thread's host takes from its workspace's `agents` when it starts (AGT-411, AGT-412, AGT-434, AGT-435,
+ * DMN-1361): the depth limit, `codemode`, pi's automatic compaction and retries, on unless `enabled` is `false`, with
+ * the knobs set (pi's defaults for the others), and how pi delivers queued messages: steers all at once, follow-ups
+ * one at a time, unless declared otherwise (AGT-506). A change restarts the workspace's idle threads
+ * (`features/settings.ts`).
  */
 export function hostSettings(
   agents: AgentsSettings | undefined,
-): Pick<ThreadInit, "maxDepth" | "codemode" | "compaction" | "retry"> {
+): Pick<ThreadInit, "maxDepth" | "codemode" | "compaction" | "retry" | "queue"> {
   return {
     maxDepth: agents?.maxDepth ?? DEFAULT_MAX_DEPTH,
     codemode: agents?.codemode ?? true,
     compaction: { ...withoutNulls(agents?.compaction), enabled: agents?.compaction?.enabled ?? true },
     retry: { ...withoutNulls(agents?.retry), enabled: agents?.retry?.enabled ?? true },
+    queue: {
+      steering: agents?.queue?.steering ?? "all",
+      followUp: agents?.queue?.followUp ?? "one-at-a-time",
+    },
   };
 }
 

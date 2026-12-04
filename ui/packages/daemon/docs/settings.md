@@ -30,16 +30,17 @@ value fails the file.
 | `agents.codemode` | Whether agents get pi's `codemode` tool (default `true`). Read when a thread's host starts; a change restarts idle threads. |
 | `agents.compaction` | pi's automatic compaction (default on): when the context fills up or the provider says the prompt overflowed, pi summarizes the older part with the thread's model and goes on. `false`/`true`, or `{ enabled?, reserveTokens?, keepRecentTokens? }`: tokens kept free for the prompt and reply (pi's default 16384), recent tokens kept verbatim (20000). The transcript shows one row: `Compacting context…`, then `Context compacted (N → M tokens)` with the summary to expand. |
 | `agents.retry` | pi's automatic retries of transient provider errors — overloaded, rate limited, 5xx, dropped connections (default on). `false`/`true`, or `{ enabled?, maxRetries?, baseDelayMs?, maxDelayMs? }`: attempts (3), first delay doubled each time (2000 ms), longest delay. The transcript shows one row: `Provider error, retrying in Xs (attempt n/m)`, then how it ended. |
+| `agents.queue` | How the messages you queue while the agent works go in: `{ steering?, followUp? }`, each `all` or `one-at-a-time`. Steers (Enter while it works) go in after the current step, all together by default; `one-at-a-time` gives the model one per step. Follow-ups (Ctrl+Enter) start a new run once it is done, one per run by default; `all` sends them together. Read when a thread's host starts; a change restarts idle threads. |
 | `agents.jobs` | Your background jobs: `{ readyTimeoutSeconds?, notifyMaxLines?, notifyWindowSeconds?, patternTimeoutMs? }`: how long `job_start`'s `ready` waits without its own `timeout` (30), how many lines matching a job's `notify` may come within how many seconds (10 in 5) before its notices stop, and how many milliseconds a `notify` or `ready.log` pattern may take on one output line (250) before it is given up, the agent told once. Read when a job starts. |
 | `agents.subagents` | The `budget` of a `task` item: `{ budgetNoticePercent?, budgetStopPercent? }`: the share of the budget (%) at which the subagent is told to wrap up (100) and at which it is stopped (150). |
 | `threads.autoResume` | Whether the daemon resumes interrupted turns itself, as the chat's Resume does (default `false`; the default flavor's is `true`): every turn a daemon stop or a crash interrupted, children included, once the daemon starts again, and a turn whose agent process crashed once it is restarted. |
 | `threads.autoResumeCrashLimit`, `threads.autoResumeCrashWindowMinutes` | How many times one thread is resumed after crashes within how many minutes (3 in 10); past that its turn stays interrupted for you, so a crash loop stops. |
 | `telemetry` | OpenTelemetry export (off by default): `{ endpoint, protocol?, headers?, serviceName?, sampling?, includeContent?, metricsIntervalMs?, resourceAttributes?, signals? }`, the user's init file only, never shown by `settings.get`; `null` turns it off. See omfp://docs/telemetry. |
 
-`agents` is per workspace (the workspace's file overrides the user's; `compaction`, `retry`, `jobs` and `subagents`
-merge key by key, so a workspace can change one knob); `ui`, `daemon` and `threads` are daemon-wide and only the
-user's init file declares them (`telemetry` too). A change of `agents.maxDepth`, `agents.codemode`, `agents.compaction` or
-`agents.retry` restarts each idle thread of the workspace on its session.
+`agents` is per workspace (the workspace's file overrides the user's; `compaction`, `retry`, `jobs`, `subagents` and
+`queue` merge key by key, so a workspace can change one knob); `ui`, `daemon` and `threads` are daemon-wide and only
+the user's init file declares them (`telemetry` too). A change of `agents.maxDepth`, `agents.codemode`,
+`agents.compaction`, `agents.retry` or `agents.queue` restarts each idle thread of the workspace on its session.
 
 ## From the window
 

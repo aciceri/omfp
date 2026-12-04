@@ -9,6 +9,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- `agents.queue` in `ctx.settings` sets how the messages you queue while the agent works go in:
+  `{ steering?, followUp? }`, each `all` or `one-at-a-time`.
 - The `:` line lists the commands pi announces for the selected thread (its extensions' commands, prompt templates
   and skills) as `:/<name>`, and the phone's *Commands* shows them under *pi's commands*. Running one puts `/<name>`
   at the start of the composer, before what you typed, for you to send.
@@ -74,6 +76,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- Several messages sent while the agent works (steers) now reach it together after its current step, instead of one
+  per step, so a correction sent in two messages is read as one. Follow-ups (Ctrl+Enter) still start one run each.
+  `ctx.settings({ agents: { queue: { steering: "one-at-a-time" } } })` brings the old behavior back.
 - `:view-reset` now drops the workspace's live changes to its views, also their stored copy, and shows the views its
   init files declare (new protocol method `views.reset { workspaceId }`); it used to set the built-in default view.
 - `windows.state` names the origin of a view from the workspace's views manifest (declared in init files, or changed

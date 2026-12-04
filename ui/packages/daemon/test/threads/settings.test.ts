@@ -269,6 +269,7 @@ test("agents.compaction and agents.retry take a switch or pi's knobs, merged key
     codemode: true,
     compaction: { enabled: true },
     retry: { enabled: true },
+    queue: { steering: "all", followUp: "one-at-a-time" },
   });
   const user = checkSettings({ agents: { retry: false, compaction: { reserveTokens: 8000, keepRecentTokens: 9000 } } });
   expect(user).toEqual({
@@ -281,6 +282,25 @@ test("agents.compaction and agents.retry take a switch or pi's knobs, merged key
     retry: { enabled: false, maxRetries: 5 },
   });
   expect(mergeSettings(merged, checkSettings({ agents: { retry: null } })).agents?.retry).toBeUndefined();
+});
+
+// spec: DMN-1361
+test("agents.queue takes how pi delivers queued steers and follow-ups, merged key by key", () => {
+  expect(() => checkSettings({ agents: { queue: "all" } })).toThrow("`agents.queue` must be an object");
+  expect(() => checkSettings({ agents: { queue: { steering: "both" } } })).toThrow(
+    "`agents.queue.steering` must be `all` or `one-at-a-time`",
+  );
+  expect(() => checkSettings({ agents: { queue: { steer: "all" } } })).toThrow(
+    "unknown key `agents.queue.steer`: it takes steering, followUp",
+  );
+  // Steers go in together, follow-ups one at a time, unless declared otherwise.
+  expect(hostSettings(undefined).queue).toEqual({ steering: "all", followUp: "one-at-a-time" });
+  const user = checkSettings({ agents: { queue: { steering: "one-at-a-time", followUp: "all" } } });
+  expect(user).toEqual({ agents: { queue: { steering: "one-at-a-time", followUp: "all" } } });
+  const merged = mergeSettings(user, checkSettings({ agents: { queue: { followUp: null } } }));
+  expect(merged).toEqual({ agents: { queue: { steering: "one-at-a-time" } } });
+  expect(hostSettings(merged.agents).queue).toEqual({ steering: "one-at-a-time", followUp: "one-at-a-time" });
+  expect(mergeSettings(merged, checkSettings({ agents: { queue: null } })).agents?.queue).toBeUndefined();
 });
 
 // spec: DMN-1209
@@ -361,7 +381,7 @@ async function hostReplies(
   return replies();
 }
 
-// spec: DMN-1208, AGT-411, AGT-412, AGT-434, AGT-435
+// spec: DMN-1208, DMN-1361, AGT-411, AGT-412, AGT-434, AGT-435
 test("a change of the agents settings a host starts with restarts the idle thread with the new values", async () => {
   const { dir, userInit } = configDir(`export default (ctx) => { ctx.settings({ agents: { retry: false } }); };`);
   const { test: daemon, kernel } = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
@@ -371,7 +391,13 @@ test("a change of the agents settings a host starts with restarts the idle threa
   // The workspace's host has loaded the init files: the thread starts with their settings.
   await user.call("workspaces.reload_init", { workspaceId: alpha });
   const { id } = await user.call("threads.create", { workspace: { id: alpha }, prompt: "host settings" });
-  const defaults = { maxDepth: 2, codemode: true, compaction: { enabled: true }, retry: { enabled: false } };
+  const defaults = {
+    maxDepth: 2,
+    codemode: true,
+    compaction: { enabled: true },
+    retry: { enabled: false },
+    queue: { steering: "all", followUp: "one-at-a-time" },
+  };
   expect((await hostReplies(kernel, id, (replies) => replies.length > 0)).at(-1)).toEqual(defaults);
 
   // Nobody stops the thread: the daemon restarts it once it sees each change of the workspace's init file.
@@ -384,6 +410,10 @@ test("a change of the agents settings a host starts with restarts the idle threa
     ],
     ["{ codemode: false }", { ...defaults, codemode: false }],
     ["{ maxDepth: 4 }", { ...defaults, maxDepth: 4 }],
+    [
+      '{ queue: { steering: "one-at-a-time" } }',
+      { ...defaults, queue: { steering: "one-at-a-time", followUp: "one-at-a-time" } },
+    ],
   ];
   for (const [agents, expected] of changes) {
     const restarted = restartOf(kernel, id);

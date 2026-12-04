@@ -83,6 +83,19 @@ export type AgentCompactionSettings = {
   reserveTokens?: number | null;
 };
 
+/** How pi delivers the messages of one queue (AGT-506): every queued one at once, or one at a time. */
+export type AgentQueueMode = "all" | "one-at-a-time";
+
+/**
+ * `agents.queue` (DMN-1361, AGT-506): how pi delivers the messages queued while a thread's agent works. `steering`
+ * (default `all`): the steers queued during a turn go in together after it, or one per turn; `followUp` (default
+ * `one-at-a-time`): the follow-ups go in one per run, or together when the run ends.
+ */
+export type AgentQueueSettings = {
+  followUp?: AgentQueueMode | null;
+  steering?: AgentQueueMode | null;
+};
+
 /**
  * `agents.retry` (AGT-435): whether pi retries a model call failing with a transient provider error (overloaded, rate
  * limited, 5xx) after a growing delay (`enabled`, default `true`), and pi's knobs: how many times (`maxRetries`,
@@ -127,6 +140,11 @@ export type AgentsSettings = {
    * children 1) have the `task` tool, and `threads.create` refuses a child deeper. Read when a thread's host starts; a change restarts idle threads.
    */
   maxDepth?: number | null;
+  /**
+   * How pi delivers queued steers and follow-ups (DMN-1361). Read when a thread's host starts; a change restarts idle
+   * threads.
+   */
+  queue?: AgentQueueSettings | null;
   /**
    * pi's automatic retries (AGT-435). Read when a thread's host starts; a change restarts idle threads.
    */

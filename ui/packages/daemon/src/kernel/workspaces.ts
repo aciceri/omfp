@@ -24,6 +24,7 @@ import {
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host, type HostSpec } from "../supervisor.ts";
+import type { TelemetryHub } from "../telemetry/hosts.ts";
 import { type DeclaredSettings, mergeSettings } from "../workspace/settings.ts";
 import type { HostHandlers } from "./context.ts";
 import { hostFailure } from "./errors.ts";
@@ -44,6 +45,8 @@ export interface WorkspaceHosting {
   /** The user's init file, loaded in every workspace before the workspace's own. */
   userInit: string | undefined;
   log(line: string): void;
+  /** The kernel's telemetry, handed to each host. */
+  telemetry: TelemetryHub;
   /** What answers the host's calls to the kernel. */
   handlers: HostHandlers;
   /** A notice of the host (`WorkspaceNotices`), after the runtime took what it keeps (the registry). */
@@ -83,7 +86,7 @@ export class WorkspaceRuntime {
     public name: string,
     /** Its place in the left column; changed by the kernel only (`workspaces.reorder`). */
     public position: number,
-    { entry, timing, dataDir, userInit, log, handlers, notice, exited: hostExited }: WorkspaceHosting,
+    { entry, timing, dataDir, userInit, log, telemetry, handlers, notice, exited: hostExited }: WorkspaceHosting,
   ) {
     this.#folders = topLevelFolders(row.path);
     const init: WorkspaceInit = {
@@ -96,7 +99,7 @@ export class WorkspaceRuntime {
       evalTimeoutMs: Math.max(1, Math.floor(timing.deadlineMs / 2)),
     };
     this.host = new Host(
-      { name: `workspace/${row.id}`, entry, init, ...timing },
+      { name: `workspace/${row.id}`, entry, init, ...timing, telemetry },
       {
         attach: (endpoint) => {
           for (const name of Object.values(WorkspaceNotices)) {

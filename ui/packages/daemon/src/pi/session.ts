@@ -20,6 +20,7 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import type { ModelChoice, ThreadReady } from "../contracts.ts";
+import { withToolSpans } from "../telemetry/agent.ts";
 import { loadFauxModel } from "./faux.ts";
 import type { ThreadFeature, ThreadHostContext } from "./feature.ts";
 import { createModelRuntime } from "./models.ts";
@@ -66,7 +67,9 @@ export async function createThreadSession(
       {
         name: "omfp",
         factory: (pi) => {
-          for (const feature of features) feature.extension?.(pi, host);
+          // The features' tools run in their call's span, so what they ask the kernel belongs to it.
+          const traced = withToolSpans(pi, host.telemetry);
+          for (const feature of features) feature.extension?.(traced, host);
         },
       },
     ],

@@ -3,14 +3,18 @@
  * workspace, each as `sh -c <command>` in its own process group (`Bun.spawn` with `detached`, so `setsid`), its
  * output lines published on the `job/<id>` topic (PRT-041). Jobs live in memory and belong to their workspace, not to
  * a client; the thread whose agent started one is kept (DMN-162). Runs of `run` jobs (code in the workspace host) get
- * a `job/<id>` topic too, fed by the host's notices (`virtual`).
+ * a `job/<id>` topic too, fed by the host's notices (`virtual`). Each run is a `job` span from its start (in the
+ * caller's trace: an agent's tool call, a window's request) to its end, counted in `omfp.job.runs` by outcome
+ * (DMN-1268); its command is an attribute only with `telemetry.includeContent`.
  */
 
 import { constants } from "node:os";
 import type { JobEvent, JobInfo, JobLine, JobState, JobStream } from "@omfp/protocol";
+import type { Span } from "@opentelemetry/api";
 import type { EventLog } from "../../kernel/event-log.ts";
 import { ulid } from "../../kernel/ids.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { countError, endSpan, includeContent, instruments, tracer } from "../../telemetry/signals.ts";
 
 /** A longer output line is cut into pieces of at most this many bytes. */
 export const LINE_BYTES = 64 * 1024;
@@ -289,6 +293,8 @@ export class JobEngine {
   readonly #startListeners = new Set<(job: Job) => void>();
   readonly #outputListeners = new Set<(job: Job, line: JobLine) => void>();
   readonly #endListeners = new Set<(job: Job) => void>();
+  /** The `job` span of each running job. */
+  readonly #spans = new Map<string, Span>();
   #closed = false;
 
   constructor(
@@ -362,6 +368,7 @@ export class JobEngine {
       shell.pid,
     );
     this.#jobs.set(info.id, entry);
+    this.#trace(entry, spec.command);
     if (old !== undefined) {
       this.#forget(old.id);
       this.#retiring.add(old);
@@ -377,6 +384,7 @@ export class JobEngine {
     const info: JobInfo = { id, workspaceId, command: label, startedAt: this.now(), status: { state: "running" } };
     const entry = new Entry(id, workspaceId, undefined, undefined, undefined, this.#log(info), undefined);
     this.#jobs.set(id, entry);
+    this.#trace(entry, label);
     let exit: RunExit | undefined;
     return {
       info,
@@ -385,7 +393,7 @@ export class JobEngine {
         for (const line of text.split("\n")) this.#push(entry, stream, line);
       },
       end: (code, killed) => {
-        exit ??= { ...this.#exit(entry, code, null), killed };
+        exit ??= this.#exit(entry, code, null, killed);
         return exit;
       },
     };
@@ -491,15 +499,37 @@ export class JobEngine {
     onExit?.(exit);
   }
 
+  /** Starts the run's `job` span. */
+  #trace(entry: Entry, command: string): void {
+    const span = tracer().startSpan("job", {
+      attributes: {
+        "omfp.job.id": entry.id,
+        "omfp.workspace.id": entry.workspaceId,
+        ...(entry.startedBy === undefined ? {} : { "omfp.thread.id": entry.startedBy }),
+        ...(entry.name === undefined ? {} : { "omfp.job.name": entry.name }),
+        ...(includeContent() ? { "omfp.job.command": command } : {}),
+      },
+    });
+    this.#spans.set(entry.id, span);
+  }
+
   /** Publishes `job_exited`, keeps the job among its workspace's finished ones and tells the listeners. */
-  #exit(entry: Entry, code: number | null, signal: number | null): RunExit {
+  #exit(entry: Entry, code: number | null, signal: number | null, killed = entry.killed): RunExit {
     const endedAt = this.now();
     this.#keepFinished(entry);
     entry.log.push({ kind: "job_exited", code, signal, endedAt });
     entry.markEnded();
+    const span = this.#spans.get(entry.id);
+    this.#spans.delete(entry.id);
+    const outcome = killed ? "killed" : code === 0 ? "exited" : "failed";
+    span?.setAttributes({
+      ...(code === null ? {} : { "process.exit.code": code }),
+      ...(signal === null ? {} : { "omfp.job.signal": signal }),
+    });
+    endJobSpan(span, outcome, `exited with ${code ?? `signal ${signal}`}`);
     for (const listener of [...this.#endListeners]) listener(entry);
     const topic = entry.log.state;
-    return { code, signal, endedAt, killed: entry.killed, tail: topic.tail(), lineCount: topic.lineCount };
+    return { code, signal, endedAt, killed, tail: topic.tail(), lineCount: topic.lineCount };
   }
 
   async #read(entry: Entry, output: ReadableStream<Uint8Array>, stream: JobStream): Promise<void> {
@@ -608,4 +638,18 @@ function pieceEnd(bytes: Uint8Array): number {
   let end = LINE_BYTES;
   while (end > LINE_BYTES - 3 && continuation(end)) end -= 1;
   return continuation(end) ? LINE_BYTES : end;
+}
+/** How a job run ended, for telemetry. */
+export type JobOutcome = "exited" | "failed" | "killed";
+
+/**
+ * Counts a job run that ended `outcome` in `omfp.job.runs` (a failure also in `omfp.errors`) and ends its `job` span
+ * with it, failed with `reason` (DMN-1268).
+ */
+export function endJobSpan(span: Span | undefined, outcome: JobOutcome, reason = "the run failed"): void {
+  instruments().jobRuns.add(1, { "omfp.job.outcome": outcome });
+  if (outcome === "failed") countError("job", "failed");
+  if (span === undefined) return;
+  span.setAttribute("omfp.job.outcome", outcome);
+  endSpan(span, outcome === "failed" ? { code: "failed", message: reason } : undefined);
 }

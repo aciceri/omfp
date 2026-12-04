@@ -723,8 +723,45 @@
   "@omfp/e2e" = copyPathToStore ./packages/e2e;
   "@omfp/flavor" = copyPathToStore ./packages/flavor;
   "@omfp/kit" = copyPathToStore ./packages/kit;
+  "@omfp/otel" = copyPathToStore ./packages/otel;
   "@omfp/protocol" = copyPathToStore ./packages/protocol;
   "@omfp/site" = copyPathToStore ./packages/site;
+  "@opentelemetry/api@1.10.0" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/api/-/api-1.10.0.tgz";
+    hash = "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==";
+  };
+  "@opentelemetry/context-async-hooks@3.1.2" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/context-async-hooks/-/context-async-hooks-3.1.2.tgz";
+    hash = "sha512-2TDXgwntFgi+A3/7eu7IBhBuxtyFSKiId+piSBGv6+MYxx1qMMYRslf2iwl8CiT0hOHnzo8XU9WeDI4xOxkgeg==";
+  };
+  "@opentelemetry/core@3.1.2" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/core/-/core-3.1.2.tgz";
+    hash = "sha512-Vbur9GXZq8dev/3urTac9519yJjQohCOyWBl1F2wF8oLvBmHo13QYL5VmBJUaU2GVyoGzYwv/tupCv/34s79OQ==";
+  };
+  "@opentelemetry/otlp-transformer@0.302.0" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/otlp-transformer/-/otlp-transformer-0.302.0.tgz";
+    hash = "sha512-xla6PaPPlqqAGeHWv7c+J1Rk94fgaXynBTbDLnahzoVknyJO12wZ3Kd31+9qHkhefv+bZxjuwOwUFVFutfUPKw==";
+  };
+  "@opentelemetry/resources@3.1.2" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/resources/-/resources-3.1.2.tgz";
+    hash = "sha512-/ac9vd4ociBgZmFSJp/p6E5FR3FAf2/q0wHpybVZnw7o6Xm4HVNh83HUxvq8LzDftqREtMO8bkyl3bou6Hayiw==";
+  };
+  "@opentelemetry/sdk-logs@3.1.2" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/sdk-logs/-/sdk-logs-3.1.2.tgz";
+    hash = "sha512-7v4vYf/zjc/FH42IhkDoc+cEkAGkkH+40TqOwPoA7zmWxYHFTXe4ForjdiI4jHT84SKoeIOhHLOh2HRVMhs2Ug==";
+  };
+  "@opentelemetry/sdk-metrics@3.1.2" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/sdk-metrics/-/sdk-metrics-3.1.2.tgz";
+    hash = "sha512-YtvERiB1MNAU3KXe0f5MEW1ShaVZz4avY8ugM0Tp2BQQ1H1MCMLy4cPmCig48mCsArrsxDxKkASZAw+vTHkGxQ==";
+  };
+  "@opentelemetry/sdk-trace@3.1.2" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/sdk-trace/-/sdk-trace-3.1.2.tgz";
+    hash = "sha512-zRZ9ECT3aZnBlVW9cuvnHJzs1Vl6nMT3PeeJLzRapCrOJ/Y/MPkkSV0FYu/P3mXSmtf8MSWTxUiwLPppCiJscg==";
+  };
+  "@opentelemetry/semantic-conventions@1.45.0" = fetchurl {
+    url = "https://registry.npmjs.org/@opentelemetry/semantic-conventions/-/semantic-conventions-1.45.0.tgz";
+    hash = "sha512-aOP45mbcOKbQVvFWfQmgoOPT8R2iwbbbgl83k4CujGV9BrJhFr3qG55MFpwFs4YLabpuW3HhzUY9eQxPlDqaZw==";
+  };
   "@oslojs/encoding@1.1.0" = fetchurl {
     url = "https://registry.npmjs.org/@oslojs/encoding/-/encoding-1.1.0.tgz";
     hash = "sha512-70wQhgYmndg4GCPxPPxPGevRKqTIJ2Nh4OkiMWmDAVYsTQ+Ta7Sq+rPevXyXGdzr30/qZBnyOalCszoMxlyldQ==";

@@ -3,7 +3,15 @@
  * handlers and get one answer per call, or send one-way notices. The kernel's calls carry a deadline (see
  * `supervisor.ts`); a host's calls to the kernel do not, since the kernel never runs agent code and answers in bounded
  * time.
+ *
+ * Every frame of a call or a notice carries the caller's trace context (W3C `traceparent`/`tracestate`, DMN-1263) when
+ * telemetry is on: a call is a client span on the calling side and a server span on the answering side, its child, and
+ * a notice's handler runs in the sender's context, so one prompt is one trace across the kernel and its hosts. The
+ * heartbeat (`ping`) and `telemetry.flush` are never traced.
  */
+
+import { type Context, context, propagation, ROOT_CONTEXT, SpanKind, trace } from "@opentelemetry/api";
+import { endSpan, failureOf, tracer } from "./telemetry/signals.ts";
 
 /**
  * A failure carried across the port: the protocol's error code, a message, and the error's `details` when it has some
@@ -18,10 +26,16 @@ export interface RpcError {
 
 /** One frame on the port. */
 export type RpcFrame =
-  | { rpc: "call"; id: number; method: string; params: unknown }
+  | { rpc: "call"; id: number; method: string; params: unknown; trace?: TraceCarrier }
   | { rpc: "result"; id: number; ok: true; value: unknown }
   | { rpc: "result"; id: number; ok: false; error: RpcError }
-  | { rpc: "notice"; name: string; payload: unknown };
+  | { rpc: "notice"; name: string; payload: unknown; trace?: TraceCarrier };
+
+/** The W3C trace context of a frame: `traceparent` and, when there is one, `tracestate`. */
+export type TraceCarrier = Record<string, string>;
+
+/** Calls that are no span and carry no trace context: the heartbeat and the last export. */
+const UNTRACED: ReadonlySet<string> = new Set(["ping", "telemetry.flush"]);
 
 /** The part of a `Worker` or of a worker's global scope the endpoint uses. */
 export interface Port {
@@ -84,6 +98,17 @@ export class Endpoint {
   /** Calls the other side's `method`; rejects with `DEADLINE` after `deadlineMs` when given. */
   call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
     if (this.closed) return Promise.reject(new RpcFailure(this.closed.code, this.closed.message));
+    if (UNTRACED.has(method)) return this.send(method, params, deadlineMs, undefined);
+    const span = tracer().startSpan(method, { kind: SpanKind.CLIENT, attributes: rpcAttributes(method) });
+    const sent = this.send(method, params, deadlineMs, carrier(trace.setSpan(context.active(), span)));
+    sent.then(
+      () => endSpan(span),
+      (error: unknown) => endSpan(span, failureOf(error)),
+    );
+    return sent;
+  }
+
+  private send(method: string, params: unknown, deadlineMs: number | undefined, carried: TraceCarrier | undefined) {
     const id = this.next++;
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
     const timer =
@@ -94,14 +119,17 @@ export class Endpoint {
             reject(new RpcFailure(DEADLINE, `${method} did not answer within ${deadlineMs} ms`));
           }, deadlineMs);
     this.pending.set(id, { resolve, reject, timer });
-    this.port.postMessage({ rpc: "call", id, method, params } satisfies RpcFrame);
+    const frame: RpcFrame = { rpc: "call", id, method, params };
+    this.port.postMessage(carried === undefined ? frame : { ...frame, trace: carried });
     return promise;
   }
 
   /** Sends a one-way notice. */
   notify(name: string, payload: unknown): void {
     if (this.closed) return;
-    this.port.postMessage({ rpc: "notice", name, payload } satisfies RpcFrame);
+    const carried = carrier(context.active());
+    const frame: RpcFrame = { rpc: "notice", name, payload };
+    this.port.postMessage(carried === undefined ? frame : { ...frame, trace: carried });
   }
 
   /** Feeds one message of the port; returns `false` when it is no frame of this protocol. */
@@ -109,7 +137,7 @@ export class Endpoint {
     if (!isFrame(message)) return false;
     switch (message.rpc) {
       case "call":
-        void this.answer(message.id, message.method, message.params);
+        void this.answer(message.id, message.method, message.params, message.trace);
         return true;
       case "result": {
         const pending = this.pending.get(message.id);
@@ -120,9 +148,11 @@ export class Endpoint {
         else pending.reject(new RpcFailure(message.error.code, message.error.message, message.error.details));
         return true;
       }
-      case "notice":
-        this.notices.get(message.name)?.(message.payload);
+      case "notice": {
+        const handler = this.notices.get(message.name);
+        if (handler !== undefined) context.with(extracted(message.trace), () => handler(message.payload));
         return true;
+      }
     }
   }
 
@@ -136,17 +166,18 @@ export class Endpoint {
     }
   }
 
-  private async answer(id: number, method: string, params: unknown): Promise<void> {
+  private async answer(id: number, method: string, params: unknown, carried: TraceCarrier | undefined): Promise<void> {
     const handler = this.handlers.get(method);
     let frame: RpcFrame;
     if (!handler) {
       frame = { rpc: "result", id, ok: false, error: { code: "not_found", message: `no method ${method}` } };
+    } else if (UNTRACED.has(method)) {
+      frame = await context.with(ROOT_CONTEXT, () => settle(id, handler, params));
     } else {
-      try {
-        frame = { rpc: "result", id, ok: true, value: await handler(params) };
-      } catch (error) {
-        frame = { rpc: "result", id, ok: false, error: toRpcError(error) };
-      }
+      const parent = extracted(carried);
+      const span = tracer().startSpan(method, { kind: SpanKind.SERVER, attributes: rpcAttributes(method) }, parent);
+      frame = await context.with(trace.setSpan(parent, span), () => settle(id, handler, params));
+      endSpan(span, frame.ok ? undefined : frame.error);
     }
     if (this.closed) return;
     try {
@@ -157,6 +188,32 @@ export class Endpoint {
       this.port.postMessage({ rpc: "result", id, ok: false, error: { code: "internal", message } } satisfies RpcFrame);
     }
   }
+}
+
+/** The result frame of `handler`'s answer to call `id`. */
+async function settle(id: number, handler: Handler, params: unknown): Promise<Extract<RpcFrame, { rpc: "result" }>> {
+  try {
+    return { rpc: "result", id, ok: true, value: await handler(params) };
+  } catch (error) {
+    return { rpc: "result", id, ok: false, error: toRpcError(error) };
+  }
+}
+
+/** The span attributes of a call of `method` across the port. */
+function rpcAttributes(method: string) {
+  return { "rpc.system": "omfp.host", "rpc.method": method };
+}
+
+/** The trace context of `ctx` as a frame carries it; `undefined` without one (telemetry off, no active span). */
+function carrier(ctx: Context): TraceCarrier | undefined {
+  const out: TraceCarrier = {};
+  propagation.inject(ctx, out);
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
+/** The context a frame's trace context names; the root context without one. */
+function extracted(carrier: TraceCarrier | undefined): Context {
+  return carrier === undefined ? ROOT_CONTEXT : propagation.extract(ROOT_CONTEXT, carrier);
 }
 
 /** The error a thrown value becomes on the port. */

@@ -7,7 +7,7 @@
  *
  * `thread.prompt` answers once pi accepted the prompt (it started a run, queued it, or handled it as a command), not
  * when the run ends; a prompt pi refuses fails the call, and a prompt that fails after it was accepted shows as a
- * failed assistant reply.
+ * failed assistant reply. The agent's turns, model requests and tool calls are spans (`telemetry/agent.ts`).
  */
 
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
@@ -30,6 +30,7 @@ import { noteQueued } from "../pi/features/session-ops.ts";
 import { bindThreadSession, createThreadSession } from "../pi/session.ts";
 import { RpcFailure } from "../rpc.ts";
 import { onDrain, serveHost } from "../supervisor.ts";
+import { AgentTelemetry } from "../telemetry/agent.ts";
 
 /** Error code of a prompt pi refused (busy without `behavior`, no model, no credentials). */
 const PROMPT_REFUSED = "omp_error";
@@ -37,6 +38,11 @@ const PROMPT_REFUSED = "omp_error";
 serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   const send = (event: ThreadEventNotice) => endpoint.notify(ThreadNotices.event, event);
   let current: AgentSession | undefined;
+  const telemetry = new AgentTelemetry(
+    init,
+    () => (current?.model === undefined ? undefined : { provider: current.model.provider, id: current.model.id }),
+    () => current?.messages ?? [],
+  );
   const host: ThreadHostContext = {
     init,
     endpoint,
@@ -47,50 +53,65 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
       if (current === undefined) throw new Error("the thread's pi session does not exist yet");
       return current;
     },
+    telemetry,
   };
   const { session, ready } = await createThreadSession(host, THREAD_FEATURES);
   current = session;
   send(historyEvent(ready, session.messages));
   session.subscribe((event) => {
+    telemetry.event(event);
     const forwarded = piEvent(event);
     if (forwarded !== undefined) send(forwarded);
   });
   await bindThreadSession(session, (error) => send(extensionErrorEvent(error)));
   for (const feature of THREAD_FEATURES) await feature.attach?.(host);
-  endpoint.handle(ThreadMethods.prompt, (params) => prompt(session, params as PromptParams, send));
+  endpoint.handle(ThreadMethods.prompt, (params) => prompt(session, params as PromptParams, send, telemetry));
   endpoint.handle(ThreadMethods.abort, async () => {
     await session.abort();
     return null;
   });
   // A stopped thread (stop, archive, delete, restart) ends its commands first: their processes outlive the worker.
+  // A turn the stop cuts then ends, interrupted, so the drain's last export has it.
   onDrain(endpoint, async () => {
     session.abortBash();
     await session.abort();
+    telemetry.interrupt();
   });
   return ready;
 });
 
 /** Starts `params` without waiting for its run; answers once pi accepted it. */
-function prompt(session: AgentSession, params: PromptParams, send: (event: ThreadEvent) => void) {
+function prompt(
+  session: AgentSession,
+  params: PromptParams,
+  send: (event: ThreadEvent) => void,
+  telemetry: AgentTelemetry,
+) {
   const accepted: PromptAccepted = { promptId: crypto.randomUUID() };
   const answer = Promise.withResolvers<PromptAccepted>();
   let started = false;
-  session
-    .prompt(params.text, {
-      source: "rpc",
-      ...(params.images === undefined ? {} : { images: params.images }),
-      ...(params.behavior === undefined ? {} : { streamingBehavior: params.behavior }),
-      preflightResult: (disposition) => {
-        started = true;
-        // pi's queue keeps texts only: a queue edit gives the message its images back.
-        if (disposition === "queued" && params.behavior !== undefined) {
-          noteQueued(session, params.behavior === "steer" ? "steering" : "followUp", params.images);
-        }
-        answer.resolve(disposition === "handled" ? { ...accepted, handled: true } : accepted);
-      },
-    })
+  telemetry
+    .prompt(params.text, () =>
+      session.prompt(params.text, {
+        source: "rpc",
+        ...(params.images === undefined ? {} : { images: params.images }),
+        ...(params.behavior === undefined ? {} : { streamingBehavior: params.behavior }),
+        preflightResult: (disposition) => {
+          started = true;
+          // pi's queue keeps texts only: a queue edit gives the message its images back.
+          if (disposition === "queued" && params.behavior !== undefined) {
+            noteQueued(session, params.behavior === "steer" ? "steering" : "followUp", params.images);
+          }
+          answer.resolve(disposition === "handled" ? { ...accepted, handled: true } : accepted);
+        },
+      }),
+    )
+    // A command runs no turn: nothing settles it.
+    .then(() => telemetry.promptDone(session.isStreaming))
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
+      // A prompt refused while another runs leaves that run's turn alone: what counts is whether pi still streams.
+      telemetry.promptFailed(message, session.isStreaming);
       if (started) send(promptFailureEvent(message));
       else answer.reject(new RpcFailure(PROMPT_REFUSED, message));
     });

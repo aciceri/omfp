@@ -5,7 +5,8 @@
  * (DMN-326), command runs run on the {@link JobEngine} (DMN-327), prompt runs prompt a thread with the prompt's
  * settings (DMN-992, DMN-993), `run` jobs run their code in the workspace host (DMN-991), every run is stored
  * (DMN-330), and each workspace has its `jobs/<id>` topic (DMN-336) and its counts (DMN-335). `jobs.enable` overrides
- * a job's `enabled` in memory (PRT-350).
+ * a job's `enabled` in memory (PRT-350). A prompt run is a `job` span of its own, the prompt's trace inside it, and
+ * counts in `omfp.job.runs` (DMN-1268); command and code runs get theirs from the {@link JobEngine}.
  *
  * Everything runs on the kernel's thread: a step that must not interleave with another runs synchronously, and a
  * job's `starting` mark covers the awaits of a start.
@@ -28,6 +29,7 @@ import type {
   RunInfo,
   RunTrigger,
 } from "@omfp/protocol";
+import { context, type Span, trace } from "@opentelemetry/api";
 import {
   type JobEnded,
   type JobOutput,
@@ -43,11 +45,12 @@ import type { EventLog } from "../../kernel/event-log.ts";
 import { ulid } from "../../kernel/ids.ts";
 import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { tracer } from "../../telemetry/signals.ts";
 import { isApprovalMode, rememberApprovalMode } from "../approvals.ts";
 import { admitMessage } from "../threads.ts";
 import type { Clock } from "./clock.ts";
 import { latestBetween, nextAfter, parseSchedule, type Schedule } from "./cron.ts";
-import { type JobEngine, JobTopic, REPLAY_EVENTS, type RunExit, type VirtualJob } from "./engine.ts";
+import { endJobSpan, type JobEngine, JobTopic, REPLAY_EVENTS, type RunExit, type VirtualJob } from "./engine.ts";
 import type { RunStore } from "./store.ts";
 
 /** A due time the scheduler reaches later than this is missed (DMN-325). */
@@ -818,11 +821,22 @@ export class DeclaredJobs {
     });
     const started: RunInfo = { ...run, threadId: thread.id };
     const outcome = this.#follow(thread);
+    const span = tracer().startSpan("job", {
+      attributes: {
+        "omfp.job.id": run.id,
+        "omfp.workspace.id": space.id,
+        "omfp.job.name": name,
+        "omfp.job.kind": "prompt",
+      },
+    });
     try {
-      await thread.start();
-      if (created) await this.#applySettings(space, name, thread, prompt);
-      await thread.prompt({ text: prompt.text });
+      await context.with(trace.setSpan(context.active(), span), async () => {
+        await thread.start();
+        if (created) await this.#applySettings(space, name, thread, prompt);
+        await thread.prompt({ text: prompt.text });
+      });
     } catch (error) {
+      endJobSpan(span, "failed", toErrorBody(error).message);
       outcome.stop();
       // A thread the run made that cannot start, take the job's settings or its prompt is not kept (DMN-211): a
       // failing job leaves no thread behind per attempt.
@@ -845,7 +859,7 @@ export class DeclaredJobs {
     admitMessage(this.#k, thread, prompt.text);
     if (created && reuse) this.#store.setThread(space.id, name, thread.id);
     this.#register(space, name, started, "prompt", generation);
-    void outcome.ended.then((result) => this.#promptEnded(space, started.id, result));
+    void outcome.ended.then((result) => this.#promptEnded(space, started.id, result, span));
     return started;
   }
 
@@ -912,12 +926,22 @@ export class DeclaredJobs {
   }
 
   /** A prompt run's turn ended (DMN-328): `succeeded`, else `failed` (`killed` when `jobs.kill` aborted it). */
-  #promptEnded(space: Space, runId: string, outcome: PromptOutcome): void {
-    if (this.#closed) return;
+  #promptEnded(space: Space, runId: string, outcome: PromptOutcome, span: Span): void {
+    if (this.#closed) {
+      endJobSpan(span, "killed");
+      return;
+    }
     const killed = space.runs.get(runId)?.kill === "protocol";
-    if (outcome.ok) this.#finish(space, runId, "succeeded", null, undefined);
-    else if (killed) this.#finish(space, runId, "killed", null, undefined);
-    else this.#finish(space, runId, "failed", outcome.reason, undefined);
+    if (outcome.ok) {
+      endJobSpan(span, "exited");
+      this.#finish(space, runId, "succeeded", null, undefined);
+    } else if (killed) {
+      endJobSpan(span, "killed");
+      this.#finish(space, runId, "killed", null, undefined);
+    } else {
+      endJobSpan(span, "failed", outcome.reason);
+      this.#finish(space, runId, "failed", outcome.reason, undefined);
+    }
   }
 
   /** Stops a running run: kills its command, aborts its turn, aborts its code's signal. */

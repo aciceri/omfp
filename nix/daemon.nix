@@ -64,7 +64,7 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     mkdir -p "$out/lib/omfp/ui/packages" "$out/bin"
     cp -a ui/package.json ui/node_modules "$out/lib/omfp/ui/"
-    for package in daemon browser flavor core protocol client kit app; do
+    for package in daemon browser flavor otel core protocol client kit app; do
       cp -a "ui/packages/$package" "$out/lib/omfp/ui/packages/"
     done
     rm -rf "$out/lib/omfp/ui/packages/"*/test "$out/lib/omfp/ui/packages/app/dist"

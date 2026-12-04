@@ -10,6 +10,7 @@ import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { evalFeature } from "../../src/pi/features/eval.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
+import { AgentTelemetry } from "../../src/telemetry/agent.ts";
 import { EVAL_CALL } from "../fixtures/faux-eval.ts";
 import { decodeEvent, PiSandbox, transcript } from "./support.ts";
 
@@ -48,6 +49,11 @@ test("a prompt with a tool call folds into the transcript and the thread settles
     emit: (event) => events.push(event),
     callKernel: () => Promise.reject(new Error("no kernel.call here")),
     session: () => session,
+    telemetry: new AgentTelemetry(
+      sandbox.init(SCRIPT),
+      () => undefined,
+      () => [],
+    ),
   };
   const { session, ready } = await createThreadSession(host, [evalFeature]);
   expect(ready.resumed).toBe(false);

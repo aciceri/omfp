@@ -208,8 +208,8 @@ test("settings: a wrong one throws naming it, and ui, daemon and threads belong 
   });
   expect(errors).toEqual([
     expect.stringMatching(/^settings: .*agents\.maxDepth/),
-    "settings: `ui`, `daemon` and `threads` apply to the whole daemon: declare them in the user's init.ts",
-    "settings: `ui`, `daemon` and `threads` apply to the whole daemon: declare them in the user's init.ts",
+    "settings: `ui`, `daemon`, `threads` and `telemetry` apply to the whole daemon: declare them in the user's init.ts",
+    "settings: `ui`, `daemon`, `threads` and `telemetry` apply to the whole daemon: declare them in the user's init.ts",
   ]);
   // Each declaration is its own: both stay, in declaration order.
   expect((await registry()).settings).toEqual([

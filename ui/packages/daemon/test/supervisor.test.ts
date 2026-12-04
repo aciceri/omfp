@@ -2,8 +2,13 @@
 // the tests await the supervisor's own hooks rather than sleeping.
 
 import { afterEach, expect, test } from "bun:test";
+import { context, trace } from "@opentelemetry/api";
 import { DEADLINE, RpcFailure } from "../src/rpc.ts";
 import { HOST_RESTARTED, Host, type HostExit, type HostSpec } from "../src/supervisor.ts";
+import { telemetryConfig } from "../src/telemetry/config.ts";
+import { TelemetryHub } from "../src/telemetry/hosts.ts";
+import { activeHosts } from "../src/telemetry/signals.ts";
+import { Collector } from "./telemetry/collector.ts";
 
 const hosts: Host[] = [];
 
@@ -215,4 +220,100 @@ test("a start a stop cancels while the previous worker drains fails, and so does
   expect(started).toBe(1);
   await host.start();
   expect(started).toBe(2);
+});
+
+// spec: DMN-1264
+test("with telemetry, a host's start, failure, restart and stop are spans, and it exports before it goes", async () => {
+  const collector = new Collector();
+  const hub = new TelemetryHub(() => {});
+  try {
+    await hub.set(telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json" }));
+    const { host, starts, exits } = supervised({ name: "thread/lifecycle", heartbeatMs: 500, telemetry: hub });
+    const before = activeHosts.get("thread") ?? 0;
+    // A first start belongs to the trace of whatever started it.
+    const outer = trace.getTracer("test").startSpan("outer");
+    await context.with(trace.setSpan(context.active(), outer), () => host.start());
+    outer.end();
+    await starts.next();
+    expect(activeHosts.get("thread")).toBe(before + 1);
+    expect(await host.call("throwTop", null)).toBe("throwing soon");
+    expect((await exits.next()).willRestart).toBe(true);
+    await starts.next();
+    expect(activeHosts.get("thread")).toBe(before + 1);
+    host.stop();
+    expect(activeHosts.get("thread")).toBe(before);
+    // Stopped twice: the second stop has no worker left to export; a host never started is no span either.
+    host.stop();
+    supervised({ name: "thread/never", telemetry: hub }).host.stop();
+    await hub.flushHosts();
+    await hub.shutdown();
+
+    expect(collector.spans.filter((span) => span.attributes["omfp.host"] === "thread/never")).toEqual([]);
+
+    const ours = collector.spans.filter((span) => span.attributes["omfp.host"] === "thread/lifecycle");
+    const [first, second] = ours.filter((span) => span.name === "host.start");
+    const exit = ours.find((span) => span.name === "host.exit");
+    expect(first?.attributes).toMatchObject({ "omfp.host.kind": "thread", "omfp.host.restart": false });
+    expect(first?.links).toEqual([]);
+    expect(first?.parentSpanId).toBe(outer.spanContext().spanId);
+    expect(exit?.attributes).toMatchObject({ "omfp.host.exit_reason": "error", "omfp.host.will_restart": true });
+    expect(exit?.status).toBe(2);
+    expect(second?.attributes["omfp.host.restart"]).toBe(true);
+    expect(second?.links).toEqual([{ traceId: exit?.traceId ?? "", spanId: exit?.spanId ?? "" }]);
+    expect(second?.traceId).not.toBe(exit?.traceId);
+    expect(ours.filter((span) => span.name === "host.stop").length).toBe(1);
+    // The restarted worker got the configuration before its `init`, and exported its spans before it was terminated;
+    // what the crashed one still held went with it.
+    const inWorker = collector.spans.filter((span) => span.resource["omfp.host"] === "thread/lifecycle");
+    expect(inWorker.filter((span) => span.name === "init" && span.kind === 2).length).toBe(1);
+    const active = collector.metrics.filter((metric) => metric.name === "omfp.hosts.active");
+    expect(active.flatMap((metric) => metric.points)).toContainEqual({ "omfp.host.kind": "thread" });
+    expect(collector.metrics.find((metric) => metric.name === "omfp.errors")?.points).toContainEqual({
+      "omfp.error.kind": "host",
+      "error.type": "error",
+    });
+  } finally {
+    await hub.shutdown();
+    collector.stop();
+  }
+});
+
+// spec: DMN-1264
+test("without telemetry a stopped host goes at once and nothing waits for it", async () => {
+  const hub = new TelemetryHub(() => {});
+  const { host, starts } = supervised({ telemetry: hub });
+  await host.start();
+  await starts.next();
+  host.stop();
+  await hub.flushHosts();
+  expect(host.state).toBe("stopped");
+  await expect(host.call("echo", 1)).resolves.toBe(1);
+});
+
+// spec: DMN-1264
+test("with telemetry, a stopped host drains, then exports what it holds, before its worker goes", async () => {
+  const collector = new Collector();
+  const hub = new TelemetryHub(() => {});
+  try {
+    await hub.set(telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json", signals: ["traces"] }));
+    const late: unknown[] = [];
+    const host = new Host(spec({ name: "thread/drain", deadlineMs: 5_000, telemetry: hub }), {
+      attach: (endpoint) => endpoint.onNotice("late", (payload) => late.push(payload)),
+    });
+    hosts.push(host);
+    await host.start();
+    await host.call("drainSlowly", 200);
+    const stopping = performance.now();
+    await host.stop();
+    // The drain ran to its end first; the export followed it, still before the worker went.
+    expect(performance.now() - stopping).toBeGreaterThanOrEqual(190);
+    expect(late).toEqual([]);
+    await hub.flushHosts();
+    await hub.shutdown();
+    const inWorker = collector.spans.filter((span) => span.resource["omfp.host"] === "thread/drain");
+    expect(inWorker.map((span) => span.name).sort()).toEqual(["drainSlowly", "init"]);
+  } finally {
+    await hub.shutdown();
+    collector.stop();
+  }
 });

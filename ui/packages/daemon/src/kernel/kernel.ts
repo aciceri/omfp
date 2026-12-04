@@ -13,6 +13,8 @@ import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
 import { type KernelCall, KernelMethodsForHosts, type ModelChoice, type ThreadInit } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
+import { TelemetryHub } from "../telemetry/hosts.ts";
+import { emitLog, Severity } from "../telemetry/signals.ts";
 import type {
   CallContext,
   Feature,
@@ -102,6 +104,8 @@ export class Kernel implements KernelContext {
   readonly workspaces: WorkspaceRegistry;
   readonly user: UserHostRuntime;
   readonly hosts = new HostHandlerTable();
+  /** The telemetry of the kernel and its hosts (DMN-1260); export failures go to the daemon's log only. */
+  readonly telemetry = new TelemetryHub((line) => this.config.log(line));
   readonly paths: KernelPaths;
   readonly options: Readonly<DaemonOptions>;
   readonly #store: Store;
@@ -141,7 +145,8 @@ export class Kernel implements KernelContext {
       timing: config.timing,
       dataDir: config.paths.dataDir,
       handlers: this.hosts,
-      log: config.log,
+      log: (line) => this.log(line),
+      telemetry: this.telemetry,
     });
     this.#loadWorkspaces(Date.now());
     for (const row of this.#store.threads()) {
@@ -156,8 +161,10 @@ export class Kernel implements KernelContext {
     this.methods.define("windows.answer", (params, call) => this.windows.answer(params, call));
   }
 
+  /** Writes `line` to the daemon's log and, with telemetry on, as a log record in the active span (DMN-1265). */
   log(line: string): void {
     this.config.log(line);
+    emitLog(line, Severity.warn);
   }
 
   onStop(listener: () => void | Promise<void>): void {
@@ -178,8 +185,9 @@ export class Kernel implements KernelContext {
 
   /**
    * Tells the plugin hosts (`daemon/stopping`, waited for {@link STOPPING_MS} at most) and the features (one that
-   * fails is only logged), then terminates every host, threads refusing to start again, waits for what the features'
-   * stops returned (their processes ending) and closes the store.
+   * fails is only logged), then terminates every host (each first exports its telemetry), threads refusing to start
+   * again, waits for what the features' stops returned (their processes ending) and for the hosts' last exports, closes
+   * the store and exports the kernel's own telemetry.
    */
   async stop(): Promise<void> {
     this.#started = false;
@@ -201,8 +209,9 @@ export class Kernel implements KernelContext {
     for (const thread of this.#threads.values()) pending.push(thread.close());
     this.user.stop();
     for (const workspace of this.#workspaces.values()) workspace.host.stop();
-    await Promise.all(pending);
+    await Promise.all([...pending, this.telemetry.flushHosts()]);
     this.#store.close();
+    await this.telemetry.shutdown();
   }
 
   /**
@@ -242,7 +251,8 @@ export class Kernel implements KernelContext {
       timing: this.config.timing,
       dataDir: this.paths.dataDir,
       userInit: this.paths.userInit,
-      log: this.config.log,
+      log: (line) => this.log(line),
+      telemetry: this.telemetry,
       handlers: this.hosts,
       notice: (from, name, payload) => {
         for (const listener of [...this.#noticeListeners]) listener(from, name, payload);
@@ -292,7 +302,8 @@ export class Kernel implements KernelContext {
       entry: this.config.threadHost,
       timing: this.config.timing,
       workspace,
-      log: this.config.log,
+      log: (line) => this.log(line),
+      telemetry: this.telemetry,
       now: () => this.options.clock?.now() ?? Date.now(),
       parts: (thread) => Object.assign({}, ...this.#summaryParts.map((part) => part(thread))),
       initParts: (thread) => Object.assign({}, ...this.#initParts.map((part) => part(thread))),

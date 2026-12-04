@@ -10,6 +10,7 @@ import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { mcpFeature } from "../../src/pi/features/mcp.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
+import { AgentTelemetry } from "../../src/telemetry/agent.ts";
 import { PiSandbox, summary } from "../thread/support.ts";
 import { FIXTURE, writeMcpConfig } from "./support.ts";
 
@@ -38,6 +39,11 @@ async function started(): Promise<{ session: AgentSession; kernel: Endpoint; tra
     emit: () => {},
     callKernel: () => Promise.reject(new Error("no kernel.call here")),
     session: () => created,
+    telemetry: new AgentTelemetry(
+      sandbox.init(SCRIPT),
+      () => undefined,
+      () => [],
+    ),
   };
   const { session: created, ready } = await createThreadSession(host, [mcpFeature]);
   session = created;

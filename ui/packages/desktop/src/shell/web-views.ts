@@ -108,12 +108,28 @@ export class Host {
     this.window = window;
     this.origin = origin;
     this.accent = accent;
-    const id = window.webContents.id;
+    const contents = window.webContents;
+    const id = contents.id;
     hosts.set(id, this);
-    window.webContents.once("destroyed", () => {
+    // A new document of the window (a reload, `:app`, the page back after a crash) has none of the placeholders its
+    // popups were waiting for or placed over: they close with the old one.
+    contents.on("did-navigate", () => this.#closePopups());
+    contents.on("render-process-gone", () => this.#closePopups());
+    contents.once("destroyed", () => {
       hosts.delete(id);
-      for (const popup of [...this.#waiting.values(), ...this.#placed.values()]) closePopup(popup);
+      this.#closePopups();
     });
+  }
+
+  #closePopups(): void {
+    const popups = [...this.#waiting.values(), ...this.#placed.values()];
+    this.#waiting.clear();
+    this.#placed.clear();
+    this.#captured.clear();
+    for (const popup of popups) {
+      popup.view.setVisible(false);
+      closePopup(popup);
+    }
   }
 
   /** Calls the window's script: `__omfpWebViews[name](...args)`. */

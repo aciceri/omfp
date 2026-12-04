@@ -502,3 +502,17 @@ test("a daemon's relay shows only the pages of the windows on that daemon", asyn
     await other.stop();
   }
 }, 60_000);
+
+// spec: UI-698
+test("a popup closes with the window's document: a reload leaves none over the new page", async () => {
+  const page = await guest();
+  const mark = (await log()).length;
+  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await logged("popup-navigate", ends("url", "/two"), mark);
+  page.close();
+  const popupPage = async () =>
+    (await targets()).some((target) => target.type === "page" && target.url.endsWith("/two"));
+  expect(await popupPage()).toBe(true);
+  await window.send("Page.reload");
+  await until("no popup page", async () => !(await popupPage()));
+}, 60_000);

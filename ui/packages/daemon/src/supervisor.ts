@@ -186,6 +186,7 @@ export class Host {
     if (draining === undefined || worker === undefined) return Promise.resolve();
     const { promise: drained, resolve } = Promise.withResolvers<void>();
     draining.onNotice(DRAINED, () => resolve());
+    // A host that does not drain in time is terminated all the same.
     const gone = deadline(drained, this.spec.deadlineMs, `${this.spec.name} did not drain`)
       .catch(() => {})
       .finally(() => worker.terminate());
@@ -292,7 +293,7 @@ export class Host {
     context.with(trace.setSpan(ROOT_CONTEXT, span), () => this.hooks.exited?.(exit, willRestart));
     if (!willRestart) return;
     this.restarts.push(now);
-    // Whoever waits on `starting` sees this restart's outcome; nobody else has to.
+    // Whoever waits on `starting` sees this restart's outcome; nobody else has to: a failure is logged by `exited`.
     this.track(this.spawn({ context: span.spanContext() })).catch(() => {});
   }
 
@@ -358,7 +359,7 @@ export function onDrain(endpoint: Endpoint, drain: () => unknown): void {
   endpoint.onNotice(DRAIN, () => {
     void Promise.resolve()
       .then(drain)
-      .catch(() => {})
+      .catch((error: unknown) => console.warn(`draining failed: ${String(error)}`))
       .then(flushTelemetry)
       .finally(() => endpoint.notify(DRAINED, null));
   });

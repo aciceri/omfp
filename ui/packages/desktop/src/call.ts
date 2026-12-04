@@ -213,6 +213,7 @@ export async function call(
     }
     const limit = timeoutMs(parsed.values.get("timeout"));
     const { promise: deadline, reject } = Promise.withResolvers<never>();
+    // Only raced below: without the race a timeout must not be an unhandled rejection.
     deadline.catch(() => {});
     if (limit !== undefined) {
       timer = setTimeout(

@@ -8,6 +8,7 @@
  */
 
 import type { ThreadState } from "@omfp/core";
+import { isObject as isObj } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 
 const text = strings.shell.debug;
@@ -80,10 +81,6 @@ const EXECUTION_ACTIONS: Readonly<Record<string, true>> = {
 };
 
 type Obj = Readonly<Record<string, unknown>>;
-
-function isObj(value: unknown): value is Obj {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function str(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;

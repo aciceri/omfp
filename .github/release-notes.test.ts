@@ -22,16 +22,17 @@ async function notes(changelog: string, tag: string) {
   }
 }
 
-/** The macOS install line every release's notes start with (ENV-066). */
+/** The install line every release's notes start with (ENV-072). */
 function install(tag: string): string {
   return (
-    `**macOS: install with \`curl -fsSL https://github.com/aciceri/omfp/releases/download/${tag}/install.sh | sh\`.** ` +
-    "Prefer it to the `.dmg`: the app is not notarized, so macOS opens a `.dmg` downloaded with a browser only after " +
-    "System Settings → Privacy & Security → Open Anyway.\n"
+    "**Linux (x86_64) and macOS (Apple silicon): install with " +
+    `\`curl -fsSL https://github.com/aciceri/omfp/releases/download/${tag}/install.sh | sh\`.** ` +
+    "On macOS prefer it to the `.dmg`: the app is not notarized, so macOS opens a `.dmg` downloaded with a browser " +
+    "only after System Settings → Privacy & Security → Open Anyway.\n"
   );
 }
 
-// spec: ENV-060, ENV-070
+// spec: ENV-072
 test("release notes include only the exact tagged version, preserving Markdown", async () => {
   const body = "\n### Added\n\n- Open **PDFs**.\n\n### Fixed\n\n- Keep unsaved edits.\n\n";
   const result = await notes(
@@ -42,14 +43,14 @@ test("release notes include only the exact tagged version, preserving Markdown",
   expect(result.stdout).toBe(install("v0.1.0") + body);
 });
 
-// spec: ENV-060
+// spec: ENV-072
 test("a prerelease at EOF works without a final newline or git history", async () => {
   const result = await notes("# Changelog\n\n## 0.2.0-rc.1 — 2026-11-14\n\n- Preview.", "v0.2.0-rc.1");
   expect(result.code).toBe(0);
   expect(result.stdout).toBe(`${install("v0.2.0-rc.1")}\n- Preview.\n`);
 });
 
-// spec: ENV-060
+// spec: ENV-072
 test("missing, undated and empty releases fail without publishing notes", async () => {
   for (const section of [
     "## Unreleased\n\n- Future work.\n\n## 0.1.01 — 2026-11-14\n\n- Not this version.\n",

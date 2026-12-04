@@ -59,3 +59,16 @@ test("a terminal's Ctrl+C reaches the daemon once, through `omfp daemon`", async
   expect(await line((text) => text.startsWith("TERM"))).toBe("TERM 1");
   expect(await exited.promise).toBe(0);
 });
+
+test("a packaged Electron runs the shell as its own app, given no app folder", async () => {
+  const { shellCommand } = await import("../../src/cli.ts");
+  const folder = resolve(import.meta.dir, "../..");
+  expect(shellCommand("desktop", ["--view", "x"], { OMFP_ELECTRON: "/e/electron" })).toEqual([
+    "/e/electron",
+    [folder, "desktop", "--view", "x"],
+  ]);
+  expect(
+    shellCommand("tray", ["--listen", "127.0.0.1:0"], { OMFP_ELECTRON: "/e/omfp", OMFP_ELECTRON_PACKAGED: "1" }),
+  ).toEqual(["/e/omfp", ["tray", "--listen", "127.0.0.1:0"]]);
+  expect(shellCommand("desktop", [], {})).toEqual(["electron", [folder, "desktop"]]);
+});

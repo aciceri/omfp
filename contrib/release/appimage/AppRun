@@ -1,0 +1,30 @@
+#!/bin/sh
+# The AppImage's entry (package-appimage.sh): the `omfp` command of the tree in usr/lib/omfp, `omfp desktop` when
+# started without arguments (from a file manager or the desktop entry). The AppImage stays mounted only while this
+# runs, so after `omfp desktop` it waits while a process started from the AppImage still runs (the daemon and its
+# tray, which `omfp desktop` starts in the background and which outlive the window). POSIX sh, ASCII.
+set -eu
+
+here=${APPDIR:-$(cd "$(dirname "$0")" && pwd -P)}
+omfp=$here/usr/lib/omfp/bin/omfp
+[ "$#" -gt 0 ] || set -- desktop
+[ "$1" = desktop ] || exec "$omfp" "$@"
+
+# Whether another process runs a program of the AppImage.
+from_here() {
+    for exe in /proc/[0-9]*/exe; do
+        [ "$exe" = "/proc/$$/exe" ] && continue
+        case $(readlink "$exe" 2> /dev/null || true) in
+            "$here"/*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+status=0
+"$omfp" "$@" || status=$?
+if from_here; then
+    echo "omfp: the daemon started from this AppImage runs on; this process keeps the AppImage mounted until it stops" >&2
+    while from_here; do sleep 5; done
+fi
+exit "$status"

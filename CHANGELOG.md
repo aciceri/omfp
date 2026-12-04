@@ -11,6 +11,16 @@ The version's section is also the source of the GitHub release notes.
 
 - `agents.queue` in `ctx.settings` sets how the messages you queue while the agent works go in:
   `{ steering?, followUp? }`, each `all` or `one-at-a-time`.
+- A turn cut by the daemon being killed or crashing (rather than stopped) is now marked interrupted too: after the
+  restart the chat shows the interrupted-turn notice with Resume, and `ThreadSummary.interruptedAt` is set, as after a
+  daemon stop.
+- Downloads without Nix again, built for every release: a Linux x86_64 tarball (the daemon and the web UI), a Linux
+  AppImage and a Flatpak with the desktop window, and `omfp.app` for macOS on Apple silicon (`.dmg` and `.zip`, signed
+  ad-hoc, not notarized), each with Bun, the daemon, the web UI and the fd and ripgrep pi's tools need. The release's
+  installer, `curl -fsSL https://github.com/aciceri/omfp/releases/latest/download/install.sh | sh`,
+  installs the tarball under `~/.local` on Linux and the app on macOS, checked against the release's `SHA256SUMS`,
+  and updates them when run again. The Flatpak's daemon runs on the host, so the agents' commands use your tools and
+  repositories.
 - The `:` line lists the commands pi announces for the selected thread (its extensions' commands, prompt templates
   and skills) as `:/<name>`, and the phone's *Commands* shows them under *pi's commands*. Running one puts `/<name>`
   at the start of the composer, before what you typed, for you to send.

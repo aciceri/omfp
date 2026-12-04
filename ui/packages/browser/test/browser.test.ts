@@ -1,6 +1,7 @@
-// `@omfp/browser` against a headless Chromium (skipped without one on PATH) and a page this test serves on loopback:
-// the tool's actions, the plugin's lazy start and its cleanup, attaching to a Chromium started elsewhere, the plugin
-// without any Chromium, and the tool through a faux-model thread of a real daemon.
+// `@omfp/browser` against a headless Chromium (the dev shell's on Linux; elsewhere one on PATH, skipped without) and
+// a page this test serves on loopback: the tool's actions, the plugin's lazy start and its cleanup, attaching to a
+// Chromium started elsewhere, the plugin without any Chromium, and the tool through a faux-model thread of a real
+// daemon.
 
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { type ChildProcess, spawn } from "node:child_process";
@@ -16,6 +17,8 @@ import { ACTIONS } from "../src/tool.ts";
 import type { TabInfo } from "../src/widget/tab.ts";
 
 const chromium = findChromium();
+/** Off Linux the dev shell has no Chromium: the tests needing one skip there without one. On Linux they always run. */
+const noChromium = chromium === undefined && process.platform !== "linux";
 
 const PAGES: Record<string, string> = {
   "/": `<!doctype html><title>Fixture</title><h1>Hello</h1><a href="/next">Next page</a>
@@ -142,8 +145,9 @@ test("without a Chromium the plugin declares nothing and logs one warning", () =
   }
 });
 
-describe.skipIf(chromium === undefined)("with Chromium", () => {
+describe.skipIf(noChromium)("with Chromium", () => {
   // spec: AGT-417, AGT-418, AGT-419
+  // spec-platform: linux
   test("the tool opens, clicks, types, presses, evaluates and screenshots; dispose ends the browser", async () => {
     const before = startedChromiums();
     const plugin = applied({ headless: true });
@@ -206,6 +210,7 @@ describe.skipIf(chromium === undefined)("with Chromium", () => {
   }, 60_000);
 
   // spec: AGT-419
+  // spec-platform: linux
   test("attached to a running Chromium, the plugin closes only its own tabs and leaves the browser running", async () => {
     const profile = mkdtempSync(join(tmpdir(), "omfp-cdp-attach-"));
     const own: ChildProcess = spawn(
@@ -252,6 +257,7 @@ describe.skipIf(chromium === undefined)("with Chromium", () => {
   }, 60_000);
 
   // spec: AGT-418, AGT-419
+  // spec-platform: linux
   test("a thread's agent drives the browser of an init file's plugin; the daemon's stop ends it", async () => {
     const before = startedChromiums();
     const a = await agents({

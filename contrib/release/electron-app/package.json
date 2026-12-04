@@ -1,0 +1,10 @@
+{
+  "name": "omfp",
+  "productName": "omfp",
+  "version": "@VERSION@",
+  "description": "The omfp desktop shell",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs"
+}

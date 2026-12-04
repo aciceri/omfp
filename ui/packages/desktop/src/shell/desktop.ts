@@ -173,7 +173,9 @@ class Windows {
     });
     // The keys go to the page from the start.
     contents.on("did-finish-load", () => contents.focus());
-    contents.on("render-process-gone", () => window.loadURL(home).catch(() => {}));
+    contents.on("render-process-gone", () =>
+      window.loadURL(home).catch((error: unknown) => note(`omfp desktop: cannot reload the window: ${String(error)}`)),
+    );
     const shown: Shown = { owner, daemon: spec.daemon, host, code: 0 };
     this.#shown.set(window, shown);
     window.on("closed", () => {
@@ -315,7 +317,9 @@ function smokeCheck(window: BrowserWindow, smoke: SmokeWait, ready: (state: stri
         window.close();
         return;
       }
-    } catch {}
+    } catch {
+      // The page is not there yet (loading, reloading): the next poll asks again, until the deadline.
+    }
     if (Date.now() > deadline) {
       note(`omfp desktop: the shell was not ready: ${last}`);
       fail();

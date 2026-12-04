@@ -2,7 +2,8 @@
  * Requirement traceability (TST-040, TST-114), the TypeScript port of `cargo xtask spec-trace` for `docs/specs`:
  * every requirement ID a spec's table defines must be cited with `spec: <ID>` by a test or recipe that runs, and
  * every cited ID must be defined. A citation in a TypeScript file counts only inside a comment, never inside a string
- * literal. Citations of `.skip`/`.todo` tests, of justfile recipes `just ci` does not run and of justfile comments
+ * literal. An ID defined by more than one row is an error (TST-122). Citations of `.skip`/`.todo` tests, of tests
+ * skipped on a condition (`.skipIf`) without a `spec-platform:` line (TST-123), of justfile recipes `just ci` does not run and of justfile comments
  * outside any recipe are listed apart and count as none. An ID the specs' README lists as retired may be neither
  * defined nor cited. Sources (files under a `src/` folder) may name requirements anywhere, in comments, method
  * descriptions or other strings (`(TST-040)`), without citing them: each one named must be defined and not retired,
@@ -25,6 +26,23 @@ export function definedIds(markdown: string): string[] {
   return [...markdown.matchAll(new RegExp(String.raw`^\|\s*(${REQUIREMENT})\s*\|`, "gm"))].map(
     (match) => match[1] ?? "",
   );
+}
+
+/**
+ * The requirement IDs more than one table row of the specs defines, each with its places (`file:line`): `files` are
+ * the specs' names and contents. An ID means one behavior, so a second row needs an ID of its own (TST-122).
+ */
+export function duplicateDefinitions(files: [string, string][]): string[] {
+  const places = new Map<string, string[]>();
+  for (const [name, markdown] of files) {
+    for (const [index, line] of markdown.split("\n").entries()) {
+      for (const id of definedIds(line)) places.set(id, [...(places.get(id) ?? []), `${name}:${index + 1}`]);
+    }
+  }
+  return [...places]
+    .filter(([, where]) => where.length > 1)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([id, where]) => `${id} is defined more than once: ${where.join(", ")}`);
 }
 
 /** Requirement IDs cited in `text` through `spec: ID[, ID…]`. */
@@ -57,32 +75,97 @@ export function retiredIds(markdown: string): string[] {
   return retired;
 }
 
-/** Starts of a TypeScript test that never runs. */
-const SKIPPED = ["test.skip(", "it.skip(", "describe.skip(", "test.todo(", "it.todo("];
+/** How a test runs: always, never (`.skip`/`.todo`), or unless a condition holds (`.skipIf`/`.if`/`.todoIf`). */
+type Runs = "always" | "never" | "conditional";
+
+/** What a test or suite is declared through: `test.skip`, `describe.skipIf()` (called with its condition), … */
+function runsOf(callee: string, aliases: Map<string, Runs>): Runs {
+  const alias = aliases.get(callee.replace(/\(\)$/, ""));
+  if (alias !== undefined && callee.endsWith("()") === false) return alias;
+  if (/^(?:test|it|describe)\.(?:skip|todo)$/.test(callee)) return "never";
+  if (/^(?:test|it|describe)\.(?:skipIf|if|todoIf)\(\)$/.test(callee)) return "conditional";
+  return "always";
+}
+
+const worst = (a: Runs, b: Runs): Runs => (a === "never" || b === "never" ? "never" : a === "always" ? b : a);
+
+/** The platforms a `spec-platform:` line may name: values of `process.platform` CI runs the tests on. */
+const PLATFORMS = new Set(["linux", "darwin"]);
 
 /**
- * Requirement IDs cited in the comments of TypeScript `source`: `run`, and `ignored` for those whose test right under
- * the citation (other comment lines between) is `.skip`/`.todo`.
+ * Requirement IDs cited in the comments of TypeScript `source`: `run`; `ignored` for those whose test right under the
+ * citation (other comment lines between), or whose enclosing `describe`, is `.skip`/`.todo`; `conditional` for those
+ * declared through `.skipIf`/`.if`/`.todoIf` (or a name bound to one, `const onBus = test.skipIf(…)`), which may skip
+ * where CI runs them (TST-123). A `// spec-platform: linux` (or `darwin`) line in the citation's comment block states
+ * that the condition only skips the test off that platform, where CI runs it: such a citation counts as run.
  */
-export function sourceCitations(source: string): { run: string[]; ignored: string[] } {
+export function sourceCitations(source: string): { run: string[]; ignored: string[]; conditional: string[] } {
   const lines = source.split("\n");
   const line = lineOf(source);
+  const tokens = tokenize(source);
+  const text = (index: number) => {
+    const token = tokens[index];
+    return token === undefined ? "" : source.slice(token.start, token.end);
+  };
+  const aliases = new Map<string, Runs>();
+  for (const match of source.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*((?:test|it|describe)\.\w+)\s*(\()?/g)) {
+    const runs = runsOf(`${match[2]}${match[3] === undefined ? "" : "()"}`, new Map());
+    if (runs !== "always") aliases.set(match[1] ?? "", runs);
+  }
+  /** The open parentheses: how the call each belongs to runs. */
+  const open: Runs[] = [];
+  /** The callee of each open parenthesis, and of the last one closed (for `describe.skipIf(…)(…)`). */
+  const callees: string[] = [];
+  let closed = { at: -1, callee: "" };
   const run: string[] = [];
   const ignored: string[] = [];
-  for (const token of tokenize(source)) {
+  const conditional: string[] = [];
+  for (const [index, token] of tokens.entries()) {
+    const value = text(index);
+    if (token.kind === "punct" && value === "(") {
+      let callee = "";
+      if (closed.at === index - 1) callee = `${closed.callee}()`;
+      else {
+        for (let back = index - 1; tokens[back]?.kind === "name"; back -= 2) {
+          callee = callee === "" ? text(back) : `${text(back)}.${callee}`;
+          if (text(back - 1) !== ".") break;
+        }
+      }
+      callees.push(callee);
+      open.push(runsOf(callee, aliases));
+      continue;
+    }
+    if (token.kind === "punct" && value === ")") {
+      if (open.length === 0) continue;
+      open.pop();
+      closed = { at: index, callee: callees.pop() ?? "" };
+      continue;
+    }
     if (token.kind !== "comment") continue;
-    const ids = citedIds(source.slice(token.start, token.end));
+    const ids = citedIds(value);
     if (ids.length === 0) continue;
-    let neverRuns = false;
-    for (const next of lines.slice(line(token.end))) {
+    let runs = open.reduce(worst, "always");
+    const block: string[] = [];
+    for (let above = line(token.start) - 2; lines[above]?.trim().startsWith("//"); above--)
+      block.push(lines[above] ?? "");
+    for (const next of lines.slice(line(token.start) - 1)) {
       const code = next.trim();
-      if (code.startsWith("//")) continue;
-      neverRuns = SKIPPED.some((start) => code.startsWith(start));
+      if (code.startsWith("//")) {
+        block.push(code);
+        continue;
+      }
+      const callee = /^([\w$]+(?:\.[\w$]+)*)\s*\(/.exec(code)?.[1] ?? "";
+      const called = /^[\w$.]+\s*\([^()]*\)\s*\(/.test(code) ? `${callee}()` : callee;
+      runs = worst(runs, runsOf(called, aliases));
       break;
     }
-    (neverRuns ? ignored : run).push(...ids);
+    const platform = block.some((comment) =>
+      [...comment.matchAll(/spec-platform:\s*(\w+)/g)].some((match) => PLATFORMS.has(match[1] ?? "")),
+    );
+    if (runs === "conditional" && platform) runs = "always";
+    ({ always: run, never: ignored, conditional })[runs].push(...ids);
   }
-  return { run, ignored };
+  return { run, ignored, conditional };
 }
 
 /** Requirement IDs named anywhere in `text` (comments, strings, code), each once, in order. */
@@ -216,7 +299,7 @@ export type Citations = Map<string, Set<string>>;
 /** Result of tracing: which files cite each requirement, and what is wrong. */
 export interface Report {
   citations: Citations;
-  /** Citations that are no coverage: tests that never run, recipes `just ci` does not run (TST-114). */
+  /** Citations that are no coverage: tests that never or not surely run, recipes `just ci` does not run (TST-114). */
   notRun: Citations;
   errors: string[];
 }
@@ -303,8 +386,12 @@ export function run(root: string, specs: string, scan: string[]): Report {
   const directory = resolve(root, specs);
   const defined = new Set<string>();
   let retired: string[] = [];
-  for (const name of readdirSync(directory).filter((name) => name.endsWith(".md"))) {
+  const documents: [string, string][] = [];
+  for (const name of readdirSync(directory)
+    .filter((name) => name.endsWith(".md"))
+    .sort()) {
     const markdown = readFileSync(join(directory, name), "utf8");
+    documents.push([name, markdown]);
     for (const id of definedIds(markdown)) defined.add(id);
     if (name === "README.md") retired = retiredIds(markdown);
   }
@@ -322,9 +409,12 @@ export function run(root: string, specs: string, scan: string[]): Report {
       const cited = sourceCitations(source);
       for (const id of cited.run) add(citations, id, file);
       for (const id of cited.ignored) add(notRun, id, `${file} (a test that never runs)`);
+      for (const id of cited.conditional) add(notRun, id, `${file} (a test skipped on a condition, no spec-platform)`);
     }
   }
-  return trace(defined, citations, notRun, new Set(retired), mentions);
+  const report = trace(defined, citations, notRun, new Set(retired), mentions);
+  report.errors.unshift(...duplicateDefinitions(documents));
+  return report;
 }
 
 if (import.meta.main) {

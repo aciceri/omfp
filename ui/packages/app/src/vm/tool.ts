@@ -69,7 +69,7 @@ export interface ToolCard {
   readonly images: readonly CardImage[];
   /** The specialized view of the tool (`generic` for the fallback card). */
   readonly view: ToolView;
-  /** The calls the tool made itself (a `codemode` script's), in call order, each a card of its own (UI-1064). */
+  /** The calls the tool made itself (a `codemode` script's), in call order, each a card of its own (UI-1162). */
   readonly nested: readonly ToolCard[];
 }
 
@@ -89,7 +89,7 @@ const RECORDED_STATUS: Readonly<Record<string, CardStatus>> = {
 /**
  * The cards of the calls a tool result records (pi's `nestedCalls { calls, complete }`, kept with the session): what a
  * call shows once no run of it is known (a restarted daemon): its tool, arguments, status, duration and error
- * (UI-1064).
+ * (UI-1162).
  */
 function recordedCalls(result: ToolResultMessage | undefined): readonly ToolCard[] {
   const record = result?.nestedCalls;
@@ -137,7 +137,7 @@ export type Turn = "open" | "latest" | "past";
 
 /**
  * Failed cards, live file mutations (an `edit`, a `write`, a widget mount's code) and live `codemode` scripts start
- * open; successful history starts collapsed (UI-052, UI-695, UI-1063). A card of `omfp_card` is open while it runs and
+ * open; successful history starts collapsed (UI-052, UI-695, UI-1161). A card of `omfp_card` is open while it runs and
  * while no user message follows its message (`turn` not `past`); a waiting card only while its thread still works on
  * that turn (`open`), so an answered question makes way (UI-922). Otherwise collapsed, failed or not.
  */

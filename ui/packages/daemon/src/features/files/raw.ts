@@ -63,7 +63,9 @@ export function contentType(path: string, start: Uint8Array): string {
       // A character cut at the end of the sniffed bytes still reads as text.
       new TextDecoder("utf-8", { fatal: true }).decode(start, { stream: true });
       return "text/plain; charset=utf-8";
-    } catch {}
+    } catch {
+      // No UTF-8: the bytes are served as bytes.
+    }
   }
   return "application/octet-stream";
 }

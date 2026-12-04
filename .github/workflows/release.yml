@@ -1,11 +1,14 @@
-# ENV-060: a pushed tag `v<version>` (the workspace version, ui/package.json) drafts a GitHub release with its notes
-# from CHANGELOG.md; publishing it stays a human step. The downloads without Nix (the Electron shell's AppImage,
-# Flatpak and dmg) are not built yet: Nix (`omfp`, `omfp-headless`) is the way to install.
+# ENV-071: the downloads without Nix (docs/specs/01-dev-environment.md, "Release packages"). A pushed tag `v<version>`
+# (the workspace version, ui/package.json) builds them in the dev shell, one recipe each (`just package-linux`, `just
+# package-appimage`, `just package-flatpak`, `just package-macos`), and attaches them, with the release's install.sh,
+# their SHA256SUMS and notes from CHANGELOG.md (ENV-072), to a draft GitHub release; publishing it stays a human step.
+# Run by hand (workflow_dispatch, on any branch) it is a dry run: the packages are the run's artifacts, no release.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,26 +17,96 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # On a tag the packages check that it names the workspace version (contrib/release/lib.sh).
+  OMFP_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+
 jobs:
+  linux:
+    name: Linux x86_64 (tarball, install.sh)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/dev-shell
+        with:
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - run: nix develop -c just package-linux
+      - uses: actions/upload-artifact@v7
+        with:
+          name: omfp-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+
+  appimage:
+    name: Linux x86_64 (AppImage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/dev-shell
+        with:
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - run: nix develop -c just package-appimage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: omfp-linux-x86_64-appimage
+          path: dist/
+          if-no-files-found: error
+
+  flatpak:
+    name: Linux x86_64 (Flatpak)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/dev-shell
+        with:
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - run: nix develop -c just package-flatpak
+      - uses: actions/upload-artifact@v7
+        with:
+          name: omfp-linux-x86_64-flatpak
+          path: dist/
+          if-no-files-found: error
+
+  macos:
+    name: macOS arm64 (omfp.app)
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/dev-shell
+        with:
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - run: nix develop -c just package-macos
+      - uses: actions/upload-artifact@v7
+        with:
+          name: omfp-macos-arm64
+          path: dist/
+          if-no-files-found: error
+
   release:
     name: draft release
     if: github.ref_type == 'tag'
+    needs: [linux, appimage, flatpak, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - name: Check the tag
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          version=$(jq -r .version ui/package.json)
-          [ "$TAG" = "v$version" ] || { echo "the tag $TAG is not v$version, the workspace version (ui/package.json)" >&2; exit 1; }
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           contrib/release/notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" --draft --verify-tag --title "omfp $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" dist/* --draft --verify-tag --title "omfp $TAG" --notes-file "$RUNNER_TEMP/notes.md"

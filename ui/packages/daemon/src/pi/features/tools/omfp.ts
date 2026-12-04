@@ -98,6 +98,7 @@ export function registerOmfpTools(pi: ExtensionAPI, host: ThreadHostContext): vo
       const waitId = crypto.randomUUID();
       const aborted = Promise.withResolvers<never>();
       const onAbort = () => {
+        // Best effort: a kernel that cannot take it has no wait left to end.
         host.callKernel(AgentMethods.threadWaitCancel, { waitId }).catch(() => undefined);
         aborted.reject(new Error("The wait was cancelled"));
       };

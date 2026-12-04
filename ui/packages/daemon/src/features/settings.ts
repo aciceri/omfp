@@ -203,7 +203,7 @@ function installTheme(k: KernelContext, state: State): void {
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T>(work: () => Promise<T>): Promise<T> => {
     const run = queue.then(work);
-    queue = run.catch(() => undefined);
+    queue = run.catch(() => undefined); // Only the order: the caller gets `run` and its failure.
     return run;
   };
   const publish = (next: Theme) => {

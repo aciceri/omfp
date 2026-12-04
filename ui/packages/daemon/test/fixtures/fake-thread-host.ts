@@ -6,6 +6,7 @@
  *
  * - `crash`: the host throws at its top level right after accepting, as a crashing worker does;
  * - `refuse`: the host refuses the prompt with `omp_error`;
+ * - `hang`: the run starts (`agent_start`, the user message) and never settles, as a turn under way;
  * - `fail silently`: the reply is an empty assistant message that failed (`stopReason: "error"`), as a provider error
  *   before any text;
  * - `eval <code>`: the host runs `<code>` through the kernel's `kernel.workspace_eval` and says its output;
@@ -129,6 +130,13 @@ endpoint.handle(ThreadMethods.prompt, (params): PromptAccepted => {
   if (text === "crash") {
     setTimeout(() => {
       throw new Error("the fake thread host crashed");
+    }, 0);
+  } else if (text === "hang") {
+    setTimeout(() => {
+      const user = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 1 };
+      pi({ type: "agent_start" });
+      pi({ type: "message_start", message: user });
+      pi({ type: "message_end", message: user });
     }, 0);
   } else {
     setTimeout(() => void run(text), 0);

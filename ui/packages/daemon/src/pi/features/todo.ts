@@ -551,7 +551,8 @@ function installTodo(pi: ExtensionAPI, host: ThreadHostContext): void {
     if (text === undefined) return;
     const last = event.context.contextMessages.findLast((message) => message.role === "assistant");
     if (asksUser(assistantText(last))) return;
-    // Background jobs wake the agent when they end: it may well stop until then.
+    // Background jobs wake the agent when they end: it may well stop until then. A kernel that cannot answer (a
+    // test's fake) knows none.
     const jobs = (await host.callKernel(AGENT_JOBS, {}).catch(() => null)) as AgentJobIds | null;
     if ((jobs?.jobIds.length ?? 0) > 0) return;
     reminded = true;

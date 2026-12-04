@@ -75,7 +75,14 @@ async function restore(host: ThreadHostContext): Promise<void> {
   const session = host.session();
   if (stored.provider !== null && stored.modelId !== null) {
     const same = session.model?.provider === stored.provider && session.model.id === stored.modelId;
-    if (!same) await setModel(host, stored.provider, stored.modelId).catch(() => undefined);
+    if (!same) {
+      // A stored model this host cannot use is skipped: the session keeps its default.
+      await setModel(host, stored.provider, stored.modelId).catch((error: unknown) => {
+        console.warn(
+          `thread ${host.init.threadId}: the stored model ${stored.provider}/${stored.modelId} is not usable: ${String(error)}`,
+        );
+      });
+    }
   }
   if (stored.thinkingLevel !== null && isLevel(stored.thinkingLevel)) session.setThinkingLevel(stored.thinkingLevel);
 }

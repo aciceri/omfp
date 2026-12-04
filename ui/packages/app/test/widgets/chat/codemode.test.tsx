@@ -40,7 +40,7 @@ function run(id: string, name: string, args: ToolRun["args"], text: string, pare
   };
 }
 
-// spec: UI-1063, UI-1064, UI-090
+// spec: UI-1161, UI-1162, UI-090
 test("the codemode card shows the script, its output and its calls, each opening to its own card", async () => {
   const script = run("cm", "codemode", { code: CODE }, "Script completed in 0.1s\nalpha");
   const read = run("cm/1", "read", { path: "a.txt" }, "alpha", "cm");

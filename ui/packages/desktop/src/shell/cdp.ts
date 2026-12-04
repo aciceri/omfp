@@ -178,7 +178,9 @@ export function serveRelay(base: string, token: string): () => void {
       } else if (typeof frame.message === "string") {
         try {
           void clients.get(number)?.handle(JSON.parse(frame.message) as CdpFrame);
-        } catch {}
+        } catch {
+          // A message that is no JSON is no CDP frame: dropped, as the browser would.
+        }
       }
     });
     current.addEventListener("close", () => {

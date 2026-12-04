@@ -133,7 +133,7 @@ describe("github reads", () => {
     await new GithubReader({ gh, remotes: ["origin"] }).read("pr://12", { folders: [fork], signal });
     expect(calls()[0]?.[4]).toBe("me/app");
     const enterprise = repo("enterprise", { origin: "git@ghe.example.com:corp/tool.git" });
-    expect(new GithubReader({ gh }).read("pr://1", { folders: [enterprise], signal })).rejects.toThrow(
+    await expect(new GithubReader({ gh }).read("pr://1", { folders: [enterprise], signal })).rejects.toThrow(
       "pr://1: no folder of this workspace has a GitHub remote (upstream, origin); name the repository: <owner>/<repo>/<n>",
     );
     await new GithubReader({ gh, hosts: ["ghe.example.com"] }).read("pr://12", { folders: [enterprise], signal });
@@ -144,7 +144,7 @@ describe("github reads", () => {
   test("several repositories ask for the long form; without folders the workspace's own remote counts", async () => {
     const one = repo("one", { origin: "git@github.com:acme/one.git" });
     const two = repo("two", { origin: "git@github.com:acme/two.git" });
-    expect(new GithubReader({ gh }).read("issue://3", { folders: [one, two], signal })).rejects.toThrow(
+    await expect(new GithubReader({ gh }).read("issue://3", { folders: [one, two], signal })).rejects.toThrow(
       "issue://3: this workspace has several GitHub repositories; name one: issue://acme/one/…, issue://acme/two/…",
     );
     await new GithubReader({ gh }, one).read("pr://12", { folders: [], signal });
@@ -169,7 +169,7 @@ describe("github reads", () => {
 
   // spec: DMN-1222
   test("a failing gh fails the read with its error output; malformed URIs name the forms", async () => {
-    expect(new GithubReader({ gh }).read("issue://acme/lib/9", { folders: [], signal })).rejects.toThrow(
+    await expect(new GithubReader({ gh }).read("issue://acme/lib/9", { folders: [], signal })).rejects.toThrow(
       `${gh} issue view failed: could not resolve to an issue`,
     );
     expect(() => parseTarget("acme/9", true)).toThrow(

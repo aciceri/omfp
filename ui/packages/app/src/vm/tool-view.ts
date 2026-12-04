@@ -185,7 +185,7 @@ export type ToolView =
     }
   | {
       readonly kind: "codemode";
-      /** The script, shown as it is written (UI-054, UI-1063). */
+      /** The script, shown as it is written (UI-054, UI-1161). */
       readonly code: string | undefined;
     };
 

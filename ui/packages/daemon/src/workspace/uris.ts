@@ -181,6 +181,7 @@ export class DeclaredReads {
     } finally {
       this.running.delete(readId);
       reads.delete(controller);
+      // An aborted read's own end is ignored.
       reading.catch(() => {});
     }
   }

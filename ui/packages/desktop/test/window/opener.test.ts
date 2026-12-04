@@ -189,6 +189,7 @@ async function clickLink(url: string): Promise<void> {
 }
 
 // spec: UI-380, DMN-182
+// spec-platform: linux
 test.skipIf(!LINUX)("the welcome's login opens the provider's page through the desktop portal", async () => {
   // The welcome is whole once it names the keys file (the daemon's `auth.status`).
   await until("the welcome's keys file", () =>
@@ -202,6 +203,7 @@ test.skipIf(!LINUX)("the welcome's login opens the provider's page through the d
 });
 
 // spec: DMN-182
+// spec-platform: linux
 test.skipIf(!LINUX)("a link off the daemon and a navigation away go to the portal; the page stays", async () => {
   const page = await window.evaluate<string>("location.href");
   await clickLink(LINK);
@@ -216,6 +218,7 @@ test.skipIf(!LINUX)("a link off the daemon and a navigation away go to the porta
 });
 
 // spec: UI-380, DMN-182
+// spec-platform: linux
 test.skipIf(!LINUX)("without a portal on the session bus the pages go to xdg-open", async () => {
   // The portal leaves the bus: its name has no owner any more.
   portal.close();

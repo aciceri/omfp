@@ -572,6 +572,7 @@ export class ThreadsService extends Service {
     const stop = this.ctx.effect(
       () => () => {
         if (this.follows.delete(followId)) {
+          // Best effort: a kernel that cannot take it has dropped the follow already.
           this.kernel(KernelMethodsForHosts.unfollow, { followId }).catch(() => {});
         }
       },

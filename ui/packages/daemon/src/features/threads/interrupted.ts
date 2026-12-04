@@ -6,6 +6,12 @@
  * `thread.resume` takes it (sending the agent a notice of what happened) or any message to the thread clears it.
  * Stopping a thread (`thread.stop`, a restart, the idle reaper) never marks it.
  *
+ * A daemon that exits without its stop path (a kill, a crash) runs no `onStop` (DMN-1370): so every run under way is
+ * written down in `thread_runs` when it starts (pi's `agent_start` unsettling the thread) and erased when it is over
+ * (settled, aborted, or its host stopped or exited, which settles it); the clean stop, having marked what it cut,
+ * erases them all. A run still written down at the next start was cut by the daemon's exit: its thread is marked with
+ * that start's time, as a daemon stop marks it (same cause, same notice), unless it carries a mark already.
+ *
  * With `threads.autoResume` (DMN-1228, DMN-1229) the daemon resumes marks itself, as `thread.resume` does: every
  * marked thread once the user host's settings are loaded at start, and a thread its host's crash marked once the
  * supervisor restarted that host, at most `autoResumeCrashLimit` times within the window (on `DaemonOptions.clock`);
@@ -40,6 +46,11 @@ const MIGRATIONS = [
     thread_id TEXT PRIMARY KEY,
     cause TEXT NOT NULL
   )`,
+  // The runs under way, erased once over: one left at a start was cut by a daemon exit (DMN-1370).
+  `CREATE TABLE thread_runs (
+    thread_id TEXT PRIMARY KEY,
+    started_at INTEGER NOT NULL
+  )`,
 ];
 
 /** Each kernel's start-time pass of `threads.autoResume`, settled once its resumes were tried. */
@@ -64,6 +75,19 @@ export function installInterruptions(k: KernelContext): void {
   const crashResumes = new Map<string, number[]>();
   const clock = k.options.clock ?? systemClock;
   let stopping = false;
+  const runStarted = k.store.db.query(
+    "INSERT INTO thread_runs (thread_id, started_at) VALUES ($id, $at) ON CONFLICT (thread_id) DO NOTHING",
+  );
+  const runOver = k.store.db.query("DELETE FROM thread_runs WHERE thread_id = $id");
+  const recordRun = (thread: ThreadRuntime, running: boolean): void => {
+    try {
+      if (running) runStarted.run({ id: thread.id, at: Date.now() });
+      else runOver.run({ id: thread.id });
+    } catch (error) {
+      k.log(`thread ${thread.id}: cannot record its run: ${String(error)}`);
+    }
+  };
+  markCutRuns(k);
 
   const autoResume = async (thread: ThreadRuntime): Promise<void> => {
     if (stopping || thread.row.interruptedAt === null || k.threads.get(thread.id) !== thread) return;
@@ -86,6 +110,7 @@ export function installInterruptions(k: KernelContext): void {
   k.threads.onEvent((thread, event) => {
     const before = settled.get(thread.id) ?? true;
     settled.set(thread.id, thread.state.settled);
+    if (before !== thread.state.settled && !stopping) recordRun(thread, !thread.state.settled);
     if (event.kind !== "process") return;
     if (event.state.state === "failed" && !before) {
       mark(k, thread, "crash");
@@ -96,13 +121,22 @@ export function installInterruptions(k: KernelContext): void {
   });
   k.threads.onStopped((thread, how) => {
     crashed.delete(thread.id);
-    if (how === "remove") crashResumes.delete(thread.id);
+    if (how === "remove") {
+      crashResumes.delete(thread.id);
+      recordRun(thread, false);
+    }
   });
   k.onStop(() => {
     stopping = true;
     for (const thread of k.threads.list()) {
       const live = thread.hostState === "running" || thread.hostState === "starting";
       if (live && hasPendingWork(k, thread)) mark(k, thread, "daemon_stop");
+    }
+    // What the stop cut is marked: nothing is left for the next start to find (DMN-1370).
+    try {
+      k.store.db.run("DELETE FROM thread_runs");
+    } catch (error) {
+      k.log(`cannot erase the runs under way: ${String(error)}`);
     }
   });
 
@@ -115,6 +149,23 @@ export function installInterruptions(k: KernelContext): void {
       if (enabled) await Promise.all(marked.map(autoResume));
     }),
   );
+}
+
+/**
+ * Marks the threads whose run the last daemon left under way, cut by its exit without a stop (DMN-1370), unless they
+ * carry a mark already; erases those runs.
+ */
+function markCutRuns(k: KernelContext): void {
+  const runs = k.store.db.query<{ threadId: string }, []>("SELECT thread_id AS threadId FROM thread_runs").all();
+  if (runs.length === 0) return;
+  const at = Date.now();
+  for (const { threadId } of runs) {
+    const thread = k.threads.get(threadId);
+    if (thread === undefined || thread.row.interruptedAt !== null) continue;
+    k.log(`thread ${threadId}: its turn was cut by a daemon exit`);
+    mark(k, thread, "daemon_stop", at);
+  }
+  k.store.db.run("DELETE FROM thread_runs");
 }
 
 /** A message reached the thread's agent: its interrupted turn, if any, is continued (DMN-373). */

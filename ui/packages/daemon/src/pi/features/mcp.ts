@@ -27,6 +27,7 @@
 
 import { join } from "node:path";
 import { createMcpExtension, type LoadedMcpConfig } from "@earendil-works/pi-coding-agent";
+import { isObject } from "@omfp/core";
 import { loadPiMcp, type McpServerConnection, type McpTransport, type PiMcp } from "../../features/mcp/pi-mcp.ts";
 import {
   type DeclaredMcpServer,
@@ -50,10 +51,6 @@ interface SessionMcp {
 }
 
 const sessions = new WeakMap<ThreadHostContext, SessionMcp>();
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 /** The most of a stdio server's stderr an error carries, as pi keeps it. */
 const STDERR_TAIL_CHARS = 2_000;

@@ -50,6 +50,7 @@ export class InitFiles {
   /** Disposes the init plugins, then loads every file afresh, in order; loads run one at a time. */
   load(): Promise<WorkspaceReady> {
     const loading = this.queue.then(() => this.reload());
+    // The queue only keeps the order: the caller gets `loading` and its failure.
     this.queue = loading.catch(() => {});
     return loading;
   }

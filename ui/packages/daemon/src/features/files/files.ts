@@ -115,7 +115,9 @@ export function resolve(folder: string, path: string): Resolved {
     let canonical: string | undefined;
     try {
       canonical = realpathSync(folder);
-    } catch {}
+    } catch {
+      // A folder that does not resolve is compared as it is written.
+    }
     const inside = [folder, canonical]
       .filter((root): root is string => root !== undefined)
       .map((root) =>
@@ -352,7 +354,9 @@ export async function readFile(
     if (head !== undefined && head.size <= TEXT_CAP) {
       try {
         result.head = new TextDecoder("utf-8", { fatal: true }).decode(head.start);
-      } catch {}
+      } catch {
+        // A `HEAD` that is no UTF-8 text has no text to compare with.
+      }
     }
   } else if (kind === "image" && scanned.size <= IMAGE_CAP) {
     result.content = Buffer.from(scanned.start).toString("base64");

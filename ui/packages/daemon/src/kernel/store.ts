@@ -39,7 +39,7 @@ export interface ThreadRow {
   position: number;
   /** When it was archived (PRT-231); `null` while it is not. */
   archivedAt: number | null;
-  /** When a daemon stop interrupted its turn (PRT-229); `null` otherwise. */
+  /** When a daemon stop, exit or crash interrupted its turn (PRT-229); `null` otherwise. */
   interruptedAt: number | null;
   /** The thread it was forked from (`threads.fork`); `null` for a thread that is no fork. */
   forkedFrom: ForkOrigin | null;

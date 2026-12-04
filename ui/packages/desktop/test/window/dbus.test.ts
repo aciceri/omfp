@@ -68,7 +68,7 @@ onBus("a served method answers values of every shape, and errors", async () => {
     interface: "org.omfp.Test",
     member: "Fail",
   });
-  expect(failed).rejects.toThrow("org.omfp.Error.Failed");
+  await expect(failed).rejects.toThrow("org.omfp.Error.Failed");
   expect(await client.hasOwner("org.omfp.Test")).toBe(true);
   expect(await client.hasOwner("org.omfp.Nobody")).toBe(false);
 });

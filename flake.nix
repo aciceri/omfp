@@ -87,7 +87,7 @@
             ) (lib.functionArgs uiBunNix);
           };
 
-          # The workspace version (ENV-060): ui/package.json's.
+          # The workspace version (ENV-071): ui/package.json's.
           inherit (lib.importJSON ./ui/package.json) version;
 
           # ENV-068: the release web bundle (nix/web.nix) and the TypeScript daemon serving it (nix/daemon.nix).
@@ -202,6 +202,11 @@
               pkgs.nixfmt
               # GitHub Actions workflow lint (`just check`, .github/workflows)
               pkgs.actionlint
+              # The release packages (contrib/release): their downloads, the zips of Bun, Electron and ast-grep; dash
+              # runs the release's install.sh in its tests, a POSIX shell that is not bash
+              pkgs.curl
+              pkgs.unzip
+              pkgs.dash
             ]
             ++ config.pre-commit.settings.enabledPackages
             ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
@@ -211,6 +216,8 @@
               # Desktop window tests under a virtual X server, on a private session bus (UI-195, TST-061)
               pkgs.xvfb
               pkgs.dbus
+              # The AppImage's squashfs (`just package-appimage`)
+              pkgs.squashfsTools
             ];
 
             env = {

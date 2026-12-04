@@ -145,6 +145,7 @@ function install(config: TelemetryConfig, process: TelemetryProcess, key: string
   }
   return {
     key,
+    // A provider's failure must not stop the others; the exporters report theirs through `report` (`otlp.ts`).
     shutdown: async () => {
       await Promise.all(stops.map((stop) => stop().catch(() => {})));
     },

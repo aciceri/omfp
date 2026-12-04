@@ -82,7 +82,7 @@ export class ChromeDriver {
       seen += decoder.decode(chunk, { stream: true });
       const port = /started successfully on port (\d+)/.exec(seen)?.[1];
       if (port !== undefined) {
-        // Keep draining its output so a full pipe never blocks it.
+        // Keep draining its output so a full pipe never blocks it; a pipe that breaks has a process gone.
         void child.stdout.pipeTo(new WritableStream()).catch(() => {});
         void child.stderr.pipeTo(new WritableStream()).catch(() => {});
         return new ChromeDriver(child, `http://127.0.0.1:${port}`);

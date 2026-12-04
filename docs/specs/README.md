@@ -35,7 +35,9 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   folder: it fails on a requirement nothing cites and on a citation of an ID no spec here defines. It reads `.ts`/`.tsx`
   files under `ui/` and `.github/` and the justfile, outside `node_modules/` and `dist/`; a citation counts only inside
   a comment, never inside a string literal; citations of `.skip`/`.todo` tests and of recipes `just ci` does not run
-  count as none (TST-114). Sources (files under a `src/` folder, tests apart) may name requirements anywhere, in
+  count as none (TST-114), and so do those of tests skipped on a condition (`.skipIf`) without a
+  `// spec-platform: <platform>` line naming where they always run (TST-123); an ID defined by two rows fails
+  (TST-122). Sources (files under a `src/` folder, tests apart) may name requirements anywhere, in
   comments or method descriptions, but only IDs a spec defines and that are not retired (TST-130). A rule no test can check (a process
   rule, a build choice) is prose outside the tables, not a row.
 - A requirement whose behavior goes is deleted with its citations, not kept as a "removed" row, and its ID is never
@@ -64,7 +66,9 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   without a workspace), PRT-110..PRT-112 and PRT-114 (older rows of the MCP methods and a server's states, written
   again beside them), PRT-134, UI-349, UI-212 and UI-102 (a held-back restart's reasons, a workspace keymap's error and
   the daemon's manifest error: fields the daemon never sent, removed from the protocol), DMN-1302 (`omfp call`'s
-  daemon and token, now also read from the environment).
+  daemon and token, now also read from the environment), ENV-060
+  and ENV-070 (the release workflow and its macOS-only install line, restated with the AppImage and a Linux
+  `install.sh` in new rows).
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,

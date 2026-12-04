@@ -319,7 +319,7 @@ function markStatus(status: Card["status"]): ToolStatus {
  * (UI-052); tools with a recorded shape show their specialized body, others the fallback's arguments and result. The
  * result's images show under it, open or not (UI-473). In a read group (`grouped`) a read's head adds its path's
  * selector (UI-765). An `omfp_card` call's card stays open while `turn` allows it (UI-922). The calls the tool made
- * itself follow its body as cards of their own, collapsed to one row (`nested`) until opened (UI-1064). */
+ * itself follow its body as cards of their own, collapsed to one row (`nested`) until opened (UI-1162). */
 export function ToolCardView({
   threadId,
   cardKey,

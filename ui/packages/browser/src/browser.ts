@@ -297,6 +297,7 @@ export class Browser {
    */
   adopt(action: string): Promise<void> {
     const adopting = this.#adopting.then(() => this.#adopt(action));
+    // The queue only keeps the order: the caller gets `adopting` and its failure.
     this.#adopting = adopting.catch(() => {});
     return adopting;
   }

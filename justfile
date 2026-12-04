@@ -178,11 +178,11 @@ lint: ui-install
 spec-trace: ui-install
     cd ui && bun packages/devtools/src/spec-trace.ts --specs docs/specs
 
-# spec: TST-070, TST-071, TST-072, TST-073, TST-075, TST-076, TST-092, TST-112, TST-118, ENV-042, ENV-060 — the
+# spec: TST-070, TST-071, TST-072, TST-073, TST-075, TST-076, TST-092, TST-112, TST-118, ENV-042, ENV-071 — the
 # GitHub workflow (.github/workflows/ci.yml) passes actionlint and runs what `just ci` runs, in the dev shell, with its
 # caches, a web bundle per test job, the runner's disk pooled for Nix, a macOS job and one stable required aggregate; the
-# release workflow (release.yml) builds the packages in the dev shell and writes only from its tag-only job
-# (.github/check-workflow.ts, its tests beside it)
+# release workflow (release.yml) builds each package with its recipe in the dev shell and writes only from its tag-only
+# job (.github/check-workflow.ts, its tests beside it); the release notes and install.sh are tested there too
 check-workflow: ui-install
     bun .github/check-workflow.ts {{ quote(just_executable()) }}
     JUST={{ quote(just_executable()) }} bun test ./.github
@@ -194,6 +194,27 @@ check-workflow: ui-install
 package:
     nix build --no-link .#omfp .#omfp-headless \
         ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).home-manager-module"
+
+# The release packages without Nix (docs/specs/01-dev-environment.md, Release packages), each into `out` (default
+# dist/), built by .github/workflows/release.yml, not by `just ci`. The Linux x86_64 tarball without the desktop shell
+# (Bun, the daemon, the web UI), checked by unpacking it and running its daemon, and the release's install.sh
+# (contrib/release/package-linux.sh)
+package-linux out="dist": ui-install
+    contrib/release/package-linux.sh {{ quote(out) }}
+
+# The Linux x86_64 AppImage with the desktop shell (Electron) and the daemon (contrib/release/package-appimage.sh)
+package-appimage out="dist": ui-install
+    contrib/release/package-appimage.sh {{ quote(out) }}
+
+# The Linux x86_64 Flatpak with the desktop shell, whose daemon runs on the host (contrib/release/package-flatpak.sh,
+# with flatpak, flatpak-builder and appstream of the flake's nixpkgs)
+package-flatpak out="dist": ui-install
+    nix shell --inputs-from . nixpkgs#flatpak nixpkgs#flatpak-builder nixpkgs#appstream -c contrib/release/package-flatpak.sh {{ quote(out) }}
+
+# The macOS arm64 `omfp.app` (Electron with Bun, the daemon and the web UI), ad-hoc signed, as .dmg and .zip
+# (contrib/release/package-macos.sh, on an arm64 Mac)
+package-macos out="dist": ui-install
+    contrib/release/package-macos.sh {{ quote(out) }}
 
 # Static checks: formatting and lints, traceability, the CI workflow
 check: lint spec-trace check-workflow

@@ -48,6 +48,7 @@ export default defineConfig({
             "humans/install",
             "humans/first-run",
             "humans/architecture",
+            "humans/security",
             { label: "Concepts", items: [{ autogenerate: { directory: "humans/concepts" } }] },
             "humans/core",
             "humans/flavor",

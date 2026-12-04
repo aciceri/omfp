@@ -77,7 +77,7 @@ function Activity({ threadId: fixed }: WidgetProps): ReactNode {
             setLog((shown) => (shown === undefined ? shown : withNewer(shown, page)));
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined); // The next poll tries again.
     });
     return () => {
       live = false;

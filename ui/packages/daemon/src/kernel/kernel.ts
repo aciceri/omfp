@@ -193,6 +193,7 @@ export class Kernel implements KernelContext {
   start(): void {
     this.#started = true;
     this.user.start();
+    // A failed start is logged by the host's `exited` hook.
     for (const workspace of this.#workspaces.values()) workspace.host.start().catch(() => {});
   }
 
@@ -546,7 +547,7 @@ export class Kernel implements KernelContext {
         // A removed workspace that comes back is placed last, with the name asked for, else its folder's.
         const workspace = this.#addWorkspace({ ...row, name: name ?? null, position: null, removedAt: null });
         this.index.upsertWorkspace(registry.dto(workspace));
-        if (this.#started) workspace.host.start().catch(() => {});
+        if (this.#started) workspace.host.start().catch(() => {}); // Logged by the host's `exited` hook.
         return workspace;
       },
       remove: (id) => {

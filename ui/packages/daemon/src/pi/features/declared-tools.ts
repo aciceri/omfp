@@ -80,6 +80,7 @@ export const declaredToolsFeature: ThreadFeature = {
               updates.set(toolCallId, (partial) => onUpdate({ details: undefined, ...partial }));
             }
             const cancel = () => {
+              // Best effort: a kernel that cannot take it has no run left to cancel.
               host.callKernel(DeclaredToolMethods.cancel, { toolCallId }).catch(() => {});
             };
             signal?.addEventListener("abort", cancel, { once: true });

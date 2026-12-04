@@ -1,7 +1,7 @@
-/** The app's one guard for untyped JSON (call results typed `unknown`, view manifests): fields stay `unknown`. */
-export function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isObject } from "@omfp/core";
+
+/** The guard for untyped JSON (call results typed `unknown`, view manifests) shared with the core: fields stay `unknown`. */
+export { isObject };
 
 /** Whether two JSON values are equal whatever the order of their objects' keys (the daemon writes them sorted). */
 export function sameJson(a: unknown, b: unknown): boolean {

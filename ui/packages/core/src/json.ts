@@ -5,7 +5,7 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 /** A JSON object (`serde_json::Map`). */
 export type JsonObject = { [key: string]: JsonValue };
 
-/** `true` for a JSON object: not an array, not `null`. */
+/** `true` for a JSON object: not an array, not `null`. The one such guard of every package (app, client, daemon). */
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

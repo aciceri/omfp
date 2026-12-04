@@ -191,7 +191,7 @@ export function clipboardKeys(
       // xterm.js answers the `copy` event with its selection.
       document.execCommand("copy");
     } else {
-      target.writeText(terminal.getSelection()).catch(() => undefined);
+      target.writeText(terminal.getSelection()).catch(() => undefined); // A refused clipboard copies nothing.
     }
     return false;
   };

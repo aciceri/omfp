@@ -46,8 +46,10 @@ refresh when they run again; never rely on an unmount to reset state.
 
 What the user or an agent changes in the layout (`:widget add`, closing a tab, `views.mount`, `views.set`) is a **live
 change**, shown by every window until the init files reload or change their views. Declarations are owned by code:
-what should stay goes into `.omfp/init.ts`. `:view-reset` drops the live changes. Splitters resize for this window
-only.
+what should stay goes into `.omfp/init.ts`. Live changes survive an omfp restart (the daemon stores them, mounted
+code included), unless the declared views changed meanwhile: then they are dropped, as on a reload. `:view-reset`
+(`views.reset { workspaceId }`) drops them for good. Each window also reopens where it was: the thread (or new
+thread's workspace), with the view and tabs it showed. Splitters resize for this window only.
 
 ## Mounts: showing a widget now
 

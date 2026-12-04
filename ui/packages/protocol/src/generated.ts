@@ -2676,6 +2676,7 @@ export interface Methods {
   "settings.get": { params: Empty; result: Settings };
   "settings.set": { params: SetSettingsParams; result: Settings };
   "views.set": { params: SetViewsParams; result: Empty };
+  "views.reset": { params: WorkspaceRef; result: Empty };
   "widgets.copy": { params: CopyWidgetParams; result: WidgetCopied };
   "widgets.state_set": { params: SetWidgetStateParams; result: Empty };
   "widgets.report": { params: ReportWidgetsParams; result: Empty };
@@ -2789,6 +2790,7 @@ export const METHODS: readonly MethodName[] = [
   "settings.get",
   "settings.set",
   "views.set",
+  "views.reset",
   "widgets.copy",
   "widgets.state_set",
   "widgets.report",

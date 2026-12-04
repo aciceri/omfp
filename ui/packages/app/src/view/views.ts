@@ -19,7 +19,7 @@ export const DEFAULT_VIEW: View = {
 /**
  * The default manifest (AGT-010): the daemon serves the same one to a workspace that declares no view (DMN-971,
  * `defaultManifest` in `daemon/src/features/views/manifest.ts`); the window falls back to it while the views are
- * missing or invalid, and `:view-reset` sets it as the live views (UI-107).
+ * missing or invalid.
  */
 export const DEFAULT_MANIFEST = {
   $schema: "omfp://schemas/views.json",

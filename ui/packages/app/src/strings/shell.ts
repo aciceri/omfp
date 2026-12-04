@@ -773,18 +773,18 @@ export const shell = {
     invalidManifest: "The layout cannot change while .omfp/views.json is invalid: fix the file first",
     loading: "The views of this workspace are still loading",
     noWorkspace: "No current workspace",
-    reset: ".omfp/views.json reset to the default view",
+    reset: "Views reset to what the init files declare",
     /** Closing a tab of a view's layout (UI-375, UI-376). */
     noTab: (id: string) => `View ${id} no longer has that tab: .omfp/views.json changed meanwhile`,
     closed: (title: string) => `Closed ${title}`,
     closeStale: (title: string) => `${title} not closed: .omfp/views.json changed meanwhile, close it again`,
     undoStale: (title: string) => `Nothing restored: .omfp/views.json changed since ${title} was closed`,
   },
-  /** `:view-reset` asks first (UI-430): it replaces every view, mount and added widget of the workspace. */
+  /** `:view-reset` asks first (UI-1104): it drops every live change to the workspace's views. */
   resetViews: {
-    title: "Reset .omfp/views.json?",
+    title: "Reset the views?",
     message:
-      "The workspace's views.json is replaced by the default view: its other views, mounted widgets and panels are lost in every window. To get a newer built-in, :widget add omfp:<name> is enough.",
+      "The workspace's views go back to what its init files declare, in every window: mounted and added widgets, floating panels and closed tabs are lost, also after a restart. To keep a change, declare it in .omfp/init.ts.",
     confirm: "Reset",
     cancel: "Cancel",
   },
@@ -980,7 +980,7 @@ export const shell = {
     moveToPrevWorkspace: "Move the focused (else the selected) thread to the end of the previous workspace",
     moveToNextWorkspace: "Move the focused (else the selected) thread to the start of the next workspace",
     view: "Switch view (:view <id>)",
-    resetViews: "Replace the workspace's views.json with the default view, after a confirmation",
+    resetViews: "Drop the live changes to the workspace's views, back to the declared ones, after a confirmation",
     nextView: "Next view",
     prevView: "Previous view",
     pickView: "Pick a view (Space v; fuzzy search, 1–9 or arrows and Enter)",

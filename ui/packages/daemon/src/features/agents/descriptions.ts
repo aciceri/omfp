@@ -70,7 +70,10 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "The effective daemon-wide settings: what the user's init.ts declares (`ctx.settings`, `ctx.keys.bind`) with the runtime changes over it (DMN-1206, UI-097).",
   "settings.set":
     "Applies settings at once until the daemon restarts or the next `workspaces.reload_init`; nothing is written: to keep a value, declare it with `ctx.settings` in the user's init.ts (DMN-1206).",
-  "views.set": "Writes the workspace's views manifest, `.omfp/views.json` (DMN-083).",
+  "views.set":
+    "Replaces the workspace's live views manifest, shown instead of the declared views until `workspaces.reload_init`, `views.reset` or a change of the declared views; never writes a file (DMN-977).",
+  "views.reset":
+    "Drops the workspace's live views changes (live manifest, mounts, live widgets), stored copy included: windows show the declared views again (PRT-457).",
   "widgets.copy": "Copies a built-in or user widget into the workspace's `.omfp/widgets/` (DMN-087).",
   "widgets.state_set": "Stores one key of a widget instance's state (DMN-086).",
   "widgets.report": "Reports what this window shows of a workspace's widgets; replaces its previous report (PRT-043).",

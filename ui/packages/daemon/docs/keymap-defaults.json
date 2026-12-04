@@ -1067,7 +1067,7 @@
     },
     {
       "id": "view.reset",
-      "title": "Replace the workspace's views.json with the default view, after a confirmation",
+      "title": "Drop the live changes to the workspace's views, back to the declared ones, after a confirmation",
       "aliases": [
         "view-reset"
       ]

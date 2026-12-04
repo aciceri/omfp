@@ -1,14 +1,15 @@
 /**
  * Views (#396): the `views/<workspaceId>` topics built from each workspace's registry (`features/views/hub.ts`), the
  * live edits of their manifest — `views.set` (DMN-083, DMN-364), `views.mount`, `views.mount_update`, `views.unmount`
- * (PRT-080..082) — which never write a file and last until the workspace's next `workspaces.reload_init` or change of
- * its declared views (decision 5: declarations are owned by code), and `workspaces.reload_init`, which evaluates the
- * workspace's init files again (Emacs' `load-file`: editing them does nothing by itself), forgets the live changes and
- * answers what loaded and what failed. Every `workspaces.reload_init` also loads the user's init file again in the
- * user host and drops the runtime changes of `settings.set` (`settings.ts`, DMN-1206).
+ * (PRT-080..082) — which never write a file and last until the workspace's next `workspaces.reload_init`, `views.reset`
+ * (PRT-457) or change of its declared views (decision 5: declarations are owned by code), across daemon restarts
+ * (DMN-1274: the hub stores them, and the code of live mounts stays in `<data>/mounts`), and `workspaces.reload_init`,
+ * which evaluates the workspace's init files again (Emacs' `load-file`: editing them does nothing by itself), forgets
+ * the live changes and answers what loaded and what failed. Every `workspaces.reload_init` also loads the user's init
+ * file again in the user host and drops the runtime changes of `settings.set` (`settings.ts`, DMN-1206).
  */
 
-import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Mounted, ReloadedInit, ReloadedWorkspace, Unmounted } from "@omfp/protocol";
 import { WorkspaceMethods, type WorkspaceReady } from "../contracts.ts";
@@ -36,8 +37,15 @@ export const WIDGET_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 export function install(k: KernelContext): void {
   const hub = hubOf(k);
   const mountsDir = join(k.paths.dataDir, "mounts");
-  // Live widgets are live-only: the code of the last daemon's mounts is gone with them.
-  rmSync(mountsDir, { recursive: true, force: true });
+  // The code of the last daemon's mounts stays while its live widget was restored (DMN-1274); the rest goes.
+  pruneMounts(
+    mountsDir,
+    (workspaceId, id) => hub.liveWidget(workspaceId, id) === join(mountsDir, workspaceId, id, "index.tsx"),
+  );
+  const resetLive = (workspaceId: string): void => {
+    rmSync(join(mountsDir, workspaceId), { recursive: true, force: true });
+    hub.clearOverlay(workspaceId);
+  };
 
   k.topics.define("views", (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `views`: use views/<workspaceId>");
@@ -137,6 +145,14 @@ export function install(k: KernelContext): void {
     return { panel: removed.panel, views: removed.views, removedViews: removed.removedViews };
   });
 
+  k.methods.define("views.reset", (raw) => {
+    const params = new Params("views.reset", raw);
+    const workspaceId = params.string("workspaceId");
+    k.workspaces.require(workspaceId);
+    resetLive(workspaceId);
+    return {};
+  });
+
   k.methods.define("workspaces.reload_init", async (raw): Promise<ReloadedInit> => {
     const params = new Params("workspaces.reload_init", raw ?? {});
     const workspaceId = params.optionalString("workspaceId");
@@ -150,8 +166,7 @@ export function install(k: KernelContext): void {
     const workspaces = await Promise.all(
       targets.map(async (workspace): Promise<ReloadedWorkspace> => {
         const ready = (await k.workspaces.call(workspace.id, WorkspaceMethods.reload, null)) as WorkspaceReady;
-        rmSync(join(mountsDir, workspace.id), { recursive: true, force: true });
-        hub.clearOverlay(workspace.id);
+        resetLive(workspace.id);
         for (const { file, message } of ready.errors)
           k.log(`workspace ${workspace.name}: ${file} failed to load: ${message}`);
         return { workspaceId: workspace.id, loaded: ready.loaded, errors: ready.errors };
@@ -160,6 +175,26 @@ export function install(k: KernelContext): void {
     await user;
     return { workspaces };
   });
+}
+
+/** Deletes the folders `<mountsDir>/<workspaceId>/<id>` that `keep` does not keep, and workspace folders left empty. */
+function pruneMounts(mountsDir: string, keep: (workspaceId: string, id: string) => boolean): void {
+  for (const workspaceId of entries(mountsDir)) {
+    const folder = join(mountsDir, workspaceId);
+    for (const id of entries(folder)) {
+      if (!keep(workspaceId, id)) rmSync(join(folder, id), { recursive: true, force: true });
+    }
+    if (entries(folder).length === 0) rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** The names in folder `dir`; none when it is missing or no folder. */
+function entries(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 /** Runs a mount edit; its errors as the protocol's (PRT-080..082). */

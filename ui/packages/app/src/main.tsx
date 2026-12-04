@@ -29,6 +29,7 @@ import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
 import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
+import { followPlace, restorePlace } from "./sdk/place.ts";
 import { appRoute, takeLaunch } from "./vm/launch.ts";
 import { TOKEN_KEY, takeToken } from "./vm/token.ts";
 
@@ -103,8 +104,16 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
   const app = appRoute(window.location.pathname, window.location.search);
   if (app !== undefined) {
     openApp(host, app);
-  } else if (launch !== undefined) {
-    applyLaunch(host, launch);
+  } else {
+    // Without a thread or workspace to launch on, the window opens where the last one was (UI-1102); a view's app
+    // never moves it.
+    if (launch?.thread === undefined && launch?.workspace === undefined) {
+      restorePlace(host);
+    }
+    if (launch !== undefined) {
+      applyLaunch(host, launch);
+    }
+    followPlace(host);
   }
   return { host, client };
 }

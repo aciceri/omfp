@@ -12,6 +12,10 @@ The version's section is also the source of the GitHub release notes.
 - The `:` line lists the commands pi announces for the selected thread (its extensions' commands, prompt templates
   and skills) as `:/<name>`, and the phone's *Commands* shows them under *pi's commands*. Running one puts `/<name>`
   at the start of the composer, before what you typed, for you to send.
+- omfp remembers where you were across a restart: the live changes to a workspace's views (tabs and panels mounted
+  with `views.mount` or `:widget add`, tabs you closed, `views.set`) come back after the daemon restarts, as long as
+  the views the init files declare are still the same; and a window reopens on the thread (or the new thread's
+  workspace) it showed, with its view and tabs. Reloading the init files still drops the live changes.
 - Live voice has a direct mode: the voice only listens and reads, what you say goes to the agent as your own message
   (a steer while it works) and the voice reads the agent's answer word for word. Switch with `:live-mode [relay|direct]`
   or the panel's *Direct* toggle, also mid-call; `live: { mode: "direct" }` in init.ts makes it the default, and
@@ -45,6 +49,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- `:view-reset` now drops the workspace's live changes to its views, also their stored copy, and shows the views its
+  init files declare (new protocol method `views.reset { workspaceId }`); it used to set the built-in default view.
 - The TypeScript daemon is now simply omfp and uses omfp's usual places: data in `~/.local/share/omfp`, workspaces in
   `~/.omfp`, config (`init.ts`, `theme.css`) in `~/.config/omfp`, port 7420; `just serve` runs it. Stop the old Rust
   omfp first. To keep what you had on the side-by-side places, move `~/.local/share/omfp-next`, `~/.omfp-next` and

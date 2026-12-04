@@ -116,7 +116,7 @@ function setup(props: FrameProps = {}, connect = true, options: { storage?: KeyV
     ...test,
     timers,
     noticeTimers,
-    /** Runs the report timers and gives the `widgets.report` params sent so far, without the window state (UI-350,
+    /** Runs the report timers and gives the `widgets.report` params sent so far, without the window state (UI-1160,
      * tested in window-requests.test.tsx). */
     reports: () => {
       timers.run();

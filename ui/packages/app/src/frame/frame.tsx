@@ -2,10 +2,10 @@
  * The thin frame around the view (docs/specs/08-agent-control.md): connection banner (UI-003), the shell's slots a
  * flavor or workspace fills (UI-905: the left column of workspaces and threads, UI-100, the view tabs of the mode line,
  * UI-301, the phone's area bar, UI-204), the view of the current workspace with its error banner (UI-100..102,
- * AGT-011) or, while omp has no usable model, the first run's welcome (UI-500), the keymap, `:` command line (UI-095),
+ * AGT-011) or, while pi has no usable model, the first run's welcome (UI-500), the keymap, `:` command line (UI-095),
  * which-key panel (UI-320) and help panel (UI-198), the runtime errors of init files reported to the daemon (UI-304),
- * the window's state for agents and their requests to it (UI-350..UI-353), the safety net for pending interactions
- * (AGT-015), floating panels (UI-230), notices and notifications (UI-096, UI-192), the live region (UI-092), dialogs,
+ * the window's state for agents and their requests to it (UI-1160, UI-351..UI-353), the safety net for pending
+ * interactions (AGT-015), floating panels (UI-230), notices and notifications (UI-096, UI-192), the live region (UI-092), dialogs,
  * the files the agent opens (DMN-060), and theme/density on `<html>` (UI-091, UI-094). Everything else is a widget of
  * the view. With no slot filled (no flavor loaded) the window is the view, the mode line and the `:` line.
  */

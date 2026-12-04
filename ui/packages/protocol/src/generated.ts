@@ -145,66 +145,63 @@ export type AnswerWindowParams = {
 };
 
 /**
- * omp's `--approval-mode` (`tools.approvalMode`): which tool calls omp asks the user to approve (DMN-074, DMN-210).
- * omp 19.4.0 exits at startup on any other value.
+ * A thread's approval mode: which tool calls the thread's host asks the user to approve before they run (DMN-952,
+ * DMN-953). Read-only tools run without asking in every mode; any other value is `bad_request`.
  */
 export type ApprovalMode =
-  /** Runs read tools; asks before write and exec tools. */
+  /** Runs read-only tools; asks before every other tool, file edits included. */
   | "always-ask"
   /**
-   * Like `always-ask`, but a file read or write can be approved for a file or folder, for the session or for
-   * good.
+   * Like `always-ask`, but the question can allow the tool (for `omfp_call`, that method) for the rest of the
+   * thread host's session (DMN-954).
    */
   | "always-ask-cached"
-  /** Runs read and write tools; asks before exec tools. */
+  /** Runs read-only tools and file edits (`edit`, `write`); asks before the rest (the shell, evals, …). */
   | "write"
   /** Runs every tool without asking (the default). */
   | "yolo";
 
-/** One provider of `auth.providers` (PRT-129), as omp's `get_login_providers` lists it. */
+/** One provider of `auth.providers` (PRT-129): one pi-ai can log in to with OAuth. */
 export type AuthProvider = {
-  /** omp holds a credential for it (a login, or a key from the environment or omp's config). */
+  /** A credential authenticates it: a login or key omfp stored, or a key from the environment. */
   authenticated: boolean;
-  /** omp can run its login here. */
+  /** Its login can run here (always `true`). */
   available: boolean;
-  /** omp's id, e.g. `anthropic`, `openai-codex`: what `auth.login` takes. */
+  /** pi's provider id, e.g. `anthropic`, `openai-codex`: what `auth.login` takes. */
   id: string;
   /** What the user reads, e.g. `Anthropic (Claude Pro/Max)`. */
   name: string;
 };
 
-/** `auth.providers` result (PRT-129): the providers omp can log in to with OAuth, in omp's order. */
+/** `auth.providers` result (PRT-129): the providers pi can log in to with OAuth, in pi's order. */
 export type AuthProviders = {
   providers: AuthProvider[];
 };
 
 /**
- * `auth.status` result (PRT-140): whether omp has a model it can use, as the daemon last checked it (DMN-235), and
+ * `auth.status` result (PRT-140): how many models pi can use with omfp's credentials, counted on every call, and
  * where an API key goes.
  */
 export type AuthStatus = {
   /**
-   * The `.env` file of omfp's omp profile on the daemon's host (DMN-914): `ANTHROPIC_API_KEY=…` lines there give
-   * omp API keys, read by every omp the daemon starts afterwards.
+   * omfp's credentials file on the daemon's host, `<data>/pi-agent/auth.json` in pi's `AuthStorage` format (D-35),
+   * where an `api_key` credential gives pi an API key.
    */
   keysFile: string;
   /**
-   * How many models omp can use: of a provider it holds a credential for (a login, a key from the environment or
-   * omp's config) or of a keyless one. `0` on a fresh install, where every thread start fails until a login.
+   * How many models pi can use: of a provider a credential authenticates (a login or key omfp stored, or a key from
+   * the environment) or of a keyless one. `0` on a fresh install, where no thread can run until a login.
    */
   models: number;
 };
 
 /** `auth.status` params (PRT-140). */
 export type AuthStatusParams = {
-  /**
-   * Check the usable models again instead of answering the kept count (DMN-914): after an API key was added to
-   * `keysFile`, which nothing else tells the daemon about.
-   */
+  /** Accepted and ignored: the daemon counts the usable models again on every call anyway. */
   recheck?: boolean;
 };
 
-/** Selection fields of an omp model descriptor; other upstream model capabilities may also be present. */
+/** A model pi can use, as `auth.models` and `thread.models` list it: what selects it, and its name. */
 export type AvailableModel = {
   /** Model identifier. Change with `thread.set_model { provider: "<provider>", modelId: "<id>", ... }`. */
   id: string;
@@ -215,8 +212,7 @@ export type AvailableModel = {
 };
 
 /**
- * Discovery result shared by `auth.models` and `thread.models`. The wire result remains omp's full model record;
- * this schema describes its stable selection fields and permits upstream extension fields.
+ * Discovery result shared by `auth.models` (omfp's credentials, no thread) and `thread.models` (the thread's session).
  */
 export type AvailableModels = {
   models: AvailableModel[];
@@ -357,7 +353,7 @@ export type CopyWidgetParams = {
 
 /** `threads.create` params. */
 export type CreateThreadParams = {
-  /** omp's `--approval-mode`; default `yolo` (DMN-074, DMN-210). */
+  /** The thread's approval mode; default `yolo` (DMN-952). An agent may not set it (DMN-956). */
   approvalMode?: ApprovalMode | null;
   /** Images of the first message, sent with `prompt`; a first message may be images only (DMN-211). */
   images?: unknown[];
@@ -375,8 +371,8 @@ export type CreateThreadParams = {
    */
   readOnly?: boolean | null;
   /**
-   * First message, sent once the thread is created; when omp cannot start for it, the thread is not created
-   * (DMN-211).
+   * First message, sent once the thread is created; when the thread's host cannot start for it (`thread_failed`),
+   * the thread is not created (DMN-211).
    */
   prompt?: string | null;
   thinkingLevel?: unknown;
@@ -429,9 +425,11 @@ export type DaemonSettings = {
   terminalHangUpGraceMs?: number | null;
 };
 
-/** `jobs.define` params (PRT-205). */
+/**
+ * `jobs.define` params: always `bad_request`, jobs are declared with `ctx.jobs.define` in an init file or an eval
+ * (PRT-352, D-34).
+ */
 export type DefineJobParams = {
-  /** The job as in `.omfp/jobs.json`; the daemon validates it (DMN-320). */
   job: unknown;
   name: string;
   /** Overwrite an existing job of that name. */
@@ -483,7 +481,10 @@ export type DesktopWindow = {
 /** No params, or the `{}` result. */
 export type Empty = Record<string, never>;
 
-/** `jobs.enable` params (PRT-207). */
+/**
+ * `jobs.enable` params (PRT-350): overrides the declared job's `enabled` in the daemon's memory until the job's
+ * declaration changes or the daemon restarts; nothing is written.
+ */
 export type EnableJobParams = {
   enabled: boolean;
   name: string;
@@ -495,14 +496,17 @@ export type ErrorBody = {
   code: ErrorCode;
   details?: unknown;
   message: string;
-  /** omp's `code`, for `omp_error`. */
+  /** The agent's own error code, for `omp_error`; this daemon sends none. */
   ompCode?: string | null;
 };
 
 /** Error codes (PRT-011); a closed set. */
 export type ErrorCode =
   | "unauthorized" | "bad_request" | "not_found" | "conflict" | "already_resolved" | "limit_reached" | "version_mismatch" | "thread_failed" | "git_error" | "internal"
-  /** omp refused the command; its own code is in `ompCode` (DMN-071). */
+  /**
+   * The agent side refused or failed (the name is the omp era's, kept on the wire): pi refused a prompt or a model
+   * change, a login failed, a plugin's call failed (the live voice).
+   */
   | "omp_error";
 
 /** A file found by `workspaces.find_file` (DMN-092). */
@@ -628,7 +632,7 @@ export type FontSettings = {
 
 /** Where a forked thread comes from (PRT-181): the source thread and the message it was forked at. */
 export type ForkOrigin = {
-  /** The omp session entry the fork ends at; absent when the whole session was copied. */
+  /** The pi session entry the fork ends at; absent when the whole session was copied. */
   entryId?: string | null;
   /** The first line of that entry's message text (at most 120 characters). */
   message?: string | null;
@@ -641,8 +645,8 @@ export type ForkOrigin = {
 /** `thread.fork` and `threads.fork` params. */
 export type ForkParams = {
   /**
-   * Fork history through this message entry (omp keeps the tool results answering it); the whole session when
-   * absent.
+   * Fork history through this message entry of the source's session (the tool results answering it kept too); the
+   * whole session when absent.
    */
   entryId?: string | null;
   threadId: string;
@@ -685,7 +689,7 @@ export type HelloResult = {
    * here and never calls it.
    */
   methods: string[];
-  /** omp version. */
+  /** The agent runtime's version, `pi <version>` (PRT-005); the field keeps its omp-era name. */
   omp: string;
   protocol: number;
   warnings: string[];
@@ -716,19 +720,21 @@ export type IndexEvent =
     kind: "theme_changed";
     theme: Theme;
   }
-  /** The UI settings of the config file changed (DMN-009, UI-097). */
+  /**
+   * The effective settings changed (the user's init file loaded again, `settings.set`, UI-097): replaces
+   * `settings`.
+   */
   | {
     kind: "settings_changed";
     settings: Settings;
   }
-  /** The user's init file appeared, changed or went away (PRT-095): replaces `init`. */
+  /** The window modules the user's init file loads (`ctx.window.load`) or their files changed: replaces `init`. */
   | {
     init?: string | null;
     kind: "init_changed";
   }
   /**
-   * The daemon checked how many models omp can use and found another count (PRT-141, DMN-235..DMN-237):
-   * replaces `models`.
+   * The daemon counted the models pi can use and found another count (PRT-141): replaces `models`.
    */
   | {
     kind: "models_changed";
@@ -743,15 +749,15 @@ export type IndexEvent =
 /** State of the `index` topic. */
 export type IndexSnapshot = {
   /**
-   * The version of the user's init file (`~/.config/omfp/init.ts`, run by the daemon, PRT-095): a hash of its bytes;
-   * `null` without one.
+   * The version of the window modules the user's init file loads (`ctx.window.load`, served under the widget base
+   * with their files); `null` when it loads none and did not fail.
    */
   init?: string | null;
   /** The login running now (DMN-290), whichever connection started it; `null` when none runs. */
   login?: LoginActivity | null;
   /**
-   * How many models omp can use (PRT-141, `auth.status`); `null` until the daemon checked, which the first
-   * `auth.status` does (DMN-235).
+   * How many models pi can use (PRT-141, `auth.status`); `null` until the daemon counted them, which the first
+   * `auth.status` does, then every `auth.status` and every login or logout again.
    */
   models?: number | null;
   settings: Settings;
@@ -780,7 +786,7 @@ export type InteractionResponse =
 
 /** A workspace's declared jobs at a glance, on the `index` topic (PRT-210). */
 export type JobCounts = {
-  /** The current `jobs.json` is refused. */
+  /** The jobs' declarations have errors (`JobsState.error`). */
   error: boolean;
   /** Enabled jobs whose last run failed. */
   failing: number;
@@ -791,9 +797,12 @@ export type JobCounts = {
   total: number;
 };
 
-/** A job of `.omfp/jobs.json` with its defaults filled in (DMN-320, PRT-200). */
+/**
+ * A job an init file or eval declares (`ctx.jobs.define`, DMN-990) with its defaults filled in (PRT-200); a job of
+ * code (`run`) has neither `command` nor `prompt`.
+ */
 export type JobDefinition = {
-  /** `sh -c` command; exactly one of `command` and `prompt`. */
+  /** `sh -c` command; at most one of `command` and `prompt`. */
   command?: string | null;
   /** Folder of a command run, relative to the workspace folder. */
   cwd?: string | null;
@@ -883,7 +892,7 @@ export type JobRef = {
   jobId: string;
 };
 
-/** `jobs.remove` params (PRT-206). */
+/** `jobs.remove` params: always `bad_request`, remove the `ctx.jobs.define` declaration instead (PRT-352). */
 export type JobRemoveParams = {
   name: string;
   workspaceId: string;
@@ -998,9 +1007,12 @@ export type JobsEvent =
 
 /** State of a `jobs/<workspaceId>` topic (PRT-200). */
 export type JobsState = {
-  /** Why the current file is refused; `null` when valid or absent. */
+  /**
+   * What is wrong with the declarations, one line each: an init file that failed to load (`<file>: <message>`), an
+   * invalid schedule (`jobs.<name>.schedule: <reason>`); `null` when nothing is.
+   */
   error?: string | null;
-  /** The jobs of the last valid `jobs.json`, by name. */
+  /** The jobs the workspace declares, by name. */
   jobs: JobView[];
 };
 
@@ -1040,7 +1052,7 @@ export type ListWindowsParams = {
   workspaceId?: string | null;
 };
 
-/** `auth.login` result (PRT-130): omp stored the provider's credential. */
+/** `auth.login` result (PRT-130): omfp stored the provider's credential. */
 export type LoggedIn = {
   /** The provider's name, as `auth.providers` gives it. */
   name: string;
@@ -1051,11 +1063,11 @@ export type LoggedIn = {
 export type LoggedOut = {
   providerId: string;
   /**
-   * What still authenticates the provider once they are gone, as omp names it (e.g. an environment variable);
+   * What still authenticates the provider once they are gone, as pi names it (e.g. an environment variable);
    * `null` when nothing does.
    */
   remainingSource?: string | null;
-  /** How many stored credentials (logins and stored keys) of the provider omp removed. */
+  /** How many stored credentials (logins and stored keys) of the provider were removed. */
   removed: number;
 };
 
@@ -1064,14 +1076,14 @@ export type LoggedOut = {
  * its flow, so a window that did not start it can show it (an agent's `auth.login`, another window's).
  */
 export type LoginActivity = {
-  /** What the provider's page asks of the user, as omp words it; `null` when omp says nothing. */
+  /** What the provider's page asks of the user, as pi's login flow words it; `null` when it says nothing. */
   instructions?: string | null;
   /** The provider's name, as `auth.providers` gives it. */
   name: string;
-  /** omp's latest progress message (its `login_progress`); `null` before the first. */
+  /** The flow's latest progress message (its `login_progress`); `null` before the first. */
   progress?: string | null;
   providerId: string;
-  /** The provider's page omp opened (its `login_url`); `null` until omp opened one. */
+  /** The provider's page the flow asks to open (its `login_url`); `null` until it asked. */
   url?: string | null;
 };
 
@@ -1108,9 +1120,9 @@ export type McpReconnectParams = {
 
 /** One MCP server configured for the workspace (PRT-113). */
 export type McpServer = {
-  /** omp can check the server over RPC (`/mcp test`): it comes from the workspace's `.omp/mcp.json`. */
+  /** A thread's session connects to it, so `thread.mcp_servers` reports what it saw: the server is enabled. */
   checkable: boolean;
-  /** Why the check failed (`failed`), as omp reported it. */
+  /** Why the connection failed (`failed`), as the thread's session reported it. */
   error?: string | null;
   name: string;
   source: McpSource;
@@ -1124,22 +1136,28 @@ export type McpServer = {
 
 /** `workspaces.mcp_servers`, `thread.mcp_servers` and `thread.mcp_reconnect` result (PRT-110..PRT-112). */
 export type McpServers = {
-  /** omp's project config of the workspace, `<workspace>/.omp/mcp.json`, whether it exists or not. */
+  /** pi's project config of the workspace, `<workspace>/.pi/mcp.json`, whether it exists or not. */
   projectConfig: string;
-  /** The thread's omp process runs: its servers were checked. `false` without a thread. */
+  /** The thread's host runs: the states are what its session saw. `false` without a thread. */
   running: boolean;
-  /** In omp's precedence order (the first definition of a name wins): omp's own file, then the imported ones. */
+  /**
+   * In precedence order (the first definition of a name wins): `.pi/mcp.json`, the workspace's `mcp.json` and
+   * `.mcp.json`, the init files' `ctx.mcp.define`, then the daemon's `<data>/pi-agent/mcp.json`.
+   */
   servers: McpServer[];
-  /** The thread whose omp checked the servers; `null` for `workspaces.mcp_servers`. */
+  /** The thread whose session saw the servers; `null` for `workspaces.mcp_servers`. */
   threadId?: string | null;
   workspaceId: string;
 };
 
 /** Where a server is defined (PRT-113). */
 export type McpSource = {
-  /** Absolute path of the config file. */
+  /** Absolute path of the config file, or of the init file declaring it (`omfp`). */
   path: string;
-  /** The tool whose config it is: `omp`, `claude`, `codex`, `opencode` (omp imports the others' files). */
+  /**
+   * Whose config it is: `pi` (pi's `.pi/mcp.json` or the daemon's `mcp.json`), `mcp` (the workspace's `mcp.json`),
+   * `claude` (`.mcp.json`) or `omfp` (an init file's `ctx.mcp.define`, `path` naming it).
+   */
   tool: string;
   /** The path relative to the workspace folder when the file is in it (a workspace file the UI can open). */
   workspacePath?: string | null;
@@ -1147,13 +1165,13 @@ export type McpSource = {
 
 /** A server's state as the daemon knows it (PRT-114). */
 export type McpState =
-  /** Configured and enabled, not checked: no thread, the thread is not running, or omp cannot check it. */
+  /** Configured and enabled, not seen by a running session of the thread (or without a thread). */
   | "configured"
-  /** omp connected to it and listed its tools. */
+  /** The thread's session connected to it and listed its tools. */
   | "connected"
-  /** omp could not connect to it or list its tools. */
+  /** The thread's session could not connect to it or list its tools. */
   | "failed"
-  /** `enabled: false`: omp does not load it. */
+  /** `enabled: false`: no session loads it. */
   | "disabled";
 
 /** One tool of an MCP server, as its `tools/list` describes it. */
@@ -1183,7 +1201,7 @@ export type McpToolsParams = {
   workspaceId: string;
 };
 
-/** How omp talks to a server. */
+/** How a session talks to a server: `stdio` (a command) or `http` (a URL); `sse` is never sent now. */
 export type McpTransport = "stdio" | "http" | "sse";
 
 /** `thread.steer` / `thread.follow_up` params. */
@@ -1210,7 +1228,10 @@ export type Motion =
 
 /** `views.mount` params (PRT-080, AGT-061): exactly one of `widget` and `code`; `panel` excludes `view` and `place`. */
 export type MountParams = {
-  /** The source of a component (TSX), written to `.omfp/widgets/<id>/index.tsx`. */
+  /**
+   * The source of a component (TSX), a live widget kept in the daemon's data folder
+   * (`<data>/mounts/<workspaceId>/<id>/index.tsx`), never in the workspace.
+   */
   code?: string | null;
   /**
    * The mount id, a widget name (letters, digits, `_`, `-`, `.` not first): the node's `instance` prop, the panel
@@ -1395,11 +1416,14 @@ export type PromptParams = {
   threadId: string;
 };
 
-/** `thread.prompt` result, sent once omp admits the prompt (PRT-030). */
+/** `thread.prompt` and `thread.resume` result, sent once pi accepted the prompt, before its run ends. */
 export type PromptResult = {
-  /** `false` when omp handled the prompt locally: no `prompt_result` follows. */
+  /**
+   * `false` when no run of the agent follows: pi handled the prompt itself (a `/` command) or it was a `!command`,
+   * answered once the command ended.
+   */
   agentInvoked: boolean;
-  /** The `id` of the `prompt_result` that ends this prompt. */
+  /** A fresh id of this prompt. */
   promptId: string;
 };
 
@@ -1417,7 +1441,7 @@ export type Provenance = {
   createdBy: CreatedBy;
 };
 
-/** `auth.login` and `auth.logout` params: the provider's omp id (PRT-130, PRT-133). */
+/** `auth.login` and `auth.logout` params: the provider's pi id (PRT-130, PRT-133). */
 export type ProviderRef = {
   providerId: string;
 };
@@ -1573,15 +1597,15 @@ export type RespondParams = {
 export type RestartPolicy = "always" | "on-failure";
 
 /**
- * Why the daemon restarts a thread's omp by itself (PRT-134, DMN-228): omp loads MCP servers and lists a provider's
- * models only at startup.
+ * Why a thread's host should restart (PRT-134), as a window names it (UI-349). This daemon sends none: it restarts
+ * an idle thread whose MCP servers or tools changed by itself (DMN-1097, DMN-1213).
  */
 export type RestartReason =
-  /** The MCP servers the thread's omp would load changed: a config file (DMN-201) or `/mcp add` (DMN-202). */
+  /** The MCP servers the thread's session would load changed. */
   | "mcp_config"
-  /** An MCP server was reauthorized (`/mcp reauth`, DMN-202): omp applies the credential on the next connection. */
+  /** An MCP server was reauthorized. */
   | "mcp_reauth"
-  /** A login stored a provider's credential (DMN-224): omp lists its models from the next start. */
+  /** A login stored a provider's credential. */
   | "login";
 
 /** Why a window did not run a command (PRT-124). */
@@ -1648,9 +1672,9 @@ export type SessionTokens = {
   total: number;
 };
 
-/** A session's cost and tokens (omp `get_session_stats`, DMN-214). */
+/** A session's cost and tokens, from the thread's running pi session. */
 export type SessionUsage = {
-  /** How full the model's context window is; absent when omp cannot tell. */
+  /** How full the model's context window is; absent when pi cannot tell. */
   context?: ContextUsage | null;
   /** Cost of the session's model calls so far, in US dollars. */
   cost: number;
@@ -1683,14 +1707,14 @@ export type SetThinkingParams = {
   threadId: string;
 };
 
-/** `views.set` params (DMN-083, DMN-364). */
+/** `views.set` params (DMN-364, DMN-977): replaces the workspace's live views manifest; no file is written. */
 export type SetViewsParams = {
   /**
-   * The manifest this one was made from: written only while `views.json` still holds it (equal as JSON), or, with
-   * `null`, only while there is no `views.json`; else `conflict` (DMN-364). Absent: written whatever the file holds.
+   * The manifest this one was made from: set only while the workspace still shows it (its `views/<id>` topic's
+   * `manifest`, equal as JSON); else `conflict` (DMN-364). Absent: set whatever it shows.
    */
   expected?: ViewsFile | null;
-  /** The whole manifest (AGT-010), written to `<workspace>/.omfp/views.json`. */
+  /** The whole manifest (AGT-010), shown instead of the declared views until they change or reload. */
   manifest: unknown;
   workspaceId: string;
 };
@@ -1738,11 +1762,11 @@ export type Settings = {
 
 /** The views of {@link Settings}. */
 export type SettingsViews = {
-  /** The view a `views.json` manifest's `default` would pick among the user's: id `default`, else the first by id. */
+  /** The view a views manifest's `default` would pick among the user's: id `default`, else the first by id. */
   default: SettingsView;
 };
 
-/** A view as `views.json` writes it, with its id. */
+/** A view as a views manifest holds it, with its id. */
 export type SettingsView = {
   id: string;
   title: string;
@@ -1794,7 +1818,7 @@ export type SubscribeParams = {
   topic: Topic;
   /**
    * Whether the subscription watches its thread (PRT-025): absent or `true` watches it; `false` follows a
-   * `thread/<id>` the window only keeps for a quick return (no widget shows it), which neither keeps its omp from
+   * `thread/<id>` the window only keeps for a quick return (no widget shows it), which neither keeps its host from
    * the idle reaper (DMN-034) nor makes the window the one the user last used on it (DMN-060). Only `thread/<id>`
    * topics take `false` (PRT-222).
    */
@@ -1810,7 +1834,7 @@ export type SubscribeResult =
     mode: "replay";
   }
   /**
-   * The topic's state at `seq`; live events after `seq` follow. `state` is a `omfp_core::ThreadState` for
+   * The topic's state at `seq`; live events after `seq` follow. `state` is a `ThreadState` (`@omfp/core`) for
    * `thread/<id>` and an `IndexSnapshot` for `index`.
    */
   | {
@@ -1955,52 +1979,39 @@ export type ThreadSearchResults = {
 };
 
 /**
- * `thread.session` result: what the daemon knows of a thread's omp session; it never starts omp (PRT-125). Absent
- * fields are unknown: `sessionId` before the thread's first start, `sessionFile` until omp wrote it, `messageCount`
- * until the daemon loaded the session in this run (omp's history, or the session file after a failed start),
- * `sessionModel` unless the thread's last start failed, `usage` while omp does not run (PRT-126, PRT-211).
+ * `thread.session` result: what the daemon knows of a thread's pi session; it never starts the thread host. Absent
+ * fields are unknown: `sessionId` and `sessionFile` before the session was loaded or written, and `messageCount`,
+ * `model`, `thinkingLevel` and `usage` while the thread host does not run (they come from its running session).
  */
 export type ThreadSession = {
-  /** omp's `--approval-mode` (DMN-074, DMN-210). */
+  /** The thread's approval mode (DMN-952); this daemon leaves it out: the thread summary carries it (PRT-450). */
   approvalMode?: ApprovalMode | null;
-  /** omp's working directory: the workspace folder (ARC-008). */
+  /** The session's working directory: the workspace folder. */
   cwd: string;
-  /**
-   * Messages of the session's current branch (the transcript the thread topic shows); absent until omp loaded
-   * the session in this daemon run.
-   */
+  /** Messages of the session's current branch, pi's `system` messages left out; absent while the host does not run. */
   messageCount?: number | null;
-  /** `provider/id` the thread was created or last set with (`thread.set_model`); absent: omp's default model. */
+  /** `provider/id` of the running session's model; absent while the host does not run or without a model. */
   model?: string | null;
   /** Interactive requests are waiting for an answer. */
   needsAttention: boolean;
-  /** `omfp_core::ProcessState`, as on the thread summary. */
+  /** The `ProcessState` (`@omfp/core`), as on the thread summary. */
   process: unknown;
-  /**
-   * The folder roots the thread's omp session has (`--add-dir` at its last start, `/add-dir` and
-   * `/remove-dir` since, DMN-029); `[]` before its first start.
-   */
+  /** The session's folder roots: pi has no per-session roots, so the workspace folder only. */
   roots: string[];
-  /** The thread's private omp session directory (`--session-dir`, ARC-020). */
+  /** The thread's own pi session directory (`<data>/threads/<id>/sessions`). */
   sessionDir: string;
-  /**
-   * The session's `.jsonl` file: as omp reported it when it loaded the session, else the file of `sessionId` in
-   * `sessionDir` (DMN-213); absent while omp has not written it.
-   */
+  /** The session's `.jsonl` file in `sessionDir`; absent while pi has not written it. */
   sessionFile?: string | null;
-  /** omp's session id; absent before the thread's first start. */
+  /** pi's session id; absent before the session was first loaded. */
   sessionId?: string | null;
-  /**
-   * `provider/id` the stored session restores, read from its session file when the thread's omp could not start
-   * (DMN-338, PRT-211): its saved model, which may be one omp cannot use; absent unless the last start failed.
-   */
+  /** The model a stored session restores when the host could not start; this daemon sends none. */
   sessionModel?: string | null;
-  /** Idle with nothing queued or pending (omp's `session_settled`); `false` while the agent works. */
+  /** Idle with nothing queued or pending (pi's `agent_settled`); `false` while the agent works. */
   settled: boolean;
-  /** omp's thinking level the thread was created or last set with (`thread.set_thinking`); absent: omp's default. */
+  /** The running session's thinking level; absent while the host does not run. */
   thinkingLevel?: string | null;
   threadId: string;
-  /** What the session used so far, from the thread's running omp (DMN-214); absent while omp does not run. */
+  /** What the session used so far, from the thread's running session; absent while the host does not run. */
   usage?: SessionUsage | null;
   workspaceId: string;
 };
@@ -2028,7 +2039,7 @@ export type ThreadSummary = {
   forkedFrom?: ForkOrigin | null;
   id: string;
   /**
-   * When the daemon stopped (unix ms) while the thread's omp was mid-turn or waiting on async work: its last turn
+   * When the daemon stopped (unix ms) while the thread's agent was mid-turn or waiting on async work: its last turn
    * was interrupted by a daemon restart and nothing continued it since (PRT-229, DMN-370). `thread.resume`
    * continues it; any message to the thread clears it. Absent otherwise.
    */
@@ -2045,23 +2056,23 @@ export type ThreadSummary = {
    * `parentThreadId`, AGT-420); absent for a thread without a parent.
    */
   parentThreadId?: string;
-  /** `omfp_core::ProcessState`. */
+  /** Whether the thread's host runs, starts, stopped or failed. */
   process: ProcessState;
   provenance: Provenance;
   /** A child that windows may show but not send anything (AGT-421); absent when they may. */
   readOnly?: boolean;
   /**
-   * Why the thread's omp should restart while background work holds the restart back (PRT-121, PRT-134,
-   * DMN-204): each reason once, in the order they came; `thread.mcp_reconnect` restarts it now. Absent when empty.
+   * Why the thread's host should restart while background work holds the restart back (PRT-134): each reason once,
+   * in the order they came. This daemon never sets it (it restarts idle threads by itself, DMN-1097).
    */
   restartPending?: RestartReason[];
-  /** Idle with nothing queued or pending (omp's `session_settled`). */
+  /** Idle with nothing queued or pending (pi's `agent_settled`). */
   settled: boolean;
   /** `""` until the first message (DMN-073). */
   title: string;
   titleSource: TitleSource;
   updatedAt: number;
-  /** The workspace the thread lives in: its omp cwd (ARC-008, DMN-029). */
+  /** The workspace the thread lives in: its session's working directory is the workspace folder. */
   workspaceId: string;
 };
 
@@ -2082,7 +2093,7 @@ export type ThreadWorkspace =
 /** `thread.stop` result (PRT-085). */
 export type ThreadsStopped = {
   /**
-   * The threads whose omp process is now stopped: the thread first, then the rest of its spawned tree in the
+   * The threads whose host is now stopped: the thread first, then the rest of its spawned tree in the
    * order they were stopped.
    */
   threadIds: string[];
@@ -2141,7 +2152,7 @@ export type UiSettings = {
   notifications?: NotificationMode | null;
   /**
    * How many hidden threads each window keeps followed for a quick return (UI-996): a number (0..=100, default 20)
-   * or `"all"`. Their states stay in the window's memory, but their omp processes are not kept alive (PRT-222).
+   * or `"all"`. Their states stay in the window's memory, but their thread hosts are not kept alive (PRT-222).
    */
   recentThreads?: RecentThreads | null;
   /** Show informational xdev notices in the transcript (UI-043); absent or false hides them, without dropping events. */
@@ -2173,7 +2184,7 @@ export type Unmounted = {
 
 /** `threads.update` params; absent fields are unchanged. */
 export type UpdateThreadParams = {
-  /** omp's `--approval-mode`, applied from the next start of the thread's omp (DMN-074, DMN-210). */
+  /** The thread's approval mode, applied from its next tool call (DMN-952); an agent may not set it (DMN-956). */
   approvalMode?: ApprovalMode | null;
   threadId: string;
   title?: string | null;
@@ -2212,13 +2223,18 @@ export type ViewErrors = {
 
 /** Where a view of a window comes from (PRT-122). */
 export type ViewSource =
-  /** The built-in default view: `views.json` is missing, invalid or not loaded yet. */
+  /** The window's built-in default view: the workspace's views manifest has not arrived yet or is invalid. */
   | "builtin"
-  /** The workspace's `.omfp/views.json` (even when an init file changed its layout). */
-  | "views_json"
-  /** Added by the user's init file. */
+  /**
+   * The workspace's views manifest (its `views/<id>` topic): the views its init files and evals declare
+   * (`ctx.views.define`), the user's init file's when the workspace declares none, the default manifest when nothing
+   * declares any, or the live manifest replacing them (`views.set`, mounts); also when a window module changed its
+   * layout (UI-1160).
+   */
+  | "manifest"
+  /** Added in this window by a window module the user's init file loads (`ctx.window.load`, `views.use`). */
   | "user_init"
-  /** Added by the workspace's `.omfp/init.ts`. */
+  /** Added in this window by a window module the workspace's init files load (`ctx.window.load`, `views.use`). */
   | "workspace_init";
 
 /** Change on a `views/<workspaceId>` topic, whose state is a `ViewsState` (PRT-040). */
@@ -2234,21 +2250,21 @@ export type ViewsEvent =
     kind: "views_methods";
     methods: string[];
   }
-  /** A widget folder appeared, changed or went away: replaces `widgets`. */
+  /** A declared or live widget appeared, changed or went away: replaces `widgets`. */
   | {
     kind: "views_widgets";
     widgets: WidgetInfo[];
   }
   /**
-   * The workspace's `.omfp/keymap.json` changed (DMN-121): replaces `keymap` and `keymapError`. An invalid file
-   * carries the last valid bindings with its error.
+   * The key bindings the workspace's init files and evals declare (`ctx.keys.bind`) changed: replaces `keymap` and
+   * `keymapError`.
    */
   | {
     error?: string | null;
     keymap: WorkspaceBinding[];
     kind: "views_keymap";
   }
-  /** The workspace's `.omfp/init.ts` appeared, changed or went away (PRT-095): replaces `init`. */
+  /** The workspace's window modules (`ctx.window.load`) or their files changed: replaces `init`. */
   | {
     init?: string | null;
     kind: "views_init";
@@ -2261,29 +2277,26 @@ export type ViewsEvent =
     value: unknown;
   };
 
-/** What `views.json` holds, as `views.set`'s `expected` names it (DMN-364): `null`, no file; else its manifest. */
+/** The views manifest a workspace shows, as `views.set`'s `expected` names it (DMN-364). */
 export type ViewsFile = null | unknown;
 
 /** State of a `views/<workspaceId>` topic (PRT-040, DMN-082). */
 export type ViewsState = {
-  /** Why the file is refused (`<JSON path>: <reason>`, or why it cannot be read); `null` when valid or absent. */
+  /** Why the manifest is refused; this daemon always sends `null` (declarations are checked when declared). */
   error?: string | null;
   /**
-   * The version of the workspace's `.omfp/init.ts` (PRT-095): a hash of its bytes; `null` without
-   * one.
+   * The version of the workspace's window modules (`ctx.window.load`, served under the widget base with their
+   * files); `null` when its init files load none and none failed.
    */
   init?: string | null;
-  /**
-   * The bindings of the workspace's `.omfp/keymap.json` (DMN-120, UI-210); an invalid file keeps the last valid
-   * ones (DMN-121); empty without a file.
-   */
+  /** The key bindings the workspace's init files and evals declare (`ctx.keys.bind`), in declaration order. */
   keymap?: WorkspaceBinding[];
-  /**
-   * Why `.omfp/keymap.json` is refused (`<JSON path>: <reason>`, or why it cannot be read); `null` when valid or
-   * absent.
-   */
+  /** Why the workspace's bindings are refused; this daemon always sends `null`. */
   keymapError?: string | null;
-  /** The workspace's `.omfp/views.json` when it is a valid manifest (AGT-010); `null` without a file or when invalid. */
+  /**
+   * The views manifest the workspace shows (AGT-010): the live one (`views.set`, mounts), else the one its
+   * declarations make (the default manifest without any declared view, DMN-971).
+   */
   manifest?: unknown;
   /**
    * The methods the workspace's init files and evals declare (`ctx.methods.define`), sorted: what `workspace.call`
@@ -2292,7 +2305,7 @@ export type ViewsState = {
   methods?: string[];
   /** What widgets stored with `useStored` (DMN-086): instance → key → value. */
   stored: Record<string, Record<string, unknown>>;
-  /** Widget folders of the workspace, by name. */
+  /** The widgets the workspace declares (`ctx.widgets.define`) and the live ones (`widgets.copy`, mounts), by name. */
   widgets: WidgetInfo[];
 };
 
@@ -2449,7 +2462,10 @@ export type WindowReport = {
   focused?: boolean;
   /** The thread the window shows; `null` for none. */
   threadId?: string | null;
-  /** The views of the window's switcher, after `views.json`, the init files and their transforms, in its order. */
+  /**
+   * The views of the window's switcher, after the views manifest, the window modules and their transforms, in its
+   * order.
+   */
   views?: WindowView[];
 };
 
@@ -2470,7 +2486,7 @@ export type WindowRequest =
     version?: string | null;
   }
   /**
-   * omp's login of `providerId` asks to open `url` (PRT-131); `launchUrl`, a short loopback redirect to it on the
+   * The login of `providerId` asks to open `url` (PRT-131); `launchUrl`, a short loopback redirect to it on the
    * daemon's host, is the safer copy. A notice: the window does not answer it.
    */
   | {
@@ -2577,10 +2593,7 @@ export type Workspace = {
   threadIds: string[];
 };
 
-/**
- * One binding of a workspace's `.omfp/keymap.json` (UI-210, AGT-030): a `[keymap]` entry (UI-097) with optional
- * arguments.
- */
+/** One key binding a workspace's init files or evals declare (`ctx.keys.bind`, `ctx.keys.bindIn`). */
 export type WorkspaceBinding = {
   /** Arguments passed to the command. */
   args?: string[];
@@ -2588,7 +2601,7 @@ export type WorkspaceBinding = {
   command: string;
   /** Key sequence, e.g. `g g`, `Ctrl-d`, `Space t`. */
   keys: string;
-  /** `normal` when the file leaves it out. */
+  /** `normal` for `ctx.keys.bind`; `ctx.keys.bindIn` names it. */
   mode: KeymapMode;
 };
 

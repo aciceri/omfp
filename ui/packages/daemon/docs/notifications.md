@@ -15,7 +15,8 @@ the phones even while a window has the focus.
 Notifications are text only. Opening one selects `threadId`'s thread, else goes to `url` (a path of the UI). A newer
 notification with the same `tag` replaces the older on every device. A browser subscribes once its window may notify
 (an installed app on a phone included, over HTTPS); `:push off` / `:push on` switch it, `push.devices` lists them; the
-desktop app's windows never subscribe. `[ui] notifications = "never"` shows neither notices nor system notifications.
+desktop app's windows never subscribe. The setting `ui.notifications: "never"` (omfp://docs/settings) shows neither
+notices nor system notifications.
 
 For the result of something the user just did in a widget (`Copied …`, a failure), use toasts instead:
 `useReportSuccess()`, `useReportError()`.

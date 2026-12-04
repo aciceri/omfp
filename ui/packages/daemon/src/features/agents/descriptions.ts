@@ -47,13 +47,14 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "thread.compact": "Compacts the context.",
   "thread.tree": "Session tree.",
   "thread.navigate": "Moves the session leaf.",
-  "thread.fork": "Forks into a new session file of the same thread; `threads.fork` makes a new thread instead.",
+  "thread.fork":
+    "Not supported by this daemon (`bad_request`): `threads.fork` forks a thread into a new thread instead.",
   "thread.label": "Labels a session entry.",
-  "thread.goal": "Reads or changes the session goal.",
-  "thread.btw": "Asks a side question.",
+  "thread.goal": "Not supported by this daemon (`bad_request`).",
+  "thread.btw": "Not supported by this daemon (`bad_request`).",
   "thread.bash": "Runs a shell command in the session.",
   "thread.state":
-    "pi's full session state (`get_state`, with tool definitions and system prompt: tens of KB); starts the thread host.",
+    "The thread's whole state as its `thread/<id>` topic holds it (transcript, queue, pending requests, …), with its session's model and thinking level; starts the thread host.",
   "thread.session":
     "The small facts of the thread's pi session (id, file, model, state, usage) without starting the thread host (PRT-125).",
   "thread.restart": "Restarts the thread host.",
@@ -89,14 +90,17 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "jobs.list": "The declared jobs of a workspace, as on `jobs/<id>` (PRT-202).",
   "jobs.runs": "The stored runs of a declared job, newest first (PRT-203).",
   "jobs.run": "Starts a run of a declared job (PRT-204).",
-  "jobs.define": "Writes a job into `.omfp/jobs.json` and answers it once applied (PRT-205).",
-  "jobs.remove": "Removes a job from `.omfp/jobs.json` (PRT-206).",
-  "jobs.enable": "Enables or disables a job in `.omfp/jobs.json` (PRT-207).",
+  "jobs.define":
+    "Always `bad_request`: jobs are declared with `ctx.jobs.define` in an init file or an eval, then `workspaces.reload_init` (PRT-352).",
+  "jobs.remove":
+    "Always `bad_request`: remove the `ctx.jobs.define` declaration from the init file or eval instead (PRT-352).",
+  "jobs.enable":
+    "Enables or disables a declared job in the daemon's memory, writing nothing: it lasts until the job's declaration changes or the daemon restarts, then the declared `enabled` applies again; to keep it, change `enabled` in the declaration (PRT-350).",
   "views.errors": "The init file errors every window showing the workspace reports (PRT-116).",
   "windows.list":
     "The windows that reported to the daemon, the most recently focused first: workspace, thread, view, errors, and the native window of an `omfp desktop` window (`desktop: { host, pid, title }`, PRT-123, PRT-460).",
   "windows.state":
-    "All a window reports: its views and where each comes from, its added commands and bindings, its errors and widgets, its native desktop window (PRT-123, PRT-460).",
+    "All a window reports: its views and where each comes from (`builtin`, `manifest`, `user_init`, `workspace_init`), its added commands and bindings, its errors and widgets, its native desktop window (PRT-123, PRT-460, UI-1160).",
   "windows.run":
     "Runs a registered command (id or alias) in a window, by default the most recently focused one showing the workspace; never JavaScript (PRT-124).",
   "windows.check_widget":
@@ -122,9 +126,10 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "threads.list": "Thread summaries as on the `index` topic, without archived threads unless asked (PRT-090).",
   "workspaces.list": "Every workspace as on the `index` topic (PRT-091).",
   "workspaces.mcp_servers": "The MCP servers configured for a workspace, where each comes from, unchecked (PRT-110).",
-  "thread.mcp_servers": "The MCP servers of a thread's workspace, checked by its running pi (`/mcp test`, PRT-111).",
+  "thread.mcp_servers":
+    "The MCP servers of a thread's workspace, with what its running session saw of each (connected with its tool count, or failed with the error); never starts the thread host (PRT-111).",
   "thread.mcp_reconnect":
-    "Reconnects a thread's MCP servers by restarting its idle thread host, then checks them again (PRT-112).",
+    "Reconnects one MCP server of a thread (`name`, enabled), or each, in its session, the thread host started first when it is stopped, and answers what the session then saw (PRT-112).",
   "workspace.call":
     "Calls a method the workspace's init files or evals define (`ctx.methods.define`) with `params` (PRT-331).",
   "user.call":
@@ -137,13 +142,13 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "mcp.call":
     "Calls a tool of a workspace's remote MCP server from the daemon, with pi's OAuth login for it (PRT-221).",
   "auth.status":
-    "How many models pi can use; checked by a short-lived pi the first time or on `recheck`, then kept current, and the `.env` file where API keys go (PRT-140).",
+    "How many models pi can use with omfp's credentials, counted again on every call (a changed count is published as `models_changed`), and `keysFile`, omfp's `auth.json`, where an API key goes (PRT-140).",
   "auth.models":
-    'Available usable models before creating a thread, from a short-lived pi (UI-023, UI-030). Each entry supplies `provider` and `id`: use `threads.create { model: "<provider>/<id>", workspace: ... }`, or `thread.set_model { threadId: ..., provider: "<provider>", modelId: "<id>" }`.',
+    'The models pi can use with the credentials omfp stores, without any thread (PRT-140). Each entry supplies `provider` and `id`: use `threads.create { model: "<provider>/<id>", workspace: ... }`, or `thread.set_model { threadId: ..., provider: "<provider>", modelId: "<id>" }`.',
   "auth.providers":
-    "The providers pi can log in to with OAuth and whether it holds a credential for each, from a short-lived pi (PRT-129).",
+    "The providers pi can log in to with OAuth and whether a credential authenticates each (omfp's stored login or key, or an environment variable) (PRT-129).",
   "auth.login":
-    "Logs pi in to a provider; the flow (the URL to open, progress, a code to paste) goes to the calling window as `login_*` window requests (PRT-130, PRT-131).",
+    "Logs in to a provider with pi's OAuth flow, run by the daemon; the flow (the URL to open, progress, a code to paste) goes to the calling window as `login_*` window requests (PRT-130, PRT-131).",
   "auth.login_cancel": "Cancels the running login, if any; its `auth.login` fails (PRT-132).",
-  "auth.logout": "Removes every credential pi stored for a provider (PRT-133).",
+  "auth.logout": "Removes every credential omfp stored for a provider (PRT-133).",
 };

@@ -143,7 +143,7 @@ describe("widget reports", () => {
     expect(sent().map((report) => report.fileErrors)).toEqual([[{ file: ".omfp/init.ts", message: "boom" }], []]);
   });
 
-  // spec: UI-350
+  // spec: UI-1160
   test("the window state rides along once set; an unchanged state sends nothing", () => {
     const { host, timers, sent } = reporting();
     host.reports.show(WS, undefined);

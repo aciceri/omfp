@@ -665,14 +665,14 @@
     },
     {
       "id": "job.disable",
-      "title": "Disable a job of the current workspace in .omfp/jobs.json (:job-disable <name>)",
+      "title": "Disable a job of the current workspace until the daemon restarts (:job-disable <name>)",
       "aliases": [
         "job-disable"
       ]
     },
     {
       "id": "job.enable",
-      "title": "Enable a job of the current workspace in .omfp/jobs.json (:job-enable <name>)",
+      "title": "Enable a job of the current workspace until the daemon restarts (:job-enable <name>)",
       "aliases": [
         "job-enable"
       ]

@@ -9,8 +9,9 @@ agent calls with `omfp_call` (`workspaceId` defaults to your workspace):
    `windows.check_widget { widget }` renders one widget; it also warns about native form controls.
 3. `workspaces.reload_init` applies the init files.
 4. `windows.list`, then `windows.state { windowId }`: each window showing the workspace (most recently focused first)
-   — its thread, its views (where each comes from, its widgets, the active one), the commands window modules and
-   widgets added with their keys, and its errors.
+   — its thread, its views (where each comes from: `manifest`, the workspace's declared or live views; `user_init`
+   or `workspace_init`, a window module; `builtin`, the core's view while there is no valid manifest), their widgets,
+   the active one, the commands window modules and widgets added with their keys, and its errors.
 5. `windows.run { command: "view.switch", args: ["<view>"] }` shows a view in that window (`windowId` picks one).
    Any registered command id or alias runs the same way, as `:<command> <args>` would. It never runs code: an unknown
    command, a disabled one or a failure comes back as the method's error.

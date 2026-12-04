@@ -963,8 +963,8 @@ export const shell = {
     /** The job commands (UI-745). */
     jobRun: "Run a job of the current workspace (:job-run <name>)",
     jobKill: "Stop the running run of a job of the current workspace (:job-kill <name>)",
-    jobEnable: "Enable a job of the current workspace in .omfp/jobs.json (:job-enable <name>)",
-    jobDisable: "Disable a job of the current workspace in .omfp/jobs.json (:job-disable <name>)",
+    jobEnable: "Enable a job of the current workspace until the daemon restarts (:job-enable <name>)",
+    jobDisable: "Disable a job of the current workspace until the daemon restarts (:job-disable <name>)",
     jobList: "Show the jobs of the current workspace (omfp:jobs)",
     theme:
       "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one); the theme lasts until the daemon restarts",

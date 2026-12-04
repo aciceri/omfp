@@ -1,4 +1,7 @@
-/** L4: the window state agents read and the daemon's requests to the window (UI-350..UI-354, PRT-122, PRT-124). */
+/**
+ * L4: the window state agents read and the daemon's requests to the window (UI-1160, UI-351..UI-354, PRT-122,
+ * PRT-124).
+ */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { CallMethod } from "@omfp/client";
@@ -100,7 +103,7 @@ async function settle(test: TestHost): Promise<void> {
 }
 
 describe("the window state", () => {
-  // spec: UI-350, UI-351, PRT-122
+  // spec: UI-1160, UI-351, PRT-122
   test("the report carries the thread, the focus, the views with their widgets and a widget's command", async () => {
     const test = setup();
     expect(test.report()?.window).toEqual({
@@ -109,8 +112,8 @@ describe("the window state", () => {
       activeView: "work",
       defaultView: "work",
       views: [
-        { id: "ops", title: "Ops", source: "views_json", widgets: ["omfp:chat", "./widgets/tests"] },
-        { id: "work", title: "Work", source: "views_json", widgets: ["omfp:chat", "omfp:workspace"] },
+        { id: "ops", title: "Ops", source: "manifest", widgets: ["omfp:chat", "./widgets/tests"] },
+        { id: "work", title: "Work", source: "manifest", widgets: ["omfp:chat", "omfp:workspace"] },
       ],
       commands: [],
       // A browser tab has no native desktop window (UI-1110).
@@ -134,7 +137,7 @@ describe("the window state", () => {
     ]);
   });
 
-  // spec: UI-350
+  // spec: UI-1160
   test("a window without a workspace reports no views", () => {
     const test = setup({ select: false });
     expect(test.report()?.window).toEqual({

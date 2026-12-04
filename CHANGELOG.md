@@ -7,6 +7,8 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-04
+
 ### Added
 
 - `agents.queue` in `ctx.settings` sets how the messages you queue while the agent works go in:

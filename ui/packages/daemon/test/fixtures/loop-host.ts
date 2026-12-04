@@ -1,4 +1,7 @@
-/** A host for the supervisor tests: echoes, counts its starts, and can hang its own event loop on request. */
+/**
+ * A host for the supervisor tests: echoes, counts its starts, reads and sets its environment, and can hang its own
+ * event loop on request.
+ */
 
 import { onDrain, serveHost } from "../../src/supervisor.ts";
 
@@ -10,6 +13,14 @@ const endpoint = serveHost<{ tag: string }>((_endpoint, init) => {
 });
 
 endpoint.handle("echo", (params) => params);
+
+endpoint.handle("env", (params) => process.env[String(params)] ?? null);
+
+endpoint.handle("setEnv", (params) => {
+  const [name, value] = params as [string, string];
+  process.env[name] = value;
+  return null;
+});
 
 endpoint.handle("spin", () => {
   for (;;) {

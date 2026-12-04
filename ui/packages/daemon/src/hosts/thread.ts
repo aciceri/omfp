@@ -36,6 +36,9 @@ import { AgentTelemetry } from "../telemetry/agent.ts";
 const PROMPT_REFUSED = "omp_error";
 
 serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
+  // pi falls back to `PI_CODING_AGENT_DIR` wherever `agentDir` is not passed (its MCP credentials and their refresh
+  // locks among them): the thread's own agent directory, the one the kernel's MCP client reads too (DMN-1275).
+  process.env.PI_CODING_AGENT_DIR = init.agentDir;
   const send = (event: ThreadEventNotice) => endpoint.notify(ThreadNotices.event, event);
   let current: AgentSession | undefined;
   const telemetry = new AgentTelemetry(

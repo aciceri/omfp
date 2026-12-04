@@ -95,6 +95,9 @@ table of pi's builtin `/` commands (UI-975) and the contract tests.
 - `PI_CODING_AGENT_DIR` is process-global: pi falls back to it (else `~/.pi/agent`) wherever `agentDir` is not passed
   (auth, settings, `fd`/`rg` downloads, crash log). The daemon sets it and `PI_OFFLINE=1` before any worker starts and
   passes `agentDir` everywhere; omfp's logins live in `<data>/auth.json`, never `~/.pi/agent` (D-35).
+- A Bun `Worker` does not see what the kernel sets in `process.env` (nor do processes `Bun.spawn` starts without an
+  explicit `env`): the supervisor hands each host a copy of the kernel's environment, and a thread host pins
+  `PI_CODING_AGENT_DIR` to its init's `agentDir`, since pi's MCP credentials fall back to it (DMN-1274, DMN-1275).
 - `PI_OFFLINE=1` stops the `fd`/`rg` downloads and catalog/version network; create `ModelRuntime` with
   `refreshOnCreate: false`. Put `fd` and `rg` on `PATH`.
 - Fake models: pi-ai's `fauxProvider` (`fauxAssistantMessage`, `fauxText`, `fauxToolCall`), registered with

@@ -167,13 +167,14 @@ stage_omfp() {
     done
     # Tests and the dev bundle are not run; the desktop package's own node_modules holds Electron's type declarations.
     rm -rf "$dir/ui/packages/"*/test "$dir/ui/packages/app/dist" "$dir/ui/packages/desktop/node_modules"
-    # The Bun cache's files are read-only: an update (`rm -rf`) and `xattr -dr` on macOS need them writable.
-    chmod -R u+w "$dir"
     install -m 0755 "$root/contrib/release/bin/omfp" "$root/contrib/release/bin/omfp-daemon" "$dir/bin/"
     fetch_bun "$dir/bun"
     fetch_tools "$dir/tools" "$platform"
     build_web "$dir/web"
     cp "$root/LICENSE" "$dir/LICENSE"
+    # The Bun cache's files are read-only, and so are the copies the web bundle takes of some (KaTeX's licence and
+    # fonts): an update (`rm -rf`) and `xattr -dr` on macOS need the whole tree writable.
+    chmod -R u+w "$dir"
     # What the desktop packages need: the Electron checksums of this install's npm package `electron`.
     STAGE_UI="$src/ui"
 }

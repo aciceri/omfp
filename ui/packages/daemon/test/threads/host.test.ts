@@ -3,7 +3,8 @@
 // given back, generated titles, and turns a daemon stop or a crashing host interrupted, resumed with a notice.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
@@ -187,6 +188,76 @@ test("follow-ups and steers are queued while a run works, edited, and given back
   const restored = await user.call("thread.abort", { threadId: thread.id });
   expect(restored).toEqual({ steering: [{ text: "now please" }, { text: "later please" }], followUp: [] });
   await until(user, "the settled thread", (model) => model.thread(thread.id)?.state.settled === true);
+});
+
+/**
+ * The transcript of a thread held on `hold <go>` while `steers` and `followUps` are queued, then released, once it
+ * settled with every queued message answered.
+ */
+async function queuedRun(
+  overrides: Partial<DaemonOptions>,
+  steers: string[],
+  followUps: string[],
+  answered: number,
+): Promise<string[]> {
+  const { daemon, user, workspaceId } = await setup(undefined, overrides);
+  // The workspace's host has loaded the init files: the thread starts with their settings.
+  await user.call("workspaces.reload_init", { workspaceId });
+  const go = join(daemon.dir, "go");
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: `hold ${go}` });
+  user.subscribe(threadTopic(thread.id));
+  await until(user, "the run", (model) => model.thread(thread.id)?.state.settled === false);
+  for (const text of followUps) await user.call("thread.follow_up", { threadId: thread.id, text });
+  for (const text of steers) await user.call("thread.steer", { threadId: thread.id, text });
+  const queue = () => user.model.thread(thread.id)?.state.queue;
+  await until(
+    user,
+    "the queue",
+    () => queue()?.steering.length === steers.length && queue()?.follow_up.length === followUps.length,
+  );
+  writeFileSync(go, "");
+  await until(user, "the queued answers", (model) => {
+    const state = model.thread(thread.id)?.state;
+    return state?.settled === true && state.transcript.length === 2 + steers.length + followUps.length + answered;
+  });
+  return transcript(user, thread.id).slice(2);
+}
+
+// spec: AGT-506
+test("steers queued during a turn go in together after it, follow-ups one per run", async () => {
+  expect(await queuedRun({}, ["first steer", "second steer"], ["first later", "second later"], 3)).toEqual([
+    "user: first steer",
+    "user: second steer",
+    "assistant: you said second steer",
+    "user: first later",
+    "assistant: you said first later",
+    "user: second later",
+    "assistant: you said second later",
+  ]);
+});
+
+// spec: AGT-506, DMN-1361
+test("agents.queue makes steers go in one per turn and follow-ups all at once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omfp-config-"));
+  try {
+    const userInit = join(dir, "init.ts");
+    writeFileSync(
+      userInit,
+      `export default (ctx) => { ctx.settings({ agents: { queue: { steering: "one-at-a-time", followUp: "all" } } }); };`,
+    );
+    const overrides = { configDir: dir, userInit };
+    expect(await queuedRun(overrides, ["first steer", "second steer"], ["first later", "second later"], 3)).toEqual([
+      "user: first steer",
+      "assistant: you said first steer",
+      "user: second steer",
+      "assistant: you said second steer",
+      "user: first later",
+      "user: second later",
+      "assistant: you said second later",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /** A 1×1 PNG. */

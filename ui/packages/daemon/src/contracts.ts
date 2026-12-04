@@ -6,7 +6,7 @@
 
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ThreadEvent, ThreadState } from "@omfp/core";
-import type { JobDefinition, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
+import type { AgentQueueMode, JobDefinition, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
 import type { DeclaredSettings } from "./workspace/settings.ts";
 
 // ── Thread host: one pi session ──────────────────────────────────────────────────────────────────────────────────
@@ -43,6 +43,8 @@ export interface ThreadInit {
   compaction: SessionCompaction;
   /** pi's automatic retries: the workspace's `agents.retry` when the host starts (AGT-435). */
   retry: SessionRetry;
+  /** How pi delivers queued steers and follow-ups: the workspace's `agents.queue` when the host starts (DMN-1361). */
+  queue: SessionQueue;
   /** The thread's depth: 0 without a parent, 1 for a child (AGT-420). */
   depth: number;
   /** The `local://` folder (DMN-1020): its own, or for a child its topmost parent's, which it shares (AGT-422). */
@@ -70,6 +72,12 @@ export interface SessionRetry {
   baseDelayMs?: number;
   /** pi's `maxAgentDelayMs`: the longest delay before an attempt. */
   maxDelayMs?: number;
+}
+
+/** pi's queue modes of a thread session (DMN-1361, AGT-506): `agents.queue` with its defaults. */
+export interface SessionQueue {
+  steering: AgentQueueMode;
+  followUp: AgentQueueMode;
 }
 
 /** The agent kind a child thread runs (AGT-385, AGT-422), fixed when `task` created it. */

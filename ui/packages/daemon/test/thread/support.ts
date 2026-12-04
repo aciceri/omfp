@@ -105,6 +105,7 @@ export class PiSandbox {
       codemode: true,
       compaction: { enabled: true },
       retry: { enabled: true },
+      queue: { steering: "all", followUp: "one-at-a-time" },
     };
   }
 

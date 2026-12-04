@@ -202,6 +202,7 @@ test("the built-in names cover every tool of a thread's session", async () => {
     codemode: true,
     compaction: { enabled: true },
     retry: { enabled: true },
+    queue: { steering: "all", followUp: "one-at-a-time" },
     depth: 0,
     localDir: join(dir, "local"),
   };

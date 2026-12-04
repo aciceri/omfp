@@ -1,7 +1,7 @@
 /**
  * One pi agent session for a thread host (#396), built from its `ThreadInit`: the model runtime reads the credentials
  * of the daemon's `agentDir` only (no `models.json`, no catalog refresh), settings live in memory (pi's automatic
- * compaction and retries as the init says, AGT-434, AGT-435), and the session resumes the newest file of the thread's
+ * compaction and retries and its queue modes as the init says, AGT-434, AGT-435, DMN-1361), and the session resumes the newest file of the thread's
  * own session directory or starts one there. An inline extension `omfp` installs the thread features (`feature.ts`,
  * `features/index.ts`): their tools, commands and hooks. A child thread `task` started (AGT-422) gets its agent kind's
  * prompt appended to pi's system prompt, and the kind's `tools` as its whole tool set when it lists them.
@@ -68,6 +68,9 @@ export async function createThreadSession(
   const settingsManager = SettingsManager.inMemory({
     compaction: init.compaction,
     retry: maxDelayMs === undefined ? retry : { ...retry, maxAgentDelayMs: maxDelayMs },
+    // How queued steers and follow-ups go in (DMN-1361, AGT-506).
+    steeringMode: init.queue.steering,
+    followUpMode: init.queue.followUp,
   });
   const allowed = toolAllowlist(init);
   const codemode = init.codemode && (allowed === undefined || allowed.includes("codemode"));

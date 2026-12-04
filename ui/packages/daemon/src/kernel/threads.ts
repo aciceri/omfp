@@ -369,7 +369,8 @@ export class ThreadRuntime {
     const sessionDir = this.sessionDir;
     mkdirSync(sessionDir, { recursive: true });
     // Read at every start of the host: a reloaded init file's `agents.maxDepth`, `agents.codemode`,
-    // `agents.compaction` and `agents.retry` reach the next start (AGT-411, AGT-412, AGT-434, AGT-435), which a change
+    // `agents.compaction`, `agents.retry` and `agents.queue` reach the next start (AGT-411, AGT-412, AGT-434, AGT-435,
+    // DMN-1361), which a change
     // brings about once the thread is idle (`features/settings.ts`).
     const init = (): ThreadInit => ({
       threadId: this.id,

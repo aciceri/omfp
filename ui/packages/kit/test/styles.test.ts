@@ -212,7 +212,7 @@ describe("kit styles", () => {
     );
   });
 
-  // spec: UI-1102
+  // spec: UI-1163
   test("classic scrollbars are thin: a rounded thumb in the theme's colors on a clear track, no arrow buttons", () => {
     // Only where the window measured classic scrollbars: sizing them turns overlay scrollbars into classic ones.
     const CLASSIC = ':root[data-scrollbars="classic"]';

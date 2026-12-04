@@ -1,5 +1,5 @@
 /**
- * The kind of scrollbars the engine draws (UI-1102), on `<html data-scrollbars="classic|overlay">`. Classic scrollbars
+ * The kind of scrollbars the engine draws (UI-1163), on `<html data-scrollbars="classic|overlay">`. Classic scrollbars
  * take room beside the content; overlay ones (macOS with auto-hiding scrollbars, phones) take none. The kit styles
  * scrollbars thin only under `data-scrollbars="classic"`: giving `::-webkit-scrollbar` a size turns an overlay scrollbar
  * into an always visible classic one, so overlay scrollbars must be left alone.

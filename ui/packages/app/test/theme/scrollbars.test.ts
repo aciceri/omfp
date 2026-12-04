@@ -1,5 +1,5 @@
 /**
- * L2: the scrollbar kind on `<html>` (UI-1102). happy-dom lays nothing out, so each test gives elements the box sizes a
+ * L2: the scrollbar kind on `<html>` (UI-1163). happy-dom lays nothing out, so each test gives elements the box sizes a
  * browser with classic or overlay scrollbars would.
  */
 
@@ -30,12 +30,12 @@ afterEach(() => {
 });
 
 describe("scrollbar kind", () => {
-  // spec: UI-1102
+  // spec: UI-1163
   test("scrollbars that take room beside the content are classic, those that take none overlay", () => {
     expect([scrollbarKind(15), scrollbarKind(1), scrollbarKind(0)]).toEqual(["classic", "classic", "overlay"]);
   });
 
-  // spec: UI-1102
+  // spec: UI-1163
   test.each([
     [15, "classic"],
     [0, "overlay"],
@@ -48,7 +48,7 @@ describe("scrollbar kind", () => {
     expect(document.body.childElementCount).toBe(children);
   });
 
-  // spec: UI-1102
+  // spec: UI-1163
   test("the probe is measured without the kit's styling: the attribute is off while it is measured", () => {
     const root = document.documentElement;
     root.setAttribute(SCROLLBARS_ATTRIBUTE, "classic");

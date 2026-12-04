@@ -26,7 +26,7 @@
     background: color-mix(in oklab, var(--omfp-primary) 28%, transparent);
   }
 
-  /* Thin scrollbars (UI-1102): Chromium (the Electron window) and WebKit draw classic scrollbars, wide and boxed,
+  /* Thin scrollbars (UI-1163): Chromium (the Electron window) and WebKit draw classic scrollbars, wide and boxed,
      unless styled: a rounded thumb in the theme's colors, inset by a clear border, on a clear track, no arrows.
      Only under `data-scrollbars="classic"`, which the window sets after measuring its native scrollbars: sizing
      `::-webkit-scrollbar` would turn overlay scrollbars (macOS, phones) into always visible ones. Chromium drops these

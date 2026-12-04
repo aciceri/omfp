@@ -522,17 +522,11 @@ export class JobEngine {
     const span = this.#spans.get(entry.id);
     this.#spans.delete(entry.id);
     const outcome = killed ? "killed" : code === 0 ? "exited" : "failed";
-    instruments().jobRuns.add(1, { "omfp.job.outcome": outcome });
-    if (span !== undefined) {
-      span.setAttributes({
-        "omfp.job.outcome": outcome,
-        ...(code === null ? {} : { "process.exit.code": code }),
-        ...(signal === null ? {} : { "omfp.job.signal": signal }),
-      });
-      if (outcome === "failed") countError("job", "failed");
-      const failure = { code: "failed", message: `exited with ${code ?? `signal ${signal}`}` };
-      endSpan(span, outcome === "failed" ? failure : undefined);
-    }
+    span?.setAttributes({
+      ...(code === null ? {} : { "process.exit.code": code }),
+      ...(signal === null ? {} : { "omfp.job.signal": signal }),
+    });
+    endJobSpan(span, outcome, `exited with ${code ?? `signal ${signal}`}`);
     for (const listener of [...this.#endListeners]) listener(entry);
     const topic = entry.log.state;
     return { code, signal, endedAt, killed, tail: topic.tail(), lineCount: topic.lineCount };
@@ -644,4 +638,18 @@ function pieceEnd(bytes: Uint8Array): number {
   let end = LINE_BYTES;
   while (end > LINE_BYTES - 3 && continuation(end)) end -= 1;
   return continuation(end) ? LINE_BYTES : end;
+}
+/** How a job run ended, for telemetry. */
+export type JobOutcome = "exited" | "failed" | "killed";
+
+/**
+ * Counts a job run that ended `outcome` in `omfp.job.runs` (a failure also in `omfp.errors`) and ends its `job` span
+ * with it, failed with `reason` (DMN-1268).
+ */
+export function endJobSpan(span: Span | undefined, outcome: JobOutcome, reason = "the run failed"): void {
+  instruments().jobRuns.add(1, { "omfp.job.outcome": outcome });
+  if (outcome === "failed") countError("job", "failed");
+  if (span === undefined) return;
+  span.setAttribute("omfp.job.outcome", outcome);
+  endSpan(span, outcome === "failed" ? { code: "failed", message: reason } : undefined);
 }

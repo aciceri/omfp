@@ -12,6 +12,9 @@ import { type Clock, systemClock } from "../../src/features/jobs/clock.ts";
 import { BACKOFF_FIRST_MS, DeclaredJobs } from "../../src/features/jobs/declared.ts";
 import { JobEngine } from "../../src/features/jobs/engine.ts";
 import { RunStore } from "../../src/features/jobs/store.ts";
+import { telemetryConfig } from "../../src/telemetry/config.ts";
+import { configureTelemetry, shutdownTelemetry } from "../../src/telemetry/sdk.ts";
+import { Collector } from "../telemetry/collector.ts";
 import { declaredOn, job, jobsDaemon, ManualClock, ORIGIN, stopDaemons, untilLog } from "./support.ts";
 
 const MINUTE = 60_000;
@@ -313,4 +316,50 @@ test("an overdue schedule caught up at startup is still cancelled when its decla
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
   expect(view(log.state, "tick").nextAt).toBe(midnight.getTime());
+});
+
+// spec: DMN-1268
+test("a prompt run is a job span holding its prompt's trace, counted by outcome like command runs", async () => {
+  const collector = new Collector();
+  try {
+    await configureTelemetry(telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json" }), {
+      host: "kernel",
+      bridgeConsole: false,
+      report: () => {},
+    });
+    const s = await setup();
+    s.declared.apply(
+      s.workspaceId,
+      registry({
+        digest: job({ prompt: { text: "summarize the news", thread: "new" } }),
+        odd: job({ prompt: { text: "review", thread: "new", model: "no-provider" } }),
+      }),
+    );
+    const run = await s.declared.run(s.workspaceId, "digest", { kind: "user" });
+    await untilLog(s.log, "the prompt run to end", (state) => view(state, "digest").lastRun?.status === "succeeded");
+    const odd = await s.declared.run(s.workspaceId, "odd", { kind: "user" }).catch(() => undefined);
+    expect(odd).toBeUndefined();
+    await shutdownTelemetry();
+
+    const jobs = collector.spans.filter((span) => span.name === "job");
+    expect(
+      jobs.map((span) => [span.attributes["omfp.job.name"], span.attributes["omfp.job.outcome"], span.status]),
+    ).toEqual([
+      ["digest", "exited", 0],
+      ["odd", "failed", 2],
+    ]);
+    const digest = jobs.find((span) => span.attributes["omfp.job.id"] === run.id);
+    expect(digest?.attributes).toMatchObject({ "omfp.job.kind": "prompt", "omfp.workspace.id": s.workspaceId });
+    // The prompt reached the thread's host inside the run's span.
+    expect(collector.spans.some((span) => span.name === "thread.prompt" && span.parentSpanId === digest?.spanId)).toBe(
+      true,
+    );
+    const runs = collector.metrics.find((metric) => metric.name === "omfp.job.runs");
+    expect(runs?.points).toEqual(
+      expect.arrayContaining([{ "omfp.job.outcome": "exited" }, { "omfp.job.outcome": "failed" }]),
+    );
+  } finally {
+    await shutdownTelemetry();
+    collector.stop();
+  }
 });

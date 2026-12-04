@@ -231,7 +231,7 @@ test("a feature's migrations run once each, appended statements later", async ()
   expect(rows).toEqual([1, 2]);
 });
 
-// spec: DMN-934
+// spec: DMN-1271
 test("on a first start, the workspaces root's visible directories come first, then the command line's", async () => {
   const probeDaemon = await started();
   await probeDaemon.stop();

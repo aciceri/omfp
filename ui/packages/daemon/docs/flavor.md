@@ -2,7 +2,7 @@
 
 omfp's core is small: the chat (`omfp:header` over `omfp:chat`), opened files (`omfp:file`), the `:` line and a few
 keys (`:`, `?`, `i`, `Esc`, `Ctrl-c`). Everything opinionated is the **default flavor**, one plugin the user's init file
-loads; the starter `~/.config/omfp-next/init.ts` the daemon writes on its first run does:
+loads; the starter `~/.config/omfp/init.ts` the daemon writes on its first run does:
 
 ```ts
 import browser from "@omfp/browser";

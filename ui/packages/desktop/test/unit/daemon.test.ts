@@ -44,23 +44,23 @@ test("the local daemon's plan keeps its listen address and refuses another data 
     "127.0.0.1:7499",
   ]);
   const defaulted = plan("/d", [], "omfp-daemon");
-  expect(defaulted.listen).toEqual({ host: "127.0.0.1", port: 7414 });
+  expect(defaulted.listen).toEqual({ host: "127.0.0.1", port: 7420 });
   expect(commandLine(defaulted, { host: "127.0.0.1", port: 0 })).toEqual(["--data", "/d", "--listen", "127.0.0.1:0"]);
   expect(() => plan("/d", ["--data", "/e"], "omfp-daemon")).toThrow("--data-dir");
   expect(optionValue(["--data=/a", "--data", "/b"], "--data")).toBe("/b");
 });
 
 test("the daemon's ready line gives its address and token", () => {
-  expect(parseReady("ws://127.0.0.1:7414/api/ws t0k\n")).toEqual({
-    address: { host: "127.0.0.1", port: 7414 },
+  expect(parseReady("ws://127.0.0.1:7420/api/ws t0k\n")).toEqual({
+    address: { host: "127.0.0.1", port: 7420 },
     token: "t0k",
   });
-  expect(parseReady("ws://[::1]:7414/api/ws t0k")?.address).toEqual({ host: "::1", port: 7414 });
-  expect(parseReady("http://127.0.0.1:7414/ t0k")).toBeUndefined();
-  expect(parseReady("ws://127.0.0.1:7414/api/ws")).toBeUndefined();
+  expect(parseReady("ws://[::1]:7420/api/ws t0k")?.address).toEqual({ host: "::1", port: 7420 });
+  expect(parseReady("http://127.0.0.1:7420/ t0k")).toBeUndefined();
+  expect(parseReady("ws://127.0.0.1:7420/api/ws")).toBeUndefined();
   expect(reachable({ host: "0.0.0.0", port: 1 })).toEqual({ host: "127.0.0.1", port: 1 });
   expect(websocketUrl("https://h:1/x")).toBe("wss://h:1/api/ws");
-  expect(websocketUrl("h:7414")).toBe("ws://h:7414/api/ws");
+  expect(websocketUrl("h:7420")).toBe("ws://h:7420/api/ws");
 });
 
 const thread = (id: string, fields: Partial<TrayThread> = {}): TrayThread => ({
@@ -106,7 +106,7 @@ test("the tray menu lists its actions, the status and the waiting threads", () =
   ]);
   expect(quitLabel(trayStatus([]))).toBe("Quit daemon");
   expect(menuLabel("x".repeat(70))).toBe(`${"x".repeat(60)}…`);
-  expect(windowCommand("/d", "127.0.0.1:7414", "th")).toEqual([
+  expect(windowCommand("/d", "127.0.0.1:7420", "th")).toEqual([
     "desktop",
     "--data-dir",
     "/d",
@@ -114,7 +114,7 @@ test("the tray menu lists its actions, the status and the waiting threads", () =
     "th",
     "--",
     "--listen",
-    "127.0.0.1:7414",
+    "127.0.0.1:7420",
   ]);
 });
 

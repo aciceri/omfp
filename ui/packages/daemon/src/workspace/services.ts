@@ -419,7 +419,7 @@ export class McpService extends DeclaringService {
  * protocol's `Settings` values and `telemetry` (DMN-1261); key bindings are `ctx.keys.bind`'s — merged with the other
  * declarations in declaration order (the user's init file first), until the calling plugin is disposed or the returned
  * function runs. `ui`, `daemon`, `threads` and `telemetry` are daemon-wide: the user host's declarations count
- * (DMN-1205), and anything but the user's init file declaring them throws. A wrong key or value throws naming it.
+ * (DMN-1272), and anything but the user's init file declaring them throws. A wrong key or value throws naming it.
  */
 export type SettingsFunction = (settings: SettingsDeclaration) => () => Promise<void>;
 

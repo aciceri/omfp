@@ -22,7 +22,7 @@
  * `init`) the daemon serves `<widgetBase>/init/<scope>/<version>/init.ts`, a module importing each declared module and
  * calling each default export with the window's init API. When an init file of the scope failed to load, that module
  * is a compile stand-in carrying the error, which the window shows as the file's banner. The `user` scope is what the
- * user host declares (DMN-1205), so it reaches windows without any workspace, plus what the user's init file declares
+ * user host declares (DMN-1272), so it reaches windows without any workspace, plus what the user's init file declares
  * only where it loads in a workspace host (a plugin waiting for `ctx.omfp`).
  *
  * Files are served at `<widgetBase>/<scope>/<name>/<version>/<absolute path>` (the scope's folders only: the workspace

@@ -43,24 +43,23 @@ Inside the Nix dev shell:
 
 ```sh
 nix develop
-just serve-next    # build the web UI and run the daemon on its own places; open the printed URL
+just serve    # build the web UI and run the daemon on its own places; open the printed URL
 just desktop       # the desktop window on the local daemon (started in the background if none answers)
 ```
 
-`just serve-next` passes its arguments to the daemon, e.g. `just serve-next --listen 127.0.0.1:7415`; `just --list`
+`just serve` passes its arguments to the daemon, e.g. `just serve --listen 127.0.0.1:7421`; `just --list`
 shows the other recipes. [AGENTS.md](https://github.com/aciceri/omfp/blob/master/AGENTS.md) is the contributor guide.
 
 ## Where omfp keeps things
 
-This version (omfp-next, on the TypeScript daemon) runs side by side with the earlier omfp on the Rust daemon: it keeps
-its own places and never touches the earlier one's.
+omfp keeps everything in these places; each has an option to put it elsewhere.
 
 | What | Where | Option |
 | --- | --- | --- |
-| Data (threads, store, logins, token) | `~/.local/share/omfp-next` | `--data <dir>` |
-| Workspaces root | `~/.omfp-next` | `--home <dir>` |
-| Config folder (`init.ts`, `theme.css`) | `~/.config/omfp-next` | `--config <dir>` |
-| Address | `127.0.0.1:7414` | `--listen <host:port>` |
+| Data (threads, store, logins, token) | `~/.local/share/omfp` | `--data <dir>` |
+| Workspaces root | `~/.omfp` | `--home <dir>` |
+| Config folder (`init.ts`, `theme.css`) | `~/.config/omfp` | `--config <dir>` |
+| Address | `127.0.0.1:7420` | `--listen <host:port>` |
 
 ## The daemon as a service
 

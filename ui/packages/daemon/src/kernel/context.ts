@@ -32,7 +32,7 @@
  *   (`workspace.registry`, `workspace.job_output`, `workspace.job_ended`).
  * - `http`: `route(prefix, handler)` serves `prefix` and the paths under `prefix/` (longest prefix wins, before the
  *   kernel's own answers); `widgetBase` and `fileBase` are the per-start secret bases `system.hello` reports.
- * - `user`: the user host (DMN-1205): the user's init file loaded alone, its last `Registry` (what it declares
+ * - `user`: the user host (DMN-1272): the user's init file loaded alone, its last `Registry` (what it declares
  *   daemon-wide: `ctx.settings`, `ctx.keys.bind`, the methods windows reach with `user.call`), `ready`, `reload`,
  *   `call`, `onChange` and `onExited`.
  * - `hosts`: `handle(method, handler)` answers a call of the plugin hosts (the user host and the workspace hosts) to
@@ -287,7 +287,7 @@ export interface WorkspaceRegistry {
   onHostExited(listener: (workspace: WorkspaceRuntime) => void): () => void;
 }
 
-/** The user host (DMN-1205): the user's init file loaded alone, for what it declares daemon-wide. */
+/** The user host (DMN-1272): the user's init file loaded alone, for what it declares daemon-wide. */
 export interface UserHost {
   /** What the user's init file declares now (its host's last `workspace.registry`); empty while it is down or absent. */
   readonly registry: Registry;

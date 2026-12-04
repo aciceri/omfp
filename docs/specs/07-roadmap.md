@@ -1,6 +1,6 @@
 # 07 — Roadmap
 
-Milestones and spikes of omfp-next, one line each. The requirements a milestone delivers are rows in the other specs,
+Milestones and spikes of omfp on the TypeScript daemon, one line each. The requirements a milestone delivers are rows in the other specs,
 each cited by a running test (TST-040); the milestones of the current omfp (M0…M19) are in
 git history (the Rust-era `docs/specs/07-roadmap.md`).
 
@@ -25,7 +25,7 @@ flowchart LR
 | M23 | Credentials and login | in progress | omfp's own `auth.json`, login from the window, the default model (D-35) |
 | M24 | Agent tools | in progress | Subagents (`task`), background jobs and `wait`, `ask` as a card, the `omfp_*` tools |
 | M25 | Tests without Rust | in progress | `docs/specs`, the TypeScript spec-trace, the fake LLM and pi contract tests, coverage and mutation gates (D-37, D-38) |
-| M26 | Side by side | in progress | The existing web UI on the TypeScript daemon, run beside the current omfp in its own places (D-36) |
+| M26 | Side by side | done | The existing web UI on the TypeScript daemon, run beside the Rust omfp in its own places until it became omfp on omfp's places (D-40) |
 | M27 | Cutover | planned | The Rust daemon, every crate and the Tauri shell removed (the desktop on Electron, D-25); the justfile and CI on the TypeScript tools; `docs/specs` replaced by this folder |
 
 ## Spikes

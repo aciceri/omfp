@@ -223,7 +223,7 @@ test("window modules of the workspace and of the user's init file are served thr
   expect(workspace).not.toContain("user-window");
 });
 
-// spec: DMN-976, DMN-1205
+// spec: DMN-976, DMN-1272
 test("the user's window modules reach windows without any workspace, and follow their files", async () => {
   const t = await started(null, {
     userInit: {

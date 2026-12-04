@@ -4,9 +4,11 @@
  * `omfp` command (`../cli.ts`) starts it as `electron ui/packages/desktop <mode> …`.
  */
 
+import { join } from "node:path";
 import { app } from "electron";
-import { note } from "../daemon.ts";
+import { defaultDataDir, note } from "../daemon.ts";
 import { runDesktop } from "./desktop.ts";
+import { useProfile } from "./self.ts";
 import { runTray } from "./tray.ts";
 
 // `electron [switches] <app dir> <args>` in development, `<packaged app> <args>` once packaged.
@@ -15,6 +17,8 @@ const [mode, ...args] = process.defaultApp ? given.slice(given.findIndex((arg) =
 app.setName("omfp");
 // X11's WM_CLASS and Wayland's app id come from the desktop file's name (Electron's default is `electron`).
 app.setDesktopName("omfp.desktop");
+// Until a mode names its own (per data directory), even on a path that fails before: never `~/.config/omfp`.
+useProfile(join(defaultDataDir(), "electron"));
 
 const run =
   mode === "tray" ? runTray(args) : runDesktop(mode === "desktop" ? args : [mode ?? "", ...args].filter(Boolean));

@@ -24,13 +24,13 @@ import {
   windowCommand,
 } from "../tray-model.ts";
 import { openExternal } from "./opener.ts";
-import { selfCommand } from "./self.ts";
+import { selfCommand, useProfile } from "./self.ts";
 
 /** Runs `omfp daemon --tray <args>`; resolves with the daemon's exit status. */
 export async function runTray(args: string[]): Promise<number> {
   const dataDir = optionValue(args, "--data") ?? defaultDataDir();
   // Its own Chromium profile, never the windows' (`<data>/electron`), whose process may run beside it.
-  app.setPath("userData", join(dataDir, "tray"));
+  useProfile(join(dataDir, "tray"));
   app.disableHardwareAcceleration();
   const program = currentProgram();
   const child = spawn(program, args, { stdio: ["ignore", "pipe", "inherit"], detached: true });

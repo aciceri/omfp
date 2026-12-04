@@ -35,8 +35,8 @@ in JavaScript; never design something only the human UI can reach.
   row style in `docs/specs/README.md`; implementation detail goes in the module's doc comment.
 - No new dependencies without a reason. No placeholder stubs; in the desktop shell no `Box::leak` and no `unwrap()` in
   non-test code where an error can be returned.
-- Side by side: omfp-next keeps its own places (`~/.local/share/omfp-next`, `~/.omfp-next`,
-  `~/.config/omfp-next/init.ts`, port 7414, D-36). Never touch the current omfp's data, config or running daemon.
+- Places: omfp keeps its data in `~/.local/share/omfp`, its workspaces root in `~/.omfp` and its config in
+  `~/.config/omfp` (`init.ts`, `theme.css`), port 7420 (D-40). Tests use temporary directories, never these.
 
 ## Commands (always inside the dev shell)
 
@@ -54,7 +54,7 @@ just test-desktop                # the Electron window and tray on Xvfb (TST-033
 just mutants-gate; just cov      # mutation and coverage gates; `just mutants-gate-shard i n` for CI's shard i of n, `just mutants <src> <tests>` for one file
 just spec-trace                  # requirement traceability of docs/specs
 just gen-bun-nix                 # ui/bun.nix from ui/bun.lock, after every JS dependency change
-just serve-next; just desktop    # try omfp-next on its own places (port 7414)
+just serve; just desktop         # try omfp on its default places (port 7420)
 just brand                       # regenerate the logo files
 ```
 

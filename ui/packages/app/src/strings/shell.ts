@@ -714,7 +714,7 @@ export const shell = {
     /** A window whose user init file declares nothing: no flavor loaded. */
     noFlavor:
       'No flavor loaded: this is omfp\'s core. Add `ctx.plugin(flavor)` (`import flavor from "@omfp/flavor"`) to ' +
-      "~/.config/omfp-next/init.ts for the threads column, the keys and the widgets, then run :reload-init. ",
+      "~/.config/omfp/init.ts for the threads column, the keys and the widgets, then run :reload-init. ",
     noFlavorClose: "Hide",
     /** Tab labels of the built-in widgets without a `title` prop (AGT-010). */
     widgetTitles: {
@@ -816,7 +816,7 @@ export const shell = {
       "Usage: :theme [system|light|dark] [<theme>] (synth, catppuccin, gruvbox, tokyo-night, nord, solarized, rose-pine, graphite, paper, clay, primer, accent, matugen: the user theme file, Synth without one)",
     unknownTheme: (word: string) => `Unknown colour scheme or theme: ${word}`,
     invalidValue: (key: string, value: string) => `Invalid value for ${key}: ${value === "" ? "(empty)" : value}`,
-    /** `Settings.error` (DMN-1205): the user's init file failed to load in the daemon's user host. */
+    /** `Settings.error` (DMN-1272): the user's init file failed to load in the daemon's user host. */
     error: (message: string) => `Your init.ts failed to load, its settings do not apply: ${message}`,
   },
   /** Logging in to a provider (UI-380..UI-389). */

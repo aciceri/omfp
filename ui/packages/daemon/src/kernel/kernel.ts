@@ -86,7 +86,7 @@ export interface KernelOptions {
   model: ModelChoice | undefined;
   threadHost: URL | string;
   workspaceHost: URL | string;
-  /** The user host's module (DMN-1205). */
+  /** The user host's module (DMN-1272). */
   userHost: URL | string;
   timing: HostTiming;
   log: (line: string) => void;

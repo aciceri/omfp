@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-A **workspace** is a directory: every visible directory in the workspaces root (`~/.omfp-next`), plus each
+A **workspace** is a directory: every visible directory in the workspaces root (`~/.omfp`), plus each
 `--workspace <dir>`. It holds whatever the work needs (repositories, worktrees, notes, skills) and, in
 `.omfp/init.ts`, what omfp looks like and does there. Its threads all run in that directory.
 

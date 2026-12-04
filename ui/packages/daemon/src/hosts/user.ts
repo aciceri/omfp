@@ -1,5 +1,5 @@
 /**
- * The user host (DMN-1205): one supervised worker per daemon running the workspace host's machinery without a
+ * The user host (DMN-1272): one supervised worker per daemon running the workspace host's machinery without a
  * workspace. Its `init` loads the user's init file alone (`workspace/init-files.ts`), sends the first
  * `workspace.registry` notice and answers `WorkspaceReady`; `workspace.reload` loads it again. The kernel reads its
  * daemon-wide declarations (`ctx.settings`, `ctx.keys.bind`), so they apply before any workspace exists, and windows

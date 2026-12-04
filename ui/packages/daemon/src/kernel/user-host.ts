@@ -1,5 +1,5 @@
 /**
- * The kernel's side of the user host (DMN-1205, `hosts/user.ts`): one supervised host loading the user's init file
+ * The kernel's side of the user host (DMN-1272, `hosts/user.ts`): one supervised host loading the user's init file
  * alone, started with the workspace hosts and stopped with them. Its last `workspace.registry` notice is kept (empty
  * while the host is down, or without a user init file) and heard by `onChange` listeners: the settings feature makes
  * the daemon-wide settings and keymap of it. Windows call the methods it defines (`call`, `user.call`); its calls to

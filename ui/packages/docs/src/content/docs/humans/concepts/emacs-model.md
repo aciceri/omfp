@@ -10,7 +10,7 @@ evaluate again without restarting anything.
 
 ```mermaid
 flowchart LR
-  user["~/.config/omfp-next/init.ts"] --> host
+  user["~/.config/omfp/init.ts"] --> host
   ws[".omfp/init.ts"] --> host
   evals["omfp_eval (agents)"] --> host
   host["Workspace host<br/>cordis plugins"] -->|declarations| kernel["Kernel"]
@@ -21,7 +21,7 @@ flowchart LR
 ## Init files
 
 An **init file** is a TypeScript module the workspace host runs as a [cordis](https://cordis.io) plugin. Yours,
-`~/.config/omfp-next/init.ts`, loads first in every workspace; then the workspace's `.omfp/init.ts`. They declare
+`~/.config/omfp/init.ts`, loads first in every workspace; then the workspace's `.omfp/init.ts`. They declare
 views, widgets, keys, jobs, methods for widgets, agent tools and what agents read:
 
 ```ts

@@ -22,7 +22,7 @@ switches its model. Whether your provider's terms allow this use of a plan is be
 
 ## A workspace and a thread
 
-Every visible directory in the workspaces root (`~/.omfp-next`) is a [workspace](../concepts/workspaces-and-threads/),
+Every visible directory in the workspaces root (`~/.omfp`) is a [workspace](../concepts/workspaces-and-threads/),
 plus each `--workspace <dir>` the daemon gets; `Space w` makes a new one from the window. Pick one in the left column
 and type in the chat: that starts a thread, whose agent works in the workspace's directory.
 

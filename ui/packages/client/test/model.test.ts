@@ -200,7 +200,7 @@ describe("model", () => {
     expect([...index.workspaces.keys()]).toEqual(["01W1"]);
   });
 
-  // spec: DMN-1073
+  // spec: DMN-1273
   test("the index carries the user's theme and follows theme changes", () => {
     const model = new Model();
     expect(model.index.theme).toEqual({ css: null });
@@ -217,7 +217,7 @@ describe("model", () => {
     expect(model.takeDirty().index).toBe(true);
   });
 
-  // spec: DMN-1073
+  // spec: DMN-1273
   test("a snapshot without a theme has the built-in themes only", () => {
     const model = new Model();
     model.track(INDEX_TOPIC);
@@ -244,7 +244,7 @@ describe("model", () => {
       ui: { density: "normal", fonts: { prose: "Literata, serif" } },
       keymap: [{ mode: "normal", keys: "Space t", command: "view.switch", args: ["review"] as string[] }],
       agents: { maxDepth: 3 },
-      error: "/home/u/.config/omfp-next/init.ts: settings: unknown key `ui.densty`",
+      error: "/home/u/.config/omfp/init.ts: settings: unknown key `ui.densty`",
     } as const;
     const changed = indexFrame("i1", 2, {
       kind: "settings_changed",

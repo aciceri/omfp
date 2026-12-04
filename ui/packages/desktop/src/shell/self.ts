@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { app } from "electron";
 
 /** Chromium switches a shell process passes on to the shell processes it starts: the display platform. */
@@ -13,4 +14,14 @@ export function selfCommand(args: string[]): [string, string[]] {
   );
   const electron = (process.defaultApp && process.env.OMFP_ELECTRON) || process.execPath;
   return [electron, [...switches, ...(process.defaultApp ? [app.getAppPath()] : []), ...args]];
+}
+
+/**
+ * Puts this process's Chromium profile (web storage, caches, preferences, crash dumps) in `dir` (UI-1101), never in
+ * Electron's default `~/.config/<app name>`, which is omfp's config folder. Before the app is ready.
+ */
+export function useProfile(dir: string): void {
+  app.setPath("userData", dir);
+  app.setPath("sessionData", dir);
+  app.setPath("crashDumps", join(dir, "Crashpad"));
 }

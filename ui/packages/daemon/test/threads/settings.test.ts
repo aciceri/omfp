@@ -63,7 +63,7 @@ async function failure(call: Promise<unknown>): Promise<string | undefined> {
 }
 
 // spec: DMN-1203
-// spec: DMN-1205
+// spec: DMN-1272
 // spec: PRT-231
 // spec: PRT-453
 test("the user's init file, loaded alone, declares the daemon-wide settings and keymap; no config file is read", async () => {
@@ -79,7 +79,7 @@ test("the user's init file, loaded alone, declares the daemon-wide settings and 
 });
 
 // spec: DMN-1206
-// spec: DMN-1205
+// spec: DMN-1272
 test("settings.set applies at once and writes nothing; reload_init and a restart bring the declared values back", async () => {
   const { dir, userInit } = configDir(INIT);
   const first = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
@@ -110,7 +110,7 @@ test("settings.set applies at once and writes nothing; reload_init and a restart
   expect(readdirSync(dir)).toEqual(["init.ts"]);
 });
 
-// spec: DMN-1205
+// spec: DMN-1272
 test("an edited user init file changes nothing until reload_init loads it again; its error is Settings.error", async () => {
   const { dir, userInit } = configDir(`export default (ctx) => { ctx.settings({ ui: { skin: "boring" } }); };`);
   const { test: daemon } = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
@@ -132,7 +132,7 @@ test("an edited user init file changes nothing until reload_init loads it again;
   expect(broken.error).toContain("unknown key `ui.what`");
 });
 
-// spec: DMN-1205
+// spec: DMN-1272
 test("a user init plugin that needs a workspace waits in the user host, without error", async () => {
   const { dir, userInit } = configDir(`
 export default (ctx) => {
@@ -410,7 +410,7 @@ test("ui.desktop takes a downloads folder, permission lists and the popup wait, 
   expect(mergeSettings(user, later)).toEqual({ ui: { desktop: { downloads: "~/Inbox", popupWait: 30 } } });
 });
 
-// spec: DMN-1073
+// spec: DMN-1273
 // spec: DMN-1077
 test("the user theme is read from the config folder, set with theme.set and served at /theme.css", async () => {
   const { dir, userInit } = configDir(`export default (ctx) => { ctx.settings({ ui: { theme: "matugen" } }); };`);

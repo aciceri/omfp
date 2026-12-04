@@ -125,7 +125,7 @@ test("a workspace is renamed in place, uniquely, and keeps its name after a rest
   expect(await names(again)).toContain("renamed");
 });
 
-// spec: DMN-281, DMN-934
+// spec: DMN-281, DMN-1271
 test("workspaces are reordered and keep their places after a restart, new folders going last", async () => {
   const test = await started();
   const user = client(test);

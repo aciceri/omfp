@@ -3,7 +3,7 @@
 import type { Launch } from "./policy.ts";
 
 export interface DesktopOptions {
-  /** Opens the window on this daemon (`https://host:7414`) instead of the local one. */
+  /** Opens the window on this daemon (`https://host:7420`) instead of the local one. */
   connect?: string;
   /** Access token (DMN-003); default: the one of the daemon started here, else the data directory's token file. */
   token?: string;

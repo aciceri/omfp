@@ -12,6 +12,8 @@ The version's section is also the source of the GitHub release notes.
 - The `:` line lists the commands pi announces for the selected thread (its extensions' commands, prompt templates
   and skills) as `:/<name>`, and the phone's *Commands* shows them under *pi's commands*. Running one puts `/<name>`
   at the start of the composer, before what you typed, for you to send.
+- A view with live changes (a mounted or added widget, a closed live tab, `views.set`) carries a `•` in the mode
+  line's view tabs, whose tooltip points at `:view-reset`; `windows.state` reports such views with `live: true`.
 - omfp remembers where you were across a restart: the live changes to a workspace's views (tabs and panels mounted
   with `views.mount` or `:widget add`, tabs you closed, `views.set`) come back after the daemon restarts, as long as
   the views the init files declare are still the same; and a window reopens on the thread (or the new thread's
@@ -122,6 +124,16 @@ The version's section is also the source of the GitHub release notes.
   nor does one whose workspace is still loading: the widgets your init file declares (the default flavor's canvas,
   terminal, jobs, …) now reach every window, workspace or not, and a workspace's own widget of the same name still
   wins.
+- Closing the tab of a widget your init files declare no longer removes it from the view in every window: it is
+  hidden in that window only. The `↺` button at the end of the tab bar, `:tabs-restore` or `:view-reset` bring it
+  back, and so do revealing its widget or running one of its commands with `windows.run` (`viewer.open`), so
+  scripts relying on the widget keep working. Tabs of mounted or added widgets still close for every window.
+- `windows.run` of a widget's command (`viewer.open`) no longer answers `unknown` when that widget's tab is not
+  the selected one of its tab bar (a file tab selected over it, for instance): the window selects the tab,
+  waits for the widget to register the command and runs it. If the window shows another workspace, thread or view
+  meanwhile, it answers `unknown` rather than run the command there.
+- Revealing a widget in a tab not selected inside another tab not selected selects both, not only the outer one; on
+  a phone it also picks the cell tab of a row or column holding it.
 - Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
   often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
   stays silent until the voice answers you, and the live panel no longer shows it speaking meanwhile. Its words are

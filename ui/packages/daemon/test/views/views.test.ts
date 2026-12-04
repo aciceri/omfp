@@ -316,7 +316,21 @@ test("a views.set overlay is live only: it survives other changes until the next
   await views(t, "the declared view back", (state) => hasView(state, "main") && !hasView(state, "live"));
 });
 
-// spec: DMN-1275
+// spec: PRT-510
+test("the views topic carries the declared manifest while live changes replace it, and none without them", async () => {
+  const t = await started(WORKSPACE);
+  const declared = await views(t, "the declared view", (state) => hasView(state, "main"));
+  expect(declared.declared ?? null).toBeNull();
+  const live = { views: { live: { title: "Live", layout: "omfp:chat" } } };
+  await call(t, "views.set", { workspaceId: t.id, manifest: live });
+  const changed = await views(t, "the live view", (state) => hasView(state, "live"));
+  expect(changed.declared).toEqual(declared.manifest);
+  await call(t, "views.reset", { workspaceId: t.id });
+  const reset = await views(t, "the declared view back", (state) => !hasView(state, "live"));
+  expect(reset.declared ?? null).toBeNull();
+});
+
+// spec: DMN-1351
 test("views.mount places code as a live widget and views.unmount takes it away", async () => {
   const t = await started(WORKSPACE);
   await views(t, "the declared view", (state) => hasView(state, "main"));
@@ -357,7 +371,7 @@ const PINGED = {
   ),
 };
 
-/** Waits until the workspace's host started (a restored overlay was then checked, DMN-1274). */
+/** Waits until the workspace's host started (a restored overlay was then checked, DMN-1350). */
 async function hostStarted(t: ViewsTest): Promise<void> {
   expect(await call(t, "workspace.call", { workspaceId: t.id, method: "ping" })).toBe("pong");
 }
@@ -366,7 +380,7 @@ function mainLayout(state: ViewsState): unknown {
   return (state.manifest as { views?: { main?: { layout?: unknown } } } | null)?.views?.main?.layout;
 }
 
-// spec: DMN-1274, DMN-1275
+// spec: DMN-1350, DMN-1351
 test("live changes come back after a daemon restart: the live manifest, closed mounts gone, mounted code served", async () => {
   const t = await started(PINGED);
   await views(t, "the declared view", (state) => hasView(state, "main"));
@@ -415,7 +429,7 @@ test("live changes come back after a daemon restart: the live manifest, closed m
   expect(await (await get(t, widgetPath(t, note))).text()).toContain('jsx("p"');
 });
 
-// spec: DMN-1274
+// spec: DMN-1350
 test("a restored live manifest goes when the declared views changed while the daemon was down", async () => {
   const t = await started(PINGED);
   await views(t, "the declared view", (state) => hasView(state, "main"));

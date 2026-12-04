@@ -44,12 +44,31 @@ refresh when they run again; never rely on an unmount to reset state.
 
 ## Live changes
 
-What the user or an agent changes in the layout (`:widget add`, closing a tab, `views.mount`, `views.set`) is a **live
-change**, shown by every window until the init files reload or change their views. Declarations are owned by code:
+What the user or an agent changes in the layout (`:widget add`, closing a live tab, `views.mount`, `views.set`) is a
+**live change**, shown by every window until the init files reload or change their views. Declarations are owned by code:
 what should stay goes into `.omfp/init.ts`. Live changes survive an omfp restart (the daemon stores them, mounted
 code included), unless the declared views changed meanwhile: then they are dropped, as on a reload. `:view-reset`
 (`views.reset { workspaceId }`) drops them for good. Each window also reopens where it was: the thread (or new
 thread's workspace), with the view and tabs it showed. Splitters resize for this window only.
+
+A view with live changes carries a `•` in the mode line's view tabs (its tooltip points at `:view-reset`), and
+`windows.state` reports it with `live: true`. The `views/<id>` topic's `declared` is the declared manifest while live
+changes replace it (`null` without any).
+
+## Closing tabs
+
+- **A tab the init files declare** closes in that window only: hidden there (remembered per workspace and view),
+  never removed from the view, so every other window, its widget's commands and `windows.run` keep working. It comes
+  back with the `↺ N` button at the end of its tab bar, `:tabs-restore`, `:view-reset`, a reveal of its widget, or a
+  `windows.run` of a command named `<widget>.<…>` (e.g. `viewer.open`), which shows the tab, waits for the
+  widget to register the command and runs it. `windows.state` lists such tabs per view as `hiddenTabs`.
+- **A tab not selected** pauses its widget: its commands are not registered until it shows. `windows.run` of a
+  command named `<widget>.<…>` of a widget of the shown view in such a tab selects the tab (and every tab around it),
+  waits (up to 3 s) for the widget to register the command and runs it, so a script can run `viewer.open` while a
+  file tab is selected. If the window shows another workspace, thread or view meanwhile, it answers `unknown` instead.
+- **A live tab** (`views.mount`, `:widget add`, `views.set`) closes for every window, as a live change; the toast's
+  Undo puts it back.
+- Declare a widget in `.omfp/init.ts` when scripts or other windows rely on it being there.
 
 ## Mounts: showing a widget now
 
@@ -72,5 +91,6 @@ views.unmount { id: "preview" }
 
 ## Reveals
 
-`REVEAL_WIDGET` (omfp://docs/sdk) shows a widget: the view's tab holding it is selected; a view without it opens it as
-a closable tab of the `main` slot after the open files; only a view without a `main` slot floats it in a panel.
+`REVEAL_WIDGET` (omfp://docs/sdk) shows a widget: the view's tabs holding it are selected, nested ones included.
+A view without it opens it as a closable tab of the `main` slot after the open files;
+only a view without a `main` slot floats it in a panel.

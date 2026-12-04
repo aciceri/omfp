@@ -3,7 +3,7 @@
  * live edits of their manifest — `views.set` (DMN-083, DMN-364), `views.mount`, `views.mount_update`, `views.unmount`
  * (PRT-080..082) — which never write a file and last until the workspace's next `workspaces.reload_init`, `views.reset`
  * (PRT-457) or change of its declared views (decision 5: declarations are owned by code), across daemon restarts
- * (DMN-1274: the hub stores them, and the code of live mounts stays in `<data>/mounts`), and `workspaces.reload_init`,
+ * (DMN-1350: the hub stores them, and the code of live mounts stays in `<data>/mounts`), and `workspaces.reload_init`,
  * which evaluates the workspace's init files again (Emacs' `load-file`: editing them does nothing by itself), forgets
  * the live changes and answers what loaded and what failed. Every `workspaces.reload_init` also loads the user's init
  * file again in the user host and drops the runtime changes of `settings.set` (`settings.ts`, DMN-1206).
@@ -37,7 +37,7 @@ export const WIDGET_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 export function install(k: KernelContext): void {
   const hub = hubOf(k);
   const mountsDir = join(k.paths.dataDir, "mounts");
-  // The code of the last daemon's mounts stays while its live widget was restored (DMN-1274); the rest goes.
+  // The code of the last daemon's mounts stays while its live widget was restored (DMN-1350); the rest goes.
   pruneMounts(
     mountsDir,
     (workspaceId, id) => hub.liveWidget(workspaceId, id) === join(mountsDir, workspaceId, id, "index.tsx"),

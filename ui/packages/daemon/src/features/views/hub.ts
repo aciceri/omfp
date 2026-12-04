@@ -8,13 +8,15 @@
  *   live manifest, never a file: decision 5 of #396, declarations are owned by code. The live manifest is dropped by
  *   `workspaces.reload_init`, `views.reset` and as soon as the registry's views change (a reload, an eval, a restarted
  *   host): code wins. To keep a change, declare it in `init.ts`.
- *   The live changes (manifest and widgets) are kept in the kernel's store too (`view_overlays`, DMN-1274), so a daemon
+ *   The live changes (manifest and widgets) are kept in the kernel's store too (`view_overlays`, DMN-1350), so a daemon
  *   restart brings them back: a restored overlay is shown at once, then checked when the workspace's host has started
  *   (its registry is then what the init files declare): its manifest stays only while the declared manifest it was made
  *   over is still the same JSON, else it goes as any live manifest does. Until then a registry change does not drop it
  *   (while the host loads, its registry is empty and the user's views stand in). The shell's slots
  *   (`ctx.shell.slot`) ride in it as `shell`: `{ <slot>: <widget reference> }`, a module path being the widget
  *   `shell.<slot>`.
+ * - `declared`: while a live manifest replaces it, the registry's manifest (what the code declares), so windows tell
+ *   declared nodes from live ones and mark the views with live changes (PRT-510); `null` without a live manifest.
  * - `widgets`: the registry's widgets (`ctx.widgets.define(name, path)`, a path anywhere), the slots' modules, plus
  *   the live ones (`widgets.copy`, `views.mount` with code, kept until `workspaces.reload_init` or `views.reset`, also
  *   across restarts), each with the version of its import graph (`graph.ts`); `entry` is the entry file's absolute
@@ -109,7 +111,7 @@ const STORE_MIGRATIONS = [
      value TEXT NOT NULL,
      PRIMARY KEY (workspace_id, instance, key)
    )`,
-  // The live changes of each workspace (DMN-1274): the live manifest (JSON, `NULL` without one) with the declared
+  // The live changes of each workspace (DMN-1350): the live manifest (JSON, `NULL` without one) with the declared
   // manifest it was made over, and the live widgets (`{ <name>: <entry file> }`).
   `CREATE TABLE view_overlays (
      workspace_id TEXT PRIMARY KEY,
@@ -148,7 +150,7 @@ export class ViewsHub {
     k.workspaces.onNotice((workspace, name) => {
       if (name === WorkspaceNotices.registry) this.refresh(workspace.id);
     });
-    // A restored overlay is checked once the host's registry is what the init files declare (DMN-1274).
+    // A restored overlay is checked once the host's registry is what the init files declare (DMN-1350).
     k.workspaces.onHostStarted((workspace) => this.#settle(workspace.id));
     for (const workspace of k.workspaces.list()) if (workspace.host.state === "running") this.#settle(workspace.id);
     // The user's views stand in for those of a workspace whose host has not loaded yet: they follow the user host.
@@ -377,7 +379,7 @@ export class ViewsHub {
     return overlay;
   }
 
-  /** Loads the stored overlays (DMN-1274), each still to be checked; live widgets whose entry is gone are left out. */
+  /** Loads the stored overlays (DMN-1350), each still to be checked; live widgets whose entry is gone are left out. */
   #restore(): void {
     const rows = this.k.store.db
       .query<OverlayRow, []>("SELECT workspace_id, manifest, base, widgets FROM view_overlays")
@@ -395,7 +397,7 @@ export class ViewsHub {
 
   /**
    * Checks a restored overlay once the workspace's host started: its manifest stays only while the declared manifest is
-   * still the one it was made over (DMN-1274).
+   * still the one it was made over (DMN-1350).
    */
   #settle(workspaceId: string): void {
     const overlay = this.#overlays.get(workspaceId);
@@ -432,9 +434,11 @@ export class ViewsHub {
 
   #compute(workspace: WorkspaceRuntime): Omit<ViewsState, "stored"> {
     const keymap: WorkspaceBinding[] = workspace.registry.keys.map(({ origin: _origin, ...binding }) => binding);
+    const live = this.#overlays.get(workspace.id)?.manifest;
     return {
       manifest: this.manifest(workspace.id),
       error: null,
+      declared: live === undefined ? null : registryManifest(workspace.registry, this.k.user.registry),
       widgets: this.widgets(workspace).map((entry) => this.#info(entry)),
       keymap,
       keymapError: null,
@@ -647,7 +651,12 @@ function notFound(): Response {
 export function applyViews(state: ViewsState, event: ViewsEvent): ViewsState {
   switch (event.kind) {
     case "views_manifest":
-      return { ...state, manifest: event.manifest ?? null, error: event.error ?? null };
+      return {
+        ...state,
+        manifest: event.manifest ?? null,
+        error: event.error ?? null,
+        declared: event.declared ?? null,
+      };
     case "views_widgets":
       return { ...state, widgets: event.widgets };
     case "views_methods":
@@ -672,9 +681,15 @@ function changes(state: ViewsState, fresh: Omit<ViewsState, "stored">): ViewsEve
   const events: ViewsEvent[] = [];
   if (
     !Bun.deepEquals(state.manifest ?? null, fresh.manifest ?? null) ||
+    !Bun.deepEquals(state.declared ?? null, fresh.declared ?? null) ||
     (state.error ?? null) !== (fresh.error ?? null)
   ) {
-    events.push({ kind: "views_manifest", manifest: fresh.manifest ?? null, error: fresh.error ?? null });
+    events.push({
+      kind: "views_manifest",
+      manifest: fresh.manifest ?? null,
+      error: fresh.error ?? null,
+      declared: fresh.declared ?? null,
+    });
   }
   if (
     !Bun.deepEquals(state.keymap ?? [], fresh.keymap ?? []) ||

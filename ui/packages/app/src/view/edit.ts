@@ -7,7 +7,16 @@
 
 import { isObject, sameJson } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
-import { CONTAINER_KINDS, childKeys, type LayoutNode, type LayoutTree, type Parsed, parseLayout } from "./layout.ts";
+import type { HiddenTab } from "../vm/hidden-tabs.ts";
+import {
+  CONTAINER_KINDS,
+  childKeys,
+  type LayoutNode,
+  type LayoutTree,
+  nodeAtKeys,
+  type Parsed,
+  parseLayout,
+} from "./layout.ts";
 import { DEFAULT_MANIFEST } from "./views.ts";
 
 /** One keyboard step of a splitter: 5 % of the container. */
@@ -141,6 +150,58 @@ export function writtenTree(source: ManifestSource, viewId: string): LayoutTree 
   const written = writtenView(source, viewId);
   const parsed = written.ok ? parseLayout(written.value.view.layout) : undefined;
   return parsed?.ok === true ? parsed.value : undefined;
+}
+
+/** What the views topic says about what the init files declare (a `ViewsState`, PRT-510). */
+export interface DeclaredSource extends ManifestSource {
+  /** The declared manifest while live changes replace it; `null` or absent when `manifest` is the declared one. */
+  readonly declared?: unknown;
+}
+
+/**
+ * The tree of the view `viewId` as the init files declare it (PRT-510): `declared`'s while live changes replace it,
+ * else the manifest's. A tab whose node is the same there is the code's: closing it hides it in this window only
+ * (UI-1130). `undefined` when they declare no such view.
+ */
+export function declaredTree(source: DeclaredSource, viewId: string): LayoutTree | undefined {
+  const declared = source.declared ?? null;
+  return declared === null ? writtenTree(source, viewId) : writtenTree({ manifest: declared }, viewId);
+}
+
+/**
+ * The tabs of `hidden`, the declared tabs this window closed in a view (UI-1130), that still hide something: the view's
+ * `tree` and its `declared` tree both hold the tab's node at its keys, as its tab bar checks. None without a declared
+ * tree (an init file's view).
+ */
+export function hiddenStill(
+  hidden: readonly HiddenTab[],
+  tree: LayoutTree,
+  declared: LayoutTree | undefined,
+): HiddenTab[] {
+  return declared === undefined
+    ? []
+    : hidden.filter(
+        (tab) => sameJson(nodeAtKeys(tree, tab.keys), tab.node) && sameJson(nodeAtKeys(declared, tab.keys), tab.node),
+      );
+}
+
+/**
+ * The ids of the views live changes made different from what the init files declare (UI-1133, PRT-510): changed,
+ * added or, with no declared view of that id, made live. Empty without live changes.
+ */
+export function liveViewIds(source: DeclaredSource): string[] {
+  const declared = source.declared ?? null;
+  if (declared === null) {
+    return [];
+  }
+  const viewsOf = (manifest: unknown): Readonly<Record<string, unknown>> => {
+    const views = isObject(manifest) ? manifest.views : undefined;
+    return isObject(views) ? views : {};
+  };
+  const before = viewsOf(declared);
+  return Object.entries(viewsOf(source.manifest))
+    .filter(([id, view]) => !Object.hasOwn(before, id) || !sameJson(before[id], view))
+    .map(([id]) => id);
 }
 
 /** A manifest with the layout of the view `viewId` changed by `edit`, as {@link writtenView} finds it. */

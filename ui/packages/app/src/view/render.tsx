@@ -6,7 +6,7 @@
  * defaults. On a phone (UI-204) the view shows one area at a time and its rows as tabs, without splitters.
  */
 
-import { Tab, TabList, TabPanel, Tabs } from "@omfp/kit";
+import { Icon, Tab, TabList, TabPanel, Tabs } from "@omfp/kit";
 import type { ViewsState } from "@omfp/protocol";
 import {
   Fragment,
@@ -32,24 +32,29 @@ import {
   widgetTabId,
 } from "../sdk/index.ts";
 import { sameJson } from "../sdk/json.ts";
+import { HIDDEN_TABS } from "../sdk/keys.ts";
 import { useChosenTab } from "../sdk/tab-choices.ts";
 import { strings } from "../strings/index.ts";
 import { workspaceTabId } from "../vm/files.ts";
+import { hiddenAt, hiddenKey, withShown } from "../vm/hidden-tabs.ts";
 import { ClosableTabLabel, closableTabBarHandlers } from "./closable-tab.tsx";
-import { closeLayoutTab } from "./close-tab.ts";
-import { resizeSizes, writtenTree } from "./edit.ts";
+import { closeLayoutTab, hideLayoutTab } from "./close-tab.ts";
+import { declaredTree, resizeSizes, writtenTree } from "./edit.ts";
 import {
   type Area,
   chatCell,
   childKeys,
-  containsProvider,
   containsWidget,
   FILE_WIDGET,
   fileProps,
-  hasMainSlot,
+  holdsChat,
   keysAt,
   type LayoutTree,
   MAIN_SLOT,
+  nodeAtKeys,
+  tabbedOnPhone,
+  tabsHold,
+  widgetsIn,
 } from "./layout.ts";
 import type { WidgetRegistry } from "./resolve.ts";
 import { isSideSlot, SIDE_COLLAPSED, sideKey, withSide } from "./side.ts";
@@ -85,6 +90,11 @@ interface Scope {
   /** The view's tree as `views.json` holds it, which closing a layout tab rewrites (UI-375); `undefined` for an init
    * file's view, a floating panel, or while the views topic has not answered or refuses the file. */
   readonly written: LayoutTree | undefined;
+  /** The view's tree as the init files declare it (PRT-510): its tabs close in this window only (UI-1130); `undefined`
+   * where {@link written} is. */
+  readonly declared: LayoutTree | undefined;
+  /** The view's root, from which a tab's identity keys run ({@link keysAt}); `undefined` for a floating panel. */
+  readonly root: LayoutTree | undefined;
 }
 
 /**
@@ -103,7 +113,11 @@ export const ViewRenderer = memo(function ViewRenderer({
     () => (views === undefined || view.init !== undefined ? undefined : writtenTree(views, view.id)),
     [views, view.id, view.init],
   );
-  const scope: Scope = { registry, workspaceId, views, viewId: view.id, area, written };
+  const declared = useMemo(
+    () => (views === undefined || view.init !== undefined ? undefined : declaredTree(views, view.id)),
+    [views, view.id, view.init],
+  );
+  const scope: Scope = { registry, workspaceId, views, viewId: view.id, area, written, declared, root: view.tree };
   const root = useRef<HTMLDivElement>(null);
   const focused = useRef<HTMLElement | null>(null);
   // Effects are cleaned up as `<Activity>` hides the view and run again as it shows it. The layout cleanup sees the
@@ -156,7 +170,16 @@ export interface PanelLayoutProps {
 /** A floating panel's node (UI-230), rendered like a view's nodes. */
 export function PanelLayout({ id, tree, registry, workspaceId, views }: PanelLayoutProps): ReactNode {
   const path = `panel:${id}`;
-  const scope: Scope = { registry, workspaceId, views, viewId: path, area: undefined, written: undefined };
+  const scope: Scope = {
+    registry,
+    workspaceId,
+    views,
+    viewId: path,
+    area: undefined,
+    written: undefined,
+    declared: undefined,
+    root: undefined,
+  };
   return <Node tree={tree} path={path} scope={scope} />;
 }
 
@@ -183,20 +206,79 @@ function Node({ tree, path, scope }: { tree: LayoutTree; path: string; scope: Sc
 }
 
 /**
- * Selects the tab whose subtree holds the widget of the window's latest reveal request (UI-274), when it arrives.
- * `tabs` are the container's own children with their tab ids.
+ * Selects the tab whose subtree holds the widget of the window's latest reveal request (UI-274), when it arrives; a
+ * declared tab this window closed shows again first (UI-1132), unless the request names another workspace than the
+ * view's (`workspaceId`), whose widget floats instead (UI-741). `tabs` are the container's own children with their tab
+ * ids, `show` shows hidden ones again. The request stays until the innermost container holding the widget selected its
+ * tab, which then drops it: a container inside a tab not selected (its effects paused) or hidden (not mounted) selects
+ * its own once the outer one showed it, so every tab around the widget ends up selected. On a `phone` the cells shown
+ * as tabs take part (`useRevealCell`).
  */
-function useRevealTab(tabs: readonly { child: LayoutTree; id: string }[], select: (id: string) => void): void {
-  const [request] = useWindowState(REVEAL_WIDGET);
-  const latest = useRef(select);
-  latest.current = select;
-  const target =
-    request === undefined ? undefined : tabs.find(({ child }) => containsWidget(child, [request.reference]))?.id;
+function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean }>(
+  tabs: readonly T[],
+  select: (id: string) => void,
+  show: (tabs: readonly T[]) => void,
+  workspaceId: string | undefined,
+  phone: boolean,
+): void {
+  const [request, setRequest] = useWindowState(REVEAL_WIDGET);
+  const ours = request?.workspaceId === undefined || request.workspaceId === workspaceId;
+  const found =
+    request === undefined ? undefined : tabs.find(({ child }) => containsWidget(child, [request.reference]));
+  const latest = useRef({ select, show, found });
+  latest.current = { select, show, found };
+  const target = found?.id;
+  // A boolean, not the tab: its object is new at every render.
+  const hidden = found?.hidden === true;
+  const innermost = request !== undefined && found !== undefined && !tabsHold(found.child, [request.reference], phone);
   useEffect(() => {
+    const tab = latest.current.found;
     if (request !== undefined && target !== undefined) {
+      if (hidden && ours && tab !== undefined) {
+        latest.current.show([tab]);
+      }
+      latest.current.select(target);
+      if (ours && innermost) {
+        setRequest((current) => (current === request ? undefined : current));
+      }
+    }
+  }, [request, target, hidden, ours, innermost, setRequest]);
+}
+
+/**
+ * On a phone, picks the cell shown as a tab (UI-204) that holds the widget of the window's latest reveal request, as
+ * `useRevealTab` selects a tab, and drops the request when no container inside that cell holds the widget (UI-274,
+ * UI-1132). `tabbed` says whether this row or column shows its cells as tabs, `choices` the cells it may show.
+ */
+function useRevealCell(
+  tree: Exclude<LayoutTree, { kind: "widget" }>,
+  tabbed: boolean,
+  choices: readonly number[],
+  pick: (index: number) => void,
+  workspaceId: string | undefined,
+): void {
+  const [request, setRequest] = useWindowState(REVEAL_WIDGET);
+  const ours = request?.workspaceId === undefined || request.workspaceId === workspaceId;
+  const index =
+    !tabbed || request === undefined
+      ? -1
+      : tree.children.findIndex((child) => containsWidget(child, [request.reference]));
+  const child = tree.children[index];
+  const innermost = request !== undefined && child !== undefined && !tabsHold(child, [request.reference], true);
+  const target = choices.includes(index) ? index : undefined;
+  const latest = useRef(pick);
+  latest.current = pick;
+  useEffect(() => {
+    if (request === undefined || index === -1) {
+      return;
+    }
+    if (target !== undefined) {
       latest.current(target);
     }
-  }, [request, target]);
+    if (ours && innermost) {
+      setRequest((current) => (current === request ? undefined : current));
+    }
+  }, [request, index, target, ours, innermost, setRequest]);
 }
 
 /**
@@ -403,11 +485,49 @@ function TabsNode({
   // A tab's id is its child's identity among its siblings, not its position: a tab closed before it (here or in
   // another window) leaves its id, its selection and its state alone (UI-375).
   const keys = childKeys(tree.children);
-  const own = tree.children.map((child, index) => ({ child, path: `${path}.${index}`, id: `layout:${keys[index]}` }));
+  // A child the init files declare there (PRT-510) closes in this window only: hidden, not mounted (UI-1130).
+  const [hiddenTabs, setHiddenTabs] = useWindowState(HIDDEN_TABS);
+  const viewKey =
+    scope.workspaceId === undefined || scope.declared === undefined
+      ? undefined
+      : hiddenKey(scope.workspaceId, scope.viewId);
+  const own = tree.children.map((child, index) => {
+    const at = `${path}.${index}`;
+    const identity = scope.root === undefined ? undefined : keysAt(scope.root, at);
+    const declared =
+      identity !== undefined && scope.declared !== undefined && sameJson(nodeAtKeys(scope.declared, identity), child);
+    const hidden =
+      declared &&
+      viewKey !== undefined &&
+      identity !== undefined &&
+      hiddenAt(hiddenTabs, viewKey, identity, child) !== undefined;
+    return { child, path: at, id: `layout:${keys[index]}`, identity, declared, hidden };
+  });
+  const shown = own.filter((tab) => !tab.hidden);
+  const hiddenHere = own.filter((tab) => tab.hidden);
+  // Shows hidden tabs of this container again (UI-1131).
+  const show = (tabs: readonly { identity: readonly string[] | undefined }[]) => {
+    if (viewKey !== undefined) {
+      setHiddenTabs((all) =>
+        withShown(all, viewKey, (entry) => tabs.some((tab) => sameJson(tab.identity, entry.keys))),
+      );
+    }
+  };
+  // Another window closing the last tab shown here (a live one, UI-375) leaves only tabs this window hid: the first
+  // shows again (UI-1130).
+  const [firstHidden] = hiddenHere;
+  const emptied = shown.length === 0 && firstHidden !== undefined;
+  const showFirst = useRef(() => {});
+  showFirst.current = () => firstHidden !== undefined && show([firstHidden]);
+  useEffect(() => {
+    if (emptied) {
+      showFirst.current();
+    }
+  }, [emptied]);
   const opened = main ? openedTabs(files) : [];
-  useRevealTab(own, select);
+  useRevealTab(own, select, show, scope.workspaceId, scope.area !== undefined);
   useRevealSide(tree, own, scope);
-  const ids = [...own.map(({ id }) => id), ...opened.map(({ id }) => id)];
+  const ids = [...shown.map(({ id }) => id), ...opened.map(({ id }) => id)];
   const selected = chosen !== undefined && ids.includes(chosen) ? chosen : ids[0];
   const bar = useTabBar(selected);
   useTabSteps(bar, ids, selected, select);
@@ -416,19 +536,43 @@ function TabsNode({
   // hold the conversation (UI-375); a tab an init file added or changed stays.
   const written = treeAt(scope.written, path);
   const writtenTabs = written?.kind === "tabs" && written.children.length > 1 ? written.children : undefined;
-  const editable = writtenTabs !== undefined;
-  const closable = (child: LayoutTree, index: number) =>
-    writtenTabs !== undefined && !holdsChat(child) && sameJson(writtenTabs[index], child);
-  // Closing an own child writes views.json; a closed selected tab gives way to its neighbour (UI-375).
+  // A declared child hides while another tab of the container stays shown (UI-1130); a live one closes as UI-375 says.
+  const closable = (child: LayoutTree, index: number) => {
+    const tab = own[index];
+    if (tab === undefined || holdsChat(child)) {
+      return false;
+    }
+    if (tab.declared) {
+      return viewKey !== undefined && shown.length > 1;
+    }
+    // Not the last tab shown, whose declared siblings this window closed: the container would show nothing.
+    return writtenTabs !== undefined && sameJson(writtenTabs[index], child) && shown.length > 1;
+  };
+  const editable = own.some(({ child }, index) => closable(child, index));
+  // Closing an own child hides it here (a declared one) or writes views.json; a closed selected tab gives way to its
+  // neighbour (UI-375, UI-1130).
   const closeOwn = (index: number) => {
     const target = own[index];
     const keys = scope.written === undefined ? undefined : keysAt(scope.written, target?.path ?? "");
-    if (target === undefined || keys === undefined || scope.workspaceId === undefined) {
+    if (target === undefined || scope.workspaceId === undefined) {
       return;
     }
     const at = ids.indexOf(target.id);
     const next = selected === target.id ? (ids[at + 1] ?? ids[at - 1]) : undefined;
     const title = nodeTitle(target.child);
+    if (target.declared) {
+      if (viewKey !== undefined && target.identity !== undefined) {
+        const widgets = widgetsIn(target.child);
+        hideLayoutTab(host, viewKey, { keys: target.identity, node: target.child, title, widgets });
+        if (next !== undefined) {
+          select(next);
+        }
+      }
+      return;
+    }
+    if (keys === undefined) {
+      return;
+    }
     const tab = { workspaceId: scope.workspaceId, viewId: scope.viewId, keys, node: target.child, title };
     void closeLayoutTab(host, tab).then((written) => {
       const unchanged = latest.current === undefined || latest.current === target.id;
@@ -445,8 +589,9 @@ function TabsNode({
       closeOwn(index);
     }
   };
-  const [only] = own;
-  if (only !== undefined && ids.length === 1) {
+  const [only] = shown;
+  // A container with tabs this window closed keeps its tab bar for the button showing them again (UI-1131).
+  if (only !== undefined && ids.length === 1 && hiddenHere.length === 0) {
     return (
       <div className="omfp-view__tabs" data-layout="tabs" data-path={path} data-slot={slot}>
         <div className="omfp-view__panel">
@@ -467,7 +612,10 @@ function TabsNode({
       <div className="omfp-view__tabbar" ref={bar} {...(main || editable ? closableTabBarHandlers(close) : {})}>
         <TabList aria-label={strings.shell.responsive.tabs(tree.kind, main ? MAIN_SLOT : path)}>
           {[
-            ...own.map(({ child, id }, index) => {
+            ...own.flatMap(({ child, id, hidden }, index) => {
+              if (hidden) {
+                return [];
+              }
               const closes = closable(child, index);
               return (
                 <Tab key={id} id={id} data-testid="view-tab" data-tab={closes ? id : undefined}>
@@ -498,8 +646,21 @@ function TabsNode({
             )),
           ]}
         </TabList>
+        {hiddenHere.length > 0 && (
+          <button
+            type="button"
+            className="omfp-view__restore omfp-focus-inset"
+            data-testid="hidden-tabs-restore"
+            title={layoutText.restore(hiddenHere.map(({ child }) => nodeTitle(child)))}
+            aria-label={layoutText.restore(hiddenHere.map(({ child }) => nodeTitle(child)))}
+            onClick={() => show(hiddenHere)}
+          >
+            <Icon name="undo-2" />
+            {hiddenHere.length}
+          </button>
+        )}
       </div>
-      {own.map(({ child, path: at, id }) => (
+      {shown.map(({ child, path: at, id }) => (
         <TabPanel key={id} id={id} className="omfp-view__panel" keepMounted>
           <Node tree={child} path={at} scope={scope} />
         </TabPanel>
@@ -520,11 +681,6 @@ function TabsNode({
       ))}
     </Tabs>
   );
-}
-
-/** Whether `tree` holds the conversation (the `main` slot or a widget providing `chat`, UI-906). */
-function holdsChat(tree: LayoutTree): boolean {
-  return hasMainSlot(tree) || containsProvider(tree, "chat");
 }
 
 /** Widgets as tall as their content in a `col` (styles.css), which a splitter cannot resize. */
@@ -578,11 +734,12 @@ function Cells({
   const grow = (index: number) => (shown === undefined || fixed(index) ? undefined : (shown[index] ?? 1) * scale);
   // Every `row` is tabs on a phone, and a `col` without the conversation (a header over the chat stays stacked).
   const boxes = tree.kind === "col" && !holdsChat(tree);
-  const tabbed = phone && (tree.kind === "row" || boxes);
+  const tabbed = phone && tabbedOnPhone(tree);
   const chat = tabbed && path === "0" ? chatCell(tree) : undefined;
   const choices = chat === undefined ? indices : area === "chat" ? [chat] : indices.filter((index) => index !== chat);
   const [picked, setPicked] = useState<number>();
   const selected = picked !== undefined && choices.includes(picked) ? picked : (choices[0] ?? 0);
+  useRevealCell(tree, tabbed, choices, setPicked, scope.workspaceId);
   // `g t` / `g T` step these tabs too (UI-095); the marker sits in the tabs container while there is one.
   const anchor = useRef<HTMLSpanElement>(null);
   useTabSteps(anchor, choices.map(String), String(selected), (id) => setPicked(Number(id)));

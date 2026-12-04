@@ -118,6 +118,21 @@ export function ModeSegment({ kind = "plain", className, ...props }: ModeSegment
 export interface ModeView {
   readonly id: string;
   readonly title: ReactNode;
+  /** Set for a view with live changes (UI-1133): its tab carries a mark, and this says so as its tooltip and
+   * description. */
+  readonly live?: string | undefined;
+}
+
+/** The mark of a view with live changes (UI-1133), with `live` for assistive technology. */
+function LiveMark({ live }: { live: string }) {
+  return (
+    <>
+      <span className="omfp-modeline__view-live" aria-hidden="true" data-testid="mode-view-live">
+        •
+      </span>
+      <span className="omfp-visually-hidden">{live}</span>
+    </>
+  );
 }
 
 export interface ModeViewsProps extends Omit<HTMLAttributes<HTMLElement>, "onSelect"> {
@@ -134,7 +149,7 @@ export interface ModeViewsProps extends Omit<HTMLAttributes<HTMLElement>, "onSel
 export function ModeViews({ label, views, current, onSelect, className, ...props }: ModeViewsProps) {
   return (
     <nav {...props} className={cx("omfp-modeline__views", className)} aria-label={label}>
-      {views.map(({ id, title }) => (
+      {views.map(({ id, title, live }) => (
         <button
           key={id}
           type="button"
@@ -143,9 +158,12 @@ export function ModeViews({ label, views, current, onSelect, className, ...props
           data-current={id === current || undefined}
           data-testid="mode-view"
           data-view={id}
+          data-live={live === undefined ? undefined : true}
+          title={live}
           onClick={() => onSelect(id)}
         >
           {title}
+          {live !== undefined && <LiveMark live={live} />}
         </button>
       ))}
     </nav>
@@ -157,22 +175,31 @@ export interface ModeViewPickProps extends Omit<HTMLAttributes<HTMLButtonElement
   title: ReactNode;
   /** Its accessible name (names the view and what a press does). */
   label: string;
+  /** Set when the view has live changes (UI-1133): marked, this as its tooltip. */
+  live?: string | undefined;
   onPress: () => void;
 }
 
 /** A phone's view in the mode line (UI-1003): the current view's title and a chevron, `primary` bold like the current
  * tab of {@link ModeViews}, cut with an ellipsis; a press opens the caller's view picker. */
-export function ModeViewPick({ title, label, onPress, className, ...props }: ModeViewPickProps) {
+export function ModeViewPick({ title, label, live, onPress, className, ...props }: ModeViewPickProps) {
   return (
     <button
       {...props}
       type="button"
       className={cx("omfp-modeline__view omfp-modeline__view-pick omfp-focus-inset", className)}
       data-current
-      aria-label={label}
+      aria-label={live === undefined ? label : `${label}. ${live}`}
+      title={live}
+      data-live={live === undefined ? undefined : true}
       onClick={onPress}
     >
       {title}
+      {live !== undefined && (
+        <span className="omfp-modeline__view-live" aria-hidden="true" data-testid="mode-view-live">
+          •
+        </span>
+      )}
       <Icon name="chevron-down" />
     </button>
   );

@@ -2506,6 +2506,13 @@
     color: var(--omfp-primary);
   }
 
+  /* The mark of a view with live changes (UI-1133): its tab differs from what the init files declare. */
+  .omfp-modeline__view-live {
+    margin-inline-start: 2px;
+    color: var(--omfp-warning);
+    font-weight: var(--omfp-fw-strong);
+  }
+
   /* A phone's current view, opening the view picker (UI-1003): its title cut with an ellipsis, a chevron after it. */
   .omfp-modeline__view-pick {
     display: inline-flex;

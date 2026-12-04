@@ -310,7 +310,7 @@ describe("model", () => {
     expect(model.untrack(TOPIC)).toBe(false);
   });
 
-  // spec: PRT-040
+  // spec: PRT-040, PRT-510
   test("views topics keep the manifest, the widget folders and the stored values", () => {
     const model = new Model();
     const topic = viewsTopic("01W");
@@ -318,6 +318,7 @@ describe("model", () => {
     const state: ViewsState = {
       manifest: null,
       error: null,
+      declared: null,
       widgets: [{ source: "workspace", name: "tests", version: "v1", entry: "index.tsx" }],
       stored: { tests: { "job:make": "01JOB" } },
       keymap: [],
@@ -331,7 +332,7 @@ describe("model", () => {
 
     const manifest = { views: { main: { layout: "omfp:chat" } } };
     const events: TopicEvent[] = [
-      { kind: "views_manifest", manifest, error: null },
+      { kind: "views_manifest", manifest, error: null, declared: { views: {} } },
       { kind: "views_widgets", widgets: [{ source: "workspace", name: "clock", version: "u1", entry: null }] },
       { kind: "widget_stored", instance: "tests", key: "count", value: 3 },
       { kind: "widget_stored", instance: "tests", key: "job:make", value: null },
@@ -344,6 +345,7 @@ describe("model", () => {
     expect(model.views.get("01W")).toEqual({
       manifest,
       error: null,
+      declared: { views: {} },
       widgets: [{ source: "workspace", name: "clock", version: "u1", entry: null }],
       stored: { tests: { count: 3 }, other: { k: { a: [1] } } },
       keymap: [],
@@ -357,6 +359,7 @@ describe("model", () => {
     expect(model.applyEvent({ type: "event", topic, epoch: "v1", seq: 6, event: invalid })).toBe("applied");
     expect(model.views.get("01W")?.manifest).toBeNull();
     expect(model.views.get("01W")?.error).toBe("$.views: at least one view");
+    expect(model.views.get("01W")?.declared).toBeNull();
     const last = { kind: "widget_stored", instance: "other", key: "k", value: null } as const;
     expect(model.applyEvent({ type: "event", topic, epoch: "v1", seq: 7, event: last })).toBe("applied");
     expect(model.views.get("01W")?.stored).toEqual({ tests: { count: 3 } });
@@ -373,7 +376,14 @@ describe("model", () => {
     model.track(topic);
     const older = { manifest: null, error: null, widgets: [], stored: {} };
     expect(model.applySubscribed(topic, snapshot("v1", 0, older))).toEqual({ ok: true, mode: "snapshot" });
-    expect(model.views.get("01W")).toEqual({ ...older, keymap: [], keymapError: null, init: null, methods: [] });
+    expect(model.views.get("01W")).toEqual({
+      ...older,
+      keymap: [],
+      keymapError: null,
+      init: null,
+      methods: [],
+      declared: null,
+    });
 
     const keymap: WorkspaceBinding[] = [
       { mode: "normal", keys: "g t", command: "tests.run", args: ["unit"] },

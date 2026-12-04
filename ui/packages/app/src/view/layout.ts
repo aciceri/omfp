@@ -106,6 +106,30 @@ export function containsWidget(tree: LayoutTree, names: readonly string[]): bool
 }
 
 /**
+ * Whether a `tabs` container of `tree` (`tree` itself included) holds a widget of `names`: a reveal of it is done only
+ * once that container selected the tab holding it (UI-274). On a `phone` the rows and columns shown as tabs
+ * ({@link tabbedOnPhone}) count as such containers too.
+ */
+export function tabsHold(tree: LayoutTree, names: readonly string[], phone = false): boolean {
+  if (tree.kind === "widget") {
+    return false;
+  }
+  return tree.kind === "tabs" || (phone && tabbedOnPhone(tree))
+    ? containsWidget(tree, names)
+    : tree.children.some((child) => tabsHold(child, names, phone));
+}
+
+/** Whether a phone shows the cells of `tree` as tabs (UI-204): a `row`, or a `col` not holding the conversation. */
+export function tabbedOnPhone(tree: LayoutTree): boolean {
+  return tree.kind === "row" || (tree.kind === "col" && !holdsChat(tree));
+}
+
+/** Whether `tree` holds the conversation (the `main` slot or a widget providing `chat`, UI-906). */
+export function holdsChat(tree: LayoutTree): boolean {
+  return hasMainSlot(tree) || containsProvider(tree, "chat");
+}
+
+/**
  * Each child's identity among its siblings: its widget instance (the `instance` prop, else the reference) or its
  * container kind, numbered among equal siblings (`omfp:changes#0`). A path is a position, so a tab closed before a
  * sibling would move it (UI-375); this key stays: the renderer keys and names tabs by it, and a close finds its node
@@ -143,6 +167,35 @@ export function keysAt(tree: LayoutTree, path: string): string[] | undefined {
     keys.push(key);
   }
   return keys;
+}
+
+/** The widget references of `tree`, each once, in layout order. */
+export function widgetsIn(tree: LayoutTree): string[] {
+  const found = new Set<string>();
+  const visit = (node: LayoutTree): void => {
+    if (node.kind === "widget") {
+      found.add(node.name);
+    } else {
+      for (const child of node.children) {
+        visit(child);
+      }
+    }
+  };
+  visit(tree);
+  return [...found];
+}
+
+/** The node of `tree`, a view's root, that the identity `keys` lead to ({@link keysAt}); `undefined` without one. */
+export function nodeAtKeys(tree: LayoutTree, keys: readonly string[]): LayoutTree | undefined {
+  let node: LayoutTree | undefined = tree;
+  for (const key of keys) {
+    if (node === undefined || node.kind === "widget") {
+      return undefined;
+    }
+    const index: number = childKeys(node.children).indexOf(key);
+    node = index === -1 ? undefined : node.children[index];
+  }
+  return node;
 }
 
 /** The `id` of the `tabs` container where files open (UI-115). */

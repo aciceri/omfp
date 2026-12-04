@@ -36,8 +36,10 @@ import {
   useThreadActions,
   useWindowState,
 } from "../sdk/index.ts";
+import { HIDDEN_TABS, SHOWN_VIEW } from "../sdk/keys.ts";
 import { strings } from "../strings/index.ts";
 import { applyUserTheme, effectiveTheme, THEME_ATTRIBUTE, userTheme } from "../theme/theme.ts";
+import { hiddenIn, hiddenKey, withShown } from "../vm/hidden-tabs.ts";
 import { displayTitle, isArchived, nextNeedingAttention, spawnerOf } from "../vm/threads.ts";
 import { DENSITIES, parseSet, parseTheme, SET_KEYS, themeArgs } from "./set.ts";
 
@@ -552,6 +554,26 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
         reportError(host, strings.shell.layout.noWorkspace);
       } else {
         host.window.set(RESET_VIEWS, workspaceId);
+      }
+    },
+  });
+  // UI-1131: the declared tabs this window closed in the view it shows come back.
+  const shownViewKey = () => {
+    const shown = host.window.get(SHOWN_VIEW);
+    return shown?.workspaceId === undefined ? undefined : hiddenKey(shown.workspaceId, shown.viewId);
+  };
+  useCommand({
+    id: "view.restoreTabs",
+    title: titles.restoreTabs,
+    aliases: ["tabs-restore"],
+    enabled: () => {
+      const key = shownViewKey();
+      return key !== undefined && hiddenIn(host.window.get(HIDDEN_TABS), key).length > 0;
+    },
+    run: () => {
+      const key = shownViewKey();
+      if (key !== undefined) {
+        host.window.set(HIDDEN_TABS, (all) => withShown(all, key, () => true));
       }
     },
   });

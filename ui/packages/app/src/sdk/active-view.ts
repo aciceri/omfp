@@ -57,20 +57,28 @@ export function useViewChoicesUpkeep(): void {
   }, [host]);
 }
 
+const NO_WIDGETS: readonly string[] = [];
+
 /**
- * Publishes the view the frame renders, with the thread and workspace it renders it for, as {@link SHOWN_VIEW}
- * (UI-372), before the passive effects of its widgets run; then, once `ready` (the workspace's views arrived, so the
- * view is not the built-in one standing in while they load), selects the {@link PENDING_TAB} opened for that thread
- * (a draft thread: of that workspace) in it.
+ * Publishes the view the frame renders, with the thread and workspace it renders it for and the widgets of its layout
+ * (`widgets`, the same array while the layout is), as {@link SHOWN_VIEW} (UI-372, UI-1132), before the passive effects
+ * of its widgets run; then, once `ready` (the workspace's views arrived, so the view is not the built-in one standing
+ * in while they load), selects the {@link PENDING_TAB} opened for that thread (a draft thread: of that workspace) in
+ * it.
  */
-export function useShownView(viewId: string | undefined, ready: boolean): void {
+export function useShownView(
+  viewId: string | undefined,
+  ready: boolean,
+  widgets: readonly string[] = NO_WIDGETS,
+): void {
   const host = useHost();
   const [threadId] = useWindowState(SELECTED_THREAD);
   const workspaceId = useCurrentWorkspaceId();
   const [pending] = useWindowState(PENDING_TAB);
   useLayoutEffect(
-    () => host.window.set(SHOWN_VIEW, viewId === undefined ? undefined : { threadId, workspaceId, viewId, ready }),
-    [host, threadId, workspaceId, viewId, ready],
+    () =>
+      host.window.set(SHOWN_VIEW, viewId === undefined ? undefined : { threadId, workspaceId, viewId, ready, widgets }),
+    [host, threadId, workspaceId, viewId, ready, widgets],
   );
   useLayoutEffect(() => {
     if (

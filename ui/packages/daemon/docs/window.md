@@ -95,7 +95,8 @@ first-run welcome says where.
 Each window reports to the daemon what it shows: its thread, focus, views and where each comes from, the commands
 init files and widgets added, its errors. You read them with `windows.list` and `windows.state` (through
 `omfp_call`), and run a command in a window with `windows.run`, as `:<command> <args>` would: only registered
-commands, never code. omfp://docs/checking puts them in a loop.
+commands, never code. A command `<widget>.<…>` of a widget of the shown view in a tab not selected (or closed in that
+window) selects the tab first and runs once the widget registered it. omfp://docs/checking puts them in a loop.
 
 A window of `omfp desktop` also reports its native window as `desktop: { host, pid, title }` (`null` in a browser):
 every window of the desktop app's process has the same `app_id` (`omfp`) and pid, but a title of its own, `omfp · 1`,

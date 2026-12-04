@@ -340,7 +340,12 @@ function applyIndexEvent(index: Index, event: IndexEvent): Index {
 function applyViewsEvent(views: ViewsState, event: ViewsEvent): ViewsState {
   switch (event.kind) {
     case "views_manifest":
-      return { ...views, manifest: event.manifest ?? null, error: event.error ?? null };
+      return {
+        ...views,
+        manifest: event.manifest ?? null,
+        error: event.error ?? null,
+        declared: event.declared ?? null,
+      };
     case "views_widgets":
       return { ...views, widgets: event.widgets };
     case "views_methods":

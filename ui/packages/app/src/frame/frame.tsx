@@ -38,8 +38,9 @@ import { APP_VIEW, LAUNCHING } from "../sdk/launch.ts";
 import { strings } from "../strings/index.ts";
 import { useAppearance, useUserTheme } from "../theme/theme.ts";
 import { CardWidgetView, WidgetRegistryScope } from "../view/card.tsx";
+import { liveViewIds } from "../view/edit.ts";
 import { keepViews, NO_KEPT_VIEWS } from "../view/kept.ts";
-import { chatCell, containsWidget, hasMainSlot } from "../view/layout.ts";
+import { chatCell, containsWidget, hasMainSlot, widgetsIn } from "../view/layout.ts";
 import { BUILTIN_WIDGETS, INTERACTION_WIDGETS } from "../view/registry.ts";
 import { ViewRenderer } from "../view/render.tsx";
 import { resolveWidget, type WidgetRegistry } from "../view/resolve.ts";
@@ -165,6 +166,10 @@ export function Frame({
     const used = init.views !== undefined && init.views.manifest === manifest ? init.views.views : undefined;
     return withInitPanels(used === undefined ? own : { ...used, error: own.error }, init.panels);
   }, [arrived, manifest, manifestError, standIn, init]);
+  // The views live changes made different from what the init files declare (UI-1133).
+  const declared = state?.declared;
+  const source = useMemo(() => ({ manifest, declared }), [manifest, declared]);
+  const live = useMemo(() => liveViewIds(source), [source]);
   // The selected thread's (else the draft thread's) view, else the default (UI-367).
   useViewChoicesUpkeep();
   const viewIds = views.views.map((candidate) => candidate.id);
@@ -176,7 +181,9 @@ export function Frame({
   const [kept, setKept] = useState(NO_KEPT_VIEWS);
   // Where opening a file or a widget tab selects it (UI-372); a tab opened right after a thread switch waits for the
   // workspace's views, not the built-in view standing in while they load.
-  useShownView(view?.id, state !== undefined);
+  // With the widgets of its layout, so `windows.run` finds a command's widget in a tab not selected (UI-1132).
+  const shownWidgets = useMemo(() => (view === undefined ? [] : widgetsIn(view.tree)), [view]);
+  useShownView(view?.id, state !== undefined, shownWidgets);
   // A window opened on a thread or workspace (UI-223) hides its shell until it shows that workspace's views, not the
   // built-in view standing in while the index and those views arrive.
   const [launching, setLaunching] = useWindowState(LAUNCHING);
@@ -205,7 +212,7 @@ export function Frame({
   const [selectedThread] = useWindowState(SELECTED_THREAD);
   const welcome = useWelcome(selectedThread);
   const focused = useWindowFocus(hasFocus);
-  useWindowStateReport({ workspaceId, threadId: selectedThread, focused, views, shown: view, bindings });
+  useWindowStateReport({ workspaceId, threadId: selectedThread, focused, views, shown: view, bindings, live, source });
   useAppearance();
   useUserTheme();
   const appRef = useRef<HTMLDivElement>(null);
@@ -238,11 +245,13 @@ export function Frame({
   const host = useHost();
   const modeViews = useMemo(
     (): ModeLineViews => ({
-      views: views.views.map(({ id, title }) => ({ id, title })),
+      views: views.views.map(({ id, title }) =>
+        live.includes(id) ? { id, title, live: strings.shell.layout.live(title) } : { id, title },
+      ),
       current: view?.id,
       onSelect: (id) => chooseView(host, id),
     }),
-    [views.views, view?.id, host],
+    [views.views, view?.id, host, live],
   );
   // Cards in the chat draw their widget with the view slot and resolve `omfp:<name>` references in the window's
   // registry (UI-920).
@@ -341,6 +350,7 @@ export function Frame({
               <FloatingWidgets panels={views.panels} workspaceId={workspaceId} views={state} registry={registry} />
               <RevealedWidget
                 view={view}
+                phone={breakpoint === "mobile"}
                 panels={views.panels}
                 workspaceId={workspaceId}
                 views={state}

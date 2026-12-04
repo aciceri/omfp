@@ -249,6 +249,8 @@ export const chat = {
     abortCommand: "Interrupt the agent",
     interruptCommand: "Clear the draft, or abort when it is empty (Ctrl-C)",
     restoreCommand: "Restore this thread's last Ctrl-C-cleared draft, including images and pastes (normal-mode u)",
+    /** A message `thread.prompt` refused, back in the draft (UI-1080). */
+    notSent: (error: string) => `Message not sent: ${error}`,
     /** The readline keys' command titles (UI-760). */
     lineKeys: {
       "composer.lineStart": "Move to the start of the line",
@@ -303,7 +305,7 @@ export const chat = {
       noArguments: (name: string) => `/${name} was not sent: omfp runs it without arguments`,
       /** A routed command whose window command nothing registered or enabled (no header in the view). */
       unavailable: (name: string) => `/${name}: nothing in this window runs it now`,
-      /** pi refused a `/` prompt (UI-979). */
+      /** pi refused a `/` prompt (UI-1080). */
       failed: (name: string, error: string) => `/${name} failed: ${error}`,
     },
   },

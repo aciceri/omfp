@@ -4,6 +4,7 @@
  * supervised `Worker` (`supervisor.ts`). The protocol windows speak is `@omfp/protocol`; nothing here reaches a window.
  */
 
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ThreadEvent, ThreadState } from "@omfp/core";
 import type { JobDefinition, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
 import type { DeclaredSettings } from "./workspace/settings.ts";
@@ -94,6 +95,8 @@ export const ThreadMethods = {
 /** Params of `thread.prompt`. */
 export interface PromptParams {
   text: string;
+  /** The message's images (pi resizes them to the model's limits). */
+  images?: ImageContent[];
   /** While the agent runs: steer the current run, or queue a follow-up (pi's `streamingBehavior`). */
   behavior?: "steer" | "followUp";
 }

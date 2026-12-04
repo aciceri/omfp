@@ -14,7 +14,7 @@ import { Params } from "../../kernel/errors.ts";
 import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
 import { BASH_CALL_DEADLINE_MS, type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
 import { approvalMode } from "../approvals.ts";
-import { admitMessage, checkSender, noImages } from "../threads.ts";
+import { admitMessage, checkSender, promptImages } from "../threads.ts";
 import { resume } from "./interrupted.ts";
 
 export function installAgentMethods(k: KernelContext): void {
@@ -26,8 +26,8 @@ export function installAgentMethods(k: KernelContext): void {
     const [thread, params] = threadOf(behavior === "steer" ? "thread.steer" : "thread.follow_up", raw);
     checkSender(k, thread, call);
     const text = params.string("text");
-    noImages(params);
-    await thread.prompt({ text, behavior });
+    const images = promptImages(params);
+    await thread.prompt({ text, ...(images === undefined ? {} : { images }), behavior });
     admitMessage(k, thread, text, call);
     return {};
   };

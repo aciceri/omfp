@@ -26,6 +26,7 @@ import {
 import { extensionErrorEvent, historyEvent, piEvent, promptFailureEvent } from "../pi/adapter.ts";
 import type { ThreadHostContext } from "../pi/feature.ts";
 import { THREAD_FEATURES } from "../pi/features/index.ts";
+import { noteQueued } from "../pi/features/session-ops.ts";
 import { bindThreadSession, createThreadSession } from "../pi/session.ts";
 import { RpcFailure } from "../rpc.ts";
 import { onDrain, serveHost } from "../supervisor.ts";
@@ -77,9 +78,14 @@ function prompt(session: AgentSession, params: PromptParams, send: (event: Threa
   session
     .prompt(params.text, {
       source: "rpc",
+      ...(params.images === undefined ? {} : { images: params.images }),
       ...(params.behavior === undefined ? {} : { streamingBehavior: params.behavior }),
-      preflightResult: () => {
+      preflightResult: (disposition) => {
         started = true;
+        // pi's queue keeps texts only: a queue edit gives the message its images back.
+        if (disposition === "queued" && params.behavior !== undefined) {
+          noteQueued(session, params.behavior === "steer" ? "steering" : "followUp", params.images);
+        }
         answer.resolve(accepted);
       },
     })

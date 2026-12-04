@@ -3,7 +3,7 @@
 // given back, generated titles, and turns a daemon stop or a crashing host interrupted, resumed with a notice.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, watch } from "node:fs";
+import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
@@ -187,6 +187,97 @@ test("follow-ups and steers are queued while a run works, edited, and given back
   const restored = await user.call("thread.abort", { threadId: thread.id });
   expect(restored).toEqual({ steering: [{ text: "now please" }, { text: "later please" }], followUp: [] });
   await until(user, "the settled thread", (model) => model.thread(thread.id)?.state.settled === true);
+});
+
+/** A 1×1 PNG. */
+const PNG = {
+  type: "image",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  mimeType: "image/png",
+};
+
+// spec: DMN-1251
+test("a message's images reach the model with its text, a first message of images only included", async () => {
+  const { user, workspaceId } = await setup();
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId }, images: [PNG] });
+  user.subscribe(threadTopic(thread.id));
+  const settledWith = (count: number) =>
+    until(user, `${count} messages`, (model) => {
+      const state = model.thread(thread.id)?.state;
+      return state?.settled === true && state.transcript.length === count;
+    });
+  await settledWith(2);
+  await user.call("thread.prompt", { threadId: thread.id, text: "look", images: [PNG, PNG] });
+  await settledWith(4);
+  // Idle, a follow-up is a plain prompt.
+  await user.call("thread.follow_up", { threadId: thread.id, text: "again", images: [PNG] });
+  await settledWith(6);
+  expect(transcript(user, thread.id)).toEqual([
+    "user: ",
+    "assistant: you said  and showed image/png",
+    "user: look",
+    "assistant: you said look and showed image/png, image/png",
+    "user: again",
+    "assistant: you said again and showed image/png",
+  ]);
+  const first = user.model.thread(thread.id)?.state.transcript[0]?.message as { content: unknown[] };
+  expect(first.content).toContainEqual(PNG);
+
+  // `images` as a client could send it, whatever the protocol's type says.
+  const refused = (images: unknown, text = "x") =>
+    user.call("thread.prompt", { threadId: thread.id, text, images: images as unknown[] }).then(
+      () => "accepted",
+      (error: unknown) => String(error),
+    );
+  expect(await refused([{ type: "image", data: "", mimeType: "text/plain" }])).toContain("each of `images`");
+  expect(await refused("a.png")).toContain("`images` must be an array");
+  expect(await refused([PNG], "!ls")).toContain("takes no images");
+});
+
+// spec: DMN-1251
+test("queued messages keep their images when the queue is edited", async () => {
+  const { daemon, user, workspaceId } = await setup();
+  const go = join(daemon.dir, "go");
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: `hold ${go}` });
+  user.subscribe(threadTopic(thread.id));
+  await until(user, "the run", (model) => model.thread(thread.id)?.state.settled === false);
+  await user.call("thread.follow_up", { threadId: thread.id, text: "first", images: [PNG] });
+  await user.call("thread.follow_up", { threadId: thread.id, text: "drop me" });
+  await user.call("thread.follow_up", { threadId: thread.id, text: "second", images: [PNG, PNG] });
+  const queue = () => user.model.thread(thread.id)?.state.queue;
+  await until(user, "the queue", () => queue()?.follow_up.length === 3);
+  await user.call("thread.queue.remove", { threadId: thread.id, message: "drop me" });
+  await user.call("thread.queue.promote", { threadId: thread.id, message: "second" });
+  await until(user, "the edits", () => queue()?.follow_up.length === 1 && queue()?.steering.length === 1);
+  writeFileSync(go, "");
+  await until(user, "the queued answers", (model) => {
+    const state = model.thread(thread.id)?.state;
+    return state?.settled === true && state.transcript.length === 6;
+  });
+  expect(transcript(user, thread.id)).toEqual([
+    `user: hold ${go}`,
+    "assistant: held",
+    "user: second",
+    "assistant: you said second and showed image/png, image/png",
+    "user: first",
+    "assistant: you said first and showed image/png",
+  ]);
+});
+
+// spec: DMN-1251
+test("an abort gives the queued messages back with their images", async () => {
+  const { user, workspaceId } = await setup();
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "hang" });
+  user.subscribe(threadTopic(thread.id));
+  await until(user, "the run", (model) => model.thread(thread.id)?.state.settled === false);
+  await user.call("thread.follow_up", { threadId: thread.id, text: "look", images: [PNG] });
+  await user.call("thread.steer", { threadId: thread.id, text: "now" });
+  const queue = () => user.model.thread(thread.id)?.state.queue;
+  await until(user, "the queue", () => queue()?.follow_up.length === 1 && queue()?.steering.length === 1);
+  expect(await user.call("thread.abort", { threadId: thread.id })).toEqual({
+    steering: [{ text: "now" }],
+    followUp: [{ text: "look", images: [PNG] }],
+  });
 });
 
 // spec: DMN-1070

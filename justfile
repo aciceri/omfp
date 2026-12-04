@@ -206,6 +206,11 @@ package-linux out="dist": ui-install
 package-appimage out="dist": ui-install
     contrib/release/package-appimage.sh {{ quote(out) }}
 
+# The macOS arm64 `omfp.app` (Electron with Bun, the daemon and the web UI), ad-hoc signed, as .dmg and .zip
+# (contrib/release/package-macos.sh, on an arm64 Mac)
+package-macos out="dist": ui-install
+    contrib/release/package-macos.sh {{ quote(out) }}
+
 # Static checks: formatting and lints, traceability, the CI workflow
 check: lint spec-trace check-workflow
 

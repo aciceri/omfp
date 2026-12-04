@@ -16,7 +16,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 describe("the starter init file", () => {
   // spec: DMN-1218
   test("is written, with its folder, where no init file is; never over an existing one", () => {
-    const file = join(root, "config", "omfp-next", "init.ts");
+    const file = join(root, "config", "omfp", "init.ts");
     expect(writeStarterInit(file)).toBe(true);
     expect(readFileSync(file, "utf8")).toBe(STARTER_INIT);
     writeFileSync(file, "export default () => {};\n");

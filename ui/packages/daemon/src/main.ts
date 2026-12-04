@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Command line of the TypeScript daemon, omfp-next (#396):
+ * Command line of the omfp daemon (#396):
  *
  * ```sh
  * bun packages/daemon/src/main.ts [--data <dir>] [--home <dir>] [--config <dir>] [--listen <host:port>] [--web <dir>]
@@ -9,12 +9,12 @@
  *   [--idle-timeout <minutes>]
  * ```
  *
- * Its places sit beside the current omfp's, never on them: data `~/.local/share/omfp-next`, workspaces root
- * `~/.omfp-next` (every visible directory in it is a workspace, plus each `--workspace`; created if missing), config
- * folder `~/.config/omfp-next` (`theme.css`, and the user init file `init.ts` unless `--user-init` names another: the
+ * Its default places: data `~/.local/share/omfp`, workspaces root
+ * `~/.omfp` (every visible directory in it is a workspace, plus each `--workspace`; created if missing), config
+ * folder `~/.config/omfp` (`theme.css`, and the user init file `init.ts` unless `--user-init` names another: the
  * settings are declared there with `ctx.settings`, no other config file is read; on the first run, when it is missing
  * and `--user-init` names none, the starter `init.ts` loading the default flavor and the browser plugin is written
- * there, `kernel/starter.ts`), listening on `127.0.0.1:7414`. The token is `--token`, else the one kept in
+ * there, `kernel/starter.ts`), listening on `127.0.0.1:7420`. The token is `--token`, else the one kept in
  * `<data>/token` (made on the first start), so the UI's URL stays the same across restarts.
  *
  * It sets `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR=<data>/pi-agent` before any host starts (pi reads them process-wide),
@@ -53,15 +53,15 @@ function fail(message: string): never {
   process.exit(2);
 }
 
-// `just serve-next -- --data …` hands the daemon a `--` separator before the user's arguments: there are no
+// `just serve -- --data …` hands the daemon a `--` separator before the user's arguments: there are no
 // positional arguments, so a lone `--` is dropped rather than turning every option after it into one.
 const { values } = parseArgs({
   args: process.argv.slice(2).filter((arg) => arg !== "--"),
   options: {
-    data: { type: "string", default: join(homedir(), ".local", "share", "omfp-next") },
-    home: { type: "string", default: join(homedir(), ".omfp-next") },
-    config: { type: "string", default: join(homedir(), ".config", "omfp-next") },
-    listen: { type: "string", default: "127.0.0.1:7414" },
+    data: { type: "string", default: join(homedir(), ".local", "share", "omfp") },
+    home: { type: "string", default: join(homedir(), ".omfp") },
+    config: { type: "string", default: join(homedir(), ".config", "omfp") },
+    listen: { type: "string", default: "127.0.0.1:7420" },
     web: { type: "string" },
     workspace: { type: "string", multiple: true, default: [] },
     "allowed-origin": { type: "string", multiple: true, default: [] },
@@ -120,7 +120,7 @@ process.env.PI_CODING_AGENT_DIR = resolve(dataDir, "pi-agent");
 
 const userInit = resolve(values["user-init"] ?? join(values.config, "init.ts"));
 if (values["user-init"] === undefined && writeStarterInit(userInit)) {
-  process.stderr.write(`omfp-next: wrote the starter ${userInit} (the default flavor and the browser plugin)\n`);
+  process.stderr.write(`omfp: wrote the starter ${userInit} (the default flavor and the browser plugin)\n`);
 }
 
 const daemon = await startDaemon({
@@ -142,18 +142,18 @@ const daemon = await startDaemon({
 });
 process.stdout.write(`${daemon.url} ${daemon.token}\n`);
 const page = daemon.url.replace(/^ws:/, "http:").replace(/\/api\/ws$/, "/");
-process.stderr.write(`omfp-next: ${page}#token=${encodeURIComponent(daemon.token)}\n`);
+process.stderr.write(`omfp: ${page}#token=${encodeURIComponent(daemon.token)}\n`);
 
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     if (stopping) {
-      process.stderr.write(`omfp-next: ${signal} again, exiting now\n`);
+      process.stderr.write(`omfp: ${signal} again, exiting now\n`);
       process.exit(1);
     }
     stopping = true;
     setTimeout(() => {
-      process.stderr.write(`omfp-next: not stopped within ${STOP_GRACE_MS} ms, exiting now\n`);
+      process.stderr.write(`omfp: not stopped within ${STOP_GRACE_MS} ms, exiting now\n`);
       process.exit(1);
     }, STOP_GRACE_MS).unref();
     daemon.stop().then(

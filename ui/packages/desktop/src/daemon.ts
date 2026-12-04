@@ -1,7 +1,7 @@
 /**
- * The TypeScript daemon as the shell sees it (D-25, D-36, ARC-003): the program that runs it, its default places,
+ * The TypeScript daemon as the shell sees it (D-25, D-40, ARC-003): the program that runs it, its default places,
  * the line it prints once it listens, the files of its data directory, and finding or starting the local daemon of a
- * data directory. The daemon listening on the address its command line names (`--listen`, else 127.0.0.1:7414) is
+ * data directory. The daemon listening on the address its command line names (`--listen`, else 127.0.0.1:7420) is
  * reused when it answers there as an omfp daemon; else one is started detached in the background (D-16), under the
  * tray (`omfp daemon --tray`, DMN-128) where the shell has one, and its address and token are read from the line it
  * prints. The smoke test's daemon (TST-033) is a child instead, on a random port, stopped with the window.
@@ -18,7 +18,7 @@ export const PROGRAM_VARIABLE = "OMFP_DAEMON_BIN";
 /** The daemon's program beside `omfp`, else on `PATH`. */
 export const PROGRAM_NAME = "omfp-daemon";
 /** The daemon's default address. */
-export const DEFAULT_LISTEN = "127.0.0.1:7414";
+export const DEFAULT_LISTEN = "127.0.0.1:7420";
 /** How long a started daemon gets to print the line saying it listens. */
 const START_DEADLINE_MS = 60_000;
 /** How long the probe of a running daemon waits. */
@@ -44,17 +44,17 @@ export function currentProgram(): string {
   return program(process.env[PROGRAM_VARIABLE], process.env.OMFP_BIN);
 }
 
-/** The default data directory (D-36): `~/.local/share/omfp-next`. */
+/** The default data directory (D-40): `~/.local/share/omfp`. */
 export function defaultDataDir(home = homedir()): string {
-  return join(home, ".local", "share", "omfp-next");
+  return join(home, ".local", "share", "omfp");
 }
 
-/** The default config folder (D-36): `~/.config/omfp-next`. */
+/** The default config folder (D-40): `~/.config/omfp`. */
 export function defaultConfigDir(home = homedir()): string {
-  return join(home, ".config", "omfp-next");
+  return join(home, ".config", "omfp");
 }
 
-/** The user theme file the daemon follows in its config folder (DMN-1073). */
+/** The user theme file the daemon follows in its config folder (DMN-1273). */
 export function themeFile(configDir: string): string {
   return join(configDir, "theme.css");
 }
@@ -84,7 +84,7 @@ export interface Address {
   port: number;
 }
 
-/** Parses `host:port` (`[::1]:7414` for IPv6). */
+/** Parses `host:port` (`[::1]:7420` for IPv6). */
 export function parseAddress(text: string): Address {
   const colon = text.lastIndexOf(":");
   const port = Number(text.slice(colon + 1));

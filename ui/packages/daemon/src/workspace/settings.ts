@@ -3,7 +3,7 @@
  * bindings, which `ctx.keys.bind` declares — checked where it is declared, and how declarations merge. Shared by the
  * hosts (a declaration is checked before it reaches the kernel) and the kernel (`settings.set`, the effective
  * settings). `ui`, `daemon`, `threads` and `telemetry` are daemon-wide: only the user's init file declares them, and
- * the kernel reads them from the user host (DMN-1205, DMN-1261); `agents` is per workspace (DMN-1204). `telemetry`
+ * the kernel reads them from the user host (DMN-1272, DMN-1261); `agents` is per workspace (DMN-1204). `telemetry`
  * never reaches the windows: its headers may hold credentials.
  */
 

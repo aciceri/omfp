@@ -141,7 +141,7 @@ export interface WorkspaceInit {
   workspaceId: string;
   /** The workspace folder; its `.omfp/init.ts`, when present, is loaded as a cordis plugin. */
   path: string;
-  /** The user's init file (`~/.config/omfp-next/init.ts` by default), loaded before the workspace's, when present. */
+  /** The user's init file (`~/.config/omfp/init.ts` by default), loaded before the workspace's, when present. */
   userInit?: string;
   /**
    * The host's own cache folder (`<dataDir>/cache/workspaces/<workspaceId>`), emptied at every start: the loader
@@ -161,13 +161,13 @@ export interface WorkspaceInit {
 }
 
 /**
- * Init data of the user host (DMN-1205): the workspace host's machinery without a workspace, loading the user's init
+ * Init data of the user host (DMN-1272): the workspace host's machinery without a workspace, loading the user's init
  * file alone so the kernel has its daemon-wide declarations (`ctx.settings`, `ctx.keys.bind`) and windows its methods
  * (`user.call`). It answers `init` and `workspace.reload` with a `WorkspaceReady`, `workspace.call` and
  * `workspace.stopping`, and sends `workspace.registry` notices.
  */
 export interface UserInit {
-  /** The user's init file (`~/.config/omfp-next/init.ts` by default); an absent file declares nothing. */
+  /** The user's init file (`~/.config/omfp/init.ts` by default); an absent file declares nothing. */
   userInit: string;
   /** The host's own cache folder (`<dataDir>/cache/user`), emptied at every start, as `WorkspaceInit.cacheDir`. */
   cacheDir: string;

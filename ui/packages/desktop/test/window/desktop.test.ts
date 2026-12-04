@@ -5,7 +5,7 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DBusError, Variant } from "../../src/dbus.ts";
 import {
@@ -71,6 +71,7 @@ test("the desktop window renders the shell", async () => {
 }, 120_000);
 
 // spec: DMN-128
+// spec: UI-1101
 test("a second window reuses the background daemon that outlives the first", async () => {
   const home = place();
   const data = join(home, "data");
@@ -111,6 +112,12 @@ test("a second window reuses the background daemon that outlives the first", asy
   process.kill(pid, "SIGTERM");
   await until("the daemon to stop", async () => !(await listening(listen)), 20_000);
   expect(readFileSync(join(data, "daemon.log"), "utf8")).toContain("omfp daemon: the daemon stopped (0)");
+  // UI-1101: Chromium's profiles live in the data directory; the config folder keeps only the daemon's files.
+  expect(existsSync(join(data, "electron"))).toBe(true);
+  expect(existsSync(join(data, "tray"))).toBe(true);
+  const config = join(home, ".config", "omfp");
+  const kept = existsSync(config) ? readdirSync(config) : [];
+  expect(kept.filter((name) => name !== "init.ts" && name !== "theme.css")).toEqual([]);
 }, 180_000);
 
 test("a later launch hands its window to the process of the data directory and waits for it", async () => {

@@ -42,6 +42,10 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- The TypeScript daemon is now simply omfp and uses omfp's usual places: data in `~/.local/share/omfp`, workspaces in
+  `~/.omfp`, config (`init.ts`, `theme.css`) in `~/.config/omfp`, port 7420; `just serve` runs it. Stop the old Rust
+  omfp first. To keep what you had on the side-by-side places, move `~/.local/share/omfp-next`, `~/.omfp-next` and
+  `~/.config/omfp-next` over these, or pass `--data`, `--home`, `--config` and `--listen`.
 - The desktop app runs on Electron instead of Tauri and the system's WebKit: `omfp desktop`, the tray of
   `omfp daemon --tray`, notifications, the page zoom keys and the colour scheme of the desktop work as before. Web pages
   in widgets now show under omfp's own dialogs and command line without freezing, play H.264 video, and can be found

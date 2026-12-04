@@ -1,6 +1,6 @@
 /*
  * omfp theme template for matugen (https://github.com/InioX/matugen). matugen renders it to the omfp theme file
- * (`~/.config/omfp-next/theme.css` on the daemon host, or pushed with `omfp theme set`); see README.md.
+ * (`~/.config/omfp/theme.css` on the daemon host, or pushed with `omfp theme set`); see README.md.
  *
  * Unlayered on purpose: the built-in tokens live in `@layer omfp-tokens`, so this rule always wins. Like the built-in
  * themes, every role is `light-dark(light, dark)`, so it follows the window's color scheme (the system's unless

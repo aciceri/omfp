@@ -63,7 +63,7 @@ export interface DaemonOptions {
   allowedOrigins?: string[];
   /**
    * The user's init file, loaded in every workspace host before the workspace's own, and alone in the user host
-   * (its daemon-wide settings, DMN-1205); default: none.
+   * (its daemon-wide settings, DMN-1272); default: none.
    */
   userInit?: string;
   /** The model of every thread; without one, threads cannot start. */

@@ -12,7 +12,7 @@ file loads, which you can keep, configure part by part, or replace with your own
 
 ## The starter init file
 
-On its first run the daemon writes `~/.config/omfp-next/init.ts` (unless `--user-init` names another file):
+On its first run the daemon writes `~/.config/omfp/init.ts` (unless `--user-init` names another file):
 
 ```ts
 import type { Context } from "@omfp/daemon/workspace";

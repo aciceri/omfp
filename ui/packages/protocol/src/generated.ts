@@ -729,7 +729,7 @@ export type IndexEvent =
 /** State of the `index` topic. */
 export type IndexSnapshot = {
   /**
-   * The version of the user's init file (`~/.config/omfp-next/init.ts`, run by the daemon, PRT-095): a hash of its bytes;
+   * The version of the user's init file (`~/.config/omfp/init.ts`, run by the daemon, PRT-095): a hash of its bytes;
    * `null` without one.
    */
   init?: string | null;
@@ -990,7 +990,7 @@ export type JobsState = {
   jobs: JobView[];
 };
 
-/** One key binding over the defaults (UI-097): the user's `ctx.keys.bind` (DMN-1205) or a `settings.set` one. */
+/** One key binding over the defaults (UI-097): the user's `ctx.keys.bind` (DMN-1272) or a `settings.set` one. */
 export type KeymapEntry = {
   /** Arguments passed to the command. */
   args?: string[];
@@ -1692,7 +1692,7 @@ export type SetWidgetStateParams = {
 };
 
 /**
- * The effective daemon-wide settings (DMN-1205, DMN-1206, UI-097): what the user's init file declares (`ctx.settings`,
+ * The effective daemon-wide settings (DMN-1272, DMN-1206, UI-097): what the user's init file declares (`ctx.settings`,
  * `ctx.keys.bind`), with the runtime changes of `settings.set` over it.
  */
 export type Settings = {

@@ -5,7 +5,7 @@
  * `sonnet`), and whose body is the agent's system prompt, appended to pi's own.
  *
  * Sources, first wins by name: the workspace's `.omfp/agents/*.md` (`project`), the user's `<config>/agents/*.md`
- * (`user`, `~/.config/omfp-next/agents` by default; the kernel says where, `subagents.user_dir`), then the bundled `task`, `scout` and `reviewer` (`bundled`,
+ * (`user`, `~/.config/omfp/agents` by default; the kernel says where, `subagents.user_dir`), then the bundled `task`, `scout` and `reviewer` (`bundled`,
  * `ui/packages/daemon/agents/*.md`). Files are read on every discovery, so an agent added during a session is usable by
  * the next `task` call; a file that does not parse is skipped.
  */

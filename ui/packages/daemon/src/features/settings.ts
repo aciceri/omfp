@@ -1,7 +1,7 @@
 /**
- * Daemon-wide settings and the user theme (DMN-1203..DMN-1206, DMN-1073, UI-097, PRT-231).
+ * Daemon-wide settings and the user theme (DMN-1203..DMN-1206, DMN-1273, UI-097, PRT-231).
  *
- * - Settings are declared in code: the user host (`k.user`, the user's init file loaded alone, DMN-1205) gives the
+ * - Settings are declared in code: the user host (`k.user`, the user's init file loaded alone, DMN-1272) gives the
  *   declared `ctx.settings` (`ui`, `daemon`, `agents`) and the `ctx.keys.bind` bindings, the keymap over the defaults.
  *   `settings.set` applies values over them at once, in memory only (DMN-1206): they last until the daemon restarts or
  *   the next `workspaces.reload_init` (`reloadUserInit`), which drops them and loads the user's init file again.

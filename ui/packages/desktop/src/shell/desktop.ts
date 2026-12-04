@@ -59,7 +59,7 @@ import {
   windowUrl,
   type Zoom,
 } from "./policy.ts";
-import { selfCommand } from "./self.ts";
+import { selfCommand, useProfile } from "./self.ts";
 import { GUEST_PARTITION, guestHost, Host, installWebViews, pageHost, zoomWindow } from "./web-views.ts";
 
 /** How long a smoke window waits for the shell (TST-033). */
@@ -447,7 +447,7 @@ export async function runDesktop(args: string[]): Promise<number> {
   }
   const local: LocalDaemon = plan(options.dataDir, options.daemonArgs);
   // Per data directory: the windows' web storage, and the single-instance lock (UI-225).
-  app.setPath("userData", join(local.dataDir, "electron"));
+  useProfile(join(local.dataDir, "electron"));
   let own: ChildProcess | undefined;
   let spec: WindowSpec;
   if (options.connect !== undefined) {

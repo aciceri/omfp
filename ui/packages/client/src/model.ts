@@ -71,7 +71,7 @@ export type ConnectionStatus =
 
 /** The `index` topic: workspaces and thread summaries keyed by id, in id order (ids are ULIDs, so this
  * is creation order), the user's theme (DMN-075; `{ css: null }` until the daemon sends one) and the UI settings of
- * the daemon (UI-097, DMN-1205: what the user's init.ts declares with `settings.set`'s runtime changes; `{ ui: {},
+ * the daemon (UI-097, DMN-1272: what the user's init.ts declares with `settings.set`'s runtime changes; `{ ui: {},
  * keymap: [], error: null }` until the daemon sends them), the version of the user's init file (PRT-095; `null`
  * without one), how many models omp can use (PRT-141; `null` until the daemon checked, which `auth.status` asks for)
  * and the running login (DMN-290; `null` when none runs). */

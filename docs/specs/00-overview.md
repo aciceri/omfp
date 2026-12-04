@@ -1,6 +1,6 @@
 # 00 — Overview and architecture
 
-omfp-next is omfp on a TypeScript daemon: windows (web and the Electron desktop shell) talk only to the daemon over
+omfp runs on a TypeScript daemon: windows (web and the Electron desktop shell) talk only to the daemon over
 WebSocket; the daemon runs pi in process. Its **kernel** (main thread) serves the protocol, routes methods, keeps the
 store and supervises **hosts**, workers it can kill and restart in milliseconds: one per thread, holding that thread's
 pi session, and one per workspace, running its `.omfp/init.ts` and live evals as cordis plugins (D-23, D-24, D-28,

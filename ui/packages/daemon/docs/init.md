@@ -1,7 +1,7 @@
 # Init files and `ctx`
 
 A workspace declares its views, widgets, keys, jobs and agent tools in code, in its **init file**
-`<workspace>/.omfp/init.ts`. The user's init file `~/.config/omfp-next/init.ts` has the same shape and runs first, in
+`<workspace>/.omfp/init.ts`. The user's init file `~/.config/omfp/init.ts` has the same shape and runs first, in
 every workspace. On its first run the daemon writes a starter one loading the default flavor (`@omfp/flavor`: the
 threads column, the keys, the look, the ready widgets, omfp://docs/flavor) and the browser plugin; without the flavor
 the window is omfp's core alone. The daemon runs each in the workspace's host (a worker of its own) as a plugin whose declarations

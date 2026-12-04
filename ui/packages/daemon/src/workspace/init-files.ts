@@ -40,7 +40,7 @@ export class InitFiles {
     files: string[],
     /**
      * Whether a plugin waiting for services is an error (it is in a workspace host; in the user host it waits for
-     * `omfp` or `call`, which only workspaces have, DMN-1205).
+     * `omfp` or `call`, which only workspaces have, DMN-1272).
      */
     private readonly waitingFails = true,
   ) {

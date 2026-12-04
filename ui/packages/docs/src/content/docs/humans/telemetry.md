@@ -12,7 +12,7 @@ until your init file turns it on.
 
 ## Turning it on
 
-Telemetry is a setting of your user init file (`~/.config/omfp-next/init.ts`), the only file that may declare it.
+Telemetry is a setting of your user init file (`~/.config/omfp/init.ts`), the only file that may declare it.
 The `@omfp/otel` package has presets:
 
 ```ts

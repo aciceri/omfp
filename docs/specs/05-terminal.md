@@ -1,6 +1,6 @@
 # 05 — Terminal
 
-Daemon-owned PTY sessions as data sources for widgets. In omfp-next the terminal is an example module a workspace
+Daemon-owned PTY sessions as data sources for widgets. In omfp the terminal is an example module a workspace
 copies, not a kernel feature; its rows land here when it is carried over.
 
 | ID | Requirement |

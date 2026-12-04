@@ -7,6 +7,8 @@
  * creates goes last.
  */
 
+import { isObject } from "@omfp/core";
+
 /** Layout containers (AGT-010). */
 const CONTAINERS: readonly string[] = ["row", "col", "tabs", "stack"];
 
@@ -28,10 +30,6 @@ export function defaultManifest(): JsonObject {
       },
     },
   };
-}
-
-function isObject(value: Json): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function sortedKeys(object: JsonObject): string[] {

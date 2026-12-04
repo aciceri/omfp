@@ -11,6 +11,9 @@ The version's section is also the source of the GitHub release notes.
 
 - `agents.queue` in `ctx.settings` sets how the messages you queue while the agent works go in:
   `{ steering?, followUp? }`, each `all` or `one-at-a-time`.
+- A turn cut by the daemon being killed or crashing (rather than stopped) is now marked interrupted too: after the
+  restart the chat shows the interrupted-turn notice with Resume, and `ThreadSummary.interruptedAt` is set, as after a
+  daemon stop.
 - The `:` line lists the commands pi announces for the selected thread (its extensions' commands, prompt templates
   and skills) as `:/<name>`, and the phone's *Commands* shows them under *pi's commands*. Running one puts `/<name>`
   at the start of the composer, before what you typed, for you to send.

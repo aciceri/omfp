@@ -1,5 +1,5 @@
 /**
- * The jobs agents start (AGT-320..AGT-326): a job an agent's `job_start` call started shows on that tool run of its
+ * The jobs agents start (AGT-320..AGT-327): a job an agent's `job_start` call started shows on that tool run of its
  * thread as a background job (PRT-351): `tool_execution_update` events pushed to the thread's topic, at most every
  * {@link UPDATE_MS} while output comes and once more when it ends, carrying `details.async { state, jobId }`,
  * `exitCode` and the newest output. When it ends, the thread's host hears it (`thread.background_ended`) while it runs,

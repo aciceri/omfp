@@ -4,7 +4,9 @@
  * every cited ID must be defined. A citation in a TypeScript file counts only inside a comment, never inside a string
  * literal. Citations of `.skip`/`.todo` tests, of justfile recipes `just ci` does not run and of justfile comments
  * outside any recipe are listed apart and count as none. An ID the specs' README lists as retired may be neither
- * defined nor cited.
+ * defined nor cited. Sources (files under a `src/` folder) may name requirements anywhere, in comments, method
+ * descriptions or other strings (`(TST-040)`), without citing them: each one named must be defined and not retired,
+ * so a source never points to a row that is gone (TST-130).
  *
  * CLI, from `ui/`: `bun packages/devtools/src/spec-trace.ts [--specs docs/specs] [--scan <path>]…`; paths are
  * relative to the repository root, `--scan` defaults to `ui`, `.github` and `justfile`. Exits 1 on any error.
@@ -81,6 +83,17 @@ export function sourceCitations(source: string): { run: string[]; ignored: strin
     (neverRuns ? ignored : run).push(...ids);
   }
   return { run, ignored };
+}
+
+/** Requirement IDs named anywhere in `text` (comments, strings, code), each once, in order. */
+export function mentionedIds(text: string): string[] {
+  const named = new RegExp(String.raw`(?<![\w-])(?:${REQUIREMENT})(?![\w-])`, "g");
+  return [...new Set([...text.matchAll(named)].map((match) => match[0]))];
+}
+
+/** Whether `path` (relative, `/` separators) is a source file whose mentions of requirements are checked (TST-130). */
+export function isSource(path: string): boolean {
+  return /(^|\/)src\//.test(path) && !/\.test\.tsx?$/.test(path);
 }
 
 /** A recipe of the justfile: what it depends on and the requirements its comment block and body cite. */
@@ -208,19 +221,29 @@ export interface Report {
   errors: string[];
 }
 
+/** Each requirement named by a source file (TST-130) with the files naming it. */
+export type Mentions = Map<string, Set<string>>;
+
 const sorted = (values: Iterable<string>) => [...values].sort();
 
 /**
  * Cross-checks definitions and citations: every defined requirement needs a citation, every cited ID a definition;
- * `notRun` citations count as none; a retired ID may be neither defined nor cited.
+ * `notRun` citations count as none; a retired ID may be neither defined nor cited. Every ID a source names
+ * (`mentions`) must be defined and not retired (TST-130).
  */
 export function trace(
   defined: Set<string>,
   citations: Citations,
   notRun: Citations,
   retired: Set<string> = new Set(),
+  mentions: Mentions = new Map(),
 ): Report {
   const errors: string[] = [];
+  for (const id of sorted(mentions.keys())) {
+    const places = sorted(mentions.get(id) ?? []).join(", ");
+    if (retired.has(id)) errors.push(`${id} is retired but named in ${places}`);
+    else if (!defined.has(id)) errors.push(`${id} is named in ${places} but defined in no spec`);
+  }
   const cited = new Map<string, Set<string>>();
   for (const [id, places] of [...citations, ...notRun]) cited.set(id, new Set([...(cited.get(id) ?? []), ...places]));
   for (const id of sorted(cited.keys())) {
@@ -287,8 +310,10 @@ export function run(root: string, specs: string, scan: string[]): Report {
   }
   const citations: Citations = new Map();
   const notRun: Citations = new Map();
+  const mentions: Mentions = new Map();
   for (const file of citingFiles(root, scan)) {
     const source = readFileSync(join(root, file), "utf8");
+    if (isSource(file)) for (const id of mentionedIds(source)) add(mentions, id, file);
     if (basename(file) === "justfile") {
       const cited = justfileCitations(parseJustfile(source));
       for (const id of cited.run) add(citations, id, file);
@@ -299,7 +324,7 @@ export function run(root: string, specs: string, scan: string[]): Report {
       for (const id of cited.ignored) add(notRun, id, `${file} (a test that never runs)`);
     }
   }
-  return trace(defined, citations, notRun, new Set(retired));
+  return trace(defined, citations, notRun, new Set(retired), mentions);
 }
 
 if (import.meta.main) {

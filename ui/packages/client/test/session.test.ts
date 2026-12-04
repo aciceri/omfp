@@ -616,7 +616,7 @@ describe("session", () => {
     rig.client.subscribe(views);
     rig.client.subscribe(job);
     const [server, frames] = rig.connect();
-    server.respond(find(frames, views).id, snapshot("v1", 0, { manifest: null, error: null, widgets: [], stored: {} }));
+    server.respond(find(frames, views).id, snapshot("v1", 0, { manifest: null, widgets: [], stored: {} }));
     const info = { id: "01JOB", workspaceId: "01W", command: "make", startedAt: 1, status: { state: "running" } };
     server.respond(find(frames, job).id, snapshot("j1", 0, { job: info, lines: [], dropped: 0 }));
 

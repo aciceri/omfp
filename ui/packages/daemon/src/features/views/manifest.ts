@@ -2,7 +2,7 @@
  * The views manifest (AGT-010, AGT-060, `{ default?, views: { <id>: { title, layout } }, panels? }`) as pure functions
  * over its JSON, after the Rust daemon's `widgets/manifest.rs`, `layout.rs` and `mounts.rs`: the check `views.set`
  * runs (the rules and messages the app shares), and the mount edits of `views.mount`, `views.mount_update` and
- * `views.unmount` (AGT-061..063): widget nodes whose `instance` prop is the mount id, in a view or as the floating
+ * `views.unmount` (DMN-1275, AGT-062): widget nodes whose `instance` prop is the mount id, in a view or as the floating
  * panel `panels.<id>`. Views keep the manifest's key order, which is the windows' order (AGT-395); a view a mount
  * creates goes last.
  */
@@ -112,12 +112,12 @@ export function sameViewOrder(a: Json, b: Json): boolean {
 }
 
 /**
- * Where `views.mount` puts a widget in a view (PRT-080); `default` (no `place` given): the `side` tabs when the view
+ * Where `views.mount` puts a widget in a view (DMN-1275); `default` (no `place` given): the `side` tabs when the view
  * has them, else the end (the core's view has none, a flavor's may).
  */
 export type Place = "side_tab" | "main_tab" | "end" | "default";
 
-/** Why a mount edit failed: `invalid` is a `bad_request`, `not_found` a `not_found` (PRT-080..082). */
+/** Why a mount edit failed: `invalid` is a `bad_request`, `not_found` a `not_found` (DMN-1275). */
 export class MountError extends Error {
   constructor(
     readonly code: "invalid" | "not_found",
@@ -315,7 +315,7 @@ function add(manifest: JsonObject, node: Json, viewId: string, place: Place): vo
   }
 }
 
-/** A widget to mount (AGT-061). */
+/** A widget to mount (DMN-1275). */
 export interface Mount {
   id: string;
   reference: string;
@@ -324,7 +324,7 @@ export interface Mount {
   target: { panel: true } | { panel: false; view: string | undefined; place: Place };
 }
 
-/** A manifest with a mount placed or updated (PRT-080, PRT-081). */
+/** A manifest with a mount placed or updated (DMN-1275, AGT-062). */
 export interface Placed {
   manifest: JsonObject;
   reference: string;
@@ -334,7 +334,7 @@ export interface Placed {
 }
 
 /**
- * `manifest` (`null`: the default one) with `mount` placed (AGT-061): a node of the mount already in the target view
+ * `manifest` (`null`: the default one) with `mount` placed (DMN-1275): a node of the mount already in the target view
  * is replaced in place, any other (another view, the panel) removed.
  */
 export function mount(current: Json, mount: Mount): Placed {
@@ -417,7 +417,7 @@ export function update(current: Json, id: string, props: JsonObject): Placed {
   return { manifest, reference: found.reference, view: found.view, replaced: true };
 }
 
-/** `manifest` without the panel `id` and the nodes of mount `id` (AGT-063). */
+/** `manifest` without the panel `id` and the nodes of mount `id` (DMN-1275). */
 export function unmount(current: Json, id: string): Removal & { manifest: JsonObject } {
   if (!isObject(current)) throw notMounted(id);
   const manifest = structuredClone(current) as JsonObject;

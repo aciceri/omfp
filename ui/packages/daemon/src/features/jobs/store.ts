@@ -1,7 +1,7 @@
 /**
  * The runs of declared jobs in the kernel's store (DMN-330): one row per run with its last lines, at most
  * {@link RUNS_KEPT} finished runs per job, and each job's state (its last handled due time, DMN-325, and the thread
- * of a `reuse` prompt job, DMN-328). Runs still `running` at startup died with the previous daemon: `interrupted`.
+ * of a `reuse` prompt job, DMN-992). Runs still `running` at startup died with the previous daemon: `interrupted`.
  */
 
 import type { Database } from "bun:sqlite";
@@ -244,7 +244,7 @@ export class RunStore {
       .run({ workspaceId, job, threadId });
   }
 
-  /** Deletes a workspace's runs and job state (DMN-329). */
+  /** Deletes a workspace's runs and job state. */
   removeWorkspace(workspaceId: string): void {
     this.#db.query("DELETE FROM job_runs WHERE workspace_id = $workspaceId").run({ workspaceId });
     this.#db.query("DELETE FROM job_state WHERE workspace_id = $workspaceId").run({ workspaceId });

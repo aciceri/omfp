@@ -48,7 +48,7 @@ async function desktop(home: string, env: Record<string, string>, args: string[]
 }
 
 // spec: TST-033
-// spec: UI-1110
+// spec: UI-1231
 test("the desktop window renders the shell", async () => {
   const home = place();
   const data = join(home, "data");
@@ -70,7 +70,8 @@ test("the desktop window renders the shell", async () => {
   expect(state.webViews).toBe("object");
   expect(state.notification).toBe("granted");
   expect(state.rtcPeerConnection).toBe("function");
-  // UI-1110: the window's own title, which its page knows with the shell's process and host to report it (PRT-460).
+  // UI-1231: the window's own title, bare while the page shows no thread or view, which its page knows with the
+  // shell's process and host to report it (PRT-460).
   expect(state.title).toBe("omfp · 1");
   const native = state.desktop as { host: string; pid: number; title: string };
   expect(native).toEqual({ host: hostname(), pid: native.pid, title: "omfp · 1" });
@@ -118,7 +119,10 @@ test("a second window reuses the background daemon that outlives the first", asy
   // The stop reaches the daemon itself, through the tray's process.
   process.kill(pid, "SIGTERM");
   await until("the daemon to stop", async () => !(await listening(listen)), 20_000);
-  expect(readFileSync(join(data, "daemon.log"), "utf8")).toContain("omfp daemon: the daemon stopped (0)");
+  // The port closes before the daemon's last line reaches its log.
+  await until("the daemon's last line", () =>
+    readFileSync(join(data, "daemon.log"), "utf8").includes("omfp daemon: the daemon stopped (0)"),
+  );
   // UI-1101: Chromium's profiles live in the data directory; the config folder keeps only the daemon's files.
   expect(existsSync(join(data, "electron"))).toBe(true);
   expect(existsSync(join(data, "tray"))).toBe(true);

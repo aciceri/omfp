@@ -14,6 +14,7 @@ import { JobEngine } from "../../src/features/jobs/engine.ts";
 import { RunStore } from "../../src/features/jobs/store.ts";
 import { telemetryConfig } from "../../src/telemetry/config.ts";
 import { configureTelemetry, shutdownTelemetry } from "../../src/telemetry/sdk.ts";
+import { within } from "../kernel/support.ts";
 import { Collector } from "../telemetry/collector.ts";
 import { declaredOn, job, jobsDaemon, ManualClock, ORIGIN, stopDaemons, untilLog } from "./support.ts";
 
@@ -275,6 +276,25 @@ test("a prompt job's tools are its new thread's list; a reused thread with anoth
   expect(s.k.threads.list()).toHaveLength(before);
   expect(view(s.log.state, "typo").lastRun).toMatchObject({ status: "failed", threadId: null });
   expect(view(s.log.state, "typo").lastRun?.reason).toContain("unknown tool `bsh`");
+});
+
+// spec: DMN-1403
+test("a prompt job's ephemeral thread goes once its run ended; the run keeps its id", async () => {
+  const s = await setup();
+  s.declared.apply(
+    s.workspaceId,
+    registry({ once: job({ prompt: { text: "do it", thread: "new", ephemeral: true } }) }),
+  );
+  const run = await s.declared.run(s.workspaceId, "once", { kind: "user" });
+  expect(s.k.threads.require(run.threadId ?? "").row.ephemeral).toBe(true);
+  await untilLog(s.log, "the run to end", (state) => view(state, "once").lastRun?.status === "succeeded");
+  await within(
+    "the run's thread to go",
+    (async () => {
+      while (s.k.threads.get(run.threadId ?? "") !== undefined) await Bun.sleep(5);
+    })(),
+  );
+  expect(view(s.log.state, "once").lastRun?.threadId).toBe(run.threadId);
 });
 
 // spec: DMN-326

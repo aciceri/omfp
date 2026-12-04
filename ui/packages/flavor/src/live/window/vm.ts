@@ -39,7 +39,7 @@ export type LocalLive =
   | {
       readonly kind: "running";
       readonly threadId: string;
-      /** The peer reached `connected` (UI-181: the voice's phase shows only from then on). */
+      /** The peer reached `connected` (the voice's phase shows only from then on). */
       readonly connected: boolean;
       /** The remote voice is audible (UI-184). */
       readonly speaking: boolean;
@@ -106,7 +106,7 @@ export function liveLines(transcript: readonly LiveLine[]): LiveLineView[] {
 }
 
 /**
- * The status of this window's call: `connecting` until the peer is connected (speech before that is lost, UI-181),
+ * The status of this window's call: `connecting` until the peer is connected (speech before that is lost),
  * then the voice's phase, `listening` turning into `speaking` while the remote voice is audible (UI-184).
  */
 export function ownStatus(phase: LivePhase | null, connected: boolean, speaking: boolean): LiveStatus {

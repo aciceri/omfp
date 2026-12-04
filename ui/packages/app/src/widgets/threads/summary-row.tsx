@@ -1,6 +1,7 @@
 /**
  * One thread of a workspace section (UI-020): the kit's thread row (UI-169, UI-442) for a thread summary, with its
- * unarchive action, the spawned-by filter (UI-240) and a fork's mark naming its source (UI-665); a row that drags
+ * unarchive action, the spawned-by filter (UI-240), a fork's mark naming its source (UI-665) and the tools mark of a
+ * thread created with a tool list (UI-1240, UI-1242); a row that drags
  * carries its place in a drag (UI-621, UI-627); a child thread is indented by its depth, and a parent's toggle shows
  * or hides its children and its background commands (UI-1063, UI-1064, UI-1073).
  */
@@ -10,7 +11,7 @@ import type { MouseEvent, PointerEventHandler, ReactNode } from "react";
 import { useThreadActions, useThreads, useWindowState } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
 import { threadJob } from "../../vm/jobs.ts";
-import { displayTitle, forkLineage, statusLabel, threadMark, threadStatus } from "../../vm/threads.ts";
+import { displayTitle, forkLineage, statusLabel, threadMark, threadStatus, threadTools } from "../../vm/threads.ts";
 import { relativeAge } from "./age.ts";
 import { SPAWNED_BY } from "./keys.ts";
 import { useFresh } from "./marks.ts";
@@ -67,6 +68,8 @@ export function SummaryRow({
   const fresh = useFresh(status);
   const filtering = spawnedBy === thread.id;
   const lineage = forkLineage(thread, useThreads());
+  // A thread created with a tool list carries a small wrench, its tooltip the allowed tools (UI-1240, UI-1242).
+  const tools = threadTools(thread);
   // A thread a declared job made says so in its tooltip (UI-746).
   const job = threadJob(thread);
   // The row's `×` and a middle click: archive a live thread, delete an archived one (UI-026).
@@ -92,14 +95,27 @@ export function SummaryRow({
       stateLabel={statusLabel(status)}
       markProps={{ "data-status": status }}
       title={
-        lineage === undefined ? (
+        lineage === undefined && tools === undefined ? (
           title
         ) : (
           <>
-            <span className="omfp-threads__forked" title={lineage.label} data-testid="thread-forked">
-              <Icon name="git-fork" />
-              <span className="omfp-visually-hidden">{lineage.label}</span>
-            </span>
+            {lineage !== undefined && (
+              <span className="omfp-threads__forked" title={lineage.label} data-testid="thread-forked">
+                <Icon name="git-fork" />
+                <span className="omfp-visually-hidden">{lineage.label}</span>
+              </span>
+            )}
+            {tools !== undefined && (
+              <span
+                className="omfp-threads__tools"
+                title={tools.tip}
+                data-testid="thread-tools"
+                data-count={tools.tools.length}
+              >
+                <Icon name="wrench" />
+                <span className="omfp-visually-hidden">{tools.tip}</span>
+              </span>
+            )}
             {title}
           </>
         )

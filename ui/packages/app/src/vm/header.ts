@@ -1,5 +1,5 @@
 /**
- * The thread header (UI-030): title (placeholder until named, DMN-073), model and thinking options, context usage, the
+ * The thread header (UI-030): title (placeholder until named, DMN-1070), model and thinking options, context usage, the
  * cost with its subagents' (UI-690), and process state with its action; archive
  * state (UI-026); the saved model a failed start could not use (UI-751); an approval mode other than `yolo` (UI-1052).
  */
@@ -10,7 +10,6 @@ import type { ThreadSession, ThreadSummary } from "@omfp/protocol";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { needsLogin } from "./login.ts";
-import { type PendingRestart, pendingRestart } from "./mcp.ts";
 import { displayTitle, isArchived, type ThreadStatus, threadStatus } from "./threads.ts";
 
 /** A model as `thread.models` and `thread.state` describe it (the fields the header uses). */
@@ -37,8 +36,7 @@ export interface ThreadDetails {
   readonly modelsLoaded: boolean;
   /** `thread.thinking_levels`. */
   readonly thinkingLevels: readonly string[];
-  /** `provider/id` the thread resumes with while its start failed: `thread.session`'s `model`, else its
-   * `sessionModel` (DMN-338, UI-751). */
+  /** `provider/id` the thread resumes with while its start failed: `thread.session`'s `model` (UI-751). */
   readonly saved: string | undefined;
 }
 
@@ -62,7 +60,7 @@ export type ProcessAction = "stop" | "restart";
 
 export interface HeaderView {
   readonly title: string;
-  /** The title is the "New thread" placeholder (DMN-073). */
+  /** The title is the "New thread" placeholder (DMN-1070). */
   readonly placeholder: boolean;
   /** `provider/id` of the current model. */
   readonly model: string | undefined;
@@ -80,8 +78,6 @@ export interface HeaderView {
   readonly action: ProcessAction | undefined;
   /** The header offers unarchive instead of archive (UI-026). */
   readonly archived: boolean;
-  /** The daemon holds a restart while background work runs: offer it, named by its reasons (UI-349, PRT-134). */
-  readonly restart: PendingRestart | undefined;
   /** The process failed because omp has no model it can use without a login or a key, or its saved model is
    * unavailable: offer Log in (UI-388, UI-751). */
   readonly login: boolean;
@@ -142,7 +138,6 @@ export function headerView(summary: ThreadSummary, details: ThreadDetails): Head
     failure: process.state === "failed" ? process.message : undefined,
     action: processAction(process.state),
     archived: isArchived(summary),
-    restart: pendingRestart(summary.restartPending),
     login:
       unavailable !== undefined ||
       (process.state === "failed" && (needsLogin(process.message) || needsLogin(process.stderr_tail))),
@@ -285,10 +280,9 @@ export function compactionsEnded(notices: ThreadState["notices"]): number {
   return count;
 }
 
-/** The model a thread whose start failed resumes with (UI-751): `thread.session`'s `model`, the one set on the thread
- * (omp then starts with it), else its `sessionModel`, the one its session file saved (DMN-338). */
-export function savedModel(session: Pick<ThreadSession, "model" | "sessionModel">): string | undefined {
-  return session.model ?? session.sessionModel ?? undefined;
+/** The model a thread whose start failed resumes with (UI-751): `thread.session`'s `model`. */
+export function savedModel(session: Pick<ThreadSession, "model">): string | undefined {
+  return session.model ?? undefined;
 }
 
 /** The model choice `provider/id` split in two (the id may contain slashes). */

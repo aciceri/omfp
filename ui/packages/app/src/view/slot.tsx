@@ -34,7 +34,7 @@ export interface WidgetSlotProps {
   readonly views: ViewsState | undefined;
   readonly registry: WidgetRegistry;
   /** Where the module widget's report goes; the window's reports by default (an out-of-sight check passes its own,
-   * UI-353). */
+   * UI-1210). */
   readonly reporter?: WidgetReporter | undefined;
 }
 
@@ -50,7 +50,7 @@ const NO_ENTRY: LoadedWidget = {
   error: { kind: "load", message: text.noEntry, file: undefined, line: null, column: null },
 };
 
-/** The `widgetBase` of the latest `system.hello` (PRT-042), kept while reconnecting. */
+/** The `widgetBase` of the latest `system.hello` (DMN-972), kept while reconnecting. */
 export function useWidgetBase(): string | undefined {
   const current = useSnapshot((snapshot) =>
     snapshot.connection.kind === "connected" ? snapshot.connection.hello.widgetBase : undefined,

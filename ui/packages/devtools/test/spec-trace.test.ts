@@ -9,7 +9,9 @@ import {
   citedIds,
   citingFiles,
   definedIds,
+  isSource,
   justfileCitations,
+  mentionedIds,
   parseJustfile,
   retiredIds,
   run,
@@ -193,6 +195,44 @@ test("retired IDs are listed with their ranges and may be neither defined nor ci
   ]);
 });
 
+// spec: TST-130
+test("sources name requirements anywhere: comments, descriptions and other strings", () => {
+  const source = [
+    "/** The threads (DMN-073, PRT-430..PRT-432). */",
+    'const describe = { "threads.list": "Thread summaries (PRT-090)." };',
+    "const notAnId = 'XDMN-0731 UI-12 UI-1205-a D-40 E2E-07';",
+  ].join("\n");
+
+  expect(mentionedIds(source)).toEqual(["DMN-073", "PRT-430", "PRT-432", "PRT-090", "E2E-07"]);
+  expect(
+    ["ui/packages/daemon/src/a.ts", "src/b.tsx", "ui/packages/app/test/c.ts", "ui/packages/x/src/d.test.ts"].map(
+      isSource,
+    ),
+  ).toEqual([true, true, false, false]);
+});
+
+// spec: TST-130
+test("a source naming an undefined or retired requirement is an error", () => {
+  const mentions = cited([
+    ["PRT-090", "src/a.ts"],
+    ["PRT-091", "src/b.ts"],
+    ["UI-001", "src/a.ts"],
+  ]);
+
+  const report = trace(
+    new Set(["UI-001"]),
+    cited([["UI-001", "a.test.ts"]]),
+    new Map(),
+    new Set(["PRT-091"]),
+    mentions,
+  );
+
+  expect(report.errors).toEqual([
+    "PRT-090 is named in src/a.ts but defined in no spec",
+    "PRT-091 is retired but named in src/b.ts",
+  ]);
+});
+
 // spec: TST-040
 test("citations are read from TypeScript and the justfile outside dependency, build and hidden directories", () => {
   const root = repository(
@@ -222,7 +262,7 @@ test("citations are read from TypeScript and the justfile outside dependency, bu
   ]);
 });
 
-// spec: TST-040, TST-114
+// spec: TST-040, TST-114, TST-130
 test("a repository is traced against the specs of one folder", () => {
   const root = repository({
     "docs/next/README.md": "- Retired IDs: UI-009.\n",
@@ -230,6 +270,7 @@ test("a repository is traced against the specs of one folder", () => {
     "docs/old/04-ui.md": "| UI-003 | Old. |\n",
     "ui/a.test.ts": marked('// @ UI-001\ntest("a", () => {});\n// @ UI-002\ntest.skip("b", () => {});\n'),
     "ui/b.test.ts": marked('// @ UI-003\ntest("c", () => {});\n'),
+    "ui/src/c.ts": "/** Names UI-001 and UI-004. */\n",
     justfile: marked('ci_recipes := "x"\n\n# @ UI-009\nx:\n    true\n'),
   });
 
@@ -243,6 +284,7 @@ test("a repository is traced against the specs of one folder", () => {
     ]),
   );
   expect(report.errors).toEqual([
+    "UI-004 is named in ui/src/c.ts but defined in no spec",
     "UI-003 is cited in ui/b.test.ts but defined in no spec",
     "UI-009 is retired but cited in justfile",
     "UI-002 has no test (cited only where nothing runs: ui/a.test.ts (a test that never runs))",

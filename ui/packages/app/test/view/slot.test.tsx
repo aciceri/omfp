@@ -26,7 +26,7 @@ function folder(source: WidgetInfo["source"], name: string, version: string, ent
 }
 
 function views(...widgets: WidgetInfo[]): ViewsState {
-  return { manifest: null, error: null, widgets, stored: {} };
+  return { manifest: null, widgets, stored: {} };
 }
 
 interface Deferred {

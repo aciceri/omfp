@@ -187,9 +187,9 @@ check-workflow: ui-install
     bun .github/check-workflow.ts {{ quote(just_executable()) }}
     JUST={{ quote(just_executable()) }} bun test ./.github
 
-# spec: ENV-068, ENV-069, ENV-066, ENV-067 — the Nix packages: `omfp` (the `omfp` command, the TypeScript daemon
-# `omfp-daemon` and the web bundle, with Electron for the desktop shell; on macOS also `Applications/omfp.app`; on Linux
-# the systemd user unit) and `omfp-headless` (the command and the daemon without Electron), and the unit the
+# spec: ENV-068, ENV-069, ENV-066, ENV-067, ENV-080 — the Nix packages: `omfp` (the `omfp` command, the TypeScript
+# daemon `omfp-daemon` and the web bundle, with Electron for the desktop shell; on macOS also `Applications/omfp.app`;
+# on Linux the systemd user unit) and `omfp-headless` (the command and the daemon without Electron), and the unit the
 # home-manager module asks for
 package:
     nix build --no-link .#omfp .#omfp-headless \

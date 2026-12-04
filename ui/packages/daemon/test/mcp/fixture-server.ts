@@ -3,10 +3,23 @@
  * with `structuredContent`) and `fail` (a tool failure, `isError: true`); any other tool is a JSON-RPC error -32602.
  * Run with `bun fixture-server.ts`; with `PID_FILE` set it writes its pid there first. `FIXTURE_MODE` makes it
  * misbehave: `crash` writes a line to stderr and exits with 3 before reading anything, `silent` reads and never
- * answers, `drop` exits once it answered `tools/list`.
+ * answers, `drop` exits once it answered `tools/list`. `FIXTURE_PLAN` (with `PLAN_FILE`, where it counts its starts)
+ * gives a mode per start instead, comma-separated, `ok` for none: the n-th start takes the n-th, later ones the last.
  */
 
-const MODE = process.env.FIXTURE_MODE;
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+/** This start's mode: `FIXTURE_PLAN`'s entry for it, else `FIXTURE_MODE`. */
+function mode(): string | undefined {
+  const plan = process.env.FIXTURE_PLAN?.split(",");
+  const file = process.env.PLAN_FILE;
+  if (plan === undefined || file === undefined) return process.env.FIXTURE_MODE;
+  const started = existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+  writeFileSync(file, String(started + 1));
+  return plan[Math.min(started, plan.length - 1)];
+}
+
+const MODE = mode();
 
 const TOOLS = [
   {
@@ -84,5 +97,3 @@ for await (const chunk of Bun.stdin.stream()) {
     newline = buffered.indexOf("\n");
   }
 }
-
-export {};

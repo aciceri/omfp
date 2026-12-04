@@ -1,6 +1,6 @@
 /**
- * The method catalogue (AGT-042): what `omfp_call` accepts, served as `omfp://protocol/methods` (one line per method
- * with its description, PRT-092) and `omfp://protocol/methods/<name>` (its description and the TypeScript
+ * The method catalogue (AGT-347): what `omfp_call` accepts, served as `omfp://protocol/methods` (one line per method
+ * with its description) and `omfp://protocol/methods/<name>` (its description and the TypeScript
  * declarations of its params and result, with every protocol type they use, from `@omfp/protocol`'s generated types:
  * the same facts as the JSON Schemas they are generated from). Only the methods this daemon defines are listed; the
  * methods that need a window's connection are left out.

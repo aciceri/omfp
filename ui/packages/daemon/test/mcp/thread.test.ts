@@ -1,13 +1,15 @@
 // MCP in a real pi session (in process, faux model): the workspace's servers are connected through pi's MCP
-// extension, their tools are declared to the model, and the host reports and reconnects them for the kernel.
+// extension, their tools are declared to the model, and the host reports and reconnects them for the kernel. The
+// feature's reconnect waits run on a manual timer the tests fire, so no test waits for a backoff.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { McpThreadMethods, type ThreadMcpState } from "../../src/features/mcp/servers.ts";
+import { McpThreadMethods, type ThreadMcpState, type ThreadServerState } from "../../src/features/mcp/servers.ts";
 import { historyEvent } from "../../src/pi/adapter.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
-import { mcpFeature } from "../../src/pi/features/mcp.ts";
+import { createMcpFeature, type McpReconnectTimer } from "../../src/pi/features/mcp.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
 import { AgentTelemetry } from "../../src/telemetry/agent.ts";
@@ -17,11 +19,39 @@ import { FIXTURE, writeMcpConfig } from "./support.ts";
 
 const SCRIPT = fileURLToPath(new URL("./faux-mcp.ts", import.meta.url));
 
+/** Reconnect waits the test fires by hand, in the order they were scheduled. */
+class ManualTimer implements McpReconnectTimer {
+  readonly pending: { delayMs: number; fire: () => void }[] = [];
+
+  schedule(delayMs: number, fire: () => void): () => void {
+    const entry = { delayMs, fire };
+    this.pending.push(entry);
+    return () => {
+      const at = this.pending.indexOf(entry);
+      if (at >= 0) this.pending.splice(at, 1);
+    };
+  }
+
+  /** The waits scheduled now, in milliseconds. */
+  delays(): number[] {
+    return this.pending.map((entry) => entry.delayMs);
+  }
+
+  /** Ends the oldest wait at once. */
+  fireNext(): void {
+    const entry = this.pending.shift();
+    if (entry === undefined) throw new Error("no reconnect is scheduled");
+    entry.fire();
+  }
+}
+
 let sandbox: PiSandbox;
 let session: AgentSession | undefined;
+let timer: ManualTimer;
 
 beforeEach(() => {
   sandbox = new PiSandbox();
+  timer = new ManualTimer();
 });
 
 afterEach(() => {
@@ -46,12 +76,13 @@ async function started(): Promise<{ session: AgentSession; kernel: Endpoint; tra
       () => [],
     ),
   };
-  const { session: created, ready } = await createThreadSession(host, [mcpFeature]);
+  const feature = createMcpFeature({ timer });
+  const { session: created, ready } = await createThreadSession(host, [feature]);
   session = created;
   await bindThreadSession(created, (error) => {
     throw new Error(error.error);
   });
-  await mcpFeature.attach?.(host);
+  await feature.attach?.(host);
   /** The conversation as a window gets it (pi's `system` messages, e.g. the MCP servers section, left out). */
   const transcript = () => {
     const history = historyEvent(ready, created.messages);
@@ -136,4 +167,99 @@ test("a server whose connection closes is reported failed, not configured", asyn
     tools: 2,
     error: "the connection closed",
   });
+});
+
+/** A server that runs the modes of `plan` (`fixture-server.ts`), one per start. */
+function planned(plan: string[]): Record<string, unknown> {
+  return { ...FIXTURE, env: { FIXTURE_PLAN: plan.join(","), PLAN_FILE: join(sandbox.root, "starts") } };
+}
+
+/** Waits until the session reports `name` as `check` wants it, with `pending` reconnect waits scheduled (any count when undefined). */
+async function reported(
+  kernel: Endpoint,
+  name: string,
+  check: (state: ThreadServerState | undefined) => boolean,
+  pending: number | undefined = 1,
+): Promise<ThreadServerState> {
+  let last: ThreadMcpState = {};
+  const settled = async () => {
+    for (;;) {
+      last = (await kernel.call(McpThreadMethods.servers, {})) as ThreadMcpState;
+      const state = last[name];
+      if (state !== undefined && check(state) && (pending === undefined || timer.pending.length === pending))
+        return state;
+      await Bun.sleep(10);
+    }
+  };
+  return within(`${name} to be reported`, settled(), () => JSON.stringify({ last, delays: timer.delays() }));
+}
+
+// spec: DMN-1420, DMN-1421, DMN-1422, DMN-1424
+test("a dropped server is reconnected with growing waits, reported as it goes, and its tools work again", async () => {
+  writeMcpConfig(sandbox.root, { fixture: { ...planned(["drop", "silent", "crash", "drop", "ok"]), timeout: 1 } });
+  const { session, kernel, transcript } = await started();
+
+  expect(await reported(kernel, "fixture", (s) => s?.state === "failed")).toMatchObject({
+    error: "the connection closed",
+  });
+  expect(timer.delays()).toEqual([1_000]);
+
+  // The second start never answers: connecting until its request times out.
+  timer.fireNext();
+  expect(await reported(kernel, "fixture", (s) => s?.state === "connecting", 0)).toEqual({ state: "connecting" });
+  expect((await reported(kernel, "fixture", (s) => s?.state === "failed")).error).toBeString();
+  expect(timer.delays()).toEqual([2_000]);
+
+  timer.fireNext();
+  expect((await reported(kernel, "fixture", (s) => s?.error?.includes("BOOM_TOKEN") === true)).state).toBe("failed");
+  expect(timer.delays()).toEqual([4_000]);
+
+  // The fourth start connects, then drops again: the wait starts over.
+  timer.fireNext();
+  expect(await reported(kernel, "fixture", (s) => s?.error === "the connection closed")).toMatchObject({
+    state: "failed",
+    tools: 2,
+  });
+  expect(timer.delays()).toEqual([1_000]);
+
+  timer.fireNext();
+  expect(await reported(kernel, "fixture", (s) => s?.tools !== undefined && s.state === "connected", 0)).toEqual({
+    state: "connected",
+    tools: 2,
+  });
+
+  await session.prompt("Echo hi");
+  expect(transcript()).toContain("toolResult: echo: hi");
+  expect(timer.delays()).toEqual([]);
+});
+
+// spec: DMN-1421
+test("the wait between failed reconnects doubles up to 30 s", async () => {
+  writeMcpConfig(sandbox.root, { fixture: planned(["drop", "crash"]) });
+  const { kernel } = await started();
+
+  await reported(kernel, "fixture", (s) => s?.error === "the connection closed");
+  const delays = [...timer.delays()];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    timer.fireNext();
+    await reported(kernel, "fixture", (s) => s?.error?.includes("BOOM_TOKEN") === true);
+    delays.push(...timer.delays());
+  }
+  expect(delays).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+});
+
+// spec: DMN-1423
+test("a server that never connected is not retried, and reconnects stop when the session shuts down", async () => {
+  writeMcpConfig(sandbox.root, {
+    fixture: planned(["drop", "crash"]),
+    crash: { ...FIXTURE, env: { FIXTURE_MODE: "crash" } },
+  });
+  const { session, kernel } = await started();
+
+  await reported(kernel, "crash", (s) => s?.state === "failed", undefined);
+  await reported(kernel, "fixture", (s) => s?.error === "the connection closed");
+  expect(timer.delays()).toEqual([1_000]);
+
+  await session.reload();
+  expect(timer.delays()).toEqual([]);
 });

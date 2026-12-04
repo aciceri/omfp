@@ -51,6 +51,11 @@ export interface McpServerConnection {
   readonly error: string | undefined;
   /** The stderr of the last stdio server that failed to connect. */
   readonly stderrTail: string | undefined;
+  /** `connecting`, `connected`, `failed`, `disconnected`, `needs-auth` or `closed`. */
+  readonly state: string;
+  /** Whether it was closed for good (its session ended, its server disabled or removed). */
+  readonly closed: boolean;
+  /** The connected client; connects first when it has none (again after a drop), joining a connect in progress. */
   getClient(): Promise<McpClientLike>;
   callTool(name: string, args: Record<string, unknown>, options: { timeoutMs?: number }): Promise<McpCallToolResult>;
   close(): Promise<void>;

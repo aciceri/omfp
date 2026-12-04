@@ -2,7 +2,7 @@
  * The help panel's content (UI-198): every effective binding (the defaults with the daemon's `[keymap]` entries, and
  * whatever command a widget registered), grouped by where it applies — the keys of Threads and View mode both, of
  * Threads mode, of View mode, … — then the `:` commands with their arguments. The current workspace's
- * `.omfp/keymap.json` bindings form a group of their own (UI-211). A binding's description is the title of the command
+ * `ctx.keys.bind` bindings form a group of their own (UI-211). A binding's description is the title of the command
  * it runs in that place (the registered command of the scope the mode reaches), else the built-in description of its
  * id, else the id itself.
  */

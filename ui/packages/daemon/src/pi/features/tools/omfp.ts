@@ -1,5 +1,5 @@
 /**
- * The agent tools that act through the kernel (AGT-040): `omfp_call` (AGT-041, AGT-409), the one way to every protocol
+ * The agent tools that act through the kernel: `omfp_call` (AGT-041, AGT-409), the one way to every protocol
  * method (notices, opened files, titles, mounts, windows and checks included), and `omfp_thread_wait` (AGT-345), a
  * tool of its own because it blocks long and must end when its call is aborted. Each answers in text the model reads;
  * a failed call is the tool's error with the protocol's code.
@@ -19,7 +19,7 @@ import { AgentMethods, type ThreadWaitAnswer } from "../../../features/agents/co
 import type { ThreadHostContext } from "../../feature.ts";
 import { callKernel, errorText, textResult } from "./common.ts";
 
-/** The longest `timeoutSeconds` of `omfp_thread_wait` (AGT-044). */
+/** The longest `timeoutSeconds` of `omfp_thread_wait` (AGT-345). */
 const MAX_WAIT_SECONDS = 3600;
 
 /** What `omfp_call` tells the model: the methods agents use most, by name (AGT-409). */

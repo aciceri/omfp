@@ -71,7 +71,7 @@ export type ConnectionStatus =
   | { kind: "closed" };
 
 /** The `index` topic: workspaces and thread summaries keyed by id, in id order (ids are ULIDs, so this
- * is creation order), the user's theme (DMN-075; `{ css: null }` until the daemon sends one) and the UI settings of
+ * is creation order), the user's theme (DMN-1273; `{ css: null }` until the daemon sends one) and the UI settings of
  * the daemon (UI-097, DMN-1272: what the user's init.ts declares with `settings.set`'s runtime changes; `{ ui: {},
  * keymap: [], error: null }` until the daemon sends them), the version of the user's init file (PRT-095; `null`
  * without one), how many models omp can use (PRT-141; `null` until the daemon checked, which `auth.status` asks for)
@@ -340,18 +340,13 @@ function applyIndexEvent(index: Index, event: IndexEvent): Index {
 function applyViewsEvent(views: ViewsState, event: ViewsEvent): ViewsState {
   switch (event.kind) {
     case "views_manifest":
-      return {
-        ...views,
-        manifest: event.manifest ?? null,
-        error: event.error ?? null,
-        declared: event.declared ?? null,
-      };
+      return { ...views, manifest: event.manifest ?? null, declared: event.declared ?? null };
     case "views_widgets":
       return { ...views, widgets: event.widgets };
     case "views_methods":
       return { ...views, methods: event.methods };
     case "views_keymap":
-      return { ...views, keymap: event.keymap, keymapError: event.error ?? null };
+      return { ...views, keymap: event.keymap };
     case "views_init":
       return { ...views, init: event.init ?? null };
     case "widget_stored": {

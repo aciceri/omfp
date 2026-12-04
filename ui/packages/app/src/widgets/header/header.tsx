@@ -1,7 +1,6 @@
 /**
  * `omfp:header`, the selected thread's header (UI-030, UI-202): one row with the title (rename in place), the process
- * state, `N in background` while background work runs (UI-274), the restart the daemon holds back named by its reasons
- * (UI-349), the model as a brain button (its list ends with a login) and a `⋯` popover holding the rest: rename,
+ * state, `N in background` while background work runs (UI-274), a tools mark for a thread with a tool list (UI-1241), the model as a brain button (its list ends with a login) and a `⋯` popover holding the rest: rename,
  * stop/restart, archive/unarchive/immediate delete (UI-026), the thinking level, context usage and session cost. For
  * the draft thread (UI-023): its
  * placeholder title and the model. When omp has no model it can use — its start failed saying so, or it lists no
@@ -16,6 +15,7 @@ import {
   ChatTitle,
   Chip,
   DialogTrigger,
+  Focusable,
   Icon,
   IconButton,
   type Key,
@@ -25,6 +25,8 @@ import {
   Select,
   StateBadge,
   TextField,
+  Tooltip,
+  TooltipTrigger,
 } from "omfp/kit";
 import {
   AUTH_REVISION,
@@ -56,6 +58,7 @@ import {
   type ThreadStatus,
   threadJob,
   threadMark,
+  threadTools,
   useCall,
   useCommand,
   useConversationActions,
@@ -139,10 +142,10 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
     >
       <Title threadId={summary.id} view={view} />
       <HeaderState status={view.status} failure={view.failure} />
-      <PendingRestart threadId={summary.id} view={view} />
       {/* Only while background work runs: the one way to it now that the default view has no Background tab. */}
       <BackgroundBadge threadId={summary.id} />
       <ApprovalsChip view={view} />
+      <ToolsChip summary={summary} />
       <ModelSelect
         threadId={summary.id}
         view={view}
@@ -307,8 +310,10 @@ function More({
             {!view.archived && <Compaction threadId={threadId} onDone={close} />}
             {model}
             <ThinkingSelect threadId={threadId} view={view} onChanged={onChanged} />
-            {/* Where the popover stands in for the header (a phone's mode line), it shows the approval mode too. */}
+            {/* Where the popover stands in for the header (a phone's mode line), it shows the approval mode and the
+                tools mark too (UI-1241). */}
             {model !== undefined && <ApprovalsChip view={view} />}
+            {model !== undefined && <ToolsChip summary={summary} />}
             <Chips summary={summary} onDone={close} />
             <div className="omfp-thread-header__actions">
               <Usage threadId={threadId} view={view} />
@@ -657,7 +662,7 @@ function useSessionChange(onChanged: () => void): (request: Promise<unknown>) =>
 }
 
 /** The model list; when omp offers no model, Log in instead (UI-388). Picking a usable model for a thread whose start
- * failed on its saved one stores it and starts omp with it on the same conversation (DMN-339, UI-751). `:model`
+ * failed on its saved one stores it and starts omp with it on the same conversation (UI-751). `:model`
  * (`thread.pickModel`, omp's `/model` too) opens the list, or logs in without a model (UI-980). */
 function ModelSelect({
   threadId,
@@ -866,37 +871,6 @@ function ProcessAction({ threadId, view, onDone }: { threadId: string; view: Hea
   );
 }
 
-/** The restart the daemon holds back, named by its reasons (UI-349: "Reload to load MCP tools", "Restart to load new
- * models"…): `thread.mcp_reconnect` restarts the thread's omp now; a refusal (`busy` while the turn runs) goes to the
- * error toasts. */
-function PendingRestart({ threadId, view }: { threadId: string; view: HeaderView }): ReactNode {
-  const call = useCall();
-  const report = useReportError();
-  const supported = useSupports("thread.mcp_reconnect");
-  const [pending, setPending] = useState(false);
-  if (view.restart === undefined || !supported) {
-    return null;
-  }
-  return (
-    <Button
-      size="sm"
-      variant="primary"
-      icon={<Icon name="refresh-cw" />}
-      isPending={pending}
-      aria-description={view.restart.hint}
-      data-testid="restart-pending"
-      onPress={() => {
-        setPending(true);
-        call("thread.mcp_reconnect", { threadId })
-          .catch(report)
-          .finally(() => setPending(false));
-      }}
-    >
-      {view.restart.label}
-    </Button>
-  );
-}
-
 /** The thread's approval mode when it is not `yolo` (UI-1052): some tool calls wait for the user. */
 function ApprovalsChip({ view }: { view: HeaderView }): ReactNode {
   if (view.approvals === undefined) {
@@ -912,6 +886,35 @@ function ApprovalsChip({ view }: { view: HeaderView }): ReactNode {
     >
       {view.approvals.label}
     </Chip>
+  );
+}
+
+/**
+ * The tools mark of a thread created with a tool list (UI-1241): a small ghost chip with a wrench and how many tools
+ * it keeps, focusable, whose kit tooltip lists them (or says there is none).
+ */
+function ToolsChip({ summary }: { summary: ThreadSummary }): ReactNode {
+  const tools = threadTools(summary);
+  if (tools === undefined) {
+    return null;
+  }
+  return (
+    <TooltipTrigger delay={300}>
+      <Focusable>
+        <Chip
+          variant="ghost"
+          icon={<Icon name="wrench" />}
+          role="img"
+          aria-label={tools.tip}
+          className="omfp-thread-header__tools omfp-focus-ring"
+          data-testid="thread-tools"
+          data-count={tools.tools.length}
+        >
+          {tools.label}
+        </Chip>
+      </Focusable>
+      <Tooltip data-testid="thread-tools-tip">{tools.tip}</Tooltip>
+    </TooltipTrigger>
   );
 }
 

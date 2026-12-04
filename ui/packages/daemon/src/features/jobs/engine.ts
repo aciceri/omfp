@@ -300,6 +300,8 @@ export class JobEngine {
   constructor(
     private readonly logs: LogFactory,
     private readonly now: () => number = Date.now,
+    /** The environment of each command (DMN-1411); without it, the process's own. */
+    private readonly env?: () => Record<string, string>,
   ) {}
 
   /** Calls `listener` once a job started by {@link start} runs. */
@@ -343,6 +345,7 @@ export class JobEngine {
     try {
       shell = Bun.spawn(["sh", "-c", spec.command], {
         cwd: spec.folder,
+        ...(this.env === undefined ? {} : { env: this.env() }),
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
@@ -457,7 +460,7 @@ export class JobEngine {
   /**
    * At shutdown: no job starts any more, every job that still has processes — running, or finished with leftovers
    * in its group — is killed (SIGTERM, then SIGKILL after {@link KILL_GRACE_MS}); resolves once they ended, or
-   * {@link CLOSE_OUTPUTS_MS} after the SIGKILL at most (DMN-005).
+   * {@link CLOSE_OUTPUTS_MS} after the SIGKILL at most (DMN-1121).
    */
   async close(): Promise<void> {
     this.#closed = true;

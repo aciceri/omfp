@@ -1,10 +1,10 @@
 /**
- * What the `views/<workspaceId>` topics (PRT-040) and the widget base (DMN-084) serve, built from each workspace's
+ * What the `views/<workspaceId>` topics (PRT-040) and the widget base (DMN-972) serve, built from each workspace's
  * registry (what its init files and evals declare) plus the workspace's live overlay:
  *
  * - `manifest`: the registry's views as a views manifest (`{ default?, views }`), in their declaration order (the
  *   registry's, DMN-1280: the manifest's key order is the windows' order, AGT-395); without any, the default manifest
- *   the Rust daemon wrote into new workspaces (AGT-010, DMN-088; never written now), unless a live manifest replaces
+ *   the Rust daemon wrote into new workspaces (AGT-010; never written now), unless a live manifest replaces
  *   it. UI and agent changes (`views.set`, `views.mount`, `views.mount_update`, `views.unmount`) only ever change the
  *   live manifest, never a file: decision 5 of #396, declarations are owned by code. The live manifest is dropped by
  *   `workspaces.reload_init`, `views.reset` and as soon as the registry's views change (a reload, an eval, a restarted
@@ -38,7 +38,8 @@
  * The widgets the user host declares (`ctx.widgets.define` in the user's init file, e.g. the flavor's `omfp:canvas`)
  * are the `index` topic's `widgets` (`source: "user"`, DMN-1290), served under the `user` scope like the workspaces'
  * are under theirs: windows resolve the user's views with them where no workspace declares the name (with no current
- * workspace, before its views arrive, while its host loads; UI-1120).
+ * workspace, before its views arrive, while its host loads; UI-1120). A shell slot the user host fills with a module
+ * path is the user widget `shell.<slot>` among them (DMN-1441), which `Settings.shell` names.
  *
  * Files are served at `<widgetBase>/<scope>/<name>/<version>/<absolute path>` (the scope's folders only: the workspace
  * folder, the user init file's folder and the folders of the declared modules), TypeScript and JSX compiled
@@ -157,7 +158,7 @@ export class ViewsHub {
     // The user's views stand in for those of a workspace whose host has not loaded yet: they follow the user host.
     k.user.onChange(() => {
       for (const workspace of k.workspaces.list()) this.refresh(workspace.id);
-      this.#refreshUser();
+      this.refreshUser();
     });
     // A removed workspace's widget state, live changes, topic and watchers go with it (DMN-086).
     k.workspaces.onRemoved((workspace) => {
@@ -167,7 +168,7 @@ export class ViewsHub {
       this.#logs.delete(workspace.id);
       for (const watcher of this.#watchers.get(workspace.id)?.values() ?? []) watcher.close();
       this.#watchers.delete(workspace.id);
-      this.#refreshUser();
+      this.refreshUser();
     });
     k.onStop(() => {
       this.#stopped = true;
@@ -216,14 +217,14 @@ export class ViewsHub {
     const log = this.#logs.get(workspaceId);
     if (log !== undefined) for (const event of changes(log.state, this.#compute(workspace))) log.push(event);
     this.#watch(workspace);
-    this.#refreshUser();
+    this.refreshUser();
   }
 
   /**
    * Publishes the user scope's version and widgets when they changed (the `index` topic's `init` and `widgets`), and
    * watches their files.
    */
-  #refreshUser(): void {
+  refreshUser(): void {
     if (this.#stopped) return;
     const init = this.scopeVersion(USER_SCOPE);
     if ((this.k.index.state.init ?? null) !== init) this.k.index.push({ kind: "init_changed", init });
@@ -235,10 +236,21 @@ export class ViewsHub {
     this.#watchFiles(USER_SCOPE, [...this.windowScope(USER_SCOPE).modules, ...entries.map(({ file }) => file)]);
   }
 
-  /** The widgets the user host declares, by name (DMN-1290). */
+  /**
+   * The widgets the user host declares, by name (DMN-1290), and the shell slots it fills with a module path, each the
+   * widget `shell.<slot>` (DMN-1441), as a workspace's are (DMN-986).
+   */
   userWidgets(): Entry[] {
-    const byName = new Map(this.k.user.registry.widgets.map(({ name, path }) => [name, path]));
+    const registry = this.k.user.registry;
+    const byName = new Map(registry.widgets.map(({ name, path }) => [name, path]));
+    for (const { name, ref } of registry.slots) if (isAbsolute(ref)) byName.set(`${SHELL_WIDGET}${name}`, ref);
     return [...byName].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, file]) => ({ name, file }));
+  }
+
+  /** The user's widget `name` with its version, as the `index` topic lists it (DMN-1290). */
+  userWidgetInfo(name: string): WidgetInfo | undefined {
+    const entry = this.userWidgets().find((widget) => widget.name === name);
+    return entry === undefined ? undefined : this.#info(entry, "user");
   }
 
   /** The manifest windows show now: the live one, else the registry's (the default one without views). */
@@ -438,11 +450,9 @@ export class ViewsHub {
     const live = this.#overlays.get(workspace.id)?.manifest;
     return {
       manifest: this.manifest(workspace.id),
-      error: null,
       declared: live === undefined ? null : registryManifest(workspace.registry, this.k.user.registry),
       widgets: this.widgets(workspace).map((entry) => this.#info(entry)),
       keymap,
-      keymapError: null,
       init: this.scopeVersion(workspace.id),
       methods: workspace.registry.methods.map(({ name }) => name),
     };
@@ -509,7 +519,7 @@ export class ViewsHub {
     this.#scheduled.add(scope);
     setTimeout(() => {
       this.#scheduled.delete(scope);
-      if (scope === USER_SCOPE) this.#refreshUser();
+      if (scope === USER_SCOPE) this.refreshUser();
       else this.refresh(scope);
     }, 0);
   }
@@ -552,7 +562,7 @@ export class ViewsHub {
     const widgets = scope === USER_SCOPE ? this.userWidgets() : workspace === undefined ? [] : this.widgets(workspace);
     const entries =
       name === WINDOW_NAME ? modules : widgets.filter((widget) => widget.name === name).map((widget) => widget.file);
-    // An entry stands for its whole graph: the first file that does not compile replaces it (DMN-085).
+    // An entry stands for its whole graph: the first file that does not compile replaces it (DMN-973).
     const error = entries.includes(file) ? await this.files.firstError(this.files.graph(file), display) : undefined;
     if (error !== undefined) return javascript(standIn(error));
     const compiled = await this.files.compile(file, display(file));
@@ -585,14 +595,20 @@ export function registryManifest(registry: Registry, user: Registry): unknown {
       : { ...("default" in declared ? { default: "default" } : {}), views: declared };
   if (registry.slots.length === 0) return views;
   // The shell's slots: a widget reference each, a module path as its widget `shell.<slot>` (DMN-986).
-  const shell = Object.fromEntries(
-    registry.slots.map(({ name, ref }) => [name, isAbsolute(ref) ? `./widgets/${SHELL_WIDGET}${name}` : ref]),
-  );
+  const shell = Object.fromEntries(registry.slots.map(({ name, ref }) => [name, slotReference(name, ref)]));
   return { ...views, shell };
 }
 
 /** The name prefix of the widgets made of shell slots' module paths. */
 const SHELL_WIDGET = "shell.";
+
+/**
+ * The widget reference filling slot `name` with `ref` (DMN-986, DMN-1441): a widget reference as declared, a module path
+ * (absolute) as the widget `shell.<slot>` (a workspace's, or the user's under the `user` scope).
+ */
+export function slotReference(name: string, ref: string): string {
+  return isAbsolute(ref) ? `./widgets/${SHELL_WIDGET}${name}` : ref;
+}
 
 /** The URL of a module file: `<base>/<scope>/<name>/<version>/<absolute path, segment by segment>`. */
 function fileUrl(base: string, scope: string, name: string, version: string, file: string): string {
@@ -652,18 +668,13 @@ function notFound(): Response {
 export function applyViews(state: ViewsState, event: ViewsEvent): ViewsState {
   switch (event.kind) {
     case "views_manifest":
-      return {
-        ...state,
-        manifest: event.manifest ?? null,
-        error: event.error ?? null,
-        declared: event.declared ?? null,
-      };
+      return { ...state, manifest: event.manifest ?? null, declared: event.declared ?? null };
     case "views_widgets":
       return { ...state, widgets: event.widgets };
     case "views_methods":
       return { ...state, methods: event.methods };
     case "views_keymap":
-      return { ...state, keymap: event.keymap, keymapError: event.error ?? null };
+      return { ...state, keymap: event.keymap };
     case "views_init":
       return { ...state, init: event.init ?? null };
     case "widget_stored": {
@@ -684,21 +695,12 @@ function changes(state: ViewsState, fresh: Omit<ViewsState, "stored">): ViewsEve
     !Bun.deepEquals(state.manifest ?? null, fresh.manifest ?? null) ||
     !Bun.deepEquals(state.declared ?? null, fresh.declared ?? null) ||
     // A new order of the same views is a change too (AGT-395): `deepEquals` ignores key order.
-    !sameViewOrder(state.manifest ?? null, fresh.manifest ?? null) ||
-    (state.error ?? null) !== (fresh.error ?? null)
+    !sameViewOrder(state.manifest ?? null, fresh.manifest ?? null)
   ) {
-    events.push({
-      kind: "views_manifest",
-      manifest: fresh.manifest ?? null,
-      error: fresh.error ?? null,
-      declared: fresh.declared ?? null,
-    });
+    events.push({ kind: "views_manifest", manifest: fresh.manifest ?? null, declared: fresh.declared ?? null });
   }
-  if (
-    !Bun.deepEquals(state.keymap ?? [], fresh.keymap ?? []) ||
-    (state.keymapError ?? null) !== (fresh.keymapError ?? null)
-  ) {
-    events.push({ kind: "views_keymap", keymap: fresh.keymap ?? [], error: fresh.keymapError ?? null });
+  if (!Bun.deepEquals(state.keymap ?? [], fresh.keymap ?? [])) {
+    events.push({ kind: "views_keymap", keymap: fresh.keymap ?? [] });
   }
   if ((state.init ?? null) !== (fresh.init ?? null)) events.push({ kind: "views_init", init: fresh.init ?? null });
   if (!Bun.deepEquals(state.widgets, fresh.widgets)) events.push({ kind: "views_widgets", widgets: fresh.widgets });

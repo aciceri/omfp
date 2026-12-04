@@ -55,6 +55,21 @@ test("jobs.start runs sh -c in the workspace folder and publishes its lines and 
   });
 });
 
+// spec: DMN-1411
+test("a job's command gets the daemon's URL and token", async () => {
+  const { test: daemon, workspaceIds } = await jobsDaemon();
+  const c = client(daemon);
+  const workspaceId = workspaceIds[0] ?? "";
+  const job = await c.call("jobs.start", {
+    workspaceId,
+    command: 'echo "$OMFP_URL"; echo "$OMFP_TOKEN"',
+  });
+  c.subscribe(jobTopic(job.id));
+  await untilHosted(c, "the job to exit", (model) => model.jobs.get(job.id)?.job.status.state === "exited");
+  const lines = c.model.jobs.get(job.id)?.lines.map((line) => line.text);
+  expect(lines).toEqual([`http://127.0.0.1:${daemon.daemon.port}`, daemon.daemon.token]);
+});
+
 // spec: DMN-081
 // spec: DMN-215
 test("jobs.kill signals the job's group; replaces kills and forgets the replaced job", async () => {

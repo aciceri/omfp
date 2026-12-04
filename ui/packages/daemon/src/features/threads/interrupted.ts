@@ -1,5 +1,5 @@
 /**
- * Turns a daemon stop or a crash of a thread host interrupted (DMN-370..DMN-374, DMN-377, PRT-229, PRT-230): when the
+ * Turns a daemon stop or a crash of a thread host interrupted (DMN-1071, DMN-371..DMN-374, PRT-229, PRT-230): when the
  * daemon stops, every thread whose agent had work under way (mid-turn, queued work, a running background job:
  * `hasPendingWork`) is marked with the stop time; a host exiting on its own while its thread was unsettled marks
  * it with the exit time. The mark is the summary's `interruptedAt`, kept in the store through restarts until
@@ -27,7 +27,7 @@ export const RESUME_NOTICE =
   "working, so the tool calls running then (commands, waits, subagents) were cut off and their results are lost. " +
   "Check what was in progress and continue.";
 
-/** What `thread.resume` sends after the thread's host exited on its own (DMN-372, DMN-377). */
+/** What `thread.resume` sends after the thread's host exited on its own (DMN-372). */
 export const CRASH_RESUME_NOTICE =
   "[omfp] Your previous turn was interrupted because your agent process exited unexpectedly (a crash, or a kill for " +
   "lack of memory) while you were working, so the tool calls running then (commands, waits, subagents) were cut off " +

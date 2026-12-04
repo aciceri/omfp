@@ -1,4 +1,4 @@
-/** L4: the current workspace's `.omfp/keymap.json` in the window (UI-210..212) over a fake client. */
+/** L4: the current workspace's key bindings (`ctx.keys.bind`) in the window (UI-210..212) over a fake client. */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { CallMethod } from "@omfp/client";
@@ -144,7 +144,6 @@ describe("workspace keymap", () => {
     test.client.viewsEvents("w1", {
       kind: "views_keymap",
       keymap: [{ mode: "normal", keys: "g p", command: "demo.ping", args: ["two"] }],
-      error: null,
     });
     test.flush();
     keys("g", "p");
@@ -167,7 +166,7 @@ describe("workspace keymap", () => {
         Promise.resolve({ default: () => {} }),
       );
       keys(" ");
-      test.client.viewsEvents("w1", { kind: "views_keymap", keymap: [], error: null });
+      test.client.viewsEvents("w1", { kind: "views_keymap", keymap: [] });
       test.client.viewsEvents("w1", { kind: "views_init", init: "no-bindings" });
       test.flush();
       await act(async () => {
@@ -187,32 +186,12 @@ describe("workspace keymap", () => {
     test.client.viewsEvents("w1", {
       kind: "views_keymap",
       keymap: [{ mode: "normal", keys: "Space p", command: "demo.ping", args: ["new"] }],
-      error: null,
     });
     test.flush();
     keys("p");
     expect(pings).toEqual([]);
     keys(" ", "p");
     expect(pings).toEqual([["new"]]);
-  });
-
-  // spec: UI-212, AGT-011
-  test("an invalid file shows its error in a banner while its last valid bindings stay", () => {
-    const test = setup(W1_KEYMAP);
-    expect(screen.queryByTestId("keymap-error")).toBeNull();
-    test.client.viewsEvents("w1", {
-      kind: "views_keymap",
-      keymap: W1_KEYMAP,
-      error: "bindings[2].keys: expected a key sequence",
-    });
-    test.flush();
-    expect(screen.queryAllByTestId("keymap-error").length).toBe(1);
-    keys("g", "p");
-    expect(pings).toEqual([["one"]]);
-
-    test.client.viewsEvents("w1", { kind: "views_keymap", keymap: W1_KEYMAP, error: null });
-    test.flush();
-    expect(screen.queryByTestId("keymap-error")).toBeNull();
   });
 
   // spec: UI-211, UI-198

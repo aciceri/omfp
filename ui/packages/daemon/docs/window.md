@@ -99,6 +99,8 @@ commands, never code. A command `<widget>.<…>` of a widget of the shown view i
 window) selects the tab first and runs once the widget registered it. omfp://docs/checking puts them in a loop.
 
 A window of `omfp desktop` also reports its native window as `desktop: { host, pid, title }` (`null` in a browser):
-every window of the desktop app's process has the same `app_id` (`omfp`) and pid, but a title of its own, `omfp · 1`,
-`omfp · 2`, …, so a script finds the window manager's window of a `windows.list` entry by `pid` and `title` (in the window
-manager's list of windows) when `host` is its machine.
+every window of the desktop app's process has the same `app_id` (`omfp`) and pid, but a title of its own: what it
+shows, then a suffix numbering it, `Fix the parser — omfp · 1`, `work — omfp · 2` (the selected thread's title, else
+the view's), or `omfp · 3` with neither. A script finds the window manager's window of a `windows.list` entry by `pid`
+and `title` (in the window manager's list of windows) when `host` is its machine. The title follows the window's
+thread, and `desktop.title` with it: read `windows.list` right before matching, never a title kept from earlier.

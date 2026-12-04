@@ -1,8 +1,8 @@
-/** The live voice's texts (UI-180..UI-188, UI-530, UI-999). */
+/** The live voice's texts (UI-180..UI-188, UI-999). */
 export const text = {
   start: "Start live voice",
   end: "End live voice",
-  /** `:live` (UI-108). */
+  /** `:live`. */
   toggle: "Start or end live voice (:live)",
   panel: "Live voice",
   level: "Voice level",
@@ -31,7 +31,7 @@ export const text = {
   microphone: (reason: string) => `live voice could not open the microphone: ${reason}`,
   peer: (reason: string) => `live voice could not set up the call: ${reason}`,
   stopFailed: (reason: string) => `live voice could not end the session: ${reason}`,
-  /** `:mute` (UI-530): this window's call. */
+  /** `:mute` (UI-183): this window's call. */
   muteCommand: "Mute or unmute live voice",
   muteDescription:
     "Mutes the microphone of this window's live voice call, or unmutes it, like Space on the live panel and its Mute button. Offered only while this window runs a call.",

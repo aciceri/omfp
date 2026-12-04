@@ -1,5 +1,5 @@
 /**
- * The `omfp://` resources agents read (DMN-062, DMN-198, AGT-042): the docs index (`docs/index.md` of this package),
+ * The `omfp://` resources agents read (DMN-1021, AGT-347): the docs index (`docs/index.md` of this package),
  * one topic per other `docs/<topic>.md`, the method catalogue and the built-in widgets' sources
  * (`<webDir>/builtin-widgets/`, written by the web bundle's build). Read-only; a thread reads them with its `read`
  * tool (`pi/features/uris.ts`).

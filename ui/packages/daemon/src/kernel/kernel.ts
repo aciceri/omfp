@@ -169,6 +169,17 @@ export class Kernel implements KernelContext {
     emitLog(line, Severity.warn);
   }
 
+  #scriptEnv: Record<string, string> = {};
+
+  scriptEnv(): Record<string, string> {
+    return { ...this.#scriptEnv };
+  }
+
+  /** Sets what {@link scriptEnv} answers, once the daemon listens. */
+  setScriptEnv(variables: Record<string, string>): void {
+    this.#scriptEnv = variables;
+  }
+
   onStop(listener: () => void | Promise<void>): void {
     this.#stopListeners.push(listener);
   }
@@ -390,7 +401,7 @@ export class Kernel implements KernelContext {
         const row: ThreadRow = {
           id: ulid(now),
           workspaceId: workspace.id,
-          // Untitled until its first admitted message names it (DMN-073).
+          // Untitled until its first admitted message names it (DMN-1070).
           title,
           titleSource: title === "" ? "placeholder" : "set",
           client: spec.client,
@@ -405,6 +416,7 @@ export class Kernel implements KernelContext {
           readOnly: parent !== undefined && spec.parent?.readOnly === true,
           depth: parent === undefined ? 0 : parent.row.depth + 1,
           tools: narrowTools(spec.tools ?? null, parent?.row.tools ?? null),
+          ephemeral: spec.ephemeral === true,
         };
         this.#store.insertThread(row);
         const thread = this.#thread(row, workspace);

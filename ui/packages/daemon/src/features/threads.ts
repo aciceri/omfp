@@ -1,12 +1,12 @@
 /**
  * Threads: the `thread/<id>` topics (hydrated from the thread's session file before its host ever ran) and the methods
- * `threads.create` (in an existing workspace, or a new one made as `workspaces.create` makes it, DMN-925, with an
+ * `threads.create` (in an existing workspace, or a new one made as `workspaces.create` makes it, DMN-930, with an
  * optional title and first message: text and/or images), `thread.prompt` (text and/or images; a `!command` runs as the
  * user's bash in the session instead, `!!command` out of the model's context), `thread.state` (starts the thread's
  * host; with the session's model and thinking level) and `thread.stop`. A thread whose host cannot start for its first
  * prompt is not created, nor is the workspace made for it; any other failure of the first prompt keeps it and answers
  * the error with `details.threadId` (DMN-211). Every message the host admits goes through `admitMessage` (other
- * features sending messages to threads call it too): the first names an untitled thread (DMN-073, DMN-226), each may
+ * features sending messages to threads call it too): the first names an untitled thread (DMN-1070), each may
  * ask for a generated title (`titles.ts`), continues an interrupted turn (DMN-373), and the user's enter the prompt
  * history (DMN-218). Features hear the prompts started this way, with their `promptId`, through `onPromptAccepted`
  * (`omfp_thread_wait`, AGT-345).
@@ -15,6 +15,8 @@
  * workspace, one level deeper, at most `agents.maxDepth` levels down (`checkChildDepth`), read-only unless asked
  * otherwise. What a window sends a read-only child is refused, and every other message a window sends a thread is
  * heard by `onWindowMessage` listeners (`checkSender`, AGT-421, AGT-425).
+ *
+ * `threads.create { ephemeral: true }` makes a disposable thread, deleted once its run settled (`ephemeral.ts`).
  *
  * `threads.create { tools }` limits the thread's agent to the tools named (AGT-500, checked by `threadTools`), stored
  * with the thread; a thread whose list lacks `bash` takes a `!command` as a message (AGT-505, `userBashAllowed`).
@@ -50,7 +52,7 @@ import { createWorkspace } from "./workspaces.ts";
 /** The thread host's call answering the session's model and thinking level (`pi/features/models.ts`). */
 const MODELS_CURRENT = "models.current";
 
-/** Words and characters of a first message that make a thread's placeholder title (DMN-073). */
+/** Words and characters of a first message that make a thread's placeholder title (DMN-1070). */
 const PLACEHOLDER_WORDS = 6;
 const PLACEHOLDER_CHARS = 48;
 
@@ -157,7 +159,7 @@ export function install(k: KernelContext): void {
 
 /**
  * A message the thread's host admitted: the thread was used now; its first message names it while it is still
- * untitled (DMN-073, DMN-226; a set title is never replaced) and a generated title may follow; an interrupted turn is
+ * untitled (DMN-1070; a set title is never replaced) and a generated title may follow; an interrupted turn is
  * continued (DMN-373); the user's message (`call` from a window) enters the prompt history (DMN-218).
  */
 export function admitMessage(k: KernelContext, thread: ThreadRuntime, text: string, call?: CallContext): void {
@@ -170,7 +172,7 @@ export function admitMessage(k: KernelContext, thread: ThreadRuntime, text: stri
 }
 
 /**
- * The placeholder title of a first message (port of the Rust daemon's `titles::placeholder`, DMN-073): its first
+ * The placeholder title of a first message (port of the Rust daemon's `titles::placeholder`, DMN-1070): its first
  * {@link PLACEHOLDER_WORDS} words, at most {@link PLACEHOLDER_CHARS} characters, `…` when cut; `""` without words.
  */
 export function placeholderTitle(message: string): string {
@@ -224,6 +226,8 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     optionalApprovalMode(params, call) ??
     (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
   const choice = await createdChoice(k, params);
+  // A disposable thread (DMN-1400): deleted by `ephemeral.ts` once its run settled.
+  const ephemeral = params.optionalBoolean("ephemeral") ?? false;
   const listed = params.raw("tools");
   if (listed !== undefined && listed !== null && !Array.isArray(listed)) {
     throw params.invalid("`tools` must be an array of tool names");
@@ -267,6 +271,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       ? {}
       : { parent: { threadId: parent.id, readOnly: params.optionalBoolean("readOnly") ?? true } }),
     ...(tools === undefined ? {} : { tools }),
+    ...(ephemeral && { ephemeral: true }),
   });
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
   // Before its host starts: the host applies it, so the first prompt runs on the chosen model.

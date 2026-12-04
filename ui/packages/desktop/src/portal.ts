@@ -1,7 +1,7 @@
 /**
  * The XDG desktop portal (Linux), on the session bus:
  *
- * - the session's colour scheme (UI-195): Chromium follows GTK's theme, not the portal's `org.freedesktop.appearance
+ * - the session's colour scheme: Chromium follows GTK's theme, not the portal's `org.freedesktop.appearance
  *   color-scheme`, so a dark desktop left the page light. The shell reads it at start and follows `SettingChanged`;
  *   without a session bus or portal nothing changes;
  * - `OpenURI` (DMN-182, UI-380): the user's handler of a URL, started by the portal in the session's own environment.

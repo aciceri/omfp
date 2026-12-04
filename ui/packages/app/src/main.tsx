@@ -33,7 +33,7 @@ import { followPlace, restorePlace } from "./sdk/place.ts";
 import { appRoute, takeLaunch } from "./vm/launch.ts";
 import { TOKEN_KEY, takeToken } from "./vm/token.ts";
 
-/** The client name recorded as provenance (PRT-033). */
+/** The client name recorded as provenance. */
 const CLIENT_NAME = "omfp/web";
 
 /** `localStorage`, or none where the page may not use it (private mode). */

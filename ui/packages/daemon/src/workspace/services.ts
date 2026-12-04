@@ -246,6 +246,9 @@ export class JobsService extends DeclaringService {
     if (spec.run !== undefined && typeof spec.run !== "function") {
       throw new TypeError(`jobs.define(${name}): run is not a function`);
     }
+    if (spec.prompt?.ephemeral === true && spec.prompt.thread === "reuse") {
+      throw new TypeError(`jobs.define(${name}): a reused thread cannot be ephemeral`);
+    }
     const trigger = spec.trigger ?? (spec.schedule === undefined ? "manual" : "schedule");
     if (trigger === "schedule" && spec.schedule === undefined) {
       throw new TypeError(`jobs.define(${name}): a schedule job needs a schedule`);

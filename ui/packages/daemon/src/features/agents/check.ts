@@ -1,5 +1,5 @@
 /**
- * `workspaces.check` (AGT-342, AGT-485): what an agent runs after changing a workspace's init files or widgets, since
+ * `workspaces.check` (AGT-342, AGT-485, DMN-1430..DMN-1433): what an agent runs after changing a workspace's init files or widgets, since
  * editing them does nothing until a reload. Three parts, in one text report:
  *
  * 1. Type-check (AGT-485): one `tsc --noEmit` program over the user's init file and the workspace's `.omfp/init.ts`
@@ -14,8 +14,11 @@
  * 2. Dry run: the init files loaded fresh in a throwaway workspace host (its own worker and cache, never restarted,
  *    terminated after loading), so a throw or a bad declaration shows without touching the live host: what failed to
  *    load and what the files declare. The dry run's `kernel.call` is refused.
- * 3. Widgets: every widget the live registry declares, rendered out of sight in the user's most recently focused
- *    window (`windows.check_widget`), when a window is open.
+ * 3. Widgets: every widget the live registry declares, then the live widgets (`views.mount` code, named by their mount
+ *    id, and `widgets.copy`), rendered out of sight in the user's most recently focused window (`windows.check_widget`),
+ *    when a window is open (DMN-1431..DMN-1433).
+ *
+ * The kit's stylesheet imports type-check through its `css.d.ts`, which its entry references (DMN-1430).
  */
 
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -147,12 +150,17 @@ function bunTypes(): { typeRoots?: string[]; types: string[] } {
 }
 
 /**
- * `tsc --noEmit` over the init `files` and the window's `modules` in one program, run in the workspace folder so paths
- * print relative to it; the errors in the workspace's folder or the checked files' folders, else a line saying so.
+ * `tsc --noEmit` over the init `files` and the window's `modules` in one program, run in `folder` so paths print
+ * relative to it: everything it printed, unfiltered, and its exit status; `undefined` without TypeScript next to the
+ * daemon. The kit's types declare its stylesheet imports (`omfp/kit`'s `css.d.ts`), so its sources check clean here.
  */
-async function typecheck(files: string[], modules: string[], folder: string): Promise<string> {
+export async function runTypecheck(
+  files: string[],
+  modules: string[],
+  folder: string,
+): Promise<{ output: string; exit: number } | undefined> {
   const tsc = tscBinary();
-  if (tsc === undefined) return "Skipped: TypeScript is not installed with this omfp daemon.";
+  if (tsc === undefined) return undefined;
   const api = fileURLToPath(new URL("../../workspace/api.ts", import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), "omfp-check-"));
   try {
@@ -193,36 +201,44 @@ async function typecheck(files: string[], modules: string[], folder: string): Pr
       env: { ...process.env, BUN_BE_BUN: "1" },
     });
     const [output, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
-    const exit = await child.exited;
-    const roots = [folder, ...[...files, ...modules].map((file) => dirname(file))].map((root) => root + sep);
-    // An error of ours with the indented lines that go on with its message; a file outside the workspace folder (a
-    // live widget, the user's init file) by its absolute path.
-    const lines: string[] = [];
-    let kept = false;
-    for (const line of `${output}\n${errors}`.split("\n")) {
-      const file = /^(.+?)\(\d+,\d+\): /.exec(line)?.[1];
-      if (file === undefined) {
-        if (kept && line.startsWith(" ")) lines.push(line);
-        else kept = false;
-        continue;
-      }
-      const path = resolve(folder, file);
-      kept = roots.some((root) => path.startsWith(root));
-      if (kept) lines.push(path.startsWith(folder + sep) ? line : path + line.slice(file.length));
-    }
-    if (lines.length > 0) return lines.join("\n");
-    // A failure that names no file of ours (the compiler could not run, a broken configuration) is reported as is.
-    const failure = `${output}\n${errors}`
-      .split("\n")
-      .filter((line) => /error/i.test(line) && !/\(\d+,\d+\): /.test(line));
-    return exit !== 0 && failure.length > 0
-      ? `The type-check could not run:\n${failure.join("\n")}`
-      : modules.length === 0
-        ? "No type errors in the init files."
-        : `No type errors in the init files and the ${modules.length} widget and window module${modules.length === 1 ? "" : "s"}.`;
+    return { output: `${output}\n${errors}`, exit: await child.exited };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * The type-check's section: the errors of {@link runTypecheck} in the workspace's folder or the checked files' folders,
+ * else a line saying so.
+ */
+async function typecheck(files: string[], modules: string[], folder: string): Promise<string> {
+  const run = await runTypecheck(files, modules, folder);
+  if (run === undefined) return "Skipped: TypeScript is not installed with this omfp daemon.";
+  const { output, exit } = run;
+  const roots = [folder, ...[...files, ...modules].map((file) => dirname(file))].map((root) => root + sep);
+  // An error of ours with the indented lines that go on with its message; a file outside the workspace folder (a
+  // live widget, the user's init file) by its absolute path.
+  const lines: string[] = [];
+  let kept = false;
+  for (const line of output.split("\n")) {
+    const file = /^(.+?)\(\d+,\d+\): /.exec(line)?.[1];
+    if (file === undefined) {
+      if (kept && line.startsWith(" ")) lines.push(line);
+      else kept = false;
+      continue;
+    }
+    const path = resolve(folder, file);
+    kept = roots.some((root) => path.startsWith(root));
+    if (kept) lines.push(path.startsWith(folder + sep) ? line : path + line.slice(file.length));
+  }
+  if (lines.length > 0) return lines.join("\n");
+  // A failure that names no file of ours (the compiler could not run, a broken configuration) is reported as is.
+  const failure = output.split("\n").filter((line) => /error/i.test(line) && !/\(\d+,\d+\): /.test(line));
+  return exit !== 0 && failure.length > 0
+    ? `The type-check could not run:\n${failure.join("\n")}`
+    : modules.length === 0
+      ? "No type errors in the init files."
+      : `No type errors in the init files and the ${modules.length} widget and window module${modules.length === 1 ? "" : "s"}.`;
 }
 
 /** Loads the init files in a throwaway workspace host: what failed and what they declare, and their registry. */
@@ -303,14 +319,38 @@ function describeRegistry(registry: Registry): string[] {
   ];
 }
 
-/** Every widget of the live registry rendered out of sight in the user's window. */
+/** A widget to render out of sight: its name and how the report names it. */
+interface Rendered {
+  name: string;
+  label: string;
+}
+
+/**
+ * The widgets to render: every widget of the live registry, then the live ones over it (DMN-1431): a `views.mount`
+ * code mount named by its mount id, a `widgets.copy` by its name.
+ */
+function widgetsToRender(k: KernelContext, workspace: WorkspaceRuntime): Rendered[] {
+  const hub = hubOf(k);
+  const declared = new Set(workspace.registry.widgets.map(({ name }) => name));
+  const mounts = join(k.paths.dataDir, "mounts", workspace.id);
+  const live = hub
+    .widgets(workspace)
+    .filter(({ name }) => !declared.has(name) && hub.liveWidget(workspace.id, name) !== undefined)
+    .map(({ name, file }) => ({
+      name,
+      label: file === join(mounts, name, "index.tsx") ? `mount ${name} (views.mount code)` : `live widget ${name}`,
+    }));
+  return [...workspace.registry.widgets.map(({ name }) => ({ name, label: name })), ...live];
+}
+
+/** Every widget of the live registry and every live widget rendered out of sight in the user's window. */
 async function renderWidgets(k: KernelContext, workspace: WorkspaceRuntime, call: CallContext): Promise<string> {
-  const widgets = workspace.registry.widgets;
+  const widgets = widgetsToRender(k, workspace);
   if (widgets.length === 0) {
-    return "The live workspace declares no widget (reload its init files after changing them: `workspaces.reload_init`).";
+    return "The live workspace declares no widget and mounts none (reload its init files after changing them: `workspaces.reload_init`).";
   }
   if (!k.methods.has("windows.check_widget") || k.windows.connections().length === 0) {
-    return `No omfp window is open to render ${widgets.map((widget) => widget.name).join(", ")}; the user sees them once they open omfp.`;
+    return `No omfp window is open to render ${widgets.map((widget) => widget.label).join(", ")}; the user sees them once they open omfp.`;
   }
   const lines: string[] = [];
   for (const widget of widgets) {
@@ -324,11 +364,11 @@ async function renderWidgets(k: KernelContext, workspace: WorkspaceRuntime, call
       const report = checked.report;
       const problems = [...report.errors, ...report.console.map((line) => `console: ${line}`)];
       lines.push(
-        `- ${widget.name}: ${report.state.replaceAll("_", " ")} in window ${checked.windowId}${checked.settled ? "" : " (still loading)"}`,
+        `- ${widget.label}: ${report.state.replaceAll("_", " ")} in window ${checked.windowId}${checked.settled ? "" : " (still loading)"}`,
         ...problems.map((problem) => `  - ${problem.split("\n").join("\n    ")}`),
       );
     } catch (error) {
-      lines.push(`- ${widget.name}: not rendered: ${error instanceof Error ? error.message : String(error)}`);
+      lines.push(`- ${widget.label}: not rendered: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return lines.join("\n");

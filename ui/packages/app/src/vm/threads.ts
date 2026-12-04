@@ -48,7 +48,7 @@ export function statusLabel(status: ThreadStatus): string {
   return strings.shell.status[status];
 }
 
-/** The title to show: the thread's, or "New thread" while it has none (DMN-073). */
+/** The title to show: the thread's, or "New thread" while it has none (DMN-1070). */
 export function displayTitle(thread: Pick<ThreadSummary, "title">): string {
   return thread.title.trim() === "" ? strings.shell.untitled : thread.title;
 }
@@ -93,7 +93,7 @@ function matchesFilter(thread: ThreadSummary, workspace: Workspace | undefined, 
   );
 }
 
-/** The thread whose agent created `thread` (ARC-009), if an agent did. */
+/** The thread whose agent created `thread` (AGT-070), if an agent did. */
 export function spawnerOf(thread: ThreadSummary): string | undefined {
   const { createdBy } = thread.provenance;
   return createdBy.kind === "thread" ? createdBy.threadId : undefined;
@@ -344,7 +344,8 @@ export function selectionAfterClosing(threads: Iterable<ThreadSummary>, threadId
  * filtering, only threads that match and only workspaces with one (UI-022). Threads of an unknown workspace are not
  * listed; the threads of a declared job (`declared`) are listed under its row instead, unless they match a filter
  * (UI-992). Children nest under their parent (UI-1063), then the background commands of `jobs` (by thread id,
- * UI-1070); those of a thread in `collapsedParents` are left out, unless a filter is typed (UI-1064, UI-1073).
+ * UI-1070); those of a thread in `collapsedParents` are left out, unless a filter is typed (UI-1064, UI-1073). A
+ * disposable thread (`ephemeral`) is left out unless it needs the user (UI-1205).
  */
 export function sidebarSections(
   threads: readonly ThreadSummary[],
@@ -362,7 +363,10 @@ export function sidebarSections(
       (a, b) => a.position - b.position || compare(a.name.toLowerCase(), b.name.toLowerCase()) || compare(a.id, b.id),
     )
     .map((workspace) => {
-      const own = ordered.filter((thread) => thread.workspaceId === workspace.id);
+      // A disposable thread is listed only while it needs the user (UI-1205).
+      const own = ordered.filter(
+        (thread) => thread.workspaceId === workspace.id && (thread.ephemeral !== true || thread.needsAttention),
+      );
       const underJobs = own.filter((thread) => isListedUnderJob(thread, workspace, declared));
       const shown = own.filter((thread) => matchesFilter(thread, workspace, filter));
       const nesting: Nesting = {
@@ -624,7 +628,28 @@ export interface ForkLineage {
   readonly label: string;
 }
 
-/** The lineage of `thread`, `undefined` when it is no fork (PRT-181). */
+/** The tool list of a thread created with one (UI-1240): its short label and its tooltip. */
+export interface ThreadTools {
+  readonly tools: readonly string[];
+  /** `3 tools`, `1 tool`, `no tools`. */
+  readonly label: string;
+  /** The allowed tools, or that there is none. */
+  readonly tip: string;
+}
+
+/** The tool list of `thread` (`ThreadSummary.tools`), `undefined` for a thread with every tool (absent or `null`). */
+export function threadTools(thread: {
+  readonly tools?: readonly string[] | null | undefined;
+}): ThreadTools | undefined {
+  const tools = thread.tools;
+  if (tools === undefined || tools === null) {
+    return undefined;
+  }
+  const text = strings.shell.threadTools;
+  return { tools, label: text.label(tools.length), tip: text.tip(tools) };
+}
+
+/** The lineage of `thread`, `undefined` when it is no fork (PRT-401). */
 export function forkLineage(
   thread: Pick<ThreadSummary, "forkedFrom">,
   threads: ReadonlyMap<string, Pick<ThreadSummary, "title">>,

@@ -1,7 +1,7 @@
 /**
  * Window reports (AGT-026, PRT-043): what this window shows of the workspace and user widgets of its view — import
  * state and errors, error boundary errors, console errors from the widget's module, the rendered text and its
- * `useJob` jobs — sent to the daemon with `widgets.report`, so the agent's `windows.check_widget` sees them (DMN-063),
+ * `useJob` jobs — sent to the daemon with `widgets.report`, so the agent's `windows.check_widget` sees them (PRT-043),
  * the errors of its init files (`fileErrors`, UI-304), which agents read with `views.errors`, and the
  * window's own state (`window`, UI-1160, UI-351: thread, focus, views and where each comes from, added commands), which
  * agents read with `windows.list` / `windows.state`. Each widget slot owns a {@link SlotReport}; the
@@ -166,10 +166,16 @@ export class WidgetReporter {
   #window: WindowReport | undefined;
   #scheduled = false;
   #last: string | undefined;
+  readonly #anyWorkspace: boolean;
 
-  constructor(sink: ReportSink, timers: ReportTimers = globalTimers) {
+  /**
+   * `anyWorkspace`: reports its slots without a workspace too, for an out-of-sight check of a user widget (UI-1210);
+   * the window's own reporter reports none then (AGT-026).
+   */
+  constructor(sink: ReportSink, timers: ReportTimers = globalTimers, { anyWorkspace = false } = {}) {
     this.#sink = sink;
     this.#timers = timers;
+    this.#anyWorkspace = anyWorkspace;
   }
 
   /** The timers its batching runs on. */
@@ -257,7 +263,7 @@ export class WidgetReporter {
     return {
       workspaceId: this.#workspaceId,
       views: this.#views,
-      widgets: this.#workspaceId === null ? [] : [...this.#slots].map((slot) => slot.report()),
+      widgets: this.#workspaceId === null && !this.#anyWorkspace ? [] : [...this.#slots].map((slot) => slot.report()),
       fileErrors: [...this.#fileErrors],
       ...(this.#window === undefined ? {} : { window: this.#window }),
     };

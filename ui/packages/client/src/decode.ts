@@ -108,13 +108,7 @@ function decodeErrorBody(value: unknown): Decoded<ErrorBody> {
   if (!isObject(value) || !isErrorCode(value.code) || typeof value.message !== "string") {
     return invalid("`error` needs a known `code` and a string `message`");
   }
-  if (!isOptionalString(value.ompCode)) {
-    return invalid("`error.ompCode` must be a string");
-  }
   const body: ErrorBody = { code: value.code, message: value.message };
-  if (typeof value.ompCode === "string") {
-    body.ompCode = value.ompCode;
-  }
   if (value.details !== undefined) {
     body.details = value.details;
   }
@@ -161,10 +155,10 @@ const INDEX_EVENTS: Record<IndexEvent["kind"], (event: Record<string, unknown>) 
   login_changed: (event) => isLoginActivity(event.login),
 };
 
-/** The theme when the daemon sends none (DMN-075): the built-in themes only. */
+/** The theme when the daemon sends none (DMN-1273): the built-in themes only. */
 export const NO_THEME: Theme = { css: null };
 
-/** The settings when the daemon sends none (DMN-009): every default, no binding over the default keymap. */
+/** The settings when the daemon sends none: every default, no binding over the default keymap. */
 export const NO_SETTINGS: Settings = { ui: {}, keymap: [], error: null };
 
 function isTheme(value: unknown): value is Theme {
@@ -256,10 +250,10 @@ function isWidgetList(value: unknown): value is WidgetInfo[] {
 }
 
 const VIEWS_EVENTS: Record<ViewsEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  views_manifest: (event) => isOptionalString(event.error),
+  views_manifest: () => true,
   views_widgets: (event) => isWidgetList(event.widgets),
   views_methods: (event) => isStringArray(event.methods),
-  views_keymap: (event) => isWorkspaceKeymap(event.keymap) && isOptionalString(event.error),
+  views_keymap: (event) => isWorkspaceKeymap(event.keymap),
   views_init: (event) => isOptionalString(event.init),
   widget_stored: (event) => typeof event.instance === "string" && typeof event.key === "string" && "value" in event,
 };
@@ -443,7 +437,7 @@ export function decodeServerFrame(value: unknown): Decoded<ServerFrame> {
   }
 }
 
-/** Decodes the result of `system.hello` (PRT-005, PRT-051, PRT-150). */
+/** Decodes the result of `system.hello` (PRT-005, PRT-150). */
 export function decodeHelloResult(value: unknown): Decoded<HelloResult> {
   if (
     !isObject(value) ||
@@ -567,29 +561,25 @@ function isStoredMap(value: unknown): value is Record<string, Record<string, unk
   return isObject(value) && Object.values(value).every(isObject);
 }
 
-/** Decodes the state of a `views/<workspaceId>` snapshot (PRT-040, PRT-060, PRT-095); `manifest`, `error`,
- * `keymapError`, `init` and `declared` (PRT-510) default to `null`, `keymap` to no bindings, `methods` to none. */
+/** Decodes the state of a `views/<workspaceId>` snapshot (PRT-040, PRT-060, PRT-095); `manifest`, `init` and
+ * `declared` (PRT-510) default to `null`, `keymap` to no bindings, `methods` to none. */
 export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   if (
     !isObject(value) ||
-    !isOptionalString(value.error) ||
     !isWidgetList(value.widgets) ||
     !isStoredMap(value.stored) ||
     !(value.keymap === undefined || isWorkspaceKeymap(value.keymap)) ||
-    !isOptionalString(value.keymapError) ||
     !isOptionalString(value.init) ||
     !(value.methods === undefined || isStringArray(value.methods))
   ) {
-    return invalid("expected `{ manifest, error, widgets: { source, name, version, entry }[], stored, keymap? }`");
+    return invalid("expected `{ manifest, widgets: { source, name, version, entry }[], stored, keymap? }`");
   }
   return valid({
     manifest: value.manifest ?? null,
-    error: value.error ?? null,
     declared: value.declared ?? null,
     widgets: value.widgets,
     stored: value.stored,
     keymap: value.keymap ?? [],
-    keymapError: value.keymapError ?? null,
     init: value.init ?? null,
     methods: value.methods ?? [],
   });

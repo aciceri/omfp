@@ -2,7 +2,7 @@
  * Links to a thread (UI-045, UI-046): what the kit's `Markdown` renders for `omfp://thread/<id>` when given
  * `threadLink={ThreadLink}` (the chat's replies, any widget). A click selects the thread in this window as its row does
  * (a phone then shows the chat, UI-204); a middle click, or a click with Ctrl, Cmd or Shift, opens a new window on it
- * (`#thread=<id>`, UI-218; the desktop window starts one more `omfp desktop --thread`, UI-047). A link whose text is
+ * (`#thread=<id>`, UI-218; the desktop window starts one more `omfp desktop --thread`). A link whose text is
  * the bare id shows the thread's current title and state mark; a thread missing from the index is plain text.
  */
 

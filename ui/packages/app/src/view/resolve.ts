@@ -89,7 +89,7 @@ export function widgetScope(
 }
 
 /**
- * The URL of a widget's entry (DMN-084): `<widgetBase>/<scope>/<name>/<version>/<entry>` (`scope` the workspace id, or
+ * The URL of a widget's entry (DMN-972): `<widgetBase>/<scope>/<name>/<version>/<entry>` (`scope` the workspace id, or
  * `user` for the user's widgets, {@link widgetScope}), the entry (a path)
  * encoded segment by segment so the browser resolves its relative imports like on disk (UI-903).
  */

@@ -65,6 +65,7 @@ let shell: Subprocess;
 let window: Cdp;
 let home: { path: string; dispose(): void };
 let devtools: number;
+let threadId: string;
 
 beforeAll(async () => {
   pages = Bun.serve({
@@ -92,6 +93,7 @@ beforeAll(async () => {
   const thread = (await protocol.call("threads.create", { workspace: { id: workspace.id }, title: "Web" })) as {
     id: string;
   };
+  threadId = thread.id;
   await protocol.call("views.mount", {
     workspaceId: workspace.id,
     id: "page",
@@ -130,8 +132,23 @@ beforeAll(async () => {
     60_000,
   );
   window = await attach((target) => target.type === "page" && target.url.startsWith(base), "the window's page");
-  // The widget's page and its frame loaded (UI-685's `onLoad`): the tests start on a page done navigating.
+  // The widget's page and its frame loaded (UI-685's `onLoad`): the tests start on a page done navigating. The page
+  // itself is checked too, with its scripts run: a load the widget heard is not proof enough of that.
   await until("the widget's page", async () => (await log()).some((line) => line.kind === "load"), 60_000);
+  await until(
+    "the widget's page loaded, its scripts run",
+    async () => {
+      const page = await guest();
+      try {
+        return await page.evaluate<boolean>(
+          `document.readyState === "complete" && !!window.__testInjected && !!document.getElementById("push")`,
+        );
+      } finally {
+        page.close();
+      }
+    },
+    60_000,
+  );
 }, 120_000);
 
 afterAll(async () => {
@@ -213,6 +230,30 @@ test("the widget's scripts run first in the page's top frame, under its CSP, and
   page.close();
 }, 60_000);
 
+// spec: UI-1231, UI-1232
+test("the window's title follows its thread's, and the window reports it to the daemon", async () => {
+  const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
+  try {
+    // What the shell gave the page and what the daemon answers agents, which is the window's title.
+    const titled = (title: string) =>
+      until(`the title ${title}`, async () => {
+        const given = await window.evaluate<{ title: string } | null>("window.omfpDesktop ?? null");
+        const { windows } = (await protocol.call("windows.list", {})) as {
+          windows: { threadId: string | null; desktop: { title: string } | null }[];
+        };
+        const reported = windows.find((entry) => entry.threadId === threadId)?.desktop?.title;
+        return given?.title === title && reported === title && (await window.evaluate<string>("document.title"));
+      });
+    expect(await titled("Web — omfp · 1")).toBe("Web — omfp");
+    await protocol.call("threads.update", { threadId, title: "Pages" });
+    expect(await titled("Pages — omfp · 1")).toBe("Pages — omfp");
+    await protocol.call("threads.update", { threadId, title: "Web" });
+    await titled("Web — omfp · 1");
+  } finally {
+    protocol.close();
+  }
+}, 60_000);
+
 // spec: UI-685, UI-670
 test("the widget follows the page's navigations and loads, and moves it back and forward", async () => {
   const page = await guest();
@@ -274,7 +315,8 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   // The adopted popup: its opener kept, its opener's scripts run, posting to the adopting `WebView`.
   const popup = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the popup");
   expect(await popup.evaluate("!!window.opener")).toBe(true);
-  expect(await popup.evaluate("window.__testInjected?.top")).toBe(true);
+  // Its scripts run at its document's start, which may come after the target shows its URL.
+  await until("the popup's scripts", () => popup.evaluate<boolean>("window.__testInjected?.top === true"));
   await logged("popup-message", (value) => field(value, "type") === "hello");
   await logged("popup-navigate", ends("url", "/two"));
   // The opener closes it: the adopting `WebView` hears it.

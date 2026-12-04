@@ -54,7 +54,7 @@ export type SettingsDeclaration = Omit<DeclaredSettings, "agents" | "telemetry">
 export const DEFAULT_MAX_DEPTH = 2;
 /** The deepest `agents.maxDepth` accepted. */
 export const MAX_DEPTH_LIMIT = 8;
-/** How long archived threads stay without `daemon.deleteArchivedAfter` (DMN-395). */
+/** How long archived threads stay without `daemon.deleteArchivedAfter` (DMN-1061). */
 export const DEFAULT_DELETE_ARCHIVED_AFTER = "7d";
 /** How long a hung-up terminal's process group may take to end without `daemon.terminalHangUpGraceMs` (TRM-200). */
 export const DEFAULT_TERMINAL_HANG_UP_GRACE_MS = 2_000;
@@ -274,7 +274,7 @@ function checkDesktop(value: unknown): DesktopSettings {
 }
 
 /**
- * `daemon` (DMN-395, TRM-200): `deleteArchivedAfter` normalized (`7d`, `never`), `terminalHangUpGraceMs` a whole
+ * `daemon` (PRT-231, TRM-200): `deleteArchivedAfter` normalized (`7d`, `never`), `terminalHangUpGraceMs` a whole
  * number from 0; each `null` restores the default.
  */
 function checkDaemon(value: unknown): DaemonSettings {
@@ -447,7 +447,7 @@ function withoutNulls<T extends object>(value: T | null | undefined): { [K in ke
   };
 }
 
-/** `deleteArchivedAfter` normalized (`7d`, `never`); throws on a wrong one (DMN-395). */
+/** `deleteArchivedAfter` normalized (`7d`, `never`); throws on a wrong one (DMN-1061). */
 function normalizedArchived(text: string): string {
   if (text === "never" || text === "0") return "never";
   const match = /^(\d+)([mhdw])$/.exec(text);

@@ -26,7 +26,7 @@ import {
 } from "react-aria-components";
 import { cx, withClass } from "./class.ts";
 
-export { TooltipTrigger } from "react-aria-components";
+export { Focusable, TooltipTrigger } from "react-aria-components";
 
 export type ToolbarProps = AriaToolbarProps;
 

@@ -1,5 +1,5 @@
 /**
- * The TypeScript daemon as the shell sees it (D-25, D-40, ARC-003): the program that runs it, its default places,
+ * The TypeScript daemon as the shell sees it (D-25, D-40, DMN-1410): the program that runs it, its default places,
  * the line it prints once it listens, the files of its data directory, and finding or starting the local daemon of a
  * data directory. The daemon listening on the address its command line names (`--listen`, else 127.0.0.1:7420) is
  * reused when it answers there as an omfp daemon; else one is started detached in the background (D-16), under the
@@ -10,7 +10,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /** The variable naming the daemon's program (the sources' `main.ts` in development). */
@@ -44,14 +44,31 @@ export function currentProgram(): string {
   return program(process.env[PROGRAM_VARIABLE], process.env.OMFP_BIN);
 }
 
-/** The default data directory (D-40): `~/.local/share/omfp`. */
-export function defaultDataDir(home = homedir()): string {
-  return join(home, ".local", "share", "omfp");
+/** `$<variable>` when it is an absolute path (XDG Base Directory), else `<home>/<fallback>`. */
+function xdgBase(
+  env: Readonly<Record<string, string | undefined>>,
+  variable: string,
+  home: string,
+  fallback: string[],
+) {
+  const value = env[variable];
+  return value !== undefined && isAbsolute(value) ? value : join(home, ...fallback);
 }
 
-/** The default config folder (D-40): `~/.config/omfp`. */
-export function defaultConfigDir(home = homedir()): string {
-  return join(home, ".config", "omfp");
+/** The default data directory (D-40, DMN-1410): `$XDG_DATA_HOME/omfp`, else `~/.local/share/omfp`, as the daemon's. */
+export function defaultDataDir(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  home = homedir(),
+): string {
+  return join(xdgBase(env, "XDG_DATA_HOME", home, [".local", "share"]), "omfp");
+}
+
+/** The default config folder (D-40, DMN-1410): `$XDG_CONFIG_HOME/omfp`, else `~/.config/omfp`, as the daemon's. */
+export function defaultConfigDir(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  home = homedir(),
+): string {
+  return join(xdgBase(env, "XDG_CONFIG_HOME", home, [".config"]), "omfp");
 }
 
 /** The user theme file the daemon follows in its config folder (DMN-1273). */

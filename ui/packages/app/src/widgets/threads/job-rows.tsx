@@ -1,7 +1,7 @@
 /**
  * A workspace's declared jobs in the left column (UI-740, UI-741, UI-743, UI-992..UI-995): `Jobs (N)`, collapsed by
  * default, with at its right end the running count with the running mark, the count of the job threads awaiting the
- * user with the awaiting mark, the failing count with the failed mark and the warn mark for a refused `jobs.json`
+ * user with the awaiting mark, the failing count with the failed mark and the warn mark for a refused job declarations
  * (`job-counts`, spelled out in its tooltip and name). Expanded, one row per job, current while one of its threads is
  * selected: its state mark, name, and state or next time, which Open thread (while it has a thread) and Run (Start) or
  * Stop replace on hover and focus; pressing a row reveals `omfp:jobs` with that job's row open (`OPEN_JOB`).

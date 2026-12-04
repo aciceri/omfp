@@ -250,8 +250,8 @@ export const shell = {
     loading: "Reading the jobs…",
     none: "No jobs",
     noneHint:
-      "Declare jobs in .omfp/jobs.json: commands or prompts run by hand, on a schedule or kept running as services.",
-    openFile: "Open jobs.json",
+      "Declare jobs in .omfp/init.ts with ctx.jobs.define: commands, prompts or code run by hand, on a schedule or kept running as services.",
+    openFile: "Open init.ts",
     /** The tooltip and name of a workspace's job marks (UI-740), its parts joined by ` · `. */
     counts: (total: number, parts: string) => `${total} ${total === 1 ? "job" : "jobs"}: ${parts}`,
     countService: (count: number) => `${count} ${count === 1 ? "service" : "services"}`,
@@ -265,7 +265,7 @@ export const shell = {
     /** A job's row in the left column while one of its threads awaits the user or failed (UI-995). */
     threadState: { awaiting: "thread awaiting input", failed: "thread failed" },
     invalid: (error: string | undefined) =>
-      error === undefined ? "jobs.json is invalid" : `jobs.json is invalid: ${error}`,
+      error === undefined ? "job declarations refused" : `job declarations refused: ${error}`,
     /** A row's trigger (UI-742). */
     manual: "manual",
     schedule: (cron: string, next: string | undefined) => (next === undefined ? cron : `${cron} · next ${next}`),
@@ -304,7 +304,7 @@ export const shell = {
       start: "transient",
     },
     startedBy: (who: string) => `by ${who}`,
-    /** Who asked for a run (its `startedBy`, PRT-201). */
+    /** Who asked for a run (its `startedBy`, DMN-330). */
     who: { user: "you", mcp: "an MCP client", agent: (title: string) => title, job: (name: string) => `job ${name}` },
     run: "Run",
     start: "Start",
@@ -391,21 +391,6 @@ export const shell = {
     /** `/mcp login <name>` in the thread (UI-348). */
     reauthorize: "Reauthorize",
     reauthorizeLabel: (name: string) => `Reauthorize ${name} (sends /mcp login ${name} to the thread)`,
-    /** The daemon holds a restart while background work runs (UI-349), named by what it loads (PRT-134). */
-    restartPending: {
-      mcp: {
-        label: "Reload to load MCP tools",
-        hint: "The MCP servers changed while background work ran, so the thread's pi session was not restarted; this restarts it now",
-      },
-      login: {
-        label: "Restart to load new models",
-        hint: "You logged in to a provider while background work ran, so the thread's pi session was not restarted; this restarts it now to list the provider's models",
-      },
-      both: {
-        label: "Restart to load new models and MCP tools",
-        hint: "You logged in to a provider and the MCP servers changed while background work ran, so the thread's pi session was not restarted; this restarts it now",
-      },
-    },
   },
   /** `omfp:debug` (UI-946..UI-950). */
   debug: {
@@ -491,6 +476,14 @@ export const shell = {
       editorText: "Moved in the session tree; the message is back in the composer",
       cancelled: "Nothing moved",
     },
+  },
+  /** The mark of a thread created with a tool list (`threads.create`'s `tools`, UI-1240..UI-1242). */
+  threadTools: {
+    /** The header's short label: how many tools it keeps. */
+    label: (count: number) => (count === 0 ? "no tools" : `${count} ${count === 1 ? "tool" : "tools"}`),
+    /** The tooltip and accessible name: the allowed tools, or that there is none. */
+    tip: (tools: readonly string[]) =>
+      tools.length === 0 ? "No tools: this thread's agent can use no tool" : `Only these tools: ${tools.join(", ")}`,
   },
   /** Forking a thread into a new one (UI-660..UI-666). */
   fork: {
@@ -765,13 +758,12 @@ export const shell = {
     leftSplitter: "Resize the threads column",
     tabs: (container: string, path: string) => `${container} ${path}`,
   },
-  /** Answers to the daemon's requests for an agent (UI-352, UI-353): never shown in the window. */
+  /** Answers to the daemon's requests for an agent (UI-352, UI-1210): never shown in the window. */
   windowRequests: {
     unknown: (name: string) =>
       `no command ${JSON.stringify(name)}: windows.state lists the commands init files and widgets add, omfp://keymap the built-ins`,
     scoped: (name: string, scope: string) => `${scopedCommand(JSON.stringify(name), scope)}; run a global command`,
     disabled: (id: string) => `${id} is disabled now`,
-    noWorkspace: "this window shows no workspace, so it renders no workspace or user widget",
     unknownWidget: (reference: string) => `this window does not know ${reference} yet`,
   },
   layout: {
@@ -779,16 +771,16 @@ export const shell = {
     noView: (id: string) => `No view ${id}`,
     /** `:widget add` on a view that exists only in code (UI-300). */
     codeInit: (id: string, file: string) =>
-      `View ${id} comes from ${file}: add the widget there (layout.addTab), :widget add writes only views.json`,
-    invalidManifest: "The layout cannot change while .omfp/views.json is invalid: fix the file first",
+      `View ${id} comes from ${file}: add the widget there (layout.addTab), :widget add changes only the workspace's views`,
+    invalidManifest: "The layout cannot change while the views manifest is invalid: fix it first",
     loading: "The views of this workspace are still loading",
     noWorkspace: "No current workspace",
     reset: "Views reset to what the init files declare",
     /** Closing a tab of a view's layout (UI-375, UI-376). */
-    noTab: (id: string) => `View ${id} no longer has that tab: .omfp/views.json changed meanwhile`,
+    noTab: (id: string) => `View ${id} no longer has that tab: the views changed meanwhile`,
     closed: (title: string) => `Closed ${title}`,
-    closeStale: (title: string) => `${title} not closed: .omfp/views.json changed meanwhile, close it again`,
-    undoStale: (title: string) => `Nothing restored: .omfp/views.json changed since ${title} was closed`,
+    closeStale: (title: string) => `${title} not closed: the views changed meanwhile, close it again`,
+    undoStale: (title: string) => `Nothing restored: the views changed since ${title} was closed`,
     /** Closing a tab the init files declare hides it in this window only (UI-1130, UI-1131). */
     hidden: (title: string) => `Closed ${title} in this window; :tabs-restore shows it again`,
     restore: (titles: readonly string[]) => `Show the tabs closed in this window again: ${titles.join(", ")}`,

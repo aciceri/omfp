@@ -1,6 +1,6 @@
 /**
  * Shows the notifications an agent sends the user with `agents.notify` (DMN-125, UI-215): the daemon names the
- * window the user last used on the thread (or the one that keeps it, DMN-376) by its connection number (PRT-051) in
+ * window the user last used on the thread (or the one that keeps it) by its connection number (PRT-065) in
  * the thread's `notify`; that window hands each request once to `host.notices.notify` as an `info` notice about the
  * thread, so it is a system notification while the window has no focus and a mode-line notice while it has, even on
  * that very thread (the agent asked); opening it (a click, `:notice`) selects the thread. With no window subscribing

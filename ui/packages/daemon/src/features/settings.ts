@@ -20,7 +20,7 @@
 
 import { unwatchFile, watchFile } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { KeymapEntry, KeymapMode, SetSettingsParams, Settings, Theme } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
@@ -36,6 +36,7 @@ import {
   mergeSettings,
 } from "../workspace/settings.ts";
 import { installReload } from "./mcp/reload.ts";
+import { slotReference } from "./views/hub.ts";
 
 const THEME_FILE = "theme.css";
 /** How often the theme file is checked for changes. */
@@ -129,7 +130,7 @@ export async function reloadUserInit(k: KernelContext) {
 }
 
 /**
- * How long archived threads stay before the daemon deletes them (DMN-395); `undefined`: they stay. Waits for the user
+ * How long archived threads stay before the daemon deletes them (DMN-1061); `undefined`: they stay. Waits for the user
  * host's first load: before it, the default would delete threads a longer retention keeps.
  */
 export async function deleteArchivedAfterMs(k: KernelContext): Promise<number | undefined> {
@@ -175,8 +176,9 @@ function effective(k: KernelContext, state: State): Settings {
   const declared = registry.settings.reduce<DeclaredSettings>((all, { declared }) => mergeSettings(all, declared), {});
   const { ui, daemon, agents, threads } = mergeSettings(declared, state.overrides);
   const error = registry.errors[0];
-  // The user's slots filled by a widget reference reach every window; a module path is a workspace's widget.
-  const shell = registry.slots.filter(({ ref }) => !isAbsolute(ref)).map(({ name, ref }) => [name, ref]);
+  // The user's slots reach every window: a widget reference as declared, a module path as the user's widget
+  // `shell.<slot>`, served under the `user` scope (DMN-1441).
+  const shell = registry.slots.map(({ name, ref }) => [name, slotReference(name, ref)]);
   // The user's default view stands in, in every window, for a workspace's views not arrived yet (UI-100): the one the
   // daemon's manifest of a workspace still loading picks (`registryManifest`), id `default`, else the first declared.
   const view = registry.views.find(({ id }) => id === "default") ?? registry.views[0];

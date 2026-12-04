@@ -1,9 +1,9 @@
 /**
- * The browser half of a live call (UI-181, UI-531..UI-533, spike S-09): the microphone, a WebRTC peer whose offer the
+ * The browser half of a live call (UI-531..UI-533, spike S-09): the microphone, a WebRTC peer whose offer the
  * plugin relays (`live.connect`), the remote voice through Web Audio, raised to a phone's speech level, and the
  * analysers the spectrum draws. Once the peer's data channel opens it appends the live instructions the plugin
  * returned as silent context (DMN-118), and keeps the voice silent until it answers the user (UI-533); a cue says when
- * the peer connected and the voice hears the user (UI-532). While the window holds the microphone it keeps the screen
+ * the peer connected and the voice hears the user. While the window holds the microphone it keeps the screen
  * on (UI-531). {@link LiveMedia} is what the client uses; tests replace it.
  */
 
@@ -31,7 +31,7 @@ export interface LiveLink {
    * the realtime endpoint ignores the instructions passed at the start.
    */
   context(chunks: readonly string[]): void;
-  /** The peer connected, so the voice hears the microphone from now on: the ready cue (UI-532). */
+  /** The peer connected, so the voice hears the microphone from now on: the ready cue. */
   ready(): void;
   /** Enables or disables the local track (UI-183). */
   setMuted(muted: boolean): void;
@@ -317,7 +317,7 @@ function voiceOutput(context: AudioContext): GainNode {
 }
 
 /**
- * The ready cue (UI-532): two rising notes, 0.3 s in all, near the voice's level, straight to the speakers (the hold
+ * The ready cue: two rising notes, 0.3 s in all, near the voice's level, straight to the speakers (the hold
  * does not silence it).
  */
 function playReadyCue(context: AudioContext): void {

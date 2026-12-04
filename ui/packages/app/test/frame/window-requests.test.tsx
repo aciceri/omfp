@@ -1,6 +1,6 @@
 /**
- * L4: the window state agents read and the daemon's requests to the window (UI-1160, UI-351..UI-354, PRT-122,
- * PRT-124).
+ * L4: the window state agents read and the daemon's requests to the window (UI-1160, UI-351, UI-352, UI-354,
+ * UI-1210, PRT-122, PRT-124).
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -76,6 +76,7 @@ function setup({ select = true } = {}) {
   test.flush();
   return {
     ...test,
+    modules,
     reportTimers,
     checkTimers,
     /** The last `widgets.report`, after the report timers ran. */
@@ -116,7 +117,7 @@ describe("the window state", () => {
         { id: "work", title: "Work", source: "manifest", widgets: ["omfp:chat", "omfp:workspace"] },
       ],
       commands: [],
-      // A browser tab has no native desktop window (UI-1110).
+      // A browser tab has no native desktop window (UI-1232).
       desktop: null,
     });
 
@@ -205,7 +206,7 @@ describe("commands the daemon runs in the window", () => {
 });
 
 describe("widgets checked out of sight", () => {
-  // spec: UI-353, PRT-124
+  // spec: UI-1210, PRT-124
   test("a widget no view shows renders in a hidden container, is reported back and unmounted", async () => {
     const test = setup();
     test.request("c1", { kind: "check_widget", reference: "./widgets/tests", version: "v1", timeoutMs: 4000 });
@@ -247,8 +248,8 @@ describe("widgets checked out of sight", () => {
     expect(SETTLE_MS).toBe(500);
   });
 
-  // spec: UI-353
-  test("a throwing widget is a render error; one that never loads gives up unsettled; no workspace, no check", async () => {
+  // spec: UI-1210
+  test("a throwing widget is a render error; one that never loads gives up unsettled", async () => {
     const test = setup();
     test.request("c1", { kind: "check_widget", reference: "./widgets/broken", version: "v1", timeoutMs: 4000 });
     test.request("c2", { kind: "check_widget", reference: "./widgets/slow", version: "v1", timeoutMs: 4000 });
@@ -267,18 +268,34 @@ describe("widgets checked out of sight", () => {
     expect(slow?.settled).toBe(false);
     expect(slow?.report?.state).toBe("loading");
     expect(screen.queryAllByTestId("offscreen-check").length).toBe(0);
+  });
 
-    const idle = setup({ select: false });
-    idle.request("c3", { kind: "check_widget", reference: "./widgets/tests", version: null, timeoutMs: 4000 });
-    expect(idle.answers()).toEqual([
-      {
-        requestId: "c3",
-        answer: {
-          kind: "not_run",
-          reason: "failed",
-          message: "this window shows no workspace, so it renders no workspace or user widget",
-        },
-      },
-    ]);
+  // spec: UI-1210
+  test("a window without a workspace checks the user's widgets; a name it knows nowhere gives up unsettled", async () => {
+    const test = setup({ select: false });
+    const canvas: WidgetInfo = { name: "canvas", source: "user", version: "u1", entry: "c/canvas.tsx" };
+    test.modules[widgetUrl(BASE, "user", canvas, "c/canvas.tsx")] = { default: () => <p>canvas</p> };
+    test.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")], widgets: [canvas] });
+    test.flush();
+    test.request("c1", { kind: "check_widget", reference: "./widgets/canvas", version: "u1", timeoutMs: 4000 });
+    test.request("c2", { kind: "check_widget", reference: "./widgets/nothing", version: null, timeoutMs: 4000 });
+    await settle(test);
+    test.reportTimers.run();
+    act(() => test.checkTimers.run());
+    const answers = test.answers() as {
+      requestId: string;
+      answer: {
+        kind: string;
+        settled?: boolean;
+        report?: { source: string; state: string; text: string; errors: string[] };
+      };
+    }[];
+    const checked = answers.find((answer) => answer.requestId === "c1")?.answer;
+    expect(checked).toMatchObject({ kind: "checked", settled: true });
+    expect(checked?.report).toMatchObject({ source: "user", state: "rendered", text: "canvas", errors: [] });
+    const unknown = answers.find((answer) => answer.requestId === "c2")?.answer;
+    expect(unknown).toMatchObject({ kind: "checked", settled: false });
+    expect(unknown?.report?.errors).toEqual(["this window does not know ./widgets/nothing yet"]);
+    expect(screen.queryAllByTestId("offscreen-check").length).toBe(0);
   });
 });

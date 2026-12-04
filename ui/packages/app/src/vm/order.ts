@@ -1,7 +1,7 @@
 /**
  * The order of the left column (UI-620..UI-627): where a dragged thread row or workspace section lands, the moves the
  * keys make, the `threads.reorder` / `workspaces.reorder` params (PRT-170, PRT-171) and what is announced. The order
- * itself is the daemon's (`position`, DMN-284), shared by every window: {@link sidebarSections} sorts by it.
+ * itself is the daemon's (`position`, UI-620), shared by every window: {@link sidebarSections} sorts by it.
  */
 
 import type { ReorderThreadParams, ReorderWorkspaceParams } from "@omfp/protocol";

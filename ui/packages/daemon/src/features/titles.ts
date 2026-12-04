@@ -1,5 +1,5 @@
 /**
- * Generated thread titles (DMN-073, port of the Rust daemon's `titles` and `supervisor/naming.rs`): a thread whose
+ * Generated thread titles (DMN-1070, port of the Rust daemon's `titles` and `supervisor/naming.rs`): a thread whose
  * title was never set gets one from its conversation, by one cheap model call in its host (`session.title`, the
  * thread's credentials; no title without them). The first admitted message asks for the first title at once; later
  * ones reconsider it only once {@link MESSAGES} more messages of {@link CHARACTERS} characters arrived and

@@ -27,7 +27,7 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60_000;
 
 /**
  * Whether `thread`'s agent has work under way: its turn runs, or a background job its agent started runs or has its
- * end on its way to it (that end wakes it, AGT-324). A daemon stop cuts that work (DMN-370). Its subagents run in
+ * end on its way to it (that end wakes it, AGT-324). A daemon stop cuts that work (DMN-1071). Its subagents run in
  * threads of their own (AGT-422).
  */
 export function hasPendingWork(k: KernelContext, thread: ThreadRuntime): boolean {

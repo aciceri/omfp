@@ -25,7 +25,7 @@ export function breakpointOf(width: number): Breakpoint {
   return width < MOBILE_BELOW ? "mobile" : "narrow";
 }
 
-/** A touch screen (coarse primary pointer): touch sizes, the visual viewport followed (UI-413, UI-414). */
+/** A touch screen (coarse primary pointer): touch sizes, the visual viewport followed (UI-414). */
 export const COARSE_POINTER = "(pointer: coarse)";
 /** A touch screen too short for the strip and the side column: a phone held sideways (UI-414). */
 export const SHORT_TOUCH_SCREEN = "(pointer: coarse) and (max-height: 500px)";

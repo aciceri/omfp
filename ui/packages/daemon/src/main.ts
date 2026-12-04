@@ -9,12 +9,12 @@
  *   [--idle-timeout <minutes>]
  * ```
  *
- * Its default places: data `~/.local/share/omfp`, workspaces root
- * `~/.omfp` (every visible directory in it is a workspace, plus each `--workspace`; created if missing), config
- * folder `~/.config/omfp` (`theme.css`, and the user init file `init.ts` unless `--user-init` names another: the
- * settings are declared there with `ctx.settings`, no other config file is read; on the first run, when it is missing
- * and `--user-init` names none, the starter `init.ts` loading the default flavor and the browser plugin is written
- * there, `kernel/starter.ts`), listening on `127.0.0.1:7420`. The token is `--token`, else the one kept in
+ * Its default places (`places.ts`, DMN-1410): data `$XDG_DATA_HOME/omfp` (else `~/.local/share/omfp`), workspaces
+ * root `~/.omfp` (every visible directory in it is a workspace, plus each `--workspace`; created if missing), config
+ * folder `$XDG_CONFIG_HOME/omfp` (else `~/.config/omfp`: `theme.css`, and the user init file `init.ts` unless
+ * `--user-init` names another: the settings are declared there with `ctx.settings`, no other config file is read; on
+ * the first run, when it is missing and `--user-init` names none, the starter `init.ts` loading the default flavor and
+ * the browser plugin is written there, `kernel/starter.ts`), listening on `127.0.0.1:7420`. The token is `--token`, else the one kept in
  * `<data>/token` (made on the first start), so the UI's URL stays the same across restarts.
  *
  * It sets `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR=<data>/pi-agent` before any host starts (pi reads them where no
@@ -26,12 +26,11 @@
  * `--workspace-host` replace the hosts' modules (tests run fakes); `--idle-timeout` is how long a thread's host that
  * nobody watches and has nothing to do keeps running (DMN-034; default 15, `0` never stops one).
  *
- * The first SIGINT or SIGTERM stops the daemon gracefully (DMN-005, DMN-370: no new connections, interrupted turns
+ * The first SIGINT or SIGTERM stops the daemon gracefully (DMN-1120, DMN-1071: no new connections, interrupted turns
  * marked, hosts stopped, store closed) and exits 0; a second signal, or a stop still running after 10 s, exits at once.
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { ModelChoice } from "./contracts.ts";
@@ -40,6 +39,7 @@ import { startDaemon } from "./kernel/daemon.ts";
 import { secret } from "./kernel/ids.ts";
 import { writeStarterInit } from "./kernel/starter.ts";
 import { DEFAULT_MODEL } from "./pi/models.ts";
+import { defaultConfigDir, defaultDataDir, defaultHome } from "./places.ts";
 
 const USAGE =
   "usage: main.ts [--data <dir>] [--home <dir>] [--config <dir>] [--listen <host:port>] [--web <dir>] " +
@@ -47,7 +47,7 @@ const USAGE =
   "[--model <provider/id> | --faux <module>] " +
   "[--thread-host <module>] [--workspace-host <module>] [--idle-timeout <minutes>]";
 
-/** How long a graceful stop may take before the process exits anyway (DMN-005). */
+/** How long a graceful stop may take before the process exits anyway (DMN-1122). */
 const STOP_GRACE_MS = 10_000;
 
 function fail(message: string): never {
@@ -60,9 +60,9 @@ function fail(message: string): never {
 const { values } = parseArgs({
   args: process.argv.slice(2).filter((arg) => arg !== "--"),
   options: {
-    data: { type: "string", default: join(homedir(), ".local", "share", "omfp") },
-    home: { type: "string", default: join(homedir(), ".omfp") },
-    config: { type: "string", default: join(homedir(), ".config", "omfp") },
+    data: { type: "string", default: defaultDataDir() },
+    home: { type: "string", default: defaultHome() },
+    config: { type: "string", default: defaultConfigDir() },
     listen: { type: "string", default: "127.0.0.1:7420" },
     web: { type: "string" },
     workspace: { type: "string", multiple: true, default: [] },

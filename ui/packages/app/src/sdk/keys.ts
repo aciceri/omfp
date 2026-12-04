@@ -190,7 +190,7 @@ export interface ConflictChild {
 }
 
 /** A thread close the daemon refused while commands its agent started, or its child threads, still run (UI-744,
- * PRT-208, AGT-424): the frame asks what to do with them, then repeats the call. */
+ * DMN-1075, AGT-424): the frame asks what to do with them, then repeats the call. */
 export interface CloseRequest {
   readonly method: "threads.archive" | "threads.delete";
   readonly threadId: string;

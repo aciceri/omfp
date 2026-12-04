@@ -56,9 +56,9 @@ omfp keeps everything in these places; each has an option to put it elsewhere.
 
 | What | Where | Option |
 | --- | --- | --- |
-| Data (threads, store, logins, token) | `~/.local/share/omfp` | `--data <dir>` |
+| Data (threads, store, logins, token) | `$XDG_DATA_HOME/omfp`, else `~/.local/share/omfp` | `--data <dir>` |
 | Workspaces root | `~/.omfp` | `--home <dir>` |
-| Config folder (`init.ts`, `theme.css`) | `~/.config/omfp` | `--config <dir>` |
+| Config folder (`init.ts`, `theme.css`) | `$XDG_CONFIG_HOME/omfp`, else `~/.config/omfp` | `--config <dir>` |
 | Address | `127.0.0.1:7420` | `--listen <host:port>` |
 
 ## The daemon as a service

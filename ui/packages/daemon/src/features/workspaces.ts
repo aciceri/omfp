@@ -1,8 +1,8 @@
 /**
  * Workspaces: `workspaces.list` (in the left column's order), `workspaces.create { name?, link? }` (a new folder
- * `<home>/<slug>`, DMN-925), `workspaces.update { workspaceId, name }` (renames; the folder stays), `workspaces.reorder
- * { workspaceId, beforeId? }` (DMN-281), `workspaces.rescan { workspaceId }` (DMN-926), `workspaces.remove
- * { workspaceId }` (forgets it, never deletes its folder, DMN-927) and `workspace.call { workspaceId, method, params }`,
+ * `<home>/<slug>`, DMN-930), `workspaces.update { workspaceId, name }` (renames; the folder stays), `workspaces.reorder
+ * { workspaceId, beforeId? }` (DMN-281), `workspaces.rescan { workspaceId }` (DMN-932), `workspaces.remove
+ * { workspaceId }` (forgets it, never deletes its folder, DMN-931) and `workspace.call { workspaceId, method, params }`,
  * which calls a method the workspace's `init.ts` or an eval defined, in its workspace host (`not_found` for a method it
  * does not define, answered from the host's last registry without a round trip). `createWorkspace` is also what
  * `threads.create` with `workspace: { new: … }` uses.
@@ -72,7 +72,7 @@ export interface NewWorkspace {
 }
 
 /**
- * Makes a new workspace (DMN-925): a new folder `<home>/<slug of its name>` (`-2`, `-3`, … when taken; an existing
+ * Makes a new workspace (DMN-930): a new folder `<home>/<slug of its name>` (`-2`, `-3`, … when taken; an existing
  * folder is never recorded as one), with the symlink to `link` when given, registered
  * and started. A failure after the folder was made removes it (links in it are unlinked, never followed).
  */

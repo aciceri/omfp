@@ -26,6 +26,7 @@ exact versions there (D-23, D-29); upgrading them is a change of its own, with t
 | ENV-069 | `nix build .#omfp` (also `packages.default`) MUST build the desktop shell `bin/omfp` with its `desktop` feature beside that daemon's `bin/omfp-daemon`, which `omfp desktop` starts in the background and `omfp daemon` runs; on Linux wrapped by `wrapGAppsHook3` with `webkitgtk_4_1`, `libsoup_3`, `glib-networking` and the GStreamer plug-ins, with a desktop entry and the 512 px icon; on macOS also `Applications/omfp.app`. |
 | ENV-066 | The flake MUST export the home-manager module `homeManagerModules.default`: `services.omfp.enable` runs `omfp daemon` as the systemd user service `omfp.service` (options `package`, `extraArgs`), restarted on failure, wanted by `default.target`; `just package` builds a check of the unit it asks for. |
 | ENV-067 | On Linux the desktop package MUST ship the systemd user unit `lib/systemd/user/omfp.service` running the package's `bin/omfp daemon` with the settings of ENV-066, wanted by `default.target`. |
+| ENV-080 | With home-manager's XDG directories on (`xdg.enable`), the home-manager module's unit MUST set `XDG_DATA_HOME` and `XDG_CONFIG_HOME` to `xdg.dataHome` and `xdg.configHome`, so that the daemon keeps its places (DMN-1410) where the session's `omfp` looks for them; without them it sets none. |
 
 ## Release packages
 

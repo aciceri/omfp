@@ -25,7 +25,7 @@ import { threadNotices } from "./notifications.ts";
 
 const text = strings.init;
 
-/** The URL of an init file (DMN-185): `<widgetBase>/init/<user | workspace id>/<version>/init.ts`. */
+/** The URL of an init file (PRT-095): `<widgetBase>/init/<user | workspace id>/<version>/init.ts`. */
 export function initUrl(widgetBase: string, scope: string, version: string): string {
   return `${widgetBase}/init/${encodeURIComponent(scope)}/${encodeURIComponent(version)}/init.ts`;
 }
@@ -55,12 +55,8 @@ export function InitLoader({
   const listed = (folders ?? []).map(({ name, path }): InitFolder => ({ name, path }));
   const foldersKey = JSON.stringify(listed);
   const manifest = views?.manifest;
-  const manifestError = views?.error;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `foldersKey` stands for `listed`
-  const context = useMemo(
-    () => ({ workspaceId, manifest, manifestError, folders: listed }),
-    [workspaceId, manifest, manifestError, foldersKey],
-  );
+  const context = useMemo(() => ({ workspaceId, manifest, folders: listed }), [workspaceId, manifest, foldersKey]);
   // Before the loads, so a run reads this context; the user's file first: loads run in call order, and effects in
   // declaration order.
   useEffect(() => init.setContext(context), [init, context]);

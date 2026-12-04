@@ -40,7 +40,7 @@ export function bindingsIn(bindings: readonly Binding[], mode: WindowMode): Bind
 
 /**
  * Where a binding comes from when it is not a default: the daemon's `[keymap]` entries (`config`, UI-097), the current
- * workspace's `.omfp/keymap.json` (`workspace`, UI-210), or an init file's `bind` (`init:user`, `init:workspace`,
+ * workspace's `ctx.keys.bind` (`workspace`, UI-210), or an init file's `bind` (`init:user`, `init:workspace`,
  * UI-262).
  */
 export type BindingSource = "config" | "workspace" | "init:user" | "init:workspace";
@@ -252,7 +252,7 @@ export function keyLabel(keys: string, mac = MAC): string {
     .join(" ");
 }
 
-/** One `[keymap]` entry of the daemon's settings (UI-097), or of a workspace's `.omfp/keymap.json` with its `args`
+/** One `[keymap]` entry of the daemon's settings (UI-097), or of a workspace's `ctx.keys.bind` with its `args`
  * (UI-210): `command: ""` removes the binding of `keys` in `mode`. */
 export interface KeymapOverride {
   readonly mode: Mode;

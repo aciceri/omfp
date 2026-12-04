@@ -8,7 +8,17 @@
  * (`mcp.servers`, DMN-1340: `connecting` from the session's start until it answers, `connected` with its tool count,
  * `failed` with the error and a stdio server's stderr tail, or once its connection closed), and reconnects servers on
  * request (`mcp.reconnect`, through pi's `/mcp reconnect <name>`). Connections run in the background: a thread's start
- * never waits for a server. pi's MCP code is loaded by a `session_start` handler that runs before the extension's own.
+ * never waits for a server.
+ *
+ * pi leaves a server whose connection dropped disconnected until something calls it; the feature reconnects it at once
+ * instead (DMN-1420..DMN-1424): 1 s after the drop, then after waits doubling up to 30 s while attempts fail, the wait
+ * starting over once it connected. Each attempt is pi's own (`McpServerConnection.getClient`, so its tools come back
+ * as after a call), reported `connecting` while it runs and `failed` with its error until the next. Reconnects stop
+ * when the session shuts down (the host stopped, a reload), when pi closed the connection (its server disabled or
+ * removed) and when the server needs a sign-in. A server that never connected is left to `/mcp reconnect` and calls.
+ * pi gives an extension no handle on its connections: `createTransport` is called as a method of the connection that
+ * wants a transport (pi 1.7.0's `connectOnce`), which is how the feature finds it. The waits go through a
+ * `McpReconnectTimer` (`createMcpFeature`), so tests fire them by hand. pi's MCP code is loaded by a `session_start` handler that runs before the extension's own.
  * A thread with a tool list (AGT-502) connects only the servers it names a tool of (`mcp__<server>__…`).
  * OAuth credentials are pi's default store, `mcp-auth.json` of `PI_CODING_AGENT_DIR`, which the thread host sets to
  * its init's `agentDir` (the daemon's `<data>/pi-agent`): the store the kernel's MCP client reads too, so a sign-in in
@@ -17,7 +27,7 @@
 
 import { join } from "node:path";
 import { createMcpExtension, type LoadedMcpConfig } from "@earendil-works/pi-coding-agent";
-import { loadPiMcp, type McpTransport, type PiMcp } from "../../features/mcp/pi-mcp.ts";
+import { loadPiMcp, type McpServerConnection, type McpTransport, type PiMcp } from "../../features/mcp/pi-mcp.ts";
 import {
   type DeclaredMcpServer,
   isEnabled,
@@ -56,12 +66,20 @@ function stderrTail(transport: McpTransport): string | undefined {
   return trimmed === "" ? undefined : trimmed.slice(-STDERR_TAIL_CHARS);
 }
 
+/** What `observed` tells of a connection's life. */
+interface ConnectionHooks {
+  /** The server answered `initialize`. */
+  connected(): void;
+  /** The connection closed after the server had answered `initialize`. */
+  dropped(): void;
+}
+
 /**
  * `transport` reporting into `state`: `connecting` until the server answers `initialize`, `connected` then, its tool
  * count once a `tools/list` walk ends, `failed` with the error (and the stdio server's stderr tail) when it cannot
  * connect or once its connection closed.
  */
-function observed(transport: McpTransport, state: ThreadServerState): McpTransport {
+function observed(transport: McpTransport, state: ThreadServerState, hooks: ConnectionHooks): McpTransport {
   let initialize: unknown;
   /** Ids of the `tools/list` requests of the walk in progress. */
   const listing = new Set<unknown>();
@@ -85,6 +103,7 @@ function observed(transport: McpTransport, state: ThreadServerState): McpTranspo
       if (isObject(message.result)) {
         state.state = "connected";
         delete state.error;
+        hooks.connected();
       } else if (isObject(message.error)) {
         fail(new Error(String(message.error.message)));
       }
@@ -99,8 +118,10 @@ function observed(transport: McpTransport, state: ThreadServerState): McpTranspo
   });
   transport.onError(fail);
   transport.onClose(() => {
-    if (state.state === "connected") failed("the connection closed");
-    else fail(new Error("the connection closed"));
+    if (state.state === "connected") {
+      failed("the connection closed");
+      hooks.dropped();
+    } else fail(new Error("the connection closed"));
   });
   return {
     async start() {
@@ -136,6 +157,102 @@ function observed(transport: McpTransport, state: ThreadServerState): McpTranspo
   };
 }
 
+/** Waits of the feature's reconnects: `schedule` calls `fire` once, `delayMs` from now; its result cancels it. */
+export interface McpReconnectTimer {
+  schedule(delayMs: number, fire: () => void): () => void;
+}
+
+/** `McpReconnectTimer` on `setTimeout`, never keeping a worker alive. */
+const systemTimer: McpReconnectTimer = {
+  schedule(delayMs, fire) {
+    const handle = setTimeout(fire, delayMs);
+    handle.unref?.();
+    return () => clearTimeout(handle);
+  },
+};
+
+/** The wait before the first reconnect of a dropped server, and the longest one between failed attempts. */
+export const RECONNECT_FIRST_MS = 1_000;
+export const RECONNECT_MAX_MS = 30_000;
+
+function isConnection(value: unknown): value is McpServerConnection {
+  return isObject(value) && typeof value.getClient === "function" && "closed" in value;
+}
+
+/** One dropped server being reconnected: the next wait, and how to cancel the one scheduled. */
+interface Retry {
+  delayMs: number;
+  cancel: (() => void) | undefined;
+}
+
+/** The reconnects of one session's dropped servers (DMN-1420..DMN-1424). */
+class Reconnects {
+  readonly #retries = new Map<string, Retry>();
+  #stopped = false;
+
+  constructor(
+    private readonly timer: McpReconnectTimer,
+    private readonly states: Map<string, ThreadServerState>,
+  ) {}
+
+  /** `name` connected: its next drop waits the first wait again. */
+  connected(name: string): void {
+    this.#retries.get(name)?.cancel?.();
+    this.#retries.delete(name);
+  }
+
+  /** `name`'s connection dropped: reconnects it after the wait. */
+  dropped(name: string, connection: McpServerConnection | undefined): void {
+    if (this.#stopped || connection === undefined || connection.closed) return;
+    let retry = this.#retries.get(name);
+    if (retry === undefined) {
+      retry = { delayMs: RECONNECT_FIRST_MS, cancel: undefined };
+      this.#retries.set(name, retry);
+    }
+    this.#schedule(name, retry, connection);
+  }
+
+  /** Cancels every wait; nothing reconnects any more. */
+  stop(): void {
+    this.#stopped = true;
+    for (const retry of this.#retries.values()) retry.cancel?.();
+    this.#retries.clear();
+  }
+
+  #current(name: string, retry: Retry, connection: McpServerConnection): boolean {
+    return !this.#stopped && !connection.closed && this.#retries.get(name) === retry;
+  }
+
+  #schedule(name: string, retry: Retry, connection: McpServerConnection): void {
+    retry.cancel?.();
+    retry.cancel = this.timer.schedule(retry.delayMs, () => {
+      retry.cancel = undefined;
+      void this.#attempt(name, retry, connection);
+    });
+  }
+
+  async #attempt(name: string, retry: Retry, connection: McpServerConnection): Promise<void> {
+    if (!this.#current(name, retry, connection)) return;
+    try {
+      await connection.getClient();
+      this.connected(name);
+    } catch (error) {
+      if (!this.#current(name, retry, connection) || connection.state === "needs-auth") {
+        if (this.#retries.get(name) === retry) this.#retries.delete(name);
+        return;
+      }
+      // The transport's report keeps a stdio server's stderr; pi's reason says more than a bare close (a timeout).
+      const state = this.states.get(name);
+      if (state !== undefined && (state.state !== "failed" || state.error === "the connection closed")) {
+        state.state = "failed";
+        state.error = connection.error ?? (error instanceof Error ? error.message : String(error));
+      }
+      retry.delayMs = Math.min(retry.delayMs * 2, RECONNECT_MAX_MS);
+      this.#schedule(name, retry, connection);
+    }
+  }
+}
+
 function snapshot(session: SessionMcp): ThreadMcpState {
   return Object.fromEntries([...session.states].map(([name, state]) => [name, { ...state }]));
 }
@@ -158,64 +275,82 @@ async function declaredServers(host: ThreadHostContext): Promise<DeclaredMcpServ
   return [];
 }
 
-export const mcpFeature: ThreadFeature = {
-  name: "mcp",
-  extension(pi, host) {
-    const { agentDir } = host.init;
-    const listed = toolAllowlist(host.init);
-    const named = listed === undefined ? undefined : mcpServersOf(listed);
-    const session: SessionMcp = { config: undefined, states: new Map() };
-    sessions.set(host, session);
-    let mcp: PiMcp | undefined;
-    let declared: DeclaredMcpServer[] = [];
-    const loaded = () => {
-      if (mcp === undefined) throw new Error("pi's MCP code is not loaded yet");
-      return mcp;
-    };
-    // Handlers run in registration order, each awaited: the extension's `session_start` finds the code loaded and
-    // the servers the workspace's init files declare (none from a kernel that does not answer in time).
-    pi.on("session_start", async () => {
-      [mcp, declared] = await Promise.all([loadPiMcp(), declaredServers(host)]);
-    });
-    createMcpExtension({
-      loadConfig: (ctx) => {
-        const all = workspaceMcpConfig(loaded(), agentDir, ctx.cwd, declared);
-        // A tool list connects only the servers it names a tool of (AGT-502): none for an empty one.
-        const config = named === undefined ? all : { ...all, servers: all.servers.filter((e) => named.has(e.name)) };
-        session.config = config;
-        session.states.clear();
-        // pi connects every enabled server as the session starts (DMN-1091).
-        for (const entry of config.servers.filter(isEnabled)) session.states.set(entry.name, { state: "connecting" });
-        return {
-          ...config,
-          servers: config.servers.map((entry) => ({
-            ...entry,
-            config: { exposure: "direct", ...entry.config },
-          })),
-        };
-      },
-      createTransport: (entry, cwd, authProvider) => {
-        const state: ThreadServerState = { state: "connecting" };
-        session.states.set(entry.name, state);
-        return observed(loaded().createDefaultTransport(entry, cwd, authProvider), state);
-      },
-      logPath: join(agentDir, "mcp.log"),
-    })(pi);
-  },
-  attach(host) {
-    const session = sessions.get(host);
-    if (session === undefined) return;
-    host.endpoint.handle(McpThreadMethods.servers, () => snapshot(session));
-    host.endpoint.handle(McpThreadMethods.reconnect, async (raw) => {
-      const name = new Params("thread.mcp_reconnect", raw).optionalString("name");
-      const enabled = (session.config?.servers ?? []).filter(isEnabled).map((entry) => entry.name);
-      if (name !== undefined && !enabled.includes(name)) {
-        throw new RpcFailure("not_found", `the thread's session has no enabled MCP server \`${name}\``);
-      }
-      for (const server of name === undefined ? enabled : [name]) {
-        await host.session().prompt(`/mcp reconnect ${server}`);
-      }
-      return snapshot(session);
-    });
-  },
-};
+/** The MCP feature; `timer` runs the waits between reconnects (the system's by default). */
+export function createMcpFeature(options: { timer?: McpReconnectTimer } = {}): ThreadFeature {
+  const timer = options.timer ?? systemTimer;
+  return {
+    name: "mcp",
+    extension(pi, host) {
+      const { agentDir } = host.init;
+      const listed = toolAllowlist(host.init);
+      const named = listed === undefined ? undefined : mcpServersOf(listed);
+      const session: SessionMcp = { config: undefined, states: new Map() };
+      sessions.set(host, session);
+      let mcp: PiMcp | undefined;
+      let declared: DeclaredMcpServer[] = [];
+      let reconnects = new Reconnects(timer, session.states);
+      const loaded = () => {
+        if (mcp === undefined) throw new Error("pi's MCP code is not loaded yet");
+        return mcp;
+      };
+      // Handlers run in registration order, each awaited: the extension's `session_start` finds the code loaded and
+      // the servers the workspace's init files declare (none from a kernel that does not answer in time).
+      pi.on("session_start", async () => {
+        [mcp, declared] = await Promise.all([loadPiMcp(), declaredServers(host)]);
+      });
+      pi.on("session_shutdown", () => reconnects.stop());
+      createMcpExtension({
+        loadConfig: (ctx) => {
+          const all = workspaceMcpConfig(loaded(), agentDir, ctx.cwd, declared);
+          // A tool list connects only the servers it names a tool of (AGT-502): none for an empty one.
+          const config = named === undefined ? all : { ...all, servers: all.servers.filter((e) => named.has(e.name)) };
+          session.config = config;
+          session.states.clear();
+          reconnects.stop();
+          reconnects = new Reconnects(timer, session.states);
+          // pi connects every enabled server as the session starts (DMN-1091).
+          for (const entry of config.servers.filter(isEnabled)) session.states.set(entry.name, { state: "connecting" });
+          return {
+            ...config,
+            servers: config.servers.map((entry) => ({
+              ...entry,
+              config: { exposure: "direct", ...entry.config },
+            })),
+          };
+        },
+        // A function, not an arrow: pi calls it as a method of the connection wanting the transport.
+        createTransport: function (this: unknown, entry, cwd, authProvider) {
+          const connection = isConnection(this) ? this : undefined;
+          const state: ThreadServerState = { state: "connecting" };
+          session.states.set(entry.name, state);
+          const owner = reconnects;
+          return observed(loaded().createDefaultTransport(entry, cwd, authProvider), state, {
+            connected: () => owner.connected(entry.name),
+            dropped: () => owner.dropped(entry.name, connection),
+          });
+        },
+        logPath: join(agentDir, "mcp.log"),
+      })(pi);
+    },
+    attach(host) {
+      if (!sessions.has(host)) return;
+      // Looked up at each call: a reload of the session runs the extension again, with a new `SessionMcp`.
+      const current = () => sessions.get(host) ?? { config: undefined, states: new Map() };
+      host.endpoint.handle(McpThreadMethods.servers, () => snapshot(current()));
+      host.endpoint.handle(McpThreadMethods.reconnect, async (raw) => {
+        const session = current();
+        const name = new Params("thread.mcp_reconnect", raw).optionalString("name");
+        const enabled = (session.config?.servers ?? []).filter(isEnabled).map((entry) => entry.name);
+        if (name !== undefined && !enabled.includes(name)) {
+          throw new RpcFailure("not_found", `the thread's session has no enabled MCP server \`${name}\``);
+        }
+        for (const server of name === undefined ? enabled : [name]) {
+          await host.session().prompt(`/mcp reconnect ${server}`);
+        }
+        return snapshot(current());
+      });
+    },
+  };
+}
+
+export const mcpFeature: ThreadFeature = createMcpFeature();

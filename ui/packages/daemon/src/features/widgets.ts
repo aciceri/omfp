@@ -1,9 +1,9 @@
 /**
- * Widgets (#396): the widget base `<widgetBase>/…` (DMN-084), serving the modules the workspaces declare
+ * Widgets (#396): the widget base `<widgetBase>/…` (DMN-972), serving the modules the workspaces declare
  * (`ctx.widgets.define`, `ctx.window.load`) and the files they import, compiled (`features/views/hub.ts`); the built-in
  * `omfp:<name>` widgets come with the app bundle. Methods: `widgets.compile` (a card's one-file widget, PRT-225),
  * `widgets.copy` (a built-in, or the folder of the widget the workspace declares under that name, e.g. a flavor's,
- * into `.omfp/widgets/<name>/`, a live widget until the next reload, DMN-087),
+ * into `.omfp/widgets/<name>/`, a live widget until the next reload, DMN-981),
  * `widgets.state_set` (`useStored`, DMN-086), and the windows' reports with what agents read and ask of them:
  * `widgets.report` (PRT-043), `views.errors` (PRT-116), `windows.list`, `windows.state`, `windows.run` and
  * `windows.check_widget` (PRT-123, PRT-124).

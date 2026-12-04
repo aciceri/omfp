@@ -1,5 +1,5 @@
 /**
- * `omfp_thread_wait` (AGT-043, AGT-044, AGT-345): waits until another thread is done instead of polling it. A thread
+ * `omfp_thread_wait` (AGT-345): waits until another thread is done instead of polling it. A thread
  * is done once it settled with no prompt in flight: a prompt the thread accepted (its `updatedAt` moved) after its last
  * `agent_settled` is still on its way, so a wait right after `thread.prompt` answered does not end on the previous
  * turn. With a `promptId` that `thread.prompt` (or `threads.create`'s first message) answered, the wait ends once the

@@ -69,7 +69,7 @@ export const SCREEN_BUDGET = 65_536;
 /** One session. */
 interface Session {
   workspaceId: string;
-  /** The thread whose agent started it (TRM-104's provenance). */
+  /** The thread whose agent started it (TRM-200's provenance). */
   startedBy: string | undefined;
   process: Bun.Subprocess;
   terminal: Bun.Terminal;
@@ -193,7 +193,8 @@ export function install(k: KernelContext): void {
       // its own (with a shared object it stays in the daemon's group), which signals reach whole.
       process = Bun.spawn(["sh", "-c", request.command], {
         cwd,
-        env: { ...Bun.env, SHELL: shell, TERM: "xterm-256color", COLORTERM: "truecolor" },
+        // How to reach the daemon (DMN-1411) too.
+        env: { ...Bun.env, ...k.scriptEnv(), SHELL: shell, TERM: "xterm-256color", COLORTERM: "truecolor" },
         terminal: {
           cols: request.cols,
           rows: request.rows,
@@ -352,7 +353,7 @@ export function install(k: KernelContext): void {
     };
   });
 
-  // TRM-104: a stopped thread (its spawned tree on a cascade) takes the terminals its agent started; a removed
+  // TRM-200: a stopped thread (its spawned tree on a cascade) takes the terminals its agent started; a removed
   // workspace all of its terminals, forgotten as well.
   k.threads.onStopped((thread) => {
     for (const session of sessions.values()) {

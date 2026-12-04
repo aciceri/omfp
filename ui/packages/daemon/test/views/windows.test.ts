@@ -10,7 +10,7 @@ import {
   type WidgetReport,
   type WindowList,
 } from "@omfp/protocol";
-import { RawSocket, resultOf, within } from "../kernel/support.ts";
+import { RawSocket, resultOf, until, within } from "../kernel/support.ts";
 import { call, type ViewsTest, views, viewsTest } from "./support.ts";
 
 const running: ViewsTest[] = [];
@@ -132,7 +132,7 @@ test("windows.list and windows.state name the native desktop window of a window;
   expect(await call(t, "windows.state", { windowId: browser.connection })).toMatchObject({ desktop: null });
 });
 
-// spec: DMN-983
+// spec: DMN-1440
 test("windows.check_widget renders a declared widget out of sight in the focused window at its current version", async () => {
   const t = await viewsTest(WORKSPACE);
   running.push(t);
@@ -196,6 +196,93 @@ test("a connection that only said hello is never the window notify.send or windo
   const alone = await script.socket.request("notify.send", { title: "Deploy", body: "Done" });
   expect(alone).toMatchObject({ ok: false, error: { code: "not_found" } });
   expect(script.socket.frames.filter(isRequest)).toEqual([]);
+});
+
+/** Answers the next check request of `shown` with `RENDERED`; the request it answered. */
+async function answerCheck(
+  shown: { socket: RawSocket },
+  seen: Set<string>,
+): Promise<Extract<ServerFrame, { type: "window_request" }>> {
+  const request = await shown.socket.next("a check request", (frame) => isRequest(frame) && !seen.has(frame.id));
+  if (!isRequest(request)) throw new Error("no request");
+  seen.add(request.id);
+  resultOf(
+    await shown.socket.request("windows.answer", {
+      requestId: request.id,
+      answer: { kind: "checked", report: RENDERED, settled: true },
+    }),
+  );
+  return request;
+}
+
+const USER_INIT = {
+  "init.ts":
+    'export default (ctx) => { ctx.widgets.define("canvas", "./canvas.tsx"); ctx.widgets.define("clock", "./clock.tsx"); };\n',
+  "canvas.tsx": "export default () => <p>canvas</p>;\n",
+  "clock.tsx": "export default () => <p>the user's clock</p>;\n",
+};
+
+// spec: DMN-1440, PRT-610
+test("windows.check_widget renders a widget the user's init file declares in a window without a workspace", async () => {
+  const t = await viewsTest(null, { userInit: USER_INIT });
+  running.push(t);
+  await until(t.client, "the user's widgets", (model) => model.index.widgets.length === 2);
+  const canvas = t.client.model.index.widgets.find((widget) => widget.name === "canvas");
+  const shown = await window(t, "shown");
+  resultOf(
+    await shown.socket.request("widgets.report", {
+      workspaceId: null,
+      widgets: [],
+      window: { focused: true, activeView: "default", threadId: null, views: [], commands: [] },
+    }),
+  );
+  const seen = new Set<string>();
+  for (const widget of ["canvas", "omfp:canvas", "./widgets/canvas"]) {
+    const checking = call(t, "windows.check_widget", { widget }) as Promise<WidgetChecked>;
+    const request = await answerCheck(shown, seen);
+    expect(request.request).toEqual({
+      kind: "check_widget",
+      reference: "./widgets/canvas",
+      version: canvas?.version ?? null,
+      timeoutMs: 4000,
+    });
+    expect(await checking).toEqual({ windowId: shown.connection, report: RENDERED, settled: true });
+  }
+  await expect(call(t, "windows.check_widget", { widget: "nothing" })).rejects.toThrow(
+    "the user's init file declares no widget nothing",
+  );
+  await expect(call(t, "windows.check_widget", { widget: "omfp:chat" })).rejects.toThrow("is a built-in widget");
+});
+
+// spec: DMN-1440, PRT-610
+test("windows.check_widget resolves a name in the window's workspace first, then in the user's declarations", async () => {
+  const t = await viewsTest(WORKSPACE, { userInit: USER_INIT });
+  running.push(t);
+  await until(t.client, "the user's widgets", (model) => model.index.widgets.length === 2);
+  const user = (name: string) => t.client.model.index.widgets.find((widget) => widget.name === name);
+  // The workspace's own clock, once its init.ts loaded over the user's.
+  const state = await views(t, "the workspace's clock", (state) =>
+    state.widgets.some((widget) => widget.name === "clock" && widget.version !== user("clock")?.version),
+  );
+  const own = state.widgets.find((widget) => widget.name === "clock");
+  const shown = await window(t, "shown");
+  resultOf(await shown.socket.request("widgets.report", report(t, true)));
+  const seen = new Set<string>();
+  const versionOf = async (params: Record<string, unknown>) => {
+    const checking = call(t, "windows.check_widget", params) as Promise<WidgetChecked>;
+    const request = await answerCheck(shown, seen);
+    await checking;
+    return (request.request as { version?: string | null }).version;
+  };
+  // The workspace's clock wins over the user's; the user's canvas is found where the workspace has none.
+  expect(await versionOf({ workspaceId: t.id, widget: "clock" })).toBe(own?.version);
+  expect(await versionOf({ workspaceId: t.id, widget: "omfp:canvas" })).toBe(user("canvas")?.version);
+  // Without `workspaceId`, the workspace the window shows.
+  expect(await versionOf({ widget: "clock" })).toBe(own?.version);
+  expect(await versionOf({ windowId: shown.connection, widget: "canvas" })).toBe(user("canvas")?.version);
+  await expect(call(t, "windows.check_widget", { workspaceId: t.id, widget: "nothing" })).rejects.toThrow(
+    "declares no widget nothing",
+  );
 });
 
 // spec: DMN-206, PRT-124

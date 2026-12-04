@@ -1,4 +1,4 @@
-/** L4: `omfp:mcp` over a fake client (UI-290..UI-294, UI-348, UI-349). */
+/** L4: `omfp:mcp` over a fake client (UI-290..UI-294, UI-348). */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { McpServer, McpServers, ThreadSummary } from "@omfp/protocol";
@@ -70,7 +70,7 @@ function boxes() {
 }
 
 describe("omfp:mcp", () => {
-  // spec: UI-290, UI-291, PRT-111
+  // spec: UI-290, UI-291, PRT-431
   test("the selected thread's servers: a box each with its mark, state, tools, error and command", async () => {
     const { client } = setup();
     await waitFor(() => expect(boxes().length).toBe(3));
@@ -125,7 +125,7 @@ describe("omfp:mcp", () => {
     expect(hint).not.toContain("every workspace");
   });
 
-  // spec: UI-293, PRT-112
+  // spec: UI-293, PRT-432
   test("Reconnect restarts the thread for one server, which spins until the daemon answers", async () => {
     const { client, user } = setup();
     await waitFor(() => expect(boxes().length).toBe(3));
@@ -144,7 +144,7 @@ describe("omfp:mcp", () => {
     expect(screen.getByTestId("mcp-reload-all").hasAttribute("disabled")).toBe(false);
   });
 
-  // spec: UI-293, PRT-112
+  // spec: UI-293, PRT-432
   test("Reload all restarts the thread for every server; a refusal shows the daemon's reason", async () => {
     const { client, user } = setup();
     await waitFor(() => expect(boxes().length).toBe(3));
@@ -165,7 +165,7 @@ describe("omfp:mcp", () => {
     expect(screen.queryAllByRole("alert").length).toBe(0);
   });
 
-  // spec: UI-290, PRT-110
+  // spec: UI-290, PRT-430
   test("without a selected thread, the current workspace's configured servers, with no reconnect", async () => {
     const base = testHost(new FakeClient());
     base.client.answers.set("workspaces.mcp_servers", () =>
@@ -264,15 +264,5 @@ describe("omfp:mcp", () => {
     expect(prompt?.params).toEqual({ threadId: "t1", text: "/mcp login docs" });
     prompt?.reject(new Error("the thread is busy"));
     await waitFor(() => expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["the thread is busy"]));
-  });
-
-  // spec: UI-349
-  test("while the daemon holds a restart for new MCP tools, one click reloads the thread", async () => {
-    const { client, user } = setup({ restartPending: ["mcp_reauth", "login"] });
-    await waitFor(() => expect(boxes().length).toBe(3));
-    const reload = screen.getByTestId("mcp-reload-tools");
-    expect(reload.textContent).toBe("Restart to load new models and MCP tools");
-    await user.click(reload);
-    expect(client.callsTo("thread.mcp_reconnect").map((call) => call.params)).toEqual([{ threadId: "t1" }]);
   });
 });

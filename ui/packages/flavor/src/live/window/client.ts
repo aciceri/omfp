@@ -2,7 +2,7 @@
  * Live voice in the window (UI-180..UI-188): {@link LiveClient} holds this window's one call — the browser half of the
  * plugin's `live.connect` (`media.ts`) — and the live voice of the threads the window shows, as the plugin reports it
  * (`live.state`, then the `live` signal of each change). The window sends `live.stop` when its peer fails or closes,
- * on the end key, on a thread switch and on unload (UI-185). The plugin's methods are user-host methods (`user.call`).
+ * on the end key, on a thread switch and on unload. The plugin's methods are user-host methods (`user.call`).
  */
 
 import { callUser, DRAFT_THREAD, daemonMessage, type OmfpHost, onThreadSignal, SELECTED_THREAD } from "omfp/sdk";
@@ -162,7 +162,7 @@ export class LiveClient {
 
   /**
    * Starts a call on `target`, a thread or one {@link NewLiveThread} makes: microphone, peer and offer,
-   * `live.connect`, then the endpoint's answer (UI-181). Ends this window's other call first. The microphone opens at
+   * `live.connect`, then the endpoint's answer. Ends this window's other call first. The microphone opens at
    * once, before anything is awaited: browsers grant it reliably only within the press (Safari); a new thread is made
    * after it (UI-023). A failure shows in the thread's panel (UI-186), or through the new thread's `fail` before the
    * thread exists.
@@ -180,7 +180,7 @@ export class LiveClient {
     this.#connected = false;
     this.#speakingUntil = 0;
     // Until the call opens on its thread, showing another thread (a new thread's start: anything but the draft, then
-    // the new thread), dropping the draft pressed or leaving the page ends the start at once (UI-185), the microphone
+    // the new thread), dropping the draft pressed or leaving the page ends the start at once, the microphone
     // with it.
     const watch = this.#watchShown(starting, target);
     let link: LiveLink | undefined;
@@ -278,7 +278,7 @@ export class LiveClient {
     };
   }
 
-  /** The peer's call on `threadId`: `live.connect` with `link`'s offer, then the endpoint's answer (UI-181). */
+  /** The peer's call on `threadId`: `live.connect` with `link`'s offer, then the endpoint's answer. */
   async #connect(threadId: string, link: LiveLink): Promise<void> {
     this.#open(threadId, link);
     let connected: LiveConnected;
@@ -327,7 +327,7 @@ export class LiveClient {
     target.fail(message);
   }
 
-  /** Ends this window's call (the end key, a thread switch, unload, UI-185): `live.stop`, then closes it. */
+  /** Ends this window's call (the end key, a thread switch, unload): `live.stop`, then closes it. */
   end(): void {
     const local = this.#snapshot.local;
     if (local.kind !== "starting" && local.kind !== "running") {
@@ -441,7 +441,7 @@ export class LiveClient {
     });
   }
 
-  /** Closes the call once the thread's live voice shows it ended (its end, another owner, UI-185). */
+  /** Closes the call once the thread's live voice shows it ended (its end, another owner). */
   #check(): void {
     const local = this.#snapshot.local;
     if (local.kind !== "running") {
@@ -463,7 +463,7 @@ export class LiveClient {
       return;
     }
     if (state === "failed" || state === "closed") {
-      // The plugin cannot see the peer: tell it the call is gone (UI-185).
+      // The plugin cannot see the peer: tell it the call is gone.
       this.end();
     } else if (state === "connected") {
       if (!this.#connected) {

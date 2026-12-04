@@ -276,6 +276,7 @@ export class ThreadRuntime {
             ...(this.row.readOnly && { readOnly: true }),
           }),
       ...(this.row.tools === null ? {} : { tools: this.row.tools }),
+      ...(this.row.ephemeral && { ephemeral: true }),
       ...this.context.parts(this),
     };
   }
@@ -368,7 +369,7 @@ export class ThreadRuntime {
 
   /**
    * Terminates the thread's host and refuses to start it again, failing a start with `reason`: the daemon shuts down
-   * (DMN-370), or the thread was deleted and a call still waiting for it (`thread.state` hydrating) must not bring it
+   * (DMN-1071), or the thread was deleted and a call still waiting for it (`thread.state` hydrating) must not bring it
    * back.
    */
   close(reason = new RpcFailure("internal", "the daemon is shutting down")): Promise<void> {

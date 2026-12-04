@@ -1,5 +1,5 @@
 /**
- * Window-local state (UI-005, UI-010): what only this window knows — selection, drafts, expanded cards, list grouping,
+ * Window-local state (UI-010): what only this window knows — selection, drafts, expanded cards, list grouping,
  * colour scheme — kept outside React so it survives a widget unmounting (thread switches, virtualized rows) and is
  * shared by every widget that names the same key. Never sent to the daemon.
  */

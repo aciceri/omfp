@@ -1,10 +1,10 @@
 /**
- * `omfp:jobs` (UI-742, UI-743): the jobs a workspace declares in `.omfp/jobs.json`, live from `jobs/<id>` through
+ * `omfp:jobs` (UI-742, UI-743): the jobs a workspace declares (`ctx.jobs.define` in its `.omfp/init.ts`), live from `jobs/<id>` through
  * `useJobs` (AGT-090), one row each — name (its description as tooltip), trigger, action, state and last run — with
  * Run (Start for a stopped or waiting service), Stop while a run runs, and Enable/Disable; an error is a toast. One row
  * at a time expands to its runs (`jobs.runs`, newest first, Load older): a command run to its output (`job/<id>`), a
  * prompt run to its thread; an `OPEN_JOB` request for this workspace expands its job's row and scrolls to it (the
- * left column's job rows send one, UI-741). A refused file's error shows above the rows, with Open jobs.json.
+ * left column's job rows send one, UI-741). Refused declarations show their error above the rows, with Open init.ts (UI-1200).
  */
 
 import type { JobRuns, JobView, RunInfo } from "@omfp/protocol";
@@ -32,8 +32,8 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 const text = strings.shell.jobs;
 
-/** The workspace's jobs file, which Open jobs.json opens. */
-const JOBS_FILE = ".omfp/jobs.json";
+/** The file declaring the workspace's jobs, which Open init.ts opens (UI-1200). */
+const JOBS_FILE = ".omfp/init.ts";
 
 /** Props: `workspaceId?`, the workspace whose jobs to show (default: the widget's, the current one). */
 export function JobsWidget(props: WidgetProps): ReactNode {

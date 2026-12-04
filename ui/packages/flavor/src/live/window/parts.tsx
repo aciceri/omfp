@@ -3,7 +3,7 @@
  * panel above the composer — the spectrum, the latest transcript line per role and the status line
  * (`● listening · spc mute · esc end`), whose keys work only while the panel has the focus, and its Mute and End
  * buttons for touch screens without keys. While this window talks on a thread the panel replaces its composer
- * (UI-537); the draft thread's mic makes the thread and starts its call at once (UI-023). This window's call lives in
+ * (UI-1078); the draft thread's mic makes the thread and starts its call at once (UI-023). This window's call lives in
  * the {@link LiveClient}.
  */
 
@@ -143,7 +143,7 @@ function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId:
   ];
   return (
     <>
-      {/* `:live` while the panel replaces the composer and its mic (UI-537): it ends this window's call. */}
+      {/* `:live` while the panel replaces the composer and its mic (UI-1078): it ends this window's call. */}
       <ToggleCommand run={() => live.endThread(threadId)} />
       <LivePanel
         {...common}
@@ -183,7 +183,7 @@ function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId:
   );
 }
 
-/** `:live` (`live.toggle`, UI-108). */
+/** `:live` (`live.toggle`). */
 function ToggleCommand({ run }: { run: () => void }) {
   useCommand({ id: "live.toggle", title: text.toggle, aliases: ["live"], run });
   return null;
@@ -191,7 +191,7 @@ function ToggleCommand({ run }: { run: () => void }) {
 
 /**
  * The composer's mic button (UI-180): starts a call, ends the running one, or says why it cannot start. It registers
- * `:live` (`live.toggle`, UI-108), which does the same from the keyboard, the Commands sheet and `/live`.
+ * `:live` (`live.toggle`), which does the same from the keyboard, the Commands sheet and `/live`.
  */
 function MicButton({ live, threadId }: { live: LiveClient; threadId: string }) {
   useFollow(live, threadId);
@@ -240,7 +240,7 @@ function DraftMicButton({ live, host, disabled, ready }: { live: LiveClient; hos
 
 /**
  * The mic icon button of a {@link MicButtonView}; an unavailable one says why in its accessible description. It
- * registers `:live` (`live.toggle`, UI-108), doing what pressing it does, so on the draft thread `:live` starts the
+ * registers `:live` (`live.toggle`), doing what pressing it does, so on the draft thread `:live` starts the
  * draft's mic (UI-023).
  */
 function MicIconButton({
@@ -308,7 +308,7 @@ export function livePart(live: LiveClient, host: OmfpHost): ComposerPart {
     Button: ({ threadId }: ComposerPartProps) => <MicButton live={live} threadId={threadId} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above
     DraftButton: (props: DraftPartProps) => <DraftMicButton live={live} host={host} {...props} />,
-    // While this window talks on the thread the panel replaces the composer (UI-537); while its mic makes the draft's
+    // While this window talks on the thread the panel replaces the composer (UI-1078); while its mic makes the draft's
     // thread, the draft is read-only.
     holds: (threadId) => {
       const local = live.getSnapshot().local;

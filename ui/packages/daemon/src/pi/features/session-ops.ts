@@ -3,7 +3,7 @@
  * back), `thread.queue.remove` / `thread.queue.promote` (the queued messages keep their images, DMN-1251),
  * `thread.compact`, `thread.tree`, `thread.navigate`, `thread.label`, `thread.commands`, `thread.bash` (the
  * composer's `!command`), `thread.session` (the session's facts and usage) and thread titles (one cheap model call,
- * DMN-073), answered with pi's `AgentSession` and `SessionManager` (`features/threads.ts`, `features/titles.ts` in the
+ * DMN-1070), answered with pi's `AgentSession` and `SessionManager` (`features/threads.ts`, `features/titles.ts` in the
  * kernel). At start the host sends the thread's slash commands as a `commands` event.
  *
  * Titles use the thread's credentials, checked at each request (pi's `checkAuth`: the runtime's cached availability

@@ -1,5 +1,5 @@
 /**
- * Notifications and opened files (DMN-060, DMN-125..DMN-127, DMN-917, DMN-918, PRT-240): `notify.send`, the one way
+ * Notifications and opened files (DMN-060, DMN-125, DMN-1022, PRT-240): `notify.send`, the one way
  * windows, widgets and init files notify the user, and the agents' `agents.notify` and `agents.open_file` (PRT-452),
  * about their own thread. A window is "the user's" when it has the focus, else when it was used last
  * (`lastActiveAt`), among the connections that reported their state (`k.windows.connections()`, DMN-1360: never a
@@ -12,11 +12,11 @@ import { Params } from "../../kernel/errors.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { pushToDevices, threadUrl } from "../push.ts";
 
-/** Longest title of a notification, in characters (DMN-127, DMN-918). */
+/** Longest title of a notification, in characters (DMN-1022, PRT-240). */
 export const MAX_NOTIFY_TITLE_CHARS = 100;
-/** Longest body of a notification, in characters (DMN-127, DMN-918). */
+/** Longest body of a notification, in characters (DMN-1022, PRT-240). */
 export const MAX_NOTIFY_BODY_CHARS = 500;
-/** Longest `tag` of `notify.send`, in characters (DMN-918). */
+/** Longest `tag` of `notify.send`, in characters (PRT-240). */
 const MAX_TAG_CHARS = 64;
 
 /**
@@ -52,7 +52,7 @@ function urgencyOf(params: Params): Urgency {
   return urgency;
 }
 
-/** `notify.send` (PRT-240, DMN-918). */
+/** `notify.send` (PRT-240). */
 export async function notifySend(k: KernelContext, raw: unknown): Promise<NotifySent> {
   const params = new Params("notify.send", raw);
   const title = bounded(params.string("title"), "title", MAX_NOTIFY_TITLE_CHARS);

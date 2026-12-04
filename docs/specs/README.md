@@ -35,7 +35,8 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   folder: it fails on a requirement nothing cites and on a citation of an ID no spec here defines. It reads `.ts`/`.tsx`
   files under `ui/` and `.github/` and the justfile, outside `node_modules/` and `dist/`; a citation counts only inside
   a comment, never inside a string literal; citations of `.skip`/`.todo` tests and of recipes `just ci` does not run
-  count as none (TST-114). A rule no test can check (a process
+  count as none (TST-114). Sources (files under a `src/` folder, tests apart) may name requirements anywhere, in
+  comments or method descriptions, but only IDs a spec defines and that are not retired (TST-130). A rule no test can check (a process
   rule, a build choice) is prose outside the tables, not a row.
 - A requirement whose behavior goes is deleted with its citations, not kept as a "removed" row, and its ID is never
   reused. Retired IDs: ARC-002, ARC-010, AGT-001..AGT-004, AGT-006, AGT-008, AGT-023, AGT-064, AGT-065, AGT-074,
@@ -58,7 +59,12 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   connection closed; now `connecting` and `failed`). DMN-978, UI-107 and UI-430 (live widgets gone with a daemon restart, and
   `:view-reset` setting the default manifest: live changes now survive a restart and the reset drops them), DMN-1231..DMN-1235
   and UI-1079 (live voice's direct mode: Codex refuses its turn detection and `response.create`), UI-350 (a view's
-  origin `views_json`, now `manifest`), UI-101 (views listed in id order; now in the manifest's order).
+  origin `views_json`, now `manifest`), UI-101 (views listed in id order; now in the manifest's order), DMN-983 and
+  UI-353 (`windows.check_widget` reached only the widgets of a window's workspace; now the user's too, from windows
+  without a workspace), PRT-110..PRT-112 and PRT-114 (older rows of the MCP methods and a server's states, written
+  again beside them), PRT-134, UI-349, UI-212 and UI-102 (a held-back restart's reasons, a workspace keymap's error and
+  the daemon's manifest error: fields the daemon never sent, removed from the protocol), DMN-1302 (`omfp call`'s
+  daemon and token, now also read from the environment).
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,
@@ -94,7 +100,7 @@ credential store, to be restated on D-35).
 | D-37 | **One spec set, rebuilt for the TypeScript daemon**: these specs grew beside the Rust-era ones with the same files; rows keep the old ID for the same behavior and get new IDs for changed behavior; the TypeScript daemon's tests cite them, checked by a TypeScript port of spec-trace. The Rust-era specs are gone (git history keeps them) | Each carried row is a deliberate choice | Rewriting the Rust-era specs in place (they would describe neither version) |
 | D-38 | **Tests without Rust** (replaces D-08's Rust fake LLM and `cargo-mutants`): TDD stays mandatory; component tests script pi's models with pi-ai's faux provider in process, contract tests run a real pi session against a scripted OpenAI-compatible server on loopback through pi's `openai-completions` provider; line coverage comes from `bun test --coverage` with per-folder floors, mutation testing from a small mutator of our own run through `bun test` | Same guarantees as today with the tools the dev shell already has, offline under Nix | StrykerJS (no Bun runner: its command runner gives the same per-mutant runs at the cost of a large dependency tree); keeping the Rust fake LLM (a Rust build for TypeScript tests) |
 | D-39 | **Settings are code**: the user's `init.ts` declares the settings (`ctx.settings`) and key bindings (`ctx.keys.bind`), loaded once on its own in a user host for the daemon-wide ones and in every workspace for the per-workspace ones (`agents`), which a workspace's `.omfp/init.ts` overrides; changes from a window (`settings.set`, `:set`, `:theme`) apply at once and last until the daemon restarts or `:reload-init`, nothing written. `theme.css` stays a file: it is generated CSS, not configuration | One source of truth an agent edits like any init file, reloaded the Emacs way (D-31) | `config.toml` beside `init.ts` (two places for one thing, a TOML writer keeping comments); persisting window changes in the store (state outside code) |
-| D-40 | **The TypeScript daemon is omfp** (replaces D-36, side by side until the cutover): it is the only omfp, under that one name, and takes its places: data `~/.local/share/omfp` (`--data`), workspaces root `~/.omfp` (`--home`), config folder `~/.config/omfp` (`--config`), default port 7420; `just serve` runs it | The Rust omfp is gone, so one name and the places the user's setup and links already use | Keeping the side-by-side name, places and port (a second name for the only version) |
+| D-40 | **The TypeScript daemon is omfp** (replaces D-36, side by side until the cutover): it is the only omfp, under that one name, and takes its places: data `$XDG_DATA_HOME/omfp`, else `~/.local/share/omfp` (`--data`), workspaces root `~/.omfp` (`--home`), config folder `$XDG_CONFIG_HOME/omfp`, else `~/.config/omfp` (`--config`), default port 7420; `just serve` runs it | The Rust omfp is gone, so one name and the places the user's setup and links already use | Keeping the side-by-side name, places and port (a second name for the only version) |
 
 Carried over unchanged, verbatim from the Rust-era specs (their references to omp, Rust crates and old rows describe
 the Rust-era omfp; the rule each states holds for omfp):

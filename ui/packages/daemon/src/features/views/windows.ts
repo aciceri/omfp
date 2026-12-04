@@ -1,5 +1,5 @@
 /**
- * The windows' reports (after the Rust daemon's `server/services/windows.rs`, DMN-205..DMN-207): every window's latest
+ * The windows' reports (after the Rust daemon's `server/services/windows.rs`, DMN-205, DMN-1440): every window's latest
  * `widgets.report` (PRT-043, PRT-122), trimmed, with the order the user focused them in; `windows.list` and
  * `windows.state` read them (PRT-123), `windows.run` runs a command in one and `windows.check_widget` renders a widget
  * out of sight in one (PRT-124), through the kernel's window requests. A report also tells the kernel whether the window
@@ -29,12 +29,12 @@ import type { ViewsHub } from "./hub.ts";
 
 /** How long a window has to run a command (DMN-206). */
 const RUN_TIMEOUT_MS = 5_000;
-/** How long a window waits for an out-of-sight widget to render or fail (DMN-207). */
+/** How long a window waits for an out-of-sight widget to render or fail (DMN-1440). */
 export const RENDER_TIMEOUT_MS = 4_000;
 /** How much longer than the render the daemon waits for the window's answer. */
 const ANSWER_MARGIN_MS = 2_000;
 
-/** What the daemon keeps of a report (PRT-043, DMN-195, DMN-205). */
+/** What the daemon keeps of a report (PRT-043, DMN-205). */
 const MAX_TEXT = 4000;
 const MAX_ENTRIES = 20;
 const MAX_TAIL = 10;
@@ -65,7 +65,7 @@ function nativeWindow(raw: unknown): DesktopWindow | null {
   return { host: clip(host, MAX_NAME), pid, title: clip(title, MAX_NAME) };
 }
 
-/** A report as the daemon keeps it (PRT-043, DMN-195, DMN-205). */
+/** A report as the daemon keeps it (PRT-043, DMN-205). */
 function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
   const window = report.window;
   return {
@@ -275,47 +275,51 @@ export class WindowReports {
   }
 
   /**
-   * `windows.check_widget` (PRT-124, DMN-207): renders widget `widget` (`./widgets/<name>`, `omfp:<name>` overridden by
-   * the workspace, or a bare name) of the workspace out of sight in a window showing it, at its current version.
+   * `windows.check_widget` (PRT-124, PRT-610, DMN-1440): renders widget `widget` (`./widgets/<name>`, `omfp:<name>` a
+   * declaration overrides, or a bare name) out of sight in a window, at its current version. The name resolves as the
+   * window resolves it: in the window's workspace first (`workspaceId`, else the one the window shows), then in what
+   * the user's init file declares (the `index` topic's `widgets`), so a window without any workspace checks the user's.
    */
   async check(raw: unknown): Promise<WidgetChecked> {
     const params = raw as CheckWidgetParams;
     const checked = new Params("windows.check_widget", raw);
-    const workspace = this.k.workspaces.require(checked.string("workspaceId"));
+    const workspaceId = checked.optionalString("workspaceId");
+    const asked = workspaceId === undefined ? undefined : this.k.workspaces.require(workspaceId);
     const widget = checked.string("widget").trim();
-    if (widget.startsWith("omfp:") && this.hub.widgetInfo(workspace, widget.slice(5)) === undefined) {
-      throw new RpcFailure(
-        "bad_request",
-        `${widget} is a built-in widget; read its source at omfp://widgets/builtin/${widget.slice(5)}, or declare a widget of that name in init.ts to override it`,
-      );
-    }
-    const name = widget.replace(/^(\.\/widgets\/|omfp:)/, "");
-    const info = this.hub.widgetInfo(workspace, name);
-    if (info === undefined) {
-      throw new RpcFailure(
-        "bad_request",
-        `workspace ${workspace.name} declares no widget ${name} (ctx.widgets.define)`,
-      );
-    }
-    // Windows get the current version before they render it.
-    this.hub.refresh(workspace.id);
-    return this.renderOffscreen(workspace.id, params.windowId, `./widgets/${name}`, info.version);
-  }
-
-  /** Asks a window showing the workspace to render `reference` out of sight, waiting for `version` (DMN-207). */
-  async renderOffscreen(
-    workspaceId: string,
-    windowId: number | null | undefined,
-    reference: string,
-    version: string | null,
-  ): Promise<WidgetChecked> {
-    const window = this.#pick(windowId, workspaceId);
-    if (!shows(window, workspaceId)) {
+    const window = this.#pick(params.windowId, workspaceId);
+    if (asked !== undefined && !shows(window, asked.id)) {
       throw new RpcFailure(
         "conflict",
         `omfp window ${window.id} shows another workspace: it can render only the widgets of the workspace it shows`,
       );
     }
+    const shown = window.report.workspaceId ?? undefined;
+    const workspace = asked ?? (shown === undefined ? undefined : this.k.workspaces.get(shown));
+    const name = widget.replace(/^(\.\/widgets\/|omfp:)/, "");
+    const info =
+      (workspace === undefined ? undefined : this.hub.widgetInfo(workspace, name)) ?? this.hub.userWidgetInfo(name);
+    if (info === undefined) {
+      if (widget.startsWith("omfp:")) {
+        throw new RpcFailure(
+          "bad_request",
+          `${widget} is a built-in widget; read its source at omfp://widgets/builtin/${name}, or declare a widget of that name in an init file to override it`,
+        );
+      }
+      throw new RpcFailure(
+        "bad_request",
+        workspace === undefined
+          ? `the user's init file declares no widget ${name} (ctx.widgets.define), and omfp window ${window.id} shows no workspace`
+          : `workspace ${workspace.name} declares no widget ${name}, nor does the user's init file (ctx.widgets.define)`,
+      );
+    }
+    // Windows get the current version before they render it.
+    if (workspace === undefined) this.hub.refreshUser();
+    else this.hub.refresh(workspace.id);
+    return this.#render(window, `./widgets/${name}`, info.version);
+  }
+
+  /** Asks `window` to render `reference` out of sight, waiting for `version` (DMN-1440). */
+  async #render(window: Window, reference: string, version: string | null): Promise<WidgetChecked> {
     const answer = await this.#ask(
       window,
       { kind: "check_widget", reference, version, timeoutMs: RENDER_TIMEOUT_MS },

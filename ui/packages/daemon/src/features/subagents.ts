@@ -175,6 +175,15 @@ export function runningChildren(k: KernelContext, threadId: string): ThreadRunti
   });
 }
 
+/**
+ * Whether `thread` has work on its way that its state does not show yet (DMN-1401): a prompt it accepted that has not
+ * settled, or its children's results waiting for it or sent to it and not settled.
+ */
+export function awaitsWork(k: KernelContext, thread: ThreadRuntime): boolean {
+  const registry = registries.get(k);
+  return registry !== undefined && (registry.inFlight(thread) || registry.awaitsResults(thread.id));
+}
+
 /** The thread whose `local://` folder `task` child `threadId` shares (AGT-424); `undefined` for any other thread. */
 export function localRootOf(k: KernelContext, threadId: string): string | undefined {
   return registries.get(k)?.children.get(threadId)?.rootId;
@@ -288,6 +297,11 @@ class Subagents {
   /** Whether a prompt `thread` accepted is still on its way to settling ({@link SettledTimes.inFlight}). */
   inFlight(thread: ThreadRuntime): boolean {
     return this.#settled.inFlight(thread);
+  }
+
+  /** Whether results of `threadId`'s children wait for it: unsent, or sent and their turn not settled yet. */
+  awaitsResults(threadId: string): boolean {
+    return this.#sending.has(threadId) || this.#pending(threadId).length > 0;
   }
 
   /** Creates one child per task of the `task` call and sends each its task (AGT-380, AGT-422). */

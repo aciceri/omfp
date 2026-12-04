@@ -75,6 +75,8 @@ The version's section is also the source of the GitHub release notes.
 - `windows.state` names the origin of a view from the workspace's views manifest (declared in init files, or changed
   live) `manifest` instead of `views_json`. Migration: a script or widget that reads a view's `source` compares it with
   `"manifest"`.
+- Scrollbars are thin and follow the theme: the desktop window (Electron) and browsers drawing classic scrollbars
+  show a slim rounded thumb on a clear track instead of the wide gray bars.
 - The TypeScript daemon is now simply omfp and uses omfp's usual places: data in `~/.local/share/omfp`, workspaces in
   `~/.omfp`, config (`init.ts`, `theme.css`) in `~/.config/omfp`, port 7420; `just serve` runs it. Stop the old Rust
   omfp first. To keep what you had on the side-by-side places, move `~/.local/share/omfp-next`, `~/.omfp-next` and

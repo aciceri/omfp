@@ -212,6 +212,44 @@ describe("kit styles", () => {
     );
   });
 
+  // spec: UI-1102
+  test("classic scrollbars are thin: a rounded thumb in the theme's colors on a clear track, no arrow buttons", () => {
+    // Only where the window measured classic scrollbars: sizing them turns overlay scrollbars into classic ones.
+    const CLASSIC = ':root[data-scrollbars="classic"]';
+    const declarations = (selector: string, at: readonly string[] = [LAYER]) =>
+      Object.fromEntries(findRule(kitRules, at, selector).declarations);
+    expect(declarations(`${CLASSIC} ::-webkit-scrollbar`)).toEqual({
+      width: "var(--omfp-scrollbar-w)",
+      height: "var(--omfp-scrollbar-w)",
+      background: "transparent",
+    });
+    const thumb = declarations(`${CLASSIC} ::-webkit-scrollbar-thumb`);
+    expect(thumb["background-color"]).toContain("var(--omfp-on-surface-variant)");
+    expect(thumb["background-clip"]).toBe("padding-box");
+    expect(thumb["border-radius"]).toBe("var(--omfp-scrollbar-w)");
+    expect(declarations(`${CLASSIC} ::-webkit-scrollbar-thumb:hover`)["background-color"]).toContain(
+      "var(--omfp-on-surface-variant)",
+    );
+    expect(declarations(`${CLASSIC} ::-webkit-scrollbar-track, ${CLASSIC} ::-webkit-scrollbar-corner`)).toEqual({
+      background: "transparent",
+    });
+    expect(declarations(`${CLASSIC} ::-webkit-scrollbar-button`)).toEqual({ display: "none" });
+    // Engines without the pseudo-elements (Firefox) take the standard properties instead. Chromium ignores the
+    // pseudo-elements wherever these are set, so they stay behind the guard.
+    const standard = declarations(`${CLASSIC} *`, [LAYER, "@supports not selector(::-webkit-scrollbar)"]);
+    expect(standard["scrollbar-width"]).toBe("thin");
+    expect(standard["scrollbar-color"]).toContain("var(--omfp-on-surface-variant)");
+    const unguarded = kitRules.filter(
+      (rule) =>
+        rule.at.length === 1 && (rule.declarations.has("scrollbar-color") || rule.declarations.has("scrollbar-width")),
+    );
+    expect(unguarded.map((rule) => rule.selector)).toEqual([]);
+    const unscoped = kitRules.filter(
+      (rule) => rule.selector.includes("::-webkit-scrollbar") && !rule.selector.startsWith(CLASSIC),
+    );
+    expect(unscoped.map((rule) => rule.selector)).toEqual([]);
+  });
+
   // spec: UI-461, UI-462, UI-466
   test("the sheet covers the window, as tall as the visual viewport on a phone; its rows and close button are touch targets", () => {
     const overlay = findRule(kitRules, [LAYER], ".omfp-sheet-overlay");

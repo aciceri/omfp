@@ -114,8 +114,8 @@ function bridge(config, send, bind, adopt, openExternal) {
   };
 
   // Placeholder id → { kind: "webview", element, webview, setup, requested, ready, finds } (`requested`: the last
-  //   `data-url` it loaded, not where its page went since) | { kind: "view", element, popup, finds }
-  //                 | { kind: "adopting", element, popup } | { kind: "gone", ... }; `finds`: the answers awaited.
+  //   `data-url` it loaded, not where its page went since) | { kind: "view", element, popup, requested, finds } (from
+  //   the adoption's start) | { kind: "gone", ... }; `finds`: the answers awaited.
   const slots = new Map();
 
   const makeWebview = (id, element, setupText) => {
@@ -201,7 +201,7 @@ function bridge(config, send, bind, adopt, openExternal) {
     const slot = slots.get(id);
     if (slot?.kind === "webview") slot.webview.remove();
     // A page's popup goes with its placeholder (UI-698), adopted or being adopted (the adoption is answered first).
-    if (slot?.kind === "view" || slot?.kind === "adopting") send(JSON.stringify({ id, dispose: true }));
+    if (slot?.kind === "view") send(JSON.stringify({ id, dispose: true }));
     for (const waiting of slot?.finds?.values() ?? []) waiting(null);
     slots.delete(id);
   };
@@ -221,16 +221,28 @@ function bridge(config, send, bind, adopt, openExternal) {
         slot = undefined;
       }
       if (slot === undefined && popup !== undefined) {
-        // UI-698: the page's new window waiting under this token, if it still does.
-        slot = { kind: "adopting", element, popup, setup };
+        // UI-698: the page's new window waiting under this token, if it still does. The slot is a view at once: what
+        // the main process reports of the popup (its page, its load, its held posts) may come before the answer, and the
+        // widget's replies to it must reach it. `requested`: the `data-url` it was adopted on, which loads nothing.
+        slot = {
+          kind: "view",
+          element,
+          popup,
+          setup,
+          requested: element.dataset.url ?? "about:blank",
+          finds: new Map(),
+        };
+        const adopting = slot;
         slots.set(id, slot);
         adopt(id, popup).then((adopted) => {
-          if (slots.get(id) !== slot) return;
+          if (slots.get(id) !== adopting) return;
           if (adopted) {
-            slots.set(id, { kind: "view", element, popup, setup, finds: new Map() });
             // A new view in the place of the last one: placed anew even where the slot did not move.
             last = "";
-          } else if ((element.dataset.url ?? "about:blank") === "about:blank") {
+            return;
+          }
+          for (const waiting of adopting.finds.values()) waiting(null);
+          if ((element.dataset.url ?? "about:blank") === "about:blank") {
             slots.set(id, { kind: "gone", element, popup, setup });
             reports.closed(id);
           } else {
@@ -249,6 +261,10 @@ function bridge(config, send, bind, adopt, openExternal) {
       if (slot.kind === "webview" && slot.ready && url !== slot.requested) {
         slot.requested = url;
         if (url !== slot.webview.getURL()) slot.webview.loadURL(url).catch(() => {});
+      } else if (slot.kind === "view" && url !== slot.requested) {
+        // An adopted popup goes there too (the main process loads it unless its page is there already).
+        slot.requested = url;
+        send(JSON.stringify({ id, load: url }));
       }
     }
     for (const id of [...slots.keys()]) if (!present.has(id)) drop(id);

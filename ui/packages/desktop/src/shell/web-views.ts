@@ -243,6 +243,13 @@ export class Host {
       return;
     }
     const contents = popup.view.webContents;
+    if (typeof message.load === "string") {
+      // Its widget's new URL (a web page off the daemon, UI-671), unless its page is there already.
+      if (message.load !== contents.getURL() && guestNavigation(message.load, this.origin)) {
+        contents.loadURL(message.load).catch(() => {});
+      }
+      return;
+    }
     const key = typeof message.key === "number" ? message.key : undefined;
     const find = message.find as { text?: unknown; forward?: unknown; matchCase?: unknown; next?: unknown } | undefined;
     if (key !== undefined && typeof find?.text === "string" && find.text !== "") {

@@ -38,6 +38,10 @@ The version's section is also the source of the GitHub release notes.
   for bad arguments, 3 when the daemon is unreachable, refuses the token or drops the connection, 4 on timeout. Only
   the windows `windows.list` lists are ever picked to notify or to run a command in, never a script's own connection.
   See omfp://docs/scripting.
+- `REVEAL_WIDGET` takes an optional `instance`: `{ reference, instance, nonce }` shows the one node of a widget whose
+  `instance` prop matches (a `views.mount`'s id), so a view holding several tabs of one widget can select a given one
+  instead of always the first. Where no node holds that instance, its own tab (or floating panel) opens with
+  that `instance`.
 - Agents' `read` understands more file types: an init file declares a file reader with `ctx.agents.reader`, and
   `<file>:<selector>` reads inside a file (`dist.zip:src/main.ts`, `shop.sqlite:users`, `package.json:.dependencies`);
   `raw: true` reads the file itself. The default flavor's new `readers` part reads zip and tar archives, SQLite

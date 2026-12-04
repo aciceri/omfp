@@ -26,7 +26,7 @@ import {
   widgetTabId,
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
-import { containsWidget, hasMainSlot, tabsHold } from "../view/layout.ts";
+import { containsReveal, hasMainSlot, tabsHold } from "../view/layout.ts";
 import { PanelLayout, widgetTitle } from "../view/render.tsx";
 import type { WidgetRegistry } from "../view/resolve.ts";
 import type { ResolvedPanel, ResolvedView } from "../view/views.ts";
@@ -71,7 +71,9 @@ export interface RevealedWidgetProps extends FloatingWidgetsProps {
  * workspace as its `workspaceId` prop (UI-741). While a `tabs` container holds the widget, the request waits for the
  * innermost one to select its tab and drop it: the containers show and select their tabs level by level, one inside a
  * tab not selected or a declared tab this window closed running only once that tab shows (UI-274, UI-1132). A request
- * the shown view held is dropped once it no longer holds it (another view shows), so it never floats there.
+ * the shown view held is dropped once it no longer holds it (another view shows), so it never floats there. A request
+ * with an `instance` is held only by the node with that `instance` prop, and its tab or panel is that instance's,
+ * rendered with it (UI-1105).
  */
 export function RevealedWidget({
   view,
@@ -89,15 +91,18 @@ export function RevealedWidget({
     request?.workspaceId !== undefined && request.workspaceId !== workspaceId ? request.workspaceId : undefined;
   // The other workspace's views: its declared widgets (the flavor's `omfp:jobs` among them) resolve against them.
   const otherViews = useViews(other);
-  const names = request === undefined || other !== undefined ? [] : [request.reference];
+  // With an `instance`, only the node of that instance holds it (UI-1105).
+  const target = request === undefined || other !== undefined ? undefined : request;
   const held =
-    names.length > 0 &&
-    ((view !== undefined && containsWidget(view.tree, names)) ||
-      panels.some((panel) => containsWidget(panel.tree, names)));
+    target !== undefined &&
+    ((view !== undefined && containsReveal(view.tree, target)) ||
+      panels.some((panel) => containsReveal(panel.tree, target)));
   // A tabs container holding it drops the request once every tab around the widget is selected (`useRevealTab`).
   const inTabs =
     held &&
-    ((view !== undefined && tabsHold(view.tree, names, phone)) || panels.some((panel) => tabsHold(panel.tree, names)));
+    target !== undefined &&
+    ((view !== undefined && tabsHold(view.tree, target, phone)) ||
+      panels.some((panel) => tabsHold(panel.tree, target)));
   // The request the shown view held last: dropped rather than floated or opened when that view goes.
   const heldBy = useRef<RevealRequest | undefined>(undefined);
   const tab = !held && other === undefined && workspaceId !== undefined && view !== undefined && hasMainSlot(view.tree);
@@ -118,9 +123,9 @@ export function RevealedWidget({
     } else if (tab && workspaceId !== undefined) {
       setOpened((all) => ({
         ...all,
-        [workspaceId]: openWidgetTab(all[workspaceId] ?? NO_FILE_TABS, request.reference),
+        [workspaceId]: openWidgetTab(all[workspaceId] ?? NO_FILE_TABS, request.reference, request.instance),
       }));
-      selectOpenedTab(app, workspaceId, widgetTabId(request.reference));
+      selectOpenedTab(app, workspaceId, widgetTabId(request.reference, request.instance));
       setRequest(undefined);
     }
   }, [app, request, held, inTabs, tab, workspaceId, setOpened, setRequest]);
@@ -129,23 +134,32 @@ export function RevealedWidget({
   if (request === undefined || host === undefined || held || tab || heldBy.current === request) {
     return null;
   }
-  const title = widgetTitle(request.reference);
+  const { reference, instance } = request;
+  // One panel per instance a reveal asked for (UI-1105), rendered with that `instance` prop.
+  const title =
+    instance === undefined
+      ? widgetTitle(reference)
+      : strings.shell.frame.instanceTitle(widgetTitle(reference), instance);
+  const own = instance === undefined ? {} : { instance };
+  const id = instance === undefined ? `reveal/${reference}` : `reveal/${reference}#${instance}`;
   const panel: ResolvedPanel =
     other === undefined
       ? {
-          id: `reveal/${request.reference}`,
+          id,
           title,
-          node: request.reference,
-          tree: { kind: "widget", name: request.reference, props: {} },
+          node: instance === undefined ? reference : [reference, own],
+          tree: { kind: "widget", name: reference, props: own },
         }
       : {
-          id: `reveal/${request.reference}/${other}`,
+          id: `${id}/${other}`,
           title: text.ofWorkspace(title, workspaces.get(other)?.name ?? other),
-          node: [request.reference, { workspaceId: other }],
-          tree: { kind: "widget", name: request.reference, props: { workspaceId: other } },
+          node: [reference, { ...own, workspaceId: other }],
+          tree: { kind: "widget", name: reference, props: { ...own, workspaceId: other } },
         };
   return (
+    // Keyed by the panel: another instance (UI-1105) or workspace is another widget, never the last one's state.
     <FloatingWidget
+      key={panel.id}
       panel={panel}
       index={panels.length}
       workspaceId={host}

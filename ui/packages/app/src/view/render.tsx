@@ -44,7 +44,7 @@ import {
   type Area,
   chatCell,
   childKeys,
-  containsWidget,
+  containsReveal,
   FILE_WIDGET,
   fileProps,
   holdsChat,
@@ -206,7 +206,8 @@ function Node({ tree, path, scope }: { tree: LayoutTree; path: string; scope: Sc
 }
 
 /**
- * Selects the tab whose subtree holds the widget of the window's latest reveal request (UI-274), when it arrives; a
+ * Selects the tab whose subtree holds the widget of the window's latest reveal request (UI-274), when it arrives (with
+ * an `instance`, the tab holding that instance's node, UI-1105); a
  * declared tab this window closed shows again first (UI-1132), unless the request names another workspace than the
  * view's (`workspaceId`), whose widget floats instead (UI-741). `tabs` are the container's own children with their tab
  * ids, `show` shows hidden ones again. The request stays until the innermost container holding the widget selected its
@@ -223,14 +224,13 @@ function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean
 ): void {
   const [request, setRequest] = useWindowState(REVEAL_WIDGET);
   const ours = request?.workspaceId === undefined || request.workspaceId === workspaceId;
-  const found =
-    request === undefined ? undefined : tabs.find(({ child }) => containsWidget(child, [request.reference]));
+  const found = request === undefined ? undefined : tabs.find(({ child }) => containsReveal(child, request));
   const latest = useRef({ select, show, found });
   latest.current = { select, show, found };
   const target = found?.id;
   // A boolean, not the tab: its object is new at every render.
   const hidden = found?.hidden === true;
-  const innermost = request !== undefined && found !== undefined && !tabsHold(found.child, [request.reference], phone);
+  const innermost = request !== undefined && found !== undefined && !tabsHold(found.child, request, phone);
   useEffect(() => {
     const tab = latest.current.found;
     if (request !== undefined && target !== undefined) {
@@ -260,11 +260,9 @@ function useRevealCell(
   const [request, setRequest] = useWindowState(REVEAL_WIDGET);
   const ours = request?.workspaceId === undefined || request.workspaceId === workspaceId;
   const index =
-    !tabbed || request === undefined
-      ? -1
-      : tree.children.findIndex((child) => containsWidget(child, [request.reference]));
+    !tabbed || request === undefined ? -1 : tree.children.findIndex((child) => containsReveal(child, request));
   const child = tree.children[index];
-  const innermost = request !== undefined && child !== undefined && !tabsHold(child, [request.reference], true);
+  const innermost = request !== undefined && child !== undefined && !tabsHold(child, request, true);
   const target = choices.includes(index) ? index : undefined;
   const latest = useRef(pick);
   latest.current = pick;
@@ -296,7 +294,7 @@ function useRevealSide(
     scope.area === undefined &&
     isSideSlot(tree) &&
     request !== undefined &&
-    tabs.some(({ child }) => containsWidget(child, [request.reference]));
+    tabs.some(({ child }) => containsReveal(child, request));
   const panel = sideKey(scope.workspaceId, scope.viewId);
   useEffect(() => {
     // Each new request (a new `nonce`) shows the panel again, even after the user hid it since.
@@ -423,7 +421,8 @@ interface OpenedTab {
 }
 
 /** This window's open files of the workspace, then the widgets reveals opened in the `main` slot. A widget tab has no
- * props: its instance (useStored, AGT-018) is its reference, as a view node without `instance`. */
+ * props but the `instance` its reveal asked for (UI-1105): without one its instance (useStored, AGT-018) is its
+ * reference, as a view node without `instance`. */
 function openedTabs(files: FileTabsState): OpenedTab[] {
   return [
     ...files.tabs.map((tab) => ({
@@ -435,13 +434,13 @@ function openedTabs(files: FileTabsState): OpenedTab[] {
       props: fileProps(tab),
       file: tab.path,
     })),
-    ...files.widgets.map((reference) => ({
-      id: widgetTabId(reference),
+    ...files.widgets.map(({ reference, instance }) => ({
+      id: widgetTabId(reference, instance),
       kind: "widget" as const,
-      title: widgetTitle(reference),
-      tooltip: reference,
+      title: instance === undefined ? widgetTitle(reference) : text.instanceTitle(widgetTitle(reference), instance),
+      tooltip: instance === undefined ? reference : `${reference} ${instance}`,
       reference,
-      props: {},
+      props: instance === undefined ? {} : { instance },
       file: undefined,
     })),
   ];

@@ -105,18 +105,35 @@ export function containsWidget(tree: LayoutTree, names: readonly string[]): bool
     : tree.children.some((child) => containsWidget(child, names));
 }
 
+/** What a reveal asks for (UI-274, UI-1105): a widget `reference`, and with `instance` only its node of that instance. */
+export interface RevealTarget {
+  readonly reference: string;
+  readonly instance?: string | undefined;
+}
+
 /**
- * Whether a `tabs` container of `tree` (`tree` itself included) holds a widget of `names`: a reveal of it is done only
- * once that container selected the tab holding it (UI-274). On a `phone` the rows and columns shown as tabs
- * ({@link tabbedOnPhone}) count as such containers too.
+ * Whether `tree` holds the widget a reveal asks for (UI-274, UI-1105): a node of `reference`, and with `instance` only
+ * the node whose `instance` prop is `instance` (one of several nodes of one widget, such as `views.mount`'s, whose
+ * `instance` is the mount's id).
  */
-export function tabsHold(tree: LayoutTree, names: readonly string[], phone = false): boolean {
+export function containsReveal(tree: LayoutTree, target: RevealTarget): boolean {
+  return tree.kind === "widget"
+    ? tree.name === target.reference && (target.instance === undefined || tree.props.instance === target.instance)
+    : tree.children.some((child) => containsReveal(child, target));
+}
+
+/**
+ * Whether a `tabs` container of `tree` (`tree` itself included) holds the widget of `target` ({@link containsReveal}):
+ * a reveal of it is done only once that container selected the tab holding it (UI-274). On a `phone` the rows and
+ * columns shown as tabs ({@link tabbedOnPhone}) count as such containers too.
+ */
+export function tabsHold(tree: LayoutTree, target: RevealTarget, phone = false): boolean {
   if (tree.kind === "widget") {
     return false;
   }
   return tree.kind === "tabs" || (phone && tabbedOnPhone(tree))
-    ? containsWidget(tree, names)
-    : tree.children.some((child) => tabsHold(child, names, phone));
+    ? containsReveal(tree, target)
+    : tree.children.some((child) => tabsHold(child, target, phone));
 }
 
 /** Whether a phone shows the cells of `tree` as tabs (UI-204): a `row`, or a `col` not holding the conversation. */

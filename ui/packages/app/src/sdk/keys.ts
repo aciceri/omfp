@@ -171,11 +171,14 @@ export const AUTH_REVISION = windowKey<number>("authRevision", 0);
 
 /** A request to show a built-in widget (UI-274): the frame selects the tab holding `reference` in the current view,
  * else floats it in a panel of this window; `nonce` tells one request from the next. With `workspaceId` of another
- * workspace than the current one, it floats `reference { workspaceId }` (UI-741). */
+ * workspace than the current one, it floats `reference { workspaceId }` (UI-741). With `instance`, only the node of
+ * `reference` whose `instance` prop is `instance` answers, and a tab or panel the reveal opens renders
+ * `reference { instance }` (UI-1105). */
 export interface RevealRequest {
   readonly reference: string;
   readonly nonce: number;
   readonly workspaceId?: string;
+  readonly instance?: string;
 }
 
 export const REVEAL_WIDGET = windowKey<RevealRequest | undefined>("revealWidget", undefined);

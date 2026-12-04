@@ -67,7 +67,7 @@ describe("the path a file tab keeps", () => {
         { path: "./buggy.py", line: 8, diff: true, seq: 0 },
         { path: "fe/lib.rs", line: undefined, diff: undefined, seq: 0 },
       ],
-      widgets: ["omfp:todos"],
+      widgets: [{ reference: "omfp:todos" }],
     };
     expect(normalizeTabs(kept, "/work/ws")).toEqual({
       tabs: [
@@ -75,7 +75,7 @@ describe("the path a file tab keeps", () => {
         { path: "/elsewhere/a.rs", line: undefined, diff: undefined, seq: 0 },
         { path: "fe/lib.rs", line: undefined, diff: undefined, seq: 0 },
       ],
-      widgets: ["omfp:todos"],
+      widgets: [{ reference: "omfp:todos" }],
     });
     const clean = normalizeTabs(kept, "/work/ws");
     expect(normalizeTabs(clean, "/work/ws")).toBe(clean);
@@ -131,11 +131,11 @@ describe("file tabs", () => {
     expect(openWidgetTab(tabs, "omfp:activity")).toBe(tabs);
     expect(neighbourTab(tabs, widgetTabId("omfp:activity"))).toBe(fileTabId("b.rs"));
     tabs = closeOpenedTab(tabs, widgetTabId("omfp:activity"));
-    expect(tabs.widgets).toEqual(["omfp:todos"]);
+    expect(tabs.widgets).toEqual([{ reference: "omfp:todos" }]);
     tabs = closeTab(closeTab(tabs, "b.rs"), "a.rs");
-    expect(tabs).toEqual({ tabs: [], widgets: ["omfp:todos"] });
+    expect(tabs).toEqual({ tabs: [], widgets: [{ reference: "omfp:todos" }] });
     // Files keep the widget tabs.
-    expect(retargetTab(openTab(tabs, "x"), "x", "y").widgets).toEqual(["omfp:todos"]);
+    expect(retargetTab(openTab(tabs, "x"), "x", "y").widgets).toEqual([{ reference: "omfp:todos" }]);
     expect(closeOpenedTab(tabs, widgetTabId("gone"))).toBe(tabs);
   });
 
@@ -151,10 +151,46 @@ describe("file tabs", () => {
     ).toEqual({
       // The selection stored before it was per thread (UI-372) is not carried over.
       w1: { tabs: [{ path: "a.rs", line: 2, diff: true, seq: 0 }], widgets: [] },
-      w4: { tabs: [], widgets: ["omfp:activity"] },
+      w4: { tabs: [], widgets: [{ reference: "omfp:activity" }] },
     });
     expect(decodeOpenFiles([])).toBeUndefined();
     expect(decodeOpenFiles("x")).toBeUndefined();
+  });
+
+  // spec: UI-1105
+  test("a widget tab opens once per instance; one with an instance persists as an object", () => {
+    let tabs = openWidgetTab(NO_FILE_TABS, "./widgets/item", "item-1");
+    tabs = openWidgetTab(tabs, "./widgets/item", "item-2");
+    tabs = openWidgetTab(tabs, "./widgets/item");
+    expect(openWidgetTab(tabs, "./widgets/item", "item-1")).toBe(tabs);
+    expect(openedTabIds(tabs)).toEqual([
+      widgetTabId("./widgets/item", "item-1"),
+      widgetTabId("./widgets/item", "item-2"),
+      widgetTabId("./widgets/item"),
+    ]);
+    expect(new Set(openedTabIds(tabs)).size).toBe(3);
+    tabs = closeOpenedTab(tabs, widgetTabId("./widgets/item", "item-1"));
+    expect(tabs.widgets).toEqual([
+      { reference: "./widgets/item", instance: "item-2" },
+      { reference: "./widgets/item" },
+    ]);
+    expect(
+      decodeOpenFiles({
+        w1: {
+          tabs: [],
+          widgets: [
+            { reference: "./widgets/item", instance: "item-2" },
+            { reference: "./widgets/item", instance: "item-2" },
+            { reference: "./widgets/item", instance: 4 },
+            { instance: "item-3" },
+            null,
+            "./widgets/item",
+          ],
+        },
+      }),
+    ).toEqual({
+      w1: { tabs: [], widgets: [{ reference: "./widgets/item", instance: "item-2" }, { reference: "./widgets/item" }] },
+    });
   });
 
   // spec: UI-115

@@ -107,6 +107,7 @@ export {
   openWidgetTab,
   originalFromPatch,
   resizePanel,
+  type WidgetTab,
   widgetTabId,
 } from "../vm/files.ts";
 export {

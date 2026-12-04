@@ -196,7 +196,7 @@ describe("jobs in the left column", () => {
 
     await press(test.user, within(rows[1] as HTMLElement).getByTestId("job-side-open"));
     test.flush();
-    expect(test.host.window.get(OPEN_FILES).w1?.widgets).toEqual(["omfp:jobs"]);
+    expect(test.host.window.get(OPEN_FILES).w1?.widgets).toEqual([{ reference: "omfp:jobs" }]);
     expect(test.host.window.get(OPEN_JOB)).toMatchObject({ workspaceId: "w1", job: "watch" });
     expect(screen.queryByTestId("floating-widget")).toBeNull();
 
@@ -215,7 +215,7 @@ describe("jobs in the left column", () => {
       test.host.commands.run("jobs");
     });
     test.flush();
-    expect(test.host.window.get(OPEN_FILES).w1?.widgets).toEqual(["omfp:jobs"]);
+    expect(test.host.window.get(OPEN_FILES).w1?.widgets).toEqual([{ reference: "omfp:jobs" }]);
     expect(test.host.window.get(REVEAL_WIDGET)).toBeUndefined();
   });
 

@@ -6,6 +6,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { DBusError, Variant } from "../../src/dbus.ts";
 import {
@@ -47,6 +48,7 @@ async function desktop(home: string, env: Record<string, string>, args: string[]
 }
 
 // spec: TST-033
+// spec: UI-1110
 test("the desktop window renders the shell", async () => {
   const home = place();
   const data = join(home, "data");
@@ -68,6 +70,11 @@ test("the desktop window renders the shell", async () => {
   expect(state.webViews).toBe("object");
   expect(state.notification).toBe("granted");
   expect(state.rtcPeerConnection).toBe("function");
+  // UI-1110: the window's own title, which its page knows with the shell's process and host to report it (PRT-460).
+  expect(state.title).toBe("omfp · 1");
+  const native = state.desktop as { host: string; pid: number; title: string };
+  expect(native).toEqual({ host: hostname(), pid: native.pid, title: "omfp · 1" });
+  expect(native.pid).toBeGreaterThan(0);
 }, 120_000);
 
 // spec: DMN-128

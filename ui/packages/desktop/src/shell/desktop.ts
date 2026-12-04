@@ -4,11 +4,13 @@
  * loads the daemon's own UI over http: no bundled assets, no IPC but the web views' bridge (`web-views.ts`). Every
  * window of a data directory runs in one process, the first `omfp desktop`'s, sharing one web storage
  * (`<data>/electron`); a later `omfp desktop` hands its window over and waits for it to close (UI-225,
- * `instance.ts`).
+ * `instance.ts`). Each window has a title of its own, `omfp · <n>`, which its page reports to the daemon with the
+ * process id and host (UI-1110, PRT-460): the page's own `<title>` never replaces it.
  */
 
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import type { DesktopSettings } from "@omfp/protocol";
 import {
@@ -56,6 +58,7 @@ import {
   redacted,
   savesDownload,
   startFailurePage,
+  windowTitle,
   windowUrl,
   type Zoom,
 } from "./policy.ts";
@@ -85,6 +88,7 @@ const PROBE = `((wait) => {
     mediaDevices: typeof navigator.mediaDevices,
     webViews: typeof window.__omfpWebViews,
     smoke: document.body.dataset.smoke ?? null,
+    desktop: window.omfpDesktop ?? null,
   };
 })`;
 
@@ -110,15 +114,18 @@ class Windows {
   readonly #shown = new Map<BrowserWindow, Shown>();
   /** The daemons of the windows, by base URL. */
   readonly #daemons = new Map<string, Followed>();
+  /** The number of the next window (UI-1110), never reused. */
+  #number = 1;
 
   /** Opens a window on `spec` for `owner` (on the main thread, once the app is ready). */
   open(spec: WindowSpec, smoke: SmokeWait | undefined, owner: Owner): BrowserWindow {
     const url = new URL(spec.url);
     const origin = url.protocol === "data:" ? "null" : url.origin;
+    const title = windowTitle(this.#number++);
     const window = new BrowserWindow({
       width: 1280,
       height: 800,
-      title: "omfp",
+      title,
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e1f27" : "#ffffff",
       ...(process.platform === "linux" ? { icon: iconPath() } : {}),
       webPreferences: {
@@ -131,8 +138,10 @@ class Windows {
       },
     });
     const accent = process.platform === "darwin" ? `#${systemPreferences.getAccentColor().slice(0, 6)}` : undefined;
-    const host = new Host(window, origin, accent);
+    const host = new Host(window, origin, accent, { host: hostname(), pid: process.pid, title });
     const contents = window.webContents;
+    // UI-1110: the title tells the windows apart; the page's `<title>` does not replace it.
+    window.on("page-title-updated", (event) => event.preventDefault());
     // DMN-182: the page never leaves the daemon's origin; other web pages and mail links go to the system.
     let home = spec.url;
     const leave = (event: { preventDefault(): void; url: string; isMainFrame: boolean }) => {
@@ -296,7 +305,7 @@ function smokeCheck(window: BrowserWindow, smoke: SmokeWait, ready: (state: stri
         state.waited === true &&
         (smoke.scheme === undefined || state.scheme === smoke.scheme)
       ) {
-        ready(JSON.stringify({ ...state, pageFocus: window.webContents.isFocused() }));
+        ready(JSON.stringify({ ...state, pageFocus: window.webContents.isFocused(), title: window.getTitle() }));
         window.close();
         return;
       }

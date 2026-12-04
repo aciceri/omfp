@@ -10,6 +10,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import type { DesktopWindow } from "@omfp/protocol";
 import {
   webContents as allWebContents,
   type BrowserWindow,
@@ -97,6 +98,8 @@ export class Host {
   readonly origin: string;
   /** The system accent (UI-512), when the platform has one. */
   readonly accent: string | undefined;
+  /** The native window as the page reports it (UI-1110, PRT-460): the shell's machine and process, the title. */
+  readonly native: DesktopWindow;
   /** The desktop settings of its daemon (UI-1100), as the daemon's index last said them. */
   desktop: DesktopConfig = DEFAULT_DESKTOP;
   /** Waiting popups by token, and adopted ones by placeholder. */
@@ -104,10 +107,11 @@ export class Host {
   readonly #placed = new Map<string, Popup>();
   readonly #captured = new Map<string, () => void>();
 
-  constructor(window: BrowserWindow, origin: string, accent: string | undefined) {
+  constructor(window: BrowserWindow, origin: string, accent: string | undefined, native: DesktopWindow) {
     this.window = window;
     this.origin = origin;
     this.accent = accent;
+    this.native = native;
     const contents = window.webContents;
     const id = contents.id;
     hosts.set(id, this);
@@ -431,7 +435,7 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
     const host = hosts.get(event.sender.id);
     const own =
       host !== undefined && event.senderFrame === event.sender.mainFrame && event.senderFrame?.origin === host.origin;
-    event.returnValue = own ? { accent: host.accent } : null;
+    event.returnValue = own ? { accent: host.accent, desktop: host.native } : null;
   });
   ipcMain.handle("omfp:bind", (event, id: unknown, guestId: unknown, setup: unknown) => {
     const host = hosts.get(event.sender.id);

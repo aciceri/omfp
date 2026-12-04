@@ -92,6 +92,46 @@ test("windows report what they show; windows.list orders them by focus and views
   await expect(call(t, "windows.state", { windowId: second.connection })).rejects.toThrow("no omfp window");
 });
 
+// spec: PRT-460
+test("windows.list and windows.state name the native desktop window of a window; a browser tab has none", async () => {
+  const t = await viewsTest(WORKSPACE);
+  running.push(t);
+  const desktop = await window(t, "omfp/web");
+  const browser = await window(t, "omfp/web");
+  const native = { host: "pike", pid: 4242, title: "omfp · 2" };
+  const withNative = report(t, true);
+  resultOf(
+    await desktop.socket.request("widgets.report", {
+      ...withNative,
+      window: { ...withNative.window, desktop: native },
+    }),
+  );
+  resultOf(await browser.socket.request("widgets.report", report(t, false)));
+  const list = (await call(t, "windows.list", {})) as WindowList;
+  expect(list.windows.map(({ windowId, desktop }) => ({ windowId, desktop }))).toEqual([
+    { windowId: desktop.connection, desktop: native },
+    { windowId: browser.connection, desktop: null },
+  ]);
+  expect(await call(t, "windows.state", { windowId: desktop.connection })).toMatchObject({ desktop: native });
+  // A malformed one reads as none; a long title is clipped.
+  const long = { host: "pike", pid: 4242, title: "x".repeat(300) };
+  resultOf(
+    await browser.socket.request("widgets.report", {
+      ...withNative,
+      window: { ...withNative.window, desktop: long },
+    }),
+  );
+  const clipped = (await call(t, "windows.state", { windowId: browser.connection })) as { desktop: { title: string } };
+  expect([...clipped.desktop.title].length).toBe(201);
+  resultOf(
+    await browser.socket.request("widgets.report", {
+      ...withNative,
+      window: { ...withNative.window, desktop: { host: "pike", pid: "4242", title: "omfp · 1" } },
+    } as unknown as ReportWidgetsParams),
+  );
+  expect(await call(t, "windows.state", { windowId: browser.connection })).toMatchObject({ desktop: null });
+});
+
 // spec: DMN-983
 test("windows.check_widget renders a declared widget out of sight in the focused window at its current version", async () => {
   const t = await viewsTest(WORKSPACE);

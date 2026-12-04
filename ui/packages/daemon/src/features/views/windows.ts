@@ -3,11 +3,13 @@
  * `widgets.report` (PRT-043, PRT-122), trimmed, with the order the user focused them in; `windows.list` and
  * `windows.state` read them (PRT-123), `windows.run` runs a command in one and `windows.check_widget` renders a widget
  * out of sight in one (PRT-124), through the kernel's window requests. A report also tells the kernel whether the window
- * has the focus (`k.windows.setFocus`), which notices and pushes follow.
+ * has the focus (`k.windows.setFocus`), which notices and pushes follow, and, in `omfp desktop`, which native window
+ * shows it (PRT-460), so that scripts find it among the window manager's.
  */
 
 import type {
   CheckWidgetParams,
+  DesktopWindow,
   RanInWindow,
   ReportWidgetsParams,
   RunInWindowParams,
@@ -53,6 +55,16 @@ function last(entries: readonly string[], max: number): string[] {
   return entries.slice(Math.max(0, entries.length - max)).map((entry) => clip(entry, MAX_ENTRY));
 }
 
+/** A window's native desktop window as the daemon keeps it (PRT-460): clipped, `null` when malformed or absent. */
+function nativeWindow(raw: unknown): DesktopWindow | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { host, pid, title } = raw as Record<string, unknown>;
+  if (typeof host !== "string" || typeof title !== "string" || typeof pid !== "number" || !Number.isInteger(pid)) {
+    return null;
+  }
+  return { host: clip(host, MAX_NAME), pid, title: clip(title, MAX_NAME) };
+}
+
 /** A report as the daemon keeps it (PRT-043, DMN-195, DMN-205). */
 function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
   const window = report.window;
@@ -73,6 +85,7 @@ function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
         ? null
         : {
             ...window,
+            desktop: nativeWindow(window.desktop),
             views: (window.views ?? []).slice(0, MAX_VIEWS).map((view) => ({
               ...view,
               title: clip(view.title, MAX_NAME),
@@ -123,6 +136,7 @@ function summary(window: Window): WindowSummary {
     focused: state.focused ?? false,
     activeView: state.activeView ?? null,
     errors: errorCount(window),
+    desktop: state.desktop ?? null,
   };
 }
 
@@ -136,6 +150,7 @@ function full(window: Window): WindowState {
     focused: state.focused ?? false,
     activeView: state.activeView ?? null,
     defaultView: state.defaultView ?? null,
+    desktop: state.desktop ?? null,
     views: state.views ?? [],
     commands: state.commands ?? [],
     fileErrors: window.report.fileErrors ?? [],

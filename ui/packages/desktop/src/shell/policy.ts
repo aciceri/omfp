@@ -1,7 +1,7 @@
 /**
  * What the desktop window decides, without Electron: the URLs it opens (UI-214, PRT-002), where its page may go
  * (DMN-182, UI-678), new windows (UI-047), downloads (UI-791), permissions, its settings (UI-1100), the page zoom
- * (UI-281, UI-283), and the page saying why the local daemon did not start (UI-1004).
+ * (UI-281, UI-283), the page saying why the local daemon did not start (UI-1004), and the windows' titles (UI-1110).
  */
 
 import { existsSync } from "node:fs";
@@ -31,6 +31,15 @@ export function connectBase(connect: string): string {
   url.search = "";
   if (!url.pathname.endsWith("/")) url.pathname = `${url.pathname}/`;
   return url.href;
+}
+
+/**
+ * The title of the `number`th window of the process (UI-1110), from 1: readable, and with the process id unique on the
+ * machine, so that scripts find a daemon's window among the window manager's (PRT-460). On Wayland the `app_id` is the
+ * process's (`app.setDesktopName`), the same for every window, so the title is what tells them apart.
+ */
+export function windowTitle(number: number): string {
+  return `omfp · ${number}`;
 }
 
 /** A fragment value percent-encoded as `encodeURIComponent` does, and `!'()*` too. */

@@ -113,6 +113,8 @@ describe("the window state", () => {
         { id: "work", title: "Work", source: "views_json", widgets: ["omfp:chat", "omfp:workspace"] },
       ],
       commands: [],
+      // A browser tab has no native desktop window (UI-1110).
+      desktop: null,
     });
 
     test.request("w1", { kind: "run_command", command: "view", args: ["ops"] });
@@ -142,6 +144,7 @@ describe("the window state", () => {
       defaultView: null,
       views: [],
       commands: [],
+      desktop: null,
     });
   });
 });

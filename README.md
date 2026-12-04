@@ -35,7 +35,9 @@ data.*
   Threads share the directory; its contents remain ordinary files.
 - **One daemon, many windows.** A local headless daemon keeps the work running.
   Connect from a browser, phone or desktop app, and open as many windows as the
-  workflow needs.
+  workflow needs. The daemon is not meant to face the internet: reach it
+  through a VPN, an SSH tunnel or an authenticating proxy
+  ([remote access](https://omfp.dev/docs/humans/security/)).
 - **Bring your subscription.** Works with your ChatGPT or Claude plan, or any
   API key pi supports.
 - **Small core, explicit primitives.** omfp defines threads and how widgets

@@ -7,6 +7,12 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- `agents.model` and `agents.thinkingLevel` in `ctx.settings` set the model (`"<provider>/<id>"`) and thinking level
+  new threads start with, in the user's `init.ts` for every workspace or in a workspace's `.omfp/init.ts` for that
+  one. A thread keeps what it was created with; a model or level chosen for the thread itself still wins.
+
 ## 0.5.0 — 2026-12-04
 
 ### Added

@@ -146,3 +146,32 @@ test("a child given a model but no effort keeps its parent's thinking level", as
   );
   expect(lastReply(user.model.thread(parentId)?.state)).toContain("thought at high");
 });
+
+// spec: DMN-1362
+test("a child of a parent without a stored choice takes the workspace's agents.thinkingLevel", async () => {
+  const { test } = await started({
+    threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+    workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+    model: MODEL,
+    timing: { deadlineMs: 10_000, heartbeatMs: 1_000, maxRestarts: 0, restartWindowMs: 60_000 },
+  });
+  const user = connect(test);
+  user.subscribe(INDEX_TOPIC);
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces;
+  if (workspace === undefined) throw new Error("no workspace");
+  // Created before the setting: the parent stores no choice of its own.
+  const parent = await user.call("threads.create", { workspace: { id: workspace.id } });
+  const folder = test.workspaces[0] ?? "";
+  mkdirSync(join(folder, ".omfp"), { recursive: true });
+  writeFileSync(
+    join(folder, ".omfp", "init.ts"),
+    `export default (ctx) => { ctx.settings({ agents: { thinkingLevel: "low" } }); };`,
+  );
+  await user.call("workspaces.reload_init", { workspaceId: workspace.id });
+  user.subscribe(threadTopic(parent.id));
+  await user.call("thread.prompt", { threadId: parent.id, text: "spawn plain" });
+  await until(user, "the parent to read the result", (model) =>
+    lastReply(model.thread(parent.id)?.state).startsWith("parent saw:"),
+  );
+  expect(lastReply(user.model.thread(parent.id)?.state)).toContain("thought at low");
+});

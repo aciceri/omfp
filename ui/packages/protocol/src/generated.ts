@@ -141,6 +141,12 @@ export type AgentsSettings = {
    */
   maxDepth?: number | null;
   /**
+   * The model new threads start with, `<provider>/<id>` (DMN-1362): stored with each thread when it is created, unless
+   * it is created with a model of its own or is a child taking its parent's. Absent: the daemon's `--model`. Existing
+   * threads keep theirs.
+   */
+  model?: string | null;
+  /**
    * How pi delivers queued steers and follow-ups (DMN-1361). Read when a thread's host starts; a change restarts idle
    * threads.
    */
@@ -151,6 +157,11 @@ export type AgentsSettings = {
   retry?: AgentRetrySettings | null;
   /** The subagents' `budget` (AGT-467). */
   subagents?: AgentSubagentsSettings | null;
+  /**
+   * The thinking level new threads start with (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; DMN-1362),
+   * stored with each thread as `model` is.
+   */
+  thinkingLevel?: string | null;
 };
 
 /** `"all"`: no bound on the threads a window keeps (UI-996). */

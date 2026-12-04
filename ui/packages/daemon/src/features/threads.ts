@@ -41,7 +41,7 @@ import { checkToolList } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
-import { createdChoice, rememberCreatedChoice } from "./auth/models.ts";
+import { createdChoice, creationAgents, rememberCreatedChoice, rememberWorkspaceChoice } from "./auth/models.ts";
 import { recordPrompt } from "./history.ts";
 import { installAgentMethods } from "./threads/agent.ts";
 import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts";
@@ -261,6 +261,8 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       throw error;
     }
   }
+  // Read before the thread exists, so its host never starts without the workspace's defaults (DMN-1362).
+  const agents = await creationAgents(k, workspaceId, call.principal);
   const thread = k.threads.create({
     workspaceId,
     ...(title === "" ? {} : { title }),
@@ -276,6 +278,8 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
   // Before its host starts: the host applies it, so the first prompt runs on the chosen model.
   rememberCreatedChoice(k, thread.id, choice);
+  // What the call left unset: the workspace's default model and thinking level, kept with the thread (DMN-1362).
+  rememberWorkspaceChoice(k, thread.id, agents);
   if (text !== "" || images !== undefined) {
     try {
       await thread.start();

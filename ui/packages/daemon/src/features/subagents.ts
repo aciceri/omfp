@@ -2,7 +2,7 @@
  * Subagents as child threads (#396, AGT-380..AGT-385, AGT-420..AGT-425). A `task` call of a thread's agent
  * (`subagents.start`, `pi/features/subagents/tools.ts`) creates one child thread per task: a normal thread of the
  * parent's workspace, one level deeper (`agents.maxDepth`), with the parent's approval mode, the item's or its agent
- * kind's model (else the parent's), its agent kind's prompt and tools (`ThreadInit.agent`, stored here, so a restarted
+ * kind's model (else the parent's, else the workspace's `agents.model`, DMN-1362), its agent kind's prompt and tools (`ThreadInit.agent`, stored here, so a restarted
  * host runs the same), the topmost parent's `local://` folder, read-only for windows unless the item asks for an
  * interactive one. Its task is its first prompt. An item's `effort` is its thinking level (AGT-468); its `budget` caps
  * its model requests softly (AGT-467): at the workspace's `agents.subagents.budgetNoticePercent` of it (100) a request
@@ -53,7 +53,13 @@ import {
 import { RpcFailure } from "../rpc.ts";
 import { lastAssistantText, SettledTimes, WaitCancels } from "./agents/wait.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
-import { copyStoredChoice, rememberCreatedChoice, rememberCreatedThinking } from "./auth/models.ts";
+import {
+  copyStoredChoice,
+  creationAgents,
+  rememberCreatedChoice,
+  rememberCreatedThinking,
+  rememberWorkspaceChoice,
+} from "./auth/models.ts";
 import { agentJobsOf } from "./jobs.ts";
 import { hasPendingWork } from "./lifecycle.ts";
 import { resumedAtStart } from "./threads/interrupted.ts";
@@ -329,6 +335,12 @@ class Subagents {
     const toolCallId = params.string("toolCallId");
     const tasks = params.raw("tasks");
     if (!Array.isArray(tasks) || tasks.length === 0) throw params.invalid("`tasks` must be a non-empty array");
+    // The default model of children whose parent has no choice stored (DMN-1362); read before the parent is checked,
+    // so nothing happens to it between the check and its children.
+    const agents = await creationAgents(this.k, this.k.threads.require(caller).row.workspaceId, {
+      kind: "agent",
+      threadId: caller,
+    });
     const parent = this.k.threads.require(caller);
     checkChildDepth(parent);
     const mode = approvalMode(this.k, parent.id);
@@ -345,6 +357,8 @@ class Subagents {
       copyStoredChoice(this.k, parent.id, thread.id);
       if (item.model !== undefined) rememberCreatedChoice(this.k, thread.id, item.model);
       if (item.effort !== undefined) rememberCreatedThinking(this.k, thread.id, item.effort);
+      // A parent that never had a choice stored (created before `agents.model`): the workspace's default (DMN-1362).
+      rememberWorkspaceChoice(this.k, thread.id, agents);
       const child: Child = {
         threadId: thread.id,
         parentId: parent.id,

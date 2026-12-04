@@ -47,6 +47,7 @@ import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.
 import { RpcFailure } from "../../rpc.ts";
 import { tracer } from "../../telemetry/signals.ts";
 import { isApprovalMode, rememberApprovalMode } from "../approvals.ts";
+import { agentsNow, rememberWorkspaceChoice } from "../auth/models.ts";
 import { admitMessage, threadTools } from "../threads.ts";
 import type { Clock } from "./clock.ts";
 import { latestBetween, nextAfter, parseSchedule, type Schedule } from "./cron.ts";
@@ -852,6 +853,8 @@ export class DeclaredJobs {
       // A disposable thread (DMN-1403) goes once the run settled; the run keeps its id.
       ...(prompt.ephemeral === true && !reuse && { ephemeral: true }),
     });
+    // A new thread takes the workspace's default model, unless the job sets its own later (DMN-1362).
+    if (created) rememberWorkspaceChoice(this.#k, thread.id, agentsNow(this.#k, space.id));
     const started: RunInfo = { ...run, threadId: thread.id };
     const outcome = this.#follow(thread);
     const span = tracer().startSpan("job", {

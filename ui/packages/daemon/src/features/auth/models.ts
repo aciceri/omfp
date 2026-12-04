@@ -4,12 +4,14 @@
  * the host applied is stored (only what was set: a thread never set keeps following the daemon's default model) in the
  * table `thread_models`, which the host reads back when it starts (`models.thread_choice`, its own thread only), so a
  * thread keeps its choice across restarts. `threads.create`'s `model` and `thinkingLevel` are stored the same way
- * before the new thread's host starts (`createdChoice`, `rememberCreatedChoice`), so its first prompt uses them.
+ * before the new thread's host starts (`createdChoice`, `rememberCreatedChoice`), so its first prompt uses them; what
+ * the call leaves unset comes from the workspace's `agents.model` and `agents.thinkingLevel` (`rememberWorkspaceChoice`,
+ * DMN-1362), stored the same way, so a later change of those settings leaves the thread as it is.
  */
 
 import { join } from "node:path";
-import type { AvailableModels, Empty } from "@omfp/protocol";
-import type { KernelContext } from "../../kernel/context.ts";
+import type { AgentsSettings, AvailableModels, Empty } from "@omfp/protocol";
+import type { KernelContext, Principal } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import { LONG_CALL_DEADLINE_MS } from "../../kernel/threads.ts";
 import {
@@ -21,6 +23,7 @@ import {
 } from "../../pi/features/models.ts";
 import { createModelRuntime } from "../../pi/models.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { type DeclaredSettings, mergeSettings } from "../../workspace/settings.ts";
 
 const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS thread_models (
@@ -66,6 +69,57 @@ export function rememberCreatedChoice(k: KernelContext, threadId: string, choice
        ON CONFLICT (thread_id) DO UPDATE SET provider = ?2, model_id = ?3, thinking_level = COALESCE(?4, thinking_level)`,
     )
     .run(threadId, choice.provider ?? null, choice.modelId ?? null, choice.thinkingLevel ?? null);
+}
+
+/**
+ * The `agents` settings a thread created now in workspace `workspaceId` takes its default model from (DMN-1362), as
+ * known without waiting: its workspace's while that host runs, else the user's init file's (all a workspace just made
+ * declares).
+ */
+export function agentsNow(k: KernelContext, workspaceId: string): AgentsSettings | undefined {
+  const workspace = k.workspaces.get(workspaceId);
+  const registry = workspace?.host.state === "running" ? workspace.registry : k.user.registry;
+  return registry.settings.reduce<DeclaredSettings>((all, { declared }) => mergeSettings(all, declared), {}).agents;
+}
+
+/**
+ * {@link agentsNow} for a thread `principal` creates: a window or an agent first waits for the workspace's host (and
+ * the user's), so a daemon just started takes the workspace's own settings. Plugin code (`ctx.call` of a workspace or
+ * the user host) never waits: its own host's start may be what awaits this call.
+ */
+export async function creationAgents(
+  k: KernelContext,
+  workspaceId: string,
+  principal: Principal,
+): Promise<AgentsSettings | undefined> {
+  if (principal.kind === "window" || principal.kind === "agent") {
+    await k.workspaces.get(workspaceId)?.started();
+    await k.user.ready();
+  }
+  return agentsNow(k, workspaceId);
+}
+
+/**
+ * Fills in the choice of thread `threadId`, just created, from its workspace's `agents.model` and
+ * `agents.thinkingLevel` (DMN-1362), where neither the creating call nor its parent gave one: what is stored stays.
+ */
+export function rememberWorkspaceChoice(k: KernelContext, threadId: string, agents: AgentsSettings | undefined): void {
+  const model = agents?.model ?? undefined;
+  const level = agents?.thinkingLevel ?? undefined;
+  if (model === undefined && level === undefined) return;
+  const slash = model?.indexOf("/") ?? -1;
+  const provider = model === undefined ? null : model.slice(0, slash);
+  const modelId = model === undefined ? null : model.slice(slash + 1);
+  // The provider and the id go together: either both stored ones stay, or both of the workspace's are taken.
+  k.store.db
+    .query(
+      `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (thread_id) DO UPDATE SET
+         provider = CASE WHEN model_id IS NULL THEN ?2 ELSE provider END,
+         model_id = COALESCE(model_id, ?3),
+         thinking_level = COALESCE(thinking_level, ?4)`,
+    )
+    .run(threadId, provider, modelId, level ?? null);
 }
 
 /** Gives thread `to`, just created, the stored choice of thread `from`, if any: a child runs its creator's model. */

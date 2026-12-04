@@ -183,6 +183,11 @@ export class WorkspaceRuntime {
     );
   }
 
+  /** Resolves once its host runs, started first when needed, or failed to start (logged by the host). */
+  async started(): Promise<void> {
+    await this.#running().catch(() => {});
+  }
+
   /** The methods it defines now (`init.ts`, evals), by name. */
   methods(): string[] {
     return [...this.#methods];

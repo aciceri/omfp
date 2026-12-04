@@ -247,6 +247,31 @@ test("a prompt job's settings apply to the thread it makes; a thread that cannot
   });
 });
 
+// spec: DMN-1362
+test("a prompt job's new thread takes the workspace's agents.model; a reused one keeps its choice", async () => {
+  const s = await setup({ workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url) });
+  const workspace = s.k.workspaces.require(s.workspaceId);
+  await workspace.eval({
+    code: 'ctx.settings({ agents: { model: "openai/job-model", thinkingLevel: "low" } });',
+    name: "model",
+  });
+  const stored = (threadId: string | null | undefined) =>
+    s.k.store.db
+      .query(
+        "SELECT provider, model_id AS modelId, thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?",
+      )
+      .get(threadId ?? "");
+  s.declared.apply(s.workspaceId, registry({ daily: job({ prompt: { text: "standup", thread: "reuse" } }) }));
+  const first = await s.declared.run(s.workspaceId, "daily", { kind: "user" });
+  expect(stored(first.threadId)).toEqual({ provider: "openai", modelId: "job-model", thinkingLevel: "low" });
+  await untilLog(s.log, "the first run", (state) => view(state, "daily").lastRun?.id === first.id);
+  await workspace.eval({ code: 'ctx.settings({ agents: { model: "openai/later" } });', name: "model" });
+  const second = await s.declared.run(s.workspaceId, "daily", { kind: "user" });
+  expect(second.threadId).toBe(first.threadId);
+  expect(stored(second.threadId)).toEqual({ provider: "openai", modelId: "job-model", thinkingLevel: "low" });
+  await untilLog(s.log, "the second run", (state) => view(state, "daily").lastRun?.id === second.id);
+});
+
 // spec: DMN-1320
 test("a prompt job's tools are its new thread's list; a reused thread with another list makes way", async () => {
   const s = await setup();

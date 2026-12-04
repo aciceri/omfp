@@ -303,6 +303,129 @@ test("agents.queue takes how pi delivers queued steers and follow-ups, merged ke
   expect(mergeSettings(merged, checkSettings({ agents: { queue: null } })).agents?.queue).toBeUndefined();
 });
 
+// spec: DMN-1362
+test("agents.model takes provider/id and agents.thinkingLevel one of pi's levels; null restores the default", () => {
+  expect(() => checkSettings({ agents: { model: "claude" } })).toThrow('`agents.model` must be "<provider>/<id>"');
+  expect(() => checkSettings({ agents: { model: "anthropic/" } })).toThrow("`agents.model`");
+  expect(() => checkSettings({ agents: { model: 5 } })).toThrow("`agents.model`");
+  expect(() => checkSettings({ agents: { thinkingLevel: "loud" } })).toThrow("`agents.thinkingLevel` must be one of");
+  const user = checkSettings({ agents: { model: "anthropic/claude-opus-5-5", thinkingLevel: "low" } });
+  expect(user).toEqual({ agents: { model: "anthropic/claude-opus-5-5", thinkingLevel: "low" } });
+  expect(mergeSettings(user, checkSettings({ agents: { model: "openai/gpt-x", thinkingLevel: null } }))).toEqual({
+    agents: { model: "openai/gpt-x" },
+  });
+  // Not read when a thread's host starts: a change restarts nothing.
+  expect(hostSettings(user.agents)).toEqual(hostSettings(undefined));
+});
+
+/** The model and thinking level stored for thread `threadId`, `undefined` for none. */
+function storedChoice(kernel: KernelContext, threadId: string): unknown {
+  return (
+    kernel.store.db
+      .query(
+        "SELECT provider, model_id AS modelId, thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?",
+      )
+      .get(threadId) ?? undefined
+  );
+}
+
+// spec: DMN-1362, DMN-1204
+test("new threads store their workspace's agents.model and thinkingLevel; existing threads keep theirs", async () => {
+  const { dir, userInit } = configDir(
+    `export default (ctx) => { ctx.settings({ agents: { model: "anthropic/user-model", thinkingLevel: "low" } }); };`,
+  );
+  const { test: daemon, kernel } = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
+  const user = client(daemon);
+  const [alpha, beta] = await workspaceIds(user);
+  if (alpha === undefined || beta === undefined) throw new Error("no workspaces");
+  const alphaInit = join(daemon.workspaces[0] ?? "", ".omfp", "init.ts");
+  mkdirSync(join(daemon.workspaces[0] ?? "", ".omfp"));
+  writeFileSync(alphaInit, `export default (ctx) => { ctx.settings({ agents: { model: "openai/alpha-model" } }); };`);
+  await user.call("workspaces.reload_init", {});
+
+  const inBeta = await user.call("threads.create", { workspace: { id: beta } });
+  expect(storedChoice(kernel, inBeta.id)).toEqual({
+    provider: "anthropic",
+    modelId: "user-model",
+    thinkingLevel: "low",
+  });
+  const inAlpha = await user.call("threads.create", { workspace: { id: alpha }, thinkingLevel: "high" });
+  // The call's own thinking level wins; the workspace's model is over the user's.
+  expect(storedChoice(kernel, inAlpha.id)).toEqual({
+    provider: "openai",
+    modelId: "alpha-model",
+    thinkingLevel: "high",
+  });
+
+  writeFileSync(alphaInit, `export default (ctx) => { ctx.settings({ agents: { model: "openai/other" } }); };`);
+  await user.call("workspaces.reload_init", { workspaceId: alpha });
+  expect(storedChoice(kernel, inAlpha.id)).toEqual({
+    provider: "openai",
+    modelId: "alpha-model",
+    thinkingLevel: "high",
+  });
+  const later = await user.call("threads.create", { workspace: { id: alpha } });
+  expect(storedChoice(kernel, later.id)).toEqual({ provider: "openai", modelId: "other", thinkingLevel: "low" });
+
+  // Without the settings, nothing is stored: the thread follows the daemon's model.
+  rmSync(alphaInit);
+  writeFileSync(userInit, "export default () => {};");
+  await user.call("workspaces.reload_init", {});
+  const plain = await user.call("threads.create", { workspace: { id: alpha } });
+  expect(storedChoice(kernel, plain.id)).toBeUndefined();
+});
+
+// spec: DMN-1362
+test("a thread made with its new workspace stores the user's agents.model", async () => {
+  const { dir, userInit } = configDir(
+    `export default (ctx) => { ctx.settings({ agents: { model: "anthropic/user-model" } }); };`,
+  );
+  const root = mkdtempSync(join(tmpdir(), "omfp-model-root-"));
+  folders.push(root);
+  const { test: daemon, kernel } = await started({
+    configDir: dir,
+    userInit,
+    home: root,
+    workspaceHost: WORKSPACE_HOST,
+  });
+  const user = client(daemon);
+  const thread = await user.call("threads.create", { workspace: { new: { name: "fresh" } } });
+  expect(storedChoice(kernel, thread.id)).toEqual({
+    provider: "anthropic",
+    modelId: "user-model",
+    thinkingLevel: null,
+  });
+});
+
+// spec: DMN-1362
+test("an init file awaiting threads.create in its own workspace while it loads does not wait for itself", async () => {
+  const { dir, userInit } = configDir(
+    `export default (ctx) => { ctx.settings({ agents: { model: "anthropic/user-model" } }); };`,
+  );
+  const first = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST });
+  mkdirSync(join(first.test.workspaces[0] ?? "", ".omfp"));
+  writeFileSync(
+    join(first.test.workspaces[0] ?? "", ".omfp", "init.ts"),
+    [
+      "export default async (ctx) => {",
+      '  ctx.settings({ agents: { model: "openai/alpha-model" } });',
+      '  await ctx.call("threads.create", { workspace: { id: ctx.omfp.workspaceId }, title: "from init" });',
+      "};",
+    ].join("\n"),
+  );
+  await first.test.stop();
+  // The daemon starts the workspace's host, whose init file waits for the thread: a call waiting for that start would
+  // only end with the host killed at its deadline.
+  const { test: daemon } = await started({ configDir: dir, userInit, workspaceHost: WORKSPACE_HOST }, first.test);
+  const user = client(daemon);
+  const [alpha] = await workspaceIds(user);
+  user.subscribe(INDEX_TOPIC);
+  const made = until(user, "the thread of the init file", (model) =>
+    [...model.index.threads.values()].some((thread) => thread.workspaceId === alpha && thread.title === "from init"),
+  );
+  await within("the thread of the init file", made, () => "", 1_500);
+});
+
 // spec: DMN-1209
 test("agents.jobs and agents.subagents take whole-number knobs, no switch, merged key by key", () => {
   expect(() => checkSettings({ agents: { jobs: true } })).toThrow("`agents.jobs` must be an object");

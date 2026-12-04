@@ -4,7 +4,7 @@
  * (UI-1133), over a fake client.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ViewsState } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -24,6 +24,7 @@ import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { hiddenIn } from "../../src/vm/hidden-tabs.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
+import { installResizeObserver, resize } from "../support/resize.ts";
 
 afterEach(() => {
   cleanup();
@@ -446,6 +447,82 @@ describe("hidden tabs come back", () => {
     await act(() => running);
     expect(answer).toMatchObject({ kind: "not_run", reason: "unknown" });
     expect(pings).toEqual([]);
+  });
+
+  // spec: UI-1132
+  test("competing windows.run recoveries take turns, so neither pauses the other's widget", async () => {
+    const three = {
+      ...DECLARED,
+      views: {
+        ...DECLARED.views,
+        work: {
+          ...WORK,
+          layout: [
+            ...WORK.layout.slice(0, 3),
+            ["tabs", { id: "side" }, "omfp:workspace", ["omfp:slow", { title: "Slow" }], "omfp:todos"],
+          ],
+        },
+      },
+    };
+    const test = setup({ manifest: three });
+    const answers: unknown[] = [];
+    let both: Promise<unknown> = Promise.resolve();
+    act(() => {
+      both = Promise.all([
+        runRequested(test.host, "slow.ping", ["f"], 2000).then((answer) => answers.push(answer)),
+        runRequested(test.host, "todos.ping", ["g"], 2000).then((answer) => answers.push(answer)),
+      ]);
+    });
+    test.flush();
+    await waitFor(() => expect(tab("Slow").getAttribute("aria-selected")).toBe("true"));
+    // `omfp:slow` registers its command late: the second recovery waits for the first rather than select its tab.
+    act(() => openGate());
+    await act(() => both);
+    expect(answers).toEqual([
+      { kind: "ran", command: "slow.ping" },
+      { kind: "ran", command: "todos.ping" },
+    ]);
+    expect(pings).toEqual([["slow", "f"], ["g"]]);
+    expect(tab("Todos").getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+describe("on a phone", () => {
+  let restore = () => {};
+  beforeEach(() => {
+    restore = installResizeObserver();
+  });
+  afterEach(() => restore());
+
+  // spec: UI-1132, UI-204
+  test("windows.run selects the cell tab and the tab around a widget in a column shown as tabs", async () => {
+    const column = {
+      ...DECLARED,
+      views: {
+        ...DECLARED.views,
+        work: {
+          ...WORK,
+          layout: [
+            ...WORK.layout.slice(0, 3),
+            ["col", {}, "omfp:workspace", ["tabs", { id: "side" }, "omfp:changes", "omfp:todos"]],
+          ],
+        },
+      },
+    };
+    const test = setup({ manifest: column });
+    resize(screen.getByTestId("app"), 390);
+    expect(screen.getByTestId("app").dataset.layout).toBe("mobile");
+    const cells = () => [...document.querySelectorAll<HTMLElement>('[data-testid="cell-tab"]')];
+    expect(cells().find((cell) => cell.getAttribute("aria-selected") === "true")?.dataset.index).toBe("0");
+    let answer: unknown;
+    await act(async () => {
+      answer = await runRequested(test.host, "todos.ping", ["h"], 2000);
+    });
+    expect(answer).toEqual({ kind: "ran", command: "todos.ping" });
+    expect(pings).toEqual([["h"]]);
+    expect(cells().find((cell) => cell.getAttribute("aria-selected") === "true")?.dataset.index).toBe("1");
+    expect(tab("Todos").getAttribute("aria-selected")).toBe("true");
+    expect(test.host.window.get(REVEAL_WIDGET)).toBeUndefined();
   });
 });
 

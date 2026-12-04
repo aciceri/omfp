@@ -44,15 +44,15 @@ import {
   type Area,
   chatCell,
   childKeys,
-  containsProvider,
   containsWidget,
   FILE_WIDGET,
   fileProps,
-  hasMainSlot,
+  holdsChat,
   keysAt,
   type LayoutTree,
   MAIN_SLOT,
   nodeAtKeys,
+  tabbedOnPhone,
   tabsHold,
   widgetsIn,
 } from "./layout.ts";
@@ -211,13 +211,15 @@ function Node({ tree, path, scope }: { tree: LayoutTree; path: string; scope: Sc
  * view's (`workspaceId`), whose widget floats instead (UI-741). `tabs` are the container's own children with their tab
  * ids, `show` shows hidden ones again. The request stays until the innermost container holding the widget selected its
  * tab, which then drops it: a container inside a tab not selected (its effects paused) or hidden (not mounted) selects
- * its own once the outer one showed it, so every tab around the widget ends up selected.
+ * its own once the outer one showed it, so every tab around the widget ends up selected. On a `phone` the cells shown
+ * as tabs take part (`useRevealCell`).
  */
 function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean }>(
   tabs: readonly T[],
   select: (id: string) => void,
   show: (tabs: readonly T[]) => void,
   workspaceId: string | undefined,
+  phone: boolean,
 ): void {
   const [request, setRequest] = useWindowState(REVEAL_WIDGET);
   const ours = request?.workspaceId === undefined || request.workspaceId === workspaceId;
@@ -228,7 +230,7 @@ function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean
   const target = found?.id;
   // A boolean, not the tab: its object is new at every render.
   const hidden = found?.hidden === true;
-  const innermost = request !== undefined && found !== undefined && !tabsHold(found.child, [request.reference]);
+  const innermost = request !== undefined && found !== undefined && !tabsHold(found.child, [request.reference], phone);
   useEffect(() => {
     const tab = latest.current.found;
     if (request !== undefined && target !== undefined) {
@@ -241,6 +243,42 @@ function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean
       }
     }
   }, [request, target, hidden, ours, innermost, setRequest]);
+}
+
+/**
+ * On a phone, picks the cell shown as a tab (UI-204) that holds the widget of the window's latest reveal request, as
+ * `useRevealTab` selects a tab, and drops the request when no container inside that cell holds the widget (UI-274,
+ * UI-1132). `tabbed` says whether this row or column shows its cells as tabs, `choices` the cells it may show.
+ */
+function useRevealCell(
+  tree: Exclude<LayoutTree, { kind: "widget" }>,
+  tabbed: boolean,
+  choices: readonly number[],
+  pick: (index: number) => void,
+  workspaceId: string | undefined,
+): void {
+  const [request, setRequest] = useWindowState(REVEAL_WIDGET);
+  const ours = request?.workspaceId === undefined || request.workspaceId === workspaceId;
+  const index =
+    !tabbed || request === undefined
+      ? -1
+      : tree.children.findIndex((child) => containsWidget(child, [request.reference]));
+  const child = tree.children[index];
+  const innermost = request !== undefined && child !== undefined && !tabsHold(child, [request.reference], true);
+  const target = choices.includes(index) ? index : undefined;
+  const latest = useRef(pick);
+  latest.current = pick;
+  useEffect(() => {
+    if (request === undefined || index === -1) {
+      return;
+    }
+    if (target !== undefined) {
+      latest.current(target);
+    }
+    if (ours && innermost) {
+      setRequest((current) => (current === request ? undefined : current));
+    }
+  }, [request, index, target, ours, innermost, setRequest]);
 }
 
 /**
@@ -487,7 +525,7 @@ function TabsNode({
     }
   }, [emptied]);
   const opened = main ? openedTabs(files) : [];
-  useRevealTab(own, select, show, scope.workspaceId);
+  useRevealTab(own, select, show, scope.workspaceId, scope.area !== undefined);
   useRevealSide(tree, own, scope);
   const ids = [...shown.map(({ id }) => id), ...opened.map(({ id }) => id)];
   const selected = chosen !== undefined && ids.includes(chosen) ? chosen : ids[0];
@@ -645,11 +683,6 @@ function TabsNode({
   );
 }
 
-/** Whether `tree` holds the conversation (the `main` slot or a widget providing `chat`, UI-906). */
-function holdsChat(tree: LayoutTree): boolean {
-  return hasMainSlot(tree) || containsProvider(tree, "chat");
-}
-
 /** Widgets as tall as their content in a `col` (styles.css), which a splitter cannot resize. */
 const FIXED_WIDGETS = ["omfp:header"];
 
@@ -701,11 +734,12 @@ function Cells({
   const grow = (index: number) => (shown === undefined || fixed(index) ? undefined : (shown[index] ?? 1) * scale);
   // Every `row` is tabs on a phone, and a `col` without the conversation (a header over the chat stays stacked).
   const boxes = tree.kind === "col" && !holdsChat(tree);
-  const tabbed = phone && (tree.kind === "row" || boxes);
+  const tabbed = phone && tabbedOnPhone(tree);
   const chat = tabbed && path === "0" ? chatCell(tree) : undefined;
   const choices = chat === undefined ? indices : area === "chat" ? [chat] : indices.filter((index) => index !== chat);
   const [picked, setPicked] = useState<number>();
   const selected = picked !== undefined && choices.includes(picked) ? picked : (choices[0] ?? 0);
+  useRevealCell(tree, tabbed, choices, setPicked, scope.workspaceId);
   // `g t` / `g T` step these tabs too (UI-095); the marker sits in the tabs container while there is one.
   const anchor = useRef<HTMLSpanElement>(null);
   useTabSteps(anchor, choices.map(String), String(selected), (id) => setPicked(Number(id)));

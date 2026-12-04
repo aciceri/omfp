@@ -125,7 +125,8 @@ The version's section is also the source of the GitHub release notes.
   the selected one of its tab bar (a file tab selected over it, for instance): the window selects the tab,
   waits for the widget to register the command and runs it. If the window shows another workspace, thread or view
   meanwhile, it answers `unknown` rather than run the command there.
-- Revealing a widget in a tab not selected inside another tab not selected selects both, not only the outer one.
+- Revealing a widget in a tab not selected inside another tab not selected selects both, not only the outer one; on
+  a phone it also picks the cell tab of a row or column holding it.
 - Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
   often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
   stays silent until the voice answers you, and the live panel no longer shows it speaking meanwhile. Its words are

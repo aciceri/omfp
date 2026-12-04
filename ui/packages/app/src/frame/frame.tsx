@@ -350,6 +350,7 @@ export function Frame({
               <FloatingWidgets panels={views.panels} workspaceId={workspaceId} views={state} registry={registry} />
               <RevealedWidget
                 view={view}
+                phone={breakpoint === "mobile"}
                 panels={views.panels}
                 workspaceId={workspaceId}
                 views={state}

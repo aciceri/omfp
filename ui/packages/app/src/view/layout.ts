@@ -107,13 +107,26 @@ export function containsWidget(tree: LayoutTree, names: readonly string[]): bool
 
 /**
  * Whether a `tabs` container of `tree` (`tree` itself included) holds a widget of `names`: a reveal of it is done only
- * once that container selected the tab holding it (UI-274).
+ * once that container selected the tab holding it (UI-274). On a `phone` the rows and columns shown as tabs
+ * ({@link tabbedOnPhone}) count as such containers too.
  */
-export function tabsHold(tree: LayoutTree, names: readonly string[]): boolean {
+export function tabsHold(tree: LayoutTree, names: readonly string[], phone = false): boolean {
   if (tree.kind === "widget") {
     return false;
   }
-  return tree.kind === "tabs" ? containsWidget(tree, names) : tree.children.some((child) => tabsHold(child, names));
+  return tree.kind === "tabs" || (phone && tabbedOnPhone(tree))
+    ? containsWidget(tree, names)
+    : tree.children.some((child) => tabsHold(child, names, phone));
+}
+
+/** Whether a phone shows the cells of `tree` as tabs (UI-204): a `row`, or a `col` not holding the conversation. */
+export function tabbedOnPhone(tree: LayoutTree): boolean {
+  return tree.kind === "row" || (tree.kind === "col" && !holdsChat(tree));
+}
+
+/** Whether `tree` holds the conversation (the `main` slot or a widget providing `chat`, UI-906). */
+export function holdsChat(tree: LayoutTree): boolean {
+  return hasMainSlot(tree) || containsProvider(tree, "chat");
 }
 
 /**

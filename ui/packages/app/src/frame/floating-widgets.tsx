@@ -59,6 +59,8 @@ export function FloatingWidgets({ panels, workspaceId, views, registry }: Floati
 
 export interface RevealedWidgetProps extends FloatingWidgetsProps {
   readonly view: ResolvedView | undefined;
+  /** Whether the frame shows the view on a phone, its rows and columns as tabs (UI-204). */
+  readonly phone?: boolean | undefined;
 }
 
 /**
@@ -71,7 +73,14 @@ export interface RevealedWidgetProps extends FloatingWidgetsProps {
  * tab not selected or a declared tab this window closed running only once that tab shows (UI-274, UI-1132). A request
  * the shown view held is dropped once it no longer holds it (another view shows), so it never floats there.
  */
-export function RevealedWidget({ view, panels, workspaceId, views, registry }: RevealedWidgetProps): ReactNode {
+export function RevealedWidget({
+  view,
+  panels,
+  workspaceId,
+  views,
+  registry,
+  phone = false,
+}: RevealedWidgetProps): ReactNode {
   const app = useHost();
   const [request, setRequest] = useWindowState(REVEAL_WIDGET);
   const [, setOpened] = useWindowState(OPEN_FILES);
@@ -87,7 +96,8 @@ export function RevealedWidget({ view, panels, workspaceId, views, registry }: R
       panels.some((panel) => containsWidget(panel.tree, names)));
   // A tabs container holding it drops the request once every tab around the widget is selected (`useRevealTab`).
   const inTabs =
-    held && ((view !== undefined && tabsHold(view.tree, names)) || panels.some((panel) => tabsHold(panel.tree, names)));
+    held &&
+    ((view !== undefined && tabsHold(view.tree, names, phone)) || panels.some((panel) => tabsHold(panel.tree, names)));
   // The request the shown view held last: dropped rather than floated or opened when that view goes.
   const heldBy = useRef<RevealRequest | undefined>(undefined);
   const tab = !held && other === undefined && workspaceId !== undefined && view !== undefined && hasMainSlot(view.tree);

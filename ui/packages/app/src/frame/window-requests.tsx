@@ -115,7 +115,8 @@ function fromTabOutOfSight(
  * Runs the command `name` (an id or alias) with `args` in the global scope for an agent (UI-352): unknown, disabled,
  * a throw or rejection, or an error the command reported (the window's error list, an init file's error) is the
  * answer instead of `ran`. An unknown command of a widget of the shown view out of sight (a tab not selected, a declared
- * tab this window closed) selects that tab, showing it again, and runs once its widget registered it (UI-1132).
+ * tab this window closed) selects that tab, showing it again, and runs once its widget registered it (UI-1132); such
+ * recoveries take turns, each one's command run before the next one selects its tab.
  */
 export async function runRequested(
   host: OmfpHost,
@@ -123,23 +124,50 @@ export async function runRequested(
   args: readonly string[],
   waitMs = SHOW_WAIT_MS,
 ): Promise<WindowAnswer> {
-  const command = host.commands.resolve(name, [], args) ?? (await fromTabOutOfSight(host, name, args, waitMs));
-  if (command === undefined) {
-    const registered = host.commands.list();
-    const global = registered.find(
-      (candidate) =>
-        candidate.scope === undefined && (candidate.id === name || (candidate.aliases?.includes(name) ?? false)),
-    );
-    if (global !== undefined) {
-      return { kind: "not_run", reason: "disabled", message: text.disabled(global.id) };
-    }
-    const scoped = onlyScope(name, registered);
-    return {
-      kind: "not_run",
-      reason: "unknown",
-      message: scoped === undefined ? text.unknown(name) : text.scoped(name, scoped),
-    };
+  const command = host.commands.resolve(name, [], args);
+  if (command !== undefined) {
+    return runCommand(host, command, args);
   }
+  // Recoveries take turns: another one selecting its own tab meanwhile would pause this widget before it registered.
+  return takeTurn(host, async () => {
+    const recovered = host.commands.resolve(name, [], args) ?? (await fromTabOutOfSight(host, name, args, waitMs));
+    return recovered === undefined ? notRun(host, name) : runCommand(host, recovered, args);
+  });
+}
+
+/** The recoveries of each window's commands (UI-1132), one after the other: the last one queued. */
+const recoveries = new WeakMap<OmfpHost, Promise<unknown>>();
+
+/** Runs `task` once the recoveries `host` queued before ended. */
+function takeTurn(host: OmfpHost, task: () => Promise<WindowAnswer>): Promise<WindowAnswer> {
+  const turn = (recoveries.get(host) ?? Promise.resolve()).then(task);
+  recoveries.set(
+    host,
+    turn.catch(() => {}),
+  );
+  return turn;
+}
+
+/** The answer to a command `name` no registered command resolves: disabled, scoped elsewhere, or unknown. */
+function notRun(host: OmfpHost, name: string): WindowAnswer {
+  const registered = host.commands.list();
+  const global = registered.find(
+    (candidate) =>
+      candidate.scope === undefined && (candidate.id === name || (candidate.aliases?.includes(name) ?? false)),
+  );
+  if (global !== undefined) {
+    return { kind: "not_run", reason: "disabled", message: text.disabled(global.id) };
+  }
+  const scoped = onlyScope(name, registered);
+  return {
+    kind: "not_run",
+    reason: "unknown",
+    message: scoped === undefined ? text.unknown(name) : text.scoped(name, scoped),
+  };
+}
+
+/** Runs `command` with `args`: a throw or rejection, or an error it reported, is the answer instead of `ran`. */
+async function runCommand(host: OmfpHost, command: Command, args: readonly string[]): Promise<WindowAnswer> {
   const errors = host.window.get(ERRORS);
   const initErrors = host.init.getSnapshot().errors;
   try {

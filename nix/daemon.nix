@@ -4,9 +4,9 @@
 # tools run fd and ripgrep from PATH (never downloading them, PI_OFFLINE), omfp's `ast_grep`/`ast_edit` run ast-grep,
 # and its tools and the daemon run git: fd, ripgrep and ast-grep first on PATH, git, gh (`@omfp/flavor`'s `pr://`
 # and `issue://`) and jq (its JSON file reader) last, so the user's own win.
-# `bin/omfp` is the `omfp` command (ui/packages/desktop/src/cli.ts on Bun: `omfp daemon`, `omfp theme set`), the same
-# as the desktop package's, so the systemd unit and the home-manager module work with either package (ENV-066,
-# ENV-067); without Electron its `omfp desktop` and `omfp daemon --tray` fail saying so.
+# `bin/omfp` is the `omfp` command (ui/packages/desktop/src/cli.ts on Bun: `omfp daemon`, `omfp theme set`,
+# `omfp call`), the same as the desktop package's, so the systemd unit and the home-manager module work with either
+# package (ENV-066, ENV-067); without Electron its `omfp desktop` and `omfp daemon --tray` fail saying so.
 #
 # Not a `bun build --compile` executable: the daemon loads workspace and user init files at run time, rewriting their
 # `@omfp/…` imports to the daemon's own source files, which a compiled executable does not have on disk.

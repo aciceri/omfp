@@ -55,6 +55,9 @@ export async function resolveTarget(options: { daemon?: string; token?: string; 
   return { url, token: options.token ?? readToken(options.dataDir ?? defaultDataDir()) };
 }
 
+/** The error a method answered (`ok: false`), as opposed to a connection that failed or ended before its answer. */
+export class MethodError extends Error {}
+
 /** A frame from the daemon, as JSON. */
 export type Frame = Record<string, unknown>;
 
@@ -80,7 +83,7 @@ export class Connection {
         const waiting = this.#waiting.get(frame.id);
         this.#waiting.delete(frame.id);
         if (frame.ok === true) waiting?.resolve(frame.result);
-        else waiting?.reject(new Error(describeError(frame.error)));
+        else waiting?.reject(new MethodError(describeError(frame.error)));
         return;
       }
       for (const listener of this.#frames) listener(frame);

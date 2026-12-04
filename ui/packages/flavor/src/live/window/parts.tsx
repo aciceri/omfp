@@ -2,9 +2,9 @@
  * Live voice in the chat (UI-180..UI-186), as a composer part (`omfp.composer`): the composer's mic button and the live
  * panel above the composer — the spectrum, the latest transcript line per role and the status line
  * (`● listening · spc mute · esc end`), whose keys work only while the panel has the focus, and its Mute and End
- * buttons for touch screens without keys, and the Direct toggle of how the voice works (UI-1079). While this window
- * talks on a thread the panel replaces its composer (UI-537); the draft thread's mic makes the thread and starts its
- * call at once (UI-023). This window's call lives in the {@link LiveClient}.
+ * buttons for touch screens without keys. While this window talks on a thread the panel replaces its composer
+ * (UI-537); the draft thread's mic makes the thread and starts its call at once (UI-023). This window's call lives in
+ * the {@link LiveClient}.
  */
 
 import type { ThreadState } from "@omfp/core";
@@ -46,17 +46,7 @@ function useFollow(live: LiveClient, threadId: string): void {
 }
 
 /** The live panel of thread `threadId`; nothing while no call runs and no failure shows. */
-function LiveVoicePanel({
-  live,
-  host,
-  threadId,
-  state,
-}: {
-  live: LiveClient;
-  host: OmfpHost;
-  threadId: string;
-  state: ThreadState;
-}) {
+function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId: string; state: ThreadState }) {
   useFollow(live, threadId);
   const snapshot = useLive(live);
   const view = livePanelView(
@@ -177,21 +167,6 @@ function LiveVoicePanel({
               data-testid="live-mute"
               onPress={() => live.toggleMute()}
             />
-            {/* How the voice works (UI-1079): pressed while direct; switches the running call at once. */}
-            <Button
-              size="sm"
-              aria-pressed={view.mode === "direct"}
-              isDisabled={snapshot.local.kind !== "running" || view.mode === undefined}
-              data-testid="live-mode"
-              aria-description={text.directTitle}
-              onPress={() =>
-                void live.setMode(view.mode === "direct" ? "relay" : "direct").catch((error: unknown) => {
-                  reportError(host, error);
-                })
-              }
-            >
-              {text.direct}
-            </Button>
             <Button
               variant="danger"
               size="sm"
@@ -328,9 +303,7 @@ export function livePart(live: LiveClient, host: OmfpHost): ComposerPart {
     id: "live",
     // Made once per window module load: the components stay the same for the window's life.
     // biome-ignore lint/correctness/noComponentHookFactories: one call per window, over its one client
-    Panel: ({ threadId, state }: ComposerPartProps) => (
-      <LiveVoicePanel live={live} host={host} threadId={threadId} state={state} />
-    ),
+    Panel: ({ threadId, state }: ComposerPartProps) => <LiveVoicePanel live={live} threadId={threadId} state={state} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above
     Button: ({ threadId }: ComposerPartProps) => <MicButton live={live} threadId={threadId} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above

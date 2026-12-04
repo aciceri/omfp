@@ -20,10 +20,6 @@ The version's section is also the source of the GitHub release notes.
   and `windows.list` and `windows.state` give its native window as `desktop: { host, pid, title }`, so a script can
   focus the window manager's window of a daemon window (the entry of the window manager's list of windows with that
   `pid` and `title`) instead of guessing.
-- Live voice has a direct mode: the voice only listens and reads, what you say goes to the agent as your own message
-  (a steer while it works) and the voice reads the agent's answer word for word. Switch with `:live-mode [relay|direct]`
-  or the panel's *Direct* toggle, also mid-call; `live: { mode: "direct" }` in init.ts makes it the default, and
-  `directNote` and `progressMs` set the note telling the agent it is spoken and optional spoken progress cues.
 - Agents' `read` understands more file types: an init file declares a file reader with `ctx.agents.reader`, and
   `<file>:<selector>` reads inside a file (`dist.zip:src/main.ts`, `shop.sqlite:users`, `package.json:.dependencies`);
   `raw: true` reads the file itself. The default flavor's new `readers` part reads zip and tar archives, SQLite

@@ -25,13 +25,7 @@ describe("live support", () => {
 describe("the voice behind the chat", () => {
   const entry = (message: AgentMessage) => ({ message_id: null, message });
   const live: LiveThread = {
-    session: {
-      owner: { client: "omfp/web", window: 2 },
-      mode: "relay",
-      phase: "listening",
-      transcript: [],
-      context_end: 1,
-    },
+    session: { owner: { client: "omfp/web", window: 2 }, phase: "listening", transcript: [], context_end: 1 },
     error: null,
   };
   const transcript = (later: AgentMessage[]): ThreadState["transcript"] => [
@@ -61,23 +55,6 @@ describe("the voice behind the chat", () => {
       undefined,
     );
     expect(view.kind === "elsewhere" && view.behind).toBe(true);
-  });
-
-  // spec: UI-1079
-  test("a direct call is never behind: what the user says goes to the chat itself", () => {
-    const session = live.session === null ? null : { ...live.session, mode: "direct" as const };
-    const direct: LiveThread = { session, error: null };
-    const spoken = transcript([{ role: "user", content: "and the logout?" }]);
-    expect(liveBehind(direct, spoken)).toBe(false);
-    const view = livePanelView(
-      "t1",
-      direct,
-      spoken,
-      { kind: "running", threadId: "t1", connected: true, speaking: false, muted: false },
-      2,
-      undefined,
-    );
-    expect(view).toMatchObject({ kind: "own", behind: false, mode: "direct" });
   });
 });
 

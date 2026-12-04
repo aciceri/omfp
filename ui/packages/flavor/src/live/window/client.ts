@@ -8,7 +8,7 @@
 import { callUser, DRAFT_THREAD, daemonMessage, type OmfpHost, onThreadSignal, SELECTED_THREAD } from "omfp/sdk";
 import type { LiveConnected, LiveThread } from "../types.ts";
 import { type LiveLink, type LiveMedia, LiveOpenError } from "./media.ts";
-import { LIVE_SIGNAL, type LiveMode } from "./names.ts";
+import { LIVE_SIGNAL } from "./names.ts";
 import { type Levels, SILENT_SOURCE, type SpectrumSource } from "./spectrum.tsx";
 import { text } from "./strings.ts";
 import { IDLE, type LiveSupport, type LocalLive, NO_LIVE } from "./vm.ts";
@@ -349,25 +349,6 @@ export class LiveClient {
     } else {
       this.#stop(threadId);
     }
-  }
-
-  /**
-   * Sets how the voice works (`:live-mode`, the panel's Direct toggle): `mode`, else the other mode than this window's
-   * running call's, else than the next calls'. The next calls take it, and this window's running call at once
-   * (`live.mode`). Answers the mode set.
-   */
-  async setMode(mode?: LiveMode): Promise<LiveMode> {
-    const local = this.#snapshot.local;
-    const threadId = local.kind === "running" ? local.threadId : undefined;
-    let next = mode;
-    if (next === undefined) {
-      const current =
-        (threadId === undefined ? undefined : this.thread(threadId).session?.mode) ??
-        (await callUser<{ mode: LiveMode }>(this.#host, "live.mode", {})).mode;
-      next = current === "direct" ? "relay" : "direct";
-    }
-    const params = threadId === undefined ? { mode: next } : { threadId, mode: next };
-    return (await callUser<{ mode: LiveMode }>(this.#host, "live.mode", params)).mode;
   }
 
   /** Mutes or unmutes this window's running call (UI-183): the local track, then `live.mute`. */

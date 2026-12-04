@@ -1,14 +1,10 @@
 /**
  * The realtime ("Frameless Bidi") messages of a live voice call, as omp 19.4.0 speaks them with Codex
  * (`packages/coding-agent/src/live/protocol.ts`): the session posted with the SDP offer, the client messages sent on
- * the call's sideband WebSocket, and the server events read from it. Direct calls (`mode: "direct"`) add what omp's
- * messages do not carry, in OpenAI Realtime's terms: the turn detection without automatic answers and
- * `response.create`; the session events `turn.created` (assistant), `response.created` and `response.done` say when
- * the voice speaks.
+ * the call's sideband WebSocket, and the server events read from it.
  */
 
 import { isObject } from "@omfp/core";
-import type { LiveMode } from "./window/names.ts";
 
 /** The realtime model of Codex live calls. */
 export const LIVE_MODEL = "gpt-live-1.1-codex";
@@ -18,27 +14,16 @@ export const CONTEXT_CHUNK_BYTES = 500;
 
 export type LiveContextChannel = "speakable" | "commentary";
 
-/**
- * The realtime API's turn detection (OpenAI Realtime `audio.input.turn_detection`): with `create_response: false` a
- * user's turn ends without the voice answering; only a `response.create` makes it speak. omp's Frameless Bidi messages
- * carry none (relay calls send none at the start, as omp does); direct calls send it at the start, switches both ways.
- */
-export interface LiveTurnDetection {
-  type: "server_vad";
-  create_response: boolean;
-}
-
-/** A call's audio: the voice, and the turn detection when one is set. */
-export interface LiveAudio {
-  input?: { turn_detection: LiveTurnDetection };
-  output: { voice: string };
-}
-
 /** What the client sends on the sideband. */
 export type LiveClientMessage =
   | {
       type: "session.update";
-      session: { type: "realtime"; instructions: string; audio: LiveAudio; delegation: { type: "client" } };
+      session: {
+        type: "realtime";
+        instructions: string;
+        audio: { output: { voice: string } };
+        delegation: { type: "client" };
+      };
     }
   | {
       type: "delegation.context.append";
@@ -46,9 +31,6 @@ export type LiveClientMessage =
       channel?: LiveContextChannel;
       content: { type: "input_text"; text: string }[];
     }
-  | { type: "session.context.append"; channel: "commentary"; content: { type: "input_text"; text: string }[] }
-  /** Makes the voice speak once, as `instructions` say (the OpenAI Realtime client event). */
-  | { type: "response.create"; response: { instructions: string } }
   | { type: "session.close" };
 
 /** What the server sends, as far as the daemon reads it. */
@@ -56,10 +38,6 @@ export type LiveServerEvent =
   | { type: "session.started" }
   | { type: "input_transcript.added" | "output_transcript.added"; text: string }
   | { type: "turn.done"; role: "user" | "assistant"; transcript: string }
-  /** The voice started speaking (Frameless Bidi's assistant `turn.created`, OpenAI Realtime's `response.created`). */
-  | { type: "speech.started" }
-  /** The voice is done speaking (OpenAI Realtime's `response.done`; an assistant `turn.done` says it too). */
-  | { type: "speech.done" }
   | { type: "delegation.created"; id: string; request: string }
   | { type: "error"; message: string }
   | { type: "other" };
@@ -81,14 +59,6 @@ export function parseLiveServerEvent(payload: string): LiveServerEvent | undefin
       const item = parsed.item;
       return isObject(item) && typeof item.text === "string" ? { type: parsed.type, text: item.text } : undefined;
     }
-    case "turn.created": {
-      const turn = parsed.turn;
-      return isObject(turn) && turn.role === "assistant" ? { type: "speech.started" } : { type: "other" };
-    }
-    case "response.created":
-      return { type: "speech.started" };
-    case "response.done":
-      return { type: "speech.done" };
     case "turn.done": {
       const turn = parsed.turn;
       if (!isObject(turn) || typeof turn.transcript !== "string") return undefined;
@@ -118,55 +88,17 @@ export function parseLiveServerEvent(payload: string): LiveServerEvent | undefin
   }
 }
 
-/**
- * The audio of a `mode` call: a direct call's turn detection never answers on its own; a relay call's is left out
- * unless `switched` (a call switching back to relay answers on its own again).
- */
-function liveAudio(voice: string, mode: LiveMode, switched: boolean): LiveAudio {
-  if (mode === "relay" && !switched) return { output: { voice } };
-  return {
-    input: { turn_detection: { type: "server_vad", create_response: mode === "relay" } },
-    output: { voice },
-  };
-}
-
 /** The session posted with the SDP offer to Codex. */
-export function liveSessionPayload(instructions: string, voice: string, mode: LiveMode) {
-  return { model: LIVE_MODEL, instructions, audio: liveAudio(voice, mode, false), delegation: { type: "client" } };
+export function liveSessionPayload(instructions: string, voice: string) {
+  return { model: LIVE_MODEL, instructions, audio: { output: { voice } }, delegation: { type: "client" } };
 }
 
-/**
- * The `session.update` a custom endpoint gets once its sideband opens (its signaling got only the SDP), and every call
- * when it switches `mode` (`switched`).
- */
-export function liveSessionUpdate(
-  instructions: string,
-  voice: string,
-  mode: LiveMode,
-  switched = false,
-): LiveClientMessage {
+/** The `session.update` a custom endpoint gets once its sideband opens (its signaling got only the SDP). */
+export function liveSessionUpdate(instructions: string, voice: string): LiveClientMessage {
   return {
     type: "session.update",
-    session: {
-      type: "realtime",
-      instructions,
-      audio: liveAudio(voice, mode, switched),
-      delegation: { type: "client" },
-    },
+    session: { type: "realtime", instructions, audio: { output: { voice } }, delegation: { type: "client" } },
   };
-}
-
-/** Silent context appended to the session (the window's appends at the start, the plugin's on a switch). */
-export function sessionContextAppend(text: string): LiveClientMessage {
-  return { type: "session.context.append", channel: "commentary", content: [{ type: "input_text", text }] };
-}
-
-/** Makes the voice say `text` exactly, and nothing else (direct calls). */
-export function speakVerbatim(text: string): LiveClientMessage {
-  const instructions =
-    "Say exactly the following text aloud, word for word, in its language, and nothing else: no greeting, no " +
-    `comment, no question.\n\n${text}`;
-  return { type: "response.create", response: { instructions } };
 }
 
 /** Context appended to the delegation `id`: the agent's progress (`commentary`) or its final answer. */

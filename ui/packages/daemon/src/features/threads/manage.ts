@@ -4,7 +4,8 @@
  * `daemon.deleteArchivedAfter` it is deleted, DMN-1061), `threads.delete` (its sessions go too; both take its finished
  * children along, AGT-424),
  * `threads.reorder` (within its workspace, DMN-282, or into another one while its agent is idle, DMN-1069: its host
- * stops and starts there next time; places are 0, 1, … in every workspace) and `threads.fork` (DMN-1072).
+ * stops and starts there next time; places are 0, 1, … in every workspace) and `threads.fork` (DMN-1072). An agent
+ * archiving or deleting its own thread is answered first: its host ends once its turn settled (DMN-1078).
  */
 
 import { mkdirSync, renameSync } from "node:fs";
@@ -47,11 +48,12 @@ export function installManagement(k: KernelContext): void {
     if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
     return thread.summary();
   });
-  k.methods.define("threads.archive", (raw): Empty => {
+  k.methods.define("threads.archive", (raw, call): Empty => {
     const params = new Params("threads.archive", raw);
     const thread = k.threads.require(params.string("threadId"));
-    closeRuns(k, thread, params, false);
-    archive(k, thread);
+    const caller = callingThread(call);
+    closeRuns(k, thread, params, false, caller);
+    archive(k, thread, caller);
     return {};
   });
   k.methods.define("threads.unarchive", (raw): Empty => {
@@ -59,11 +61,20 @@ export function installManagement(k: KernelContext): void {
     if (thread.row.archivedAt !== null) k.threads.update(thread.id, { archivedAt: null });
     return {};
   });
-  k.methods.define("threads.delete", async (raw): Promise<Empty> => {
+  k.methods.define("threads.delete", async (raw, call): Promise<Empty> => {
     const params = new Params("threads.delete", raw);
     const thread = k.threads.require(params.string("threadId"));
-    closeRuns(k, thread, params, true);
-    await deleteThread(k, thread);
+    const caller = callingThread(call);
+    closeRuns(k, thread, params, true, caller);
+    if (thread.id !== caller) {
+      await deleteThread(k, thread);
+      return {};
+    }
+    // The agent deletes its own thread: once its turn settled, so this call's answer reaches it (DMN-1078).
+    void thread
+      .settledTurn()
+      .then(() => (k.threads.get(thread.id) === thread ? deleteThread(k, thread) : undefined))
+      .catch((error: unknown) => k.log(`cannot delete thread ${thread.id}: ${String(error)}`));
     return {};
   });
   k.methods.define("threads.reorder", (raw): Empty => {
@@ -79,6 +90,11 @@ export function installManagement(k: KernelContext): void {
   cleanup();
   const timer = setInterval(cleanup, CLEANUP_EVERY_MS);
   k.onStop(() => clearInterval(timer));
+}
+
+/** The thread whose agent makes `call`; `undefined` for any other caller. */
+export function callingThread(call: CallContext): string | undefined {
+  return call.principal.kind === "agent" ? call.principal.threadId : undefined;
 }
 
 /**
@@ -102,7 +118,13 @@ export function optionalApprovalMode(params: Params, call: CallContext): Approva
  * with what they started (`thread.stop` with `cascade`); `keep` leaves them running, also when the thread is deleted
  * (`removing`).
  */
-function closeRuns(k: KernelContext, thread: ThreadRuntime, params: Params, removing: boolean): void {
+function closeRuns(
+  k: KernelContext,
+  thread: ThreadRuntime,
+  params: Params,
+  removing: boolean,
+  caller: string | undefined,
+): void {
   const jobs = params.optionalString("jobs");
   if (jobs !== undefined && jobs !== "kill" && jobs !== "keep") throw params.invalid("`jobs` must be `kill` or `keep`");
   const agent = agentJobsOf(k);
@@ -118,16 +140,19 @@ function closeRuns(k: KernelContext, thread: ThreadRuntime, params: Params, remo
   }
   if (jobs === "kill") {
     agent?.kill(thread.id);
-    for (const child of children) k.threads.stop(child.id, true);
+    for (const child of children) k.threads.stop(child.id, true, caller);
   } else if (removing) agent?.keep(thread.id);
 }
 
-/** Archives `thread` and its children that do not run, theirs too (AGT-424). */
-function archive(k: KernelContext, thread: ThreadRuntime): void {
+/**
+ * Archives `thread` and its children that do not run, theirs too (AGT-424). The host of `caller`, the agent asking,
+ * stops once its turn settled (DMN-1078).
+ */
+function archive(k: KernelContext, thread: ThreadRuntime, caller: string | undefined): void {
   // Through the registry, so what the thread's agent left running (its terminals) stops with it.
-  k.threads.stop(thread.id, false);
+  k.threads.stop(thread.id, false, caller);
   if (thread.row.archivedAt === null) k.threads.update(thread.id, { archivedAt: Date.now() });
-  for (const child of finishedChildren(k, thread)) archive(k, child);
+  for (const child of finishedChildren(k, thread)) archive(k, child, caller);
 }
 
 /** The children of `thread` that do not run (AGT-424). */

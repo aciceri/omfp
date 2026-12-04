@@ -17,6 +17,7 @@ import { RpcFailure } from "../../rpc.ts";
 import { approvalMode } from "../approvals.ts";
 import { admitMessage, checkSender, promptImages, userBashAllowed } from "../threads.ts";
 import { resume } from "./interrupted.ts";
+import { callingThread } from "./manage.ts";
 
 export function installAgentMethods(k: KernelContext): void {
   const threadOf = (method: string, raw: unknown): [ThreadRuntime, Params] => {
@@ -104,10 +105,21 @@ export function installAgentMethods(k: KernelContext): void {
     const [thread] = threadOf("thread.session", raw);
     return { ...(await session(thread)), approvalMode: approvalMode(k, thread.id) };
   });
-  k.methods.define("thread.restart", async (raw) => {
+  k.methods.define("thread.restart", async (raw, call) => {
     const [thread] = threadOf("thread.restart", raw);
-    thread.stop();
-    await thread.start();
+    const restart = async () => {
+      thread.stop();
+      await thread.start();
+    };
+    if (callingThread(call) !== thread.id) {
+      await restart();
+      return {};
+    }
+    // The agent restarts its own host: once its turn settled, so this call's answer reaches it (DMN-1078).
+    void thread
+      .settledTurn()
+      .then(() => (k.threads.get(thread.id) === thread ? restart() : undefined))
+      .catch((error: unknown) => k.log(`cannot restart thread ${thread.id}: ${String(error)}`));
     return {};
   });
   k.methods.define("thread.resume", async (raw) => {

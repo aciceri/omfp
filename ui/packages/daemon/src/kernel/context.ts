@@ -222,9 +222,11 @@ export interface ThreadRegistry {
   remove(id: string): void;
   /**
    * Stops the thread's host (`thread.stop`) and, with `cascade`, the threads it spawned (`createdBy` that thread),
-   * transitively; answers their ids, the thread first. `onStopped` listeners hear each, running or not.
+   * transitively; answers their ids, the thread first. `onStopped` listeners hear each, running or not. `caller` is
+   * the thread whose agent asks for it: its own host stops only once its turn settled (DMN-1078), so the call's answer
+   * reaches the agent; its listeners hear it then.
    */
-  stop(id: string, cascade: boolean): string[];
+  stop(id: string, cascade: boolean, caller?: string): string[];
   /**
    * Calls `listener` with each thread `stop` stopped or `remove` removed, and how: `stop`, `cascade` (a `stop` with
    * `cascade`, the thread first included) or `remove`; returns the function that stops it.

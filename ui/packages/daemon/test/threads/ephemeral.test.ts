@@ -99,3 +99,22 @@ test("an ephemeral thread stays while a call of its host is in flight, as a deli
   thread.push({ kind: "pi", event: { type: "agent_settled", aborted: false } } as never);
   await gone(kernel, created.id);
 });
+
+// spec: DMN-1401
+test("an ephemeral thread whose run settled during a call of its host goes once the call ended, with no new event", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [workspaceId] = await workspaceIds(user);
+  const created = await user.call("threads.create", { workspace: { id: workspaceId ?? "" }, ephemeral: true });
+  const thread = kernel.threads.require(created.id);
+  await thread.start();
+  const held = thread.call("test.hold", null);
+  thread.push({ kind: "pi", event: { type: "agent_settled", aborted: false } } as never);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(kernel.threads.get(created.id)).toBe(thread);
+
+  // The call ends (a title request outlasting the turn): no thread event follows, yet the thread goes.
+  await thread.call("test.release", null);
+  await held;
+  await gone(kernel, created.id);
+});

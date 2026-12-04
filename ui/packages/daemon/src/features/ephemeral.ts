@@ -2,7 +2,7 @@
  * Disposable threads (DMN-1400..DMN-1403): a thread created with `threads.create { ephemeral: true }` (or by a prompt
  * job with `ephemeral`) is deleted, with its session, once a run of its agent settled (`agent_settled`) and nothing
  * waits for it: no dialog or card waits for the user, no background job its agent started runs or has its end on the
- * way, no child of it runs, no call of its host is in flight, and no prompt it accepted or result of its children
+ * way, no child of it runs, no call of its host is in flight (its end is checked again too), and no prompt it accepted or result of its children
  * sent to it (or still to send) is on its way to a turn (`awaitsWork`). The check runs again on each later event of the thread or of a child of it, so a
  * thread kept by one of those goes once they are over. The deletion waits for the end of the event's turn of the
  * event loop, so what heard the same `agent_settled` (an `omfp_thread_wait`, a prompt job's run) reads the thread
@@ -33,14 +33,21 @@ export function install(k: KernelContext): void {
   const settled = new Set<string>();
   let stopped = false;
   const consider = (thread: ThreadRuntime) => {
-    if (stopped || !settled.has(thread.id) || k.threads.get(thread.id) !== thread || !disposable(k, thread)) return;
+    if (stopped || !settled.has(thread.id) || k.threads.get(thread.id) !== thread) return;
+    if (!disposable(k, thread)) {
+      // A call of its host ending emits no event of its own (a title request outlasting the turn): look again then.
+      if (thread.calls > 0) void thread.callsDone().then(() => later(thread));
+      return;
+    }
     settled.delete(thread.id);
     k.log(`thread ${thread.id}: disposable, its run settled: deleted`);
     deleteThread(k, thread).catch((error: unknown) =>
       k.log(`cannot delete disposable thread ${thread.id}: ${String(error)}`),
     );
   };
-  const later = (thread: ThreadRuntime) => setTimeout(() => consider(thread), 0);
+  function later(thread: ThreadRuntime): void {
+    setTimeout(() => consider(thread), 0);
+  }
   const stop = k.threads.onEvent((thread, event) => {
     if (thread.row.ephemeral) {
       if (event.kind === "pi" && event.event.type === "agent_settled") settled.add(thread.id);

@@ -5,7 +5,7 @@
  */
 
 import type { ThreadState } from "@omfp/core";
-import type { LiveLine, LiveMode, LivePhase, LiveThread } from "../types.ts";
+import type { LiveLine, LivePhase, LiveThread } from "../types.ts";
 import type { LiveLineView, LiveStatus } from "./spectrum.tsx";
 
 /**
@@ -65,8 +65,6 @@ export type LivePanelView =
       readonly muted: boolean;
       /** A prompt typed in the chat since the call started, which the voice does not know (UI-199). */
       readonly behind: boolean;
-      /** How the voice works; `undefined` until the plugin reports the call. */
-      readonly mode: LiveMode | undefined;
     }
   /** Another window's call (UI-182): its state and an end button, no audio. */
   | {
@@ -121,12 +119,11 @@ export function ownStatus(phase: LivePhase | null, connected: boolean, speaking:
 
 /**
  * Whether a prompt was typed in the chat since the call started (UI-199): the voice got the thread's conversation
- * when it started (DMN-105) and nothing later but its own delegations' results. Never for a direct call (UI-1079).
+ * when it started (DMN-105) and nothing later but its own delegations' results.
  */
 export function liveBehind(live: LiveThread, transcript: ThreadState["transcript"]): boolean {
   const session = live.session;
-  // A direct call's voice needs no context: what the user says goes to the chat itself.
-  if (session === null || session.mode === "direct") {
+  if (session === null) {
     return false;
   }
   for (let index = session.context_end; index < transcript.length; index++) {
@@ -156,12 +153,11 @@ export function livePanelView(
     }
     const lines = mine ? liveLines(session.transcript) : [];
     const behind = mine && liveBehind(live, transcript);
-    const mode = mine ? session.mode : undefined;
     if (local.kind === "starting") {
-      return { kind: "own", status: "connecting", lines, muted: false, behind, mode };
+      return { kind: "own", status: "connecting", lines, muted: false, behind };
     }
     const status = ownStatus(mine ? session.phase : null, local.connected, local.speaking);
-    return { kind: "own", status, lines, muted: local.muted, behind, mode };
+    return { kind: "own", status, lines, muted: local.muted, behind };
   }
   if (session !== null) {
     // This window's call it no longer holds is ending (its end is on the way).

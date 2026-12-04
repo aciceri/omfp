@@ -1,4 +1,4 @@
-/** The live voice's texts (UI-180..UI-188, UI-530, UI-999, UI-1079). */
+/** The live voice's texts (UI-180..UI-188, UI-530, UI-999). */
 export const text = {
   start: "Start live voice",
   end: "End live voice",
@@ -35,16 +35,6 @@ export const text = {
   muteCommand: "Mute or unmute live voice",
   muteDescription:
     "Mutes the microphone of this window's live voice call, or unmutes it, like Space on the live panel and its Mute button. Offered only while this window runs a call.",
-  /** The own panel's mode toggle (UI-1079): pressed while the call is direct. */
-  direct: "Direct",
-  directTitle:
-    "Direct voice: what you say goes to the agent as your own message and the voice reads its answer; off, the voice relays",
-  /** `:live-mode` (UI-1079). */
-  modeCommand:
-    "How live voice works (:live-mode [relay|direct]; no mode switches): this window's call at once, the next calls until the daemon restarts",
-  modeDescription:
-    "relay (the default): the voice talks with you and hands your requests to the agent. direct: your words go to the agent as your own messages and the voice reads its answers aloud. It switches this window's running call at once, and sets the next calls' until the daemon restarts.",
-  unknownMode: (mode: string) => `live voice: no mode \`${mode}\`: relay or direct`,
   /** `:voice` (UI-999). */
   voiceCommand:
     "Voice of live calls (:voice <voice>: one of the realtime model's voices, sol by default), until the daemon restarts",

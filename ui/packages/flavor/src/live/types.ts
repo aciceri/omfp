@@ -3,9 +3,9 @@
  * the plugin (`index.ts`) and the window module (`window/`), which imports them as types only.
  */
 
-import type { LiveMode, LiveVoice } from "./window/names.ts";
+import type { LiveVoice } from "./window/names.ts";
 
-export type { LiveMode, LiveVoice };
+export type { LiveVoice };
 
 /** Who opened a call: the window's `system.hello` client name and connection number (its `caller.window`). */
 export interface LiveOwner {
@@ -30,8 +30,6 @@ export interface LiveLine {
 /** A thread's running call. */
 export interface LiveSession {
   owner: LiveOwner;
-  /** How the voice works now (`live.mode` switches it mid-call). */
-  mode: LiveMode;
   /** The voice's phase; `null` until it reports one. */
   phase: LivePhase | null;
   /** One line per role and turn, in order of first appearance. */

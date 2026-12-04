@@ -16,22 +16,17 @@
  * - `live.state { threadId }` answers the thread's {@link LiveThread}; every change of it goes to the windows showing
  *   the thread as the `live` signal (`ctx.threads.signal`).
  * - `live.voice { voice? }` answers the voice of the next calls, and sets it until the daemon restarts (`:voice`).
- * - `live.mode { mode?, threadId? }` answers how the voice works (`relay` or `direct`, see `call.ts`): with `mode` it
- *   sets the mode of the next calls until the daemon restarts and switches the call of `threadId` at once, if one
- *   runs (`:live-mode`, the panel's Direct toggle); with only `threadId` it answers that call's mode.
  *
- * Options: `voice` (default `sol`), `mode` (default `relay`), `directNote`, the note a direct call appends to the
- * user's words, `progressMs`, a direct call's spoken cues while the agent works (at most one per that many ms; none by
- * default), `endpoint`, a stand-in realtime endpoint instead of Codex (default `OMFP_LIVE_ENDPOINT`, see
- * `transport.ts`), and `timeouts` of opening a call (signaling 30 s, sideband 15 s); `live: false` leaves it all out,
- * the mic button included.
+ * Options: `voice` (default `sol`), `endpoint`, a stand-in realtime endpoint instead of Codex (default
+ * `OMFP_LIVE_ENDPOINT`, see `transport.ts`), and `timeouts` of opening a call (signaling 30 s, sideband 15 s);
+ * `live: false` leaves it all out, the mic button included.
  */
 
 import { fileURLToPath } from "node:url";
 import type { Empty } from "@omfp/protocol";
 import { type Context, type FollowedThreadHandle, RpcFailure } from "../../../daemon/src/workspace/api.ts";
 import { LiveCall, liveErrorMessage, NO_CODEX_LOGIN } from "./call.ts";
-import { DEFAULT_DIRECT_NOTE, liveIdentity, liveInstructions, windowContext } from "./context.ts";
+import { liveIdentity, liveInstructions, windowContext } from "./context.ts";
 import {
   DEFAULT_LIVE_TIMEOUTS,
   environmentEndpoint,
@@ -40,18 +35,12 @@ import {
   STOPPED_WHILE_CONNECTING,
 } from "./transport.ts";
 import type { LiveConnected, LiveThread } from "./types.ts";
-import { LIVE_MODES, LIVE_SIGNAL, LIVE_VOICES, type LiveMode, type LiveVoice } from "./window/names.ts";
+import { LIVE_SIGNAL, LIVE_VOICES, type LiveVoice } from "./window/names.ts";
 
 /** What `live` takes. */
 export interface LiveOptions {
   /** The realtime voice of the calls (one of {@link LIVE_VOICES}); default `sol`. */
   voice?: LiveVoice;
-  /** How the voice of the calls works (one of {@link LIVE_MODES}); default `relay`. */
-  mode?: LiveMode;
-  /** What a direct call appends to each message the user speaks; default {@link DEFAULT_DIRECT_NOTE}, `""` none. */
-  directNote?: string;
-  /** A direct call's spoken cue on the agent's tool starts, at most one per this many ms; none by default. */
-  progressMs?: number;
   /** A stand-in realtime endpoint instead of Codex; default `OMFP_LIVE_ENDPOINT`'s, else Codex. */
   endpoint?: LiveEndpoint;
   /** How long opening a call may take, in ms; signaling 30 s and sideband 15 s by default. */
@@ -71,13 +60,6 @@ function voiceOf(value: unknown, label: string): LiveVoice {
   return voice;
 }
 
-function modeOf(value: unknown, label: string): LiveMode {
-  const mode = LIVE_MODES.find((known) => known === value);
-  if (mode === undefined)
-    throw new RpcFailure("bad_request", `${label}: the mode must be one of ${LIVE_MODES.join(", ")}`);
-  return mode;
-}
-
 /** `params` as an object with a string `threadId`; `bad_request` otherwise. */
 function threadParams(method: string, params: unknown): { threadId: string; [key: string]: unknown } {
   if (typeof params !== "object" || params === null || !("threadId" in params)) {
@@ -90,9 +72,6 @@ function threadParams(method: string, params: unknown): { threadId: string; [key
 
 export function live(ctx: Context, options: LiveOptions = {}): void {
   let voice = options.voice === undefined ? DEFAULT_VOICE : voiceOf(options.voice, "live");
-  let mode: LiveMode = options.mode === undefined ? "relay" : modeOf(options.mode, "live");
-  const directNote = options.directNote ?? DEFAULT_DIRECT_NOTE;
-  const progressMs = options.progressMs;
   const endpoint = options.endpoint ?? environmentEndpoint();
   const timeouts: LiveTimeouts = { ...DEFAULT_LIVE_TIMEOUTS, ...options.timeouts };
   const calls = new Map<string, LiveCall>();
@@ -159,16 +138,10 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
       };
       const owner = { client: caller.client, window: caller.window };
       const stopFollowing = follow.stop;
-      const { title } = follow.summary;
-      const start = follow.state;
       call = new LiveCall(threadId, owner, follow.state, {
         sdpOffer,
         voice,
-        mode,
-        instructions: (as) => liveInstructions(about, title, start, as),
-        context: (as) => windowContext(liveIdentity(about, start, as), as),
-        directNote,
-        progressMs,
+        instructions: liveInstructions(about, follow.summary.title, follow.state),
         endpoint,
         codexAccess,
         timeouts,
@@ -188,7 +161,7 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
       signal(threadId);
       const state = follow.state;
       const sdpAnswer = await call.open(state.session?.session_id ?? threadId);
-      return { sdpAnswer, voice, context: windowContext(liveIdentity(about, state, call.mode), call.mode) };
+      return { sdpAnswer, voice, context: windowContext(liveIdentity(about, state)) };
     } catch (error) {
       if (call === undefined) await follow?.stop();
       if (error instanceof RpcFailure) throw error;
@@ -219,20 +192,6 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
     const requested = typeof raw === "object" && raw !== null && "voice" in raw ? raw.voice : undefined;
     if (requested !== undefined && requested !== null) voice = voiceOf(requested, "live.voice");
     return { voice };
-  });
-
-  ctx.methods.define("live.mode", (raw): { mode: LiveMode } => {
-    const params = typeof raw === "object" && raw !== null ? raw : {};
-    const threadId = "threadId" in params ? params.threadId : undefined;
-    if (threadId !== undefined && typeof threadId !== "string") {
-      throw new RpcFailure("bad_request", "live.mode: `threadId` must be a string");
-    }
-    const call = threadId === undefined ? undefined : calls.get(threadId);
-    const requested = "mode" in params ? params.mode : undefined;
-    if (requested === undefined || requested === null) return { mode: call?.mode ?? mode };
-    mode = modeOf(requested, "live.mode");
-    call?.setMode(mode);
-    return { mode };
   });
 
   ctx.on("window/closed", (windowId) => {

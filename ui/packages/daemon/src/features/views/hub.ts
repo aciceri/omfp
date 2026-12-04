@@ -8,7 +8,7 @@
  *   live manifest, never a file: decision 5 of #396, declarations are owned by code. The live manifest is dropped by
  *   `workspaces.reload_init`, `views.reset` and as soon as the registry's views change (a reload, an eval, a restarted
  *   host): code wins. To keep a change, declare it in `init.ts`.
- *   The live changes (manifest and widgets) are kept in the kernel's store too (`view_overlays`, DMN-1274), so a daemon
+ *   The live changes (manifest and widgets) are kept in the kernel's store too (`view_overlays`, DMN-1350), so a daemon
  *   restart brings them back: a restored overlay is shown at once, then checked when the workspace's host has started
  *   (its registry is then what the init files declare): its manifest stays only while the declared manifest it was made
  *   over is still the same JSON, else it goes as any live manifest does. Until then a registry change does not drop it
@@ -111,7 +111,7 @@ const STORE_MIGRATIONS = [
      value TEXT NOT NULL,
      PRIMARY KEY (workspace_id, instance, key)
    )`,
-  // The live changes of each workspace (DMN-1274): the live manifest (JSON, `NULL` without one) with the declared
+  // The live changes of each workspace (DMN-1350): the live manifest (JSON, `NULL` without one) with the declared
   // manifest it was made over, and the live widgets (`{ <name>: <entry file> }`).
   `CREATE TABLE view_overlays (
      workspace_id TEXT PRIMARY KEY,
@@ -150,7 +150,7 @@ export class ViewsHub {
     k.workspaces.onNotice((workspace, name) => {
       if (name === WorkspaceNotices.registry) this.refresh(workspace.id);
     });
-    // A restored overlay is checked once the host's registry is what the init files declare (DMN-1274).
+    // A restored overlay is checked once the host's registry is what the init files declare (DMN-1350).
     k.workspaces.onHostStarted((workspace) => this.#settle(workspace.id));
     for (const workspace of k.workspaces.list()) if (workspace.host.state === "running") this.#settle(workspace.id);
     // The user's views stand in for those of a workspace whose host has not loaded yet: they follow the user host.
@@ -379,7 +379,7 @@ export class ViewsHub {
     return overlay;
   }
 
-  /** Loads the stored overlays (DMN-1274), each still to be checked; live widgets whose entry is gone are left out. */
+  /** Loads the stored overlays (DMN-1350), each still to be checked; live widgets whose entry is gone are left out. */
   #restore(): void {
     const rows = this.k.store.db
       .query<OverlayRow, []>("SELECT workspace_id, manifest, base, widgets FROM view_overlays")
@@ -397,7 +397,7 @@ export class ViewsHub {
 
   /**
    * Checks a restored overlay once the workspace's host started: its manifest stays only while the declared manifest is
-   * still the one it was made over (DMN-1274).
+   * still the one it was made over (DMN-1350).
    */
   #settle(workspaceId: string): void {
     const overlay = this.#overlays.get(workspaceId);

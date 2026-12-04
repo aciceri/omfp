@@ -422,7 +422,7 @@ test("downloads land in Downloads, numbered rather than replaced", async () => {
   page.close();
 }, 60_000);
 
-// spec: UI-1080
+// spec: UI-1100
 test("ui.desktop changes the web pages' permissions and the downloads folder at once", async () => {
   const page = await guest();
   const geolocation = `navigator.permissions.query({ name: "geolocation" }).then((status) => status.state)`;

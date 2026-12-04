@@ -224,7 +224,7 @@ class Windows {
 
   /**
    * Follows the daemon at `base` for `host`'s window, once per daemon: its relay for the agents, and `ui.desktop` of
-   * its settings (UI-1080) for every window on it.
+   * its settings (UI-1100) for every window on it.
    */
   #follow(base: string, token: string, host: Host): void {
     const known = this.#daemons.get(base);
@@ -314,7 +314,7 @@ function smokeCheck(window: BrowserWindow, smoke: SmokeWait, ready: (state: stri
 
 /**
  * The permissions of the windows' session (DMN-182): only the daemon's top-level page gets any, those of its
- * `ui.desktop.pagePermissions` (UI-1080); nothing else in the window.
+ * `ui.desktop.pagePermissions` (UI-1100); nothing else in the window.
  */
 function pagePermissions(target: Session): void {
   // `requester` is a URL (a check's "origin" is one too, with its trailing slash).
@@ -346,7 +346,7 @@ function pagePermissions(target: Session): void {
   );
 }
 
-/** The permissions of the widgets' web pages: their window's `ui.desktop.webPermissions` (UI-1080), denied by default. */
+/** The permissions of the widgets' web pages: their window's `ui.desktop.webPermissions` (UI-1100), denied by default. */
 function guestPermissions(target: Session): void {
   const allowed = (contents: Electron.WebContents | null) =>
     (contents === null ? undefined : guestHost(contents))?.desktop.webPermissions ?? DEFAULT_DESKTOP.webPermissions;
@@ -362,7 +362,7 @@ function guestPermissions(target: Session): void {
 const saving = new Set<string>();
 
 /**
- * Saves downloads in the folder of `ui.desktop.downloads` of the window asking (UI-791, UI-1080), numbering names,
+ * Saves downloads in the folder of `ui.desktop.downloads` of the window asking (UI-791, UI-1100), numbering names,
  * downloads still running in any session included ({@link saving}): `saves` tells which, `host` the window.
  */
 function downloads(

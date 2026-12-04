@@ -158,7 +158,7 @@ test("only the daemon's own top-level page gets permissions, and the microphone 
   expect(grants("notifications", "https://example.com", origin, undefined, allowed)).toBe(false);
 });
 
-// spec: UI-1080
+// spec: UI-1100
 test("ui.desktop sets the permissions, the popup wait and the downloads folder over the defaults", () => {
   const config = desktopConfig({ pagePermissions: ["camera", "microphone"], popupWait: 30, downloads: "~/Inbox" });
   expect(config).toEqual({

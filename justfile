@@ -74,8 +74,8 @@ test-e2e: ui-install (with-web-bundle 'export OMFP_SCREENSHOT_DIR="${OMFP_SCREEN
 # spec: TST-033, TST-061, TST-090, ENV-040 — the desktop shell (Electron, ui/packages/desktop): its window tests
 # (ui/packages/desktop/test/window) with Electron (`OMFP_ELECTRON`) on a virtual X server of each test file's own
 # (Xvfb, X11 forced, never the user's display or session bus), on the TypeScript daemon of the sources; one file at a
-# time
-test-desktop: ui-install (with-web-bundle "export OMFP_DAEMON_BIN=\"$PWD/ui/packages/daemon/src/main.ts\"; cd ui && for file in packages/desktop/test/window/*.test.ts; do bun test --timeout 180000 \"$file\" || exit 1; done")
+# time, every file run, failing at the end if one failed
+test-desktop: ui-install (with-web-bundle "export OMFP_DAEMON_BIN=\"$PWD/ui/packages/daemon/src/main.ts\"; cd ui && failed=0; for file in packages/desktop/test/window/*.test.ts; do bun test --timeout 180000 \"$file\" || failed=1; done; exit $failed")
 
 # spec: TST-074 — `command` with a web bundle of its own in `OMFP_WEB_BUNDLE`: the one given (`just ci` builds it once for its
 # recipes, TST-113), else a release bundle built into a temporary directory.

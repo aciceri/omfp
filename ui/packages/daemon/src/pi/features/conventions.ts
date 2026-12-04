@@ -6,9 +6,8 @@
  *   the thread's `local://` folder), the widgets note (init files, views, widgets, mounts, cards, the check loop, jobs,
  *   notifications) and the control note (the thread's id, `omfp_call` and its catalogue, `omfp_thread_wait`, thread
  *   links, child threads and `thread://`), then the prompt the workspace's `ctx.agents.context({ prompt })` adds;
- * - project context files beyond pi's own (the workspace folder's and its ancestors'): none by default (`self`); the
- *   `AGENTS.md` (pi's candidates) of each visible top-level folder for `top-level`; the listed files for a list; one
- *   file per path and per content. The repositories and folders a workspace holds keep their own `AGENTS.md`, which
+ * - project context files beyond pi's own (the workspace folder's and its ancestors'): none by default (`self`), the
+ *   listed files for a list; one file per path and per content. The repositories and folders a workspace holds keep their own `AGENTS.md`, which
  *   the agent is told to read before working in them: loading them all into every thread's prompt grows it with each
  *   folder added, and pi re-sends the whole section whenever one comes or goes.
  *
@@ -21,14 +20,10 @@
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { CALL_TOOL } from "../../features/agents/catalog.ts";
 import { type AgentContext, AgentMethods } from "../../features/agents/contract.ts";
 import type { ThreadFeature } from "../feature.ts";
 import { toolAllowlist } from "../tool-names.ts";
-
-/** pi's context file names, in its order of preference (one per folder). */
-const CONTEXT_FILES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
 
 /** Name of the system prompt section the conventions fill. */
 export const SECTION = "omfp";
@@ -119,24 +114,15 @@ export function conventions(context: AgentContext): string {
   return parts.join("\n\n");
 }
 
-/** The context file of `dir` as pi picks it; `undefined` without one. */
-function contextFileOf(dir: string): { path: string; content: string } | undefined {
-  for (const name of CONTEXT_FILES) {
-    const path = join(dir, name);
-    if (existsSync(path) && statSync(path).isFile()) return { path, content: readFileSync(path, "utf8") };
-  }
-  return undefined;
-}
-
 /**
- * The context files `context` adds: each named folder's, then each listed file, those unreadable left out,
+ * The context files `context` adds: each listed file, those unreadable left out,
  * none whose content one before it (or one of `known`, pi's own) has already.
  */
 export function contextFiles(
   context: AgentContext,
   known: readonly { content: string }[] = [],
 ): { path: string; content: string }[] {
-  const files = context.agentsDirs.flatMap((dir) => contextFileOf(dir) ?? []);
+  const files: { path: string; content: string }[] = [];
   for (const path of context.agentsFiles) {
     if (existsSync(path) && statSync(path).isFile()) files.push({ path, content: readFileSync(path, "utf8") });
   }

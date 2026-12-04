@@ -7,7 +7,7 @@
  *   through `user.call` (daemon-wide) in the user host; `handler(params, caller)` gets the calling window
  *   (`caller.window`, its connection number, `null` when no window called);
  * - `ctx.views.define(id, { title, layout })`, `ctx.widgets.define(name, path)`, `ctx.keys.bind(keys, command, ...args)`,
- *   `ctx.jobs.define(name, spec)`, `ctx.window.load(path)`, `ctx.agents.context({ agentsFiles, prompt? })`,
+ *   `ctx.jobs.define(name, spec)`, `ctx.window.load(path)`, `ctx.agents.context({ agentsFiles?, prompt? })`,
  *   `ctx.shell.slot(name, ref)`: declarations windows and agents read from the workspace's registry;
  * - `ctx.agents.tool({ name, label?, description, parameters, readOnly?, run })`: a tool the workspace's agents call,
  *   run in the workspace host (`AgentToolDefinition`); `ctx.agents.uri(scheme, { description, read, list? })`: a URI

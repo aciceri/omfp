@@ -545,10 +545,10 @@ export interface ViewSpec {
 /** Which `AGENTS.md` files the workspace's agents load, and a prompt added to their system prompt. */
 export interface AgentsContext {
   /**
-   * `"self"` (the default): the workspace folder's own only; `"top-level"`: also those of its top-level folders; a
-   * list: also these files (absolute paths, resolved from the declaring file).
+   * `"self"` (the default): the workspace folder's own only; a list: also these files (absolute paths, resolved from
+   * the declaring file).
    */
-  agentsFiles: "top-level" | "self" | string[];
+  agentsFiles?: "self" | string[];
   prompt?: string;
 }
 

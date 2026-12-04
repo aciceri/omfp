@@ -55,7 +55,7 @@ export type AgentOpenFileParams = {
   /** Line to scroll to, from 1. */
   line?: number | null;
   /**
-   * Relative to the workspace folder (or one of its top-level folders), absolute, or a bare or partial name the
+   * Relative to the workspace folder, absolute, or a bare or partial name the
    * window looks up.
    */
   path: string;
@@ -564,7 +564,7 @@ export type FileCandidates = {
   truncated?: boolean;
 };
 
-/** A file of a workspace (DMN-089). */
+/** A file of a workspace (DMN-1442). */
 export type FileContent = {
   /**
    * `text`: the text (its first 2 MiB, cut at a line end, when `truncated`); `image`: the bytes in base64 (absent
@@ -598,14 +598,14 @@ export type FileContent = {
    */
   path: string;
   /**
-   * The name of the git working tree holding the file (DMN-089, DMN-311): the workspace's top-level folder when
+   * The name of the git working tree holding the file (DMN-1442, DMN-311): the workspace's top-level folder when
    * it is that working tree, else the working tree's folder name; absent outside every repository and when
    * `unchanged`.
    */
   repo?: string | null;
   /** Size in bytes. */
   size: number;
-  /** The text was cut (DMN-089's cap). */
+  /** The text was cut (DMN-1442's cap). */
   truncated?: boolean;
   /** The `knownHash` of the request still matches: no `content`, no `head` and no `headHash`. */
   unchanged?: boolean;
@@ -619,7 +619,7 @@ export type FileErrorReport = {
   message: string;
 };
 
-/** What a file of a workspace holds, as `workspaces.read_file` shows it (DMN-089). */
+/** What a file of a workspace holds, as `workspaces.read_file` shows it (DMN-1442). */
 export type FileKind =
   /** UTF-8 text without NUL bytes. */
   | "text"
@@ -1590,7 +1590,7 @@ export type ReloadedWorkspace = {
   workspaceId: string;
 };
 
-/** `workspaces.read_file` params (DMN-089). */
+/** `workspaces.read_file` params (DMN-1442). */
 export type ReadFileParams = {
   /**
    * The `hash` the client already shows: while the file still has it, the result is `unchanged` and carries
@@ -1599,12 +1599,11 @@ export type ReadFileParams = {
   knownHash?: string | null;
   /**
    * With `knownHash`: the `headHash` the client shows (`""` for none); `unchanged` also needs the file's version at
-   * `HEAD` to be the same, so a commit made anywhere refreshes it (DMN-089).
+   * `HEAD` to be the same, so a commit made anywhere refreshes it (DMN-1442).
    */
   knownHeadHash?: string | null;
   /**
-   * Relative to the workspace folder (else to one of its top-level folders), or absolute inside the workspace
-   * folder.
+   * Relative to the workspace folder, or absolute inside the workspace folder.
    */
   path: string;
   workspaceId: string;
@@ -2710,7 +2709,7 @@ export type WriteFileParams = {
    * must not exist yet.
    */
   expectedHash?: string | null;
-  /** As in `workspaces.read_file`, without the fallback to the top-level folders. */
+  /** As in `workspaces.read_file`. */
   path: string;
   workspaceId: string;
 };

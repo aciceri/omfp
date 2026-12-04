@@ -95,6 +95,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- `workspaces.read_file` and the raw file route no longer look a relative path the workspace folder lacks up in its
+  top-level git repositories: a path is the workspace folder's, and bare or partial names are
+  `workspaces.find_file`'s. `ctx.agents.context({ agentsFiles: "top-level" })` is refused now: list the files instead.
 - Several messages sent while the agent works (steers) now reach it together after its current step, instead of one
   per step, so a correction sent in two messages is read as one. Follow-ups (Ctrl+Enter) still start one run each.
   `ctx.settings({ agents: { queue: { steering: "one-at-a-time" } } })` brings the old behavior back.
@@ -159,8 +162,8 @@ The version's section is also the source of the GitHub release notes.
   since their results arrive as messages; the descriptions of `task_wait` and `job_wait` and the agent's conventions
   say to end the turn instead and to wait only when the very next step needs the result.
 - A thread in a workspace holding many repositories no longer overflows its model's context window with copies of the
-  system prompt. Agents now load only the workspace's `AGENTS.md` (`ctx.agents.context`'s default is `"self"`;
-  `"top-level"` still loads every top-level folder's) and are told to read a repository's or folder's own `AGENTS.md`
+  system prompt. Agents now load only the workspace's `AGENTS.md` (`ctx.agents.context`'s `agentsFiles` is now optional,
+  `"self"` by default; `"top-level"` is gone) and are told to read a repository's or folder's own `AGENTS.md`
   before working there; each content loads once. When a prompt section changed (an `AGENTS.md` edited) the model's
   request carries the current prompt once instead of every earlier copy of the section as well; the session keeps its
   history as it was.

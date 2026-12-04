@@ -1878,7 +1878,7 @@
     --omfp-fs-code: var(--omfp-fs-2xs);
   }
 
-  /* omfp:workspace (UI-025): the folder, the repositories (name, kind, branch, git status, origin), add a repository. */
+  /* omfp:workspace (UI-025): the folder, its name and path, its threads and its top-level folders. */
   .omfp-workspace {
     display: flex;
     flex-direction: column;

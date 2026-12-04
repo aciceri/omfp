@@ -92,7 +92,6 @@ export function install(k: KernelContext): void {
     return {
       threadId: thread.id,
       workspace: { id: workspace.id, name: workspace.name, path: workspace.path },
-      agentsDirs: files === "top-level" ? workspace.folders.map((folder) => folder.path) : [],
       agentsFiles: Array.isArray(files) ? files : [],
       ...(declared?.prompt === undefined ? {} : { prompt: declared.prompt }),
     };

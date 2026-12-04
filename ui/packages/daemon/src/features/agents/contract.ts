@@ -96,11 +96,6 @@ export interface ThreadWaitAnswer {
 export interface AgentContext {
   threadId: string;
   workspace: { id: string; name: string; path: string };
-  /**
-   * Folders whose `AGENTS.md` (pi's candidates: `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`, …) the agent loads
-   * besides pi's own (the workspace folder and its ancestors).
-   */
-  agentsDirs: string[];
   /** Files the agent loads as they are (absolute paths), from an explicit `ctx.agents.context` list. */
   agentsFiles: string[];
   /** The prompt `ctx.agents.context` adds, if any. */

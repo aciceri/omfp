@@ -40,7 +40,6 @@ function context(init: ThreadInit): AgentContext {
   return {
     threadId: init.threadId,
     workspace: { id: init.workspaceId, name: "workspace", path: init.cwd },
-    agentsDirs: [],
     agentsFiles: [],
   };
 }

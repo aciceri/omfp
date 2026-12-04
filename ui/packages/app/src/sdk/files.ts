@@ -461,7 +461,7 @@ function startOf(results: ResultCache, key: string): Loaded {
 }
 
 /**
- * A file of the current workspace (`workspaces.read_file`, DMN-089), or, by an absolute path, a file outside its folder,
+ * A file of the current workspace (`workspaces.read_file`, DMN-1442), or, by an absolute path, a file outside its folder,
  * read-only (`file.outside`, DMN-310). With `follow` (the default) it is checked again by the host's poll (`knownHash`,
  * so an unchanged file costs no transfer; `knownHeadHash` for a file in a repository, so a commit made anywhere
  * refreshes its `HEAD` text) and read again whenever an `edit`, `write` or `bash` run of the selected thread ends.

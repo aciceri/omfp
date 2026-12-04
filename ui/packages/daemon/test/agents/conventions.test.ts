@@ -15,12 +15,15 @@ afterEach(async () => {
 const INIT = `import type { Context } from "@omfp/daemon/workspace";
 
 export default function apply(ctx: Context) {
-  ctx.agents.context({ agentsFiles: "top-level", prompt: "PROMPT-MARK: run the tests with just test." });
+  ctx.agents.context({
+    agentsFiles: ["../app/AGENTS.md", "../lib/CLAUDE.md"],
+    prompt: "PROMPT-MARK: run the tests with just test.",
+  });
 }
 `;
 
 // spec: AGT-340, AGT-507, AGT-409
-test("the system prompt carries the omfp conventions, the init file's prompt and each top-level folder's AGENTS.md", async () => {
+test("the system prompt carries the omfp conventions, the init file's prompt and the listed AGENTS.md files", async () => {
   const a = await agents({
     ".omfp/init.ts": INIT,
     "app/AGENTS.md": "APP-RULES: never touch vendor/.",

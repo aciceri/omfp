@@ -76,8 +76,8 @@ Declared command jobs, background commands and `useJob` alike:
 
 - **Shell**: `sh -c <command>`, non-interactive and not a login shell: no `~/.profile`, `~/.bashrc`, aliases or
   functions. `sh` is the first on the daemon's `PATH`; write `bash -c '…'` for bash syntax.
-- **Working directory**: the workspace folder (a declared job's `cwd`), whose top-level folders hold the projects:
-  `cd <folder> && …` or `git -C <folder> …`.
+- **Working directory**: the workspace folder (a declared job's `cwd`): `cd <folder> && …` or `git -C <folder> …` for
+  a project inside it.
 - **Environment**: the daemon's, unchanged: whatever started the daemon decides `PATH` (a terminal's shell, the
   desktop session's, or a systemd user service's, `systemctl --user show-environment`). No dev shell applies: write
   `nix develop -c cargo test`, `direnv exec . make`.

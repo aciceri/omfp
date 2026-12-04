@@ -1,5 +1,5 @@
 /**
- * Files of a workspace (DMN-089, DMN-090, DMN-310..DMN-315): reading one with its hash and its text at `HEAD` of the
+ * Files of a workspace (DMN-1442, DMN-090, DMN-310..DMN-315): reading one with its hash and its text at `HEAD` of the
  * git working tree holding it, writing one unless it changed on disk since it was read.
  *
  * Paths are relative to the workspace folder or absolute; `..` is resolved without following links. A relative path
@@ -25,13 +25,12 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import type { FileContent, FileKind, FileWritten } from "@omfp/protocol";
-import { topLevelFolders } from "../../kernel/workspaces.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { type HeadBlob, headBlob, scanBlob, toplevel } from "./git.ts";
 
-/** Text beyond this many bytes is cut at the last line end before it (DMN-089). */
+/** Text beyond this many bytes is cut at the last line end before it (DMN-1442). */
 export const TEXT_CAP = 2 * 1024 * 1024;
-/** Images up to this many bytes carry their content (DMN-089). */
+/** Images up to this many bytes carry their content (DMN-1442). */
 export const IMAGE_CAP = 8 * 1024 * 1024;
 /** How many links a write follows to find the file it replaces. */
 const MAX_LINKS = 40;
@@ -103,7 +102,7 @@ function normalize(path: string): string | undefined {
 export type Resolved = { inside: string } | { outside: string };
 
 /**
- * The file `path` of the workspace `folder` (DMN-089, DMN-310, DMN-312): relative to the folder when inside it (an
+ * The file `path` of the workspace `folder` (DMN-1442, DMN-310, DMN-312): relative to the folder when inside it (an
  * absolute path inside it too), else an absolute path as it is; `bad_request` when a relative path leaves the folder,
  * or for the folder itself.
  */
@@ -141,42 +140,22 @@ export interface Located {
   folder: string | undefined;
 }
 
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
-}
-
 async function canonical(path: string): Promise<string | undefined> {
   return realpath(path).catch(() => undefined);
 }
 
 /**
- * Where the file `path` of the workspace `folder` is (DMN-089, DMN-310). A relative path the folder does not hold is
- * looked up in each top-level folder that is a git working tree (a path an agent gave relative to its repository);
- * an absolute path outside the folder is taken as it is. Other names are left to `workspaces.find_file`.
+ * Where the file `path` of the workspace `folder` is (DMN-1442, DMN-310): a relative path is the folder's own, never
+ * looked up elsewhere (bare or partial names are `workspaces.find_file`'s); an absolute path outside the folder is
+ * taken as it is.
  */
 export async function locate(folder: string, path: string): Promise<Located> {
   const resolved = resolve(folder, path);
   if ("outside" in resolved) return { full: resolved.outside, shown: resolved.outside, folder: undefined };
-  let relative = resolved.inside;
-  if (!isAbsolute(path) && !(await exists(join(folder, relative)))) {
-    for (const top of topLevelFolders(folder)) {
-      const candidate = `${top.name}/${relative}`;
-      if (!(await exists(join(folder, candidate)))) continue;
-      const tree = await toplevel(top.path);
-      const own = await canonical(top.path);
-      if (tree !== undefined && own !== undefined && (await canonical(tree)) === own) {
-        relative = candidate;
-        break;
-      }
-    }
-  }
-  return { full: join(folder, relative), shown: relative, folder };
+  return { full: join(folder, resolved.inside), shown: resolved.inside, folder };
 }
 
-/** The git working tree holding a located file, where its `HEAD` version is read (DMN-089, DMN-311). */
+/** The git working tree holding a located file, where its `HEAD` version is read (DMN-1442, DMN-311). */
 interface Holder {
   /** The file's nearest existing folder, which `inside` is relative to. */
   dir: string;
@@ -313,7 +292,7 @@ function shownText(start: Uint8Array, size: number): [string, boolean] {
 }
 
 /**
- * The file `path` of the workspace `folder` (DMN-089), or, for an absolute path outside it, that file, read-only
+ * The file `path` of the workspace `folder` (DMN-1442), or, for an absolute path outside it, that file, read-only
  * (DMN-310). With `knownHash` equal to the file's hash (and `knownHeadHash`, when given, to its `headHash`, `""` for
  * none) the result is `unchanged`, without content, `repo` or `HEAD` side.
  */

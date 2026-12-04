@@ -313,7 +313,7 @@ function describeRegistry(registry: Registry): string[] {
     `- jobs: ${list(registry.jobs.map((entry) => entry.name))}`,
     `- window modules: ${list(registry.windowModules.map((entry) => entry.path))}`,
     `- slots: ${list(registry.slots.map((entry) => `${entry.name} = ${entry.ref}`))}`,
-    `- agents context: ${registry.agents === null ? "none" : JSON.stringify(registry.agents.agentsFiles)}`,
+    `- agents context: ${registry.agents === null ? "none" : JSON.stringify(registry.agents.agentsFiles ?? "self")}`,
     `- agent tools: ${list(registry.tools.map((entry) => entry.name))}`,
     `- tool hooks: ${registry.toolHooks.length}`,
   ];

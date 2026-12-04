@@ -304,13 +304,19 @@ export class AgentsService extends DeclaringService {
     const origin = this.origin();
     const { agentsFiles, prompt } = context;
     if (
-      !(agentsFiles === "top-level" || agentsFiles === "self" || Array.isArray(agentsFiles)) ||
+      !(agentsFiles === undefined || agentsFiles === "self" || Array.isArray(agentsFiles)) ||
       (prompt !== undefined && typeof prompt !== "string")
     ) {
-      throw new TypeError(`agents.context: expected { agentsFiles: "top-level" | "self" | string[], prompt?: string }`);
+      throw new TypeError(`agents.context: expected { agentsFiles?: "self" | string[], prompt?: string }`);
     }
     const value: AgentsContext = {
-      agentsFiles: Array.isArray(agentsFiles) ? agentsFiles.map((file) => resolve(origin.dir, file)) : agentsFiles,
+      ...(agentsFiles === undefined
+        ? {}
+        : {
+            agentsFiles: Array.isArray(agentsFiles)
+              ? agentsFiles.map((file) => resolve(origin.dir, file))
+              : agentsFiles,
+          }),
       ...(prompt === undefined ? {} : { prompt }),
     };
     return this.record(this.registrar.declarations.agents, AGENTS_KEY, value, "agents.context", origin);

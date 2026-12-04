@@ -5,8 +5,8 @@
  * (`agents/notify.ts`); and the kernel's methods for the thread hosts' plumbing (`agents/contract.ts`, PRT-451): the
  * `omfp://` resources (`agents/uris.ts`: docs, the method catalogue, the built-in widgets) and the `thread://`
  * transcripts (`agents/thread-uri.ts`), what the conventions say about the thread's workspace (`agents.context`: its
- * folder and the `AGENTS.md` files its registry's `ctx.agents.context` asks for, `top-level` by default) and the body
- * of `omfp_thread_wait` (`agents/wait.ts`). Any other principal calling an agents' method gets `unauthorized`. The
+ * folder and the `AGENTS.md` files its registry's `ctx.agents.context` asks for, none beyond the workspace folder's
+ * own by default) and the body of `omfp_thread_wait` (`agents/wait.ts`). Any other principal calling an agents' method gets `unauthorized`. The
  * tools themselves live in the thread host (`pi/features/tools.ts`).
  */
 
@@ -88,11 +88,10 @@ export function install(k: KernelContext): void {
     const thread = k.threads.require(agent(call, AgentMethods.context));
     const workspace = thread.workspace;
     const declared = workspace.registry.agents;
-    const files = declared?.agentsFiles ?? "top-level";
+    const files = declared?.agentsFiles ?? "self";
     return {
       threadId: thread.id,
       workspace: { id: workspace.id, name: workspace.name, path: workspace.path },
-      agentsDirs: files === "top-level" ? workspace.folders.map((folder) => folder.path) : [],
       agentsFiles: Array.isArray(files) ? files : [],
       ...(declared?.prompt === undefined ? {} : { prompt: declared.prompt }),
     };

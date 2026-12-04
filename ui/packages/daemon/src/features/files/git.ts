@@ -1,6 +1,6 @@
 /**
  * The git calls of the files feature, over the `git` executable in machine formats (no colors, pagers or path quoting
- * from the user's configuration): the top of the working tree holding a folder, a file's blob at `HEAD` (DMN-089,
+ * from the user's configuration): the top of the working tree holding a folder, a file's blob at `HEAD` (DMN-1442,
  * DMN-255), read as a stream (a blob may be any size: hashed and kept only up to a cap, never held whole), and the
  * files a working tree lists (DMN-092). The environment's `GIT_DIR`-like variables are dropped, so a daemon started
  * from a git hook still asks about the folder it names.

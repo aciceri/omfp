@@ -247,7 +247,7 @@ const FEATURES = [
   {
     icon: "folder-git-2" as const,
     title: "A workspace is just a directory",
-    body: "A workspace is simply a directory. You might keep repositories, worktrees, UI and widget declarations, skills, or background-job definitions there—or add your own conventions and tooling, such as encrypted-secret support. These are examples, not requirements. Threads work inside it and can start more threads; the directory itself is the only structure omfp imposes.",
+    body: "A workspace is simply a directory. You might keep repositories, UI and widget declarations, skills, or background-job definitions there—or add your own conventions and tooling, such as encrypted-secret support. These are examples, not requirements. Threads work inside it and can start more threads; the directory itself is the only structure omfp imposes.",
   },
   {
     icon: "panel-right" as const,

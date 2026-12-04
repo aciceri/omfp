@@ -1,4 +1,4 @@
-/** L4: `:compact` on the selected thread (UI-910, UI-911) over a fake client. */
+/** L4: `:compact` on the selected thread (UI-910, UI-1245) over a fake client. */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
@@ -31,7 +31,7 @@ function setup(summary: ThreadSummary = thread("t1", "checkout", "w1")) {
 const successes = (host: OmfpHost) => host.window.get(SUCCESSES).map((success) => success.text);
 
 describe(":compact", () => {
-  // spec: UI-910, UI-911
+  // spec: UI-910, UI-1245
   test("compacts the selected thread with the words after it as the summary's focus, then says how big it was", async () => {
     const test = setup();
     test.client.answers.set("thread.compact", () => ({
@@ -42,14 +42,14 @@ describe(":compact", () => {
     act(() => {
       expect(test.host.commands.run("compact", ["keep", "the", "API", "decisions"])).toBe(true);
     });
-    await waitFor(() => expect(successes(test.host)).toEqual(["Compacted the context (it held 123k tokens)"]));
+    await waitFor(() => expect(successes(test.host)).toEqual(["Compacted the context (it held ~123k tokens)"]));
     expect(screen.getByTestId("success").dataset.tone).toBe("success");
     expect(test.client.callsTo("thread.compact").map((call) => call.params)).toEqual([
       { threadId: "t1", instructions: "keep the API decisions" },
     ]);
   });
 
-  // spec: UI-910, UI-911
+  // spec: UI-910, UI-1245
   test("without words it sends no focus; a result without a size still says it compacted", async () => {
     const test = setup();
     test.client.answers.set("thread.compact", () => ({ summary: "", firstKeptEntryId: "", tokensBefore: 0 }));
@@ -67,7 +67,7 @@ describe(":compact", () => {
     act(() => {
       test.host.commands.run("compact", ["snapcompact", "the", "plan"]);
     });
-    await waitFor(() => expect(successes(test.host)).toEqual(["Compacted the context (it held 10 tokens)"]));
+    await waitFor(() => expect(successes(test.host)).toEqual(["Compacted the context (it held ~10 tokens)"]));
     expect(test.client.callsTo("thread.compact").map((call) => call.params)).toEqual([
       { threadId: "t1", instructions: "snapcompact the plan" },
     ]);
@@ -89,7 +89,7 @@ describe(":compact", () => {
     expect(successes(test.host)).toEqual([]);
   });
 
-  // spec: UI-911
+  // spec: UI-1245
   test("pi's refusal is an error toast", async () => {
     const test = setup();
     act(() => {

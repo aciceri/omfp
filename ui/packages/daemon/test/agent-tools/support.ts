@@ -64,7 +64,6 @@ export async function thread(init: ThreadInit) {
             return {
               threadId: init.threadId,
               workspace: { id: init.workspaceId, name: "workspace", path: init.cwd },
-              agentsDirs: [],
               agentsFiles: [],
             } satisfies AgentContext;
           }

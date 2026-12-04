@@ -6,7 +6,7 @@ sidebar:
 ---
 
 A **workspace** is a directory: every visible directory in the workspaces root (`~/.omfp`), plus each
-`--workspace <dir>`. It holds whatever the work needs (repositories, worktrees, notes, skills) and, in
+`--workspace <dir>`. It holds whatever the work needs (repositories, notes, skills) and, in
 `.omfp/init.ts`, what omfp looks like and does there. Its threads all run in that directory.
 
 A **thread** is one conversation: a pi session with its own model, history and agent, running in a host of its own.

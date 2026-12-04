@@ -52,11 +52,11 @@ test("a file's bytes are served under fileBase, inert; every refusal is the same
     "content-security-policy": "sandbox",
     "cross-origin-resource-policy": "same-origin",
   });
-  // Looked up in the top-level working trees as read_file does.
-  expect(await (await fetch(url("a.txt"))).text()).toBe("committed\n");
   writeFileSync(join(test.dir, "secret.txt"), "s");
   const port = test.daemon.port;
   for (const missing of [
+    // Not looked up in the repositories the folder holds, as read_file.
+    url("a.txt"),
     url("notes/none.txt"),
     url("notes"),
     url("app%2F..%2F..%2F..%2Fsecret.txt"),

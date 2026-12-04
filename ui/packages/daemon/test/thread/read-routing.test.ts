@@ -126,7 +126,6 @@ test("the conventions name the file readers among what init files declare", () =
   const context: AgentContext = {
     threadId: "t1",
     workspace: { id: "w1", name: "work", path: dir },
-    agentsDirs: [],
     agentsFiles: [],
   };
   expect(conventions(context)).toContain("(`ctx.agents.context`, `.tool`, `.uri`, `.reader`)");

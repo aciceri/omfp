@@ -159,7 +159,7 @@ test("what a declaring service cannot take throws naming the call", async () => 
       () => ctx.jobs.define("j", { run: "make" as never }),
       () => ctx.jobs.define("j", { command: "a", trigger: "schedule" }),
       () => ctx.jobs.define("j", { prompt: { text: "t", thread: "reuse", ephemeral: true } }),
-      () => ctx.agents.context({ agentsFiles: "all" as never }),
+      () => ctx.agents.context({ agentsFiles: "top-level" as never }),
       () => ctx.agents.context({ agentsFiles: "self", prompt: 1 as never }),
       () => ctx.mcp.define("x", { args: [] }),
     ];
@@ -182,8 +182,8 @@ test("what a declaring service cannot take throws naming the call", async () => 
     "TypeError: jobs.define(j): run is not a function",
     "TypeError: jobs.define(j): a schedule job needs a schedule",
     "TypeError: jobs.define(j): a reused thread cannot be ephemeral",
-    'TypeError: agents.context: expected { agentsFiles: "top-level" | "self" | string[], prompt?: string }',
-    'TypeError: agents.context: expected { agentsFiles: "top-level" | "self" | string[], prompt?: string }',
+    'TypeError: agents.context: expected { agentsFiles?: "self" | string[], prompt?: string }',
+    'TypeError: agents.context: expected { agentsFiles?: "self" | string[], prompt?: string }',
     "TypeError: mcp.define(x): expected { command: string, … } or { url: string, … }",
   ]);
 });

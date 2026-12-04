@@ -84,9 +84,11 @@ A hook answers `"allow"`, `"deny"`, `{ ask: question }` or `undefined` (no decis
 
 ## What agents load: `ctx.agents.context`
 
-`ctx.agents.context({ agentsFiles, prompt? })`: `agentsFiles` is `"top-level"` (the default: each top-level folder's
-`AGENTS.md`), `"self"` (the workspace folder's only) or a list of files; `prompt` is added to the agents' system prompt.
-Both apply from the agents' next turn.
+`ctx.agents.context({ agentsFiles?, prompt? })`: `agentsFiles` is `"self"` (the default: the workspace folder's
+`AGENTS.md` only) or a list of more files; a file whose content another loaded file has is left out. The repositories
+and folders of a workspace keep their own `AGENTS.md`: agents are told to read it before working there, so a workspace
+holding many of them does not carry them all in every prompt.
+`prompt` is added to the agents' system prompt. Both apply from the agents' next turn.
 
 ## Subagents: budget, effort, steering
 

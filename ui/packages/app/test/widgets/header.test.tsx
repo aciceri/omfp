@@ -739,7 +739,7 @@ describe("copying and exporting from the header", () => {
 });
 
 describe("compacting from the header", () => {
-  // spec: UI-912, UI-910, UI-911
+  // spec: UI-912, UI-910, UI-1245
   test("the ⋯ popover compacts with the focus typed, closes and says how big the context was", async () => {
     const test = setup();
     test.client.answers.set("thread.compact", () => ({ summary: "s", firstKeptEntryId: "e1", tokensBefore: 4200 }));
@@ -750,7 +750,7 @@ describe("compacting from the header", () => {
     await waitFor(() => expect(screen.queryByTestId("header-more-dialog")).toBeNull());
     await waitFor(() =>
       expect(test.host.window.get(SUCCESSES).map((success) => success.text)).toEqual([
-        "Compacted the context (it held 4.2k tokens)",
+        "Compacted the context (it held ~4.2k tokens)",
       ]),
     );
     expect(test.client.callsTo("thread.compact").map((call) => call.params)).toEqual([

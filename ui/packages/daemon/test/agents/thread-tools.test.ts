@@ -126,7 +126,8 @@ test(
   async () => {
     const a = await started();
     const reader = await systemOf(a, await threadWith(a, ["read"]));
-    expect(reader).toContain("REPO RULES");
+    expect(reader).toContain("ROOT RULES");
+    expect(reader).not.toContain("REPO RULES");
     expect(reader).not.toContain("# omfp control");
     expect(reader).not.toContain("<subagent-kinds>");
     const driver = await systemOf(a, await threadWith(a, ["omfp_call", "task"]));

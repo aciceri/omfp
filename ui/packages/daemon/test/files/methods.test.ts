@@ -61,7 +61,7 @@ async function setup(): Promise<Setup> {
   };
 }
 
-// spec: DMN-089
+// spec: DMN-1442
 test("read_file answers text with its hash, repository and HEAD side; unchanged while the hashes hold", async () => {
   const { folder, call } = await setup();
   writeFileSync(join(folder, "app/src/main.ts"), "export const a = 2;\n");
@@ -101,10 +101,12 @@ test("read_file answers text with its hash, repository and HEAD side; unchanged 
   });
 });
 
-// spec: DMN-089
-test("read_file looks a missing relative path up in the top-level working trees, refuses folders and the missing", async () => {
+// spec: DMN-1442
+test("read_file reads a relative path in the workspace folder only, refuses folders and the missing", async () => {
   const { failure, call } = await setup();
-  expect((await call<FileContent>("workspaces.read_file", { path: "src/main.ts" })).path).toBe("app/src/main.ts");
+  expect((await call<FileContent>("workspaces.read_file", { path: "app/src/main.ts" })).path).toBe("app/src/main.ts");
+  // Not looked up in the repositories the folder holds: names are find_file's.
+  expect(await failure("workspaces.read_file", { path: "src/main.ts" })).toStartWith("not_found:");
   expect((await call<FileContent>("workspaces.read_file", { path: "./app/x/../README.md" })).path).toBe(
     "app/README.md",
   );
@@ -113,7 +115,7 @@ test("read_file looks a missing relative path up in the top-level working trees,
   expect(await failure("workspaces.read_file", { path: "." })).toStartWith("bad_request:");
 });
 
-// spec: DMN-089
+// spec: DMN-1442
 test("read_file tells images and binaries apart and cuts long text at a line end", async () => {
   const { folder, call } = await setup();
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);

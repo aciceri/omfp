@@ -75,7 +75,7 @@ describe("transcript items", () => {
     expect(items(state).map((item) => item.key)).toEqual(["m0", "n0", "m1", "n1", "n2"]);
   });
 
-  // spec: UI-1074, UI-1075
+  // spec: UI-1244, UI-1075
   test("an automatic compaction or retry is one row at its start, showing how it went on", () => {
     const frames: NoticeFrame[] = [
       { type: "auto_retry_start", data: { attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: "429" } },
@@ -110,6 +110,102 @@ describe("transcript items", () => {
       ["n1", "Unrecognized mystery event"],
       ["n3", "Context compacted"],
       ["n6", "Provider error, retrying in 1s (attempt 1/3): 503"],
+    ]);
+  });
+
+  // spec: UI-1243
+  test("a reply that overflowed the context and that pi compacted and retried is a quiet note, not an error", () => {
+    const failed: AgentMessage = {
+      role: "assistant",
+      content: [],
+      stopReason: "error",
+      errorMessage: "400 prompt is too long: 1103775 tokens > 1000000 maximum",
+      timestamp: 2,
+    };
+    const base: ThreadState = {
+      ...emptyThreadState(),
+      transcript: [
+        { message_id: "u", message: { role: "user", content: "go on", timestamp: 1 } },
+        { message_id: "a", message: failed },
+      ],
+    };
+    const compaction = (end: Partial<{ willRetry: boolean; errorMessage: string; aborted: boolean }>) =>
+      ({
+        ...base,
+        notices: [
+          { position: 2, frame: { type: "compaction_start", data: { reason: "overflow" } } },
+          {
+            position: 2,
+            frame: { type: "compaction_end", data: { reason: "overflow", aborted: false, willRetry: true, ...end } },
+          },
+        ],
+      }) as ThreadState;
+    expect(messageView(base, 1)).toMatchObject({ error: failed.errorMessage });
+    expect(messageView(base, 1).recovered).toBeUndefined();
+    const recovered = messageView(compaction({}), 1);
+    expect([recovered.error, recovered.recovered]).toEqual([undefined, true]);
+    // A recovery that failed, or a compaction that does not retry, keeps the error.
+    for (const end of [{ errorMessage: "Compaction failed: overloaded" }, { willRetry: false }, { aborted: true }]) {
+      const view = messageView(compaction(end), 1);
+      expect([view.error, view.recovered]).toEqual([failed.errorMessage, undefined]);
+    }
+  });
+
+  // spec: UI-1244
+  test("a compaction's row counts the context before it from the provider's usage of the last reply, when it has one", () => {
+    const reply = (usage: JsonObject): AgentMessage => ({
+      role: "assistant",
+      content: [{ type: "text", text: "done" }],
+      stopReason: "stop",
+      usage,
+      timestamp: 2,
+    });
+    const at = (message: AgentMessage): ThreadState => ({
+      ...emptyThreadState(),
+      transcript: [
+        { message_id: "u", message: { role: "user", content: "go on", timestamp: 1 } },
+        { message_id: "a", message },
+      ],
+      notices: [
+        { position: 2, frame: { type: "compaction_start", data: { reason: "threshold" } } },
+        {
+          position: 2,
+          frame: {
+            type: "compaction_end",
+            data: {
+              reason: "threshold",
+              aborted: false,
+              willRetry: false,
+              result: { summary: "s", firstKeptEntryId: "e", tokensBefore: 202_000, estimatedTokensAfter: 123_000 },
+            },
+          },
+        },
+      ],
+    });
+    const row = (state: ThreadState) =>
+      items(state).flatMap((item) => {
+        const content = rowContent(state, item);
+        return content?.type === "notice" ? [content.row.text] : [];
+      });
+    expect(row(at(reply({ input: 1000, output: 500, cacheRead: 900_000, cacheWrite: 24_000 })))).toEqual([
+      "Context compacted (925k → ~123k tokens)",
+    ]);
+    // Without a usage (a failed reply's is all zeros): pi's estimate, marked as one.
+    expect(row(at(reply({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })))).toEqual([
+      "Context compacted (~202k → ~123k tokens)",
+    ]);
+    // A failed reply (an overflow) is passed over for the last reply the provider counted.
+    const overflowed: ThreadState = {
+      ...at(reply({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })),
+      transcript: [
+        { message_id: "u0", message: { role: "user", content: "start", timestamp: 0 } },
+        { message_id: "a0", message: reply({ input: 4, output: 10, cacheRead: 923_000, cacheWrite: 1_000 }) },
+        { message_id: "u", message: { role: "user", content: "go on", timestamp: 1 } },
+        { message_id: "a", message: reply({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }) },
+      ],
+    };
+    expect(row({ ...overflowed, notices: overflowed.notices.map((n) => ({ ...n, position: 4 })) })).toEqual([
+      "Context compacted (924k → ~123k tokens)",
     ]);
   });
 

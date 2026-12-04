@@ -78,7 +78,7 @@ export interface ThreadActions {
   forkAtMessage(threadId: string, message: { role: string; timestamp?: number | null }): Promise<string | undefined>;
   /**
    * Has pi compact the thread's context (`thread.compact`), with `instructions` (trimmed; blank: none) as the focus of
-   * its summary, then shows a success toast (UI-910, UI-911). Refused with an error toast while the thread works (its
+   * its summary, then shows a success toast (UI-910, UI-1245). Refused with an error toast while the thread works (its
    * summary is not settled); a failure is reported. Resolves to whether pi compacted.
    */
   compact(threadId: string, instructions?: string): Promise<boolean>;
@@ -477,7 +477,7 @@ async function compactThread(host: OmfpHost, threadId: string, instructions: str
     reportSuccess(host, text.compacted(before === undefined ? undefined : compactNumber(before)));
     return true;
   } catch (error) {
-    // Nothing to compact is pi's skip, not a failure (UI-911): a neutral toast, the transcript's row says it too.
+    // Nothing to compact is pi's skip, not a failure (UI-1245): a neutral toast, the transcript's row says it too.
     const reason = error instanceof CallError && error.failure.kind === "daemon" ? error.failure.error.message : "";
     if (isSkippedCompaction(reason)) {
       reportTaken(host, strings.chat.notice.compactionSkipped(reason));

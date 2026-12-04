@@ -22,7 +22,7 @@ export default function apply(ctx: Context) {
   ctx.keys.bind("spc g w", "view.switch", "work");
   ctx.jobs.define("nightly", { schedule: "0 2 * * *", prompt: { text: "Summarize yesterday's commits." } });
   ctx.methods.define<{ name: string }>("hello", ({ name }) => `hello ${name}`);
-  ctx.agents.context({ agentsFiles: "top-level", prompt: "Run the tests with `just test`." });
+  ctx.agents.context({ prompt: "Run the tests with `just test`." });
 }
 ```
 
@@ -44,7 +44,7 @@ the files in a throwaway host first, without touching what runs (omfp://docs/che
 | `jobs.define(name, spec)` | A declared job: by hand, on a schedule, or kept running. | jobs |
 | `methods.define(name, handler)` | A method widgets call with `useMethod(name)` (or `workspace.call { workspaceId, method, params }`); `handler(params, caller)` returns plain data, `caller` `{ client, window }` (`window` `null` for a call that is no window's). In the user's own host: a daemon-wide method windows call with `callUser` (`user.call { method, params }`). | sdk |
 | `window.load(path)` | A module every window on the workspace runs. | window-modules |
-| `agents.context({ agentsFiles, prompt? })` | Which `AGENTS.md` files agents load (`"top-level"`, the default: the workspace's top-level folders'; `"self"`: the workspace folder's own; or a list of files) and a prompt added to their system prompt. | agent-tools |
+| `agents.context({ agentsFiles?, prompt? })` | Which `AGENTS.md` files agents load (`"self"`, the default: the workspace folder's own; or a list of more files) and a prompt added to their system prompt. | agent-tools |
 | `agents.tool(definition)` | A tool the workspace's agents call, run in the host. | agent-tools |
 | `agents.uri(scheme, { description, read, list? })` | A URI scheme the workspace's agents read with `read`, read in the host. | uris |
 | `agents.reader({ name, description, extensions, read })` | A reader of the files with those extensions for the workspace's agents' `read` (`<file>:<selector>` inside), read in the host. | readers |

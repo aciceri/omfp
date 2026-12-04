@@ -1,14 +1,15 @@
 /**
- * What the daemon tells a thread's agent about omfp (AGT-340, AGT-341): before every run (pi's `before_agent_start`),
+ * What the daemon tells a thread's agent about omfp (AGT-340, AGT-507): before every run (pi's `before_agent_start`),
  * the thread host asks the kernel for the workspace's facts (`agents.context`) and adds
  *
- * - a system prompt section `omfp`: the workspace conventions (its folder, its top-level folders' `AGENTS.md`, the
- *   thread's `local://` folder), the widgets note (init files, views, widgets, mounts, cards, the check loop, jobs,
+ * - a system prompt section `omfp`: the workspace conventions (its folder, where the rules of the projects it holds are,
+ *   the thread's `local://` folder), the widgets note (init files, views, widgets, mounts, cards, the check loop, jobs,
  *   notifications) and the control note (the thread's id, `omfp_call` and its catalogue, `omfp_thread_wait`, thread
  *   links, child threads and `thread://`), then the prompt the workspace's `ctx.agents.context({ prompt })` adds;
- * - project context files: the `AGENTS.md` (pi's candidates) of every folder the registry's `ctx.agents.context`
- *   names (`top-level`, the default: each visible top-level folder of the workspace; `self`: none beyond pi's own,
- *   the workspace folder and its ancestors; a list: those files), after pi's own and without duplicates.
+ * - project context files beyond pi's own (the workspace folder's and its ancestors'): none by default (`self`), the
+ *   listed files for a list; one file per path and per content. The repositories and folders a workspace holds keep their own `AGENTS.md`, which
+ *   the agent is told to read before working in them: loading them all into every thread's prompt grows it with each
+ *   folder added, and pi re-sends the whole section whenever one comes or goes.
  *
  * A thread with a tool list (AGT-501, AGT-502) gets the section only when the list has `omfp_call`, and nothing at all
  * with an empty list.
@@ -19,14 +20,10 @@
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { CALL_TOOL } from "../../features/agents/catalog.ts";
 import { type AgentContext, AgentMethods } from "../../features/agents/contract.ts";
 import type { ThreadFeature } from "../feature.ts";
 import { toolAllowlist } from "../tool-names.ts";
-
-/** pi's context file names, in its order of preference (one per folder). */
-const CONTEXT_FILES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
 
 /** Name of the system prompt section the conventions fill. */
 export const SECTION = "omfp";
@@ -37,8 +34,9 @@ function workspaceNote(context: AgentContext): string {
   return [
     "# omfp workspace",
     "",
-    `You work in the omfp workspace "${name}" (ID: ${id}), the folder ${path} (your working directory). Its top-level`,
-    "folders are its roots: each one's `AGENTS.md` applies.",
+    `You work in the omfp workspace "${name}" (ID: ${id}), the folder ${path} (your working directory).`,
+    "- Before working in a repository or folder of the workspace, read its `AGENTS.md` (or `CLAUDE.md`) and those of",
+    "  the subfolders you work in, when they have one: they hold that project's rules, on top of the workspace's.",
     "",
     "- `local://<name>` (with read, write and edit) is this thread's shared artifacts folder: plans, notes, reports to",
     "  hand subagents or keep for later; your subagents share it.",
@@ -116,22 +114,24 @@ export function conventions(context: AgentContext): string {
   return parts.join("\n\n");
 }
 
-/** The context file of `dir` as pi picks it; `undefined` without one. */
-function contextFileOf(dir: string): { path: string; content: string } | undefined {
-  for (const name of CONTEXT_FILES) {
-    const path = join(dir, name);
-    if (existsSync(path) && statSync(path).isFile()) return { path, content: readFileSync(path, "utf8") };
-  }
-  return undefined;
-}
-
-/** The context files `context` adds: each folder's, then each listed file, those unreadable left out. */
-export function contextFiles(context: AgentContext): { path: string; content: string }[] {
-  const files = context.agentsDirs.flatMap((dir) => contextFileOf(dir) ?? []);
+/**
+ * The context files `context` adds: each listed file, those unreadable left out,
+ * none whose content one before it (or one of `known`, pi's own) has already.
+ */
+export function contextFiles(
+  context: AgentContext,
+  known: readonly { content: string }[] = [],
+): { path: string; content: string }[] {
+  const files: { path: string; content: string }[] = [];
   for (const path of context.agentsFiles) {
     if (existsSync(path) && statSync(path).isFile()) files.push({ path, content: readFileSync(path, "utf8") });
   }
-  return files;
+  const contents = new Set(known.map((file) => file.content));
+  return files.filter((file) => {
+    if (contents.has(file.content)) return false;
+    contents.add(file.content);
+    return true;
+  });
 }
 
 export const conventionsFeature: ThreadFeature = {
@@ -146,7 +146,7 @@ export const conventionsFeature: ThreadFeature = {
       // The conventions are about driving omfp: a tool list without `omfp_call` gets none (AGT-502).
       if (listed === undefined || listed.includes(CALL_TOOL)) options.sections[SECTION] = conventions(context);
       const known = new Set(options.contextFiles.map((file) => file.path));
-      for (const file of contextFiles(context)) {
+      for (const file of contextFiles(context, options.contextFiles)) {
         if (!known.has(file.path)) {
           known.add(file.path);
           options.contextFiles.push(file);

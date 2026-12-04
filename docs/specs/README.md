@@ -35,7 +35,9 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   folder: it fails on a requirement nothing cites and on a citation of an ID no spec here defines. It reads `.ts`/`.tsx`
   files under `ui/` and `.github/` and the justfile, outside `node_modules/` and `dist/`; a citation counts only inside
   a comment, never inside a string literal; citations of `.skip`/`.todo` tests and of recipes `just ci` does not run
-  count as none (TST-114); an ID defined by two rows fails (TST-122). Sources (files under a `src/` folder, tests apart) may name requirements anywhere, in
+  count as none (TST-114), and so do those of tests skipped on a condition (`.skipIf`) without a
+  `// spec-platform: <platform>` line naming where they always run (TST-123); an ID defined by two rows fails
+  (TST-122). Sources (files under a `src/` folder, tests apart) may name requirements anywhere, in
   comments or method descriptions, but only IDs a spec defines and that are not retired (TST-130). A rule no test can check (a process
   rule, a build choice) is prose outside the tables, not a row.
 - A requirement whose behavior goes is deleted with its citations, not kept as a "removed" row, and its ID is never

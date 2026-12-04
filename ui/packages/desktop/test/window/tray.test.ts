@@ -113,6 +113,7 @@ async function entries(client: Bus, name: string, menu: string): Promise<[number
 
 // spec: TST-061, DMN-128, DMN-129, DMN-130, UI-217, UI-218
 // The StatusNotifierItem on a private session bus: Linux only (macOS has the menu bar).
+// spec-platform: linux
 test.skipIf(!LINUX)(
   "the tray registers, shows its menu, follows the threads and quits the daemon",
   async () => {

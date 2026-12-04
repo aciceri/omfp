@@ -67,6 +67,7 @@ call produces fails there first.
 | TST-114 | A citation counts as a test of its requirement only where something runs it: the spec-trace MUST list apart (`not run:`) the citations of TypeScript tests right under it that are `.skip`/`.todo`, of justfile recipes `just ci` does not run (`ci`, the recipes of `ci_recipes` and their dependencies run) and of justfile comments outside any recipe, and MUST count none of them as coverage: a requirement cited only there fails with those places named. |
 | TST-130 | Sources name only rows that exist: the spec-trace MUST fail on a requirement ID named anywhere in a file under a `src/` folder (comments, method descriptions and other strings, test files apart) that no spec defines or that the README lists as retired, so that a pointer to a gone row is fixed with the change that removed it. |
 | TST-122 | The spec-trace MUST fail on a requirement ID that more than one table row of `docs/specs` defines (in one document or in several), naming each row's document and line: an ID means one behavior. |
+| TST-123 | A citation of a TypeScript test skipped on a condition (`test.skipIf`, `it.skipIf`, `test.if`, `.todoIf`, inside such a `describe`, or through a name bound to one) MUST count as none and be listed apart, unless its comment block has a `// spec-platform: linux` (or `darwin`) line, which states that the condition only skips the test off that platform; a citation inside a `describe.skip` counts as none too. |
 
 ## Gates
 

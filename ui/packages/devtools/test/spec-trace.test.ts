@@ -101,7 +101,7 @@ test("a citation counts only in a comment, never inside a string or template lit
     ].join("\n"),
   );
 
-  expect(sourceCitations(source)).toEqual({ run: ["UI-004", "UI-005", "UI-006"], ignored: [] });
+  expect(sourceCitations(source)).toEqual({ run: ["UI-004", "UI-005", "UI-006"], ignored: [], conditional: [] });
 });
 
 // spec: TST-114
@@ -118,7 +118,47 @@ test("citations of skipped and todo tests are apart", () => {
     ].join("\n"),
   );
 
-  expect(sourceCitations(source)).toEqual({ run: ["UI-001"], ignored: ["UI-002", "UI-003"] });
+  expect(sourceCitations(source)).toEqual({ run: ["UI-001"], ignored: ["UI-002", "UI-003"], conditional: [] });
+});
+
+// spec: TST-123
+test("citations of tests skipped on a condition are apart, unless a platform they always run on is named", () => {
+  const source = marked(
+    [
+      "// @ UI-001",
+      'test.skipIf(!LINUX)("a", () => {});',
+      "// @ UI-002",
+      "// spec-platform: linux",
+      'it.skipIf(!LINUX)("b", () => {});',
+      "const onBus = test.skipIf(!LINUX);",
+      "// @ UI-003",
+      'onBus("c", () => {});',
+      'describe.skipIf(chromium === undefined)("d", () => {',
+      "  // @ UI-004",
+      '  test("e", () => { expect(f(")")).toBe(g()); });',
+      "  // spec-platform: darwin",
+      "  // @ UI-005",
+      '  test("f", () => {});',
+      "});",
+      'describe.skip("g", () => {',
+      "  // @ UI-006",
+      '  test("h", () => {});',
+      "});",
+      "// @ UI-007",
+      'test.if(ready)("i", () => {});',
+      "// @ UI-008",
+      "// spec-platform: plan9",
+      'test.skipIf(!PLAN9)("j", () => {});',
+      "// @ UI-009",
+      'test("k", () => {});',
+    ].join("\n"),
+  );
+
+  expect(sourceCitations(source)).toEqual({
+    run: ["UI-002", "UI-005", "UI-009"],
+    ignored: ["UI-006"],
+    conditional: ["UI-001", "UI-003", "UI-004", "UI-007", "UI-008"],
+  });
 });
 
 // spec: TST-114
@@ -287,14 +327,14 @@ test("a repository whose specs define an ID twice fails", () => {
   expect(run(root, "docs/specs", ["ui"]).errors).toEqual(["UI-001 is defined more than once: 04-ui.md:1, 04-ui.md:2"]);
 });
 
-// spec: TST-040, TST-114, TST-130
+// spec: TST-040, TST-114, TST-123, TST-130
 test("a repository is traced against the specs of one folder", () => {
   const root = repository({
     "docs/next/README.md": "- Retired IDs: UI-009.\n",
-    "docs/next/04-ui.md": "| ID | Requirement |\n| --- | --- |\n| UI-001 | A. |\n| UI-002 | B. |\n",
+    "docs/next/04-ui.md": "| ID | Requirement |\n| --- | --- |\n| UI-001 | A. |\n| UI-002 | B. |\n| UI-005 | C. |\n",
     "docs/old/04-ui.md": "| UI-003 | Old. |\n",
     "ui/a.test.ts": marked('// @ UI-001\ntest("a", () => {});\n// @ UI-002\ntest.skip("b", () => {});\n'),
-    "ui/b.test.ts": marked('// @ UI-003\ntest("c", () => {});\n'),
+    "ui/b.test.ts": marked('// @ UI-003\ntest("c", () => {});\n// @ UI-005\ntest.skipIf(x)("d", () => {});\n'),
     "ui/src/c.ts": "/** Names UI-001 and UI-004. */\n",
     justfile: marked('ci_recipes := "x"\n\n# @ UI-009\nx:\n    true\n'),
   });
@@ -313,5 +353,6 @@ test("a repository is traced against the specs of one folder", () => {
     "UI-003 is cited in ui/b.test.ts but defined in no spec",
     "UI-009 is retired but cited in justfile",
     "UI-002 has no test (cited only where nothing runs: ui/a.test.ts (a test that never runs))",
+    "UI-005 has no test (cited only where nothing runs: ui/b.test.ts (a test skipped on a condition, no spec-platform))",
   ]);
 });

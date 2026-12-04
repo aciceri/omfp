@@ -103,10 +103,11 @@ export class Logins {
     return { providerId, name };
   }
 
-  /** The caller's window, else the window used last; `conflict` with none. */
+  /** The caller's window, else the window used last; `conflict` with none (a connection that never reported is none). */
   #window(call: CallContext): number {
-    if (call.connection !== null) return call.connection;
     const windows = this.k.windows.connections();
+    const own = windows.find((window) => window.connection === call.connection);
+    if (own !== undefined) return own.connection;
     const latest = windows.reduce<(typeof windows)[number] | undefined>(
       (best, window) => (best === undefined || window.lastActiveAt > best.lastActiveAt ? window : best),
       undefined,

@@ -45,6 +45,8 @@ beforeEach(async () => {
   process.env.HOME = join(daemon.dir, "home");
   socket = await RawSocket.ready(daemon.daemon);
   resultOf(await socket.request("subscribe", { topic: "index" }));
+  // The login's window: a connection that reported its state, as the app's windows do (DMN-1360).
+  resultOf(await socket.request("widgets.report", { widgets: [] }));
 });
 
 afterEach(async () => {

@@ -10,7 +10,7 @@ import {
   type WidgetReport,
   type WindowList,
 } from "@omfp/protocol";
-import { RawSocket, resultOf } from "../kernel/support.ts";
+import { RawSocket, resultOf, within } from "../kernel/support.ts";
 import { call, type ViewsTest, views, viewsTest } from "./support.ts";
 
 const running: ViewsTest[] = [];
@@ -157,6 +157,45 @@ test("windows.check_widget renders a declared widget out of sight in the focused
   await expect(call(t, "windows.check_widget", { workspaceId: t.id, widget: "nothing" })).rejects.toThrow(
     "declares no widget nothing",
   );
+});
+
+// spec: DMN-1360
+test("a connection that only said hello is never the window notify.send or windows.run picks", async () => {
+  const t = await viewsTest(WORKSPACE);
+  running.push(t);
+  const shown = await window(t, "shown");
+  resultOf(await shown.socket.request("widgets.report", report(t, false)));
+  // A script's connection (`omfp call`): newer and used last, no window state reported.
+  const script = await window(t, "omfp/cli");
+  expect(resultOf(await script.socket.request("notify.send", { title: "Deploy", body: "Done" }))).toEqual({
+    window: true,
+    devices: 0,
+  });
+  const notice = await shown.socket.next("the notify request", isRequest);
+  expect(notice.request).toMatchObject({ kind: "notify", title: "Deploy", body: "Done" });
+  const ran = script.socket.request("windows.run", { command: "view", args: ["default"] });
+  const request = await shown.socket.next("the run request", (frame) => isRequest(frame) && frame.id !== notice.id);
+  resultOf(
+    await shown.socket.request("windows.answer", {
+      requestId: (request as { id: string }).id,
+      answer: { kind: "ran", command: "view.switch" },
+    }),
+  );
+  expect(resultOf(await ran)).toEqual({ windowId: shown.connection, command: "view.switch" });
+  expect(script.socket.frames.filter(isRequest)).toEqual([]);
+  // With the window gone, nobody is notified: the script's own connection is no target.
+  shown.socket.close();
+  await shown.socket.closed;
+  const listed = async () => (resultOf(await script.socket.request("windows.list", {})) as WindowList).windows;
+  await within(
+    "the window to go",
+    (async () => {
+      while ((await listed()).length > 0) {}
+    })(),
+  );
+  const alone = await script.socket.request("notify.send", { title: "Deploy", body: "Done" });
+  expect(alone).toMatchObject({ ok: false, error: { code: "not_found" } });
+  expect(script.socket.frames.filter(isRequest)).toEqual([]);
 });
 
 // spec: DMN-206, PRT-124

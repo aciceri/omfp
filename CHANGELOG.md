@@ -29,6 +29,13 @@ The version's section is also the source of the GitHub release notes.
   and every live widget (`views.mount` code), with the files they import, against the declarations of `omfp/sdk`,
   `omfp/kit` and React, in the same `tsc` run as the init files. A type error in a widget, which the window only
   strips, now shows in the report with its file and line.
+- `omfp call <method> [<params JSON> | -]` calls one protocol method on the daemon and prints its result as JSON, for
+  scripts outside omfp (which lost the MCP endpoint): `omfp call notify.send '{"title":"Backup","body":"done"}'`.
+  It finds the local daemon and its token as `omfp desktop` does (`--connect`, `--token`, `--data-dir` otherwise);
+  `-` reads the params from stdin, `--pretty` indents, `--timeout <s>` gives up; exit status 1 for a method error, 2
+  for bad arguments, 3 when the daemon is unreachable, refuses the token or drops the connection, 4 on timeout. Only
+  the windows `windows.list` lists are ever picked to notify or to run a command in, never a script's own connection.
+  See omfp://docs/scripting.
 - Agents' `read` understands more file types: an init file declares a file reader with `ctx.agents.reader`, and
   `<file>:<selector>` reads inside a file (`dist.zip:src/main.ts`, `shop.sqlite:users`, `package.json:.dependencies`);
   `raw: true` reads the file itself. The default flavor's new `readers` part reads zip and tar archives, SQLite

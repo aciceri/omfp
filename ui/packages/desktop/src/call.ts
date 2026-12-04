@@ -1,0 +1,218 @@
+/**
+ * `omfp call <method> [<params JSON> | -]` (DMN-1300..DMN-1304): one protocol method on a daemon, for scripts outside
+ * omfp. It reaches the daemon as `omfp theme set` does ({@link resolveTarget}: `--connect`, else the local daemon on
+ * 127.0.0.1:7420; `--token`, else the data directory's token file), says `system.hello`, sends the one request and
+ * prints its result as JSON on stdout (compact, `--pretty` indented). Failures go to stderr with an exit status per
+ * kind ({@link EXIT}).
+ */
+
+import { Connection, MethodError, resolveTarget, type Target } from "./remote.ts";
+
+/** The exit statuses of `omfp call`. */
+export const EXIT = {
+  ok: 0,
+  /** The method answered an error. */
+  method: 1,
+  /** Bad arguments or params that are not JSON. */
+  usage: 2,
+  /** No daemon reached, `system.hello` refused (a wrong token), or the connection lost before the answer. */
+  connection: 3,
+  /** `--timeout` passed before the answer. */
+  timeout: 4,
+} as const;
+
+export const CALL_USAGE = `usage: omfp call <method> [<params JSON> | -] [--connect <url>] [--token <token>]
+                 [--data-dir <dir>] [--pretty] [--timeout <seconds>]`;
+
+export const CALL_HELP = `${CALL_USAGE}
+
+Calls one protocol method on an omfp daemon and prints its result as JSON on stdout.
+
+  <method>             a protocol method, e.g. threads.list, notify.send, threads.create
+  <params JSON>        its params as one JSON argument; \`-\` reads them from stdin; default {}
+  --connect <url>      the daemon (http(s)://, ws(s)://, host:port); default: the local one on 127.0.0.1:7420
+  --token <token>      its access token; default: the token file of the data directory
+  --data-dir <dir>     the data directory holding the token file; default: ~/.local/share/omfp
+  --pretty             indent the JSON (compact, one line, by default)
+  --timeout <seconds>  give up after this long (default: wait for the answer)
+
+Exit status: 0 the result printed, 1 the method answered an error (its message and code on stderr),
+2 bad arguments or params, 3 no daemon reached, the token refused or the connection lost, 4 timed out.
+
+Examples:
+  omfp call workspaces.list
+  omfp call notify.send '{"title":"Build done","body":"all green"}'
+  echo '{"workspace":{"id":"…"},"prompt":"hi"}' | omfp call threads.create -`;
+
+/** What `omfp call` reads and writes, so tests can run it in process. */
+export interface CallIo {
+  stdout(text: string): void;
+  stderr(text: string): void;
+  stdin(): Promise<string>;
+}
+
+const processIo: CallIo = {
+  stdout: (text) => process.stdout.write(text),
+  stderr: (text) => process.stderr.write(text),
+  stdin: async () => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
+    return Buffer.concat(chunks).toString("utf8");
+  },
+};
+
+/** A failure of one kind, with its exit status. */
+class Failure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const VALUE_OPTIONS = new Set(["connect", "token", "data-dir", "timeout"]);
+const FLAG_OPTIONS = new Set(["pretty"]);
+
+interface Parsed {
+  method: string;
+  params: string | undefined;
+  values: Map<string, string>;
+  pretty: boolean;
+}
+
+function parse(args: string[]): Parsed | "help" {
+  const values = new Map<string, string>();
+  const positional: string[] = [];
+  let pretty = false;
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] ?? "";
+    if (arg === "--help" || arg === "-h") return "help";
+    if (!arg.startsWith("--")) {
+      positional.push(arg);
+      continue;
+    }
+    const equals = arg.indexOf("=");
+    const name = arg.slice(2, equals < 0 ? undefined : equals);
+    if (FLAG_OPTIONS.has(name) && equals < 0) {
+      pretty = true;
+    } else if (VALUE_OPTIONS.has(name)) {
+      let value: string | undefined;
+      if (equals < 0) {
+        at += 1;
+        value = args[at];
+      } else value = arg.slice(equals + 1);
+      if (value === undefined) throw new Failure(EXIT.usage, `--${name} needs a value\n${CALL_USAGE}`);
+      values.set(name, value);
+    } else {
+      throw new Failure(EXIT.usage, `unknown option ${arg}\n${CALL_USAGE}`);
+    }
+  }
+  const [method, params, ...extra] = positional;
+  if (method === undefined || method === "" || method === "-" || extra.length > 0) {
+    throw new Failure(EXIT.usage, CALL_USAGE);
+  }
+  return { method, params, values, pretty };
+}
+
+/** The params of `text` (`-`: stdin), parsed as JSON. */
+async function readParams(text: string | undefined, io: CallIo): Promise<unknown> {
+  if (text === undefined) return {};
+  const source = text === "-" ? await io.stdin() : text;
+  try {
+    return JSON.parse(source) as unknown;
+  } catch (error) {
+    const what = text === "-" ? "the params on stdin" : "the params";
+    throw new Failure(EXIT.usage, `${what} are not JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** The seconds of `--timeout` as milliseconds. */
+function timeoutMs(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined;
+  const seconds = Number(text);
+  if (text.trim() === "" || !Number.isFinite(seconds) || seconds <= 0) {
+    throw new Failure(EXIT.usage, `--timeout takes a positive number of seconds, not ${JSON.stringify(text)}`);
+  }
+  return seconds * 1000;
+}
+
+async function callOnce(
+  parsed: Parsed,
+  params: unknown,
+  deadline: Promise<never>,
+  resolve: typeof resolveTarget,
+): Promise<unknown> {
+  let target: Target;
+  let connection: Connection;
+  try {
+    const connect = parsed.values.get("connect");
+    const token = parsed.values.get("token");
+    const dataDir = parsed.values.get("data-dir");
+    // Finding the local daemon probes it: the deadline bounds that too.
+    target = await Promise.race([
+      resolve({
+        ...(connect === undefined ? {} : { daemon: connect }),
+        ...(token === undefined ? {} : { token }),
+        ...(dataDir === undefined ? {} : { dataDir }),
+      }),
+      deadline,
+    ]);
+    const opening = Connection.open(target);
+    // A connection opened after the deadline is closed, not left holding the process.
+    opening.then(
+      (late) => deadline.catch(() => late.close()),
+      () => {},
+    );
+    connection = await Promise.race([opening, deadline]);
+  } catch (error) {
+    if (error instanceof Failure) throw error;
+    throw new Failure(EXIT.connection, error instanceof Error ? error.message : String(error));
+  }
+  try {
+    return await Promise.race([connection.call(parsed.method, params), deadline]);
+  } catch (error) {
+    if (error instanceof Failure) throw error;
+    // Only an answer of the daemon is the method's error; a connection ending before it is the daemon's absence.
+    const status = error instanceof MethodError ? EXIT.method : EXIT.connection;
+    throw new Failure(status, `${parsed.method}: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    connection.close();
+  }
+}
+
+/** Runs `omfp call <args>`; resolves with its exit status. `resolve` finds the daemon (tests replace it). */
+export async function call(
+  args: string[],
+  io: CallIo = processIo,
+  resolve: typeof resolveTarget = resolveTarget,
+): Promise<number> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const parsed = parse(args);
+    if (parsed === "help") {
+      io.stdout(`${CALL_HELP}\n`);
+      return EXIT.ok;
+    }
+    const limit = timeoutMs(parsed.values.get("timeout"));
+    const { promise: deadline, reject } = Promise.withResolvers<never>();
+    deadline.catch(() => {});
+    if (limit !== undefined) {
+      timer = setTimeout(
+        () => reject(new Failure(EXIT.timeout, `${parsed.method}: no answer in ${limit / 1000} s`)),
+        limit,
+      );
+    }
+    // The deadline runs from the start: params on a stdin that never ends count against it too.
+    const params = await Promise.race([readParams(parsed.params, io), deadline]);
+    const result = await callOnce(parsed, params, deadline, resolve);
+    io.stdout(`${JSON.stringify(result ?? null, null, parsed.pretty ? 2 : undefined)}\n`);
+    return EXIT.ok;
+  } catch (error) {
+    const failure = error instanceof Failure ? error : new Failure(EXIT.method, String(error));
+    io.stderr(`omfp call: ${failure.message}\n`);
+    return failure.status;
+  } finally {
+    clearTimeout(timer);
+  }
+}

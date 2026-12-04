@@ -10,7 +10,8 @@ Tell the user something without covering anything, wherever they are:
 The daemon picks where: the omfp window that has the focus shows a notice at the right end of the mode line
 (`◆ title body`, gone after 8 s; a click or `:notice` opens it); with none focused, the most recently focused window
 shows a system notification, and every browser or phone subscribed to Web Push gets it too. `urgency: "high"` reaches
-the phones even while a window has the focus.
+the phones even while a window has the focus. Only omfp windows count (those `windows.list` lists): a script's own
+connection (`omfp call`) is never where a notification goes.
 
 Notifications are text only. Opening one selects `threadId`'s thread, else goes to `url` (a path of the UI). A newer
 notification with the same `tag` replaces the older on every device. A browser subscribes once its window may notify

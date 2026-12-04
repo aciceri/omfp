@@ -174,6 +174,8 @@ test("a window request reaches its window, which alone answers it; a window that
     const command = frame.request.kind === "run_command" ? frame.request.command : "";
     void window.call("windows.answer", { requestId: frame.id, answer: { kind: "ran", command } });
   });
+  // Only a connection that reported its state counts as a window (DMN-1360).
+  await callRaw(window, "widgets.report", { widgets: [] });
   expect(await callRaw(window, "test.ask", { command: "theme.toggle" })).toEqual({
     kind: "ran",
     command: "theme.toggle",

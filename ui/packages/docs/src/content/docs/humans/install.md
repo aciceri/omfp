@@ -19,20 +19,35 @@ microphone again after each update.
 
 ## Without Nix
 
-Download from the [releases](https://github.com/aciceri/omfp/releases); each one comes with Bun and the daemon.
+Download from the [releases](https://github.com/aciceri/omfp/releases); each package comes with Bun, the daemon, the
+web UI and the fd and ripgrep that pi's tools run. git must be installed.
 
-- **macOS (Apple silicon, macOS 14.5+)**: run
-  `curl -fsSL https://github.com/aciceri/omfp/releases/latest/download/install.sh | sh`. It downloads the app, checks
-  it against `SHA256SUMS` and puts it in `/Applications` (`OMFP_APPLICATIONS=~/Applications` for another folder); run
-  it again to update. Or open `omfp-<version>-macos-arm64.dmg` and drag omfp to Applications: unless a release says it
-  is notarized, macOS refuses to open it the first time; open it once, then allow it in System Settings → Privacy &
-  Security → Open Anyway (or run `xattr -dr com.apple.quarantine /Applications/omfp.app`).
-- **Linux desktop (x86_64, Flatpak)**: `flatpak install --user omfp-<version>-linux-x86_64.flatpak`, then start omfp
-  from your app menu or with `flatpak run io.github.aciceri.omfp desktop`. The window lives in the sandbox, but the
-  daemon, the agents' commands and the jobs' commands run on your machine on purpose (they need your tools and
-  repositories), so the app has full access to your account. Keep workspaces and repositories in your home directory.
-- **Linux server (x86_64, glibc)**: unpack `omfp-<version>-linux-x86_64.tar.gz`, run `./omfp-daemon` and open the URL
-  it prints (the browser UI, no desktop window).
+- **Linux (x86_64) or macOS (Apple silicon)**: run
+  `curl -fsSL https://github.com/aciceri/omfp/releases/latest/download/install.sh | sh`. It downloads the package for
+  your machine, checks it against the release's `SHA256SUMS` and installs it; run it again to update (quit omfp
+  first).
+  - On Linux it installs the daemon and the web UI, without the desktop window, into `~/.local/lib/omfp`, with the
+    `omfp` command in `~/.local/bin` (`OMFP_PREFIX=<dir>` for another prefix than `~/.local`). Run `omfp daemon` and
+    open the URL it prints.
+  - On macOS it puts `omfp.app` in `/Applications`, or in `~/Applications` when `/Applications` is not writable
+    (`OMFP_APPLICATIONS=<dir>` for another folder), and links its `omfp` command into `~/.local/bin`. Open omfp from
+    Launchpad or Spotlight.
+- **macOS, by hand**: open `omfp-<version>-macos-arm64.dmg` and drag omfp to Applications. The app is not notarized:
+  macOS refuses to open it the first time; open it once, then allow it in System Settings → Privacy & Security → Open
+  Anyway (or run `xattr -dr com.apple.quarantine /Applications/omfp.app`). macOS asks for the microphone again after
+  each update.
+- **Linux desktop (x86_64), AppImage**: make `omfp-<version>-linux-x86_64.AppImage` executable and run it: without
+  arguments it opens the desktop window, with arguments it is the `omfp` command (e.g. its `daemon`, `--version`).
+  It needs FUSE (or run it with `--appimage-extract-and-run`). The daemon the window starts keeps running in
+  the background, and with it the AppImage's process. On Ubuntu 24.04 and later, AppArmor denies the window's sandbox
+  unless unprivileged user namespaces are allowed (`sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`).
+- **Linux desktop (x86_64), Flatpak**: `flatpak install --user omfp-<version>-linux-x86_64.flatpak`, then start omfp
+  from your app menu or with `flatpak run io.github.aciceri.omfp`. The window lives in the sandbox, but the daemon,
+  and with it the agents' commands, the jobs and the terminals, runs on your machine on purpose (they need your tools,
+  repositories and environment), so the app has full access to your account. It needs an x86_64 glibc system
+  (not NixOS, which has the Nix package).
+- **Linux, by hand**: unpack `omfp-<version>-linux-x86_64.tar.gz` and run its `bin/omfp daemon` (no desktop
+  window).
 
 To check a download, compare `shasum -a 256 <file>` (macOS) or `sha256sum <file>` (Linux) with its line in the
 release's `SHA256SUMS`.

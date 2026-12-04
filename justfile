@@ -202,6 +202,10 @@ package:
 package-linux out="dist": ui-install
     contrib/release/package-linux.sh {{ quote(out) }}
 
+# The Linux x86_64 AppImage with the desktop shell (Electron) and the daemon (contrib/release/package-appimage.sh)
+package-appimage out="dist": ui-install
+    contrib/release/package-appimage.sh {{ quote(out) }}
+
 # Static checks: formatting and lints, traceability, the CI workflow
 check: lint spec-trace check-workflow
 

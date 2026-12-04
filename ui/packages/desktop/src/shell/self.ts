@@ -6,13 +6,15 @@ const INHERITED = ["ozone-platform", "ozone-platform-hint"];
 
 /**
  * The command line of another process of this shell (the tray, a window) with `args`: Electron as the `omfp` command
- * named it (`OMFP_ELECTRON`, nixpkgs' wrapper with its environment), else this executable.
+ * named it (`OMFP_ELECTRON`: nixpkgs' wrapper with its environment, or a release package's packaged Electron with
+ * `OMFP_ELECTRON_PACKAGED`, e.g. the Flatpak's through zypak), else this executable.
  */
 export function selfCommand(args: string[]): [string, string[]] {
   const switches = INHERITED.filter((name) => app.commandLine.hasSwitch(name)).map(
     (name) => `--${name}=${app.commandLine.getSwitchValue(name)}`,
   );
-  const electron = (process.defaultApp && process.env.OMFP_ELECTRON) || process.execPath;
+  const named = process.defaultApp || process.env.OMFP_ELECTRON_PACKAGED === "1";
+  const electron = (named && process.env.OMFP_ELECTRON) || process.execPath;
   return [electron, [...switches, ...(process.defaultApp ? [app.getAppPath()] : []), ...args]];
 }
 

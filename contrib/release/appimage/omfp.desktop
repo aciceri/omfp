@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=omfp
+GenericName=Coding agent
+Comment=Web and desktop GUI for coding agents
+Exec=omfp
+Icon=omfp
+StartupWMClass=omfp
+Categories=Development;
+Keywords=AI;agent;coding;LLM;pi;
+Terminal=false

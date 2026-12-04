@@ -216,6 +216,8 @@
               # Desktop window tests under a virtual X server, on a private session bus (UI-195, TST-061)
               pkgs.xvfb
               pkgs.dbus
+              # The AppImage's squashfs (`just package-appimage`)
+              pkgs.squashfsTools
             ];
 
             env = {

@@ -10,7 +10,8 @@
  * - `omfp call <method> [<params>]` calls one protocol method and prints its result (`call.ts`, DMN-1300).
  *
  * The desktop shell is an Electron app (`ui/packages/desktop`, `src/shell/main.ts`): `OMFP_ELECTRON`, else
- * `electron` on `PATH`, runs it.
+ * `electron` on `PATH`, runs it, given this folder as its app; with `OMFP_ELECTRON_PACKAGED=1` (the release packages,
+ * contrib/release) `OMFP_ELECTRON` is a packaged Electron whose own app runs the shell, given no folder.
  */
 
 import { spawn } from "node:child_process";
@@ -55,8 +56,13 @@ async function run(command: string, args: string[], env: NodeJS.ProcessEnv = pro
 }
 
 /** The Electron command line of the desktop shell in `mode` (`desktop`, `tray`). */
-export function shellCommand(mode: "desktop" | "tray", args: string[]): [string, string[]] {
-  const electron = process.env.OMFP_ELECTRON || "electron";
+export function shellCommand(
+  mode: "desktop" | "tray",
+  args: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): [string, string[]] {
+  const electron = env.OMFP_ELECTRON || "electron";
+  if (env.OMFP_ELECTRON_PACKAGED === "1") return [electron, [mode, ...args]];
   return [electron, [resolve(import.meta.dirname, ".."), mode, ...args]];
 }
 

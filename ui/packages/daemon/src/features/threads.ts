@@ -16,6 +16,8 @@
  * otherwise. What a window sends a read-only child is refused, and every other message a window sends a thread is
  * heard by `onWindowMessage` listeners (`checkSender`, AGT-421, AGT-425).
  *
+ * `threads.create { ephemeral: true }` makes a disposable thread, deleted once its run settled (`ephemeral.ts`).
+ *
  * `threads.create { tools }` limits the thread's agent to the tools named (AGT-500, checked by `threadTools`), stored
  * with the thread; a thread whose list lacks `bash` takes a `!command` as a message (AGT-505, `userBashAllowed`).
  *
@@ -224,6 +226,8 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     optionalApprovalMode(params, call) ??
     (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
   const choice = await createdChoice(k, params);
+  // A disposable thread (DMN-1400): deleted by `ephemeral.ts` once its run settled.
+  const ephemeral = params.optionalBoolean("ephemeral") ?? false;
   const listed = params.raw("tools");
   if (listed !== undefined && listed !== null && !Array.isArray(listed)) {
     throw params.invalid("`tools` must be an array of tool names");
@@ -267,6 +271,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       ? {}
       : { parent: { threadId: parent.id, readOnly: params.optionalBoolean("readOnly") ?? true } }),
     ...(tools === undefined ? {} : { tools }),
+    ...(ephemeral && { ephemeral: true }),
   });
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
   // Before its host starts: the host applies it, so the first prompt runs on the chosen model.

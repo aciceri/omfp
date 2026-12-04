@@ -849,6 +849,8 @@ export class DeclaredJobs {
       client: null,
       createdBy: { kind: "job", job: name },
       ...(tools === null ? {} : { tools }),
+      // A disposable thread (DMN-1403) goes once the run settled; the run keeps its id.
+      ...(prompt.ephemeral === true && !reuse && { ephemeral: true }),
     });
     const started: RunInfo = { ...run, threadId: thread.id };
     const outcome = this.#follow(thread);

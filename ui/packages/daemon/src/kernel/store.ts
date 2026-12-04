@@ -51,6 +51,8 @@ export interface ThreadRow {
   depth: number;
   /** Its tool list (AGT-500): the only tools its agent has; `null` for every tool. Fixed when it is created. */
   tools: string[] | null;
+  /** A disposable thread (DMN-1400): deleted once its run settled and nothing waits for it. Fixed when created. */
+  ephemeral: boolean;
 }
 
 /** The kernel's own tables. */
@@ -82,19 +84,23 @@ const KERNEL_MIGRATIONS = [
   "ALTER TABLE threads ADD COLUMN depth INTEGER NOT NULL DEFAULT 0",
   // A JSON array of tool names, or NULL for every tool (AGT-500).
   "ALTER TABLE threads ADD COLUMN tools TEXT",
+  // 1 for a disposable thread (DMN-1400).
+  "ALTER TABLE threads ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0",
 ];
 
 const THREAD_COLUMNS = `id, workspace_id AS workspaceId, title, title_source AS titleSource, client,
   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt, position, archived_at AS archivedAt,
   interrupted_at AS interruptedAt, forked_from AS forkedFrom, parent_thread_id AS parentThreadId,
-  read_only AS readOnly, depth, tools`;
+  read_only AS readOnly, depth, tools, ephemeral`;
 
-/** A thread as SQLite returns it: `createdBy`, `forkedFrom` and `tools` are JSON text, `readOnly` 0 or 1. */
-type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly" | "tools"> & {
+/** A thread as SQLite returns it: `createdBy`, `forkedFrom` and `tools` are JSON text, `readOnly` and `ephemeral` 0
+ * or 1. */
+type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly" | "tools" | "ephemeral"> & {
   createdBy: string;
   forkedFrom: string | null;
   readOnly: number;
   tools: string | null;
+  ephemeral: number;
 };
 
 /** The store of one daemon. */
@@ -166,6 +172,7 @@ export class Store {
         forkedFrom: row.forkedFrom === null ? null : (JSON.parse(row.forkedFrom) as ForkOrigin),
         readOnly: row.readOnly !== 0,
         tools: row.tools === null ? null : (JSON.parse(row.tools) as string[]),
+        ephemeral: row.ephemeral !== 0,
       }));
   }
 
@@ -173,9 +180,9 @@ export class Store {
     this.#db
       .query(
         `INSERT INTO threads (id, workspace_id, title, title_source, client, created_by, created_at, updated_at,
-           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth, tools)
+           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth, tools, ephemeral)
          VALUES ($id, $workspaceId, $title, $titleSource, $client, $createdBy, $createdAt, $updatedAt, $position,
-           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth, $tools)`,
+           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth, $tools, $ephemeral)`,
       )
       .run({
         ...row,
@@ -183,6 +190,7 @@ export class Store {
         forkedFrom: row.forkedFrom === null ? null : JSON.stringify(row.forkedFrom),
         readOnly: row.readOnly ? 1 : 0,
         tools: row.tools === null ? null : JSON.stringify(row.tools),
+        ephemeral: row.ephemeral ? 1 : 0,
       });
   }
 

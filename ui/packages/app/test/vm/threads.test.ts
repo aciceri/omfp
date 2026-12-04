@@ -119,6 +119,17 @@ describe("thread list", () => {
     ]);
   });
 
+  // spec: UI-1205
+  test("a disposable thread is listed only while it needs the user", () => {
+    const workspaces = [workspace("w")];
+    const listed = (threads: Parameters<typeof sidebarSections>[0]) =>
+      sidebarSections(threads, workspaces, NO_FILTER).map((section) => section.threadIds);
+    const plain = thread("t-plain", "plain", "w");
+    const script = { ...thread("t-script", "script", "w"), ephemeral: true, position: 1 };
+    expect(listed([plain, script])).toEqual([["t-plain"]]);
+    expect(listed([plain, { ...script, needsAttention: true }])).toEqual([["t-plain", "t-script"]]);
+  });
+
   // spec: UI-095, UI-989
   test("Threads mode's j/k wrap, gg/G go to the ends, half pages stop there", () => {
     const { workspaces, threads } = index();

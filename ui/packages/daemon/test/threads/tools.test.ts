@@ -61,13 +61,29 @@ test("threads.create takes exact names of known tools, drops duplicates, and ref
   expect((await failure(user.call("threads.create", { workspace, tools: ["bsh"] })))?.message).toContain(
     "unknown tool `bsh`",
   );
-  // A new workspace made for a refused thread goes with it.
-  const workspaces = (await user.call("workspaces.list", {})).workspaces.length;
-  expect(
-    (await failure(user.call("threads.create", { workspace: { new: { name: "x" } }, tools: ["bsh"] })))?.code,
-  ).toBe("bad_request");
-  expect((await user.call("workspaces.list", {})).workspaces).toHaveLength(workspaces);
   expect((await user.call("threads.list", {})).threads).toHaveLength(before);
+});
+
+// spec: AGT-500
+test("a new workspace made for a refused thread goes with it, its folder too", async () => {
+  const root = mkdtempSync(join(tmpdir(), "omfp-tools-root-"));
+  try {
+    const { test: daemon } = await started({ home: root });
+    const user = client(daemon);
+    const workspaces = (await user.call("workspaces.list", {})).workspaces.length;
+    const threads = (await user.call("threads.list", {})).threads.length;
+    const refused = await failure(
+      user.call("threads.create", { workspace: { new: { name: "refused" } }, tools: ["bsh"] }),
+    );
+    // Refused by the tool check, which runs once the workspace exists: not by an earlier step.
+    expect(refused).toMatchObject({ code: "bad_request" });
+    expect(refused?.message).toContain("unknown tool `bsh`");
+    expect((await user.call("workspaces.list", {})).workspaces).toHaveLength(workspaces);
+    expect(existsSync(join(root, "refused"))).toBe(false);
+    expect((await user.call("threads.list", {})).threads).toHaveLength(threads);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // spec: AGT-500

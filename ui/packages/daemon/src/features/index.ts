@@ -9,6 +9,7 @@ import * as agents from "./agents.ts";
 import * as approvals from "./approvals.ts";
 import * as auth from "./auth.ts";
 import * as declaredTools from "./declared-tools.ts";
+import * as ephemeral from "./ephemeral.ts";
 import * as files from "./files.ts";
 import * as history from "./history.ts";
 import * as interactions from "./interactions.ts";
@@ -52,4 +53,5 @@ export const FEATURES: readonly Feature[] = [
   agents,
   interactions,
   lifecycle,
+  ephemeral,
 ];

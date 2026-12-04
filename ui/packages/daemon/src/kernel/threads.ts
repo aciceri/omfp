@@ -276,6 +276,7 @@ export class ThreadRuntime {
             ...(this.row.readOnly && { readOnly: true }),
           }),
       ...(this.row.tools === null ? {} : { tools: this.row.tools }),
+      ...(this.row.ephemeral && { ephemeral: true }),
       ...this.context.parts(this),
     };
   }

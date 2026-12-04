@@ -199,6 +199,8 @@ export interface NewThread {
    * parent has, or its parent's list without one (AGT-504).
    */
   tools?: string[];
+  /** A disposable thread (DMN-1400), deleted once its run settled and nothing waits for it. */
+  ephemeral?: boolean;
 }
 
 /** What `threads.update` may change of a thread. */

@@ -380,7 +380,10 @@ function installTools(pi: ExtensionAPI, background: Background): void {
     label: "Wait for jobs",
     description:
       "Blocks until one of the given background jobs ends (default: any of yours still running) or the timeout; " +
-      "returns the ended ones' results and lists those still running.",
+      "returns the ended ones' results and lists those still running. Each end reaches you as a message anyway, " +
+      "also after your turn ended: never call this just to keep your turn alive or to wait for ends (open todo " +
+      "items included); end your turn instead. Call it only when your very next step needs that result and nothing " +
+      "else can be done meanwhile.",
     parameters: waitParameters,
     async execute(_toolCallId, params, signal) {
       try {

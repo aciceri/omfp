@@ -3,10 +3,11 @@
  * list, finishes its first task, stops with the second open, and finishes it once reminded; `stubborn` makes a
  * one-task list and stops twice without finishing it; `view` reads the list and stops; `flat` makes a list with
  * `items` and no `op`, then asks a question; `search` calls `web_search` and quotes its result; `ast` searches
- * `console.log($A)` under `src` with `ast_grep`, rewrites it to `logger.info($A)` with `ast_edit`, and says `rewritten`.
+ * `console.log($A)` under `src` with `ast_grep`, rewrites it to `logger.info($A)` with `ast_edit`, and says `rewritten`;
+ * `waits` says the descriptions of `task_wait` and `job_wait` and the system prompt as JSON.
  */
 
-import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { type Context, type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { FauxScript } from "../../src/pi/faux.ts";
 
 export const PLAN = [
@@ -30,6 +31,22 @@ const isReminder = (text: string) => text.includes("incomplete todo item");
 
 const todo = (id: string, args: Parameters<typeof fauxToolCall>[1]) =>
   fauxAssistantMessage([fauxToolCall("todo", args, { id })], { stopReason: "toolUse" });
+
+/**
+ * The descriptions of the waiting tools and the system prompt, as the model reads them: the request's, then its
+ * `system` messages' changes in order.
+ */
+function waits(context: Context): { task_wait: string | undefined; job_wait: string | undefined; prompt: string } {
+  const tools = new Map((context.tools ?? []).map((tool) => [tool.name, tool.description]));
+  let prompt = context.systemPrompt ?? "";
+  for (const message of context.messages) {
+    if (message.role !== "system") continue;
+    prompt += `\n${textOf(message.content)}\n${Object.values(message.sections ?? {}).join("\n")}`;
+    for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool.description);
+    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
+  }
+  return { task_wait: tools.get("task_wait"), job_wait: tools.get("job_wait"), prompt };
+}
 
 const reply: FauxResponseFactory = (context) => {
   const messages = context.messages;
@@ -80,6 +97,8 @@ const reply: FauxResponseFactory = (context) => {
         });
       }
       return fauxAssistantMessage("rewritten");
+    case "waits":
+      return fauxAssistantMessage(JSON.stringify(waits(context)));
     default:
       return fauxAssistantMessage("?");
   }

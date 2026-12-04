@@ -17,6 +17,8 @@ export const SubagentKernelMethods = {
   wait: "subagents.wait",
   /** `{ waitId }` → `{}`: ends the caller's `subagents.wait` call `waitId` now (its tool call was aborted). */
   waitCancel: "subagents.wait_cancel",
+  /** `{}` → `RunningChildren`: the caller's `task` children whose result will still reach it (AGT-520). */
+  running: "subagents.running",
 } as const;
 
 /** Kernel → thread host: calls. */
@@ -50,6 +52,11 @@ export interface StartItem {
   budget?: number;
   /** Its thinking level, over the one it would inherit (AGT-468). */
   effort?: "off" | "low" | "medium" | "high";
+}
+
+/** Result of `subagents.running`. */
+export interface RunningChildren {
+  threadIds: string[];
 }
 
 /** Params of `subagents.start`. */

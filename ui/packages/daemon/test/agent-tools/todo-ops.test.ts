@@ -6,6 +6,7 @@ import { expect, test } from "bun:test";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { AGENT_JOBS } from "../../src/features/jobs/contract.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
+import { SubagentKernelMethods } from "../../src/pi/features/subagents/contract.ts";
 import {
   branchPhases,
   reminderText,
@@ -17,8 +18,14 @@ import {
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
-/** One `todo` tool on a session whose branch holds `branch`'s entries; `jobs` are the agent's running jobs. */
-function todo(branch: unknown[] = [], { jobs = [] as string[], memory = false } = {}) {
+/**
+ * One `todo` tool on a session whose branch holds `branch`'s entries; `jobs` are the agent's running jobs, `children`
+ * its running subagents (`null`: a kernel that does not answer).
+ */
+function todo(
+  branch: unknown[] = [],
+  { jobs = [] as string[], children = [] as string[] | null, memory = false } = {},
+) {
   const tools = new Map<string, ToolDefinition>();
   const handlers = new Map<string, Handler>();
   const sent: { message: unknown; options: unknown }[] = [];
@@ -28,8 +35,12 @@ function todo(branch: unknown[] = [], { jobs = [] as string[], memory = false } 
     sendMessage: (message: unknown, options: unknown) => sent.push({ message, options }),
   } as unknown as ExtensionAPI;
   const host = {
-    callKernel: (method: string) =>
-      method === AGENT_JOBS ? Promise.resolve({ jobIds: jobs }) : Promise.reject(new Error(method)),
+    callKernel: (method: string) => {
+      if (method === AGENT_JOBS) return Promise.resolve({ jobIds: jobs });
+      if (method === SubagentKernelMethods.running && children !== null)
+        return Promise.resolve({ threadIds: children });
+      return Promise.reject(new Error(method));
+    },
   } as unknown as ThreadHostContext;
   todoFeature.extension?.(pi, host);
   const tool = tools.get("todo");
@@ -254,8 +265,8 @@ const settle = (text: string, outcome = "completed") => ({
   context: { contextMessages: [assistant("earlier"), { role: "user", content: "x" }, assistant(text)] },
 });
 
-// spec: AGT-402
-test("a completed run with open tasks gets one reminder; none after a question, a failure or with jobs running", async () => {
+// spec: AGT-520
+test("a completed run with open tasks gets one reminder; none after a question, a failure, with jobs or subagents running", async () => {
   const { call, hook, sent } = todo();
   await hook("agent_before_settle", settle("done"));
   expect(sent).toEqual([]);
@@ -287,9 +298,20 @@ test("a completed run with open tasks gets one reminder; none after a question, 
   await busy.call(PLAN);
   await busy.hook("agent_before_settle", settle("Waiting on the build."));
   expect(busy.sent).toEqual([]);
+
+  // Running subagents report as messages: the agent may end its turn until then.
+  const delegating = todo([], { children: ["child-1"] });
+  await delegating.call(PLAN);
+  await delegating.hook("agent_before_settle", settle("Waiting on the subagents."));
+  expect(delegating.sent).toEqual([]);
+  // A kernel that does not say counts none.
+  const unknown = todo([], { children: null });
+  await unknown.call(PLAN);
+  await unknown.hook("agent_before_settle", settle("Done for now."));
+  expect(unknown.sent.length).toBe(1);
 });
 
-// spec: AGT-402
+// spec: AGT-520
 test("the reminder lists the open tasks by phase", () => {
   expect(
     reminderText([

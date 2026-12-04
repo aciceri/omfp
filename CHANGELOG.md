@@ -154,6 +154,10 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- Agents no longer block their thread in `task_wait` or `job_wait` just to keep working: a run that ends with open
+  todo items while its subagents still run gets no "continue working" reminder (as already with its background jobs),
+  since their results arrive as messages; the descriptions of `task_wait` and `job_wait` and the agent's conventions
+  say to end the turn instead and to wait only when the very next step needs the result.
 - An agent archiving, deleting, stopping or restarting its own thread through `omfp_call` no longer hangs on that
   call until `No result provided`: the call answers, the agent ends its turn, and only then does its thread's process
   stop (or the thread go, or restart).

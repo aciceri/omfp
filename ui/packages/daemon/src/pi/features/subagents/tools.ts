@@ -1,10 +1,11 @@
 /**
  * The agent's subagent tools (#396, AGT-380, AGT-383, AGT-422): `task` starts subagents, each a child thread of this
  * one (`subagents.start`: the kernel creates and follows them), and answers at once with their thread ids; `task_wait`
- * blocks until the next of them ends (`subagents.wait`), for an agent with nothing else to do. A thread has both while
- * its depth is below `ThreadInit.maxDepth` (AGT-384, AGT-411); every run lists the agent kinds found when it starts in
- * a system prompt section (`<subagent-kinds>`). This host checks a call (kinds, names, models) before the kernel
- * creates anything, and resolves each child's model and agent kind: the kernel only stores them.
+ * blocks until the next of them ends (`subagents.wait`), for an agent whose next step needs that result, never to keep
+ * its turn alive (AGT-521). A thread has both while its depth is below `ThreadInit.maxDepth` (AGT-384, AGT-411);
+ * every run lists the agent kinds found when it starts in a system prompt section (`<subagent-kinds>`). This host
+ * checks a call (kinds, names, models) before the kernel creates anything, and resolves each child's model and agent
+ * kind: the kernel only stores them.
  */
 
 import type { Model } from "@earendil-works/pi-ai";
@@ -125,8 +126,9 @@ export function installSubagentTools(pi: ExtensionAPI, host: ThreadHostContext):
       const lines = started.children.map((child) => `- \`${child.threadId}\` ${child.key} (${child.agent})`);
       const text =
         `Started ${started.children.length} subagent thread(s) in the background:\n${lines.join("\n")}\n\n` +
-        "Each result reaches you as a message when that subagent ends. Keep working meanwhile; call " +
-        `\`${TASK_WAIT_TOOL}\` only when you have nothing else to do until a result arrives. Steer one with ` +
+        "Each result reaches you as a message when that subagent ends, also after your turn ended. Keep working " +
+        "meanwhile, or end your turn when nothing else is left; call " +
+        `\`${TASK_WAIT_TOOL}\` only when your very next step needs a result. Steer one with ` +
         "`thread.steer` through `omfp_call`.";
       return textResult(text, started.details);
     },
@@ -136,8 +138,10 @@ export function installSubagentTools(pi: ExtensionAPI, host: ThreadHostContext):
     label: "task wait",
     description:
       "Blocks until the next of your running subagents ends and returns its result (that result is then not " +
-      "delivered again as a message). Returns at once when none of them runs. Results reach you as messages " +
-      "anyway: call this only when you have nothing else to do.",
+      "delivered again as a message). Returns at once when none of them runs. Each result reaches you as a message " +
+      "anyway, also after your turn ended: never call this just to keep your turn alive or to wait for results " +
+      "(open todo items included); end your turn instead. Call it only when your very next step needs that result " +
+      "and nothing else can be done meanwhile.",
     parameters: waitParameters,
     async execute(_toolCallId, params, signal) {
       if (signal?.aborted) return textResult<JsonObject>("Wait interrupted.", { interrupted: true });

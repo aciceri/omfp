@@ -38,6 +38,7 @@ import {
 } from "../daemon.ts";
 import { followColorScheme } from "../portal.ts";
 import { followIndex, setTheme, websocketUrl } from "../remote.ts";
+import { version } from "../version.ts";
 import { serveRelay } from "./cdp.ts";
 import { type Client, claim, PROTOCOL, type Request, type SmokeWait, type WindowSpec } from "./instance.ts";
 import { openExternal } from "./opener.ts";
@@ -211,8 +212,8 @@ class Windows {
 
   /** A launch asked for a window (UI-225). */
   request(request: Request, client: Client): void {
-    if (request.version !== app.getVersion()) {
-      note(`omfp desktop: a window of omfp ${request.version} opens in this omfp ${app.getVersion()} process`);
+    if (request.version !== version()) {
+      note(`omfp desktop: a window of omfp ${request.version} opens in this omfp ${version()} process`);
     }
     try {
       this.open(request.window, request.smoke, { kind: "client", client });
@@ -495,7 +496,7 @@ export async function runDesktop(args: string[]): Promise<number> {
   const smokeWait =
     smoke === undefined ? undefined : { scheme: process.env.OMFP_SMOKE_SCHEME, wait: process.env.OMFP_SMOKE_WAIT };
   const claimed = await claim(
-    { protocol: PROTOCOL, version: app.getVersion(), window: spec, smoke: smokeWait },
+    { protocol: PROTOCOL, version: version(), window: spec, smoke: smokeWait },
     local.dataDir,
     (request, client) => windows.request(request, client),
   );

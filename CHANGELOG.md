@@ -93,6 +93,8 @@ The version's section is also the source of the GitHub release notes.
   each token refresh. On its first start the daemon imports the sign-ins it finds in `~/.pi/agent/mcp-auth.json`
   (or the `PI_CODING_AGENT_DIR` it starts with) that its own store lacks or holds older, so you need not sign in
   again; that file is left as it is. Threads also run with `PI_OFFLINE` now, as the daemon meant.
+- The version at the bottom of the window (and in `system.hello`) is omfp's release version again, not `0.1.0`, the
+  daemon package's own.
 - Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
   often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
   stays silent until the voice answers you, and the live panel no longer shows it speaking meanwhile. Its words are

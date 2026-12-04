@@ -133,7 +133,8 @@ function importLegacySignIns(from: string, options: DaemonOptions): void {
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const token = options.token ?? secret();
   const [daemonVersion, piVersion] = await Promise.all([
-    manifest(new URL("../../package.json", import.meta.url)).then(({ version }) => version),
+    // The workspace version (ui/package.json, ENV-060), not the daemon package's own.
+    manifest(new URL("../../../../package.json", import.meta.url)).then(({ version }) => version),
     installedVersion("@earendil-works/pi-coding-agent"),
   ]);
   // One daemon per data directory (DMN-936): claimed before the store opens or any feature recovers state.

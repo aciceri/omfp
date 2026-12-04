@@ -1,0 +1,12 @@
+# Upstream release assets the release packages bundle (contrib/release/lib.sh `fetch_asset`), with their SHA-256:
+# `<name> <url> <sha256>`. fd and ripgrep (pi's `find` and `grep` tools) and ast-grep (omfp's `ast_grep`/`ast_edit`) at
+# the versions of the flake's nixpkgs, static musl builds on Linux; the AppImage's type2 runtime. Bun comes from the
+# flake's nixpkgs (`bun.src`, the dev shell's version) and Electron from the npm package `electron` of ui/bun.lock
+# (its checksums.json), so neither is listed here.
+fd-linux-x86_64 https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-unknown-linux-musl.tar.gz 7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694
+fd-macos-arm64 https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-aarch64-apple-darwin.tar.gz 81bf98a16d3d7230e4a9123fcede243d71ea31a577113476ed43f1cdf4773162
+rg-linux-x86_64 https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz 54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0
+rg-macos-arm64 https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-apple-darwin.tar.gz 5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1
+ast-grep-linux-x86_64 https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-unknown-linux-musl.zip eb8eb81d91cc7a90284068bc69ed0c2427174ba6d3ac60139cf4018d7641e6c6
+ast-grep-macos-arm64 https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-apple-darwin.zip 7954eab1e2803d1485f263377be7f359db6d3915312b5d773cd575eb009330b1
+appimage-runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d

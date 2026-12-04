@@ -202,6 +202,11 @@
               pkgs.nixfmt
               # GitHub Actions workflow lint (`just check`, .github/workflows)
               pkgs.actionlint
+              # The release packages (contrib/release): their downloads, the zips of Bun, Electron and ast-grep; dash
+              # runs the release's install.sh in its tests, a POSIX shell that is not bash
+              pkgs.curl
+              pkgs.unzip
+              pkgs.dash
             ]
             ++ config.pre-commit.settings.enabledPackages
             ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [

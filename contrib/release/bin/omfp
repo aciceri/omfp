@@ -1,0 +1,31 @@
+#!/bin/sh
+# The `omfp` command of the release packages (contrib/release/lib.sh): ui/packages/desktop/src/cli.ts on the bundled
+# Bun, with the daemon (`omfp-daemon`) beside it and, in the packages with the desktop shell, the bundled Electron
+# running it as a packaged app (`OMFP_ELECTRON_PACKAGED`). Symlinks to it (~/.local/bin/omfp) work. POSIX sh, ASCII.
+set -eu
+
+self=$0
+while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case $link in
+        /*) self=$link ;;
+        *) self=$(dirname "$self")/$link ;;
+    esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd -P)
+
+OMFP_BIN=$root/bin/omfp
+export OMFP_BIN
+# The Flatpak names its own Electron (in the sandbox through zypak); else the bundled one: in the tree's electron/ on
+# Linux, the app bundle's executable on macOS (the tree is omfp.app/Contents/Resources/omfp).
+if [ -z "${OMFP_ELECTRON_PACKAGED:-}" ]; then
+    for electron in "$root/electron/omfp" "$root/../../MacOS/omfp"; do
+        if [ -x "$electron" ]; then
+            OMFP_ELECTRON=$electron
+            OMFP_ELECTRON_PACKAGED=1
+            export OMFP_ELECTRON OMFP_ELECTRON_PACKAGED
+            break
+        fi
+    done
+fi
+exec "$root/bun" "$root/ui/packages/desktop/src/cli.ts" "$@"

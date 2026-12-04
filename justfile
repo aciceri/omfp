@@ -195,6 +195,13 @@ package:
     nix build --no-link .#omfp .#omfp-headless \
         ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).home-manager-module"
 
+# The release packages without Nix (docs/specs/01-dev-environment.md, Release packages), each into `out` (default
+# dist/), built by .github/workflows/release.yml, not by `just ci`. The Linux x86_64 tarball without the desktop shell
+# (Bun, the daemon, the web UI), checked by unpacking it and running its daemon, and the release's install.sh
+# (contrib/release/package-linux.sh)
+package-linux out="dist": ui-install
+    contrib/release/package-linux.sh {{ quote(out) }}
+
 # Static checks: formatting and lints, traceability, the CI workflow
 check: lint spec-trace check-workflow
 

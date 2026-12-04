@@ -1,5 +1,5 @@
 /**
- * The workspace version (`ui/package.json`, ENV-060): what `omfp --version` prints and what desktop processes compare
+ * The workspace version (`ui/package.json`, ENV-071): what `omfp --version` prints and what desktop processes compare
  * when one hands a window to another, rather than Electron's app version (the desktop package's own, 0.1.0).
  */
 

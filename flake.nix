@@ -87,7 +87,7 @@
             ) (lib.functionArgs uiBunNix);
           };
 
-          # The workspace version (ENV-060): ui/package.json's.
+          # The workspace version (ENV-071): ui/package.json's.
           inherit (lib.importJSON ./ui/package.json) version;
 
           # ENV-068: the release web bundle (nix/web.nix) and the TypeScript daemon serving it (nix/daemon.nix).

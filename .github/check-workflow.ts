@@ -24,13 +24,19 @@
  *   pull requests labeled `ci/macos` only; `ci.yml` runs by hand, and `ci-macos-label.yml` runs it on the branch of a
  *   pull request that gets that label (and only that one). In a run by hand that job reports itself as the commit
  *   status `macOS (ci/macos)` (pending first, its result last), with `statuses: write` on that job only.
- * - ENV-060: `release.yml` runs on `v*` tags; only its job that runs on tags alone may write the repository's contents,
- *   the workflow reads them.
+ * - ENV-071: `release.yml` runs on `v*` tags and by hand; each release package's recipe (`package-linux`,
+ *   `package-appimage`, `package-flatpak`, `package-macos`, recipes of the justfile) has a job of its own that sets up
+ *   the dev shell, runs only that recipe on every run (no `if:`), uploads `dist/` as an artifact and writes nothing,
+ *   `package-macos` on the arm64 `macos-14` runner; the packages get the tag as `OMFP_RELEASE_TAG` (empty by hand).
+ *   Exactly one job writes the repository's contents: it runs on tags alone, after every package job, and drafts the
+ *   release from the artifacts with their `SHA256SUMS` and the notes of `contrib/release/notes.sh`. The workflow reads
+ *   the contents.
  */
 import { $ } from "bun";
 
 export interface Step {
   id?: string;
+  name?: string;
   uses?: string;
   run?: string;
   if?: string;
@@ -54,6 +60,7 @@ export interface Workflow {
     workflow_dispatch?: unknown;
   };
   permissions?: Record<string, string>;
+  env?: Record<string, string>;
   jobs: Record<string, Job>;
 }
 export interface Action {
@@ -353,14 +360,72 @@ function checkMacos({ workflow, macosLabel }: Inputs, problems: string[]) {
   }
 }
 
-/** ENV-060 */
-function checkRelease({ release }: Inputs, problems: string[]) {
+/** ENV-071: the recipes building the release packages, and the runner of each job running one. */
+export const RELEASE_RECIPES: Record<string, string> = {
+  "package-linux": "ubuntu-latest",
+  "package-appimage": "ubuntu-latest",
+  "package-flatpak": "ubuntu-latest",
+  "package-macos": "macos-14",
+};
+const TAG_ONLY = "github.ref_type == 'tag'";
+const RELEASE_TAG = expression(`${TAG_ONLY} && github.ref_name || ''`);
+const DRAFT = /gh release create "\$TAG" dist\/\* --draft\b/;
+
+/** ENV-071 */
+function checkRelease({ release, recipes }: Inputs, problems: string[]) {
   if (!release.on?.push?.tags?.includes("v*")) problems.push(`${RELEASE} must run on pushed v* tags`);
+  if (release.on?.workflow_dispatch === undefined) problems.push(`${RELEASE} must run by hand too (workflow_dispatch)`);
   if (release.permissions?.contents !== "read") problems.push(`${RELEASE} must only read the contents by default`);
-  for (const [id, job] of Object.entries(release.jobs)) {
-    if (job.permissions?.contents === "write" && job.if !== "github.ref_type == 'tag'") {
-      problems.push(`${RELEASE}: job ${id} writes the contents, so it must run on tags only`);
+  if (release.env?.OMFP_RELEASE_TAG !== RELEASE_TAG) {
+    problems.push(`${RELEASE} must give the packages the tag as OMFP_RELEASE_TAG: ${RELEASE_TAG}`);
+  }
+  const packageJobs: string[] = [];
+  for (const [recipe, runner] of Object.entries(RELEASE_RECIPES)) {
+    if (!(recipe in recipes)) problems.push(`the justfile has no recipe ${recipe}`);
+    const found = Object.entries(release.jobs).filter(([, job]) =>
+      (job.steps ?? []).some((step) => step.run?.trim() === `nix develop -c just ${recipe}`),
+    );
+    const [entry, ...more] = found;
+    if (entry === undefined || more.length > 0) {
+      problems.push(`${RELEASE} must run \`just ${recipe}\` in one job`);
+      continue;
     }
+    const [id, job] = entry;
+    packageJobs.push(id);
+    const steps = job.steps ?? [];
+    const setup = steps.findIndex((step) => step.uses === SETUP_USES);
+    const runs = steps.findIndex((step) => step.run?.trim() === `nix develop -c just ${recipe}`);
+    const recipesRun = steps.filter((step) => RUN.test(step.run?.trim() ?? "")).length;
+    const uploads = steps.some(
+      (step) => step.uses?.startsWith("actions/upload-artifact@") && step.with?.path === "dist/",
+    );
+    if (setup < 0 || setup > runs || recipesRun !== 1 || !uploads || job.if !== undefined) {
+      problems.push(
+        `${RELEASE}: job ${id} must set up the dev shell, then run only \`just ${recipe}\` on every run and upload dist/`,
+      );
+    }
+    if (job["runs-on"] !== runner) problems.push(`${RELEASE}: job ${id} must run on ${runner}`);
+  }
+  const writers = Object.entries(release.jobs).filter(([, job]) => job.permissions?.contents === "write");
+  for (const [id, job] of writers) {
+    if (job.if !== TAG_ONLY) problems.push(`${RELEASE}: job ${id} writes the contents, so it must run on tags only`);
+  }
+  const [writer, ...others] = writers;
+  if (writer === undefined || others.length > 0) {
+    problems.push(`${RELEASE} must have one job that writes the contents, the release's`);
+    return;
+  }
+  const [id, job] = writer;
+  const needs = typeof job.needs === "string" ? [job.needs] : (job.needs ?? []);
+  const steps = job.steps ?? [];
+  const drafts =
+    steps.some((step) => step.uses?.startsWith("actions/download-artifact@")) &&
+    steps.some((step) => step.run?.includes("sha256sum -- * > SHA256SUMS")) &&
+    steps.some((step) => step.run?.includes("contrib/release/notes.sh") && DRAFT.test(step.run));
+  if (!packageJobs.every((need) => needs.includes(need)) || !drafts) {
+    problems.push(
+      `${RELEASE}: job ${id} must wait for every package job and draft the release with the packages, their SHA256SUMS and contrib/release/notes.sh`,
+    );
   }
 }
 

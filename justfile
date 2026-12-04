@@ -178,11 +178,11 @@ lint: ui-install
 spec-trace: ui-install
     cd ui && bun packages/devtools/src/spec-trace.ts --specs docs/specs
 
-# spec: TST-070, TST-071, TST-072, TST-073, TST-075, TST-076, TST-092, TST-112, TST-118, ENV-042, ENV-060 — the
+# spec: TST-070, TST-071, TST-072, TST-073, TST-075, TST-076, TST-092, TST-112, TST-118, ENV-042, ENV-071 — the
 # GitHub workflow (.github/workflows/ci.yml) passes actionlint and runs what `just ci` runs, in the dev shell, with its
 # caches, a web bundle per test job, the runner's disk pooled for Nix, a macOS job and one stable required aggregate; the
-# release workflow (release.yml) builds the packages in the dev shell and writes only from its tag-only job
-# (.github/check-workflow.ts, its tests beside it)
+# release workflow (release.yml) builds each package with its recipe in the dev shell and writes only from its tag-only
+# job (.github/check-workflow.ts, its tests beside it); the release notes and install.sh are tested there too
 check-workflow: ui-install
     bun .github/check-workflow.ts {{ quote(just_executable()) }}
     JUST={{ quote(just_executable()) }} bun test ./.github

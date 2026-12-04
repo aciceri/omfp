@@ -30,10 +30,81 @@ exact versions there (D-23, D-29); upgrading them is a change of its own, with t
 
 ## Release packages
 
+The downloads without Nix, built by one recipe each in the dev shell (`contrib/release/`) and attached to a draft GitHub
+release by `.github/workflows/release.yml`:
+
+```sh
+just package-linux [out]      # out/omfp-<version>-linux-x86_64.tar.gz and install.sh (x86_64 Linux, no desktop shell)
+just package-appimage [out]   # out/omfp-<version>-linux-x86_64.AppImage (x86_64 Linux, the desktop shell)
+just package-flatpak [out]    # out/omfp-<version>-linux-x86_64.flatpak (x86_64 Linux, the desktop shell)
+just package-macos [out]      # out/omfp-<version>-macos-arm64.dmg and .zip (arm64 Mac); `out` defaults to dist/
+```
+
+Every package holds the same tree as the Nix package `omfp-headless`, without a Nix store: upstream's Bun at the dev
+shell's version (the flake's nixpkgs `bun.src`), the daemon's packages with `ui/node_modules` installed offline from
+the dev shell's Bun cache, the release web bundle, `bin/omfp` and `bin/omfp-daemon` (POSIX sh launchers), and the
+static fd, ripgrep and ast-grep releases pinned in `contrib/release/assets.sha256` (pi's `find` and `grep` tools and
+omfp's `ast_grep` run them; git comes from the system). Not a `bun build --compile` executable, for the reason
+nix/daemon.nix gives. The desktop packages add upstream's Electron at the version `ui/packages/desktop/package.json`
+pins, checked against the `checksums.json` of the npm package `electron` that `ui/bun.lock` locks, running as a
+packaged app: its `resources/app` (`contrib/release/electron-app`) points the shell at the tree's daemon, and the `omfp`
+command passes it `OMFP_ELECTRON_PACKAGED=1`. No packaging tool beyond the dev shell's: squashfs-tools and the pinned
+AppImage type2 runtime, flatpak-builder of the flake's nixpkgs, Apple's own tools on the Mac.
+
+| Download | Content |
+| --- | --- |
+| `omfp-<version>-linux-x86_64.tar.gz` | `omfp-<version>-linux-x86_64/`: the tree (`bin/omfp`, `bin/omfp-daemon`, `bun`, `ui/`, `web/`, `tools/`), `LICENSE`, `README.txt`; x86_64 glibc systems |
+| `install.sh` | the installer of ENV-073 for this version |
+| `omfp-<version>-linux-x86_64.AppImage` | the tree in `usr/lib/omfp` with Electron in `usr/lib/omfp/electron`; started without arguments it opens `omfp desktop`, with arguments it is the `omfp` command |
+| `omfp-<version>-linux-x86_64.flatpak` | the Flatpak `io.github.aciceri.omfp` on `org.freedesktop.Platform` 25.08 with Flathub's `org.electronjs.Electron2.BaseApp`: the tree with Electron in `/app/lib/omfp`, the desktop entry, icon and AppStream metadata; installing it fetches the runtime from Flathub |
+| `omfp-<version>-macos-arm64.dmg`, `.zip` | `omfp.app`, Electron's bundle renamed (bundle id `dev.omfp.desktop`): the tree in `Contents/Resources/omfp`, whose `bin/omfp` is the `omfp` command; opened from Finder it runs `omfp desktop` |
+| `SHA256SUMS` | the SHA-256 of every download |
+
+The package scripts check what they build; the release workflow runs them, `just ci` does not: the tarball is
+unpacked and run outside the dev shell (`omfp --version`; `omfp daemon` on port 0 serving the web UI and answering
+`omfp call threads.list`, then stopping on SIGTERM), the AppImage's and the Flatpak's `omfp --version` run (the Flatpak
+installed into a Flatpak installation of the build's own, never the user's), and `omfp.app` must contain no Mach-O
+linking the Nix store, verify with `codesign --verify --deep --strict` and run its `omfp --version`. Archives are
+reproducible where the tools allow (sorted tar entries without owners, every time the commit's).
+
+The AppImage stays mounted only while its process runs, so after `omfp desktop` it keeps running while the daemon and
+tray it started in the background still run from it. Chromium's sandbox needs unprivileged user namespaces, which
+Ubuntu 24.04's AppArmor withholds from programs without a profile.
+
+The Flatpak is distributed from the GitHub release, not Flathub. Its window runs in the sandbox (Chromium's sandbox
+through zypak), but its daemon runs **on the host**: the tree's `omfp-daemon` starts the same tree outside through
+`flatpak-spawn --host`, naming it by its host path (`app-path` of `/.flatpak-info`). The Rust daemon ran its omp, git
+and the jobs' shells on the host one by one; the TypeScript daemon runs pi in its own process, so pi's tools (bash,
+find, grep), git, jobs, terminals and MCP servers are its own children, and running the whole daemon on the host is
+what gives them the user's tools, repositories and environment (the session's, as `flatpak-spawn` gives it). The
+permission `--talk-name=org.freedesktop.Flatpak` gives the app the user's full access, deliberately. The other
+permissions: Wayland or X11, the GPU, PulseAudio (the microphone), the network, the notification and tray buses, and
+the home directory, where the daemon's places (`~/.local/share/omfp`, `~/.omfp`, `~/.config/omfp`) are the host's. The
+host must run upstream's Bun (an x86_64 glibc system with `/lib64/ld-linux-x86-64.so.2`): not NixOS, which has the
+Nix package.
+
+macOS: `omfp.app` is signed ad-hoc (every Mach-O of the tree, then the bundle), not notarized, so macOS refuses it when
+a browser downloaded it until the user allows it in System Settings → Privacy & Security → Open Anyway (or removes the
+quarantine with `xattr -dr com.apple.quarantine`); `install.sh`'s download opens at once. macOS asks for the microphone
+again after each update.
+
+Release notes live in [`CHANGELOG.md`](../../CHANGELOG.md), not the commit log. Add significant user-facing changes
+under `Unreleased`, in English, grouped into Added, Changed, Fixed, Removed or Security as needed. Releasing:
+
+1. Set the workspace version in `ui/package.json`.
+2. Move the `Unreleased` entries under `## <version> — YYYY-MM-DD`, leaving a fresh `## Unreleased` above it.
+3. Preview the notes with `contrib/release/notes.sh v<version>` and commit the release preparation.
+4. Push a signed tag `v<version>`: the workflow builds the four packages, then drafts the release.
+5. Check the draft and publish it.
+
+Run by hand (Actions → Release → Run workflow, on any branch), the workflow builds the packages as the run's
+artifacts only, to try them before a release.
+
 | ID | Requirement |
 | --- | --- |
-| ENV-060 | `.github/workflows/release.yml` MUST build the packages on a pushed tag `v*` and on `workflow_dispatch`, each in the dev shell with one recipe (`just package-linux`, `just package-flatpak`, `just package-macos`), and on a tag only attach them with `SHA256SUMS` to a draft release; only the release job writes contents. On a tag the packages MUST fail unless it is `v` + the workspace version. Release notes MUST be the body of that version's dated `CHANGELOG.md` section; a missing, undated or empty section fails before the draft (`just check-workflow`). |
-| ENV-070 | The release notes MUST start with a bold line recommending, over the `.dmg`, the macOS install command `curl -fsSL https://github.com/aciceri/omfp/releases/download/<tag>/install.sh \| sh`. |
+| ENV-071 | `.github/workflows/release.yml` MUST build the packages on a pushed tag `v*` and by hand (then as the run's artifacts only), each in a job of its own running one recipe in the dev shell (`just package-linux`, `just package-appimage`, `just package-flatpak`, `just package-macos` on an arm64 macOS runner); on a tag only, its one job that writes contents attaches them, `install.sh` and `SHA256SUMS` to a draft release. On a tag the packages MUST fail unless it is `v` + the workspace version. |
+| ENV-072 | The release notes MUST be the body of the tagged version's dated `CHANGELOG.md` section (a missing, undated or empty section fails before the draft), after a bold line recommending for Linux x86_64 and macOS on Apple silicon, over the `.dmg`, `curl -fsSL https://github.com/aciceri/omfp/releases/download/<tag>/install.sh \| sh`. |
+| ENV-073 | The release's `install.sh` (POSIX sh, ASCII) MUST download the machine's package with curl, check it against `SHA256SUMS` and install it: on Linux x86_64 the tarball into `~/.local/lib/omfp` (`OMFP_PREFIX`), `omfp` and `omfp-daemon` linked into `~/.local/bin`; on Apple silicon `omfp.app` into `/Applications` if writable, else `~/Applications` (`OMFP_APPLICATIONS`), quarantine cleared, `omfp` linked. A rerun replaces it; it refuses a mismatch, a running omfp and other platforms. |
 
 ## Continuous integration and repository automation
 

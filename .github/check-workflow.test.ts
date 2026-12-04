@@ -1,6 +1,15 @@
 // Run by `just check-workflow` from the repository root (`bun test ./.github`).
 import { describe, expect, test } from "bun:test";
-import { type Action, check, type Inputs, MACOS_LABEL, read, WORKFLOW, type Workflow } from "./check-workflow.ts";
+import {
+  type Action,
+  check,
+  type Inputs,
+  MACOS_LABEL,
+  RELEASE,
+  read,
+  WORKFLOW,
+  type Workflow,
+} from "./check-workflow.ts";
 
 const repository = await read(process.env.JUST ?? "just");
 
@@ -16,6 +25,20 @@ function withMacosLabel(edit: (workflow: Workflow) => void): Inputs {
   const macosLabel = structuredClone(repository.macosLabel);
   edit(macosLabel);
   return { ...repository, macosLabel };
+}
+
+/** The repository's inputs with `release.yml` changed by `edit` (on a copy). */
+function withRelease(edit: (workflow: Workflow) => void): Inputs {
+  const release = structuredClone(repository.release);
+  edit(release);
+  return { ...repository, release };
+}
+
+/** The job of `release.yml` (a copy's) with the id `id`. */
+function job(workflow: Workflow, id: string) {
+  const found = workflow.jobs[id];
+  if (found === undefined) throw new Error(`no job ${id} in ${RELEASE}`);
+  return found;
 }
 
 /** The repository's inputs with the dev-shell action changed by `edit` (on a copy). */
@@ -234,5 +257,114 @@ describe("check-workflow", () => {
       }),
     );
     expect(everyJob).toContain(message);
+  });
+
+  // spec: ENV-071
+  test("every release package is built by a job of its own, on every run, without writing", () => {
+    expect(
+      check(
+        withRelease((release) => {
+          delete release.jobs.appimage;
+        }),
+      ),
+    ).toContain(`${RELEASE} must run \`just package-appimage\` in one job`);
+    expect(
+      check(
+        withRelease((release) => {
+          job(release, "flatpak").if = "github.ref_type == 'tag'";
+        }),
+      ),
+    ).toContain(
+      `${RELEASE}: job flatpak must set up the dev shell, then run only \`just package-flatpak\` on every run and upload dist/`,
+    );
+    expect(
+      check(
+        withRelease((release) => {
+          job(release, "linux").steps?.pop();
+        }),
+      ),
+    ).toContain(
+      `${RELEASE}: job linux must set up the dev shell, then run only \`just package-linux\` on every run and upload dist/`,
+    );
+    expect(
+      check(
+        withRelease((release) => {
+          job(release, "macos")["runs-on"] = "macos-15-intel";
+        }),
+      ),
+    ).toContain(`${RELEASE}: job macos must run on macos-14`);
+    const writing = check(
+      withRelease((release) => {
+        job(release, "linux").permissions = { contents: "write" };
+      }),
+    );
+    expect(writing).toContain(`${RELEASE}: job linux writes the contents, so it must run on tags only`);
+    expect(writing).toContain(`${RELEASE} must have one job that writes the contents, the release's`);
+  });
+
+  // spec: ENV-071
+  test("the release runs on tags and by hand, and only its tag-only job drafts it", () => {
+    expect(
+      check(
+        withRelease((release) => {
+          delete release.on?.workflow_dispatch;
+        }),
+      ),
+    ).toContain(`${RELEASE} must run by hand too (workflow_dispatch)`);
+    expect(
+      check(
+        withRelease((release) => {
+          if (release.on?.push !== undefined) release.on.push.tags = ["release-*"];
+        }),
+      ),
+    ).toContain(`${RELEASE} must run on pushed v* tags`);
+    expect(
+      check(
+        withRelease((release) => {
+          release.permissions = { contents: "write" };
+        }),
+      ),
+    ).toContain(`${RELEASE} must only read the contents by default`);
+    expect(
+      check(
+        withRelease((release) => {
+          delete job(release, "release").if;
+        }),
+      ),
+    ).toContain(`${RELEASE}: job release writes the contents, so it must run on tags only`);
+    expect(
+      check(
+        withRelease((release) => {
+          job(release, "release").needs = ["linux", "appimage", "macos"];
+        }),
+      ),
+    ).toContain(
+      `${RELEASE}: job release must wait for every package job and draft the release with the packages, their SHA256SUMS and contrib/release/notes.sh`,
+    );
+    expect(
+      check(
+        withRelease((release) => {
+          job(release, "release").steps = job(release, "release").steps?.filter((step) => step.name !== "Checksums");
+        }),
+      ),
+    ).toContain(
+      `${RELEASE}: job release must wait for every package job and draft the release with the packages, their SHA256SUMS and contrib/release/notes.sh`,
+    );
+    expect(
+      check(
+        withRelease((release) => {
+          delete release.env;
+        }),
+      ),
+    ).toContain(
+      `${RELEASE} must give the packages the tag as OMFP_RELEASE_TAG: \${{ github.ref_type == 'tag' && github.ref_name || '' }}`,
+    );
+  });
+
+  // spec: ENV-071
+  test("every release package is a recipe of the justfile", () => {
+    const recipes = { ...repository.recipes };
+    delete recipes["package-macos"];
+    expect(check({ ...repository, recipes })).toContain("the justfile has no recipe package-macos");
   });
 });

@@ -68,7 +68,9 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   the daemon's manifest error: fields the daemon never sent, removed from the protocol), DMN-1302 (`omfp call`'s
   daemon and token, now also read from the environment), ENV-060
   and ENV-070 (the release workflow and its macOS-only install line, restated with the AppImage and a Linux
-  `install.sh` in new rows), AGT-402 (the todo reminder also came while the agent's subagents ran).
+  `install.sh` in new rows), AGT-402 (the todo reminder also came while the agent's subagents ran), AGT-341 (every top-level folder's
+  `AGENTS.md` loaded by default; now only the workspace's, the agent reading a folder's own before working there),
+  UI-911 and UI-1074 (pi's estimated token counts shown as exact ones).
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,

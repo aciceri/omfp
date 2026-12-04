@@ -19,6 +19,8 @@ export const chat = {
   steeringMark: "steering",
   /** Under a reply the user aborted (pi's `aborted` stop), in place of an error. */
   interruptedReply: "Interrupted",
+  /** Under a reply that overflowed the context window and that pi compacted and retried, in place of its error. */
+  overflowRecovered: "The request exceeded the model's context window: compacted and retried",
   thinkingLive: "Thinking…",
   thought: "Thought",
   redactedThinking: "(redacted by the provider)",
@@ -157,23 +159,28 @@ export const chat = {
     minutes: (minutes: number, seconds: number) => `${minutes.toFixed(0)} min ${seconds.toFixed(0)} s`,
   },
   notice: {
-    /** A compaction under way, by why it started (UI-1074). */
+    /** A compaction under way, by why it started (UI-1244). */
     compacting: {
       manual: "Compacting context…",
       threshold: "Compacting context…",
       overflow: "Context overflowed, compacting…",
     },
     compactionFailed: (error: string) => `Compaction failed: ${error}`,
-    /** pi refused a compaction with nothing to do (UI-911). */
+    /** pi refused a compaction with nothing to do (UI-1245). */
     compactionSkipped: (reason: string) => `Compaction skipped: ${reason}`,
     compactionAborted: "Compaction aborted",
-    /** A compaction done, with the context's size before and, when pi estimated it, after (compact numbers). */
+    /**
+     * A compaction done, with the context's size before and, when pi estimated it, after (compact numbers, an estimate
+     * marked by {@link estimated}).
+     */
     compacted: (before?: string, after?: string) =>
       before === undefined
         ? "Context compacted"
         : after === undefined
           ? `Context compacted (from ${before} tokens)`
           : `Context compacted (${before} → ${after} tokens)`,
+    /** pi's estimate of a number of tokens (it counts four characters a token), not the provider's count. */
+    estimated: (count: string) => `~${count}`,
     /** The disclosure of a compaction's summary. */
     compactionSummary: "Summary",
     /** A transient provider error pi retries (UI-1075). */

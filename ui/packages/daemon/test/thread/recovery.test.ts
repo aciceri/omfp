@@ -42,7 +42,7 @@ async function started(on: boolean) {
   return started;
 }
 
-// spec: AGT-434, UI-1074
+// spec: AGT-434, UI-1244, UI-1243
 test("a context overflow is compacted and the run goes on", async () => {
   const agent = await started(true);
   await agent.prompt("story");
@@ -58,6 +58,12 @@ test("a context overflow is compacted and the run goes on", async () => {
   expect(estimatedTokensAfter).toBeGreaterThan(0);
   expect(tokensBefore).toBeGreaterThan(estimatedTokensAfter ?? Number.POSITIVE_INFINITY);
   expect(transcript(state).at(-1)).toBe(`assistant: ${AFTER_COMPACTION}`);
+  // The overflowed reply stays in the transcript, right before the compaction's notices (the window's quiet note).
+  const failed = state.transcript.findIndex(
+    ({ message }) => message.role === "assistant" && message.stopReason === "error",
+  );
+  expect(failed).toBeGreaterThan(0);
+  expect(state.notices.map((notice) => notice.position)).toEqual([failed + 1, failed + 1]);
   expect(state.settled).toBe(true);
 });
 

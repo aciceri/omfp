@@ -109,7 +109,11 @@ export function MessageRow({
       continues={continues}
       error={error}
       note={
-        view.interrupted === true ? <span data-testid="message-interrupted">{text.interruptedReply}</span> : undefined
+        view.interrupted === true ? (
+          <span data-testid="message-interrupted">{text.interruptedReply}</span>
+        ) : view.recovered === true ? (
+          <span data-testid="message-recovered">{text.overflowRecovered}</span>
+        ) : undefined
       }
       {...(actions === undefined ? {} : { actions })}
     >
@@ -531,7 +535,7 @@ function ToolMeta({ card, exitCode }: { card: Card; exitCode: number | undefined
   );
 }
 
-/** An inline notice row (UI-043); unknown frames expand to their JSON, a compaction to its summary (UI-1074). A
+/** An inline notice row (UI-043); unknown frames expand to their JSON, a compaction to its summary (UI-1244). A
  * command's output and an `open_url` request are cards (UI-345). */
 export function NoticeRowView({ cardKey, row }: { cardKey: string; row: NoticeRow }) {
   const [expanded, setExpanded] = useExpanded(cardKey, false);

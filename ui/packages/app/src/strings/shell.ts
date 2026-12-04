@@ -537,13 +537,13 @@ export const shell = {
     badItem: (item: unknown) =>
       `A context menu item is a command's id or alias, or { command, title? }, not ${JSON.stringify(item)}`,
   },
-  /** Compacting a thread's context on demand (UI-910, UI-911). */
+  /** Compacting a thread's context on demand (UI-910, UI-1245). */
   compaction: {
     focus: "Focus of the summary",
     focusPlaceholder: "What to keep (optional)",
     compact: "Compact context",
     compacted: (tokensBefore: string | undefined) =>
-      tokensBefore === undefined ? "Compacted the context" : `Compacted the context (it held ${tokensBefore} tokens)`,
+      tokensBefore === undefined ? "Compacted the context" : `Compacted the context (it held ~${tokensBefore} tokens)`,
     busy: "The thread is working: compact it once its turn ends (Abort ends it now)",
   },
   /** `omfp:activity` (UI-241). */

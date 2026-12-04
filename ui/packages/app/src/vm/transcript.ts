@@ -192,7 +192,7 @@ function endsWithRead(message: AssistantMessage): boolean {
 }
 
 /**
- * Which notice each notice's row shows (UI-1074, UI-1075): an automatic operation's row, at its first notice, shows
+ * Which notice each notice's row shows (UI-1244, UI-1075): an automatic operation's row, at its first notice, shows
  * how it goes on. A compaction's start shows its end once it came; a retry shows its latest attempt, then its outcome.
  * `null` for a notice an earlier one's row shows.
  */
@@ -404,6 +404,8 @@ export interface MessageView {
   readonly steering: boolean;
   /** The reply was interrupted (pi's `aborted` stop, an Abort): a neutral note, never an error. */
   readonly interrupted?: true;
+  /** The reply overflowed the context window and pi compacted and retried: a quiet note, not an error (UI-1243). */
+  readonly recovered?: true;
 }
 
 /** A view or block with the inputs it was derived from besides its source object. */
@@ -453,7 +455,8 @@ export function messageView(state: ThreadState, index: number): MessageView {
     return { role: "record", label: strings.chat.missingMessage, blocks: [], error: undefined, steering: false };
   }
   const { message } = entry;
-  return derive(VIEWS, message, [entry.message_id, ...toolInputs(state, message)], () => {
+  const recovered = recoveredOverflow(state, index);
+  return derive(VIEWS, message, [entry.message_id, recovered, ...toolInputs(state, message)], () => {
     switch (message.role) {
       case "user":
         return {
@@ -463,14 +466,55 @@ export function messageView(state: ThreadState, index: number): MessageView {
           error: undefined,
           steering: message.steering === true,
         };
-      case "assistant":
-        return assistantView(state, message, entry.message_id);
+      case "assistant": {
+        const view = assistantView(state, message, entry.message_id);
+        return recovered ? { ...view, error: undefined, recovered: true } : view;
+      }
       case "bashExecution":
         return bashView(message);
       default:
         return recordView(message);
     }
   });
+}
+
+/**
+ * Whether `state.transcript[index]` is a reply that failed on a context overflow pi recovered from (UI-1243): right
+ * after it (its notices' position) pi compacted for an overflow, without error or abort, to send the request again.
+ */
+function recoveredOverflow(state: ThreadState, index: number): boolean {
+  const message = state.transcript[index]?.message;
+  if (message?.role !== "assistant" || message.stopReason !== "error") {
+    return false;
+  }
+  return state.notices.some(
+    ({ position, frame }) =>
+      position === index + 1 &&
+      frame.type === "compaction_end" &&
+      frame.data.reason === "overflow" &&
+      frame.data.willRetry &&
+      !frame.data.aborted &&
+      frame.data.errorMessage === undefined,
+  );
+}
+
+/**
+ * The provider's count of the context before `position` messages (UI-1244): the input of the last reply among them
+ * the provider counted (`input`, `cacheRead` and `cacheWrite` of its usage), passing over failed replies, whose usage
+ * is all zeros (an overflow's); `undefined` without one.
+ */
+function countedContext(state: ThreadState, position: number): number | undefined {
+  for (let index = Math.min(position, state.transcript.length) - 1; index >= 0; index--) {
+    const message = state.transcript[index]?.message;
+    if (message?.role !== "assistant") {
+      continue;
+    }
+    const usage = isObject(message.usage) ? message.usage : {};
+    const count = (key: string) => (typeof usage[key] === "number" ? usage[key] : 0);
+    const total = count("input") + count("cacheRead") + count("cacheWrite");
+    if (total > 0) return total;
+  }
+  return undefined;
 }
 
 /**
@@ -751,7 +795,8 @@ export function rowContent(state: ThreadState, item: Item): RowContent | undefin
       if (known !== undefined) {
         return known;
       }
-      return rowFor(notice, { type: "notice", row: noticeRow(notice.frame) });
+      const counted = notice.frame.type === "compaction_end" ? countedContext(state, notice.position) : undefined;
+      return rowFor(notice, { type: "notice", row: noticeRow(notice.frame, counted) });
     }
     case "streaming": {
       const view = streamingView(state);

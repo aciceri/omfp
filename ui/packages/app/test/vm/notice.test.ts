@@ -44,7 +44,7 @@ describe("notice rows", () => {
     expect([failed.level, failed.text]).toEqual(["error", "Provider error, gave up after 3 retries: overloaded"]);
   });
 
-  // spec: UI-043, UI-1074
+  // spec: UI-043, UI-1244
   test("a compaction under way, then done with the tokens it freed and its summary", () => {
     const manual = noticeRow({ type: "compaction_start", data: { reason: "manual" } });
     expect([manual.kind, manual.level, manual.text]).toEqual(["compaction", "info", "Compacting context…"]);
@@ -63,17 +63,31 @@ describe("notice rows", () => {
     const done = end({ tokensBefore: 182_000, estimatedTokensAfter: 21_500, summary: "## Goal\nShip it" });
     expect([done.level, done.text, done.summary]).toEqual([
       "info",
-      "Context compacted (182k → 21.5k tokens)",
+      "Context compacted (~182k → ~21.5k tokens)",
       "## Goal\nShip it",
     ]);
     expect(end({ tokensBefore: 9000, summary: " " })).toMatchObject({
-      text: "Context compacted (from 9k tokens)",
+      text: "Context compacted (from ~9k tokens)",
       summary: undefined,
     });
     expect(end().text).toBe("Context compacted");
+    // The provider's count of the context before, when the transcript has one, is no estimate.
+    const counted = noticeRow(
+      {
+        type: "compaction_end",
+        data: {
+          reason: "threshold",
+          aborted: false,
+          willRetry: false,
+          result: { firstKeptEntryId: "e1", tokensBefore: 182_000, estimatedTokensAfter: 21_500, summary: "s" },
+        },
+      },
+      240_000,
+    );
+    expect(counted.text).toBe("Context compacted (240k → ~21.5k tokens)");
   });
 
-  // spec: UI-911
+  // spec: UI-1245
   test("pi's refusal of a compaction with nothing to do is a skip; a failure is not prefixed twice", () => {
     const end = (errorMessage: string) =>
       noticeRow({ type: "compaction_end", data: { reason: "manual", aborted: false, willRetry: false, errorMessage } });

@@ -2,6 +2,7 @@
 
 import type { ImageContent } from "@omfp/core";
 import type { RunInfo } from "@omfp/protocol";
+import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
 import { type WindowKey, windowKey } from "./window-store.ts";
@@ -69,6 +70,14 @@ export const VIEW_CHOICES = windowKey<ViewChoices>("viewChoices", NO_VIEW_CHOICE
  */
 export const TAB_CHOICES = windowKey<TabChoices>("tabChoices", NO_TAB_CHOICES, decodeTabChoices);
 
+/**
+ * The tabs the init files declare that this window closed (UI-1130), per workspace and view: hidden here only, every
+ * other window keeps them. Kept in `localStorage` like {@link TAB_CHOICES}; `:tabs-restore`, the tab bar's restore
+ * button, `:view-reset`, a reveal or a `windows.run` of one of their widgets' commands show them again (UI-1131,
+ * UI-1132).
+ */
+export const HIDDEN_TABS = windowKey<HiddenTabs>("hiddenTabs", NO_HIDDEN_TABS, decodeHiddenTabs);
+
 /** The view the frame renders now and the thread (none: the draft thread) and workspace it renders it for (UI-372);
  * not `ready` while it is the built-in view standing in until the workspace's views arrive. */
 export interface ShownView {
@@ -76,6 +85,8 @@ export interface ShownView {
   readonly workspaceId: string | undefined;
   readonly viewId: string;
   readonly ready: boolean;
+  /** The widget references of its layout, each once, its tabs not selected and hidden included (UI-1132). */
+  readonly widgets?: readonly string[];
 }
 
 /** Where opening a file or a widget tab selects it (UI-372); `undefined` before the frame rendered a view. */

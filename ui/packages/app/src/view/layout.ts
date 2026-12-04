@@ -145,6 +145,35 @@ export function keysAt(tree: LayoutTree, path: string): string[] | undefined {
   return keys;
 }
 
+/** The widget references of `tree`, each once, in layout order. */
+export function widgetsIn(tree: LayoutTree): string[] {
+  const found = new Set<string>();
+  const visit = (node: LayoutTree): void => {
+    if (node.kind === "widget") {
+      found.add(node.name);
+    } else {
+      for (const child of node.children) {
+        visit(child);
+      }
+    }
+  };
+  visit(tree);
+  return [...found];
+}
+
+/** The node of `tree`, a view's root, that the identity `keys` lead to ({@link keysAt}); `undefined` without one. */
+export function nodeAtKeys(tree: LayoutTree, keys: readonly string[]): LayoutTree | undefined {
+  let node: LayoutTree | undefined = tree;
+  for (const key of keys) {
+    if (node === undefined || node.kind === "widget") {
+      return undefined;
+    }
+    const index: number = childKeys(node.children).indexOf(key);
+    node = index === -1 ? undefined : node.children[index];
+  }
+  return node;
+}
+
 /** The `id` of the `tabs` container where files open (UI-115). */
 export const MAIN_SLOT = "main";
 

@@ -100,9 +100,9 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "windows.list":
     "The windows that reported to the daemon, the most recently focused first: workspace, thread, view, errors, and the native window of an `omfp desktop` window (`desktop: { host, pid, title }`, PRT-123, PRT-460).",
   "windows.state":
-    "All a window reports: its views and where each comes from (`builtin`, `manifest`, `user_init`, `workspace_init`), its added commands and bindings, its errors and widgets, its native desktop window (PRT-123, PRT-460, UI-1160).",
+    "All a window reports: its views and where each comes from (`builtin`, `manifest`, `user_init`, `workspace_init`; `live: true` when live changes made one differ from the declared views, `hiddenTabs` the declared tabs that window closed), its added commands and bindings, its errors and widgets, its native desktop window (PRT-123, PRT-460, PRT-511, UI-1160).",
   "windows.run":
-    "Runs a registered command (id or alias) in a window, by default the most recently focused one showing the workspace; never JavaScript (PRT-124).",
+    "Runs a registered command (id or alias) in a window, by default the most recently focused one showing the workspace; a `<widget>.<…>` command of a widget of the shown view in a tab not selected, or a declared tab that window closed, selects the tab and runs once registered (UI-1132); never JavaScript (PRT-124).",
   "windows.check_widget":
     "Renders a widget out of sight in a window showing the workspace and returns what it rendered (PRT-124).",
   "windows.answer": "A window's answer to the daemon's `window_request` frame (PRT-124).",

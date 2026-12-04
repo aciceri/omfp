@@ -1,18 +1,30 @@
 /**
  * The daemon's requests to this window for agents (PRT-124): `run_command` runs a registered command by id or alias in
- * the global scope, as `:<command> <args>` would — never JavaScript (UI-352); `check_widget` renders a workspace or
- * user widget out of sight, in a hidden container outside every view with the same slot, error boundary and SDK host
- * as a view, until it rendered or failed (at most the request's time), then unmounts it (UI-353). Each answer goes
+ * the global scope, as `:<command> <args>` would — never JavaScript (UI-352), selecting first the tab out of sight (not
+ * selected, or a declared tab this window closed) whose widget names the command (UI-1132); `check_widget` renders a
+ * workspace or user widget out of sight, in a hidden container outside every view with the same slot, error boundary
+ * and SDK host as a view, until it rendered or failed (at most the request's time), then unmounts it (UI-353). Each answer goes
  * back with `windows.answer`. A login's requests (`login_url`, `login_progress`, `login_input`) are the login's
  * (`login.tsx`, UI-380, UI-384): never answered here.
  */
 
 import type { ViewsState, WidgetReport, WindowAnswer } from "@omfp/protocol";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ERRORS, errorMessage, type OmfpHost, type ReportTimers, useHost, WidgetReporter } from "../sdk/index.ts";
+import {
+  type Command,
+  ERRORS,
+  errorMessage,
+  type OmfpHost,
+  REVEAL_WIDGET,
+  type ReportTimers,
+  useHost,
+  WidgetReporter,
+} from "../sdk/index.ts";
+import { SHOWN_VIEW } from "../sdk/keys.ts";
 import { strings } from "../strings/index.ts";
 import type { WidgetRegistry } from "../view/resolve.ts";
 import { WidgetSlot } from "../view/slot.tsx";
+import { namesCommand } from "../vm/hidden-tabs.ts";
 import { onlyScope } from "./cmdline.ts";
 
 const text = strings.shell.windowRequests;
@@ -27,13 +39,67 @@ const globalTimers: ReportTimers = {
   },
 };
 
+/** How long a command of a widget whose tab was shown or selected has to register (its widget mounting or its effects
+ * running again) before it counts as unknown; the daemon gives the whole run 5 s (DMN-206). */
+export const SHOW_WAIT_MS = 3000;
+
+/**
+ * The command `name` once a widget of the view this window shows that names it (`<widget>.<…>`) came into sight and
+ * registered it (UI-1132): a widget in a tab not selected of its `tabs` container (its effects paused, so its commands
+ * unregistered), or in a declared tab this window closed (UI-1130), shown again. The tab is selected through a reveal
+ * of that widget. `undefined` without such a widget, when one is already active (another of its commands registered),
+ * or when it did not register within `waitMs`.
+ */
+function fromTabOutOfSight(
+  host: OmfpHost,
+  name: string,
+  args: readonly string[],
+  waitMs: number,
+): Promise<Command | undefined> {
+  const shown = host.window.get(SHOWN_VIEW);
+  if (shown?.workspaceId === undefined) {
+    return Promise.resolve(undefined);
+  }
+  const registered = host.commands.list();
+  // Only a widget the shown layout still holds, hidden tabs included: a hidden entry whose widget the layout lost since
+  // (an init reload, a live change) opens nothing.
+  const reference = (shown.widgets ?? []).find(
+    (widget) => namesCommand(widget, name) && !registered.some((command) => namesCommand(widget, command.id)),
+  );
+  if (reference === undefined) {
+    return Promise.resolve(undefined);
+  }
+  // The reveal shows the hidden tabs holding it, level by level, and selects them (UI-1132).
+  host.window.set(REVEAL_WIDGET, { reference, nonce: Date.now() });
+  const { promise, resolve } = Promise.withResolvers<Command | undefined>();
+  const timer = setTimeout(() => done(undefined), waitMs);
+  const unsubscribe = host.commands.subscribe(() => {
+    const command = host.commands.resolve(name, [], args);
+    if (command !== undefined) {
+      done(command);
+    }
+  });
+  function done(command: Command | undefined) {
+    clearTimeout(timer);
+    unsubscribe();
+    resolve(command);
+  }
+  return promise;
+}
+
 /**
  * Runs the command `name` (an id or alias) with `args` in the global scope for an agent (UI-352): unknown, disabled,
  * a throw or rejection, or an error the command reported (the window's error list, an init file's error) is the
- * answer instead of `ran`.
+ * answer instead of `ran`. An unknown command of a widget of the shown view out of sight (a tab not selected, a declared
+ * tab this window closed) selects that tab, showing it again, and runs once its widget registered it (UI-1132).
  */
-export async function runRequested(host: OmfpHost, name: string, args: readonly string[]): Promise<WindowAnswer> {
-  const command = host.commands.resolve(name, [], args);
+export async function runRequested(
+  host: OmfpHost,
+  name: string,
+  args: readonly string[],
+  waitMs = SHOW_WAIT_MS,
+): Promise<WindowAnswer> {
+  const command = host.commands.resolve(name, [], args) ?? (await fromTabOutOfSight(host, name, args, waitMs));
   if (command === undefined) {
     const registered = host.commands.list();
     const global = registered.find(

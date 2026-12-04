@@ -1073,6 +1073,13 @@
       ]
     },
     {
+      "id": "view.restoreTabs",
+      "title": "Show again the tabs this window closed in the current view",
+      "aliases": [
+        "tabs-restore"
+      ]
+    },
+    {
       "id": "view.switch",
       "title": "Switch view (:view <id>)",
       "aliases": [

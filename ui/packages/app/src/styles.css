@@ -744,6 +744,26 @@
     inset-block-end: 0;
   }
 
+  /* The button showing the declared tabs this window closed again (UI-1131), after the tab list: an undo arrow and
+     their count. */
+  .omfp-view__restore {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 var(--omfp-s1);
+    border: none;
+    border-radius: var(--omfp-r-chip);
+    font: inherit;
+    color: var(--omfp-on-surface-variant);
+    background: none;
+    cursor: pointer;
+  }
+
+  .omfp-view__restore:hover {
+    color: var(--omfp-on-surface);
+  }
+
   /* An opened tab's title (a file, a revealed widget: this window's, never in views.json) is italic, so a layout tab
      (views.json's, every window's) reads apart from it (UI-377). */
   .omfp-tabs__tab [data-opened] {

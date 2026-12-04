@@ -787,12 +787,18 @@ export const shell = {
     closed: (title: string) => `Closed ${title}`,
     closeStale: (title: string) => `${title} not closed: .omfp/views.json changed meanwhile, close it again`,
     undoStale: (title: string) => `Nothing restored: .omfp/views.json changed since ${title} was closed`,
+    /** Closing a tab the init files declare hides it in this window only (UI-1130, UI-1131). */
+    hidden: (title: string) => `Closed ${title} in this window; :tabs-restore shows it again`,
+    restore: (titles: readonly string[]) => `Show the tabs closed in this window again: ${titles.join(", ")}`,
+    /** A view live changes made different from what the init files declare (UI-1133). */
+    live: (title: string) =>
+      `${title} has live changes (views.set, views.mount, :widget add, a closed tab) in every window: :view-reset goes back to what the init files declare`,
   },
   /** `:view-reset` asks first (UI-1104): it drops every live change to the workspace's views. */
   resetViews: {
     title: "Reset the views?",
     message:
-      "The workspace's views go back to what its init files declare, in every window: mounted and added widgets, floating panels and closed tabs are lost, also after a restart. To keep a change, declare it in .omfp/init.ts.",
+      "The workspace's views go back to what its init files declare, in every window: mounted and added widgets, floating panels and closed tabs are lost, also after a restart, and this window shows the tabs it closed again. To keep a change, declare it in .omfp/init.ts.",
     confirm: "Reset",
     cancel: "Cancel",
   },
@@ -989,6 +995,7 @@ export const shell = {
     moveToNextWorkspace: "Move the focused (else the selected) thread to the start of the next workspace",
     view: "Switch view (:view <id>)",
     resetViews: "Drop the live changes to the workspace's views, back to the declared ones, after a confirmation",
+    restoreTabs: "Show again the tabs this window closed in the current view",
     nextView: "Next view",
     prevView: "Previous view",
     pickView: "Pick a view (Space v; fuzzy search, 1–9 or arrows and Enter)",

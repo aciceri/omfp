@@ -33,6 +33,41 @@ const bindings: Binding[] = [
 ];
 
 describe("window state", () => {
+  // spec: PRT-511
+  test("a view with live changes says so, and lists the declared tabs this window closed in it", () => {
+    const tests = work.tree.kind === "widget" ? undefined : work.tree.children[1];
+    const hidden = {
+      "w1/work": [
+        { keys: ["./widgets/tests#0"], node: tests, title: "Tests", widgets: ["./widgets/tests"] },
+        // The init files declare another node there since: it shows, so it is not reported.
+        {
+          keys: ["omfp:chat#0"],
+          node: { kind: "widget", name: "omfp:chat", props: { old: true } },
+          title: "Chat",
+          widgets: [],
+        },
+      ],
+    };
+    const source = { manifest: { default: "work", views: { work: { title: "WORK", layout: work.layout } } } };
+    const report = windowReport({
+      workspaceId: "w1",
+      threadId: "t1",
+      focused: true,
+      views,
+      shown: work,
+      commands: [],
+      bindings,
+      live: ["ops"],
+      hidden,
+      source,
+    });
+    expect(report.views?.map(({ id, live, hiddenTabs }) => ({ id, live, hiddenTabs }))).toEqual([
+      { id: "ops", live: true, hiddenTabs: undefined },
+      { id: "solo", live: undefined, hiddenTabs: undefined },
+      { id: "work", live: undefined, hiddenTabs: ["Tests"] },
+    ]);
+  });
+
   // spec: UI-1160
   test("each view says where it comes from and its widgets", () => {
     const report = windowReport({

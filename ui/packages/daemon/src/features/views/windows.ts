@@ -90,6 +90,9 @@ function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
               ...view,
               title: clip(view.title, MAX_NAME),
               widgets: view.widgets.slice(0, MAX_VIEW_WIDGETS),
+              ...(view.hiddenTabs === undefined
+                ? {}
+                : { hiddenTabs: view.hiddenTabs.slice(0, MAX_VIEW_WIDGETS).map((title) => clip(title, MAX_NAME)) }),
             })),
             commands: (window.commands ?? []).slice(0, MAX_COMMANDS).map((command) => ({
               ...command,

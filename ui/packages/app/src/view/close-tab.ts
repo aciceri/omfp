@@ -1,5 +1,6 @@
 /**
- * Closing a tab of a view's layout (UI-375): the tab is a node of `views.json`, so closing it writes the file without
+ * Closing a tab the init files declare (UI-1130) hides it in this window only ({@link HIDDEN_TABS}), with a success
+ * toast whose Undo shows it again. Closing a live tab of a view's layout (UI-375): the tab is a node of `views.json`, so closing it writes the file without
  * it (every window then shows the new layout), and the success toast's Undo writes back the manifest it replaced
  * while the file is still what the close wrote (UI-376). A window's closes and Undos run one after the other, each
  * once the window shows what the one before wrote, so each starts from the current file; each write names the file it
@@ -9,7 +10,9 @@
 import { errorCode } from "../sdk/files.ts";
 import { type OmfpHost, reportError, reportSuccess } from "../sdk/index.ts";
 import { sameJson } from "../sdk/json.ts";
+import { HIDDEN_TABS } from "../sdk/keys.ts";
 import { strings } from "../strings/index.ts";
+import { type HiddenTab, withHidden, withShown } from "../vm/hidden-tabs.ts";
 import { manifestWithoutTab } from "./edit.ts";
 import type { LayoutTree } from "./layout.ts";
 import { DEFAULT_MANIFEST } from "./views.ts";
@@ -124,4 +127,15 @@ async function close(host: OmfpHost, tab: LayoutTab): Promise<boolean> {
  */
 export function closeLayoutTab(host: OmfpHost, tab: LayoutTab): Promise<boolean> {
   return enqueue(host, () => close(host, tab));
+}
+
+/**
+ * Hides `tab`, a tab the init files declare, in the view `viewKey` ({@link hiddenKey}) of this window only (UI-1130),
+ * then shows the success toast `Closed <title> in this window` whose Undo shows it again.
+ */
+export function hideLayoutTab(host: OmfpHost, viewKey: string, tab: HiddenTab): void {
+  host.window.set(HIDDEN_TABS, (all) => withHidden(all, viewKey, tab));
+  reportSuccess(host, text.hidden(tab.title), () =>
+    host.window.set(HIDDEN_TABS, (all) => withShown(all, viewKey, (entry) => sameJson(entry.keys, tab.keys))),
+  );
 }

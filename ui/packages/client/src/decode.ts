@@ -568,7 +568,7 @@ function isStoredMap(value: unknown): value is Record<string, Record<string, unk
 }
 
 /** Decodes the state of a `views/<workspaceId>` snapshot (PRT-040, PRT-060, PRT-095); `manifest`, `error`,
- * `keymapError` and `init` default to `null`, `keymap` to no bindings, `methods` to none. */
+ * `keymapError`, `init` and `declared` (PRT-510) default to `null`, `keymap` to no bindings, `methods` to none. */
 export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   if (
     !isObject(value) ||
@@ -585,6 +585,7 @@ export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   return valid({
     manifest: value.manifest ?? null,
     error: value.error ?? null,
+    declared: value.declared ?? null,
     widgets: value.widgets,
     stored: value.stored,
     keymap: value.keymap ?? [],

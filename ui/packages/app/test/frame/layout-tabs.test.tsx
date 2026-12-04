@@ -1,4 +1,4 @@
-/** L4: closing the tabs of a view's layout, which `views.json` holds (UI-375..UI-377), over a fake client. */
+/** L4: closing the live tabs of a view's layout, which live changes made (UI-375..UI-377), over a fake client. */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
@@ -57,6 +57,9 @@ const MANIFEST = {
   },
 };
 
+/** What the init files declare (PRT-510): none of {@link MANIFEST}'s tabs, so they are all live changes. */
+const DECLARED = { default: "work", views: { work: { title: "Work", layout: "omfp:chat" } } };
+
 /** {@link MANIFEST} without its side tab `index`. */
 function withoutSide(index: number) {
   const side = ["omfp:workspace", "omfp:changes", "omfp:todos"].toSpliced(index, 1);
@@ -65,7 +68,7 @@ function withoutSide(index: number) {
   return { ...MANIFEST, views: { work: { ...work, layout: [row, sizes, main, ["tabs", { id: "side" }, ...side]] } } };
 }
 
-function setup(views: Partial<ViewsState> = { manifest: MANIFEST }, { answer = true } = {}) {
+function setup(views: Partial<ViewsState> = { manifest: MANIFEST, declared: DECLARED }, { answer = true } = {}) {
   const base = testHost(undefined, {
     importer: () => new Promise<unknown>(() => {}),
     reportTimers: new ManualTimers(),
@@ -85,7 +88,7 @@ function setup(views: Partial<ViewsState> = { manifest: MANIFEST }, { answer = t
 
 /** What the daemon pushes after `views.set` wrote `manifest`. */
 function pushed(test: { client: FakeClient; flush(): void }, manifest: unknown): void {
-  act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest, error: null }));
+  act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest, error: null, declared: DECLARED }));
   test.flush();
 }
 
@@ -232,13 +235,20 @@ describe("closing layout tabs", () => {
 
   // spec: UI-375
   test("a second close waits for the first write, so it never brings the first tab back", async () => {
-    const test = setup({ manifest: MANIFEST }, { answer: false });
+    const test = setup({ manifest: MANIFEST, declared: DECLARED }, { answer: false });
     await test.user.click(within(tab("Workspace")).getByTestId("layout-tab-close"));
     await test.user.click(within(tab("Todos")).getByTestId("layout-tab-close"));
     await waitFor(() => expect(written(test.client)).toEqual([set(withoutSide(0), MANIFEST)]));
 
     // The daemon publishes the file, then answers; only then does the second close write, without both tabs.
-    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: withoutSide(0), error: null }));
+    act(() =>
+      test.client.viewsEvents("w1", {
+        kind: "views_manifest",
+        manifest: withoutSide(0),
+        error: null,
+        declared: DECLARED,
+      }),
+    );
     await act(async () => test.client.callsTo("views.set")[0]?.resolve({}));
     test.flush();
     const [row, sizes, main] = MANIFEST.views.work.layout;
@@ -284,7 +294,7 @@ describe("closing layout tabs", () => {
 
   // spec: UI-375, UI-376, DMN-364
   test("a write the daemon refuses because views.json changed meanwhile says so and writes nothing else", async () => {
-    const test = setup({ manifest: MANIFEST }, { answer: false });
+    const test = setup({ manifest: MANIFEST, declared: DECLARED }, { answer: false });
     await test.user.click(within(tab("Changes")).getByTestId("layout-tab-close"));
     await waitFor(() => expect(written(test.client)).toEqual([set(withoutSide(1), MANIFEST)]));
     const refused = new CallError({ kind: "daemon", error: { code: "conflict", message: "changed" } });
@@ -299,12 +309,19 @@ describe("closing layout tabs", () => {
 
   // spec: UI-375
   test("a tab selected while the close of the selected one is pending stays selected", async () => {
-    const test = setup({ manifest: MANIFEST }, { answer: false });
+    const test = setup({ manifest: MANIFEST, declared: DECLARED }, { answer: false });
     await test.user.click(tab("Workspace"));
     await test.user.click(within(tab("Workspace")).getByTestId("layout-tab-close"));
     await waitFor(() => expect(written(test.client).length).toBe(1));
     await test.user.click(tab("Todos"));
-    act(() => test.client.viewsEvents("w1", { kind: "views_manifest", manifest: withoutSide(0), error: null }));
+    act(() =>
+      test.client.viewsEvents("w1", {
+        kind: "views_manifest",
+        manifest: withoutSide(0),
+        error: null,
+        declared: DECLARED,
+      }),
+    );
     await act(async () => test.client.callsTo("views.set")[0]?.resolve({}));
     test.flush();
     expect(tabs()).toEqual(["Chat", "Activity", "Changes", "Todos"]);

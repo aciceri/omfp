@@ -1,7 +1,8 @@
 /**
  * What the window tells the daemon about itself for agents (UI-1160, UI-351, PRT-122), with its widget report: the
  * selected thread, whether it has the focus, its views after the workspace's views manifest, the window modules and
- * their transforms (where each comes from, the widgets of its layout), the view it shows, and the commands init files
+ * their transforms (where each comes from, the widgets of its layout, whether live changes made it differ from what the
+ * init files declare and the tabs this window closed in it, PRT-511), the view it shows, and the commands init files
  * and workspace or user widgets registered beyond the built-ins, with their keys, and in `omfp desktop` the native
  * window the shell gave the page as `window.omfpDesktop` (UI-1110, PRT-460). Agents read it with `windows.state`.
  */
@@ -9,25 +10,15 @@
 import type { DesktopWindow, ViewSource, WindowCommand, WindowReport, WindowView } from "@omfp/protocol";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Binding } from "../keymap/keymap.ts";
-import { type Command, useHost } from "../sdk/index.ts";
-import type { LayoutTree } from "../view/layout.ts";
+import { type Command, useHost, useWindowState } from "../sdk/index.ts";
+import { HIDDEN_TABS } from "../sdk/keys.ts";
+import { type DeclaredSource, declaredTree, hiddenStill } from "../view/edit.ts";
+import { widgetsIn } from "../view/layout.ts";
 import { BUILTIN_VIEW, type ResolvedView, type Views } from "../view/views.ts";
+import { type HiddenTabs, hiddenIn, hiddenKey, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 
 /** The widget references of `tree`, each once, in layout order. */
-export function widgetsOf(tree: LayoutTree): string[] {
-  const found = new Set<string>();
-  const visit = (node: LayoutTree): void => {
-    if (node.kind === "widget") {
-      found.add(node.name);
-    } else {
-      for (const child of node.children) {
-        visit(child);
-      }
-    }
-  };
-  visit(tree);
-  return [...found];
-}
+export const widgetsOf = widgetsIn;
 
 /** Where a view of the switcher comes from (UI-1160). */
 export function viewSource(view: ResolvedView): ViewSource {
@@ -74,10 +65,34 @@ export interface WindowStateInput {
   readonly bindings: readonly Binding[];
   /** The native desktop window showing it ({@link desktopWindow}); left out of the report when absent. */
   readonly desktop?: DesktopWindow | null;
+  /** The ids of the views with live changes (UI-1133); none by default. */
+  readonly live?: readonly string[] | undefined;
+  /** The declared tabs this window closed (UI-1130); none by default. */
+  readonly hidden?: HiddenTabs;
+  /** The views topic's manifest and declared manifest (PRT-510): a closed tab counts while its node is still what they
+   * declare there; without them no tab counts as closed. */
+  readonly source?: DeclaredSource | undefined;
 }
 
-function windowView(view: ResolvedView): WindowView {
-  return { id: view.id, title: view.title, source: viewSource(view), widgets: widgetsOf(view.tree) };
+function windowView(
+  view: ResolvedView,
+  workspaceId: string,
+  live: readonly string[],
+  hidden: HiddenTabs,
+  source: DeclaredSource | undefined,
+): WindowView {
+  const declared = source === undefined || view.init !== undefined ? undefined : declaredTree(source, view.id);
+  const closed = hiddenStill(hiddenIn(hidden, hiddenKey(workspaceId, view.id)), view.tree, declared).map(
+    (tab) => tab.title,
+  );
+  return {
+    id: view.id,
+    title: view.title,
+    source: viewSource(view),
+    widgets: widgetsOf(view.tree),
+    ...(live.includes(view.id) ? { live: true } : {}),
+    ...(closed.length === 0 ? {} : { hiddenTabs: closed }),
+  };
 }
 
 function windowCommand(command: Command, bindings: readonly Binding[]): WindowCommand {
@@ -117,7 +132,9 @@ export function windowReport(input: WindowStateInput): WindowReport {
     focused,
     activeView: shown?.id ?? null,
     defaultView: views.defaultId,
-    views: views.views.map(windowView),
+    views: views.views.map((view) =>
+      windowView(view, workspaceId, input.live ?? [], input.hidden ?? NO_HIDDEN_TABS, input.source),
+    ),
     commands,
     ...desktop,
   };
@@ -144,10 +161,23 @@ export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | 
     setRegistered(commands.list());
     return commands.subscribe(() => setRegistered(commands.list()));
   }, [commands]);
-  const { workspaceId, threadId, focused, views, shown, bindings } = input;
+  const [hidden] = useWindowState(HIDDEN_TABS);
+  const { workspaceId, threadId, focused, views, shown, bindings, live, source } = input;
   useEffect(() => {
     reports.setWindow(
-      windowReport({ workspaceId, threadId, focused, views, shown, bindings, commands: registered, desktop }),
+      windowReport({
+        workspaceId,
+        threadId,
+        focused,
+        views,
+        shown,
+        bindings,
+        live,
+        hidden,
+        source,
+        commands: registered,
+        desktop,
+      }),
     );
-  }, [reports, workspaceId, threadId, focused, views, shown, bindings, registered, desktop]);
+  }, [reports, workspaceId, threadId, focused, views, shown, bindings, live, hidden, source, registered, desktop]);
 }

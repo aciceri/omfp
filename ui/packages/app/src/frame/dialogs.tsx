@@ -22,7 +22,9 @@ import {
   useWindowState,
   useWorkspaces,
 } from "../sdk/index.ts";
+import { HIDDEN_TABS } from "../sdk/keys.ts";
 import { strings } from "../strings/index.ts";
+import { withoutWorkspace } from "../vm/hidden-tabs.ts";
 import { displayTitle } from "../vm/threads.ts";
 
 /**
@@ -114,14 +116,15 @@ function ClosedRun({ run }: { run: RunInfo }): ReactNode {
 }
 /**
  * `:view-reset` (UI-1103, UI-1104): once confirmed, `views.reset` drops the workspace's live changes to its views, so
- * they are the declared ones again; the result is announced and shown as a success toast, failures go to the error
- * list.
+ * they are the declared ones again, and this window shows the declared tabs it closed in them again (UI-1131); the
+ * result is announced and shown as a success toast, failures go to the error list.
  */
 export function ResetViewsDialog(): ReactNode {
   const host = useHost();
   const [workspaceId, setWorkspaceId] = useWindowState(RESET_VIEWS);
   const text = strings.shell.resetViews;
   const reset = async (id: string) => {
+    host.window.set(HIDDEN_TABS, (all) => withoutWorkspace(all, id));
     try {
       await host.client.call("views.reset", { workspaceId: id });
       reportSuccess(host, strings.shell.layout.reset);

@@ -43,10 +43,12 @@ import { MESSAGES_COMMAND } from "./messages.tsx";
  * window with many views never cuts their tabs off. */
 function PhoneView({ views }: { views: ModeLineViews }): ReactNode {
   const { commands } = useHost();
-  const title = views.views.find((view) => view.id === views.current)?.title ?? views.current ?? "";
+  const current = views.views.find((view) => view.id === views.current);
+  const title = current?.title ?? views.current ?? "";
   return (
     <ModeViewPick
       title={title}
+      live={current?.live}
       label={strings.shell.frame.pickViewLabel(title)}
       data-testid="mode-view-pick"
       onPress={() => commands.run("view.pick", [])}
@@ -102,7 +104,8 @@ export function useMode(): WindowMode {
 
 /** The window's views as the mode line's tabs show them (UI-301). */
 export interface ModeLineViews {
-  readonly views: readonly { readonly id: string; readonly title: string }[];
+  /** `live`: the tooltip of a view with live changes (UI-1133), marked. */
+  readonly views: readonly { readonly id: string; readonly title: string; readonly live?: string }[];
   /** The view the window shows. */
   readonly current: string | undefined;
   readonly onSelect: (id: string) => void;

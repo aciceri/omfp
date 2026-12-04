@@ -24,11 +24,14 @@ import {
   useWorkspaces,
   widgetTabId,
 } from "../sdk/index.ts";
+import { HIDDEN_TABS } from "../sdk/keys.ts";
 import { strings } from "../strings/index.ts";
+import { declaredTree, hiddenStill } from "../view/edit.ts";
 import { containsWidget, hasMainSlot } from "../view/layout.ts";
 import { PanelLayout, widgetTitle } from "../view/render.tsx";
 import type { WidgetRegistry } from "../view/resolve.ts";
 import type { ResolvedPanel, ResolvedView } from "../view/views.ts";
+import { hiddenIn, hiddenKey } from "../vm/hidden-tabs.ts";
 import { floatingControls, useFloatingBox } from "./floating-box.tsx";
 
 const text = strings.shell.panels;
@@ -65,12 +68,15 @@ export interface RevealedWidgetProps extends FloatingWidgetsProps {
  * holds it: a closable tab of the view's `main` slot (with the open files, window-local per workspace, UI-373), else,
  * in a view without a `main` slot, a floating panel of this window only (`views.json` is not written); closing it
  * drops the request. A request for another workspace than the current one always floats, its widget given that
- * workspace as its `workspaceId` prop (UI-741).
+ * workspace as its `workspaceId` prop (UI-741). While the widget sits in a declared tab this window closed (UI-1130),
+ * the request waits: the tabs show it again level by level, a tabs container inside a hidden tab mounting only once
+ * that tab shows, and select it (UI-1132).
  */
 export function RevealedWidget({ view, panels, workspaceId, views, registry }: RevealedWidgetProps): ReactNode {
   const app = useHost();
   const [request, setRequest] = useWindowState(REVEAL_WIDGET);
   const [, setOpened] = useWindowState(OPEN_FILES);
+  const [hiddenTabs] = useWindowState(HIDDEN_TABS);
   const workspaces = useWorkspaces();
   const other =
     request?.workspaceId !== undefined && request.workspaceId !== workspaceId ? request.workspaceId : undefined;
@@ -81,6 +87,16 @@ export function RevealedWidget({ view, panels, workspaceId, views, registry }: R
     names.length > 0 &&
     ((view !== undefined && containsWidget(view.tree, names)) ||
       panels.some((panel) => containsWidget(panel.tree, names)));
+  const declared =
+    views === undefined || view === undefined || view.init !== undefined ? undefined : declaredTree(views, view.id);
+  const behindHidden =
+    held &&
+    request !== undefined &&
+    view !== undefined &&
+    workspaceId !== undefined &&
+    hiddenStill(hiddenIn(hiddenTabs, hiddenKey(workspaceId, view.id)), view.tree, declared).some((hidden) =>
+      hidden.widgets.includes(request.reference),
+    );
   const tab = !held && other === undefined && workspaceId !== undefined && view !== undefined && hasMainSlot(view.tree);
   // Once the view's tabs showed it (their effects run first) or a tab of `main` opened it, the request is done: a later
   // view without the widget must not float it. The tab opens for every thread of the workspace and is selected for the
@@ -96,10 +112,10 @@ export function RevealedWidget({ view, panels, workspaceId, views, registry }: R
       }));
       selectOpenedTab(app, workspaceId, widgetTabId(request.reference));
       setRequest(undefined);
-    } else if (held) {
+    } else if (held && !behindHidden) {
       setRequest(undefined);
     }
-  }, [app, request, held, tab, workspaceId, setOpened, setRequest]);
+  }, [app, request, held, behindHidden, tab, workspaceId, setOpened, setRequest]);
   // Without a current workspace, the other workspace's panel floats in its own.
   const host = workspaceId ?? other;
   if (request === undefined || host === undefined || held || tab) {

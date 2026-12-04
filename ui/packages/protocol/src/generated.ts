@@ -2275,8 +2275,10 @@ export type ViewSource =
 
 /** Change on a `views/<workspaceId>` topic, whose state is a `ViewsState` (PRT-040). */
 export type ViewsEvent =
-  /** The manifest changed: replaces `manifest` and `error`. */
+  /** The manifest changed: replaces `manifest`, `error` and `declared` (PRT-510). */
   | {
+    /** The declared manifest while live changes replace it; `null` or absent without live changes. */
+    declared?: unknown;
     error?: string | null;
     kind: "views_manifest";
     manifest?: unknown;
@@ -2318,6 +2320,12 @@ export type ViewsFile = null | unknown;
 
 /** State of a `views/<workspaceId>` topic (PRT-040, DMN-082). */
 export type ViewsState = {
+  /**
+   * What the workspace's init files declare (PRT-510), while live changes (`views.set`, `views.mount`, …) make
+   * `manifest` something else; `null` or absent when `manifest` is what they declare. A window tells the nodes the
+   * code declares from live ones, and the views with live changes, by it.
+   */
+  declared?: unknown;
   /** Why the manifest is refused; this daemon always sends `null` (declarations are checked when declared). */
   error?: string | null;
   /**
@@ -2606,7 +2614,11 @@ export type WindowSummary = {
 
 /** One view of a window (PRT-122). */
 export type WindowView = {
+  /** The titles of the tabs the init files declare that this window closed in it (UI-1130, PRT-511). */
+  hiddenTabs?: string[];
   id: string;
+  /** `true` while live changes make it differ from what the init files declare (UI-1133, PRT-511). */
+  live?: boolean;
   source: ViewSource;
   title: string;
   /** The widget references of its layout. */

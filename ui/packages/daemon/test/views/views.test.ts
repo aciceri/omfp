@@ -316,6 +316,20 @@ test("a views.set overlay is live only: it survives other changes until the next
   await views(t, "the declared view back", (state) => hasView(state, "main") && !hasView(state, "live"));
 });
 
+// spec: PRT-510
+test("the views topic carries the declared manifest while live changes replace it, and none without them", async () => {
+  const t = await started(WORKSPACE);
+  const declared = await views(t, "the declared view", (state) => hasView(state, "main"));
+  expect(declared.declared ?? null).toBeNull();
+  const live = { views: { live: { title: "Live", layout: "omfp:chat" } } };
+  await call(t, "views.set", { workspaceId: t.id, manifest: live });
+  const changed = await views(t, "the live view", (state) => hasView(state, "live"));
+  expect(changed.declared).toEqual(declared.manifest);
+  await call(t, "views.reset", { workspaceId: t.id });
+  const reset = await views(t, "the declared view back", (state) => !hasView(state, "live"));
+  expect(reset.declared ?? null).toBeNull();
+});
+
 // spec: DMN-1275
 test("views.mount places code as a live widget and views.unmount takes it away", async () => {
   const t = await started(WORKSPACE);

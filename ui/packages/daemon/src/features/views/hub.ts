@@ -15,6 +15,8 @@
  *   (while the host loads, its registry is empty and the user's views stand in). The shell's slots
  *   (`ctx.shell.slot`) ride in it as `shell`: `{ <slot>: <widget reference> }`, a module path being the widget
  *   `shell.<slot>`.
+ * - `declared`: while a live manifest replaces it, the registry's manifest (what the code declares), so windows tell
+ *   declared nodes from live ones and mark the views with live changes (PRT-510); `null` without a live manifest.
  * - `widgets`: the registry's widgets (`ctx.widgets.define(name, path)`, a path anywhere), the slots' modules, plus
  *   the live ones (`widgets.copy`, `views.mount` with code, kept until `workspaces.reload_init` or `views.reset`, also
  *   across restarts), each with the version of its import graph (`graph.ts`); `entry` is the entry file's absolute
@@ -432,9 +434,11 @@ export class ViewsHub {
 
   #compute(workspace: WorkspaceRuntime): Omit<ViewsState, "stored"> {
     const keymap: WorkspaceBinding[] = workspace.registry.keys.map(({ origin: _origin, ...binding }) => binding);
+    const live = this.#overlays.get(workspace.id)?.manifest;
     return {
       manifest: this.manifest(workspace.id),
       error: null,
+      declared: live === undefined ? null : registryManifest(workspace.registry, this.k.user.registry),
       widgets: this.widgets(workspace).map((entry) => this.#info(entry)),
       keymap,
       keymapError: null,
@@ -647,7 +651,12 @@ function notFound(): Response {
 export function applyViews(state: ViewsState, event: ViewsEvent): ViewsState {
   switch (event.kind) {
     case "views_manifest":
-      return { ...state, manifest: event.manifest ?? null, error: event.error ?? null };
+      return {
+        ...state,
+        manifest: event.manifest ?? null,
+        error: event.error ?? null,
+        declared: event.declared ?? null,
+      };
     case "views_widgets":
       return { ...state, widgets: event.widgets };
     case "views_methods":
@@ -672,9 +681,15 @@ function changes(state: ViewsState, fresh: Omit<ViewsState, "stored">): ViewsEve
   const events: ViewsEvent[] = [];
   if (
     !Bun.deepEquals(state.manifest ?? null, fresh.manifest ?? null) ||
+    !Bun.deepEquals(state.declared ?? null, fresh.declared ?? null) ||
     (state.error ?? null) !== (fresh.error ?? null)
   ) {
-    events.push({ kind: "views_manifest", manifest: fresh.manifest ?? null, error: fresh.error ?? null });
+    events.push({
+      kind: "views_manifest",
+      manifest: fresh.manifest ?? null,
+      error: fresh.error ?? null,
+      declared: fresh.declared ?? null,
+    });
   }
   if (
     !Bun.deepEquals(state.keymap ?? [], fresh.keymap ?? []) ||

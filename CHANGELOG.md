@@ -51,6 +51,9 @@ The version's section is also the source of the GitHub release notes.
 
 - `:view-reset` now drops the workspace's live changes to its views, also their stored copy, and shows the views its
   init files declare (new protocol method `views.reset { workspaceId }`); it used to set the built-in default view.
+- `windows.state` names the origin of a view from the workspace's views manifest (declared in init files, or changed
+  live) `manifest` instead of `views_json`. Migration: a script or widget that reads a view's `source` compares it with
+  `"manifest"`.
 - The TypeScript daemon is now simply omfp and uses omfp's usual places: data in `~/.local/share/omfp`, workspaces in
   `~/.omfp`, config (`init.ts`, `theme.css`) in `~/.config/omfp`, port 7420; `just serve` runs it. Stop the old Rust
   omfp first. To keep what you had on the side-by-side places, move `~/.local/share/omfp-next`, `~/.omfp-next` and
@@ -91,6 +94,11 @@ The version's section is also the source of the GitHub release notes.
   again; that file is left as it is. Threads also run with `PI_OFFLINE` now, as the daemon meant.
 - The version at the bottom of the window (and in `system.hello`) is omfp's release version again, not `0.1.0`, the
   daemon package's own.
+- What agents read about methods, protocol types and docs describes this omfp, not the old one: `jobs.define` and
+  `jobs.remove` say they always refuse (jobs are declared with `ctx.jobs.define`); `jobs.enable` (and `:job-enable`,
+  `:job-disable`) says its change lasts only until the daemon restarts or the job's declaration changes, also in
+  omfp://docs/jobs; `thread.state`, the `auth.*` and MCP methods, approval modes, thread sessions, the views topic and
+  the keymap no longer mention omp, `views.json`, `jobs.json` or `keymap.json`.
 - Live voice no longer lets its unasked talk through when you start speaking: right after a call connects the voice
   often says something on its own ("Mm-hmm…"), and the window let the rest of it play as soon as you spoke. It now
   stays silent until the voice answers you, and the live panel no longer shows it speaking meanwhile. Its words are

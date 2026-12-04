@@ -1,4 +1,4 @@
-/** L1: the window state the window reports for agents (UI-350, UI-351, PRT-122). */
+/** L1: the window state the window reports for agents (UI-1160, UI-351, PRT-122). */
 
 import { describe, expect, test } from "bun:test";
 import { desktopWindow, widgetsOf, windowReport } from "../../src/frame/window-state.ts";
@@ -33,7 +33,7 @@ const bindings: Binding[] = [
 ];
 
 describe("window state", () => {
-  // spec: UI-350
+  // spec: UI-1160
   test("each view says where it comes from and its widgets", () => {
     const report = windowReport({
       workspaceId: "w1",
@@ -52,7 +52,7 @@ describe("window state", () => {
       views: [
         { id: "ops", title: "OPS", source: "user_init", widgets: ["omfp:chat", "./widgets/tests"] },
         { id: "solo", title: "SOLO", source: "workspace_init", widgets: ["omfp:chat"] },
-        { id: "work", title: "WORK", source: "views_json", widgets: ["omfp:chat", "./widgets/tests"] },
+        { id: "work", title: "WORK", source: "manifest", widgets: ["omfp:chat", "./widgets/tests"] },
       ],
       commands: [],
     });
@@ -103,7 +103,7 @@ describe("window state", () => {
     ]);
   });
 
-  // spec: UI-350
+  // spec: UI-1160
   test("a window without a workspace reports no views", () => {
     expect(
       windowReport({
@@ -118,7 +118,7 @@ describe("window state", () => {
     ).toEqual({ threadId: null, focused: true, activeView: null, defaultView: null, views: [], commands: [] });
   });
 
-  // spec: UI-350
+  // spec: UI-1160
   test("a layout's widgets are listed once each, in layout order", () => {
     expect(widgetsOf(work.tree)).toEqual(["omfp:chat", "./widgets/tests"]);
   });

@@ -3,7 +3,7 @@
  * state and errors, error boundary errors, console errors from the widget's module, the rendered text and its
  * `useJob` jobs — sent to the daemon with `widgets.report`, so the agent's `windows.check_widget` sees them (DMN-063),
  * the errors of its init files (`fileErrors`, UI-304), which agents read with `views.errors`, and the
- * window's own state (`window`, UI-350, UI-351: thread, focus, views and where each comes from, added commands), which
+ * window's own state (`window`, UI-1160, UI-351: thread, focus, views and where each comes from, added commands), which
  * agents read with `windows.list` / `windows.state`. Each widget slot owns a {@link SlotReport}; the
  * {@link WidgetReporter} batches changes (at most one report every {@link REPORT_DELAY_MS}) and sends only what
  * differs from the last report.
@@ -201,7 +201,7 @@ export class WidgetReporter {
     }
   }
 
-  /** What the window shows besides its widgets (UI-350, UI-351); sent with every report once set. */
+  /** What the window shows besides its widgets (UI-1160, UI-351); sent with every report once set. */
   setWindow(window: WindowReport): void {
     if (JSON.stringify(window) !== JSON.stringify(this.#window)) {
       this.#window = window;

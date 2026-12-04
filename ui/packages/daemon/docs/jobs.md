@@ -58,6 +58,10 @@ ctx.jobs.define("digest", { schedule: "@daily", run: async ({ signal, log }) => 
 - Jobs belong to the workspace: stopping, archiving or deleting the thread that declared or ran one leaves it
   running. A declaration that goes (reload, replaced eval) stops its runs. A service stopped with `jobs.kill` stays
   stopped until run by hand, re-enabled, changed or the daemon restarts.
+- `jobs.enable` (`:job-enable`, `:job-disable`, the Enable/Disable of `omfp:jobs`) only overrides the declared
+  `enabled` in the daemon's memory, writing nothing: the override lasts until the job's declaration changes (a reload
+  or an eval with another definition) or the daemon restarts, then the declared `enabled` applies again. To keep a
+  job off, declare it with `enabled: false`.
 - The daemon keeps each job's 50 newest finished runs (a command run with its last 200 lines).
 - Methods: `jobs.list`, `jobs.runs`, `jobs.run`, `jobs.kill`, `jobs.enable` (omfp://protocol/methods). In the window:
   `omfp:jobs`, `:job-run <name>`, `:jobs`; bind one with `ctx.keys.bind("spc d", "job.run", "deploy")`. A widget:

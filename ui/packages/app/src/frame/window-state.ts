@@ -1,9 +1,9 @@
 /**
- * What the window tells the daemon about itself for agents (UI-350, UI-351, PRT-122), with its widget report: the
- * selected thread, whether it has the focus, its views after `views.json`, the init files and their transforms (where
- * each comes from, the widgets of its layout), the view it shows, and the commands init files and
- * workspace or user widgets registered beyond the built-ins, with their keys, and in `omfp desktop` the native window
- * the shell gave the page as `window.omfpDesktop` (UI-1110, PRT-460). Agents read it with `windows.state`.
+ * What the window tells the daemon about itself for agents (UI-1160, UI-351, PRT-122), with its widget report: the
+ * selected thread, whether it has the focus, its views after the workspace's views manifest, the window modules and
+ * their transforms (where each comes from, the widgets of its layout), the view it shows, and the commands init files
+ * and workspace or user widgets registered beyond the built-ins, with their keys, and in `omfp desktop` the native
+ * window the shell gave the page as `window.omfpDesktop` (UI-1110, PRT-460). Agents read it with `windows.state`.
  */
 
 import type { DesktopWindow, ViewSource, WindowCommand, WindowReport, WindowView } from "@omfp/protocol";
@@ -29,7 +29,7 @@ export function widgetsOf(tree: LayoutTree): string[] {
   return [...found];
 }
 
-/** Where a view of the switcher comes from. */
+/** Where a view of the switcher comes from (UI-1160). */
 export function viewSource(view: ResolvedView): ViewSource {
   if (view === BUILTIN_VIEW) {
     return "builtin";
@@ -40,7 +40,7 @@ export function viewSource(view: ResolvedView): ViewSource {
     case "workspace":
       return "workspace_init";
     default:
-      return "views_json";
+      return "manifest";
   }
 }
 
@@ -135,7 +135,7 @@ export function useWindowFocus(hasFocus: () => boolean): boolean {
   }, hasFocus);
 }
 
-/** Sends the window state with the window's reports (UI-350, UI-351) whenever it or the registered commands change. */
+/** Sends the window state with the window's reports (UI-1160, UI-351) whenever it or the registered commands change. */
 export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | "desktop">): void {
   const { reports, commands } = useHost();
   const [desktop] = useState(() => desktopWindow(window));

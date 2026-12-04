@@ -33,7 +33,7 @@ export interface ResolvedView {
   readonly title: string;
   readonly layout: LayoutNode;
   readonly tree: LayoutTree;
-  /** The init file whose views or transforms made it (UI-261, UI-267); `undefined` for `views.json`'s. */
+  /** The window module whose views or transforms made it (UI-261, UI-267); `undefined` for the manifest's. */
   readonly init?: "user" | "workspace";
 }
 

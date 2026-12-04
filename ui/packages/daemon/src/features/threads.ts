@@ -43,7 +43,7 @@ import { createdChoice, rememberCreatedChoice } from "./auth/models.ts";
 import { recordPrompt } from "./history.ts";
 import { installAgentMethods } from "./threads/agent.ts";
 import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts";
-import { installManagement, optionalApprovalMode } from "./threads/manage.ts";
+import { callingThread, installManagement, optionalApprovalMode } from "./threads/manage.ts";
 import { considerTitle } from "./titles.ts";
 import { createWorkspace } from "./workspaces.ts";
 
@@ -145,10 +145,10 @@ export function install(k: KernelContext): void {
   k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
   k.methods.define("thread.state", (params) => threadState(k, params));
-  k.methods.define("thread.stop", (params): ThreadsStopped => {
+  k.methods.define("thread.stop", (params, call): ThreadsStopped => {
     const checked = new Params("thread.stop", params);
     const cascade = checked.optionalBoolean("cascade") ?? false;
-    return { threadIds: k.threads.stop(checked.string("threadId"), cascade) };
+    return { threadIds: k.threads.stop(checked.string("threadId"), cascade, callingThread(call)) };
   });
   installManagement(k);
   installAgentMethods(k);

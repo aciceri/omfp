@@ -113,6 +113,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- An agent archiving, deleting, stopping or restarting its own thread through `omfp_call` no longer hangs on that
+  call until `No result provided`: the call answers, the agent ends its turn, and only then does its thread's process
+  stop (or the thread go, or restart).
 - An MCP sign-in made in a thread (`/mcp login`, *Reauthorize* in the MCP widget) now holds for widgets too: threads
   kept MCP credentials in `~/.pi/agent/mcp-auth.json` instead of omfp's `<data>/pi-agent/mcp-auth.json`, so
   `mcp.call`, `mcp.tools` and the widgets built on them asked to sign in again, and the two copies drifted apart at

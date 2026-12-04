@@ -25,9 +25,11 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "threads.update": "Renames a thread or changes its approval mode.",
   "threads.reorder":
     "Puts a thread just before another of a workspace in the left column, or last; another workspace moves it there (PRT-171, DMN-282, DMN-283).",
-  "threads.archive": "Archives a thread; `jobs` says what happens to the runs its agent started (PRT-208).",
+  "threads.archive":
+    "Archives a thread; `jobs` says what happens to the runs its agent started (PRT-208). Your own thread's host ends once your turn does (DMN-1078).",
   "threads.unarchive": "Brings an archived thread back.",
-  "threads.delete": "Deletes a thread; its workspace is kept; `jobs` as for `threads.archive` (PRT-208).",
+  "threads.delete":
+    "Deletes a thread; its workspace is kept; `jobs` as for `threads.archive` (PRT-208). Your own thread's host ends once your turn does (DMN-1078).",
   "threads.fork":
     "Forks a thread into a new thread of the same workspace, with its conversation up to an entry (DMN-300); the source is untouched.",
   "threads.search": "Threads whose conversation text contains a query (DMN-076).",
@@ -57,10 +59,11 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "The thread's whole state as its `thread/<id>` topic holds it (transcript, queue, pending requests, …), with its session's model and thinking level; starts the thread host.",
   "thread.session":
     "The small facts of the thread's pi session (id, file, model, state, usage) without starting the thread host (PRT-125).",
-  "thread.restart": "Restarts the thread host.",
+  "thread.restart": "Restarts the thread host. Your own thread's host ends once your turn does (DMN-1078).",
   "thread.resume":
     "Continues a turn a daemon restart interrupted (`interruptedAt`, PRT-230): starts the thread host and sends a notice asking the agent to check what was in progress and continue; `conflict` when the thread has no interrupted turn.",
-  "thread.stop": "Stops the thread host; with `cascade`, those of every thread it spawned too (PRT-085, AGT-071).",
+  "thread.stop":
+    "Stops the thread host; with `cascade`, those of every thread it spawned too (PRT-085, AGT-071). Your own thread's host ends once your turn does (DMN-1078).",
   "interaction.respond": "Answers an interactive request; `already_resolved` if another client answered first.",
   "card.answer":
     "Ends the wait of a thread's `omfp_card` call with a submitted value or a cancel; `already_resolved` when the call does not wait (PRT-224).",

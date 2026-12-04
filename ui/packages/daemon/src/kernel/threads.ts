@@ -107,6 +107,8 @@ export class ThreadRuntime {
   /** The `omfp_card` calls waiting for `card.answer` (DMN-911), by tool call id: from their `{ status: "waiting" }`
    * partial result to their end, or until their host stops running. */
   readonly #waitingCards = new Set<string>();
+  /** The {@link settledTurn} promises waiting for the agent to settle. */
+  readonly #settleWaiters: (() => void)[] = [];
 
   constructor(
     readonly row: ThreadRow,
@@ -282,6 +284,9 @@ export class ThreadRuntime {
   push(event: ThreadEvent): void {
     this.#log.push(event);
     this.#released = false;
+    if (this.#log.state.settled && this.#settleWaiters.length > 0) {
+      for (const resolve of this.#settleWaiters.splice(0)) resolve();
+    }
     this.#trackCards(event);
     this.#used();
     this.context.event(this, event);
@@ -340,6 +345,16 @@ export class ThreadRuntime {
   /** Sends a one-way notice to the thread's host while it runs (an agent tool's partial result). */
   notify(name: string, payload: unknown): void {
     if (this.#host?.state === "running") this.#host.notify(name, payload);
+  }
+
+  /**
+   * Resolves once the thread is settled: at once when it is, else when its agent's turn settles or its host leaves
+   * `running`. What ends the host of the agent asking for it waits for this (DMN-1078), so the agent's call is
+   * answered, its result recorded and its turn ended first.
+   */
+  settledTurn(): Promise<void> {
+    if (this.#log.state.settled) return Promise.resolve();
+    return new Promise((resolve) => this.#settleWaiters.push(resolve));
   }
 
   /** Terminates the thread's host, if any runs, once it ended its shell commands; resolves when it is gone. */

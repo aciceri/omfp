@@ -422,13 +422,19 @@ export class Kernel implements KernelContext {
         this.index.removeThread(id);
         this.index.upsertWorkspace(this.workspaces.dto(thread.workspace));
       },
-      stop: (id, cascade) => {
+      stop: (id, cascade, caller) => {
         const first = this.threads.require(id);
-        const stopped: ThreadRuntime[] = [];
+        const how: ThreadStop = cascade ? "cascade" : "stop";
+        const heard = (thread: ThreadRuntime) => {
+          for (const listener of [...this.#stoppedListeners]) listener(thread, how);
+        };
+        const visited: ThreadRuntime[] = [];
         const visit = (thread: ThreadRuntime) => {
-          if (stopped.includes(thread)) return;
-          thread.stop();
-          stopped.push(thread);
+          if (visited.includes(thread)) return;
+          visited.push(thread);
+          // The asking agent's own host waits for its turn to settle: stopping it now would lose the call's answer
+          // (DMN-1078).
+          if (thread.id !== caller) thread.stop();
           if (!cascade) return;
           for (const child of this.#threads.values()) {
             const { createdBy } = child.row;
@@ -436,9 +442,18 @@ export class Kernel implements KernelContext {
           }
         };
         visit(first);
-        const how: ThreadStop = cascade ? "cascade" : "stop";
-        for (const thread of stopped) for (const listener of [...this.#stoppedListeners]) listener(thread, how);
-        return stopped.map((thread) => thread.id);
+        for (const thread of visited) {
+          if (thread.id !== caller) {
+            heard(thread);
+            continue;
+          }
+          void thread.settledTurn().then(() => {
+            if (this.#threads.get(thread.id) !== thread) return;
+            thread.stop();
+            heard(thread);
+          });
+        }
+        return visited.map((thread) => thread.id);
       },
       onStopped: (listener) => {
         this.#stoppedListeners.add(listener);

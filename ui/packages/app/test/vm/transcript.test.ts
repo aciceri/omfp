@@ -19,6 +19,7 @@ import {
   messageView,
   rowContent,
   streamingView,
+  transcriptOutline,
   turnOf,
 } from "../../src/vm/transcript.ts";
 import { fixture, fixtureUntil, isEvent } from "../widgets/chat/fixtures.ts";
@@ -873,5 +874,44 @@ describe("interrupted replies", () => {
     expect([aborted?.error, aborted?.interrupted]).toEqual([undefined, true]);
     const failed = view({ role: "assistant", content: [], stopReason: "error", errorMessage: "overloaded" });
     expect([failed?.error, failed?.interrupted]).toEqual(["overloaded", undefined]);
+  });
+});
+
+describe("transcript outline", () => {
+  // spec: UI-1250
+  test("the message rows in order: who, the first text on one line, when, steering", () => {
+    const long = "word ".repeat(80);
+    const state: ThreadState = {
+      ...emptyThreadState(),
+      transcript: [
+        { message_id: null, message: { role: "user", content: "  plan\n  the  release ", timestamp: 1000 } },
+        {
+          message_id: "1",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } },
+              { type: "text", text: long },
+            ],
+            timestamp: 2000,
+          } as AgentMessage,
+        },
+        { message_id: null, message: { role: "bashExecution", command: "ls", output: "a", exitCode: 0 } },
+        { message_id: null, message: { role: "user", steering: true, content: "faster", timestamp: 0 } },
+      ],
+    };
+    const rows = items(state);
+    const outline = transcriptOutline(state, rows);
+    expect(outline.map(({ row, message, role, at, steering }) => [row, message, role, at, steering])).toEqual([
+      [0, 0, "user", 1000, false],
+      [1, 1, "assistant", 2000, false],
+      [2, 2, "record", undefined, false],
+      [3, 3, "user", undefined, true],
+    ]);
+    expect(outline[0]?.text).toBe("plan the release");
+    expect([...(outline[1]?.text ?? "")].length).toBe(200);
+    expect(outline[1]?.text.endsWith("…")).toBe(true);
+    // The same rows and transcript: the same outline.
+    expect(transcriptOutline(state, rows)).toBe(outline);
   });
 });

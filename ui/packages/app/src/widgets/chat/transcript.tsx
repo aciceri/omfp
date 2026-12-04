@@ -10,9 +10,10 @@
  * take that index as their argument (UI-315, UI-316). A message sent on another day than
  * the one before it shows a day separator inside its item, so `j`/`k` never stop on one (UI-750). `/` searches the
  * conversation, visiting the query's occurrences and highlighting them in the rendered rows (UI-730, UI-736,
- * search.ts). While the user scrolls, a minimap of the whole conversation shows beside the scrollbar (UI-860,
- * minimap.tsx): only on the user's scrolls (`ScrollIntent`), never on a follow of the bottom, a restore, the jump to
- * the bottom or a clamp.
+ * search.ts). Over its right edge, beside the scrollbar, it draws the widget of the `transcriptRail` shell slot (a
+ * flavor's) and tells it, through `TranscriptViewScope`, the conversation's outline, the focused row, the search's
+ * matches and each scroll with whether the user caused it (`ScrollIntent`: never a follow of the bottom, a restore, the
+ * jump to the bottom or a clamp), and lets it scroll to a row for the user (UI-1250).
  */
 
 import type { ThreadState } from "@omfp/core";
@@ -46,6 +47,7 @@ import {
   type ScrollPosition,
   type SearchCursor,
   type SearchMarks,
+  ShellSlot,
   scrollPosition,
   searchMatchingBlocks,
   searchOccurrenceIndex,
@@ -55,7 +57,11 @@ import {
   stepSearch,
   strings,
   type TranscriptItem,
+  type TranscriptScrollListener,
+  type TranscriptView,
+  TranscriptViewScope,
   type Turn,
+  transcriptOutline,
   transcriptTurn as turnOf,
   useAnnounce,
   useCommand,
@@ -80,7 +86,6 @@ import {
 import { ImageViewer } from "./image-viewer.tsx";
 import { InterruptedTurn } from "./interrupted.tsx";
 import { blockCardKey, MessageRow, NoticeRowView, SystemRowView } from "./message.tsx";
-import { type MinimapHandle, TranscriptMinimap } from "./minimap.tsx";
 import type { WidgetProps } from "./props.ts";
 import { collapsedThinkingHints, NO_MARKS, revealInline, textRanges, useSearchHighlights } from "./search.ts";
 import { measurementsKey, pinKey, useClock, useExpandCards, useSelectedThread } from "./state.ts";
@@ -91,7 +96,7 @@ const estimateSize = () => ESTIMATED_ITEM_PX;
 const neverAdjust = () => false;
 /** Items rendered beyond each edge of the viewport. */
 const OVERSCAN = 6;
-/** No search matches for the minimap while the search is closed. */
+/** No search matches for the rail slot while the search is closed. */
 const NO_MATCHES: readonly number[] = [];
 
 const NAV: readonly { id: NavCommand; title: string }[] = [
@@ -222,7 +227,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   // A new `getItemKey` makes the virtualizer lay out every item again: keep it while the rows stay the same.
   const getItemKey = useCallback((index: number) => rows[index]?.key ?? index, [rows]);
   const clock = useClock();
-  /** Which scroll events the user caused: those show the minimap (UI-860). */
+  /** Which scroll events the user caused, as the rail slot hears them (UI-1250). */
   const [intent] = useState(() => new ScrollIntent());
   const virtualizer = useVirtualizer({
     initialMeasurementsCache: initialMeasurements,
@@ -247,8 +252,8 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = pin.pinned ? neverAdjust : undefined;
   // Unmounting (a thread switch) keeps the measured sizes for the next mount.
   useEffect(() => () => setMeasurements(virtualizer.measurementsCache), [setMeasurements, virtualizer]);
-  const measurementsOf = useCallback(() => virtualizer.measurementsCache, [virtualizer]);
-  const minimap = useRef<MinimapHandle>(null);
+  /** The rail slot's listeners of the scrolls (UI-1250). */
+  const scrollListeners = useRef(new Set<TranscriptScrollListener>());
   const [current, setCurrent] = useState<number | undefined>(undefined);
   const today = useToday();
   useSettledAnnouncements(state.settled);
@@ -360,7 +365,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     },
     [dispatch, intent],
   );
-  /** The user scrolls the view: the restore ends and the scroll shows the minimap (UI-860). */
+  /** The user scrolls the view: the restore ends and the scroll is theirs (UI-1250). */
   const userScrolls = () => {
     restoring.current = undefined;
     intent.input(clock.now());
@@ -477,11 +482,37 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     container.scrollTop = top;
   };
 
-  /** Scrolls to where the user pressed or dragged on the minimap (UI-862). */
-  const jumpTo = (top: number) => {
+  /** Where the virtualizer's rows start, from the scroll container's top: the list sits below the content's padding. */
+  const listOffset = (container: HTMLElement, list: HTMLElement) =>
+    list.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+
+  /** The row at the view's top, from the measurements (estimates for rows never rendered). */
+  const topRow = (): number | undefined => {
     const container = containerRef.current;
-    if (container !== null) {
-      userScrollTo(container, top);
+    const list = listRef.current;
+    const extents = virtualizer.measurementsCache;
+    if (container === null || list === null || extents.length === 0) {
+      return undefined;
+    }
+    const top = container.scrollTop - listOffset(container, list) + 1;
+    const index = extents.findIndex((extent) => extent.end > top);
+    return index < 0 ? extents.length - 1 : index;
+  };
+
+  /** Scrolls row `row` to the view's top for the rail slot (UI-1250): the user's scroll, up unpinning. */
+  const scrollToRow = (row: number, focus: boolean) => {
+    const container = containerRef.current;
+    const list = listRef.current;
+    const extent = virtualizer.measurementsCache[row];
+    if (container === null || list === null || extent === undefined) {
+      return;
+    }
+    restoring.current = undefined;
+    // From the measurements (estimates for rows never rendered): the virtualizer keeps the row in place as rows above
+    // it get measured.
+    userScrollTo(container, extent.start + listOffset(container, list));
+    if (focus) {
+      focusItem(row);
     }
   };
 
@@ -491,8 +522,8 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     if (list === null) {
       return;
     }
-    // Item positions are the virtualizer's, from the list's top; the list sits below the content's padding.
-    const offset = list.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+    // Item positions are the virtualizer's, from the list's top.
+    const offset = listOffset(container, list);
     const extents = virtualizer.measurementsCache.map((item) => ({
       start: item.start + offset,
       end: item.end + offset,
@@ -671,6 +702,28 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     }
     return { matches: found, current: mark };
   };
+  // What the rail slot's widget reads (UI-1250): the latest functions behind stable ones, so a scroll renders nothing.
+  const latestRail = useRef({ topRow, scrollToRow });
+  latestRail.current = { topRow, scrollToRow };
+  const outline = transcriptOutline(state, rows);
+  const railMatches = searching ? matches : NO_MATCHES;
+  const railView = useMemo<TranscriptView>(
+    () => ({
+      threadId,
+      outline,
+      rows: rows.length,
+      current,
+      matches: railMatches,
+      subscribe: (listener) => {
+        scrollListeners.current.add(listener);
+        return () => scrollListeners.current.delete(listener);
+      },
+      position: () => (containerRef.current === null ? undefined : scrollPosition(containerRef.current)),
+      topRow: () => latestRail.current.topRow(),
+      scrollToRow: (row, focus) => latestRail.current.scrollToRow(row, focus),
+    }),
+    [threadId, outline, rows.length, current, railMatches],
+  );
   const highlighting = searching && pattern !== undefined;
   const repaint = useSearchHighlights(listRef, overlayRef, highlighting, searchMarks);
   // A render may change the cursor or the matches without changing the rows' DOM.
@@ -748,9 +801,10 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
             lastPosition.current = now;
             dispatch({ type: "scroll", ...now, previous });
             setFar(farFromBottom(now));
-            // Only a scroll the user caused shows the minimap; a follow, a restore, the jump to the bottom or a clamp
-            // only moves its box.
-            minimap.current?.scrolled(now, intent.scrolled(now, clock.now()));
+            // The rail slot hears every scroll and whether the user caused it: a follow, a restore, the jump to the
+            // bottom or a clamp is not theirs.
+            const byUser = intent.scrolled(now, clock.now());
+            for (const listener of scrollListeners.current) listener(now, byUser);
           }}
           onWheel={(event) => {
             // Ctrl with the wheel zooms the page and scrolls nothing (UI-283): the pin and the restore stay.
@@ -781,17 +835,6 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
           {NAV.map(({ id, title }) => (
             <NavRegistration key={id} id={id} title={title} run={runNav} />
           ))}
-          <TranscriptMinimap
-            ref={minimap}
-            container={containerRef}
-            list={listRef}
-            measurements={measurementsOf}
-            rows={rows}
-            state={state}
-            matches={searching ? matches : NO_MATCHES}
-            current={current}
-            onJump={jumpTo}
-          />
           <div ref={contentRef} className="omfp-transcript__content">
             <div
               ref={listRef}
@@ -846,6 +889,11 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
             {footer}
           </div>
         </div>
+        <TranscriptViewScope value={railView}>
+          <div className="omfp-transcript__rail" data-testid="transcript-rail">
+            <ShellSlot slot="transcriptRail" />
+          </div>
+        </TranscriptViewScope>
         {!pin.pinned && far && (
           <IconButton
             className="omfp-transcript__jump"

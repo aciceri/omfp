@@ -1,14 +1,15 @@
 /**
  * The flavor's layout: the default view (the header over the `main` tabs with the conversation, and the `side` tabs
  * holding the empty canvas for the agent to fill, UI-1000) and the shell's slots: the threads column (`omfp:threads`,
- * UI-100), the mode line's view tabs (`omfp:views`, UI-301) and the phone's bar of areas (`omfp:areas`, UI-204).
+ * UI-100), the mode line's view tabs (`omfp:views`, UI-301), the phone's bar of areas (`omfp:areas`, UI-204) and the
+ * chat's rail of the user's messages (`omfp:rail`, UI-1251).
  * Declared from the user's init file, the slots reach every window (`Settings.shell`), before any workspace exists.
  */
 
 import type { Context, LayoutNode } from "../../daemon/src/workspace/api.ts";
 
 /** The slots the flavor fills, by name. */
-export type SlotName = "left" | "modeLine" | "phoneBar" | "main";
+export type SlotName = "left" | "modeLine" | "phoneBar" | "main" | "transcriptRail";
 
 /** What `layout` takes: the default view (`false`: none) and the slots (`false` leaves one empty). */
 export interface LayoutOptions {
@@ -33,6 +34,7 @@ export const SLOTS: Readonly<Partial<Record<SlotName, string>>> = {
   left: "omfp:threads",
   modeLine: "omfp:views",
   phoneBar: "omfp:areas",
+  transcriptRail: "omfp:rail",
 };
 
 /** Declares the default view and fills the slots. */

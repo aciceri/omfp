@@ -225,28 +225,6 @@ export {
   reauthPrompt,
   withTests,
 } from "../vm/mcp.ts";
-export {
-  type MinimapBox,
-  type MinimapInk,
-  type MinimapKind,
-  type MinimapLayout,
-  type MinimapMetrics,
-  type MinimapPaint,
-  type MinimapPiece,
-  type MinimapRow,
-  type MinimapScene,
-  minimapBand,
-  minimapBox,
-  minimapCovers,
-  minimapDragScrollTop,
-  minimapMetrics,
-  minimapOffset,
-  minimapRow,
-  minimapScrollTop,
-  minimapShapes,
-  ScrollIntent,
-  sameMinimapScene,
-} from "../vm/minimap.ts";
 export type { NoticeRow } from "../vm/notice.ts";
 export { loopbackCallback, OpenedUrlWatch, openedUrls, urlHost } from "../vm/opened-url.ts";
 export {
@@ -269,6 +247,7 @@ export {
   queueOpApplied,
   settleQueueOp,
 } from "../vm/queue.ts";
+export { ScrollIntent } from "../vm/scroll-intent.ts";
 export {
   matchingBlocks as searchMatchingBlocks,
   occurrenceIndex as searchOccurrenceIndex,
@@ -313,10 +292,12 @@ export {
   type Item as TranscriptItem,
   items as transcriptItems,
   type MessageView,
+  type OutlineEntry as TranscriptOutlineEntry,
   type Role as MessageRole,
   type RowContent as TranscriptRowContent,
   rowContent as transcriptRowContent,
   startOfDay,
+  transcriptOutline,
   turnOf as transcriptTurn,
 } from "../vm/transcript.ts";
 export {
@@ -561,6 +542,7 @@ export {
   useSetSettings,
   useSettings,
 } from "./settings.ts";
+export { ShellSlot, type ShellSlotProps, ShellSlotScope } from "./shell-slot.tsx";
 export {
   type Job,
   type JobOptions,
@@ -577,6 +559,12 @@ export {
   useToolRun,
 } from "./sources.ts";
 export { ThreadLink } from "./thread-link.tsx";
+export {
+  type TranscriptScrollListener,
+  type TranscriptView,
+  TranscriptViewScope,
+  useTranscriptView,
+} from "./transcript-view.ts";
 export {
   useWidget,
   type WidgetComponent,

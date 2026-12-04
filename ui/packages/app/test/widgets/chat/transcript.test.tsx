@@ -6,8 +6,16 @@ import { join } from "node:path";
 import type { JsonObject, ThreadEvent } from "@omfp/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { type ReactNode, useEffect, useState } from "react";
 import { findRule, parseCss } from "../../../../kit/test/support/css.ts";
-import { SELECTED_THREAD, scopesAt } from "../../../src/sdk/index.ts";
+import {
+  SELECTED_THREAD,
+  type ShellSlotProps,
+  ShellSlotScope,
+  scopesAt,
+  type TranscriptView,
+  useTranscriptView,
+} from "../../../src/sdk/index.ts";
 import { TranscriptWidget } from "../../../src/widgets/chat/index.ts";
 import { renderWithHost } from "../../support/host.tsx";
 import { fixtureEvents, isEvent } from "./fixtures.ts";
@@ -1280,82 +1288,78 @@ describe("read groups", () => {
   });
 });
 
-/**
- * A 2D context for the minimap's canvas (happy-dom has none; other canvases still get none); `draws` counts the clears
- * starting each drawing.
- */
-function installCanvas(): { draws: () => number; restore: () => void } {
-  let draws = 0;
-  const context = {
-    fillStyle: "",
-    globalAlpha: 1,
-    setTransform: () => undefined,
-    beginPath: () => undefined,
-    rect: () => undefined,
-    fill: () => undefined,
-    clearRect: () => {
-      draws += 1;
-    },
-  };
-  const saved = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "getContext");
-  Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
-    configurable: true,
-    value(this: HTMLCanvasElement) {
-      return this.classList.contains("omfp-minimap__canvas") ? context : null;
-    },
-  });
-  return {
-    draws: () => draws,
-    restore: () => {
-      if (saved === undefined) {
-        Reflect.deleteProperty(HTMLCanvasElement.prototype, "getContext");
-      } else {
-        Object.defineProperty(HTMLCanvasElement.prototype, "getContext", saved);
-      }
-    },
-  };
+/** What the transcript last told the rail slot's widget (UI-1250). */
+let railView: TranscriptView | undefined;
+
+/** A rail widget for the tests: whether the last scroll it heard was the user's, and what it is told. */
+function ProbeRail(): ReactNode {
+  const view = useTranscriptView();
+  railView = view;
+  const [last, setLast] = useState<string | undefined>(undefined);
+  useEffect(() => view?.subscribe((_position, byUser) => setLast(byUser ? "user" : "app")), [view]);
+  return (
+    <div
+      data-testid="probe-rail"
+      data-last={last}
+      data-current={view?.current}
+      data-matches={view?.matches.join(",")}
+      data-outline={view?.outline.map((entry) => `${entry.role}:${entry.row}:${entry.text}`).join("|")}
+    />
+  );
 }
 
-describe("minimap", () => {
-  const minimap = () => screen.getByTestId("transcript-minimap");
-  const box = () => minimap().querySelector<HTMLElement>(".omfp-minimap__box");
-  /** Waits for the next animation frame, after the one a map told to show draws in and shows. */
-  const nextFrame = () =>
-    act(() => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      requestAnimationFrame(() => resolve());
-      return promise;
-    });
+/** The window's renderer of the shell slots widgets draw, as the frame provides it, filling the rail only. */
+function ProbeSlot({ slot }: ShellSlotProps): ReactNode {
+  return slot === "transcriptRail" ? <ProbeRail /> : null;
+}
 
-  // spec: UI-860
-  test("a scroll of the user's shows the minimap and the viewport's box; following the bottom does not; it hides after", async () => {
-    const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
-    const element = transcript();
-    // The view follows the streamed bottom: its scroll event shows nothing.
-    Object.defineProperty(element, "scrollHeight", { configurable: true, value: 5100 });
-    client.thread(THREAD, longHistory(51));
-    flush();
-    expect(element.scrollTop).toBe(5100);
-    fireEvent.scroll(element);
-    expect(minimap().dataset.visible).toBeUndefined();
-    // The user scrolls up: the map shows, the box where the view is (600 px of 4800 on a 600 px map: 1/8).
-    fireEvent.wheel(element, { deltaY: -100 });
-    scrollTo(element, 1200, 4800);
-    await waitFor(() => expect(minimap().dataset.visible).toBe("true"));
-    expect([box()?.style.transform, box()?.style.height]).toEqual(["translateY(150px)", "75px"]);
-    // Scrolling stopped: it hides.
-    await waitFor(() => expect(minimap().dataset.visible).toBeUndefined(), { timeout: 3000 });
+/** The transcript with the probe in its rail slot. */
+const withRail = (ui: ReactNode) => <ShellSlotScope value={ProbeSlot}>{ui}</ShellSlotScope>;
+
+describe("rail slot", () => {
+  const probe = () => screen.getByTestId("probe-rail");
+  const heard = () => probe().dataset.last;
+
+  // spec: UI-1250
+  test("the transcript draws its rail slot over its right edge and tells it the outline; outside a window, nothing", () => {
+    renderThread(withRail(<TranscriptWidget />), [
+      {
+        kind: "history",
+        session: { session_id: "s", resumed: true },
+        messages: [
+          { role: "user", content: "first   question\nwith lines" },
+          { role: "assistant", content: [{ type: "text", text: "an answer" }] },
+          { role: "user", content: "second" },
+        ],
+      },
+    ]);
+    const rail = screen.getByTestId("transcript-rail");
+    expect(rail.contains(probe())).toBe(true);
+    expect(rail.parentElement?.classList.contains("omfp-transcript-frame")).toBe(true);
+    expect(probe().dataset.outline).toBe("user:0:first question with lines|assistant:1:an answer|user:2:second");
+    cleanup();
+    // No frame providing the renderer: the slot stays empty.
+    renderThread(<TranscriptWidget />, longHistory(3));
+    expect(screen.getByTestId("transcript-rail").children.length).toBe(0);
   });
 
-  // spec: UI-860, UI-044, UI-042
-  test("scrolls the user did not cause never show the map: a sent message, the reply, clamps, a restore, the jump to the end", async () => {
+  // spec: UI-1250
+  test("the strip sits over the right gutter beside the scrollbar, takes no pointer itself and lets its widget out", () => {
+    const css = parseCss(readFileSync(join(import.meta.dir, "../../../src/widgets/chat/chat.css"), "utf8"));
+    const rule = (selector: string) => findRule(css, ["@layer omfp-widgets"], selector).declarations;
+    const strip = rule(".omfp-transcript__rail");
+    expect(
+      ["position", "inset-block", "inset-inline-end", "inline-size", "pointer-events"].map((name) => strip.get(name)),
+    ).toEqual(["absolute", "0", "var(--omfp-scrollbar-clearance)", "var(--omfp-gutter)", "none"]);
+    expect(rule(".omfp-transcript__rail > .omfp-widget").get("overflow")).toBe("visible");
+    expect(rule(".omfp-transcript__rail .omfp-widget__loading").get("display")).toBe("none");
+  });
+
+  // spec: UI-1250, UI-044, UI-042
+  test("scrolls the user did not cause are not theirs: a sent message, the reply, clamps, a restore, the jump to the end", () => {
     const clock = new ManualClock(0);
-    const { client, flush, host } = renderThread(<TranscriptWidget />, longHistory(50), clock);
+    const { client, flush, host } = renderThread(withRail(<TranscriptWidget />), longHistory(50), clock);
     let element = transcript();
-    const hidden = async () => {
-      await nextFrame();
-      return minimap().dataset.visible === undefined;
-    };
     // Pinned: the message sent and the reply streaming in are followed, and the browser clamps the view to the end as
     // rows get measured.
     Object.defineProperty(element, "scrollHeight", { configurable: true, value: 5100 });
@@ -1363,7 +1367,7 @@ describe("minimap", () => {
     flush();
     fireEvent.scroll(element);
     scrollTo(element, 4400, 5000);
-    expect([element.dataset.pinned, await hidden()]).toEqual(["true", true]);
+    expect([element.dataset.pinned, heard()]).toEqual(["true", "app"]);
     // A wheel down at the end scrolls nothing; the reply grows right after and the view follows it.
     fireEvent.wheel(element, { deltaY: 100 });
     Object.defineProperty(element, "scrollHeight", { configurable: true, value: 5200 });
@@ -1371,19 +1375,18 @@ describe("minimap", () => {
     flush();
     expect(element.scrollTop).toBe(5200);
     fireEvent.scroll(element);
-    expect([element.dataset.pinned, await hidden()]).toEqual(["true", true]);
+    expect([element.dataset.pinned, heard()]).toEqual(["true", "app"]);
     clock.advance(1000);
-    // The user scrolls up and stops: the map shows, then hides.
+    // The user scrolls up.
     fireEvent.wheel(element, { deltaY: -100 });
     scrollTo(element, 1200, 4800);
-    await waitFor(() => expect(minimap().dataset.visible).toBe("true"));
+    expect(heard()).toBe("user");
     clock.advance(1000);
-    await waitFor(() => expect(minimap().dataset.visible).toBeUndefined(), { timeout: 3000 });
     // Scrolled up, the reply streams on below: the content grows and rows measured above move the view.
     client.thread(THREAD, longHistory(53));
     flush();
     scrollTo(element, 1260, 4900);
-    expect([element.dataset.pinned, await hidden()]).toEqual(["false", true]);
+    expect([element.dataset.pinned, heard()]).toEqual(["false", "app"]);
     // Away and back: the view returns where the user left it.
     act(() => host.window.set(SELECTED_THREAD, "02T"));
     client.thread("02T", longHistory(3));
@@ -1393,15 +1396,24 @@ describe("minimap", () => {
     flush();
     element = transcript();
     scrollTo(element, 1260, 4900);
-    expect([element.dataset.pinned, await hidden()]).toEqual(["false", true]);
-    // The jump to the latest message.
-    await userEvent.click(screen.getByTestId("jump-to-bottom"));
-    fireEvent.scroll(element);
-    expect([element.dataset.pinned, await hidden()]).toEqual(["true", true]);
+    expect([element.dataset.pinned, heard()]).toEqual(["false", "app"]);
   });
 
-  // spec: UI-860, UI-095
-  test("each of the user's ways to scroll shows the map: the wheel, keys, a command, the scrollbar, touch", async () => {
+  // spec: UI-1250, UI-044
+  test("the jump to the latest message is no scroll of the user's", async () => {
+    const { client, flush } = renderThread(withRail(<TranscriptWidget />), longHistory(50));
+    const element = transcript();
+    fireEvent.wheel(element, { deltaY: -100 });
+    scrollTo(element, 1200, 4800);
+    client.thread(THREAD, longHistory(50));
+    flush();
+    await userEvent.click(screen.getByTestId("jump-to-bottom"));
+    fireEvent.scroll(element);
+    expect([element.dataset.pinned, heard()]).toEqual(["true", "app"]);
+  });
+
+  // spec: UI-1250, UI-095
+  test("each of the user's ways to scroll is theirs: the wheel, keys, a command, the scrollbar, touch", () => {
     type Input = (element: HTMLElement, run: (id: string) => void) => void;
     const inputs: readonly (readonly [string, Input])[] = [
       ["wheel", (element) => fireEvent.wheel(element, { deltaY: 100 })],
@@ -1421,184 +1433,105 @@ describe("minimap", () => {
     ];
     for (const [name, input] of inputs) {
       const clock = new ManualClock(0);
-      const { host } = renderThread(<TranscriptWidget />, longHistory(50), clock);
+      const { host } = renderThread(withRail(<TranscriptWidget />), longHistory(50), clock);
       const element = transcript();
       act(() => element.focus());
       input(element, (id) => act(() => void host.commands.run(id, [], scopesAt(document.activeElement))));
       // Its scroll event comes a little later (a smooth scroll's frames).
       clock.advance(400);
       scrollTo(element, 1200, 4800);
-      await waitFor(() => expect([name, minimap().dataset.visible]).toEqual([name, "true"]));
+      expect([name, heard()]).toEqual([name, "user"]);
       cleanup();
     }
   });
 
-  // spec: UI-860
-  test("the user's input counts for half a second and a scrollbar drag while it lasts; a tap or a click on a row is no scroll", async () => {
+  // spec: UI-1250
+  test("the user's input counts for half a second and a scrollbar drag while it lasts; a tap or a click on a row is no scroll", () => {
     const clock = new ManualClock(0);
-    renderThread(<TranscriptWidget />, longHistory(50), clock);
+    renderThread(withRail(<TranscriptWidget />), longHistory(50), clock);
     const element = transcript();
     const row = within(element).getAllByTestId("transcript-item")[0] ?? element;
     // A scroll event too late to be the wheel's.
     fireEvent.wheel(element, { deltaY: -100 });
     clock.advance(600);
     scrollTo(element, 1200, 4800);
+    expect(heard()).toBe("app");
     // A tap and a click on a row, then the view moves (a card expanding).
     fireEvent.touchStart(row);
     fireEvent.touchEnd(row);
     fireEvent.pointerDown(row);
     fireEvent.pointerUp(row);
     scrollTo(element, 1300, 4900);
-    await nextFrame();
-    expect(minimap().dataset.visible).toBeUndefined();
+    expect(heard()).toBe("app");
     // A drag on the scrollbar, however long it lasts, while rows get measured.
     fireEvent.pointerDown(element);
     clock.advance(5000);
     scrollTo(element, 2000, 5000);
-    await waitFor(() => expect(minimap().dataset.visible).toBe("true"));
+    expect(heard()).toBe("user");
   });
 
-  // spec: UI-860
-  test("with no input, a move of the view alone is the user's: a scrollbar that sends the page no pointer events", async () => {
-    renderThread(<TranscriptWidget />, longHistory(50), new ManualClock(0));
+  // spec: UI-1250
+  test("with no input, a move of the view alone is the user's: a scrollbar that sends the page no pointer events", () => {
+    renderThread(withRail(<TranscriptWidget />), longHistory(50), new ManualClock(0));
     const element = transcript();
     scrollTo(element, 1200, 4800);
-    await nextFrame();
-    expect(minimap().dataset.visible).toBeUndefined();
+    expect(heard()).toBe("app");
     // WebKitGTK's overlay scrollbar, dragged: the view moves, the content and the view keep their sizes.
     scrollTo(element, 1000, 4800);
-    await waitFor(() => expect(minimap().dataset.visible).toBe("true"));
+    expect(heard()).toBe("user");
   });
 
-  // spec: UI-860
-  test("the map sits in the gutter beside the scrollbar, takes no pointer while hidden, fades, and a phone has none", () => {
-    const css = parseCss(readFileSync(join(import.meta.dir, "../../../src/widgets/chat/chat.css"), "utf8"));
-    const rule = (selector: string) => findRule(css, ["@layer omfp-widgets"], selector).declarations;
-    expect([rule(".omfp-minimap").get("position"), rule(".omfp-minimap").get("block-size")]).toEqual(["sticky", "0"]);
-    const map = rule(".omfp-minimap__map");
-    expect(
-      ["inset-inline-end", "inline-size", "opacity", "pointer-events", "transition"].map((name) => map.get(name)),
-    ).toEqual([
-      "calc(-1 * var(--omfp-gutter))",
-      "var(--omfp-gutter)",
-      "0",
-      "none",
-      "opacity var(--omfp-dur-2) var(--omfp-ease)",
-    ]);
-    expect(Object.fromEntries(rule('.omfp-minimap__map[data-visible="true"]'))).toEqual({
-      opacity: "1",
-      "pointer-events": "auto",
-    });
-    expect(rule('.omfp-app[data-layout="mobile"] .omfp-minimap').get("display")).toBe("none");
-  });
-
-  // spec: UI-862, UI-042
-  test("pressing and dragging on the map centre the view there; a move up unpins, one to the end pins", async () => {
-    renderThread(<TranscriptWidget />, longHistory(50));
-    const element = transcript();
-    fireEvent.wheel(element, { deltaY: -100 });
-    scrollTo(element, 1200, 4800);
-    await waitFor(() => expect(minimap().dataset.visible).toBe("true"));
-    // Half way down the 600 px map is 2400 of 4800: the view's middle goes there.
-    fireEvent.pointerDown(minimap(), { button: 0, pointerId: 1, clientY: 300 });
-    expect(element.scrollTop).toBe(2100);
-    fireEvent.pointerMove(minimap(), { pointerId: 1, clientY: 60 });
-    expect([element.scrollTop, element.dataset.pinned]).toEqual([180, "false"]);
-    fireEvent.pointerUp(minimap(), { pointerId: 1 });
-    fireEvent.pointerMove(minimap(), { pointerId: 1, clientY: 300 });
-    expect(element.scrollTop).toBe(180);
-    // The end, within the content; its scroll event pins.
-    fireEvent.pointerDown(minimap(), { button: 0, pointerId: 1, clientY: 600 });
-    fireEvent.pointerUp(minimap(), { pointerId: 1 });
-    expect(element.scrollTop).toBe(4200);
-    fireEvent.scroll(element);
-    expect(element.dataset.pinned).toBe("true");
-  });
-
-  // spec: UI-863
-  test("one canvas and one box: scrolls move the box without redrawing, a new message redraws", async () => {
-    // Items measure as estimated, so scrolling measures nothing new.
-    restoreLayout();
-    restoreLayout = fakeLayout(120);
-    const canvas = installCanvas();
+  // spec: UI-1250, UI-042, UI-095
+  test("the rail reads the row at the view's top and scrolls a row there for the user: up unpins, focus on request", () => {
+    // Ten rows of 100 px under a 600 px view.
+    const restore = pagedLayout(() => 100);
     try {
-      const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
+      const clock = new ManualClock(0);
+      renderThread(withRail(<TranscriptWidget />), longHistory(10), clock);
       const element = transcript();
-      expect(Array.from(minimap().children, (child) => child.tagName.toLowerCase())).toEqual(["canvas", "div"]);
-      fireEvent.wheel(element, { deltaY: -100 });
-      scrollTo(element, 1200, 4800);
-      await waitFor(() => expect(minimap().dataset.visible).toBe("true"));
-      expect(canvas.draws()).toBe(1);
-      for (const top of [2400, 2040, 600]) {
-        fireEvent.wheel(element, { deltaY: 100 });
-        scrollTo(element, top, 4800);
-        await waitFor(() => expect(box()?.style.transform).toBe(`translateY(${top / 8}px)`));
-      }
-      expect(canvas.draws()).toBe(1);
-      client.thread(THREAD, longHistory(51));
-      flush();
-      fireEvent.wheel(element, { deltaY: 100 });
-      scrollTo(element, 640, 4800);
-      await waitFor(() => expect(canvas.draws()).toBe(2));
-    } finally {
-      canvas.restore();
-    }
-  });
-
-  // spec: UI-860
-  test("shown, the map covers the text's edge on the app's background, in the prose font its miniature wraps by", () => {
-    const css = parseCss(readFileSync(join(import.meta.dir, "../../../src/widgets/chat/chat.css"), "utf8"));
-    const rule = (selector: string) => findRule(css, ["@layer omfp-widgets"], selector).declarations;
-    const map = rule(".omfp-minimap__map");
-    expect(["overflow", "background", "font-family", "font-size", "line-height"].map((name) => map.get(name))).toEqual([
-      "hidden",
-      "var(--omfp-app-bg)",
-      "var(--omfp-font-prose)",
-      "var(--omfp-fs-prose)",
-      "var(--omfp-lh-prose)",
-    ]);
-    const layer = rule(".omfp-minimap__canvas");
-    expect(["position", "inset-block-start", "will-change"].map((name) => layer.get(name))).toEqual([
-      "absolute",
-      "0",
-      "transform",
-    ]);
-  });
-
-  // spec: UI-860, UI-863
-  test("a miniature taller than the map scrolls with the view: the canvas moves, redrawn once the map leaves its band", async () => {
-    // Items measure as estimated, so scrolling measures nothing new.
-    restoreLayout();
-    restoreLayout = fakeLayout(120);
-    const canvas = installCanvas();
-    const layer = () => minimap().querySelector<HTMLElement>(".omfp-minimap__canvas");
-    const moved = (node: HTMLElement | null | undefined) =>
-      Number.parseFloat(node?.style.transform.slice("translateY(".length) ?? "");
-    try {
-      renderThread(<TranscriptWidget />, longHistory(50));
-      const element = transcript();
-      // 48,000 px at an eighth on a 600 px map: 6,000 px of miniature, the canvas holding 1,800 of them.
-      fireEvent.wheel(element, { deltaY: -100 });
-      scrollTo(element, 0, 48_000);
-      await waitFor(() => expect(minimap().dataset.visible).toBe("true"));
-      expect([canvas.draws(), layer()?.style.height, minimap().style.width]).toEqual([1, "1800px", "48px"]);
-      expect([layer()?.style.transform, box()?.style.transform, box()?.style.height]).toEqual([
-        "translateY(0px)",
-        "translateY(0px)",
-        "75px",
+      act(() => void fireEvent.scroll(element));
+      expect(element.dataset.pinned).toBe("true");
+      // Pinned at the end: 1032 px of content, the view at 432, row 4 (416..516) at its top.
+      expect(railView?.topRow()).toBe(4);
+      // Up to row 1: the user's scroll, unpinned, the focus left where it was.
+      act(() => railView?.scrollToRow(1, false));
+      act(() => void fireEvent.scroll(element));
+      expect([element.scrollTop, element.dataset.pinned, heard(), railView?.topRow()]).toEqual([
+        116,
+        "false",
+        "user",
+        1,
       ]);
-      // 2,400 px down, the map scrolled 2,400 / 47,400 of the 5,400 px it is taller than the map: the canvas moves up
-      // and the box shows the view below the map's top, with nothing drawn.
-      scrollTo(element, 2400, 48_000);
-      await waitFor(() => expect(moved(layer())).toBeCloseTo(-273.418, 2));
-      expect(moved(box())).toBeCloseTo(300 - 273.418, 2);
-      expect(canvas.draws()).toBe(1);
-      // Half way the map's window left the band: drawn again around it.
-      scrollTo(element, 24_000, 48_000);
-      await waitFor(() => expect(canvas.draws()).toBe(2));
-      await waitFor(() => expect(moved(layer())).toBeCloseTo(-600, 2));
+      expect(probe().dataset.current).toBeUndefined();
+      // Down to row 3, focused as `j`/`k` would.
+      clock.advance(1000);
+      act(() => railView?.scrollToRow(3, true));
+      act(() => void fireEvent.scroll(element));
+      expect([element.scrollTop, heard(), probe().dataset.current, railView?.topRow()]).toEqual([316, "user", "3", 3]);
+      expect(document.activeElement?.getAttribute("data-index")).toBe("3");
+      expect(railView?.position()).toEqual({ scrollTop: 316, scrollHeight: 1032, clientHeight: 600 });
     } finally {
-      canvas.restore();
+      restore();
     }
+  });
+
+  // spec: UI-1250, UI-730
+  test("the rail hears the search's matching rows while the search is open", async () => {
+    const test = renderThread(withRail(<TranscriptWidget />), [
+      {
+        kind: "history",
+        session: { session_id: "s", resumed: true },
+        messages: [
+          { role: "user", content: "a plan" },
+          { role: "user", content: "nothing" },
+          { role: "user", content: "the plan again" },
+        ],
+      },
+    ]);
+    expect(probe().dataset.matches).toBe("");
+    const input = await search((id) => test.host.commands.run(id), "plan");
+    expect(probe().dataset.matches).toBe("0,2");
+    await press(input, "Escape");
+    expect(probe().dataset.matches).toBe("");
   });
 });

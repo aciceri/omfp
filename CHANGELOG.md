@@ -101,6 +101,14 @@ The version's section is also the source of the GitHub release notes.
 - Several messages sent while the agent works (steers) now reach it together after its current step, instead of one
   per step, so a correction sent in two messages is read as one. Follow-ups (Ctrl+Enter) still start one run each.
   `ctx.settings({ agents: { queue: { steering: "one-at-a-time" } } })` brings the old behavior back.
+- The transcript's minimap is gone; in its place the default flavor brings a dial of your messages (`omfp:rail`):
+  while you scroll a conversation, a small dot shows at the middle of its right edge (on phones it stays pinned
+  there). Point at it (or drag on it) and a dial opens: the message you are reading, how far into the session it is,
+  and the messages before and after fanned out along an arc, fading out; drag to turn it from message to message, tap
+  a label, or use the wheel over it to step one message at a time, and let go to focus it.
+  The core only offers the slot it sits in: `ctx.shell.slot("transcriptRail", …)` puts any widget there, which reads
+  the conversation and scrolls it through `useTranscriptView()` of `omfp/sdk`. Without the flavor, the chat has no
+  rail.
 - `:view-reset` now drops the workspace's live changes to its views, also their stored copy, and shows the views its
   init files declare (new protocol method `views.reset { workspaceId }`); it used to set the built-in default view.
 - `windows.state` names the origin of a view from the workspace's views manifest (declared in init files, or changed

@@ -17,6 +17,7 @@ export const WIDGETS: Readonly<Record<string, string>> = {
   debug: "debug/index.ts",
   jobs: "jobs/index.ts",
   mcp: "mcp/index.ts",
+  rail: "rail/index.ts",
   terminal: "terminal/index.tsx",
   todos: "todos/index.ts",
   tree: "tree/index.ts",

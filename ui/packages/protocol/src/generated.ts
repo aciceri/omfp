@@ -1611,7 +1611,7 @@ export type ReloadedWorkspace = {
   workspaceId: string;
 };
 
-/** `workspaces.read_file` params (DMN-1442). */
+/** `workspaces.read_file` params (DMN-1443). */
 export type ReadFileParams = {
   /**
    * The `hash` the client already shows: while the file still has it, the result is `unchanged` and carries
@@ -1620,7 +1620,7 @@ export type ReadFileParams = {
   knownHash?: string | null;
   /**
    * With `knownHash`: the `headHash` the client shows (`""` for none); `unchanged` also needs the file's version at
-   * `HEAD` to be the same, so a commit made anywhere refreshes it (DMN-1442).
+   * `HEAD` to be the same, so a commit made anywhere refreshes it (DMN-1443).
    */
   knownHeadHash?: string | null;
   /**

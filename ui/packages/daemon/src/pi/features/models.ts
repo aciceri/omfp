@@ -6,8 +6,9 @@
  */
 
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { AvailableModels } from "@omfp/protocol";
+import type { AvailableModels, ContextUsage } from "@omfp/protocol";
 import { RpcFailure } from "../../rpc.ts";
+import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { modelInfo, usableModels } from "../models.ts";
 
@@ -21,7 +22,7 @@ export const ModelHostMethods = {
   levels: "models.levels",
   /** `{ level }` → `ModelChoiceState`. */
   setThinking: "models.set_thinking",
-  /** `null` → `ModelChoiceState`: the session's model and thinking level now. */
+  /** `null` → model, thinking level and live context usage for `thread.state`. */
   current: "models.current",
 } as const;
 
@@ -61,7 +62,10 @@ export const models: ThreadFeature = {
       session.setThinkingLevel(level);
       return current(host);
     });
-    endpoint.handle(ModelHostMethods.current, () => current(host));
+    endpoint.handle(ModelHostMethods.current, (): ModelChoiceState & { contextUsage?: ContextUsage } => {
+      const usage = contextUsage(host.session());
+      return { ...current(host), ...(usage === undefined ? {} : { contextUsage: usage }) };
+    });
     await restore(host);
   },
 };

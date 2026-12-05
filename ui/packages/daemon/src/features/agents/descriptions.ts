@@ -58,7 +58,7 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "thread.btw": "Not supported by this daemon (`bad_request`).",
   "thread.bash": "Runs a shell command in the session.",
   "thread.state":
-    "The thread's whole state as its `thread/<id>` topic holds it (transcript, queue, pending requests, …), with its session's model and thinking level; starts the thread host.",
+    "The thread's whole state as its `thread/<id>` topic holds it (transcript, queue, pending requests, …), with its session's model, thinking level and context usage (DMN-1449); starts the thread host.",
   "thread.session":
     "The small facts of the thread's pi session (id, file, model, state, usage) without starting the thread host (DMN-1067).",
   "thread.restart": "Restarts the thread host. Your own thread's host ends once your turn does (DMN-1078).",

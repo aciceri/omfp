@@ -795,16 +795,21 @@ function ThinkingSelect({ threadId, view, onChanged }: SessionProps): ReactNode 
   );
 }
 
-/** Context usage and session cost. */
+/** Context usage with the live auto-compaction threshold (UI-1255), and session cost. */
 function Usage({ threadId, view }: { threadId: string; view: HeaderView }): ReactNode {
+  const usage = view.usage;
+  const threshold = usage?.compactionThresholdTokens;
+  const description =
+    threshold === undefined ? view.context : `${view.context}; ${text.compactionThreshold(threshold)}`;
   return (
     <>
-      {view.usage !== undefined && (
-        <span className="omfp-thread-header__meter" title={view.context}>
+      {usage !== undefined && (
+        <span className="omfp-thread-header__meter" title={description}>
           <Meter
-            value={view.usage.used}
-            max={view.usage.total}
-            label={`${text.contextUsage}: ${view.context ?? ""}`}
+            value={usage.used}
+            max={usage.total}
+            label={`${text.contextUsage}: ${description ?? ""}`}
+            {...(threshold === undefined ? {} : { threshold: threshold / usage.total, showThreshold: true })}
             data-testid="context-usage"
           />
         </span>

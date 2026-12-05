@@ -19,6 +19,7 @@ import type { AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent
 import type { AvailableSlashCommand } from "@omfp/core";
 import { RpcFailure } from "../../rpc.ts";
 import { historyEvent, type PiMessage } from "../adapter.ts";
+import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import {
   type NavigateRequest,
@@ -244,7 +245,7 @@ async function bash(host: ThreadHostContext, params: { command: string; excludeF
 
 function facts(session: AgentSession): SessionFacts {
   const stats = session.getSessionStats();
-  const context = session.getContextUsage();
+  const context = contextUsage(session);
   const model = session.model;
   return {
     sessionId: session.sessionId,
@@ -255,9 +256,7 @@ function facts(session: AgentSession): SessionFacts {
     usage: {
       cost: stats.cost,
       tokens: stats.tokens,
-      ...(context === undefined || context.tokens === null || context.percent === null
-        ? {}
-        : { context: { tokens: context.tokens, contextWindow: context.contextWindow, percent: context.percent } }),
+      ...(context === undefined ? {} : { context }),
     },
   };
 }

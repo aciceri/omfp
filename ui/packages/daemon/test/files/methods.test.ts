@@ -297,12 +297,10 @@ test("find_file ranks exact, suffix, basename and fuzzy matches over git and pla
 test("find_file uses the innermost tree's inventory, even under an enclosing workspace repo", async () => {
   const { folder, call } = await setup();
   repository(folder, { "group/deep/child/ignored.log": "in the outer index\n", "group/outer.txt": "outer\n" });
-  repository(join(folder, "group/deep/child"), { "src/lib.ts": "tracked\n" });
+  // The log is already tracked in the outer tree, but never enters the child's index.
+  repository(join(folder, "group/deep/child"), { ".gitignore": "*.log\n", "src/lib.ts": "tracked\n" });
   repository(join(folder, "group/deep/child/src/more/module"), { "src/inner.ts": "inner\n" });
-  writeFiles(folder, {
-    "group/deep/child/.gitignore": "*.log\n",
-    "group/deep/child/untracked.ts": "untracked\n",
-  });
+  writeFiles(folder, { "group/deep/child/untracked.ts": "untracked\n" });
   const result = await call<FileCandidates>("workspaces.find_file", { query: "", fuzzy: true });
   const relevant = result.candidates
     .filter(({ path }) => path.startsWith("group/"))

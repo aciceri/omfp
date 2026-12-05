@@ -72,12 +72,7 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   const tools = new ToolRuns(declarations, (update) => endpoint.notify(WorkspaceNotices.toolUpdate, update));
   const reads = new DeclaredReads(declarations);
   const files = [...(init.userInit === undefined ? [] : [init.userInit]), join(init.path, ".omfp", "init.ts")];
-  const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), files);
-  const load = async (): Promise<WorkspaceReady> => {
-    const ready = await initFiles.load();
-    declarations.setErrors(ready.errors);
-    return ready;
-  };
+  const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), declarations, files);
 
   endpoint.handle(WorkspaceMethods.call, (params) => {
     const { method, params: args, caller } = params as MethodCall;
@@ -86,7 +81,7 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
     return handler(args, caller);
   });
   endpoint.handle(WorkspaceMethods.eval, (params) => evaluator.run(params as EvalParams));
-  endpoint.handle(WorkspaceMethods.reload, load);
+  endpoint.handle(WorkspaceMethods.reload, () => initFiles.load());
   endpoint.handle(WorkspaceMethods.toolBefore, (params) => decideTool(declarations, params as ToolCall));
   endpoint.handle(WorkspaceMethods.jobRun, (params) => runs.start(params as JobRun));
   endpoint.handle(WorkspaceMethods.jobStop, (params) => runs.stop((params as JobStop).runId));
@@ -98,7 +93,5 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.handle(WorkspaceMethods.readCancel, (params) => reads.cancel(params as ReadCancel));
   endpoint.handle(WorkspaceMethods.stopping, () => emitStopping(root));
 
-  const ready = await load();
-  declarations.publish();
-  return ready;
+  return initFiles.load();
 });

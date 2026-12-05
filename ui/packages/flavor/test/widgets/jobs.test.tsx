@@ -111,6 +111,33 @@ describe("omfp:jobs", () => {
     expect(within(row("watch")).getByTestId("job-last-run").textContent).toBe("");
   });
 
+  // spec: UI-1256, UI-743
+  test("a killed run keeps its status and shows its reason in the last-run summary and history", async () => {
+    const test = setup();
+    const killed = runInfo("r1", "watch", {
+      status: "killed",
+      signal: 15,
+      endedAt: 2000,
+      reason: "definition changed",
+    });
+    test.client.jobs("w1", { jobs: [jobView("watch", { trigger: "service" }, { lastRun: killed })] });
+    test.flush();
+
+    const watch = within(row("watch"));
+    const last = watch.getByTestId("job-last-run");
+    expect(last.dataset.status).toBe("killed");
+    expect(last.textContent).toEndWith(": killed · signal 15 · definition changed");
+    expect(last.getAttribute("title")).toBe(last.textContent);
+    await test.user.click(watch.getByTestId("job-toggle"));
+    await act(async () => {
+      test.client.callsTo("jobs.runs")[0]?.resolve({ runs: [killed], more: false });
+    });
+    const history = watch.getByTestId("job-run-row");
+    expect(history.dataset.status).toBe("killed");
+    expect(within(history).getByTestId("job-run-outcome").textContent).toBe("killed · signal 15");
+    expect(within(history).getByTestId("job-run-reason").textContent).toBe("definition changed");
+  });
+
   // spec: UI-742, UI-1200
   test("refused declarations show their error above the rows; without jobs an empty state says how; both open init.ts", async () => {
     const test = setup();

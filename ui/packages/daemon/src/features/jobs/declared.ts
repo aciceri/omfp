@@ -14,6 +14,7 @@
 
 import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { ThreadEvent } from "@omfp/core";
 import type {
   CreatedBy,
@@ -67,7 +68,7 @@ const RUNS_DEFAULT = 20;
 const RUNS_MAX = 50;
 const JOBS_CAPACITY = 256;
 
-/** Why the daemon kills a running run. */
+/** How the daemon reconciles a deliberately stopped run with the service's restart policy. */
 type Kill =
   /** `jobs.kill`: a service stays stopped (DMN-326). */
   | "protocol"
@@ -84,7 +85,9 @@ interface Running {
   job: string;
   info: RunInfo;
   kind: RunKind;
-  kill: Kill | undefined;
+  kill?: Kill;
+  /** First stop requested, independent of whether the service should restart. */
+  stopReason?: string;
   /** The `job/<id>` topic of a `run` run. */
   virtual: VirtualJob | undefined;
 }
@@ -108,6 +111,7 @@ interface Entry {
   def: JobDefinition;
   /** The job is code the workspace host runs. */
   code: boolean;
+  runHash: string | undefined;
   /** The running run's id. */
   run: string | undefined;
   lastRun: RunInfo | null;
@@ -116,7 +120,7 @@ interface Entry {
   nextAt: number | null;
   cancelSchedule: (() => void) | undefined;
   service: Service;
-  /** Bumped by every change of the definition, so a run that was starting meanwhile is reconciled (DMN-990). */
+  /** Bumped when runtime settings change, so a run starting meanwhile is reconciled (DMN-990). */
   generation: number;
 }
 
@@ -161,6 +165,20 @@ function localMinute(atMs: number): string {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Settings that affect execution or scheduling, rather than presentation (DMN-1452). */
+function runtimeSettings({ command, cwd, enabled, missed, prompt, restart, schedule, trigger }: JobDefinition) {
+  return {
+    command: command ?? null,
+    cwd: command == null ? null : (cwd ?? "."),
+    enabled,
+    missed: trigger === "schedule" ? missed : null,
+    prompt: prompt ?? null,
+    restart: trigger === "service" ? restart : null,
+    schedule: trigger === "schedule" ? schedule : null,
+    trigger,
+  };
 }
 
 /** How a prompt run's turn ended. */
@@ -244,8 +262,7 @@ export class DeclaredJobs {
     for (const space of this.#spaces.values()) {
       const running = space.runs.get(runId);
       if (running === undefined) continue;
-      running.kill = "protocol";
-      await this.#stop(space, running);
+      await this.#stop(space, running, "protocol", "stopped by jobs.kill");
       return true;
     }
     return false;
@@ -275,23 +292,23 @@ export class DeclaredJobs {
 
   /**
    * Applies what the workspace declares now (DMN-990): new and enabled jobs set up, removed and disabled ones torn
-   * down (command runs killed, prompt runs left going), a changed job keeps its running run except a `service` run,
-   * which starts again with the new definition. The init files that failed and invalid schedules are the state's
+   * down (command and code runs killed, prompt runs left going). Changes to execution settings replace service
+   * runs of commands or code, but presentation changes do not. Failed init files and invalid schedules are the state's
    * `error`.
    */
   apply(workspaceId: string, registry: Pick<Registry, "jobs" | "errors">): void {
     const space = this.#space(workspaceId);
-    if (space.removed) return;
+    if (space.removed || this.#closed) return;
     const errors = registry.errors.map(({ file, message }) => `${file}: ${message}`);
     const now = this.#clock.now();
     const declared = new Map(registry.jobs.map((job) => [job.name, job]));
     for (const [name, entry] of [...space.jobs]) {
       if (declared.has(name)) continue;
-      this.#tearDown(space, entry);
+      this.#tearDown(space, entry, "job removed");
       space.jobs.delete(name);
       space.overrides.delete(name);
     }
-    for (const { name, job, run: code } of registry.jobs) {
+    for (const { name, job, run: code, runHash } of registry.jobs) {
       if (job.trigger === "schedule") {
         try {
           parseSchedule(job.schedule ?? "");
@@ -310,6 +327,7 @@ export class DeclaredJobs {
           declared: job,
           def,
           code,
+          runHash,
           // The running run is the workspace's by job name (DMN-324): a prompt run of an earlier declaration goes on.
           run: [...space.runs.values()].find((running) => running.job === name)?.info.id,
           lastRun: this.#store.lastRun(space.id, name),
@@ -321,10 +339,19 @@ export class DeclaredJobs {
         };
         space.jobs.set(name, entry);
         this.#setUp(space, name, entry);
-      } else if (JSON.stringify(known.declared) !== JSON.stringify(job) || known.code !== code) {
+      } else if (!isDeepStrictEqual(known.declared, job) || known.code !== code || known.runHash !== runHash) {
         space.overrides.delete(name);
         known.declared = job;
-        this.#change(space, name, known, job, code);
+        if (
+          isDeepStrictEqual(runtimeSettings(known.def), runtimeSettings(job)) &&
+          known.code === code &&
+          known.runHash === runHash
+        ) {
+          known.def = job;
+        } else {
+          known.runHash = runHash;
+          this.#change(space, name, known, job, code);
+        }
       }
     }
     space.error = errors.length === 0 ? null : errors.join("\n");
@@ -364,9 +391,9 @@ export class DeclaredJobs {
       this.#finish(space, runId, "succeeded", null, running.virtual.end(0, false));
       return;
     }
-    const killed = running.kill !== undefined;
+    const killed = running.stopReason !== undefined;
     const exit = running.virtual.end(null, killed);
-    this.#finish(space, runId, killed ? "killed" : "failed", killed ? null : error, exit);
+    this.#finish(space, runId, killed ? "killed" : "failed", running.stopReason ?? error, exit);
   }
 
   /** Tears the workspace's jobs down and forgets their runs and state. */
@@ -374,20 +401,43 @@ export class DeclaredJobs {
     const space = this.#spaces.get(workspaceId);
     if (space !== undefined) {
       space.removed = true;
-      for (const entry of space.jobs.values()) this.#tearDown(space, entry);
+      for (const entry of space.jobs.values()) this.#tearDown(space, entry, "workspace removed");
       this.#spaces.delete(workspaceId);
     }
     this.#store.removeWorkspace(workspaceId);
     await this.#engine.killWorkspace(workspaceId);
   }
 
-  /** At shutdown: no run starts any more, no timer fires. */
-  close(): void {
+  /** Ends the runs before the store closes; no new run starts and no timer fires (DMN-1454). */
+  async close(): Promise<void> {
     this.#closed = true;
     for (const space of this.#spaces.values()) {
       for (const entry of space.jobs.values()) {
         entry.cancelSchedule?.();
         this.#cancelService(entry);
+      }
+      // The kernel closes thread and workspace hosts after invoking its stop listeners.
+      for (const [runId, running] of space.runs) {
+        if (running.kind === "command") continue;
+        const reason = running.stopReason ?? "daemon stopping";
+        this.#finish(space, runId, "killed", reason, running.virtual?.end(null, true));
+      }
+    }
+    await this.#engine.close();
+    for (const space of this.#spaces.values()) {
+      // The engine has a bounded shutdown even if an escaped child keeps the output pipes open.
+      for (const [runId, running] of space.runs) {
+        const topic = this.#engine.get(runId)?.log.state;
+        const reason = running.stopReason ?? "daemon stopping";
+        this.#finish(space, runId, "killed", reason, {
+          code: null,
+          signal: null,
+          endedAt: this.#clock.now(),
+          killed: true,
+          stopReason: reason,
+          tail: topic?.tail() ?? [],
+          lineCount: topic?.lineCount ?? 0,
+        });
       }
     }
   }
@@ -531,9 +581,8 @@ export class DeclaredJobs {
   }
 
   /**
-   * A changed job (DMN-990): its running run goes on under the old definition, except a command run of the service
-   * (trigger `service`), stopped and started again with the new definition when the job is still an enabled service;
-   * its timers follow the new definition.
+   * Applies new execution settings (DMN-990). A running command or code service makes way for the new definition;
+   * other runs of enabled jobs keep going. Timers follow the new definition.
    */
   #change(space: Space, name: string, entry: Entry, def: JobDefinition, code: boolean): void {
     entry.generation = ++this.#generations;
@@ -542,17 +591,16 @@ export class DeclaredJobs {
     entry.nextAt = null;
     const effective = this.#effective(space, name, def);
     if (!effective.enabled) {
-      this.#tearDown(space, entry);
+      this.#tearDown(space, entry, "job disabled");
       entry.def = effective;
       entry.code = code;
       return;
     }
     if (effective.trigger !== "service") this.#cancelService(entry);
     const running = entry.run === undefined ? undefined : space.runs.get(entry.run);
-    if (running !== undefined && running.info.trigger === "service" && running.kind !== "prompt") {
+    if (running !== undefined && entry.def.trigger === "service" && running.kind !== "prompt") {
       // Its end starts the service again if the job still is one (`#afterEnd`).
-      running.kill = "replace";
-      void this.#stop(space, running);
+      void this.#stop(space, running, "replace", "definition changed");
     }
     // Enabled again: times while it was disabled are never run nor caught up (DMN-325).
     if (!entry.def.enabled) {
@@ -566,15 +614,14 @@ export class DeclaredJobs {
   }
 
   /** Stops what sets the job up (DMN-990): its timers, and its running command or code run. */
-  #tearDown(space: Space, entry: Entry): void {
+  #tearDown(space: Space, entry: Entry, reason: string): void {
     entry.cancelSchedule?.();
     entry.cancelSchedule = undefined;
     entry.nextAt = null;
     this.#cancelService(entry);
     const running = entry.run === undefined ? undefined : space.runs.get(entry.run);
     if (running !== undefined && running.kind !== "prompt") {
-      running.kill = "teardown";
-      void this.#stop(space, running);
+      void this.#stop(space, running, "teardown", reason);
     }
   }
 
@@ -705,9 +752,9 @@ export class DeclaredJobs {
 
   /** Stores a run that ended as it began and publishes `run_ended` (DMN-336); `reserved`: it holds `starting`. */
   #recordEnded(space: Space, name: string, run: RunInfo, reserved: boolean): void {
-    this.#store.insert(run);
     if (reserved) space.starting.delete(name);
-    if (space.removed) return;
+    if (space.removed || this.#closed) return;
+    this.#store.insert(run);
     space.log.push({ kind: "run_ended", run });
     const entry = space.jobs.get(name);
     if (run.status !== "skipped" && entry !== undefined) entry.lastRun = run;
@@ -723,18 +770,18 @@ export class DeclaredJobs {
     this.#store.insert(run);
     space.starting.delete(name);
     const entry = space.jobs.get(name);
-    let kill: Kill | undefined;
-    if (entry === undefined || !entry.def.enabled || space.removed) kill = "teardown";
-    else if (entry.generation !== generation && run.trigger === "service") kill = "replace";
     if (entry !== undefined) entry.run = run.id;
-    if (kind === "prompt") kill = undefined;
-    const running: Running = { job: name, info: run, kind, kill, virtual };
+    const running: Running = { job: name, info: run, kind, virtual };
     space.runs.set(run.id, running);
     if (!space.removed) {
       space.log.push({ kind: "run_started", run });
       this.#publish(space, name);
     }
-    if (kill !== undefined) void this.#stop(space, running);
+    if (kind === "prompt") return;
+    if (space.removed || entry === undefined) void this.#stop(space, running, "teardown", "job removed");
+    else if (!entry.def.enabled) void this.#stop(space, running, "teardown", "job disabled");
+    else if (entry.generation !== generation && run.trigger === "service")
+      void this.#stop(space, running, "replace", "definition changed");
   }
 
   /** A command run (DMN-327): a job of the engine in its `cwd`, its id the run's. */
@@ -767,7 +814,7 @@ export class DeclaredJobs {
 
   #commandEnded(space: Space, runId: string, exit: RunExit): void {
     const status: JobRunStatus = exit.killed ? "killed" : exit.code === 0 ? "succeeded" : "failed";
-    this.#finish(space, runId, status, null, exit);
+    this.#finish(space, runId, status, exit.stopReason, exit);
   }
 
   /** A run of code in the workspace host (DMN-991): `workspace.job_run`, its lines and end as the host's notices. */
@@ -777,7 +824,7 @@ export class DeclaredJobs {
     try {
       await this.#k.workspaces.call(space.id, WorkspaceMethods.jobRun, { name, runId: run.id } satisfies JobRun);
     } catch (error) {
-      this.#finish(space, run.id, "failed", message(error), virtual.end(null, false));
+      this.#codeEnded(space, run.id, message(error));
     }
     // A start the host refused ended the run already: the stored one says how.
     return space.runs.get(run.id)?.info ?? this.#store.run(run.id)?.run ?? run;
@@ -818,6 +865,10 @@ export class DeclaredJobs {
         if (manual) throw error;
         return failed;
       }
+    }
+    if (this.#closed) {
+      space.starting.delete(name);
+      throw new RpcFailure("internal", "the daemon is shutting down");
     }
     let thread: ThreadRuntime | undefined;
     if (reuse) {
@@ -891,6 +942,12 @@ export class DeclaredJobs {
       if (created) await rm(dirname(thread.sessionDir), { recursive: true, force: true });
       if (manual) throw error;
       return failed;
+    }
+    if (this.#closed) {
+      outcome.stop();
+      space.starting.delete(name);
+      endJobSpan(span, "killed");
+      throw new RpcFailure("internal", "the daemon is shutting down");
     }
     admitMessage(this.#k, thread, prompt.text);
     if (created && reuse) this.#store.setThread(space.id, name, thread.id);
@@ -967,13 +1024,13 @@ export class DeclaredJobs {
       endJobSpan(span, "killed");
       return;
     }
-    const killed = space.runs.get(runId)?.kill === "protocol";
+    const stopReason = space.runs.get(runId)?.stopReason;
     if (outcome.ok) {
       endJobSpan(span, "exited");
       this.#finish(space, runId, "succeeded", null, undefined);
-    } else if (killed) {
+    } else if (stopReason !== undefined) {
       endJobSpan(span, "killed");
-      this.#finish(space, runId, "killed", null, undefined);
+      this.#finish(space, runId, "killed", stopReason, undefined);
     } else {
       endJobSpan(span, "failed", outcome.reason);
       this.#finish(space, runId, "failed", outcome.reason, undefined);
@@ -981,11 +1038,13 @@ export class DeclaredJobs {
   }
 
   /** Stops a running run: kills its command, aborts its turn, aborts its code's signal. */
-  async #stop(space: Space, running: Running): Promise<void> {
+  async #stop(space: Space, running: Running, kill: Kill, reason: string): Promise<void> {
+    running.kill = kill;
+    running.stopReason ??= reason;
     const runId = running.info.id;
     try {
       if (running.kind === "command") {
-        this.#engine.kill(runId);
+        this.#engine.kill(runId, running.stopReason);
       } else if (running.kind === "prompt") {
         const thread = running.info.threadId === null ? undefined : this.#k.threads.get(running.info.threadId ?? "");
         if (thread !== undefined && thread.hostState === "running")

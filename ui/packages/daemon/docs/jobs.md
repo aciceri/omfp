@@ -50,7 +50,7 @@ ctx.jobs.define("digest", { schedule: "@daily", run: async ({ signal, log }) => 
 | `trigger` | `manual`, `schedule` (the default with a `schedule`) or `service` (kept running). |
 | `schedule` | Five cron fields (minute hour day-of-month month day-of-week; names like `mon`, `jan` work) or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`; the daemon host's local time. No seconds, no `@reboot` (use a `service`). |
 | `missed` | `skip` (default) or `run`: a time reached more than 60 s late (daemon down, host asleep) runs once with `run`. |
-| `command` / `prompt` / `run` | Exactly one: a shell command (`sh -c`); `{ text, thread?, model?, thinkingLevel?, tools?, ephemeral? }` (`thread`: `new`, the default, or `reuse` one thread of the job, a new one when `tools` changed; `tools`: the thread's only tools, `[]` none, omfp://docs/agent-tools; `ephemeral: true`: each run's thread is deleted once its run settled, not with `reuse`); a function run in the workspace's host (`signal` aborts on stop or reload). |
+| `command` / `prompt` / `run` | Exactly one: a shell command (`sh -c`); `{ text, thread?, model?, thinkingLevel?, tools?, ephemeral? }` (`thread`: `new`, the default, or `reuse` one thread of the job, a new one when `tools` changed; `tools`: the thread's only tools, `[]` none, omfp://docs/agent-tools; `ephemeral: true`: each run's thread is deleted once its run settled, not with `reuse`); a function run in the workspace's host (`signal` aborts when the daemon asks the host to stop the run). |
 | `cwd` | With `command`: a folder relative to the workspace folder. |
 | `restart` | With `service`: `on-failure` (default) or `always`; backoff from 1 s doubling to 60 s. |
 | `enabled`, `description` | Default `true`; what it is for. |
@@ -58,13 +58,20 @@ ctx.jobs.define("digest", { schedule: "@daily", run: async ({ signal, log }) => 
 - A job has at most one running run: a scheduled time while it runs records a `skipped` run; `jobs.run` then answers
   `conflict`. A reused thread that is busy also makes a `skipped` run.
 - Jobs belong to the workspace: stopping, archiving or deleting the thread that declared or ran one leaves it
-  running. A declaration that goes (reload, replaced eval) stops its runs. A service stopped with `jobs.kill` stays
-  stopped until run by hand, re-enabled, changed or the daemon restarts.
+  running. Removing or disabling a job stops its command or code run; a prompt run is left going. An unchanged
+  service keeps its run across reloads, including edits to `description` alone. Execution changes replace command
+  and code runs of a service. Code jobs compare the run function's source, not its captured values or dependencies;
+  a retained run keeps its original function and its `ctx.call` calls continue to work until it ends.
+  A service stopped with `jobs.kill` stays stopped until run by hand,
+  re-enabled, its execution settings change or the daemon restarts.
 - `jobs.enable` (`:job-enable`, `:job-disable`, the Enable/Disable of `omfp:jobs`) only overrides the declared
   `enabled` in the daemon's memory, writing nothing: the override lasts until the job's declaration changes (a reload
   or an eval with another definition) or the daemon restarts, then the declared `enabled` applies again. To keep a
   job off, declare it with `enabled: false`.
-- The daemon keeps each job's 50 newest finished runs (a command run with its last 200 lines).
+- The daemon keeps each job's 50 newest finished runs (a command run with its last 200 lines). Deliberately stopped
+  runs keep status `killed` and record their cause in `reason` (for example `daemon stopping` or `job removed`),
+  available in `jobs.runs` and shown in `omfp:jobs`. A code run whose host crashes is `failed`, with the host's exit
+  as its reason.
 - Methods: `jobs.list`, `jobs.runs`, `jobs.run`, `jobs.kill`, `jobs.enable` (omfp://protocol/methods). In the window:
   `omfp:jobs`, `:job-run <name>`, `:jobs`; bind one with `ctx.keys.bind("spc d", "job.run", "deploy")`. A widget:
   `useJobs()`. A window module may notify on `job_started` / `job_ended` / `job_failed` but must never start runs (two

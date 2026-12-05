@@ -49,6 +49,7 @@ import {
   type Origins,
   type Stacks,
 } from "./registry.ts";
+import { currentJobCallSignal } from "./runs.ts";
 import { checkSettings, type DeclaredSettings, type SettingsDeclaration } from "./settings.ts";
 import { type AgentTool, type AgentToolDefinition, checkTool } from "./tools.ts";
 import { type AgentUri, type AgentUriDefinition, checkUri } from "./uris.ts";
@@ -239,7 +240,7 @@ export class JobsService extends DeclaringService {
     super(ctx, "jobs", registrar);
   }
 
-  /** Declares job `name`; disposing it aborts its running runs. */
+  /** Declares job `name`; the daemon reconciles its runs against the published registry. */
   define(name: string, spec: JobSpec): () => Promise<void> {
     const kinds = [spec.command, spec.prompt, spec.run].filter((kind) => kind !== undefined).length;
     if (kinds !== 1) throw new TypeError(`jobs.define(${name}): give exactly one of command, prompt and run`);
@@ -267,15 +268,13 @@ export class JobsService extends DeclaringService {
       },
       `jobs.define(${name})`,
     );
-    const job: Job = { definition, run: spec.run, runs: new Set() };
-    const origin = this.origin();
-    return this.ctx.effect(() => {
-      const remove = this.registrar.declarations.jobs.add(name, job, origin.label);
-      return () => {
-        remove();
-        for (const controller of job.runs) controller.abort();
-      };
-    }, `jobs.define(${name})`);
+    const job: Job = {
+      definition,
+      run: spec.run,
+      // Compare source, not function identity (a reload recreates functions). Captured values aren't comparable.
+      ...(spec.run === undefined ? {} : { runHash: Bun.hash(Function.prototype.toString.call(spec.run)).toString(16) }),
+    };
+    return this.record(this.registrar.declarations.jobs, name, job, `jobs.define(${name})`);
   }
 }
 
@@ -499,7 +498,8 @@ export type KernelCaller = (method: string, params: unknown) => Promise<unknown>
  * without reaching the daemon, and so does a call still waiting when its plugin (or a plugin above it) starts being
  * disposed: the plugin's code after the `await` does not run against a plugin that is gone, and a plugin still
  * loading (an eval waiting on its call) can be disposed at once, since cordis waits for a loading plugin before it
- * undoes it. What the daemon did stays done.
+ * undoes it. Calls made within a code job run instead follow the run's lifetime (DMN-1453). What the daemon did
+ * stays done.
  */
 export type CallFunction = <M extends MethodName>(method: M, params: ParamsOf<M>) => Promise<ResultOf<M>>;
 
@@ -523,6 +523,8 @@ export class CallService extends Service {
   }
 
   [Service.invoke](method: string, params: unknown): Promise<unknown> {
+    const job = currentJobCallSignal();
+    if (job !== undefined) return this.callForJob(job, method, params);
     const fiber = this.ctx.fiber;
     if (disposing(fiber)) return Promise.reject(disposedError(method));
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
@@ -532,6 +534,19 @@ export class CallService extends Service {
       .finally(() => this.waiting.delete(call))
       .then(resolve, reject);
     return promise;
+  }
+
+  private async callForJob(signal: AbortSignal, method: string, params: unknown): Promise<unknown> {
+    const ended = () => new RpcFailure("aborted", `ctx.call(${method}): the job run ended`);
+    if (signal.aborted) throw ended();
+    const { promise, reject } = Promise.withResolvers<never>();
+    const abort = () => reject(ended());
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      return await Promise.race([this.kernel(method, params), promise]);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
   }
 }
 

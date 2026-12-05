@@ -152,11 +152,14 @@ test("a run job logs, ends with its value, and stops when asked", async () => {
   expect((await rejection(ws.jobRun("cleanup", "r3"))).code).toBe("not_found");
 });
 
-test("a reload aborts the runs of the jobs it disposes", async () => {
+// spec: DMN-1452
+test("a code run stays addressable by id after its declaration is reloaded", async () => {
   const ws = workspace();
   await declared(ws);
   await ws.jobRun("forever", "r1");
   await ws.reload();
+  expect((await rejection(ws.jobRun("forever", "r1"))).code).toBe("conflict");
+  expect(await ws.jobStop("r1")).toBeNull();
   expect(await ws.jobs.next()).toEqual({ ended: { runId: "r1", error: "aborted" } });
 });
 

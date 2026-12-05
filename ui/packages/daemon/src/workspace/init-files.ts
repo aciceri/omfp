@@ -15,7 +15,7 @@ import type { Context, Fiber } from "cordis";
 import type { InitError, WorkspaceReady } from "../contracts.ts";
 import type { InitPluginObject } from "./api.ts";
 import type { Loader } from "./loader.ts";
-import type { Origins } from "./registry.ts";
+import type { Declarations, Origins } from "./registry.ts";
 
 /** `FiberState.ACTIVE` and `FiberState.PENDING` (a const enum, which isolated modules cannot read). */
 const ACTIVE = 2;
@@ -37,6 +37,7 @@ export class InitFiles {
     private readonly root: Context,
     private readonly origins: Origins,
     private readonly loader: Loader,
+    private readonly declarations: Declarations,
     files: string[],
     /**
      * Whether a plugin waiting for services is an error (it is in a workspace host; in the user host it waits for
@@ -49,7 +50,13 @@ export class InitFiles {
 
   /** Disposes the init plugins, then loads every file afresh, in order; loads run one at a time. */
   load(): Promise<WorkspaceReady> {
-    const loading = this.queue.then(() => this.reload());
+    const loading = this.queue.then(() =>
+      this.declarations.batchJobs(async () => {
+        const ready = await this.reload();
+        this.declarations.setErrors(ready.errors);
+        return ready;
+      }),
+    );
     // The queue only keeps the order: the caller gets `loading` and its failure.
     this.queue = loading.catch(() => {});
     return loading;

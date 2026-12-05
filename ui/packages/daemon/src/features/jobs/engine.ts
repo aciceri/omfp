@@ -59,6 +59,8 @@ export interface RunExit {
   endedAt: number;
   /** The daemon signalled the run (`jobs.kill`, a teardown, the shutdown). */
   killed: boolean;
+  /** The first request that signalled a command run. */
+  stopReason: string | null;
   /** Its last {@link TAIL_LINES} lines, at most {@link TAIL_BYTES} of text, oldest first. */
   tail: JobLine[];
   /** Every line it printed. */
@@ -174,7 +176,11 @@ export interface Job {
 
 class Entry implements Job {
   finished = false;
-  killed = false;
+  stopReason: string | null = null;
+
+  get killed(): boolean {
+    return this.stopReason !== null;
+  }
   /** Set once the shell was reaped. */
   shellExited = false;
   readonly ended: Promise<void>;
@@ -228,10 +234,10 @@ class Entry implements Job {
    * meanwhile (DMN-081); resolves then. A finished job whose group still has members (a child it left in the
    * background) is signalled the same way; a job whose group is empty is not signalled at all.
    */
-  terminate(): Promise<void> {
+  terminate(reason: string): Promise<void> {
     if (this.group === undefined || (this.shellExited && !this.groupAlive())) return Promise.resolve();
     // A finished job keeps how it ended; only its leftovers go.
-    if (!this.finished) this.killed = true;
+    if (!this.finished) this.stopReason ??= reason;
     this.signal("SIGTERM");
     const deadline = Date.now() + KILL_GRACE_MS;
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -377,7 +383,7 @@ export class JobEngine {
     if (old !== undefined) {
       this.#forget(old.id);
       this.#retiring.add(old);
-      void old.terminate().then(() => this.#retiring.delete(old));
+      void old.terminate("replaced by jobs.start").then(() => this.#retiring.delete(old));
     }
     void this.#follow(entry, shell, spec.onExit);
     for (const listener of [...this.#startListeners]) listener(entry);
@@ -440,22 +446,22 @@ export class JobEngine {
   }
 
   /** SIGTERM to the job's group, SIGKILL 2 s later if not exited (DMN-081); `not_found` for an unknown job. */
-  kill(id: string): void {
+  kill(id: string, reason = "stopped by jobs.kill"): void {
     const entry = this.#jobs.get(id);
     if (entry === undefined) throw new RpcFailure("not_found", `job ${id} not found`);
-    void entry.terminate();
+    void entry.terminate(reason);
   }
 
   /** Kills the jobs of a workspace that still have processes (DMN-081) and resolves once they finished. */
   async killWorkspace(workspaceId: string): Promise<void> {
     const alive = this.#alive().filter((entry) => entry.workspaceId === workspaceId);
-    await Promise.all(alive.map(async (entry) => Promise.all([entry.terminate(), entry.ended])));
+    await Promise.all(alive.map(async (entry) => Promise.all([entry.terminate("workspace removed"), entry.ended])));
   }
 
   /** Kills the jobs the agents of `threadIds` started that still have processes (DMN-162). */
   killStartedBy(threadIds: readonly string[]): void {
     for (const entry of this.#alive()) {
-      if (entry.startedBy !== undefined && threadIds.includes(entry.startedBy)) void entry.terminate();
+      if (entry.startedBy !== undefined && threadIds.includes(entry.startedBy)) void entry.terminate("thread stopped");
     }
   }
 
@@ -470,7 +476,10 @@ export class JobEngine {
     if (alive.length === 0) return;
     const { promise: late, resolve } = Promise.withResolvers<void>();
     const timer = setTimeout(resolve, KILL_GRACE_MS + CLOSE_OUTPUTS_MS);
-    await Promise.race([Promise.all(alive.map((entry) => Promise.all([entry.terminate(), entry.ended]))), late]);
+    await Promise.race([
+      Promise.all(alive.map((entry) => Promise.all([entry.terminate("daemon stopping"), entry.ended]))),
+      late,
+    ]);
     clearTimeout(timer);
   }
 
@@ -534,7 +543,15 @@ export class JobEngine {
     endJobSpan(span, outcome, `exited with ${code ?? `signal ${signal}`}`);
     for (const listener of [...this.#endListeners]) listener(entry);
     const topic = entry.log.state;
-    return { code, signal, endedAt, killed, tail: topic.tail(), lineCount: topic.lineCount };
+    return {
+      code,
+      signal,
+      endedAt,
+      killed,
+      stopReason: entry.stopReason,
+      tail: topic.tail(),
+      lineCount: topic.lineCount,
+    };
   }
 
   async #read(entry: Entry, output: ReadableStream<Uint8Array>, stream: JobStream): Promise<void> {

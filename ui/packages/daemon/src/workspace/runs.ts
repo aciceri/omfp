@@ -2,10 +2,11 @@
  * What a workspace host runs for the kernel besides methods (#396): the `tool/before` hooks, asked in registration
  * order until one decides, and the runs of jobs declared with a `run` function. A run starts on `workspace.job_run`
  * and answers at once, since it may last (a service): its lines and its end come as notices, and it ends when stopped
- * (`workspace.job_stop`) or when its job is disposed, by aborting its signal. An aborted run is reported ended at
- * once; whatever its code does afterwards is ignored.
+ * by the daemon (`workspace.job_stop`, DMN-991), by aborting its signal. A reload can keep the in-flight function
+ * even after replacing its declaration (DMN-1452). Its protocol calls follow the run's lifetime (DMN-1453).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { JobEnded, JobOutput, JobRun, ToolCall, ToolDecision } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { describeError } from "./errors.ts";
@@ -33,6 +34,13 @@ function isDecision(value: unknown): value is ToolDecision {
   return typeof value === "object" && value !== null && "ask" in value && typeof value.ask === "string";
 }
 
+const callScopes = new AsyncLocalStorage<AbortSignal>();
+
+/** When called from a code run, its protocol calls belong to that run, not to the declaring plugin. */
+export function currentJobCallSignal(): AbortSignal | undefined {
+  return callScopes.getStore();
+}
+
 /** The runs of `run` jobs. */
 export class JobRuns {
   private readonly running = new Map<string, AbortController>();
@@ -50,14 +58,14 @@ export class JobRuns {
     if (this.running.has(runId)) throw new RpcFailure("conflict", `run ${runId} is already running`);
     const run = job.run;
     const controller = new AbortController();
+    const calls = new AbortController();
     this.running.set(runId, controller);
-    job.runs.add(controller);
     let done = false;
     const end = (ended: JobEnded) => {
       if (done) return;
       done = true;
       this.running.delete(runId);
-      job.runs.delete(controller);
+      calls.abort();
       this.ended(ended);
     };
     controller.signal.addEventListener("abort", () => end({ runId, error: "aborted" }), { once: true });
@@ -65,7 +73,7 @@ export class JobRuns {
       if (!done) this.output({ runId, text: String(text) });
     };
     Promise.resolve()
-      .then(() => run({ signal: controller.signal, log }))
+      .then(() => callScopes.run(calls.signal, () => run({ signal: controller.signal, log })))
       .then(
         (value) => end({ runId, result: Bun.inspect(value) }),
         (error: unknown) => end({ runId, error: describeError(error) }),

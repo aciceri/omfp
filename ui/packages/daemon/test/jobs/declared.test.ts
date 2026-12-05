@@ -374,10 +374,7 @@ test("an overdue schedule caught up at startup is still cancelled when its decla
   const store = new RunStore(k.store);
   const engine = new JobEngine((name, state, apply, capacity) => k.topics.log(name, state, apply, capacity));
   const declared = new DeclaredJobs({ k, engine, store, clock });
-  k.onStop(() => {
-    declared.close();
-    void engine.close();
-  });
+  k.onStop(() => declared.close());
   // The previous daemon last handled a time ten minutes ago: the next one is overdue at once.
   store.setLastDue(workspaceId, "tick", Date.now() - 10 * 60_000);
   declared.apply(workspaceId, registry({ tick: job({ command: "true", trigger: "schedule", schedule: "* * * * *" }) }));

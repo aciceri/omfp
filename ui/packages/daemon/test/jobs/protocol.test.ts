@@ -2,6 +2,7 @@
 // `replaces`), and the jobs a workspace's real `.omfp/init.ts` declares — a command job and a job whose code runs in
 // the workspace host — run by hand, followed on `jobs/<id>`, kept in `jobs.runs` and counted on the workspace.
 
+import { Database } from "bun:sqlite";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -288,6 +289,120 @@ test("the daemon's scheduler follows its clock option", async () => {
     lastRun: { trigger: "schedule", startedAt: ORIGIN + 5 * 60_000 },
   });
 });
+
+async function withService(kind: "command" | "code" | "prompt", description: string) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "omfp-jobs-")));
+  folders.push(folder);
+  mkdirSync(join(folder, ".omfp"));
+  const init = join(folder, ".omfp", "init.ts");
+  const declare = (description: string, version = 1) => {
+    const action = {
+      command: `command: "echo ${version}; exec tail -f /dev/null"`,
+      code: `run: ({log}) => { log("${version}"); return new Promise(() => {}); }`,
+      prompt: 'prompt: { text: "hang" }',
+    }[kind];
+    writeFileSync(
+      init,
+      `export default (ctx) => {
+      ctx.jobs.define("service", { ${action}, trigger: "service", description: ${JSON.stringify(description)} });
+    };`,
+    );
+  };
+  declare(description);
+  const { test: daemon, workspaceIds } = await jobsDaemon({
+    workspaces: [folder],
+    workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+    timing: REAL_HOST_TIMING,
+  });
+  const c = client(daemon);
+  const workspaceId = workspaceIds[0] ?? "";
+  const service = () => c.model.workspaceJobs.get(workspaceId)?.state.jobs.find((job) => job.name === "service");
+  c.subscribe(jobsTopic(workspaceId));
+  await untilHosted(c, "the service to start", () => service()?.run !== null && service()?.run !== undefined);
+  const reload = () => c.call("workspaces.reload_init", { workspaceId });
+  const runs = () => c.call("jobs.runs", { workspaceId, job: "service" });
+  return { c, daemon, declare, reload, runs, service, workspaceId, init, firstId: service()?.run?.id ?? "" };
+}
+
+// spec: DMN-1452
+test("reloading identical command declarations twice keeps the same service run", async () => {
+  const { firstId, reload, runs } = await withService("command", "first");
+  await reload();
+  await reload();
+  expect((await runs()).runs).toMatchObject([{ id: firstId, status: "running" }]);
+});
+
+// spec: DMN-1452
+test("reloading identical code declarations twice keeps the same service run", async () => {
+  const { firstId, reload, runs } = await withService("code", "first");
+  await reload();
+  await reload();
+  expect((await runs()).runs).toMatchObject([{ id: firstId, status: "running" }]);
+});
+
+// spec: DMN-990, DMN-1452, DMN-1454, DMN-326, PRT-350, PRT-612
+test.each(["command", "code"] as const)(
+  "a %s service keeps its run for a description edit and records why it stops",
+  async (kind) => {
+    const { c, declare, firstId, init, reload, runs, service, workspaceId } = await withService(kind, "first");
+    declare("updated");
+    await reload();
+    await untilHosted(c, "the description to update", () => service()?.job.description === "updated");
+    expect((await runs()).runs).toMatchObject([{ id: firstId, status: "running" }]);
+
+    declare("updated", 2);
+    await reload();
+    await untilHosted(c, "the changed service to restart", () => !!service()?.run && service()?.run?.id !== firstId);
+    expect(service()?.lastRun).toMatchObject({ id: firstId, status: "killed", reason: "definition changed" });
+
+    const replacedId = service()?.run?.id ?? "";
+    await c.call("jobs.kill", { jobId: replacedId });
+    await untilHosted(c, "the service to stop", () => service()?.status === "stopped");
+    expect(service()?.lastRun).toMatchObject({ id: replacedId, status: "killed", reason: "stopped by jobs.kill" });
+
+    const manual = await c.call("jobs.run", { workspaceId, job: "service" });
+    await c.call("jobs.enable", { workspaceId, name: "service", enabled: false });
+    await untilHosted(c, "the service to be disabled", () => service()?.status === "disabled");
+    expect(service()?.lastRun).toMatchObject({ id: manual.id, status: "killed", reason: "job disabled" });
+
+    await c.call("jobs.enable", { workspaceId, name: "service", enabled: true });
+    await untilHosted(c, "the re-enabled service to start", () => service()?.status === "running");
+    const removedId = service()?.run?.id ?? "";
+    c.subscribe(jobTopic(removedId));
+    writeFileSync(init, "export default () => {};");
+    await reload();
+    await untilHosted(c, "the removed run to end", (model) => model.jobs.get(removedId)?.job.status.state === "exited");
+    expect((await runs()).runs).toMatchObject([
+      { id: removedId, status: "killed", reason: "job removed" },
+      { id: manual.id, status: "killed", reason: "job disabled" },
+      { id: replacedId, status: "killed", reason: "stopped by jobs.kill" },
+      { id: firstId, status: "killed", reason: "definition changed" },
+    ]);
+  },
+);
+
+// spec: DMN-215, DMN-1454, PRT-612
+test("replacing a declared command through jobs.start records the stop reason", async () => {
+  const { c, firstId, runs, service, workspaceId } = await withService("command", "first");
+  await c.call("jobs.start", { workspaceId, command: "true", replaces: firstId });
+  await untilHosted(c, "the replaced run to end", () => service()?.lastRun?.id === firstId);
+  expect((await runs()).runs).toMatchObject([{ id: firstId, status: "killed", reason: "replaced by jobs.start" }]);
+});
+
+// spec: DMN-1454
+test.each(["command", "code", "prompt"] as const)(
+  "daemon shutdown stores the reason of a %s service run",
+  async (kind) => {
+    const { c, daemon, firstId } = await withService(kind, "first");
+    c.close();
+    await daemon.stop();
+    using db = new Database(join(daemon.dataDir, "omfp.sqlite"), { readonly: true });
+    expect(db.query("SELECT status, reason FROM job_runs WHERE id = ?").get(firstId)).toEqual({
+      status: "killed",
+      reason: "daemon stopping",
+    });
+  },
+);
 
 const CODE = `import type { Context } from "@omfp/daemon/workspace";
 

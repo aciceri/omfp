@@ -126,10 +126,7 @@ export function install(k: KernelContext): void {
   });
   // Shutdown waits for the killed processes to end (DMN-1121): a job ignoring SIGTERM gets its SIGKILL, and runs end
   // in the store before it closes.
-  k.onStop(() => {
-    declared.close();
-    return engine.close();
-  });
+  k.onStop(() => declared.close());
 
   k.topics.define("job", (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `job`");

@@ -86,10 +86,7 @@ export function declaredOn(k: KernelContext, clock: ManualClock): { declared: De
     () => clock.now(),
   );
   const declared = new DeclaredJobs({ k, engine, store: new RunStore(k.store), clock });
-  k.onStop(() => {
-    declared.close();
-    engine.close();
-  });
+  k.onStop(() => declared.close());
   return { declared, engine };
 }
 

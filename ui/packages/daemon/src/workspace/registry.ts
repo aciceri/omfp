@@ -34,7 +34,7 @@ export type ToolHook = (call: ToolCall) => ToolDecision | undefined | Promise<To
 
 /** What a job's `run` function receives. */
 export interface JobRunContext {
-  /** Aborted by `workspace.job_stop`, or when the job is disposed. */
+  /** Aborted by `workspace.job_stop`. Reloading the declaration alone does not abort the run. */
   signal: AbortSignal;
   /** Sends one line of output (`workspace.job_output`). */
   log(text: string): void;
@@ -43,11 +43,11 @@ export interface JobRunContext {
 /** A job's code, run by the host through `workspace.job_run`. */
 export type JobRunFunction = (run: JobRunContext) => unknown;
 
-/** A declared job: its definition, its code when it has some, and the controllers of its running runs. */
+/** A declared job: its definition and, for code jobs, the function and a fingerprint of its source. */
 export interface Job {
   definition: JobDefinition;
   run: JobRunFunction | undefined;
-  runs: Set<AbortController>;
+  runHash?: string;
 }
 
 /** The origin of what the host itself declares, outside any init file or eval. */
@@ -156,6 +156,7 @@ export class Declarations {
   readonly settings: Stacks<DeclaredSettings>;
   private errors: InitError[] = [];
   private scheduled = false;
+  private jobsBeforeReload: Registry["jobs"] | undefined;
   private sent: string | undefined;
 
   constructor(private readonly send: (registry: Registry) => void) {
@@ -195,12 +196,7 @@ export class Declarations {
       views: this.views.ordered().map(([id, { value, origin }]) => ({ id, ...value, origin })),
       widgets: this.widgets.sorted().map(([name, { value, origin }]) => ({ name, path: value, origin })),
       keys: this.keys.sorted().map(([, { value, origin }]) => ({ ...value, origin })),
-      jobs: this.jobs.sorted().map(([name, { value, origin }]) => ({
-        name,
-        job: value.definition,
-        run: value.run !== undefined,
-        origin,
-      })),
+      jobs: this.jobsBeforeReload ?? this.jobRegistry(),
       windowModules: this.windowModules.sorted().map(([path, { origin }]) => ({ path, origin })),
       agents: agents ? { ...agents.value, origin: agents.origin } : null,
       slots: this.slots.sorted().map(([name, { value, origin }]) => ({ name, ref: value, origin })),
@@ -214,8 +210,29 @@ export class Declarations {
     };
   }
 
-  /** Sends the registry now unless the kernel already has this one (the host calls it once at the end of `init`). */
-  publish(): void {
+  private jobRegistry(): Registry["jobs"] {
+    return this.jobs.sorted().map(([name, { value, origin }]) => ({
+      name,
+      job: value.definition,
+      run: value.run !== undefined,
+      ...(value.runHash === undefined ? {} : { runHash: value.runHash }),
+      origin,
+    }));
+  }
+
+  /** Hides intermediate job removals during a reload (DMN-1452), not other declarations init-time calls may need. */
+  async batchJobs<T>(load: () => Promise<T>): Promise<T> {
+    this.jobsBeforeReload = this.jobRegistry();
+    try {
+      return await load();
+    } finally {
+      this.jobsBeforeReload = undefined;
+      this.publish();
+    }
+  }
+
+  /** Sends the registry unless the kernel already has this one. */
+  private publish(): void {
     const registry = this.registry();
     const key = JSON.stringify(registry);
     if (key === this.sent) return;

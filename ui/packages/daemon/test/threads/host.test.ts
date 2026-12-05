@@ -481,31 +481,74 @@ test("a shell command outlasting the host's call deadline still answers with its
   );
 });
 
+/** The start time of a non-zombie Linux process, in clock ticks since boot. */
+function liveProcessStartTime(stat: string): string | undefined {
+  // Field 2 (comm) can contain spaces and right parentheses; field 3 (state) starts after the last ')'.
+  const endOfComm = stat.lastIndexOf(") ");
+  const [state, ...fields] = stat
+    .slice(endOfComm + 2)
+    .trimEnd()
+    .split(" ");
+  const startTime = fields[18]; // Field 22, after fields 1–3 and 18 intervening fields.
+  if (endOfComm === -1 || !state || startTime === undefined || !/^\d+$/.test(startTime)) {
+    throw new Error("malformed /proc process stat");
+  }
+  return state === "Z" ? undefined : startTime;
+}
+
+function readLiveProcessStartTime(pid: number): string | undefined {
+  try {
+    return liveProcessStartTime(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ESRCH") return undefined; // Reaped during the read.
+    throw error;
+  }
+}
+
 // spec: DMN-1066
-test("stopping or deleting a thread ends its running shell command", async () => {
+test("the shell exit check distinguishes a recycled PID and a zombie from the original live shell", () => {
+  // Same PID throughout, with a command name that includes a space, closing parenthesis and newline.
+  const stat = (state: string, startTime: string) => `123 (shell) name\n) ${state} ${"0 ".repeat(18)}${startTime} 0\n`;
+  expect(liveProcessStartTime(stat("S", "12345"))).toBe("12345");
+  expect(liveProcessStartTime(stat("R", "12345"))).toBe("12345");
+  expect(liveProcessStartTime(stat("R", "12346"))).toBe("12346");
+  expect(liveProcessStartTime(stat("Z", "12345"))).toBeUndefined();
+});
+
+// spec: DMN-1066
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")("stopping or deleting a thread ends its running shell command", async () => {
   const { user, workspaceId } = await setup();
   const folder = (await user.call("workspaces.list", {})).workspaces[0]?.path ?? "";
   for (const method of ["thread.stop", "threads.delete"] as const) {
     const thread = await answered(user, workspaceId, "hello");
-    const pidFile = join(folder, `pid-${method}`);
+    const pidName = `pid-${method}`;
+    const pidFile = join(folder, pidName);
     // Its shell, in its own process group, outlives the worker unless the host ends it.
     user
-      .call("thread.bash", { threadId: thread.id, command: `echo $$ > ${pidFile}; while :; do sleep 0.05; done` })
+      .call("thread.bash", { threadId: thread.id, command: `echo $$ > ${pidName}; while :; do sleep 0.05; done` })
       .catch(() => {});
-    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8").trim() === "") await Bun.sleep(20);
-    const pid = Number(readFileSync(pidFile, "utf8"));
+    const startDeadline = Date.now() + 5_000;
+    let pid = 0;
+    while (Date.now() < startDeadline) {
+      pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0;
+      if (Number.isSafeInteger(pid) && pid > 0) break;
+      await Bun.sleep(20);
+    }
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("shell did not report its PID");
+    const startTime = readLiveProcessStartTime(pid);
+    if (startTime === undefined) throw new Error("shell was not running before stopping the thread");
+
     await user.call(method, { threadId: thread.id });
-    // Killed, it stays a zombie of the test's process (only a running one counts), or is reaped between the reads.
-    const alive = () => {
-      try {
-        return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-      } catch {
-        return false;
-      }
-    };
+    // A reaped shell's PID can be assigned to an unrelated process with a different start time.
     const deadline = Date.now() + 5_000;
-    while (alive() && Date.now() < deadline) await Bun.sleep(20);
-    expect(alive()).toBe(false);
+    let alive = readLiveProcessStartTime(pid) === startTime;
+    while (alive && Date.now() < deadline) {
+      await Bun.sleep(20);
+      alive = readLiveProcessStartTime(pid) === startTime;
+    }
+    expect(alive).toBe(false);
   }
 });
 

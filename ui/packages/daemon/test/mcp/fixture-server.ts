@@ -1,13 +1,14 @@
 /**
  * A tiny MCP server over stdio for the tests (newline-delimited JSON-RPC): it offers `echo` (answers `echo: <text>`,
  * with `structuredContent`) and `fail` (a tool failure, `isError: true`); any other tool is a JSON-RPC error -32602.
- * Run with `bun fixture-server.ts`; with `PID_FILE` set it writes its pid there first. `FIXTURE_MODE` makes it
- * misbehave: `crash` writes a line to stderr and exits with 3 before reading anything, `silent` reads and never
+ * Run with `bun fixture-server.ts`; `PID_FILE` records its pid, and `PROCESS_IDENTITY_FILE` records its Linux
+ * process identity at startup. `FIXTURE_MODE` makes it misbehave: `crash` writes a line to stderr and exits with 3 before reading anything, `silent` reads and never
  * answers, `drop` exits once it answered `tools/list`. `FIXTURE_PLAN` (with `PLAN_FILE`, where it counts its starts)
  * gives a mode per start instead, comma-separated, `ok` for none: the n-th start takes the n-th, later ones the last.
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { captureLiveProcess } from "../fixtures/process-identity.ts";
 
 /** This start's mode: `FIXTURE_PLAN`'s entry for it, else `FIXTURE_MODE`. */
 function mode(): string | undefined {
@@ -81,6 +82,9 @@ function handle(request: RpcRequest): void {
 
 // Tells a test which process serves it.
 if (process.env.PID_FILE) await Bun.write(process.env.PID_FILE, String(process.pid));
+if (process.env.PROCESS_IDENTITY_FILE) {
+  await Bun.write(process.env.PROCESS_IDENTITY_FILE, JSON.stringify(captureLiveProcess(process.pid)));
+}
 if (MODE === "crash") {
   process.stderr.write("fixture: BOOM_TOKEN is not set\n", () => process.exit(3));
   await new Promise(() => {});

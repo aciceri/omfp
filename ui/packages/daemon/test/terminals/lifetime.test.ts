@@ -2,9 +2,14 @@
 // forgotten beyond a bound, and a daemon stop ends every program with whatever it started, before it resolves.
 
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import type { ServerFrame, TerminalEvent, TerminalInfo, TerminalScreen, TerminalState } from "@omfp/protocol";
 import { FINISHED_KEPT } from "../../src/features/terminals.ts";
+import {
+  captureLiveProcess,
+  isSameLiveProcess,
+  type ProcessIdentity,
+  processesStillLive,
+} from "../fixtures/process-identity.ts";
 import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon, within } from "../kernel/support.ts";
 
 const daemons: TestDaemon[] = [];
@@ -25,15 +30,6 @@ async function started(): Promise<{ daemon: TestDaemon; socket: RawSocket; works
   sockets.push(socket);
   const listed = resultOf(await socket.request("workspaces.list", {})) as { workspaces: { id: string }[] };
   return { daemon, socket, workspaceId: listed.workspaces[0]?.id ?? "" };
-}
-
-/** Whether process `pid` still runs (a zombie waiting for its reaper does not). */
-function alive(pid: number): boolean {
-  try {
-    return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-  } catch {
-    return false;
-  }
 }
 
 // spec: TRM-201
@@ -73,46 +69,50 @@ test("finished sessions nobody follows are forgotten beyond the newest ones; a f
 });
 
 // spec: TRM-200
-test("a daemon stop ends each program's whole process group, a stubborn one too, before it resolves", async () => {
-  const { daemon, socket, workspaceId } = await started();
-  const children: number[] = [];
-  for (const command of [
-    "sleep 100 & echo child=$!; wait",
-    // Ignores SIGTERM and SIGHUP, as its child does: only SIGKILL ends them.
-    "trap '' TERM HUP; sleep 100 & echo child=$!; wait",
-  ]) {
-    const terminal = resultOf(
-      await socket.request("terminals.start", { workspaceId, command, cols: 80, rows: 24 }),
-    ) as TerminalInfo;
-    const subscribed = resultOf(await socket.request("subscribe", { topic: `terminal/${terminal.id}` })) as {
-      state?: { scrollback: string[] };
-    };
-    const outputOf = () =>
-      [
-        ...(subscribed.state?.scrollback ?? []),
-        ...socket.frames.flatMap((frame: ServerFrame) =>
-          frame.type === "event" && frame.topic === `terminal/${terminal.id}`
-            ? (frame.event as TerminalEvent).kind === "output"
-              ? [(frame.event as Extract<TerminalEvent, { kind: "output" }>).data]
-              : []
-            : [],
-        ),
-      ]
-        .map((chunk) => Buffer.from(chunk, "base64").toString())
-        .join("");
-    await socket.next("the child's pid", () => /child=\d+/.test(outputOf()));
-    children.push(Number(/child=(\d+)/.exec(outputOf())?.[1]));
-  }
-  expect(children.every(alive)).toBe(true);
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")(
+  "a daemon stop ends each program's whole process group, a stubborn one too, before it resolves",
+  async () => {
+    const { daemon, socket, workspaceId } = await started();
+    const children: ProcessIdentity[] = [];
+    for (const command of [
+      "sleep 100 & echo child=$!; wait",
+      // Ignores SIGTERM and SIGHUP, as its child does: only SIGKILL ends them.
+      "trap '' TERM HUP; sleep 100 & echo child=$!; wait",
+    ]) {
+      const terminal = resultOf(
+        await socket.request("terminals.start", { workspaceId, command, cols: 80, rows: 24 }),
+      ) as TerminalInfo;
+      const subscribed = resultOf(await socket.request("subscribe", { topic: `terminal/${terminal.id}` })) as {
+        state?: { scrollback: string[] };
+      };
+      const outputOf = () =>
+        [
+          ...(subscribed.state?.scrollback ?? []),
+          ...socket.frames.flatMap((frame: ServerFrame) =>
+            frame.type === "event" && frame.topic === `terminal/${terminal.id}`
+              ? (frame.event as TerminalEvent).kind === "output"
+                ? [(frame.event as Extract<TerminalEvent, { kind: "output" }>).data]
+                : []
+              : [],
+          ),
+        ]
+          .map((chunk) => Buffer.from(chunk, "base64").toString())
+          .join("");
+      await socket.next("the child's pid", () => /child=\d+/.test(outputOf()));
+      children.push(captureLiveProcess(Number(/child=(\d+)/.exec(outputOf())?.[1])));
+    }
 
-  socket.close();
-  sockets.splice(0);
-  daemons.splice(0);
-  await daemon.stop();
-  removeDir(daemon);
+    socket.close();
+    sockets.splice(0);
+    daemons.splice(0);
+    await daemon.stop();
+    removeDir(daemon);
 
-  expect(children.filter(alive)).toEqual([]);
-}, 10_000);
+    expect(children.filter((identity) => isSameLiveProcess(identity))).toEqual([]);
+  },
+  10_000,
+);
 
 /** Starts a program that ignores SIGHUP and SIGTERM, as does the child it starts; answers its terminal and both pids. */
 async function stubborn(socket: RawSocket, workspaceId: string): Promise<{ terminalId: string; pids: number[] }> {
@@ -142,52 +142,57 @@ async function stubborn(socket: RawSocket, workspaceId: string): Promise<{ termi
 }
 
 // spec: TRM-200
-test("removing a workspace ends a program that ignores the hang-up, after the grace period", async () => {
-  const { socket, workspaceId } = await started();
-  const { pids } = await stubborn(socket, workspaceId);
-  expect(pids.every(alive)).toBe(true);
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")(
+  "removing a workspace ends a program that ignores the hang-up, after the grace period",
+  async () => {
+    const { socket, workspaceId } = await started();
+    const { pids } = await stubborn(socket, workspaceId);
+    const processes = pids.map((pid) => captureLiveProcess(pid));
 
-  resultOf(await socket.request("workspaces.remove", { workspaceId }));
+    resultOf(await socket.request("workspaces.remove", { workspaceId }));
 
-  await within(
-    "the stubborn program to end",
-    (async () => {
-      while (pids.some(alive)) await Bun.sleep(20);
-    })(),
-  );
-});
-
-// spec: TRM-200
-test("terminals.kill ends a running program that ignores the hang-up, after daemon.terminalHangUpGraceMs", async () => {
-  const { socket, workspaceId } = await started();
-  resultOf(await socket.request("settings.set", { daemon: { terminalHangUpGraceMs: 100 } }));
-  const { terminalId, pids } = await stubborn(socket, workspaceId);
-  // Repeated kills are hang-ups too, escalated once.
-  resultOf(await socket.request("terminals.kill", { terminalId }));
-  resultOf(await socket.request("terminals.kill", { terminalId }));
-
-  await within(
-    "the stubborn program to end",
-    (async () => {
-      while (pids.some(alive)) await Bun.sleep(20);
-    })(),
-  );
-});
+    expect(await processesStillLive(processes)).toEqual([]);
+  },
+);
 
 // spec: TRM-200
-test("a daemon stop right after a workspace's removal still ends its stubborn programs", async () => {
-  const { daemon, socket, workspaceId } = await started();
-  const { pids } = await stubborn(socket, workspaceId);
-  resultOf(await socket.request("workspaces.remove", { workspaceId }));
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")(
+  "terminals.kill ends a running program that ignores the hang-up, after daemon.terminalHangUpGraceMs",
+  async () => {
+    const { socket, workspaceId } = await started();
+    resultOf(await socket.request("settings.set", { daemon: { terminalHangUpGraceMs: 100 } }));
+    const { terminalId, pids } = await stubborn(socket, workspaceId);
+    const processes = pids.map((pid) => captureLiveProcess(pid));
+    // Repeated kills are hang-ups too, escalated once.
+    resultOf(await socket.request("terminals.kill", { terminalId }));
+    resultOf(await socket.request("terminals.kill", { terminalId }));
 
-  socket.close();
-  sockets.splice(0);
-  daemons.splice(0);
-  await daemon.stop();
-  removeDir(daemon);
+    expect(await processesStillLive(processes)).toEqual([]);
+  },
+);
 
-  expect(pids.filter(alive)).toEqual([]);
-}, 10_000);
+// spec: TRM-200
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")(
+  "a daemon stop right after a workspace's removal still ends its stubborn programs",
+  async () => {
+    const { daemon, socket, workspaceId } = await started();
+    const { pids } = await stubborn(socket, workspaceId);
+    const processes = pids.map((pid) => captureLiveProcess(pid));
+    resultOf(await socket.request("workspaces.remove", { workspaceId }));
+
+    socket.close();
+    sockets.splice(0);
+    daemons.splice(0);
+    await daemon.stop();
+    removeDir(daemon);
+
+    expect(processes.filter((identity) => isSameLiveProcess(identity))).toEqual([]);
+  },
+  10_000,
+);
 
 /** Starts a program that leaves a child ignoring SIGHUP and SIGTERM behind and exits; answers the child's pid once the
  * session finished. */
@@ -215,32 +220,36 @@ async function leftBehind(socket: RawSocket, workspaceId: string): Promise<{ ter
 }
 
 // spec: TRM-200
-test("terminals.kill on a finished session kills what its program left running", async () => {
-  const { socket, workspaceId } = await started();
-  const { terminal, child } = await leftBehind(socket, workspaceId);
-  expect(alive(child)).toBe(true);
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")(
+  "terminals.kill on a finished session kills what its program left running",
+  async () => {
+    const { socket, workspaceId } = await started();
+    const { terminal, child } = await leftBehind(socket, workspaceId);
+    const identity = captureLiveProcess(child);
 
-  resultOf(await socket.request("terminals.kill", { terminalId: terminal.id }));
+    resultOf(await socket.request("terminals.kill", { terminalId: terminal.id }));
 
-  await within(
-    "the child to end",
-    (async () => {
-      while (alive(child)) await Bun.sleep(10);
-    })(),
-  );
-});
+    expect(await processesStillLive([identity])).toEqual([]);
+  },
+);
 
 // spec: TRM-200
-test("a daemon stop kills what a finished session's program left running", async () => {
-  const { daemon, socket, workspaceId } = await started();
-  const { child } = await leftBehind(socket, workspaceId);
-  expect(alive(child)).toBe(true);
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")(
+  "a daemon stop kills what a finished session's program left running",
+  async () => {
+    const { daemon, socket, workspaceId } = await started();
+    const { child } = await leftBehind(socket, workspaceId);
+    const identity = captureLiveProcess(child);
 
-  socket.close();
-  sockets.splice(0);
-  daemons.splice(0);
-  await daemon.stop();
-  removeDir(daemon);
+    socket.close();
+    sockets.splice(0);
+    daemons.splice(0);
+    await daemon.stop();
+    removeDir(daemon);
 
-  expect(alive(child)).toBe(false);
-}, 10_000);
+    expect(isSameLiveProcess(identity)).toBe(false);
+  },
+  10_000,
+);

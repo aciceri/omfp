@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { findFile, namedFiles } from "../../src/features/files/find.ts";
+import { TREE_CACHE_MS, WorkspaceTreeCache } from "../../src/features/files/trees.ts";
 import { repository, writeFiles } from "./support.ts";
 
 const dirs: string[] = [];
@@ -60,6 +61,31 @@ test("a workspace inside a tree searches only its portion of Git's inventory", a
   expect(found.candidates).toEqual([{ path: "src/file.ts", repo: basename(tree), match: "exact", mentioned: false }]);
   const all = await findFile(join(tree, "area"), "", new Set(), true);
   expect(all.candidates.map(({ path }) => path)).toEqual(["src/file.ts"]);
+});
+
+// spec: DMN-1444
+test("file lookup reuses discovery but lists the current tracked and untracked files", async () => {
+  const tree = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));
+  dirs.push(tree);
+  repository(tree, { "tracked.txt": "" });
+  let now = 0;
+  const cache = new WorkspaceTreeCache(() => now);
+  const discovery = cache.get(tree);
+  expect(cache.get(tree)).toBe(discovery);
+  expect((await findFile(tree, "fresh.txt", new Set(), false, cache)).candidates).toEqual([]);
+
+  writeFiles(tree, { "fresh.txt": "new untracked file" });
+  repository(join(tree, "area/project"), { "src/deep.txt": "" });
+  expect(cache.get(tree)).toBe(discovery);
+  expect((await findFile(tree, "fresh.txt", new Set(), false, cache)).candidates.map(({ path }) => path)).toEqual([
+    "fresh.txt",
+  ]);
+
+  now += TREE_CACHE_MS;
+  expect(cache.get(tree)).not.toBe(discovery);
+  expect((await findFile(tree, "src/deep.txt", new Set(), false, cache)).candidates).toEqual([
+    { path: "area/project/src/deep.txt", repo: "project", match: "exact", mentioned: false },
+  ]);
 });
 
 // spec: DMN-960

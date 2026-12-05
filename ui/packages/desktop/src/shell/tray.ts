@@ -6,11 +6,13 @@
  * daemon's thread index live over the protocol. No window: `New window` starts `omfp desktop`.
  */
 
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { app, Menu, type MenuItemConstructorOptions, nativeImage, Tray } from "electron";
 import { currentProgram, defaultDataDir, formatAddress, note, optionValue, parseReady, reachable } from "../daemon.ts";
+import { startTrayDaemon } from "../daemon-scope.ts";
 import { Bus } from "../dbus.ts";
 import { followIndex } from "../remote.ts";
 import {
@@ -33,7 +35,7 @@ export async function runTray(args: string[]): Promise<number> {
   useProfile(join(dataDir, "tray"));
   app.disableHardwareAcceleration();
   const program = currentProgram();
-  const child = spawn(program, args, { stdio: ["ignore", "pipe", "inherit"], detached: true });
+  let active: ChildProcess | undefined;
   let tray: Tray | undefined;
   let stopping = false;
   let unfollow = () => {};
@@ -45,7 +47,7 @@ export async function runTray(args: string[]): Promise<number> {
     stopping = true;
     unfollow();
     removeIcon();
-    child.kill(signal);
+    active?.kill(signal);
   };
   process.on("SIGTERM", stop("SIGTERM"));
   process.on("SIGHUP", stop("SIGTERM"));
@@ -53,26 +55,28 @@ export async function runTray(args: string[]): Promise<number> {
   // Electron turns SIGTERM and SIGINT into a quit of the app: the daemon stops first, then the process exits with its
   // status (`app.exit`, which no quit handler hears).
   app.on("before-quit", (event) => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (active === undefined || active.exitCode !== null || active.signalCode !== null) return;
     event.preventDefault();
     if (!stopping) stop("SIGTERM")();
   });
-  const exited = Promise.withResolvers<number>();
-  child.once("error", (error) => {
-    note(`omfp daemon: cannot run ${program}: ${error.message}`);
-    exited.resolve(127);
-  });
-  child.once("exit", (code, signal) => exited.resolve(code ?? 128 + (signal === "SIGINT" ? 2 : 15)));
+  const { child, exited } = await startTrayDaemon(
+    program,
+    args,
+    (child) => {
+      active = child;
+    },
+    () => !stopping,
+  );
 
-  const lines = createInterface({ input: child.stdout });
+  const lines = createInterface({ input: child.stdout ?? Readable.from([]) });
   const first = await Promise.race([
     new Promise<string>((resolve) => lines.once("line", resolve)),
-    exited.promise.then(() => undefined),
+    exited.then(() => undefined),
   ]);
   const ready = first === undefined ? undefined : parseReady(first);
   if (ready === undefined) {
     child.kill("SIGTERM");
-    const status = await exited.promise;
+    const status = await exited;
     throw new Error(
       `the daemon ${program} did not say where it listens (${status}): it printed ${JSON.stringify(first ?? "")}`,
     );
@@ -104,7 +108,7 @@ export async function runTray(args: string[]): Promise<number> {
       },
     });
   }
-  const status = await exited.promise;
+  const status = await exited;
   removeIcon();
   note(`omfp daemon: the daemon stopped (${status})`);
   return status;

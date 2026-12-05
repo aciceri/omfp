@@ -11,8 +11,12 @@ Documentation=https://github.com/aciceri/omfp
 
 [Service]
 ExecStart=@omfp@ daemon
+# Keep the daemon in this service even if ExecStart is overridden to add --tray.
+Environment=OMFP_SYSTEMD_SERVICE=1
 Restart=on-failure
 RestartSec=2
+# A command killed by the OOM killer must not stop the daemon or other commands.
+OOMPolicy=continue
 # SIGTERM to the daemon alone: it stops its hosts and jobs itself, marking the turns it cuts (DMN-005, DMN-370).
 KillMode=mixed
 

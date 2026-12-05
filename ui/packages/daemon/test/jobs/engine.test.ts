@@ -85,6 +85,23 @@ test("a finished job past the kept history lingers while its leftover runs, and 
   await within("the child to die", died);
 });
 
+// spec: DMN-1451
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")("an agent's job starts with the maximum OOM score adjustment", async () => {
+  const { jobs, folder } = setup();
+  const ended = Promise.withResolvers<void>();
+  jobs.onEnded(() => ended.resolve());
+  const { id } = jobs.start({
+    workspaceId: "w",
+    folder,
+    startedBy: "thread",
+    command: "IFS= read -r score < /proc/self/oom_score_adj; printf '%s\\n' \"$score\"",
+  });
+  await within("the job to report its OOM score adjustment", ended.promise);
+  expect(jobs.require(id).log.state.lines).toEqual([{ stream: "stdout", text: "1000" }]);
+  await jobs.close();
+});
+
 // spec: DMN-080
 test("a job printing only empty lines keeps a bounded state", () => {
   const topic = new JobTopic({

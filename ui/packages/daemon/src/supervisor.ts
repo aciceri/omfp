@@ -9,7 +9,9 @@
  *
  * A Bun worker's `process.env` is the process's environment as the OS started it, without what the kernel set since
  * (DMN-1274): each worker gets a copy of the kernel's `process.env` as it is at the worker's start, so pi in every host
- * reads the daemon's `PI_CODING_AGENT_DIR` and `PI_OFFLINE`; what a worker sets stays its own.
+ * reads the daemon's `PI_CODING_AGENT_DIR` and `PI_OFFLINE`; what a worker sets stays its own. The optional thread
+ * standby (DMN-1447, DMN-1448) loads the worker module only; a `Host` takes it if ready and its environment still
+ * matches. Init data, telemetry, restart policy and the RPC endpoint belong only to the bound host.
  *
  * Telemetry (DMN-1264): each start is a `host.start` span (a restart's is a new trace linked to the `host.exit` span
  * of the failure that caused it, whose status is the error), a stop a `host.stop` span; `omfp.hosts.active` counts the
@@ -19,13 +21,14 @@
 
 import { isObject } from "@omfp/core";
 import { context, type Link, ROOT_CONTEXT, type Span, trace } from "@opentelemetry/api";
+import type { HostStandby } from "./host-standby.ts";
 import { DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
 import { serveTelemetry, type TelemetryHub } from "./telemetry/hosts.ts";
 import { flushTelemetry } from "./telemetry/sdk.ts";
 import { activeHosts, countError, endSpan, failureOf, tracer } from "./telemetry/signals.ts";
 
 /** A copy of the kernel's `process.env` as it is now, for a worker (DMN-1274). */
-function kernelEnv(): Record<string, string> {
+export function kernelEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value;
   return env;
@@ -49,6 +52,8 @@ export interface HostSpec {
   /** Restarts allowed within `restartWindowMs` before the host is left `failed`. */
   maxRestarts: number;
   restartWindowMs: number;
+  /** The kernel's thread standby, not used by workspace or user hosts. */
+  standby?: HostStandby;
   /** The kernel's telemetry, handed to the host before each `init`; none in tests of a host alone. */
   telemetry?: TelemetryHub;
 }
@@ -212,7 +217,9 @@ export class Host {
   private async launch(span: Span): Promise<void> {
     const generation = ++this.generation;
     this.current = "starting";
-    const worker = new Worker(this.spec.entry, { env: kernelEnv() });
+    const env = kernelEnv();
+    const warmed = this.spec.standby?.take(env);
+    const worker = warmed ?? new Worker(this.spec.entry, { env });
     const endpoint = new Endpoint(worker);
     this.worker = worker;
     this.endpoint = endpoint;
@@ -231,12 +238,18 @@ export class Host {
     });
     // The worker announces itself once its module listens: a module that awaits at its top level would miss an `init`
     // sent at once.
-    const { promise: ready, resolve: announced } = Promise.withResolvers<void>();
-    endpoint.onNotice(READY, () => announced());
+    const ready = warmed === undefined ? Promise.withResolvers<void>() : undefined;
+    if (ready !== undefined) endpoint.onNotice(HOST_READY, () => ready.resolve());
     this.hooks.attach(endpoint);
     let value: unknown;
     try {
-      await deadline(ready, this.spec.deadlineMs, `${this.spec.name} did not start within ${this.spec.deadlineMs} ms`);
+      if (ready !== undefined) {
+        await deadline(
+          ready.promise,
+          this.spec.deadlineMs,
+          `${this.spec.name} did not start within ${this.spec.deadlineMs} ms`,
+        );
+      }
       if (generation !== this.generation) throw this.cancelled();
       this.leave = this.spec.telemetry?.join(endpoint, this.spec.name);
       const init = typeof this.spec.init === "function" ? await this.spec.init() : this.spec.init;
@@ -341,12 +354,12 @@ export function serveHost<Init>(setup: (endpoint: Endpoint, init: Init) => unkno
   endpoint.handle("init", (init) => setup(endpoint, init as Init));
   serveTelemetry(endpoint);
   scope.addEventListener("message", (event) => endpoint.receive(event.data));
-  endpoint.notify(READY, null);
+  endpoint.notify(HOST_READY, null);
   return endpoint;
 }
 
 /** The notice a host sends once it listens for the kernel's messages. */
-const READY = "host.ready";
+export const HOST_READY = "host.ready";
 /** The kernel's notice to a host it stops, and the host's answer once it drained. */
 const DRAIN = "host.drain";
 const DRAINED = "host.drained";

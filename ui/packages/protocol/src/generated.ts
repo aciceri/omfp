@@ -2172,8 +2172,7 @@ export type ThreadsStopped = {
 };
 
 /**
- * Resuming interrupted turns without the user (DMN-1228, DMN-1229), declared in the user's init file; an absent
- * value is the default.
+ * Daemon-wide thread settings, declared in the user's init file; an absent value is the default.
  */
 export type ThreadsSettings = {
   /** Whether the daemon resumes interrupted turns itself, as `thread.resume` does (default `false`). */
@@ -2182,6 +2181,8 @@ export type ThreadsSettings = {
   autoResumeCrashLimit?: number | null;
   /** The window of `autoResumeCrashLimit`, in minutes (default 10). */
   autoResumeCrashWindowMinutes?: number | null;
+  /** Number of unbound thread workers to keep ready (default 0, DMN-1447). */
+  prewarm?: 0 | 1 | null;
 };
 
 /** Where a thread's title comes from (DMN-1070). */

@@ -4,7 +4,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { findFile, namedFiles } from "../../src/features/files/find.ts";
 import { repository, writeFiles } from "./support.ts";
@@ -58,7 +58,7 @@ test("a workspace inside a tree searches only its portion of Git's inventory", a
   writeFiles(tree, { "area/src/ignored.log": "" });
   const found = await findFile(join(tree, "area"), "area/src/file.ts", new Set(), false);
   expect(found.candidates).toEqual([
-    { path: "src/file.ts", repo: tree.split("/").at(-1), match: "exact", mentioned: false },
+    { path: "src/file.ts", repo: basename(tree), match: "exact", mentioned: false },
   ]);
   const all = await findFile(join(tree, "area"), "", new Set(), true);
   expect(all.candidates.map(({ path }) => path)).toEqual(["src/file.ts"]);

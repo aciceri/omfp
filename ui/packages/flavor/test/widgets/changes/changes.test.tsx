@@ -504,7 +504,7 @@ describe("omfp:changes", () => {
 
   // spec: UI-080
   test("without a repository or a workspace there is nothing to list", async () => {
-    const test = await setup({ select: (host) => host.window.set(SELECTED_THREAD, "t2"), workspaceId: "w2" });
+    await setup({ select: (host) => host.window.set(SELECTED_THREAD, "t2"), workspaceId: "w2" });
     expect(screen.getByTestId("changes-no-repo")).toBeDefined();
     cleanup();
     await setup({ select: () => {} });

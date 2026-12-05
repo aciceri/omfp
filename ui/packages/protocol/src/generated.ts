@@ -372,6 +372,8 @@ export type CompletePathParams = {
 
 /** The context window's use by the session's current branch. */
 export type ContextUsage = {
+  /** The normal automatic compaction boundary (DMN-1449), absent when unavailable. */
+  compactionThresholdTokens?: number;
   contextWindow: number;
   /** `tokens` as a percentage of `contextWindow`. */
   percent: number;

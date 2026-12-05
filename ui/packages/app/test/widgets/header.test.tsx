@@ -271,6 +271,37 @@ describe("omfp:header", () => {
     await waitFor(() => expect(usage()).toBe("60k/200k"));
   });
 
+  // spec: UI-1255
+  test("the context meter marks the live compaction threshold and removes it when unavailable", async () => {
+    const test = setup();
+    await openMore(test.user);
+    const meter = () => screen.getByTestId("context-usage");
+    const marker = () => meter().querySelector<HTMLElement>(".omfp-gauge__marker");
+    const contextAt = (compactionThresholdTokens?: number) =>
+      test.client.answers.set("thread.state", () => ({
+        model: opus,
+        thinkingLevel: "high",
+        contextUsage: { tokens: 84_000, contextWindow: 200_000, percent: 42, compactionThresholdTokens },
+      }));
+
+    contextAt(180_000);
+    await choose(test.user, "thinking-select", "off");
+    await waitFor(() => expect(marker()?.style.insetInlineStart).toBe("90%"));
+    const label = "42% of 200k; Auto-compaction threshold: 180,000 tokens";
+    expect(meter().parentElement?.title).toBe(label);
+    expect(meter().getAttribute("aria-label")).toBe(`Context window usage: ${label}`);
+
+    contextAt();
+    test.client.thread("t1", []);
+    test.client.threadEvents("t1", {
+      kind: "pi",
+      event: { type: "compaction_end", reason: "manual", aborted: false, willRetry: false },
+    });
+    test.flush();
+    await waitFor(() => expect(marker() === null).toBe(true));
+    expect(meter().parentElement?.title).toBe("42% of 200k");
+  });
+
   // spec: UI-030
   test("sending waits for the selected model to be applied without losing the first message", async () => {
     const base = testHost();

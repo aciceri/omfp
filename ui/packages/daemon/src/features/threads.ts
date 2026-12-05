@@ -49,7 +49,7 @@ import { callingThread, installManagement, optionalApprovalMode } from "./thread
 import { considerTitle } from "./titles.ts";
 import { createWorkspace } from "./workspaces.ts";
 
-/** The thread host's call answering the session's model and thinking level (`pi/features/models.ts`). */
+/** The thread host's call answering model, thinking level and context usage (`pi/features/models.ts`). */
 const MODELS_CURRENT = "models.current";
 
 /** Words and characters of a first message that make a thread's placeholder title (DMN-1070). */
@@ -397,7 +397,7 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
   return { agentInvoked: handled !== true, promptId };
 }
 
-/** The thread's state, with the session's `model` and `thinkingLevel` (what the chat header shows). */
+/** The thread's state with live model, thinking level and context usage for the header (DMN-1449). */
 async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState> {
   const thread = k.threads.require(new Params("thread.state", raw).string("threadId"));
   await thread.hydrate();

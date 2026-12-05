@@ -12,6 +12,8 @@ The version's section is also the source of the GitHub release notes.
 - `agents.model` and `agents.thinkingLevel` in `ctx.settings` set the model (`"<provider>/<id>"`) and thinking level
   new threads start with, in the user's `init.ts` for every workspace or in a workspace's `.omfp/init.ts` for that
   one. A thread keeps what it was created with; a model or level chosen for the thread itself still wins.
+- The header's context meter shows pi's automatic compaction threshold with a tick and a token count in the tooltip,
+  when the running session has a known threshold.
 
 ### Changed
 
@@ -21,6 +23,10 @@ The version's section is also the source of the GitHub release notes.
 - Short `pr://<n>` and `issue://<n>` reads use the tree containing the thread's working directory instead of guessing
   from top-level folders. In a workspace containing separate projects, add `?path=group/project` or use the explicit
   `<owner>/<repo>/<n>` form.
+
+### Fixed
+
+- The header's context meter is back: `thread.state` reports the session's context usage again.
 
 ## 0.5.0 — 2026-12-04
 

@@ -147,12 +147,22 @@ export interface MeterProps {
   label: string;
   /** Fraction of `max` above which the meter turns warn (UI-158); 0.8 by default. */
   threshold?: number;
+  /** Draw a tick at the threshold. Callers should also include its meaning in `label`. */
+  showThreshold?: boolean;
   className?: string;
   "data-testid"?: string;
 }
 
 /** A small usage bar with `used/total` beside it (the token meter, UI-158). */
-export function Meter({ value, max, label, threshold = 0.8, className, "data-testid": testId }: MeterProps) {
+export function Meter({
+  value,
+  max,
+  label,
+  threshold = 0.8,
+  showThreshold = false,
+  className,
+  "data-testid": testId,
+}: MeterProps) {
   const high = value > max * threshold;
   return (
     <AriaMeter
@@ -167,6 +177,13 @@ export function Meter({ value, max, label, threshold = 0.8, className, "data-tes
         <>
           <span className="omfp-gauge__bar">
             <span className="omfp-gauge__fill" style={{ inlineSize: `${percentage}%` }} />
+            {showThreshold && (
+              <span
+                aria-hidden="true"
+                className="omfp-gauge__marker"
+                style={{ insetInlineStart: `${100 * threshold}%` }}
+              />
+            )}
           </span>
           <span>
             {compactNumber(value)}/{compactNumber(max)}

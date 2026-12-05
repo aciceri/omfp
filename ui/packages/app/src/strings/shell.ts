@@ -136,6 +136,7 @@ export const shell = {
       `Approval mode ${mode}: some tool calls wait for your answer. Change it with :approvals <mode>.`,
     contextUsage: "Context window usage",
     context: (percent: number, window: string) => `${percent}% of ${window}`,
+    compactionThreshold: (tokens: number) => `Auto-compaction threshold: ${tokens.toLocaleString("en-US")} tokens`,
     /** The session's own cost, then its subagents' when they spent (UI-690), as omp's status line shows them. */
     cost: (session: string, subagents: string | undefined) =>
       subagents === undefined ? session : `${session} (+${subagents})`,

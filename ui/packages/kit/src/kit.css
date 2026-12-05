@@ -1287,6 +1287,7 @@
   }
 
   .omfp-gauge__bar {
+    position: relative;
     display: block;
     inline-size: 3.5rem;
     block-size: 0.25rem;
@@ -1301,6 +1302,14 @@
     border-radius: inherit;
     background: var(--omfp-grad);
     transition: inline-size var(--omfp-dur-2) var(--omfp-ease);
+  }
+
+  .omfp-gauge__marker {
+    position: absolute;
+    inset-block: 0;
+    inline-size: 2px;
+    margin-inline-start: -1px;
+    background: var(--omfp-on-surface);
   }
 
   .omfp-gauge[data-high] .omfp-gauge__fill {

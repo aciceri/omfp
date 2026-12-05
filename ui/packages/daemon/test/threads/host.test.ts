@@ -3,7 +3,7 @@
 // given back, generated titles, and turns a daemon stop or a crashing host interrupted, resumed with a notice.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
@@ -146,6 +146,33 @@ test("a `!command` runs in the session without a turn, and the session reports i
     commands: user.model.thread(thread.id)?.state.commands ?? [],
   });
 });
+
+// spec: DMN-1449
+test.each([
+  ["true", 16_384],
+  ["{ reserveTokens: 8_000 }", 8_000],
+  ["false", undefined],
+] as const)(
+  "the live context reports pi's auto-compaction threshold with agents.compaction = %s",
+  async (setting, reserve) => {
+    const { daemon, user, workspaceId } = await setup();
+    const workspaceInit = join(daemon.workspaces[0] ?? "", ".omfp");
+    mkdirSync(workspaceInit, { recursive: true });
+    writeFileSync(
+      join(workspaceInit, "init.ts"),
+      `export default (ctx) => { ctx.settings({ agents: { compaction: ${setting} } }); };`,
+    );
+    await user.call("workspaces.reload_init", { workspaceId });
+    const thread = await answered(user, workspaceId, "hello");
+    const params = { threadId: thread.id };
+    const { usage } = await user.call("thread.session", params);
+    const context = usage?.context;
+    if (context == null) throw new Error("no context usage");
+    expect(context.contextWindow).toBeGreaterThan(16_384);
+    expect(context.compactionThresholdTokens).toBe(reserve === undefined ? undefined : context.contextWindow - reserve);
+    expect(await user.call("thread.state", params)).toMatchObject({ contextUsage: context });
+  },
+);
 
 // spec: DMN-1190
 test("Abort ends a running `!command`, which answers at once instead of when it would have ended", async () => {

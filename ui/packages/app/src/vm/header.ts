@@ -23,7 +23,9 @@ export interface ModelInfo {
 export interface SessionDetails {
   readonly model: ModelInfo | undefined;
   readonly thinkingLevel: string | undefined;
-  readonly contextUsage: { readonly percent: number; readonly contextWindow: number } | undefined;
+  readonly contextUsage:
+    | { readonly percent: number; readonly contextWindow: number; readonly compactionThresholdTokens?: number }
+    | undefined;
 }
 
 /** Thread data fetched by calls rather than kept by the reducer. */
@@ -71,7 +73,9 @@ export interface HeaderView {
   /** `42% of 200k`. */
   readonly context: string | undefined;
   /** Context tokens used and the window, for the token meter (UI-158). */
-  readonly usage: { readonly used: number; readonly total: number } | undefined;
+  readonly usage:
+    | { readonly used: number; readonly total: number; readonly compactionThresholdTokens?: number }
+    | undefined;
   readonly status: ThreadStatus;
   /** Why the process failed. */
   readonly failure: string | undefined;
@@ -119,6 +123,7 @@ export function headerView(summary: ThreadSummary, details: ThreadDetails): Head
     thinkingLevels.unshift(thinking);
   }
   const usage = details.session?.contextUsage;
+  const threshold = process.state === "running" ? usage?.compactionThresholdTokens : undefined;
   return {
     title: displayTitle(summary),
     placeholder: summary.titleSource === "placeholder" || summary.title.trim() === "",
@@ -133,7 +138,11 @@ export function headerView(summary: ThreadSummary, details: ThreadDetails): Head
     usage:
       usage === undefined
         ? undefined
-        : { used: Math.round((usage.percent / 100) * usage.contextWindow), total: usage.contextWindow },
+        : {
+            used: Math.round((usage.percent / 100) * usage.contextWindow),
+            total: usage.contextWindow,
+            ...(threshold === undefined ? {} : { compactionThresholdTokens: threshold }),
+          },
     status: threadStatus(summary),
     failure: process.state === "failed" ? process.message : undefined,
     action: processAction(process.state),
@@ -306,18 +315,27 @@ export function decodeThinkingLevels(result: unknown): string[] {
   return Array.isArray(levels) ? levels.filter((level): level is string => typeof level === "string") : [];
 }
 
-/** `thread.state`'s result (omp's `SessionState`). */
+/** The session fields in `thread.state`'s result. */
 export function decodeSession(result: unknown): SessionDetails {
   const session = record(result);
   const usage = record(session?.contextUsage);
   const percent = usage?.percent;
   const contextWindow = usage?.contextWindow;
   const thinkingLevel = session?.thinkingLevel;
+  const threshold = usage?.compactionThresholdTokens;
   return {
     model: decodeModel(session?.model),
     thinkingLevel: typeof thinkingLevel === "string" ? thinkingLevel : undefined,
     contextUsage:
-      typeof percent === "number" && typeof contextWindow === "number" ? { percent, contextWindow } : undefined,
+      typeof percent === "number" && typeof contextWindow === "number"
+        ? {
+            percent,
+            contextWindow,
+            ...(typeof threshold === "number" && threshold >= 0 && threshold <= contextWindow
+              ? { compactionThresholdTokens: threshold }
+              : {}),
+          }
+        : undefined,
   };
 }
 

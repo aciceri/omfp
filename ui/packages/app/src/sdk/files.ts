@@ -2,7 +2,7 @@
  * Files in the SDK (AGT-027, UI-110..117): `useFile` reads a workspace file through the daemon and follows its changes,
  * `useFileUrl` gives the URL of its raw bytes (UI-540), `useOpenFile` opens one in a file tab of the view's `main` slot
  * (or the frame's floating panel), `useMissingFile` finds the file a path that does not exist names
- * (`workspaces.find_file`, DMN-092), and the window keys the file tabs, the floating panel, the file picker and the
+ * (`workspaces.find_file`, DMN-1444), and the window keys the file tabs, the floating panel, the file picker and the
  * mode line read.
  */
 
@@ -196,7 +196,7 @@ export function useOpenFile(): (path: string, options?: OpenFileOptions) => void
 export type MissingOutcome = "opened" | "choosing" | "none";
 
 /**
- * Looks for the file `path` names in the current workspace (`workspaces.find_file`, DMN-092; the selected thread's tool
+ * Looks for the file `path` names in the current workspace (`workspaces.find_file`, DMN-1444; the selected thread's tool
  * cards rank first): one candidate takes the place of `path`'s tab (or opens), several open the frame's picker.
  */
 export async function findMissingFile(
@@ -235,7 +235,7 @@ export interface FoundFiles {
 }
 
 /**
- * The files of workspace `workspaceId` that `workspaces.find_file { fuzzy: true }` (DMN-092, UI-731) finds for `query`,
+ * The files of workspace `workspaceId` that `workspaces.find_file { fuzzy: true }` (DMN-1444, UI-731) finds for `query`,
  * those the tool cards of thread `threadId` name first: the latest answer, which may be for an earlier query or
  * workspace. Nothing is asked without a workspace or a query; `delay` (stable across renders) schedules each request
  * and returns its cancel. An answer arriving after the query, workspace or thread changed is dropped.
@@ -461,7 +461,7 @@ function startOf(results: ResultCache, key: string): Loaded {
 }
 
 /**
- * A file of the current workspace (`workspaces.read_file`, DMN-1442), or, by an absolute path, a file outside its folder,
+ * A file of the current workspace (`workspaces.read_file`, DMN-1443), or, by an absolute path, a file outside its folder,
  * read-only (`file.outside`, DMN-310). With `follow` (the default) it is checked again by the host's poll (`knownHash`,
  * so an unchanged file costs no transfer; `knownHeadHash` for a file in a repository, so a commit made anywhere
  * refreshes its `HEAD` text) and read again whenever an `edit`, `write` or `bash` run of the selected thread ends.

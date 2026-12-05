@@ -36,7 +36,10 @@ instead (`ctx.agents.reader`, omfp://docs/readers).
   title and address, links absolute; text, Markdown and JSON as they are; other types refused. Pages needing
   JavaScript or a login read empty: use the browser tool when the workspace has one. Loopback and private addresses
   are read (a dev server on `localhost`) unless `web: { private: false }`.
-- `pr://<n>`, `issue://<n>`: a pull request (body, checks, reviews, comments) or an issue of the workspace's
-  repository — the one the `upstream` (else `origin`) remotes of its folders name; several ask for the long form —
-  through `gh` with the user's login. `pr://<owner>/<repo>/<n>` any repository's, `pr://<n>/diff` its diff, bare
-  `pr://` / `issue://` the open ones.
+- `pr://<n>`, `issue://<n>`: a pull request (body, checks, reviews, comments) or an issue from the Git working tree
+  containing the thread's working directory (normally the workspace), using `upstream` then `origin` and your `gh`
+  login. Add `?path=projects/app/README.md` to use the tree containing that file or directory instead; paths can be
+  absolute or relative to the working directory, with special characters percent-encoded.
+  When the tree has no matching remote or you already know the repository, use `pr://<owner>/<repo>/<n>`
+  or `issue://<owner>/<repo>/<n>`. Add `/diff` after a pull request number for its patch; bare `pr://` or `issue://`
+  lists open items. The path query works for lists and diffs too (for example, `pr://12/diff?path=projects/app`).

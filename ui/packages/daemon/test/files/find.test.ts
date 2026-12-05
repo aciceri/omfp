@@ -4,9 +4,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { findFile, namedFiles } from "../../src/features/files/find.ts";
+import { TREE_CACHE_MS, WorkspaceTreeCache } from "../../src/features/files/trees.ts";
 import { repository, writeFiles } from "./support.ts";
 
 const dirs: string[] = [];
@@ -48,6 +49,43 @@ function state(): ThreadState {
 // spec: DMN-960
 test("the files a thread's tool cards name come from its runs and its transcript", () => {
   expect([...namedFiles(state())].sort()).toEqual(["/abs/g.ts", "app/src/b.ts", "f.ts", "notes/c.md", "w.ts"]);
+});
+
+// spec: DMN-1444
+test("a workspace inside a tree searches only its portion of Git's inventory", async () => {
+  const tree = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));
+  dirs.push(tree);
+  repository(tree, { "area/src/file.ts": "", "elsewhere.txt": "", ".gitignore": "*.log\n" });
+  writeFiles(tree, { "area/src/ignored.log": "" });
+  const found = await findFile(join(tree, "area"), "area/src/file.ts", new Set(), false);
+  expect(found.candidates).toEqual([{ path: "src/file.ts", repo: basename(tree), match: "exact", mentioned: false }]);
+  const all = await findFile(join(tree, "area"), "", new Set(), true);
+  expect(all.candidates.map(({ path }) => path)).toEqual(["src/file.ts"]);
+});
+
+// spec: DMN-1444
+test("file lookup reuses discovery but lists the current tracked and untracked files", async () => {
+  const tree = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));
+  dirs.push(tree);
+  repository(tree, { "tracked.txt": "" });
+  let now = 0;
+  const cache = new WorkspaceTreeCache(() => now);
+  const discovery = cache.get(tree);
+  expect(cache.get(tree)).toBe(discovery);
+  expect((await findFile(tree, "fresh.txt", new Set(), false, cache)).candidates).toEqual([]);
+
+  writeFiles(tree, { "fresh.txt": "new untracked file" });
+  repository(join(tree, "area/project"), { "src/deep.txt": "" });
+  expect(cache.get(tree)).toBe(discovery);
+  expect((await findFile(tree, "fresh.txt", new Set(), false, cache)).candidates.map(({ path }) => path)).toEqual([
+    "fresh.txt",
+  ]);
+
+  now += TREE_CACHE_MS;
+  expect(cache.get(tree)).not.toBe(discovery);
+  expect((await findFile(tree, "src/deep.txt", new Set(), false, cache)).candidates).toEqual([
+    { path: "area/project/src/deep.txt", repo: "project", match: "exact", mentioned: false },
+  ]);
 });
 
 // spec: DMN-960

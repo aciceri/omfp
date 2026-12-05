@@ -90,10 +90,12 @@ esac
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("github reads", () => {
-  // spec: DMN-1222
-  test("pr://<n> is the pull request of the repository the folders' remote names, as Markdown", async () => {
+  // spec: DMN-1445
+  test("pr://<n> reads the repository containing the thread's working directory, as Markdown", async () => {
     const app = repo("app", { origin: "git@github.com:acme/app.git" });
-    const text = await new GithubReader({ gh }).read("pr://12", { folders: [app], signal });
+    const cwd = join(app, "docs");
+    mkdirSync(cwd);
+    const text = await new GithubReader({ gh }, cwd).read("pr://12", { signal });
     expect(calls()).toEqual([["pr", "view", "12", "--repo", "acme/app", "--json", expect.any(String)]]);
     expect(text.contentType).toBe("text/markdown");
     expect(text.text).toBe(
@@ -125,41 +127,49 @@ describe("github reads", () => {
     );
   });
 
-  // spec: DMN-1222
+  // spec: DMN-1445
   test("upstream wins over origin; the remotes and hosts tried are options", async () => {
     const fork = repo("fork", { origin: "https://github.com/me/app", upstream: "https://github.com/acme/app.git" });
-    await new GithubReader({ gh }).read("pr://12", { folders: [fork], signal });
+    await new GithubReader({ gh }, fork).read("pr://12", { signal });
     expect(calls()[0]?.[4]).toBe("acme/app");
-    await new GithubReader({ gh, remotes: ["origin"] }).read("pr://12", { folders: [fork], signal });
+    await new GithubReader({ gh, remotes: ["origin"] }, fork).read("pr://12", { signal });
     expect(calls()[0]?.[4]).toBe("me/app");
     const enterprise = repo("enterprise", { origin: "git@ghe.example.com:corp/tool.git" });
-    await expect(new GithubReader({ gh }).read("pr://1", { folders: [enterprise], signal })).rejects.toThrow(
-      "pr://1: no folder of this workspace has a GitHub remote (upstream, origin); name the repository: <owner>/<repo>/<n>",
+    await expect(new GithubReader({ gh }, enterprise).read("pr://1", { signal })).rejects.toThrow(
+      "no GitHub remote (upstream, origin)",
     );
-    await new GithubReader({ gh, hosts: ["ghe.example.com"] }).read("pr://12", { folders: [enterprise], signal });
+    await new GithubReader({ gh, hosts: ["ghe.example.com"] }, enterprise).read("pr://12", { signal });
     expect(calls()[0]?.[4]).toBe("ghe.example.com/corp/tool");
   });
 
-  // spec: DMN-1222
-  test("several repositories ask for the long form; without folders the workspace's own remote counts", async () => {
-    const one = repo("one", { origin: "git@github.com:acme/one.git" });
-    const two = repo("two", { origin: "git@github.com:acme/two.git" });
-    await expect(new GithubReader({ gh }).read("issue://3", { folders: [one, two], signal })).rejects.toThrow(
-      "issue://3: this workspace has several GitHub repositories; name one: issue://acme/one/…, issue://acme/two/…",
+  // spec: DMN-1445
+  test("a path hint picks the nearest tree; without one a plain workspace asks for an explicit repository", async () => {
+    const outer = repo("outer", { origin: "git@github.com:acme/outer.git" });
+    const inner = repo("outer/area/nested project", { origin: "git@github.com:acme/inner.git" });
+    const file = join(inner, "file.txt");
+    writeFileSync(file, "file\n");
+
+    const reader = new GithubReader({ gh }, outer);
+    await reader.read("pr://12/diff?path=area/nested%20project/file.txt", { signal });
+    expect((await reader.read(`issue://?path=${encodeURIComponent(file)}`, { signal })).text).toContain(
+      "Open issues of acme/inner",
     );
-    await new GithubReader({ gh }, one).read("pr://12", { folders: [], signal });
-    expect(calls()[0]?.[4]).toBe("acme/one");
+    await reader.read("pr://12", { signal });
+    expect(calls().map((args) => args[args.indexOf("--repo") + 1])).toEqual(["acme/inner", "acme/inner", "acme/outer"]);
+    await expect(new GithubReader({ gh }, root).read("issue://3", { signal })).rejects.toThrow("<owner>/<repo>/<n>");
+    await expect(reader.read("pr://12?path=missing", { signal })).rejects.toThrow("<owner>/<repo>/<n>");
+    expect(calls()).toEqual([]);
   });
 
-  // spec: DMN-1222
+  // spec: DMN-1445
   test("<owner>/<repo>/<n> reads any repository; /diff is the diff; the bare scheme lists listLimit open ones", async () => {
     const reader = new GithubReader({ gh, listLimit: 5 });
-    expect(await reader.read("pr://acme/lib/3/diff", { folders: [], signal })).toEqual({
+    expect(await reader.read("pr://acme/lib/3/diff?path=missing", { signal })).toEqual({
       text: "diff --git a/x b/x\n",
       contentType: "text/plain",
     });
     expect(calls()).toEqual([["pr", "diff", "3", "--repo", "acme/lib"]]);
-    expect((await reader.read("issue://acme/lib", { folders: [], signal })).text).toBe(
+    expect((await reader.read("issue://acme/lib", { signal })).text).toBe(
       "# Open issues of acme/lib\n\n- issue://acme/lib/4: Crash (@ada, 2026-11-05)\n",
     );
     expect(calls()).toEqual([
@@ -167,9 +177,9 @@ describe("github reads", () => {
     ]);
   });
 
-  // spec: DMN-1222
+  // spec: DMN-1445
   test("a failing gh fails the read with its error output; malformed URIs name the forms", async () => {
-    await expect(new GithubReader({ gh }).read("issue://acme/lib/9", { folders: [], signal })).rejects.toThrow(
+    await expect(new GithubReader({ gh }).read("issue://acme/lib/9", { signal })).rejects.toThrow(
       `${gh} issue view failed: could not resolve to an issue`,
     );
     expect(() => parseTarget("acme/9", true)).toThrow(

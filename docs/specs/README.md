@@ -72,7 +72,9 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   `install.sh` in new rows), AGT-402 (the todo reminder also came while the agent's subagents ran), AGT-341 (every
   top-level folder's `AGENTS.md` loaded by default; now only the workspace's, the agent reading a folder's own before
   working there), UI-911 and UI-1074 (pi's estimated token counts shown as exact ones), DMN-089 (a relative path the
-  workspace folder lacked looked up in its top-level git working trees).
+  workspace folder lacked looked up in its top-level git working trees), DMN-092 (file search limited Git inventory to
+  the workspace and top-level folders), DMN-1442 (file repository names preferred top-level links), and DMN-1222
+  (short GitHub URIs inferred a repository from top-level folders).
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,

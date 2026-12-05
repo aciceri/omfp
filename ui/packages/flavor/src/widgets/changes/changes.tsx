@@ -1,9 +1,8 @@
 /**
  * `omfp:changes` (UI-080): the git repositories of the current workspace, each with its branch, ahead/behind and
- * changed files with +/− counts; a file expands to its diff. It runs git itself through `useJob` (`git.ts`): one
- * status job per folder where a repository may be — the workspace folder itself (UI-341) and each of its top-level
- * folders (`Workspace.folders`) — that prints nothing for a folder that is not the top of a git working tree, and one
- * job per expanded file printing its patch. The clean repositories other than the workspace folder's are one
+ * changed files with +/− counts; a file expands to its diff. It discovers roots with `workspaces.git_roots` unless
+ * given a repository path (UI-1254), then runs Git through `useJob` (`git.ts`): one job per root for its status and one
+ * per expanded file for its patch. The clean repositories other than the workspace folder's (UI-341) are one
  * collapsed group at the bottom (UI-342); a repository's head is one line (UI-343). A mount shows the stored jobs'
  * last output; the refresh button and the end of each `edit`, `write` or `bash` run of the selected thread run the
  * status jobs again, and an expanded file's diff is read again once its repository's status is newer than it.
@@ -38,7 +37,7 @@ import {
 
 const text = strings.shell.changes;
 
-/** `{ repo? }`: only that repository of the workspace (by folder name); every repository without it. */
+/** `{ repo? }`: only that workspace-relative repository path; discover working trees without it. */
 export function ChangesWidget({ repo }: WidgetProps): ReactNode {
   const workspaceId = useCurrentWorkspaceId();
   if (workspaceId === undefined) {
@@ -55,10 +54,18 @@ type Found = ReadonlyMap<string, ChangesRepo | null>;
 
 function Changes({ workspaceId, only }: { workspaceId: string; only: string | undefined }): ReactNode {
   const { workspace } = useWorkspace(workspaceId);
+  const {
+    data: roots,
+    error,
+    refreshing,
+    refresh: discover,
+  } = useCall("workspaces.git_roots", only === undefined ? { workspaceId } : null);
   const runs = useChangeRuns();
-  // Each increment runs the status jobs again.
   const [refreshes, setRefreshes] = useState(0);
-  const refresh = useCallback(() => setRefreshes((count) => count + 1), []);
+  const refresh = useCallback(() => {
+    if (only === undefined) discover();
+    setRefreshes((count) => count + 1);
+  }, [discover, only]);
 
   const seenRuns = useRef(runs);
   useEffect(() => {
@@ -68,7 +75,11 @@ function Changes({ workspaceId, only }: { workspaceId: string; only: string | un
     }
   }, [runs, refresh]);
 
-  const candidates = useMemo(() => (workspace === undefined ? [] : repoCandidates(workspace, only)), [workspace, only]);
+  const path = workspace?.path;
+  const candidates = useMemo(
+    () => (path === undefined ? [] : repoCandidates(path, roots?.paths ?? [], only)),
+    [path, roots, only],
+  );
   const [found, setFound] = useState<Found>(() => new Map());
   const report = useCallback((folder: string, repo: ChangesRepo | null | undefined) => {
     setFound((previous) => {
@@ -92,7 +103,7 @@ function Changes({ workspaceId, only }: { workspaceId: string; only: string | un
       ),
     [candidates, found, only],
   );
-  const searching = candidates.some((candidate) => !found.has(candidate.folder));
+  const searching = refreshing || candidates.some((candidate) => !found.has(candidate.folder));
 
   return (
     <section className="omfp-changes" data-testid="changes" aria-label={text.label}>
@@ -107,11 +118,16 @@ function Changes({ workspaceId, only }: { workspaceId: string; only: string | un
       {candidates.map((candidate) => (
         <StatusJob key={candidate.folder} candidate={candidate} refreshes={refreshes} report={report} />
       ))}
+      {error !== undefined && (
+        <p className="omfp-changes__empty" role="alert">
+          {text.discoveryFailed(error instanceof Error ? error.message : String(error))}
+        </p>
+      )}
       {sections.listed.length === 0 && sections.clean.length === 0 ? (
         searching ? (
           <p className="omfp-changes__empty">{text.searching}</p>
         ) : (
-          <EmptyState icon="folder-git-2" title={text.noRepos} data-testid="changes-no-repo" />
+          error === undefined && <EmptyState icon="folder-git-2" title={text.noRepos} data-testid="changes-no-repo" />
         )
       ) : (
         <>

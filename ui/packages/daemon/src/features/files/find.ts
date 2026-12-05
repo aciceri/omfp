@@ -1,19 +1,20 @@
 /**
- * Finding files of a workspace by a bare or partial name (DMN-092): `theme.ts` or `src/theme.ts` when the path as
- * given does not exist, or a fuzzy subsequence. The files are those git lists in the git working trees among the
- * workspace folder and its top-level folders (tracked, plus untracked ones not ignored) and the other files of the
- * folder; files a thread's tool cards name rank first among candidates that match alike.
+ * Finding files of a workspace by a bare or partial name (DMN-1444): `theme.ts` or `src/theme.ts` when the path as
+ * given does not exist, or a fuzzy subsequence. Each working tree supplies its inventory through Git; plain
+ * directories are walked. Files a thread's tool cards name rank first among candidates that match alike.
  */
 
-import { existsSync, realpathSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { realpathSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { ThreadState } from "@omfp/core";
 import type { FileCandidate, FileCandidates, FileMatch } from "@omfp/protocol";
-import { topLevelFolders } from "../../kernel/workspaces.ts";
 import { resolve } from "./files.ts";
 import { listFiles } from "./git.ts";
 import { checkAll, TopN } from "./select.ts";
+import { plainFileBatches, WorkspaceTreeCache } from "./trees.ts";
+
+const treeCache = new WorkspaceTreeCache();
 
 /** At most this many candidates are returned. */
 export const MAX_CANDIDATES = 50;
@@ -44,28 +45,6 @@ function fuzzyMatches(query: string, path: string): boolean {
     at += letter.length;
   }
   return true;
-}
-
-/**
- * The non-hidden files of `dir` (relative to it, `/`-separated), with those of its subfolders when `deep`; links
- * inside `dir` are not followed (a link is listed as a file).
- */
-async function folderFiles(dir: string, deep: boolean): Promise<string[]> {
-  const files: string[] = [];
-  const pending = [""];
-  for (let relative = pending.pop(); relative !== undefined; relative = pending.pop()) {
-    const entries = await readdir(join(dir, relative), { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
-      const path = relative === "" ? entry.name : `${relative}/${entry.name}`;
-      if (entry.isDirectory()) {
-        if (deep) pending.push(path);
-      } else {
-        files.push(path);
-      }
-    }
-  }
-  return files;
 }
 
 /** `path:50-80`, `path:raw:5` (read selectors) without the selector. */
@@ -178,7 +157,11 @@ function canonical(path: string): string | undefined {
  * Mentioned paths as paths relative to the workspace folder: relative ones as they are, absolute ones inside the folder
  * or inside a top-level folder's target (`<folder>/<rest>`); others dropped.
  */
-function mentionedIn(folder: string, folders: { name: string; path: string }[], mentioned: Set<string>): Set<string> {
+function mentionedIn(
+  folder: string,
+  folders: readonly { name: string; path: string }[],
+  mentioned: Set<string>,
+): Set<string> {
   const roots = [folder, canonical(folder)].filter((root): root is string => root !== undefined);
   const targets = folders.flatMap(({ name, path }) => {
     const target = canonical(path);
@@ -206,15 +189,37 @@ function mentionedIn(folder: string, folders: { name: string; path: string }[], 
   return found;
 }
 
-/** The files git lists in the working tree `dir`, as `prefix` + their path, named `name`; `undefined` for no tree. */
-async function listedByGit(dir: string, name: string, prefix: string): Promise<Listed[] | undefined> {
-  if (!existsSync(join(dir, ".git"))) return undefined;
-  const files = await listFiles(dir);
-  return files?.map((inside) => ({ path: `${prefix}${inside}`, repo: { name, inside } }));
+/** The nearest Git inventory scope containing this directory, if any. */
+function gitScope(path: string, scopes: ReadonlySet<string>): string | undefined {
+  for (let dir = path; ; dir = dirname(dir)) {
+    if (scopes.has(dir)) return dir;
+    if (dir === ".") return undefined;
+  }
+}
+
+/** Read each tree's current Git inventory and walk only the plain parts of the workspace. The nearest tree owns its
+ * paths, so an enclosing tree's index cannot reintroduce a nested tree's ignored files. */
+async function inventory(folder: string, cache: WorkspaceTreeCache) {
+  const { entries, links } = await cache.get(folder);
+  const scopes = new Set(entries.map(({ path }) => path));
+  const listed: Listed[] = [];
+  for (const { path, dir, tree, fromRoot } of entries) {
+    const name = basename(tree);
+    for (const file of (await listFiles(dir)) ?? []) {
+      const shown = path === "." ? file : `${path}/${file}`;
+      if (gitScope(dirname(shown), scopes) === path) {
+        listed.push({ path: shown, repo: { name, inside: join(fromRoot, file) } });
+      }
+    }
+  }
+  for await (const files of plainFileBatches(folder, scopes)) {
+    for (const path of files) listed.push({ path });
+  }
+  return { listed, links };
 }
 
 /**
- * The files of the workspace `folder` that `query` names (DMN-092), best first: the exact path (relative to the
+ * The files of the workspace `folder` that `query` names (DMN-1444), best first: the exact path (relative to the
  * folder or to a git working tree), then paths ending with the query, then files with its name, then (with `fuzzy`)
  * case-insensitive subsequences, whitespace ignored (an empty query lists files); among equal matches, files in
  * `mentioned` first, then shallower paths. At most {@link MAX_CANDIDATES}. Strict lookup resolves the query as a path
@@ -225,6 +230,7 @@ export async function findFile(
   rawQuery: string,
   mentioned: Set<string>,
   fuzzy: boolean,
+  cache = treeCache,
 ): Promise<FileCandidates> {
   let query = rawQuery.trim();
   if (!fuzzy) {
@@ -233,20 +239,8 @@ export async function findFile(
     query = relativeText(resolved.inside);
   }
   const fuzzyQuery = fuzzy ? query.replace(/\s+/g, "").toLowerCase() : undefined;
-  const folders = topLevelFolders(folder);
-  // The workspace folder as a working tree lists its folders' files too, except those of nested working trees.
-  const own = await listedByGit(folder, basename(canonical(folder) ?? folder), "");
-  const listed: Listed[] = own ?? (await folderFiles(folder, false)).map((path) => ({ path }));
-  for (const top of folders) {
-    const prefix = `${top.name}/`;
-    const files = await listedByGit(top.path, top.name, prefix);
-    if (files !== undefined) {
-      listed.push(...files);
-    } else if (own === undefined) {
-      for (const rest of await folderFiles(top.path, true)) listed.push({ path: `${prefix}${rest}` });
-    }
-  }
-  const mentionedPaths = mentionedIn(folder, folders, mentioned);
+  const { listed, links } = await inventory(folder, cache);
+  const mentionedPaths = mentionedIn(folder, links, mentioned);
   // Files listed but gone (a tracked file deleted from the working tree) are learned while picking the best ones.
   const missing = new Set<string>();
   for (;;) {

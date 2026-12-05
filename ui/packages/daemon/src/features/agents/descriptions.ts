@@ -15,9 +15,11 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "workspaces.update": "Renames a workspace.",
   "workspaces.remove": "Removes a workspace without threads and its folder (links unlinked, never followed).",
   "workspaces.rescan": "Lists the workspace folder's top-level folders again.",
-  "workspaces.read_file": "A file of a workspace with its hash and `HEAD` text (DMN-1442).",
+  "workspaces.read_file": "A file of a workspace with its hash and `HEAD` text (DMN-1443).",
   "workspaces.find_file":
-    "Files across the workspace folder and its git working trees: strict name/path lookup or fuzzy path search (DMN-092).",
+    "Files across the workspace folder and its git working trees: strict name/path lookup or fuzzy path search (DMN-1444).",
+  "workspaces.git_roots":
+    "Workspace-relative paths of the workspace's git working trees, found up to six levels deep (DMN-1446).",
   "workspaces.write_file": "Writes a file of a workspace unless it changed since it was read (DMN-090).",
   "workspaces.reorder": "Puts a workspace just before another in the left column, or last (PRT-170, DMN-281).",
   "threads.create":

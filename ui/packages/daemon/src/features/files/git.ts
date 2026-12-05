@@ -1,8 +1,8 @@
 /**
  * The git calls of the files feature, over the `git` executable in machine formats (no colors, pagers or path quoting
- * from the user's configuration): the top of the working tree holding a folder, a file's blob at `HEAD` (DMN-1442,
+ * from the user's configuration): the top of the working tree holding a folder, a file's blob at `HEAD` (DMN-1443,
  * DMN-255), read as a stream (a blob may be any size: hashed and kept only up to a cap, never held whole), and the
- * files a working tree lists (DMN-092). The environment's `GIT_DIR`-like variables are dropped, so a daemon started
+ * files a working tree lists (DMN-1444). The environment's `GIT_DIR`-like variables are dropped, so a daemon started
  * from a git hook still asks about the folder it names.
  */
 
@@ -11,7 +11,8 @@ import { createHash } from "node:crypto";
 /** Variables that would point git at another repository than the folder's. */
 const REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"];
 
-function gitEnv(): Record<string, string> {
+/** The environment for Git reads of a path without repository overrides. */
+export function gitEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && !REPOSITORY_VARIABLES.includes(key)) env[key] = value;

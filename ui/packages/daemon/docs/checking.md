@@ -9,6 +9,8 @@ agent calls with `omfp_call` (`workspaceId` defaults to your workspace):
    `<file>(<line>,<column>): error …`; loads the init files in a throwaway host (what fails, what they declare); and
    renders every widget the workspace declares, then every live widget (a `views.mount` code mount, named
    `mount <id>`), out of sight in the most recently focused window showing it, with each one's errors.
+   If no window shows the workspace, the report keeps the static checks and any completed renders, and explains
+   once why the remaining renders were skipped.
    `windows.check_widget { widget }` renders one widget; it also warns about native form controls. It resolves the
    name as the window does: the workspace's widget first, then one the user's init file declares. Without
    `workspaceId` it checks in the most recently focused window (or `windowId`), with or without a workspace: that is

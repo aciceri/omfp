@@ -30,6 +30,8 @@ The version's section is also the source of the GitHub release notes.
 ### Fixed
 
 - The header's context meter is back: `thread.state` reports the session's context usage again.
+- `workspaces.check` still reports type-check and init dry-run results when no window shows the workspace. It skips
+  widget rendering with one diagnostic, keeping completed renders if the last matching window closes mid-check.
 - On Linux, an agent command killed under memory pressure no longer stops the daemon's systemd service or desktop
   scope. Agent shell commands are preferred over the daemon by the kernel's OOM killer.
 - Reloading init files no longer restarts unchanged job services or services with description-only edits. Declared

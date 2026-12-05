@@ -15,8 +15,8 @@
  *    terminated after loading), so a throw or a bad declaration shows without touching the live host: what failed to
  *    load and what the files declare. The dry run's `kernel.call` is refused.
  * 3. Widgets: every widget the live registry declares, then the live widgets (`views.mount` code, named by their mount
- *    id, and `widgets.copy`), rendered out of sight in the user's most recently focused window (`windows.check_widget`),
- *    when a window is open (DMN-1431..DMN-1433).
+ *    id, and `widgets.copy`), rendered out of sight through `windows.check_widget` (DMN-1431..DMN-1433).
+ *    Without a window showing the workspace, skip any remaining renders once (AGT-522, AGT-523).
  *
  * The kit's stylesheet imports type-check through its `css.d.ts`, which its entry references (DMN-1430).
  */
@@ -38,11 +38,13 @@ import type { WorkspaceRuntime } from "../../kernel/workspaces.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { Host } from "../../supervisor.ts";
 import { hubOf } from "../views/hub.ts";
+import { windowReportsOf } from "../views/windows.ts";
 
 /** How long the type-check may take. */
 const TYPECHECK_MS = 60_000;
 /** How long a window may take to render one widget out of sight. */
 const RENDER_MS = 10_000;
+const RENDER_SKIPPED = "Render skipped: no window shows this workspace.";
 
 /** The init files a workspace host loads, in load order. */
 function initFiles(k: KernelContext, workspace: WorkspaceRuntime): string[] {
@@ -349,11 +351,13 @@ async function renderWidgets(k: KernelContext, workspace: WorkspaceRuntime, call
   if (widgets.length === 0) {
     return "The live workspace declares no widget and mounts none (reload its init files after changing them: `workspaces.reload_init`).";
   }
-  if (!k.methods.has("windows.check_widget") || k.windows.connections().length === 0) {
-    return `No omfp window is open to render ${widgets.map((widget) => widget.label).join(", ")}; the user sees them once they open omfp.`;
-  }
+  const windows = windowReportsOf(k);
   const lines: string[] = [];
   for (const widget of widgets) {
+    if (!windows.hasWorkspaceWindow(workspace.id)) {
+      lines.push(RENDER_SKIPPED);
+      break;
+    }
     try {
       const checked = (await Promise.race([
         k.methods.call("windows.check_widget", { workspaceId: workspace.id, widget: widget.name }, call),
@@ -368,6 +372,11 @@ async function renderWidgets(k: KernelContext, workspace: WorkspaceRuntime, call
         ...problems.map((problem) => `  - ${problem.split("\n").join("\n    ")}`),
       );
     } catch (error) {
+      // A window that closes with a render in flight rejects its request with not_found.
+      if (error instanceof RpcFailure && error.code === "not_found" && !windows.hasWorkspaceWindow(workspace.id)) {
+        lines.push(RENDER_SKIPPED);
+        break;
+      }
       lines.push(`- ${widget.label}: not rendered: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

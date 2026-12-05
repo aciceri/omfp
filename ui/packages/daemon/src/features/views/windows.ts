@@ -25,7 +25,7 @@ import type {
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import { RpcFailure } from "../../rpc.ts";
-import type { ViewsHub } from "./hub.ts";
+import { hubOf, type ViewsHub } from "./hub.ts";
 
 /** How long a window has to run a command (DMN-206). */
 const RUN_TIMEOUT_MS = 5_000;
@@ -161,6 +161,18 @@ function full(window: Window): WindowState {
   };
 }
 
+const REPORTS = new WeakMap<KernelContext, WindowReports>();
+
+/** The reports shared by the widget methods and workspace checks. */
+export function windowReportsOf(k: KernelContext): WindowReports {
+  let reports = REPORTS.get(k);
+  if (reports === undefined) {
+    reports = new WindowReports(k, hubOf(k));
+    REPORTS.set(k, reports);
+  }
+  return reports;
+}
+
 /** Every window that reported. */
 export class WindowReports {
   readonly #windows = new Map<number, Window>();
@@ -197,6 +209,15 @@ export class WindowReports {
     return [...this.#windows.values()].sort((a, b) => b.focusedAt - a.focusedAt || b.id - a.id);
   }
 
+  #focusedWindow(workspaceId: string | null | undefined): Window | undefined {
+    return this.#byFocus().find((window) => shows(window, workspaceId));
+  }
+
+  /** Whether a `windows.check_widget` scoped to this workspace has an eligible window. */
+  hasWorkspaceWindow(workspaceId: string): boolean {
+    return this.#focusedWindow(workspaceId) !== undefined;
+  }
+
   /** Window `id`, else the most recently focused window showing `workspaceId` (any window without one). */
   #pick(id: number | null | undefined, workspaceId: string | null | undefined): Window {
     if (id !== undefined && id !== null) {
@@ -205,12 +226,11 @@ export class WindowReports {
         throw new RpcFailure("not_found", `no omfp window ${id}: windows.list names the open ones`);
       return window;
     }
-    const windows = this.#byFocus();
-    const found = windows.find((window) => shows(window, workspaceId));
+    const found = this.#focusedWindow(workspaceId);
     if (found !== undefined) return found;
     throw new RpcFailure(
       "not_found",
-      workspaceId !== undefined && workspaceId !== null && windows.length > 0
+      workspaceId !== undefined && workspaceId !== null && this.#windows.size > 0
         ? `no omfp window shows workspace ${workspaceId}; windows.list names the open ones and what they show`
         : "no omfp window is open",
     );

@@ -57,9 +57,7 @@ test("a workspace inside a tree searches only its portion of Git's inventory", a
   repository(tree, { "area/src/file.ts": "", "elsewhere.txt": "", ".gitignore": "*.log\n" });
   writeFiles(tree, { "area/src/ignored.log": "" });
   const found = await findFile(join(tree, "area"), "area/src/file.ts", new Set(), false);
-  expect(found.candidates).toEqual([
-    { path: "src/file.ts", repo: basename(tree), match: "exact", mentioned: false },
-  ]);
+  expect(found.candidates).toEqual([{ path: "src/file.ts", repo: basename(tree), match: "exact", mentioned: false }]);
   const all = await findFile(join(tree, "area"), "", new Set(), true);
   expect(all.candidates.map(({ path }) => path)).toEqual(["src/file.ts"]);
 });

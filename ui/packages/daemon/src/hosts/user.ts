@@ -48,21 +48,14 @@ serveHost<UserInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.onNotice(HostNotices.agentCall, (payload) => emitAgentCall(root, payload as AgentCall));
   endpoint.onNotice(HostNotices.lifecycle, (payload) => emitLifecycle(root, payload as HostLifecycle));
   endpoint.onNotice(HostNotices.threadEvent, (payload) => threads.deliver(payload as ThreadEventOf));
-  const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), [init.userInit], false);
-  const load = async (): Promise<WorkspaceReady> => {
-    const ready = await initFiles.load();
-    declarations.setErrors(ready.errors);
-    return ready;
-  };
+  const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), declarations, [init.userInit], false);
   endpoint.handle(WorkspaceMethods.call, (params) => {
     const { method, params: args, caller } = params as MethodCall;
     const handler = declarations.method(method);
     if (!handler) throw new RpcFailure("not_found", `no method ${method}`);
     return handler(args, caller);
   });
-  endpoint.handle(WorkspaceMethods.reload, load);
+  endpoint.handle(WorkspaceMethods.reload, () => initFiles.load());
   endpoint.handle(WorkspaceMethods.stopping, () => emitStopping(root));
-  const ready = await load();
-  declarations.publish();
-  return ready;
+  return initFiles.load();
 });

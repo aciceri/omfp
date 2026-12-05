@@ -32,6 +32,8 @@ The version's section is also the source of the GitHub release notes.
 - The header's context meter is back: `thread.state` reports the session's context usage again.
 - On Linux, an agent command killed under memory pressure no longer stops the daemon's systemd service or desktop
   scope. Agent shell commands are preferred over the daemon by the kernel's OOM killer.
+- Reloading init files no longer restarts unchanged job services or services with description-only edits. Declared
+  job runs stopped by omfp record why, and `omfp:jobs` shows the reason.
 
 ## 0.5.0 — 2026-12-04
 

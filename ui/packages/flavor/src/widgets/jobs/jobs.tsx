@@ -1,10 +1,11 @@
 /**
  * `omfp:jobs` (UI-742, UI-743): the jobs a workspace declares (`ctx.jobs.define` in its `.omfp/init.ts`), live from `jobs/<id>` through
- * `useJobs` (AGT-090), one row each — name (its description as tooltip), trigger, action, state and last run — with
- * Run (Start for a stopped or waiting service), Stop while a run runs, and Enable/Disable; an error is a toast. One row
- * at a time expands to its runs (`jobs.runs`, newest first, Load older): a command run to its output (`job/<id>`), a
- * prompt run to its thread; an `OPEN_JOB` request for this workspace expands its job's row and scrolls to it (the
- * left column's job rows send one, UI-741). Refused declarations show their error above the rows, with Open init.ts (UI-1200).
+ * `useJobs` (AGT-090), one row each — name (its description as tooltip), trigger, action, state and last run (with the
+ * stop reason for a killed run, UI-1256). Actions: Run (Start for a stopped or waiting service), Stop while running, and
+ * Enable/Disable; an error is a toast. One row at a time expands to its runs (`jobs.runs`, newest first, Load older):
+ * a command run to its output (`job/<id>`), a prompt run to its thread. An `OPEN_JOB` request for this workspace
+ * expands its job's row and scrolls to it (the left column's job rows send one, UI-741). Refused declarations show
+ * their error above the rows, with Open init.ts (UI-1200).
  */
 
 import type { JobRuns, JobView, RunInfo } from "@omfp/protocol";
@@ -142,6 +143,8 @@ interface RowProps {
 
 function Row({ workspaceId, job, row, now, open, onToggle, run, kill, enable }: RowProps): ReactNode {
   const runsId = useId();
+  const stopReason = row.lastRunStatus === "killed" ? job.lastRun?.reason : undefined;
+  const lastRun = row.lastRun === undefined || !stopReason ? row.lastRun : `${row.lastRun} · ${stopReason}`;
   return (
     <li
       className="omfp-jobs__item"
@@ -171,8 +174,13 @@ function Row({ workspaceId, job, row, now, open, onToggle, run, kill, enable }: 
           <span className="omfp-jobs__action" data-testid="job-action" title={row.action}>
             {row.action}
           </span>
-          <span className="omfp-jobs__last" data-testid="job-last-run" data-status={row.lastRunStatus}>
-            {row.lastRun ?? (row.run === undefined ? text.never : null)}
+          <span
+            className="omfp-jobs__last"
+            data-testid="job-last-run"
+            data-status={row.lastRunStatus}
+            title={stopReason ? lastRun : undefined}
+          >
+            {lastRun ?? (row.run === undefined ? text.never : null)}
           </span>
         </button>
         <div className="omfp-jobs__actions">

@@ -568,7 +568,7 @@ export interface Registry {
   /** Key bindings, by mode and keys. */
   keys: (WorkspaceBinding & { origin: string })[];
   /** Declared jobs, by name, with their defaults filled in; `run`: the job is a function run by the host. */
-  jobs: { name: string; job: JobDefinition; run: boolean; origin: string }[];
+  jobs: { name: string; job: JobDefinition; run: boolean; runHash?: string; origin: string }[];
   /** Modules every window on the workspace loads, by path. */
   windowModules: { path: string; origin: string }[];
   /** The agents' context; `null` when nothing declares one. */

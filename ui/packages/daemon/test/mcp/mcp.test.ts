@@ -2,10 +2,11 @@
 // pi discovers them, and the daemon's own MCP client calling the stdio fixture server for widgets.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ErrorBody, McpCallResult, McpServers, McpTools } from "@omfp/protocol";
-import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon, within } from "../kernel/support.ts";
+import { captureLiveProcess, processesStillLive } from "../fixtures/process-identity.ts";
+import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
 import { FIXTURE, writeMcpConfig } from "./support.ts";
 
 let daemon: TestDaemon;
@@ -155,31 +156,21 @@ test("errors of the daemon's MCP calls", async () => {
 });
 
 // spec: DMN-1095
-test("removing a workspace closes the daemon's connections to its servers", async () => {
-  const listed = resultOf(await socket.request("workspaces.list", {})) as {
-    workspaces: { id: string; path: string }[];
-  };
-  const beta = listed.workspaces.find((workspace) => workspace.path.endsWith("/beta"));
-  const pidFile = join(daemon.dir, "beta-server.pid");
-  writeMcpConfig(beta?.path ?? "", { served: { ...FIXTURE, env: { PID_FILE: pidFile } } });
-  await call<McpTools>("mcp.tools", { workspaceId: beta?.id, server: "served" });
-  const pid = Number(readFileSync(pidFile, "utf8"));
-  const running = () => {
-    try {
-      process.kill(pid, 0);
-      return existsSync(`/proc/${pid}`) && !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-    } catch {
-      return false;
-    }
-  };
-  expect(running()).toBe(true);
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")(
+  "removing a workspace closes the daemon's connections to its servers",
+  async () => {
+    const listed = resultOf(await socket.request("workspaces.list", {})) as {
+      workspaces: { id: string; path: string }[];
+    };
+    const beta = listed.workspaces.find((workspace) => workspace.path.endsWith("/beta"));
+    const pidFile = join(daemon.dir, "beta-server.pid");
+    writeMcpConfig(beta?.path ?? "", { served: { ...FIXTURE, env: { PID_FILE: pidFile } } });
+    await call<McpTools>("mcp.tools", { workspaceId: beta?.id, server: "served" });
+    const server = captureLiveProcess(Number(readFileSync(pidFile, "utf8")));
 
-  await call("workspaces.remove", { workspaceId: beta?.id });
+    await call("workspaces.remove", { workspaceId: beta?.id });
 
-  await within(
-    "the server to exit",
-    (async () => {
-      while (running()) await Bun.sleep(10);
-    })(),
-  );
-});
+    expect(await processesStillLive([server])).toEqual([]);
+  },
+);

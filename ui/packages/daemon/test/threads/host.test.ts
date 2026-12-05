@@ -10,6 +10,7 @@ import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
 import { CRASH_RESUME_NOTICE, RESUME_NOTICE } from "../../src/features/threads/interrupted.ts";
 import type { DaemonOptions } from "../../src/index.ts";
+import { captureLiveProcess, isSameLiveProcess, processesStillLive } from "../fixtures/process-identity.ts";
 import { type TestDaemon, until } from "../kernel/support.ts";
 import { SLOW_SUMMARY } from "./faux-ops.ts";
 import { cleanup, client, started, workspaceIds } from "./support.ts";
@@ -508,39 +509,24 @@ test("a shell command outlasting the host's call deadline still answers with its
   );
 });
 
-/** The start time of a non-zombie Linux process, in clock ticks since boot. */
-function liveProcessStartTime(stat: string): string | undefined {
-  // Field 2 (comm) can contain spaces and right parentheses; field 3 (state) starts after the last ')'.
-  const endOfComm = stat.lastIndexOf(") ");
-  const [state, ...fields] = stat
-    .slice(endOfComm + 2)
-    .trimEnd()
-    .split(" ");
-  const startTime = fields[18]; // Field 22, after fields 1–3 and 18 intervening fields.
-  if (endOfComm === -1 || !state || startTime === undefined || !/^\d+$/.test(startTime)) {
-    throw new Error("malformed /proc process stat");
-  }
-  return state === "Z" ? undefined : startTime;
-}
-
-function readLiveProcessStartTime(pid: number): string | undefined {
-  try {
-    return liveProcessStartTime(readFileSync(`/proc/${pid}/stat`, "utf8"));
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === "ENOENT" || code === "ESRCH") return undefined; // Reaped during the read.
-    throw error;
-  }
-}
-
 // spec: DMN-1066
-test("the shell exit check distinguishes a recycled PID and a zombie from the original live shell", () => {
+test("the process exit check distinguishes a recycled PID and a zombie from the original live process", () => {
   // Same PID throughout, with a command name that includes a space, closing parenthesis and newline.
-  const stat = (state: string, startTime: string) => `123 (shell) name\n) ${state} ${"0 ".repeat(18)}${startTime} 0\n`;
-  expect(liveProcessStartTime(stat("S", "12345"))).toBe("12345");
-  expect(liveProcessStartTime(stat("R", "12345"))).toBe("12345");
-  expect(liveProcessStartTime(stat("R", "12346"))).toBe("12346");
-  expect(liveProcessStartTime(stat("Z", "12345"))).toBeUndefined();
+  const stat = (state: string, startTime: string): string =>
+    `123 (shell) name\n) ${state} ${"0 ".repeat(18)}${startTime} 0\n`;
+  let record = stat("S", "12345");
+  const readStat = (pid: number) => {
+    expect(pid).toBe(123);
+    return record;
+  };
+  const original = captureLiveProcess(123, readStat);
+  expect(original).toEqual({ pid: 123, startTime: "12345" });
+  record = stat("R", "12345");
+  expect(isSameLiveProcess(original, readStat)).toBe(true);
+  record = stat("R", "12346");
+  expect(isSameLiveProcess(original, readStat)).toBe(false);
+  record = stat("Z", "12345");
+  expect(isSameLiveProcess(original, readStat)).toBe(false);
 });
 
 // spec: DMN-1066
@@ -564,18 +550,10 @@ test.skipIf(process.platform !== "linux")("stopping or deleting a thread ends it
       await Bun.sleep(20);
     }
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("shell did not report its PID");
-    const startTime = readLiveProcessStartTime(pid);
-    if (startTime === undefined) throw new Error("shell was not running before stopping the thread");
+    const shell = captureLiveProcess(pid);
 
     await user.call(method, { threadId: thread.id });
-    // A reaped shell's PID can be assigned to an unrelated process with a different start time.
-    const deadline = Date.now() + 5_000;
-    let alive = readLiveProcessStartTime(pid) === startTime;
-    while (alive && Date.now() < deadline) {
-      await Bun.sleep(20);
-      alive = readLiveProcessStartTime(pid) === startTime;
-    }
-    expect(alive).toBe(false);
+    expect(await processesStillLive([shell])).toEqual([]);
   }
 });
 

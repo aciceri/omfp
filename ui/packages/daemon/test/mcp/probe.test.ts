@@ -2,10 +2,11 @@
 // workspace with its config, stdio and Streamable HTTP alike (a loopback server), and reports what it answered.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ErrorBody, McpServer, McpServers } from "@omfp/protocol";
-import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon, within } from "../kernel/support.ts";
+import { type ProcessIdentity, processesStillLive } from "../fixtures/process-identity.ts";
+import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
 import { FIXTURE, writeMcpConfig } from "./support.ts";
 
 interface RpcRequest {
@@ -47,7 +48,7 @@ let daemon: TestDaemon;
 let socket: RawSocket;
 let server: ReturnType<typeof Bun.serve>;
 let workspaceId: string;
-let pidFile: string;
+let identityFile: string;
 
 beforeAll(async () => {
   server = httpServer();
@@ -58,9 +59,9 @@ beforeAll(async () => {
   };
   const alpha = listed.workspaces.find((workspace) => workspace.path.endsWith("/alpha"));
   workspaceId = alpha?.id ?? "";
-  pidFile = join(daemon.dir, "probed.pid");
+  identityFile = join(daemon.dir, "probed-process.json");
   writeMcpConfig(alpha?.path ?? "", {
-    fixture: { ...FIXTURE, env: { PID_FILE: pidFile } },
+    fixture: process.platform === "linux" ? { ...FIXTURE, env: { PROCESS_IDENTITY_FILE: identityFile } } : FIXTURE,
     crash: { ...FIXTURE, env: { FIXTURE_MODE: "crash" } },
     silent: { ...FIXTURE, env: { FIXTURE_MODE: "silent" } },
     missing: { command: join(daemon.dir, "no-such-program") },
@@ -88,15 +89,6 @@ async function failure(method: string, params: unknown): Promise<ErrorBody> {
 
 function byName(listing: McpServers): Record<string, McpServer> {
   return Object.fromEntries(listing.servers.map((found) => [found.name, found]));
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return existsSync(`/proc/${pid}`) && !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-  } catch {
-    return false;
-  }
 }
 
 // spec: PRT-500, DMN-1341
@@ -128,15 +120,14 @@ test("mcp.test starts every enabled server and reports its tools, or why it fail
 }, 20_000);
 
 // spec: DMN-1341
-test("a tested server's process is stopped once the test answered", async () => {
-  await call<McpServers>("mcp.test", { workspaceId, name: "fixture" });
-  const pid = Number(readFileSync(pidFile, "utf8"));
-  await within(
-    "the tested server to exit",
-    (async () => {
-      while (alive(pid)) await Bun.sleep(10);
-    })(),
-  );
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")("a tested server's process is stopped once the test answered", async () => {
+  rmSync(identityFile, { force: true });
+  const tested = await call<McpServers>("mcp.test", { workspaceId, name: "fixture" });
+  expect(byName(tested).fixture).toMatchObject({ state: "connected", tested: true });
+  // The probe can stop the server before returning, so the fixture captures its identity at startup.
+  const server = JSON.parse(readFileSync(identityFile, "utf8")) as ProcessIdentity;
+  expect(await processesStillLive([server])).toEqual([]);
 });
 
 // spec: PRT-500

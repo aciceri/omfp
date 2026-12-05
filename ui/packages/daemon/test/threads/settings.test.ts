@@ -454,7 +454,7 @@ test("threads, daemon and ui values are checked key by key; null restores a defa
     "`threads.autoResumeCrashWindowMinutes` must be a whole number from 1",
   );
   expect(() => checkSettings({ threads: { resume: true } })).toThrow(
-    "unknown key `threads.resume`: it takes autoResume, autoResumeCrashLimit, autoResumeCrashWindowMinutes",
+    "unknown key `threads.resume`: it takes autoResume, autoResumeCrashLimit, autoResumeCrashWindowMinutes, prewarm",
   );
   expect(() => checkSettings({ threads: [] })).toThrow("`threads` must be an object");
   expect(
@@ -474,6 +474,17 @@ test("threads, daemon and ui values are checked key by key; null restores a defa
   expect(checkSettings({ daemon: { terminalHangUpGraceMs: 0 } })).toEqual({ daemon: { terminalHangUpGraceMs: 0 } });
   expect(() => checkSettings({ ui: { showXdevNotices: "no" } })).toThrow("`ui.showXdevNotices` must be true or false");
   expect(() => checkSettings({ agents: { depth: 2 } })).toThrow("unknown key `agents.depth`");
+});
+
+// spec: DMN-1447
+test("threads.prewarm takes only 0, 1 or null, which deletes an earlier declaration", () => {
+  const on = checkSettings({ threads: { prewarm: 1 } });
+  expect(on.threads?.prewarm).toBe(1);
+  expect(checkSettings({ threads: { prewarm: 0 } }).threads?.prewarm).toBe(0);
+  expect(mergeSettings(on, checkSettings({ threads: { prewarm: null } })).threads?.prewarm).toBeUndefined();
+  for (const prewarm of [-1, 0.5, 2, "1", true]) {
+    expect(() => checkSettings({ threads: { prewarm } })).toThrow("`threads.prewarm` must be 0 or 1");
+  }
 });
 
 /** The `host settings` replies of the fake thread `threadId`, parsed, once `done` holds for them. */

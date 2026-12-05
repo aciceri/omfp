@@ -36,7 +36,7 @@ ctx.plugin(flavor, {
 | --- | --- | --- |
 | `layout` | The default view (header over the `main` tabs with the chat, the `side` tabs with `omfp:canvas`) and the shell's slots: the threads column (`left: "omfp:threads"`), the mode line's view tabs (`modeLine: "omfp:views"`), the phone's area bar (`phoneBar: "omfp:areas"`), the chat's dial of your messages (`transcriptRail: "omfp:rail"`). | `view` (a layout, `false`: none), `title`, `slots` (per slot a reference or `false`) |
 | `keys` | Vim-style moves (`j`/`k`, `g g`, `Ctrl-d`…), the `Space` leader and its groups, `] v`/`[ v`, `Alt-…` chords, readline keys in the composer: the "Flavor bindings" of omfp://keymap. | |
-| `settings` | omfp's own look: `ui.skin: "crush"`, `ui.theme: "synth"` (the core's are `boring` and `graphite`); `threads.autoResume: true`: interrupted turns resume by themselves (the core's is `false`, omfp://docs/settings). | |
+| `settings` | omfp's own look: `ui.skin: "crush"`, `ui.theme: "synth"` (the core's are `boring` and `graphite`); `threads.autoResume: true`: interrupted turns resume by themselves (the core's is `false`, omfp://docs/settings); `threads.prewarm: 1`: one spare thread worker kept loaded (the core's is off). | |
 | `widgets` | The ready widgets as `omfp:<name>` (omfp://docs/builtins): activity, background, canvas, changes, debug, jobs, mcp, rail, terminal, todos, tree, web, workspace. | `exclude` (names) |
 | `web` | `https://` and `http://` for agents' `read`: a page as Markdown (omfp://docs/uris). | `private`, `timeoutMs`, `maxBytes`, `maxRedirects`, `cacheSize`, `cacheTtlMs`, `userAgent`, `readability` |
 | `github` | `pr://` and `issue://` for agents' `read`, through the user's `gh`. | `gh`, `git`, `remotes`, `hosts`, `timeoutMs`, `listLimit` |

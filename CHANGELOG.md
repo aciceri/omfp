@@ -9,6 +9,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- Faster thread starts and restarts with `ctx.settings({ threads: { prewarm: 1 } })` in the user's `init.ts`: the
+  daemon keeps one spare worker with pi already loaded, but no session open. Off in the core; the default flavor turns
+  it on (`threads: { prewarm: 0 }` turns it off again).
 - `agents.model` and `agents.thinkingLevel` in `ctx.settings` set the model (`"<provider>/<id>"`) and thinking level
   new threads start with, in the user's `init.ts` for every workspace or in a workspace's `.omfp/init.ts` for that
   one. A thread keeps what it was created with; a model or level chosen for the thread itself still wins.

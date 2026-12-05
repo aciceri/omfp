@@ -12,10 +12,12 @@ import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
 import { type KernelCall, KernelMethodsForHosts, type ModelChoice, type ThreadInit } from "../contracts.ts";
+import { HostStandby } from "../host-standby.ts";
 import { narrowTools } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { TelemetryHub } from "../telemetry/hosts.ts";
 import { emitLog, Severity } from "../telemetry/signals.ts";
+import { type DeclaredSettings, mergeSettings } from "../workspace/settings.ts";
 import type {
   CallContext,
   Feature,
@@ -126,11 +128,13 @@ export class Kernel implements KernelContext {
   readonly #hostExitListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #hostStartListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
+  readonly #threadStandby: HostStandby;
   #started = false;
 
   constructor(private readonly config: KernelOptions) {
     this.paths = config.paths;
     this.options = config.daemon;
+    this.#threadStandby = new HostStandby(config.threadHost, config.timing.deadlineMs);
     mkdirSync(join(config.paths.dataDir, "pi-agent"), { recursive: true });
     this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"));
     this.store = this.#store;
@@ -150,6 +154,7 @@ export class Kernel implements KernelContext {
       log: (line) => this.log(line),
       telemetry: this.telemetry,
     });
+    this.user.onChange(() => this.#configureThreadStandby());
     this.#loadWorkspaces(Date.now());
     for (const row of this.#store.threads()) {
       const workspace = this.#workspaces.get(row.workspaceId);
@@ -193,8 +198,19 @@ export class Kernel implements KernelContext {
   start(): void {
     this.#started = true;
     this.user.start();
+    this.#configureThreadStandby();
     // A failed start is logged by the host's `exited` hook.
     for (const workspace of this.#workspaces.values()) workspace.host.start().catch(() => {});
+  }
+
+  /** Applies the user's current declaration, including init reloads and a user host going away (DMN-1447). */
+  #configureThreadStandby(): void {
+    if (!this.#started) return;
+    const settings = this.user.registry.settings.reduce<DeclaredSettings>(
+      (all, { declared }) => mergeSettings(all, declared),
+      {},
+    );
+    void this.#threadStandby.setEnabled(settings.threads?.prewarm === 1);
   }
 
   /**
@@ -205,6 +221,7 @@ export class Kernel implements KernelContext {
    */
   async stop(): Promise<void> {
     this.#started = false;
+    void this.#threadStandby.setEnabled(false);
     await Promise.all([
       this.user.stopping(STOPPING_MS),
       ...[...this.#workspaces.values()].map((workspace) => workspace.stopping(STOPPING_MS)),
@@ -318,6 +335,7 @@ export class Kernel implements KernelContext {
       model: this.config.model,
       entry: this.config.threadHost,
       timing: this.config.timing,
+      standby: this.#threadStandby,
       workspace,
       log: (line) => this.log(line),
       telemetry: this.telemetry,

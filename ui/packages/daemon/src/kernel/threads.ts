@@ -30,6 +30,7 @@ import {
   ThreadMethods,
   ThreadNotices,
 } from "../contracts.ts";
+import type { HostStandby } from "../host-standby.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
@@ -66,6 +67,8 @@ export interface ThreadContext {
   model: ModelChoice | undefined;
   entry: URL | string;
   timing: HostTiming;
+  /** The kernel's opt-in thread worker standby (DMN-1447). */
+  standby: HostStandby;
   workspace: WorkspaceRuntime;
   /** The thread's summary may have changed. */
   changed(thread: ThreadRuntime): void;
@@ -408,6 +411,7 @@ export class ThreadRuntime {
         entry: this.context.entry,
         init,
         ...this.context.timing,
+        standby: this.context.standby,
         telemetry: this.context.telemetry,
       },
       {

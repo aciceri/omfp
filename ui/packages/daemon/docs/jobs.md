@@ -87,6 +87,11 @@ Declared command jobs, background commands and `useJob` alike:
 - **Output**: lines (a line over 64 KiB is cut in pieces); the newest 1 MiB of text is kept, older lines counted in
   `state.dropped`.
 
+On Linux, shell jobs started by agents (`job_start` or agent calls to `jobs.start`), the pi `bash` tool, and
+`thread.bash` raise their shell's `oom_score_adj` to 1000 when permitted. The kernel then prefers those processes
+to the daemon under memory pressure. The daemon's systemd unit and its desktop-launched scope use
+`OOMPolicy=continue` so a killed command does not bring down the entire unit.
+
 ## `useJob` in a widget
 
 `useJob(command, { key? })` → `{ status, lines, stdout, stderr, exitCode, signal, runs, startedAt, endedAt, state,

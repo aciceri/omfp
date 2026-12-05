@@ -26,6 +26,7 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import type { ModelChoice, ThreadReady } from "../contracts.ts";
+import { oomCommandPrefix } from "../oom.ts";
 import { withToolSpans } from "../telemetry/agent.ts";
 import { loadFauxModel } from "./faux.ts";
 import type { ThreadFeature, ThreadHostContext } from "./feature.ts";
@@ -65,7 +66,10 @@ export async function createThreadSession(
   const modelRuntime = await createModelRuntime(init.agentDir);
   const model = await resolveModel(modelRuntime, init.model);
   const { maxDelayMs, ...retry } = init.retry;
+  const shellCommandPrefix = oomCommandPrefix();
   const settingsManager = SettingsManager.inMemory({
+    // pi applies this in both the bash tool and AgentSession.executeBash (thread.bash / !command).
+    ...(shellCommandPrefix === undefined ? {} : { shellCommandPrefix }),
     compaction: init.compaction,
     retry: maxDelayMs === undefined ? retry : { ...retry, maxAgentDelayMs: maxDelayMs },
     // How queued steers and follow-ups go in (DMN-1361, AGT-506).

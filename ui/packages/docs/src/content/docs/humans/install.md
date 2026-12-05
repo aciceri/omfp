@@ -108,3 +108,16 @@ The service runs with the user manager's environment: tools the agents need must
 (`systemctl --user show-environment`; `systemctl --user import-environment PATH` from your session, or `Environment=`
 in the unit). Its log goes to the journal. After an upgrade, `systemctl --user restart omfp` switches to the new
 package; a stop marks the turns it cuts, and their threads offer Resume.
+
+The shipped systemd unit and home-manager module set `OOMPolicy=continue` so the kernel killing an agent command
+under memory pressure does not stop the entire service. On Linux, the desktop and tray also try to put a new daemon
+in its own systemd user scope with that policy, separate from the desktop launcher's app scope. They start it
+directly if the user manager or `systemd-run` is unavailable or scope setup fails. Flatpak and AppImage launches do
+not use this scope.
+
+For session autostart without a service, use `omfp daemon --tray` to opt into the automatic scope. For a headless
+autostart entry on systemd, use:
+
+```sh
+systemd-run --user --scope --collect -p OOMPolicy=continue -- omfp daemon
+```

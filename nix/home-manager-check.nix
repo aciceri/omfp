@@ -64,15 +64,19 @@ in
 assert headless.Service.ExecStart == "${omfp} daemon";
 assert headless.Service.Restart == "on-failure";
 assert headless.Service.KillMode == "mixed";
+assert headless.Service.OOMPolicy == "continue";
 assert headless.Install.WantedBy == [ "default.target" ];
-assert headless.Service.Environment == [ ];
+assert headless.Service.Environment == [ "OMFP_SYSTEMD_SERVICE=1" ];
 assert
   xdg.Service.Environment == [
+    "OMFP_SYSTEMD_SERVICE=1"
     "XDG_DATA_HOME=/xdg/data"
     "XDG_CONFIG_HOME=/xdg/config"
   ];
 assert listening.Service.ExecStart == "${omfp} daemon --listen 127.0.0.1:7421";
 assert tray.Service.ExecStart == "${omfp} daemon --tray --listen 127.0.0.1:7421";
+assert tray.Service.OOMPolicy == "continue";
+assert tray.Service.Environment == [ "OMFP_SYSTEMD_SERVICE=1" ];
 assert tray.Unit.PartOf == [ "graphical-session.target" ];
 assert tray.Install.WantedBy == [ "graphical-session.target" ];
 writeText "omfp-home-manager-unit.json" (

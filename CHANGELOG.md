@@ -30,6 +30,8 @@ The version's section is also the source of the GitHub release notes.
 ### Fixed
 
 - The header's context meter is back: `thread.state` reports the session's context usage again.
+- On Linux, an agent command killed under memory pressure no longer stops the daemon's systemd service or desktop
+  scope. Agent shell commands are preferred over the daemon by the kernel's OOM killer.
 
 ## 0.5.0 — 2026-12-04
 

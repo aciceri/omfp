@@ -60,6 +60,32 @@ async function setup(
   return { daemon, user, workspaceId };
 }
 
+// spec: DMN-1451
+// spec-platform: linux
+test.skipIf(process.platform !== "linux")(
+  "pi bash and thread.bash start with the maximum OOM score adjustment",
+  async () => {
+    const { user, workspaceId } = await setup(undefined, {
+      model: { faux: new URL("../approvals/faux-bash.ts", import.meta.url).pathname },
+    });
+    const command = "IFS= read -r score < /proc/self/oom_score_adj; printf '%s\\n' \"$score\"";
+    const thread = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: command });
+    user.subscribe(threadTopic(thread.id));
+    await until(
+      user,
+      "the bash tool to finish",
+      (model) =>
+        model.thread(thread.id)?.state.settled === true &&
+        transcript(user, thread.id).at(-1)?.startsWith("assistant: ran:") === true,
+    );
+    expect(transcript(user, thread.id).at(-1)).toContain("1000");
+    expect(await user.call("thread.bash", { threadId: thread.id, command })).toMatchObject({
+      exitCode: 0,
+      output: "1000\n",
+    });
+  },
+);
+
 interface TreeNode {
   entry: { id: string; type: string; parentId: string | null; message?: { role: string } };
   children: TreeNode[];

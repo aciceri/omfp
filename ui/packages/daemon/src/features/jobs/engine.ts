@@ -13,6 +13,7 @@ import type { JobEvent, JobInfo, JobLine, JobState, JobStream } from "@omfp/prot
 import type { Span } from "@opentelemetry/api";
 import type { EventLog } from "../../kernel/event-log.ts";
 import { ulid } from "../../kernel/ids.ts";
+import { preferCommandForOom } from "../../oom.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { countError, endSpan, includeContent, instruments, tracer } from "../../telemetry/signals.ts";
 
@@ -343,7 +344,8 @@ export class JobEngine {
     }
     let shell: Bun.Subprocess<"ignore", "pipe", "pipe">;
     try {
-      shell = Bun.spawn(["sh", "-c", spec.command], {
+      const command = spec.startedBy === undefined ? spec.command : preferCommandForOom(spec.command);
+      shell = Bun.spawn(["sh", "-c", command], {
         cwd: spec.folder,
         ...(this.env === undefined ? {} : { env: this.env() }),
         stdin: "ignore",

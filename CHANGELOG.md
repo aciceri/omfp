@@ -13,6 +13,15 @@ The version's section is also the source of the GitHub release notes.
   new threads start with, in the user's `init.ts` for every workspace or in a workspace's `.omfp/init.ts` for that
   one. A thread keeps what it was created with; a model or level chosen for the thread itself still wins.
 
+### Changed
+
+- File search honors Git's file inventory in nested repositories, and file tabs use the working tree's real folder
+  name rather than a workspace link's name. `omfp:changes` discovers roots up to six levels deep; its `repo` prop
+  takes a workspace-relative path (use `.` instead of the workspace folder's name for its own repository).
+- Short `pr://<n>` and `issue://<n>` reads use the tree containing the thread's working directory instead of guessing
+  from top-level folders. In a workspace containing separate projects, add `?path=group/project` or use the explicit
+  `<owner>/<repo>/<n>` form.
+
 ## 0.5.0 — 2026-12-04
 
 ### Added

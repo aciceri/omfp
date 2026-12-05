@@ -61,7 +61,7 @@ async function setup(): Promise<Setup> {
   };
 }
 
-// spec: DMN-1442
+// spec: DMN-1443
 test("read_file answers text with its hash, repository and HEAD side; unchanged while the hashes hold", async () => {
   const { folder, call } = await setup();
   writeFileSync(join(folder, "app/src/main.ts"), "export const a = 2;\n");
@@ -101,7 +101,26 @@ test("read_file answers text with its hash, repository and HEAD side; unchanged 
   });
 });
 
-// spec: DMN-1442
+// spec: DMN-1443
+test("read_file names the physical git root through a workspace link, including nested repositories", async () => {
+  const { test, folder, call } = await setup();
+  const actual = join(test.dir, "actual");
+  repository(actual, { "a.txt": "outer\n" });
+  repository(join(actual, "group/child"), { "b.txt": "inner\n" });
+  symlinkSync(actual, join(folder, "alias"));
+  expect(await call<FileContent>("workspaces.read_file", { path: "alias/a.txt" })).toMatchObject({
+    repo: "actual",
+    head: "outer\n",
+  });
+  expect(await call<FileContent>("workspaces.read_file", { path: "alias/group/child/b.txt" })).toMatchObject({
+    repo: "child",
+    head: "inner\n",
+  });
+  const result = await call<FileCandidates>("workspaces.find_file", { query: "a.txt" });
+  expect(result.candidates).toEqual([{ repo: "actual", path: "alias/a.txt", match: "exact", mentioned: false }]);
+});
+
+// spec: DMN-1443
 test("read_file reads a relative path in the workspace folder only, refuses folders and the missing", async () => {
   const { failure, call } = await setup();
   expect((await call<FileContent>("workspaces.read_file", { path: "app/src/main.ts" })).path).toBe("app/src/main.ts");
@@ -115,7 +134,7 @@ test("read_file reads a relative path in the workspace folder only, refuses fold
   expect(await failure("workspaces.read_file", { path: "." })).toStartWith("bad_request:");
 });
 
-// spec: DMN-1442
+// spec: DMN-1443
 test("read_file tells images and binaries apart and cuts long text at a line end", async () => {
   const { folder, call } = await setup();
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);
@@ -228,7 +247,7 @@ test("write_file refuses an absolute path outside the folder before touching the
   expect(existsSync(target)).toBe(false);
 });
 
-// spec: DMN-092
+// spec: DMN-1444
 test("find_file ranks exact, suffix, basename and fuzzy matches over git and plain folders", async () => {
   const { folder, call } = await setup();
   writeFiles(folder, {
@@ -272,6 +291,47 @@ test("find_file ranks exact, suffix, basename and fuzzy matches over git and pla
       "top.txt",
     ].sort(),
   );
+});
+
+// spec: DMN-1444
+test("find_file uses the innermost tree's inventory, even under an enclosing workspace repo", async () => {
+  const { folder, call } = await setup();
+  repository(folder, { "group/deep/child/ignored.log": "in the outer index\n", "group/outer.txt": "outer\n" });
+  repository(join(folder, "group/deep/child"), { "src/lib.ts": "tracked\n" });
+  repository(join(folder, "group/deep/child/src/more/module"), { "src/inner.ts": "inner\n" });
+  writeFiles(folder, {
+    "group/deep/child/.gitignore": "*.log\n",
+    "group/deep/child/untracked.ts": "untracked\n",
+  });
+  const result = await call<FileCandidates>("workspaces.find_file", { query: "", fuzzy: true });
+  const relevant = result.candidates
+    .filter(({ path }) => path.startsWith("group/"))
+    .map(({ path, repo }) => [path, repo])
+    .sort();
+  expect(relevant).toEqual([
+    ["group/deep/child/.gitignore", "child"],
+    ["group/deep/child/src/lib.ts", "child"],
+    ["group/deep/child/src/more/module/src/inner.ts", "module"],
+    ["group/deep/child/untracked.ts", "child"],
+    ["group/outer.txt", "alpha"],
+  ]);
+});
+
+// spec: DMN-1446
+test("git_roots discovers nested repositories and linked worktrees within its depth limit", async () => {
+  const { test, folder, call } = await setup();
+  repository(folder, { "workspace.txt": "root\n" });
+  mkdirSync(join(folder, "group/deep"), { recursive: true });
+  git(join(folder, "app"), "worktree", "add", "-qb", "feature", join(folder, "group/deep/worktree"));
+  repository(join(folder, "group/sub/nested"), { x: "nested\n" });
+  repository(join(folder, "a/b/c/d/e/f"), { x: "at the limit\n" });
+  repository(join(folder, "a/b/c/d/e/f/g"), { x: "too deep\n" });
+  repository(join(test.dir, "external/group/project"), { x: "linked\n" });
+  symlinkSync(join(test.dir, "external"), join(folder, "alias"));
+  symlinkSync(join(test.dir, "external"), join(folder, "group", "deeper-alias"));
+  expect(await call<{ paths: string[] }>("workspaces.git_roots", {})).toEqual({
+    paths: [".", "a/b/c/d/e/f", "alias/group/project", "app", "group/deep/worktree", "group/sub/nested"],
+  });
 });
 
 // spec: DMN-021

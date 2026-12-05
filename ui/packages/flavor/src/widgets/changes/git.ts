@@ -48,6 +48,7 @@ function enter(folder: string): string[] {
   return [
     `cd ${shellQuote(`./${folder}`)} 2>/dev/null || exit 0`,
     "export LC_ALL=C GIT_OPTIONAL_LOCKS=0",
+    "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR",
     "command -v git >/dev/null || { echo 'git: command not found' >&2; exit 127; }",
   ];
 }

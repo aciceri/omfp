@@ -2,8 +2,8 @@
  * `pr://` and `issue://` for agents' `read` (`ctx.agents.uri`): GitHub pull requests and issues, read-only, through the
  * GitHub CLI (`gh`, with the user's own login) in the workspace host, answered as Markdown.
  *
- * - `pr://<n>`, `issue://<n>`: number `n` of the workspace's repository, the one the git remotes of its folders name
- *   (`upstream`, else `origin`; several different ones make the read ask for the long form);
+ * - `pr://<n>`, `issue://<n>`: number `n` in the tree containing the thread's working directory;
+ *   add `?path=<encoded path>` to use the tree containing a file or directory instead (DMN-1445);
  * - `pr://<owner>/<repo>/<n>`, `issue://<owner>/<repo>/<n>`: of any repository (`<host>/<owner>/<repo>/<n>` beyond
  *   github.com);
  * - `pr://<n>/diff`: the pull request's diff;
@@ -13,15 +13,18 @@
  * are options.
  */
 
+import { stat } from "node:fs/promises";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { gitEnv } from "../../daemon/src/features/files/git.ts";
 import type { Context, UriReadCall, UriText } from "../../daemon/src/workspace/api.ts";
 
 /** What `github` takes. */
 export interface GithubOptions {
   /** The GitHub CLI; `gh` from `PATH` by default. */
   gh?: string;
-  /** git, to read the folders' remotes; `git` from `PATH` by default. */
+  /** Git, to read the working tree's remotes; `git` from `PATH` by default. */
   git?: string;
-  /** The remotes whose repository is the workspace's, in order; `["upstream", "origin"]` by default. */
+  /** The working tree's remotes to try, in order; `["upstream", "origin"]` by default. */
   remotes?: readonly string[];
   /** The hosts whose remotes are GitHub repositories; `["github.com"]` by default. */
   hosts?: readonly string[];
@@ -116,18 +119,20 @@ export class GithubReader {
 
   constructor(
     options: GithubOptions = {},
-    /** The workspace folder: its own remotes count when its top-level folders name none. */
-    private readonly workspace?: string,
+    /** The thread's working directory, currently the workspace folder. */
+    private readonly cwd?: string,
   ) {
     this.options = { ...DEFAULTS, ...options };
   }
 
-  /** Reads `uri` (`pr://…` or `issue://…`) for a thread whose workspace has `call.folders`. */
-  async read(uri: string, call: Pick<UriReadCall, "folders" | "signal">): Promise<UriText> {
+  /** Reads `uri` (`pr://…` or `issue://…`) for a thread. */
+  async read(uri: string, call: Pick<UriReadCall, "signal">): Promise<UriText> {
     const scheme = uri.startsWith("pr://") ? "pr" : uri.startsWith("issue://") ? "issue" : undefined;
     if (scheme === undefined) throw new Error(`${uri}: expected pr:// or issue://`);
-    const target = parseTarget(uri.slice(`${scheme}://`.length), scheme === "pr");
-    const repo = target.repo ?? (await this.workspaceRepo(call.folders, call.signal, uri));
+    const queryAt = uri.indexOf("?");
+    const target = parseTarget(uri.slice(`${scheme}://`.length, queryAt < 0 ? undefined : queryAt), scheme === "pr");
+    const hint = queryAt < 0 ? null : new URLSearchParams(uri.slice(queryAt + 1)).get("path");
+    const repo = target.repo ?? (await this.pathRepo(hint, call.signal, uri));
     const command = scheme === "pr" ? "pr" : "issue";
     if (target.kind === "list") {
       const json = await this.gh(
@@ -145,41 +150,34 @@ export class GithubReader {
     return { text: renderItem(scheme, repo, JSON.parse(json) as Item), contentType: "text/markdown" };
   }
 
-  /** The one GitHub repository the workspace's folders name. */
-  private async workspaceRepo(folders: readonly string[], signal: AbortSignal | undefined, uri: string): Promise<Repo> {
-    const repos = new Set<Repo>();
-    for (const folder of folders) {
-      const repo = await this.folderRepo(folder, signal);
-      if (repo !== undefined) repos.add(repo);
+  /** Resolve the supplied path, or use the thread's cwd. Never guess from neighboring repositories. */
+  private async pathRepo(hint: string | null, signal: AbortSignal, uri: string): Promise<Repo> {
+    const path =
+      hint === null ? this.cwd : isAbsolute(hint) ? hint : this.cwd === undefined ? undefined : resolve(this.cwd, hint);
+    if (path !== undefined) {
+      const info = await stat(path).catch(() => undefined);
+      if (info !== undefined) {
+        const dir = info.isDirectory() ? path : dirname(path);
+        const repo = await this.folderRepo(dir, signal);
+        if (repo !== undefined) return repo;
+      }
     }
-    if (repos.size === 0 && this.workspace !== undefined) {
-      const own = await this.folderRepo(this.workspace, signal);
-      if (own !== undefined) repos.add(own);
-    }
-    const [only, ...others] = [...repos].sort();
-    if (only === undefined) {
-      throw new Error(
-        `${uri}: no folder of this workspace has a GitHub remote (${this.options.remotes.join(", ")}); ` +
-          "name the repository: <owner>/<repo>/<n>",
-      );
-    }
-    if (others.length > 0) {
-      const choices = [only, ...others].map((repo) => `${uri.split("://")[0]}://${repo}/…`).join(", ");
-      throw new Error(`${uri}: this workspace has several GitHub repositories; name one: ${choices}`);
-    }
-    return only;
+    signal.throwIfAborted();
+    throw new Error(
+      `${uri}: no GitHub remote (${this.options.remotes.join(", ")}) in the working tree of ` +
+        `${hint === null ? "the thread's working directory" : "that path"}; name the repository: <owner>/<repo>/<n>`,
+    );
   }
 
-  /** The GitHub repository of the first of the remotes `folder` has. */
-  private async folderRepo(folder: string, signal: AbortSignal | undefined): Promise<Repo | undefined> {
+  /** The first matching GitHub remote of the working tree containing `folder`. */
+  private async folderRepo(folder: string, signal: AbortSignal): Promise<Repo | undefined> {
+    const env = gitEnv();
+    const git = (args: string[]) => run(this.options.git, ["-C", folder, ...args], signal, this.options.timeoutMs, env);
+    if (!(await git(["rev-parse", "--show-toplevel"]).catch(() => undefined))) return undefined;
     for (const remote of this.options.remotes) {
-      let url: string;
-      try {
-        url = await run(this.options.git, ["-C", folder, "remote", "get-url", remote], signal, this.options.timeoutMs);
-      } catch {
-        continue;
-      }
-      const repo = repoOfRemote(url, this.options.hosts);
+      signal.throwIfAborted();
+      const url = await git(["remote", "get-url", remote]).catch(() => undefined);
+      const repo = url === undefined ? undefined : repoOfRemote(url, this.options.hosts);
       if (repo !== undefined) return repo;
     }
     return undefined;
@@ -196,11 +194,13 @@ async function run(
   args: readonly string[],
   signal: AbortSignal | undefined,
   timeoutMs: number,
+  env?: Record<string, string>,
 ): Promise<string> {
   const timeout = AbortSignal.timeout(timeoutMs);
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
     child = Bun.spawn([command, ...args], {
+      ...(env === undefined ? {} : { env }),
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -335,12 +335,13 @@ function dateOf(time: string | null | undefined, prefix = ""): string {
 
 /** What `read` tells the model about `pr://`. */
 export const PR_DESCRIPTION =
-  "a GitHub pull request as Markdown (body, checks, reviews, comments), read-only through gh: pr://<n> of the " +
-  "workspace's repository, pr://<owner>/<repo>/<n> of any; pr://<n>/diff its diff; pr:// the open ones.";
+  "a GitHub pull request as Markdown (body, checks, reviews, comments), read-only through gh: pr://<n> in the tree " +
+  "of the thread's working directory (or use ?path=<encoded file or directory>), pr://<owner>/<repo>/<n> of any; " +
+  "pr://<n>/diff its diff; pr:// the open ones.";
 /** What `read` tells the model about `issue://`. */
 export const ISSUE_DESCRIPTION =
-  "a GitHub issue as Markdown (body, comments), read-only through gh: issue://<n> of the workspace's repository, " +
-  "issue://<owner>/<repo>/<n> of any; issue:// the open ones.";
+  "a GitHub issue as Markdown (body, comments), read-only through gh: issue://<n> in the tree of the thread's " +
+  "working directory (or use ?path=<encoded file or directory>), issue://<owner>/<repo>/<n> of any; issue:// the open ones.";
 
 /** Declares `pr://` and `issue://` in a workspace host (the bare schemes list the open ones through `read`). */
 export function github(ctx: Context, options: GithubOptions = {}): void {

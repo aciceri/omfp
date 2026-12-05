@@ -170,7 +170,7 @@ export function neighbourTab(tabs: FileTabs, id: string): string | undefined {
 }
 
 /**
- * `tabs` with the tab of `from` (a path that does not exist as given) showing `to` instead (DMN-092), keeping its
+ * `tabs` with the tab of `from` (a path that does not exist as given) showing `to` instead (DMN-1444), keeping its
  * `line` and `diff`; when `to` is already open, that tab takes them and `from`'s goes. Without a tab of `from`, `to`
  * opens as {@link openTab} does with `options`.
  */

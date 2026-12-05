@@ -50,6 +50,20 @@ test("the files a thread's tool cards name come from its runs and its transcript
   expect([...namedFiles(state())].sort()).toEqual(["/abs/g.ts", "app/src/b.ts", "f.ts", "notes/c.md", "w.ts"]);
 });
 
+// spec: DMN-1444
+test("a workspace inside a tree searches only its portion of Git's inventory", async () => {
+  const tree = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));
+  dirs.push(tree);
+  repository(tree, { "area/src/file.ts": "", "elsewhere.txt": "", ".gitignore": "*.log\n" });
+  writeFiles(tree, { "area/src/ignored.log": "" });
+  const found = await findFile(join(tree, "area"), "area/src/file.ts", new Set(), false);
+  expect(found.candidates).toEqual([
+    { path: "src/file.ts", repo: tree.split("/").at(-1), match: "exact", mentioned: false },
+  ]);
+  const all = await findFile(join(tree, "area"), "", new Set(), true);
+  expect(all.candidates.map(({ path }) => path)).toEqual(["src/file.ts"]);
+});
+
 // spec: DMN-960
 test("named files rank first among equal matches, absolute names inside the folder included", async () => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));

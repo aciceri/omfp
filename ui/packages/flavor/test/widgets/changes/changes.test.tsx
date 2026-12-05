@@ -78,6 +78,7 @@ interface SetupOptions {
   readonly props?: WidgetProps;
   /** The top-level folders of `w1` (`fe` and `be` by default). */
   readonly folders?: readonly WorkspaceFolder[];
+  readonly gitRoots?: readonly string[];
   /** The workspace of the widget's slot. */
   readonly workspaceId?: string;
   /** What the instance stored before (the views state's values). */
@@ -129,6 +130,12 @@ async function setup(options: SetupOptions = {}): Promise<Setup> {
     base.client.viewsEvents(id, { kind: "widget_stored", instance, key, value });
     return {};
   });
+  base.client.answers.set("workspaces.git_roots", (params) => ({
+    paths:
+      (params as { workspaceId: string }).workspaceId === "w1"
+        ? (options.gitRoots ?? [".", ...folders.map(({ name }) => name)])
+        : [],
+  }));
   base.client.answers.set("workspaces.read_file", () => current);
   select(base.host);
   const test = renderWithHost(inScope(<ChangesWidget {...props} />, workspaceId), base);
@@ -190,10 +197,10 @@ const DIFF = diffCommand("fe", "src/lib.rs", false);
 
 describe("omfp:changes", () => {
   // spec: UI-080
-  test("a status job per folder finds the repositories and lists their changed files with +/− counts", async () => {
+  test("status jobs list the discovered repositories' changed files with +/− counts", async () => {
     document.documentElement.dataset.motion = "none";
     const test = await setup();
-    // The workspace folder itself, then its top-level folders.
+    // The discovery reply determines which paths get status jobs.
     expect(startsFrom(test, 0)).toEqual(
       [".", "fe", "be"].map((name) => ({ workspaceId: "w1", command: statusCommand(name) })),
     );
@@ -351,12 +358,32 @@ describe("omfp:changes", () => {
     expect(fe.querySelectorAll(".omfp-changes__workspace-icon").length).toBe(0);
   });
 
-  // spec: UI-080, UI-267
-  test("with a repo prop it runs and lists only that folder's repository", async () => {
-    const test = await setup({ props: { repo: "be" } });
-    expect(startsFrom(test, 0)).toEqual([{ workspaceId: "w1", command: statusCommand("be") }]);
-    statuses(test, { be: clean("main") });
-    expect(repoNames()).toEqual(["be"]);
+  // spec: UI-1254, UI-267
+  test("with a repo prop it runs and lists only that path, without discovery", async () => {
+    const test = await setup({ props: { repo: "./area/services/be/" } });
+    expect(startsFrom(test, 0)).toEqual([{ workspaceId: "w1", command: statusCommand("area/services/be") }]);
+    expect(test.client.callsTo("workspaces.git_roots")).toEqual([]);
+    statuses(test, { "area/services/be": clean("main") });
+    expect(repoNames()).toEqual(["area/services/be"]);
+  });
+
+  // spec: UI-1254
+  test("discovered nested repositories have workspace-relative file paths and discovery is refreshed", async () => {
+    const paths = ["group/server"];
+    const test = await setup({ gitRoots: paths });
+    statuses(test, { "group/server": CHANGED });
+    expect(within(repoSection("group/server")).getByTestId("changes-file").dataset.omfpPath).toBe(
+      "group/server/src/lib.rs",
+    );
+    paths.push("group/client");
+    await test.user.click(screen.getByTestId("changes-refresh"));
+    await settle(test);
+    expect(test.client.callsTo("workspaces.git_roots").map(({ params }) => params)).toEqual([
+      { workspaceId: "w1" },
+      { workspaceId: "w1" },
+    ]);
+    statuses(test, { "group/server": CHANGED, "group/client": CHANGED });
+    expect(repoNames()).toEqual(["group/server", "group/client"]);
   });
 
   // spec: UI-146, UI-165
@@ -478,8 +505,6 @@ describe("omfp:changes", () => {
   // spec: UI-080
   test("without a repository or a workspace there is nothing to list", async () => {
     const test = await setup({ select: (host) => host.window.set(SELECTED_THREAD, "t2"), workspaceId: "w2" });
-    expect(screen.queryByTestId("changes-no-repo")).toBeNull();
-    finish(test, statusCommand("."), []);
     expect(screen.getByTestId("changes-no-repo")).toBeDefined();
     cleanup();
     await setup({ select: () => {} });

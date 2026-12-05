@@ -191,8 +191,9 @@ export const shell = {
     label: "Changes",
     none: "No workspace selected",
     noRepos: "No repository in this workspace",
-    /** While the status jobs have found no repository yet. */
+    /** While discovery or the first status jobs are running. */
     searching: "Looking for git repositories…",
+    discoveryFailed: (error: string) => `Cannot discover git repositories: ${error}`,
     /** The mark of the workspace folder's own repository (UI-341). */
     workspace: "workspace",
     workspaceLabel: (name: string) => `${name}, the workspace folder`,

@@ -556,7 +556,7 @@ export type ErrorCode =
    */
   | "omp_error";
 
-/** A file found by `workspaces.find_file` (DMN-092). */
+/** A file found by `workspaces.find_file` (DMN-1444). */
 export type FileCandidate = {
   match: FileMatch;
   /** A tool card of the given thread names the file. */
@@ -567,7 +567,7 @@ export type FileCandidate = {
   repo?: string | null;
 };
 
-/** The result of `workspaces.find_file` (DMN-092): the candidates, best first. */
+/** The result of `workspaces.find_file` (DMN-1444): the candidates, best first. */
 export type FileCandidates = {
   /** At most 50. */
   candidates: FileCandidate[];
@@ -575,7 +575,7 @@ export type FileCandidates = {
   truncated?: boolean;
 };
 
-/** A file of a workspace (DMN-1442). */
+/** A file of a workspace (DMN-1443). */
 export type FileContent = {
   /**
    * `text`: the text (its first 2 MiB, cut at a line end, when `truncated`); `image`: the bytes in base64 (absent
@@ -609,14 +609,13 @@ export type FileContent = {
    */
   path: string;
   /**
-   * The name of the git working tree holding the file (DMN-1442, DMN-311): the workspace's top-level folder when
-   * it is that working tree, else the working tree's folder name; absent outside every repository and when
-   * `unchanged`.
+   * The physical root folder's name of the git working tree holding the file (DMN-1443, DMN-311); absent
+   * outside every repository and when `unchanged`.
    */
   repo?: string | null;
   /** Size in bytes. */
   size: number;
-  /** The text was cut (DMN-1442's cap). */
+  /** The text was cut (DMN-1443's cap). */
   truncated?: boolean;
   /** The `knownHash` of the request still matches: no `content`, no `head` and no `headHash`. */
   unchanged?: boolean;
@@ -630,7 +629,7 @@ export type FileErrorReport = {
   message: string;
 };
 
-/** What a file of a workspace holds, as `workspaces.read_file` shows it (DMN-1442). */
+/** What a file of a workspace holds, as `workspaces.read_file` shows it (DMN-1443). */
 export type FileKind =
   /** UTF-8 text without NUL bytes. */
   | "text"
@@ -639,7 +638,7 @@ export type FileKind =
   /** Anything else: named, never shown. */
   | "binary";
 
-/** How a candidate of `workspaces.find_file` matches the query (DMN-092), best first. */
+/** How a candidate of `workspaces.find_file` matches the query (DMN-1444), best first. */
 export type FileMatch =
   /** The query is the file's path relative to the workspace folder or to the git working tree holding it. */
   | "exact"
@@ -659,7 +658,7 @@ export type FileWritten = {
   size: number;
 };
 
-/** `workspaces.find_file` params (DMN-092). */
+/** `workspaces.find_file` params (DMN-1444). */
 export type FindFileParams = {
   /** Search every eligible workspace file before applying the result limit; empty query lists candidates. */
   fuzzy?: boolean;
@@ -668,6 +667,17 @@ export type FindFileParams = {
   /** A thread of the workspace: files its tool cards name rank first among candidates of the same match. */
   threadId?: string | null;
   workspaceId: string;
+};
+
+/** `workspaces.git_roots` params (DMN-1446). */
+export type GitRootsParams = {
+  workspaceId: string;
+};
+
+/** The working trees found by `workspaces.git_roots` (DMN-1446). */
+export type GitRoots = {
+  /** Workspace-relative paths to the roots, with `.` for the workspace folder itself. */
+  paths: string[];
 };
 
 /** CSS `font-family` values overriding the font tokens; absent ones keep the theme's. */
@@ -2738,6 +2748,7 @@ export interface Methods {
   "workspaces.rescan": { params: WorkspaceRef; result: Workspace };
   "workspaces.read_file": { params: ReadFileParams; result: FileContent };
   "workspaces.find_file": { params: FindFileParams; result: FileCandidates };
+  "workspaces.git_roots": { params: GitRootsParams; result: GitRoots };
   "workspaces.write_file": { params: WriteFileParams; result: FileWritten };
   "workspaces.reorder": { params: ReorderWorkspaceParams; result: Empty };
   "threads.create": { params: CreateThreadParams; result: ThreadSummary };
@@ -2853,6 +2864,7 @@ export const METHODS: readonly MethodName[] = [
   "workspaces.rescan",
   "workspaces.read_file",
   "workspaces.find_file",
+  "workspaces.git_roots",
   "workspaces.write_file",
   "workspaces.reorder",
   "threads.create",

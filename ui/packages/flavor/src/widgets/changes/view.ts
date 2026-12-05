@@ -1,7 +1,6 @@
 /**
- * What `omfp:changes` shows (UI-080): the folders where a repository may be (the workspace folder itself, UI-341, and
- * its top-level folders), each repository's head and changed files from its status job, and the clean repositories
- * grouped at the bottom (UI-342).
+ * What `omfp:changes` shows (UI-080): the discovered or selected repository paths (UI-1254), each repository's head
+ * and changed files from its status job, and the clean repositories grouped at the bottom (UI-342).
  */
 
 import { strings } from "omfp/sdk";
@@ -11,9 +10,9 @@ const text = strings.shell.changes;
 
 /** A folder whose status job looks for a repository. */
 export interface RepoCandidate {
-  /** Where the jobs run, relative to the workspace folder: `.` for the folder itself, else a top-level entry. */
+  /** Where the jobs run, relative to the workspace folder: `.` for the folder itself. */
   readonly folder: string;
-  /** The entry's name; the folder's own name for the workspace folder. */
+  /** The relative path, or the workspace folder's name for its own repository. */
   readonly name: string;
   /** The workspace folder itself (UI-341). */
   readonly isWorkspace: boolean;
@@ -49,19 +48,25 @@ export interface StatusRun {
   readonly dropped: number;
 }
 
-/**
- * The folders to look for repositories in: the workspace folder first, then its top-level folders in the workspace's
- * order; with `only` (the widget's `repo` prop) the one of that name.
- */
+/** The discovered roots in order, or the one workspace-relative path chosen by the `repo` prop (at any depth). */
 export function repoCandidates(
-  workspace: { readonly path: string; readonly folders: readonly { readonly name: string }[] },
+  workspacePath: string,
+  discovered: readonly string[],
   only: string | undefined,
 ): RepoCandidate[] {
-  const trimmed = workspace.path.replace(/\/+$/, "");
-  const root = { folder: ".", name: trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed, isWorkspace: true };
-  const folders = workspace.folders.map((entry) => ({ folder: entry.name, name: entry.name, isWorkspace: false }));
-  const all = [root, ...folders];
-  return only === undefined ? all : all.filter((candidate) => candidate.name === only);
+  let paths = discovered;
+  if (only !== undefined) {
+    const parts = only.split("/").filter((part) => part !== "" && part !== ".");
+    if (only === "" || only.startsWith("/") || only.includes("\u0000") || parts.includes("..")) return [];
+    paths = [parts.join("/") || "."];
+  }
+  const trimmed = workspacePath.replace(/\/+$/, "");
+  const workspaceName = trimmed.slice(trimmed.lastIndexOf("/") + 1) || "/";
+  return paths.map((folder) => ({
+    folder,
+    name: folder === "." ? workspaceName : folder,
+    isWorkspace: folder === ".",
+  }));
 }
 
 /**

@@ -3,7 +3,6 @@
 
 import { describe, expect, test } from "bun:test";
 import { changeRunsKey } from "../../../../app/src/sdk/change-runs.ts";
-import { folder, workspace } from "../../../../app/test/support/fixtures.ts";
 import { fixture, fixtureUntil, isEvent } from "../../../../app/test/widgets/chat/fixtures.ts";
 import { DIFF_MARK, REPO_MARK, UNTRACKED_MARK } from "../../../src/widgets/changes/git.ts";
 import {
@@ -52,17 +51,19 @@ function candidate(name: string): RepoCandidate {
 }
 
 describe("changes", () => {
-  // spec: UI-080, UI-341
-  test("the workspace folder itself, then its top-level folders; a repo prop keeps the one of that name", () => {
-    const ws = workspace("w1", [folder("w1", "fe"), folder("w1", "be", "/src/be")]);
-    expect(repoCandidates(ws, undefined)).toEqual([
+  // spec: UI-1254, UI-341
+  test("repository paths keep same-named nested repositories distinct; a repo prop is a workspace-relative path", () => {
+    expect(repoCandidates("/workspaces/w1", [".", "a/be", "b/be"], undefined)).toEqual([
       { folder: ".", name: "w1", isWorkspace: true },
-      { folder: "fe", name: "fe", isWorkspace: false },
-      { folder: "be", name: "be", isWorkspace: false },
+      { folder: "a/be", name: "a/be", isWorkspace: false },
+      { folder: "b/be", name: "b/be", isWorkspace: false },
     ]);
-    expect(repoCandidates(ws, "be")).toEqual([{ folder: "be", name: "be", isWorkspace: false }]);
-    expect(repoCandidates(ws, "w1")).toEqual([{ folder: ".", name: "w1", isWorkspace: true }]);
-    expect(repoCandidates(ws, "gone")).toEqual([]);
+    expect(repoCandidates("/workspaces/w1", [], "./b/be/")).toEqual([
+      { folder: "b/be", name: "b/be", isWorkspace: false },
+    ]);
+    expect(repoCandidates("/workspaces/w1", [], ".")).toEqual([{ folder: ".", name: "w1", isWorkspace: true }]);
+    expect(repoCandidates("/workspaces/w1", [], "../outside")).toEqual([]);
+    expect(repoCandidates("/workspaces/w1", [], "/outside")).toEqual([]);
     // A repository's file as a path of the workspace folder.
     const root = { folder: ".", name: "w1", isWorkspace: true };
     expect([workspacePath(FE, "src/lib.rs"), workspacePath(root, "a.rs")]).toEqual(["fe/src/lib.rs", "a.rs"]);

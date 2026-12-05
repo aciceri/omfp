@@ -1,6 +1,6 @@
 /**
  * The file picker (UI-117): when a path that does not exist names several files of the workspace
- * (`workspaces.find_file`, DMN-092), the frame offers them in the style of the `:` line — an input filtering the
+ * (`workspaces.find_file`, DMN-1444), the frame offers them in the style of the `:` line — an input filtering the
  * candidates, the arrows moving through them (the best one highlighted), Enter opening the highlighted one in place
  * of the missing path's tab, Escape (or leaving the line) cancelling the opening.
  */

@@ -17,7 +17,7 @@ import { Params } from "../kernel/errors.ts";
 import { secret } from "../kernel/ids.ts";
 import { RpcFailure } from "../rpc.ts";
 import { hubOf } from "./views/hub.ts";
-import { WindowReports } from "./views/windows.ts";
+import { windowReportsOf } from "./views/windows.ts";
 import { WIDGET_NAME } from "./views.ts";
 import { CompileFailure, compileCard } from "./widgets/compile.ts";
 
@@ -29,7 +29,7 @@ const ENTRIES = ["index.tsx", "index.ts", "index.jsx", "index.js"] as const;
 
 export function install(k: KernelContext): void {
   const hub = hubOf(k);
-  const reports = new WindowReports(k, hub);
+  const reports = windowReportsOf(k);
 
   k.http.route(k.http.widgetBase, (request, rest) => {
     if (request.method !== "GET" && request.method !== "HEAD") {

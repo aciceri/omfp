@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type HelloResult, INDEX_TOPIC, PROTOCOL_VERSION, type ViewsState, viewsTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
+import type { DaemonOptions } from "../../src/index.ts";
 import { workspaceId } from "../../src/kernel/ids.ts";
 import {
   RawSocket,
@@ -50,11 +51,16 @@ export function writeFiles(dir: string, files: Record<string, string>): void {
 /**
  * Starts a daemon whose workspace `ws` holds `files` (no workspace with `null`), with the real workspace host;
  * `userInit` files go to a config folder whose `init.ts` is the user's init file; `bundle` files make the web bundle
- * folder.
+ * folder. `withHome` enables workspace creation in a temporary root; `features` can install test observers.
  */
 export async function viewsTest(
   files: Record<string, string> | null,
-  options: { userInit?: Record<string, string>; bundle?: Record<string, string> } = {},
+  options: {
+    userInit?: Record<string, string>;
+    bundle?: Record<string, string>;
+    withHome?: boolean;
+    features?: DaemonOptions["features"];
+  } = {},
 ): Promise<ViewsTest> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "omfp-views-")));
   const folder = join(dir, "ws");
@@ -69,6 +75,8 @@ export async function viewsTest(
     workspaces: files === null ? [] : [folder],
     ...(options.userInit === undefined ? {} : { userInit: join(config, "init.ts") }),
     ...(options.bundle === undefined ? {} : { webDir: bundle }),
+    ...(options.withHome ? { home: join(dir, "home") } : {}),
+    ...(options.features === undefined ? {} : { features: options.features }),
   };
   const id = workspaceId(folder);
   const follow = (test: TestDaemon): Client => {

@@ -9,6 +9,7 @@ import flavor, {
   keysPlugin,
   layoutPlugin,
   livePlugin,
+  longTasksPlugin,
   readersPlugin,
   SLOTS,
   settingsPlugin,
@@ -60,7 +61,7 @@ function load(options?: Parameters<typeof flavor.apply>[1]) {
 }
 
 describe("the flavor plugin", () => {
-  // spec: DMN-1219
+  // spec: DMN-1219, AGT-510
   test("by default loads every part with its defaults; the URI parts load in workspace hosts only, live in the user host", () => {
     const { plugins, of } = load();
     expect(plugins).toEqual([
@@ -72,15 +73,17 @@ describe("the flavor plugin", () => {
       ["flavor-github", {}],
       ["flavor-readers", {}],
       ["flavor-activity", {}],
+      ["flavor-long-tasks", undefined],
       ["flavor-predict", {}],
       ["flavor-live", {}],
     ]);
-    expect([webPlugin.inject, githubPlugin.inject, readersPlugin.inject, livePlugin.inject]).toEqual([
-      ["omfp"],
-      ["omfp"],
-      ["omfp"],
-      ["auth"],
-    ]);
+    expect([
+      webPlugin.inject,
+      githubPlugin.inject,
+      readersPlugin.inject,
+      longTasksPlugin.inject,
+      livePlugin.inject,
+    ]).toEqual([["omfp"], ["omfp"], ["omfp"], ["omfp"], ["auth"]]);
     expect([layoutPlugin, keysPlugin, settingsPlugin, widgetsPlugin].map((plugin) => "inject" in plugin)).toEqual([
       false,
       false,
@@ -96,7 +99,7 @@ describe("the flavor plugin", () => {
     expect(of("uri")).toEqual([["https"], ["http"], ["pr"], ["issue"]]);
   });
 
-  // spec: DMN-1219
+  // spec: DMN-1219, AGT-510
   test("`false` leaves a part out; an object configures it", () => {
     const { plugins, of } = load({
       keys: false,
@@ -104,6 +107,7 @@ describe("the flavor plugin", () => {
       github: false,
       readers: false,
       activity: false,
+      longTasks: false,
       predict: false,
       live: false,
       web: { private: false },

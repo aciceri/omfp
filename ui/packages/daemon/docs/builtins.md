@@ -10,7 +10,7 @@ Every window has them. Their sources are at omfp://widgets/builtin: copy one as 
 
 | Reference | What it shows | Props |
 | --- | --- | --- |
-| `omfp:header` | The thread's title, state, model and cost. | |
+| `omfp:header` | The thread's title, state, model and cost; running background command count and reported progress. | |
 | `omfp:chat` | Transcript, interactions, queue and composer together. | |
 | `omfp:transcript`, `omfp:interactions`, `omfp:composer` | The chat's parts, alone. | |
 | `omfp:file` | A file: viewed, edited with vim bindings, diffed against `HEAD`; media play, PDFs and images show, Markdown renders, CSV/TSV as a table, JSON/YAML as a tree. | `path`, `line?`, `diff?` |
@@ -27,7 +27,7 @@ in the user's own declarations (the `index` topic's `widgets`). Without the flav
 | `omfp:canvas` | The flavor's default view's empty side panel, saying what an agent can put there. | |
 | `omfp:workspace` | The workspace's top-level folders. | |
 | `omfp:changes` | Changed files and diffs of the Git working trees discovered up to six levels under the workspace, including the workspace itself. | `repo?`: one workspace-relative root, at any depth (`.` for the workspace itself) |
-| `omfp:background` | The selected thread's background commands: state, duration, last line; stop one. | |
+| `omfp:background` | The selected thread's background commands: state, duration, reported progress and last line; stop one. | |
 | `omfp:todos` | The selected thread's todo list and goal. | |
 | `omfp:debug` | The thread's debug session from its `debug` tool results (read-only). | |
 | `omfp:tree` | The thread's session tree: go to an entry, fork from it, label it. | |

@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AgentMessage, emptyThreadState, type JsonObject, replay, type ToolRun } from "@omfp/core";
 import type { DiffLine } from "@omfp/kit";
+import type { AgentJob } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
@@ -114,6 +115,42 @@ describe("background bash card", () => {
     expect(byTestId(element, "tool-last-line").textContent).toBe("bg-output-42");
     expect(byTestId(element, "tool-output").textContent).toBe("bg-output-42\n");
     expect(within(element).queryByTestId("tool-exit")).toBeNull();
+  });
+
+  // spec: UI-1258
+  test("background progress joins the running card by its job and owner, and counts down between index updates", () => {
+    const clock = new ManualClock(10_000);
+    const test = threadHost();
+    const card = jobCard(ended);
+    renderWithHost(
+      <ClockContext value={clock}>
+        <ToolCardView threadId="t1" cardKey={card.toolCallId} card={card} />
+      </ClockContext>,
+      test,
+    );
+    const job = {
+      jobId: "bg_1",
+      command: "build",
+      exitCode: null,
+      state: "running" as const,
+      progress: { etaAt: 14_000, note: "Waiting for artifacts" },
+    };
+    test.client.indexEvents({ kind: "thread_upserted", thread: thread("t2", "other", "w1", { agentJobs: [job] }) });
+    test.flush();
+    const update = (agentJobs: AgentJob[]) => {
+      test.client.indexEvents({ kind: "thread_upserted", thread: thread("t1", "cards", "w1", { agentJobs }) });
+      test.flush();
+    };
+    expect(screen.queryByTestId("tool-job-progress")).toBeNull();
+    update([{ ...job, jobId: "different" }]);
+    expect(screen.queryByTestId("tool-job-progress")).toBeNull();
+    update([job]);
+    expect(screen.getByTestId("tool-job-progress").textContent).toBe("~4s");
+    expect(screen.getByTestId("tool-background").getAttribute("title")).toContain("Waiting for artifacts");
+    act(() => clock.advance(2_000));
+    expect(screen.getByTestId("tool-job-progress").textContent).toBe("~2s");
+    update([{ ...job, state: "completed" }]);
+    expect(screen.queryByTestId("tool-job-progress")).toBeNull();
   });
 
   // spec: UI-270

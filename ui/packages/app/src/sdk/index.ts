@@ -183,6 +183,7 @@ export {
   undoFormCard,
 } from "../vm/interaction.ts";
 export { type InterruptedTurn, interruptedTurn } from "../vm/interrupted.ts";
+export { jobProgressLabel, runningJobProgress } from "../vm/job-progress.ts";
 export {
   formatWhen,
   type JobCountsView,
@@ -354,9 +355,10 @@ export {
 } from "./actions.ts";
 export { chooseView, useActiveView, useViewChoicesUpkeep } from "./active-view.ts";
 export { type Answer, type CardInfoScope, CardScope, useAnswer } from "./answer.ts";
-export { type Background, useBackground, useRunningInBackground } from "./background.ts";
+export { type Background, useBackground, useBackgroundBadge, useRunningInBackground } from "./background.ts";
 export { CardWidget, type CardWidgetProps, CardWidgetScope } from "./card.tsx";
 export { changeRunsKey, useChangeRuns } from "./change-runs.ts";
+export { type Clock, ClockContext, useClock, useTickingClock } from "./clock.ts";
 export { type Command, CommandRegistry, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
 export {
   type ComposerPart,

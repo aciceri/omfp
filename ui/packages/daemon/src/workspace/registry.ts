@@ -147,6 +147,7 @@ export class Declarations {
   readonly jobs: Stacks<Job>;
   readonly windowModules: Stacks<string>;
   readonly agents: Stacks<AgentsContext>;
+  readonly agentPrompts: Stacks<string>;
   readonly slots: Stacks<string>;
   readonly toolHooks: Stacks<ToolHook>;
   readonly mcp: Stacks<Record<string, unknown>>;
@@ -168,6 +169,7 @@ export class Declarations {
     this.jobs = new Stacks(changed);
     this.windowModules = new Stacks(changed);
     this.agents = new Stacks(changed);
+    this.agentPrompts = new Stacks(changed);
     this.slots = new Stacks(changed);
     this.toolHooks = new Stacks(changed);
     this.mcp = new Stacks(changed);
@@ -190,7 +192,6 @@ export class Declarations {
   }
 
   registry(): Registry {
-    const agents = this.agents.get(AGENTS_KEY);
     return {
       methods: this.methods.sorted().map(([name, { origin }]) => ({ name, origin })),
       views: this.views.ordered().map(([id, { value, origin }]) => ({ id, ...value, origin })),
@@ -198,7 +199,7 @@ export class Declarations {
       keys: this.keys.sorted().map(([, { value, origin }]) => ({ ...value, origin })),
       jobs: this.jobsBeforeReload ?? this.jobRegistry(),
       windowModules: this.windowModules.sorted().map(([path, { origin }]) => ({ path, origin })),
-      agents: agents ? { ...agents.value, origin: agents.origin } : null,
+      agents: this.agentContext(),
       slots: this.slots.sorted().map(([name, { value, origin }]) => ({ name, ref: value, origin })),
       toolHooks: this.toolHooks.live().map(([, { origin }]) => ({ origin })),
       mcp: this.mcp.sorted().map(([name, { value, origin }]) => ({ name, config: value, origin })),
@@ -229,6 +230,19 @@ export class Declarations {
       this.jobsBeforeReload = undefined;
       this.publish();
     }
+  }
+
+  /** In declaration order, named prompts precede the effective unnamed context (AGT-511). */
+  private agentContext(): Registry["agents"] {
+    const unnamed = this.agents.get(AGENTS_KEY);
+    const named = this.agentPrompts.live().map(([, declared]) => declared);
+    const first = named[0];
+    if (first === undefined) return unnamed ? { ...unnamed.value, origin: unnamed.origin } : null;
+    const prompt = [...named.map(({ value }) => value), unnamed?.value.prompt ?? ""]
+      .map((text) => text.trim())
+      .filter(Boolean)
+      .join("\n\n");
+    return { ...unnamed?.value, prompt, origin: unnamed?.origin ?? first.origin };
   }
 
   /** Sends the registry unless the kernel already has this one. */

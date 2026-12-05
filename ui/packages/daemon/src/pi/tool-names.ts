@@ -34,6 +34,7 @@ export const THREAD_TOOL_NAMES: readonly string[] = [
   "task",
   "task_wait",
   "job_start",
+  "job_progress",
   "job_wait",
   "web_search",
   "ast_grep",

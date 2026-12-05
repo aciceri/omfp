@@ -71,6 +71,7 @@ export const BUILTIN_TOOLS: Readonly<Record<string, true>> = {
   task: true,
   task_wait: true,
   job_start: true,
+  job_progress: true,
   job_wait: true,
   todo: true,
   web_search: true,

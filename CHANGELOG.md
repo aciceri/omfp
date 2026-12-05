@@ -9,6 +9,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- Agents can report progress and an estimated time remaining on running background commands with `job_progress`.
+  The estimate counts down in the window. The default flavor asks agents to keep long-running work up to date and
+  notify when it finishes.
 - Faster thread starts and restarts with `ctx.settings({ threads: { prewarm: 1 } })` in the user's `init.ts`: the
   daemon keeps one spare worker with pi already loaded, but no session open. Off in the core; the default flavor turns
   it on (`threads: { prewarm: 0 }` turns it off again).

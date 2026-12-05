@@ -1,7 +1,8 @@
 /**
  * What the kernel's jobs and a thread host's background tools (`pi/features/background.ts`) say to each other
  * (AGT-320..AGT-325, AGT-460..AGT-463): the agent starts jobs with `jobs.start` (its thread is their owner; its `name`
- * and `notify` too), waits for one to be ready with {@link AGENT_JOB_READY}, reads them with `jobs.output` (PRT-353),
+ * and `notify` too), waits for readiness with {@link AGENT_JOB_READY}, reports progress with {@link AGENT_JOB_PROGRESS}
+ * (AGT-326), reads them with `jobs.output` (PRT-353),
  * and its host hears each one end through `thread.background_ended` and each notified line through
  * `thread.background_notice`.
  */
@@ -78,10 +79,18 @@ export type JobReady =
   | { ready: false; reason: "timeout" | "ended"; waitedMs: number; job: JobOutput }
   | { ready: false; reason: "slow"; slowMs: number; waitedMs: number; job: JobOutput };
 
+/** Thread host → kernel: replace or clear an owned running job's progress; answer its canonical job id. */
+export const AGENT_JOB_PROGRESS = "jobs.agent_progress";
+
 /** The custom message type of the ends of jobs that wake the agent (AGT-324). */
 export const JOB_MESSAGE = "omfp_job";
 /** The tool that waits for jobs to end, its result carrying their ends (`details.jobs`). */
 export const JOB_WAIT_TOOL = "job_wait";
+/** The tool that reports progress on a job. */
+export const JOB_PROGRESS_TOOL = "job_progress";
+
+/** Maximum number of Unicode code points in a progress note. */
+export const PROGRESS_NOTE_CHARS = 500;
 
 /** Default size of `jobs.output`. */
 export const OUTPUT_CHARS = 16_000;

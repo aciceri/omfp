@@ -22,14 +22,15 @@
  *   notebooks — each `false` or its options;
  * - `activity` (`activity.ts`): each workspace's log of what its agents did through omfp (`activity.list`, shown by
  *   `omfp:activity`), `{ keep }` entries in the plugin's data folder;
+ * - `longTasks` (`long-tasks.ts`): what the workspace's agents are told about reporting long tasks (AGT-510);
  * - `predict` (`predict.ts`): the composer's word completion (`prompts.predict_word`), learned from the prompts the
  *   user sent;
  * - `live` (`live/`): live voice with Codex realtime, `{ voice, endpoint }`: the composer's mic and live panel, and the
  *   call that hands the voice's requests to the thread's agent.
  *
  * Load it from the user's init file: the layout, keys and look then reach every window daemon-wide, and the URI
- * schemes, the file readers, the activity log and word completion every workspace (they load in workspace hosts only,
- * `inject: ["omfp"]`); live voice runs daemon-wide in the user host (`inject: ["auth"]`).
+ * schemes, the file readers, the activity log, long-task guidance and word completion reach every workspace (they
+ * load in workspace hosts only, `inject: ["omfp"]`); live voice runs daemon-wide in the user host (`inject: ["auth"]`).
  */
 
 import type { Context } from "../../daemon/src/workspace/api.ts";
@@ -38,6 +39,7 @@ import { type GithubOptions, github } from "./github.ts";
 import { keys } from "./keys.ts";
 import { type LayoutOptions, layout } from "./layout.ts";
 import { type LiveOptions, live } from "./live/index.ts";
+import { longTasksPlugin } from "./long-tasks.ts";
 import { type PredictOptions, predict } from "./predict.ts";
 import {
   type ArchiveOptions,
@@ -55,6 +57,7 @@ import { type WidgetsOptions, widgets } from "./widgets.ts";
 export { BINDINGS, type FlavorBinding } from "./keys.ts";
 export { DEFAULT_LAYOUT, type LayoutOptions, SLOTS, type SlotName } from "./layout.ts";
 export type { LiveThread, LiveVoice } from "./live/types.ts";
+export { longTasksPlugin } from "./long-tasks.ts";
 export { THREADS, UI } from "./settings.ts";
 export type { ActivityEntry, ActivityPage, ListActivityParams } from "./widgets/activity/types.ts";
 export { WIDGETS, type WidgetsOptions, widgetEntry } from "./widgets.ts";
@@ -82,6 +85,7 @@ export interface FlavorOptions {
   github?: boolean | GithubOptions;
   readers?: boolean | ReadersOptions;
   activity?: boolean | ActivityOptions;
+  longTasks?: boolean;
   predict?: boolean | PredictOptions;
   live?: boolean | LiveOptions;
 }
@@ -128,6 +132,7 @@ function apply(ctx: Context, options: FlavorOptions = {}): void {
   if (readersOptions !== undefined) ctx.plugin(readersPlugin, readersOptions);
   const activityOptions = optionsOf(options.activity);
   if (activityOptions !== undefined) ctx.plugin(activityPlugin, activityOptions);
+  if (options.longTasks !== false) ctx.plugin(longTasksPlugin);
   const predictOptions = optionsOf(options.predict);
   if (predictOptions !== undefined) ctx.plugin(predictPlugin, predictOptions);
   const liveOptions = optionsOf(options.live);

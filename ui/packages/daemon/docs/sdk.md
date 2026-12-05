@@ -42,6 +42,8 @@ omfp://protocol/methods.
 | `useThreadCost(threadId)` | `{ session, subagents }` in US dollars, as the header shows. |
 | `useBackground(threadId)` | What `omfp:background` shows: `{ rows, sections, running, stop(jobId), clearFinished(), opened(row) }`. |
 | `useRunningInBackground(threadId)` | How many of the thread's background commands run. |
+| `useBackgroundBadge(threadId)` | The header badge's `{ count, label, progress, details }`: the running command count and label, inline progress for a single command and per-command details for the tooltip. |
+| `useTickingClock(until)` | The window's Unix time in milliseconds, refreshing once a second until `until` (`Infinity` keeps ticking; `undefined` takes no ticks). Use a monotonic clock for measuring elapsed time. |
 | `useWorkspaces()`, `useWorkspace(workspaceId)` | Workspaces by id; `{ workspace }` (`name`, `path`, `folders`), live. |
 | `useViews(workspaceId)` | The workspace's views manifest, keymap and widget folders (the `views/<id>` topic). |
 | `useCurrentWorkspaceId()` | The workspace this window works in. |

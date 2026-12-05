@@ -59,12 +59,12 @@ import {
   threadJob,
   threadMark,
   threadTools,
+  useBackgroundBadge,
   useCall,
   useCommand,
   useConversationActions,
   useHost,
   useReportError,
-  useRunningInBackground,
   useSnapshot,
   useSupports,
   useThreadActions,
@@ -1044,22 +1044,33 @@ function HeaderState({ status, failure }: { status: ThreadStatus; failure: strin
  * a tab of `main` (or a floating panel) when the view lacks it. Its own component: only it follows the thread's events.
  */
 function BackgroundBadge({ threadId }: { threadId: string }): ReactNode {
-  const running = useRunningInBackground(threadId);
+  const { count, label, progress, details } = useBackgroundBadge(threadId);
   const [, reveal] = useWindowState(REVEAL_WIDGET);
-  if (running === 0) {
+  if (count === 0) {
     return null;
   }
-  const label = text.inBackground(running);
   return (
-    <Button
-      size="sm"
-      icon={<Icon name="loader-circle" />}
-      aria-label={label}
-      data-testid="background-badge"
-      data-count={running}
-      onPress={() => reveal({ reference: "omfp:background", nonce: Date.now() })}
-    >
-      <span title={label}>{running}</span>
-    </Button>
+    <TooltipTrigger delay={300}>
+      <Button
+        size="sm"
+        icon={<Icon name="loader-circle" />}
+        aria-label={label}
+        data-testid="background-badge"
+        data-count={count}
+        onPress={() => reveal({ reference: "omfp:background", nonce: Date.now() })}
+      >
+        <span className="omfp-thread-header__background">
+          {count}
+          {progress !== undefined && (
+            <span className="omfp-job-progress" data-testid="background-badge-progress">
+              {progress}
+            </span>
+          )}
+        </span>
+      </Button>
+      <Tooltip className="omfp-thread-header__background-tip" data-testid="background-badge-tip">
+        {details === undefined ? label : `${label}\n${details}`}
+      </Tooltip>
+    </TooltipTrigger>
   );
 }

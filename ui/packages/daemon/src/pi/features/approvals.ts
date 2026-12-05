@@ -24,7 +24,7 @@ import { readOnlyTool } from "./declared-tools.ts";
 
 /**
  * Tools that only read or wait, or only talk to the user, run in every mode: pi's file reads, the waits of jobs and
- * subagents, `task` (a subagent's thread asks under its own approvals: its parent's mode, AGT-422), and the question
+ * subagents, `job_progress`, `task` (a subagent's thread asks under its own approvals: its parent's mode, AGT-422), and the question
  * and card tools (the user answers them).
  */
 const READ_ONLY_TOOLS: Record<string, true> = {
@@ -33,6 +33,7 @@ const READ_ONLY_TOOLS: Record<string, true> = {
   find: true,
   ls: true,
   job_wait: true,
+  job_progress: true,
   task: true,
   task_wait: true,
   omfp_thread_wait: true,

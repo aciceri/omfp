@@ -144,6 +144,59 @@ test("each service declares for its init file, paths from the file's folder; the
   expect(empty.agents).toBeNull();
 });
 
+// spec: AGT-511
+test("named context prompts compose by name before the effective unnamed context", async () => {
+  const { path, load, registry } = await host();
+  const user = join(path, "user.ts");
+  const workspace = join(path, "workspace.ts");
+  const first = await load(user, (ctx) => {
+    ctx.agents.context({ prompt: "user", agentsFiles: "self" });
+    ctx.agents.context({ prompt: "first" }, "one");
+    ctx.agents.context({ prompt: "second" }, "two");
+  });
+  const second = await load(workspace, (ctx) => {
+    ctx.agents.context({ prompt: "replacement" }, "one");
+    ctx.agents.context({ prompt: " workspace ", agentsFiles: ["./AGENTS.md"] });
+  });
+  expect((await registry()).agents).toEqual({
+    agentsFiles: [join(path, "AGENTS.md")],
+    origin: workspace,
+    prompt: "replacement\n\nsecond\n\nworkspace",
+  });
+  await second.dispose();
+  expect((await registry()).agents).toEqual({ agentsFiles: "self", origin: user, prompt: "first\n\nsecond\n\nuser" });
+  await first.dispose();
+  expect((await registry()).agents).toBeNull();
+});
+
+// spec: AGT-511
+test("an init declaration replacing a live eval prompt keeps its place", async () => {
+  const { path, load, registry } = await host();
+  await load("eval:reporting", (ctx) => {
+    ctx.agents.context({ prompt: "first" }, "one");
+    ctx.agents.context({ prompt: "second" }, "two");
+  });
+  await load(join(path, "init.ts"), (ctx) => {
+    ctx.agents.context({ prompt: "replacement" }, "two");
+  });
+  expect((await registry()).agents?.prompt).toBe("first\n\nreplacement");
+});
+
+// spec: AGT-511
+test("a named context takes a non-empty name and a prompt, never agentsFiles", async () => {
+  const { path, load, registry } = await host();
+  await load(join(path, "init.ts"), (ctx) => {
+    for (const name of ["", "  ", 42, null]) {
+      expect(() => ctx.agents.context({ prompt: "text" }, name as never)).toThrow(/agents\.context:.*name/);
+    }
+    expect(() => ctx.agents.context({} as never, "addon")).toThrow(/agents\.context:.*prompt/);
+    expect(() => ctx.agents.context({ prompt: "text", agentsFiles: "self" } as never, "addon")).toThrow(
+      /agents\.context:.*agentsFiles/,
+    );
+  });
+  expect((await registry()).agents).toBeNull();
+});
+
 // spec: DMN-1203, DMN-1403
 test("what a declaring service cannot take throws naming the call", async () => {
   const { path, load } = await host();

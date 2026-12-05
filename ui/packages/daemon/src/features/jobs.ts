@@ -10,7 +10,7 @@
  * The scheduler follows `DaemonOptions.clock` (the wall clock by default).
  */
 
-import type { CreatedBy, JobInfo, JobOutput, JobRuns, JobsState, JobView, RunInfo } from "@omfp/protocol";
+import type { CreatedBy, JobInfo, JobOutput, JobProgress, JobRuns, JobsState, JobView, RunInfo } from "@omfp/protocol";
 import { type Registry, WorkspaceNotices } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
@@ -19,6 +19,7 @@ import { RpcFailure } from "../rpc.ts";
 import { backgroundJob, followAgentJobs } from "./jobs/agents.ts";
 import { systemClock } from "./jobs/clock.ts";
 import {
+  AGENT_JOB_PROGRESS,
   AGENT_JOB_READY,
   AGENT_JOBS,
   type AgentJobIds,
@@ -28,6 +29,7 @@ import {
   DEFAULT_READY_TIMEOUT_SECONDS,
   type JobReady,
   OUTPUT_CHARS,
+  PROGRESS_NOTE_CHARS,
 } from "./jobs/contract.ts";
 import { DeclaredJobs } from "./jobs/declared.ts";
 import { type Job, JobEngine } from "./jobs/engine.ts";
@@ -198,6 +200,44 @@ export function install(k: KernelContext): void {
       timeoutMs: Math.min(timeoutMs ?? seconds * 1000, READY_MAX_MS),
       patternMs: knobs?.patternTimeoutMs ?? DEFAULT_PATTERN_TIMEOUT_MS,
     });
+  });
+  k.methods.define(AGENT_JOB_PROGRESS, (raw, call): string => {
+    if (call.principal.kind !== "agent") {
+      throw new RpcFailure("unauthorized", `\`${AGENT_JOB_PROGRESS}\` is for thread hosts`);
+    }
+    const params = new Params(AGENT_JOB_PROGRESS, raw);
+    const id = params.string("id");
+    const percent = params.raw("percent");
+    if (
+      percent !== undefined &&
+      (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100)
+    ) {
+      throw params.invalid("`percent` must be a number from 0 to 100");
+    }
+    const etaSeconds = params.raw("etaSeconds");
+    if (
+      etaSeconds !== undefined &&
+      (typeof etaSeconds !== "number" || !Number.isFinite(etaSeconds) || etaSeconds < 0)
+    ) {
+      throw params.invalid("`etaSeconds` must be a finite non-negative number of seconds");
+    }
+    const etaAt = etaSeconds === undefined ? undefined : clock.now() + etaSeconds * 1000;
+    if (etaAt !== undefined && !Number.isFinite(etaAt)) throw params.invalid("`etaSeconds` is too large");
+    const note = params.has("note") ? params.string("note") : undefined;
+    // At most two UTF-16 code units per code point; don't expand a large input just to count it.
+    if (note !== undefined && (note.length > 2 * PROGRESS_NOTE_CHARS || [...note].length > PROGRESS_NOTE_CHARS)) {
+      throw params.invalid(`\`note\` must be at most ${PROGRESS_NOTE_CHARS} characters`);
+    }
+    const progress: JobProgress = {
+      ...(percent === undefined ? {} : { percent }),
+      ...(etaAt === undefined ? {} : { etaAt }),
+      ...(note === undefined ? {} : { note }),
+    };
+    return engine.reportProgress(
+      call.principal.threadId,
+      id,
+      Object.keys(progress).length === 0 ? undefined : progress,
+    );
   });
   k.methods.define(AGENT_JOBS, (_raw, call): AgentJobIds => {
     if (call.principal.kind !== "agent") throw new RpcFailure("bad_request", `\`${AGENT_JOBS}\` is for thread hosts`);

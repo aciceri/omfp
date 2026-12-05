@@ -1333,6 +1333,33 @@
     color: var(--omfp-warn);
   }
 
+  .omfp-job-progress {
+    color: var(--omfp-primary);
+    font-size: var(--omfp-fs-2xs);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .omfp-threads__job-meta,
+  .omfp-background__timing,
+  .omfp-thread-header__background {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--omfp-s1);
+  }
+
+  .omfp-thread-header__background-tip {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+
+  /* Give the compact badge room on short title rows without wrapping (UI-274). */
+  .omfp-app[data-layout="mobile"]
+    .omfp-thread-header:has(.omfp-thread-header__background .omfp-job-progress)
+    .omfp-chat-header__title {
+    min-inline-size: 0;
+  }
+
   /* The last output line of a running background job in its card's head (UI-270). */
   .omfp-tool-card__last-line {
     max-inline-size: 24ch;

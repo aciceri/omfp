@@ -4,6 +4,8 @@ For what the user needs for one moment of the conversation — a terminal showin
 question with its own controls — draw a **card**: `omfp_card { widget | code, props?, title?, wait?, timeoutSeconds? }`
 puts a widget in that tool call's card in the chat. Nothing goes into the views and no file is written. Content that
 should stay belongs in a mount (omfp://docs/views); a question with a few plain answers belongs in `ask`.
+Ask before adding a lasting mount or view, not for a card of the moment. For a background command, report progress
+on the job itself (`job_progress`, omfp://docs/jobs) rather than drawing a second card.
 
 - `widget` is a reference (a declared widget's name, `omfp:<name>`). `code` is the source of a one-file component
   (default export) compiled at the call; a compile error is the tool's error (`card.tsx:line:column: message`). It

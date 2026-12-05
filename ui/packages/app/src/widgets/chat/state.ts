@@ -10,13 +10,16 @@ import {
   INITIAL_PIN,
   type PinState,
   SELECTED_THREAD,
+  useClock,
   useHost,
   useThread,
   useWindowState,
   type WindowKey,
   windowKey,
 } from "omfp/sdk";
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+
+export { type Clock, ClockContext, useClock } from "omfp/sdk";
 
 /** Queue actions sent and not yet answered (UI-062). */
 export const PENDING_QUEUE = windowKey<readonly PendingQueueOp[]>("chat/pendingQueue", []);
@@ -111,27 +114,6 @@ export function useExpandCards(): (keys: readonly string[]) => void {
       ),
     [window],
   );
-}
-
-/** Wall-clock time and a ticker; tests inject a manual one. */
-export interface Clock {
-  now(): number;
-  /** Calls `tick` every `ms` milliseconds until the returned function is called. */
-  every(ms: number, tick: () => void): () => void;
-}
-
-const systemClock: Clock = {
-  now: () => Date.now(),
-  every: (ms, tick) => {
-    const id = setInterval(tick, ms);
-    return () => clearInterval(id);
-  },
-};
-
-export const ClockContext = createContext<Clock>(systemClock);
-
-export function useClock(): Clock {
-  return useContext(ClockContext);
 }
 
 /**

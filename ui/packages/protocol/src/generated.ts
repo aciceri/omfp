@@ -21,8 +21,20 @@ export type AgentJob = {
   jobId: string;
   /** The label its agent gave it (`job_start`'s `name`). */
   name?: string | null;
+  /** The latest progress the job's agent reported, only while the job runs (PRT-355). */
+  progress?: JobProgress;
   /** `completed` on exit 0, `failed` on another exit or a signal, `cancelled` when killed (PRT-351). */
   state: "running" | "completed" | "failed" | "cancelled";
+};
+
+/** The latest report from `job_progress` (AGT-326). Each field is optional. */
+export type JobProgress = {
+  /** Estimated completion as Unix epoch milliseconds. */
+  etaAt?: number;
+  /** Short status note supplied by the agent (at most 500 characters). */
+  note?: string;
+  /** Estimated percent complete, from 0 to 100. */
+  percent?: number;
 };
 
 /**

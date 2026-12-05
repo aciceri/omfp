@@ -1,7 +1,7 @@
 /**
  * The background jobs of an agent on its thread's summary (PRT-354): the jobs it started that run, then the newest of
  * those that ended while the daemon still holds them, so windows list them under the thread in their left column with
- * their outcome (UI-1070). A start and an end publish the thread's summary.
+ * their outcome (UI-1070). A start, a progress change (PRT-355), and an end publish the thread's summary.
  */
 
 import type { AgentJob } from "@omfp/protocol";
@@ -19,6 +19,7 @@ function listed(job: Job): AgentJob {
     jobId: job.id,
     command,
     ...(job.name === undefined ? {} : { name: job.name }),
+    ...(job.progress === undefined ? {} : { progress: job.progress }),
     state: backgroundState(job),
     exitCode: status.state === "exited" ? (status.code ?? null) : null,
   };
@@ -39,7 +40,7 @@ export function listedJobs(jobs: readonly Job[]): AgentJob[] {
   return jobs.filter((job) => !job.finished || ended.includes(job)).map(listed);
 }
 
-/** Lists each thread's agent jobs on its summary and publishes it when one of them starts or ends. */
+/** Lists each thread's agent jobs and publishes the summary as they start, report progress, and end. */
 export function listAgentJobs(k: KernelContext, engine: JobEngine): void {
   k.threads.extend((thread) => {
     const jobs = listedJobs(engine.ofThread(thread.id));
@@ -49,5 +50,6 @@ export function listAgentJobs(k: KernelContext, engine: JobEngine): void {
     if (job.startedBy !== undefined && k.threads.get(job.startedBy) !== undefined) k.threads.publish(job.startedBy);
   };
   engine.onStarted(publish);
+  engine.onProgress(publish);
   engine.onEnded(publish);
 }

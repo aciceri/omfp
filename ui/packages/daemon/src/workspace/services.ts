@@ -298,10 +298,22 @@ export class AgentsService extends DeclaringService {
     super(ctx, "agents", registrar);
   }
 
-  /** Sets the agents' context; a later one replaces it while it lives. */
-  context(context: AgentsContext): () => Promise<void> {
+  /** Sets the agents' context; a later unnamed declaration replaces it while it lives. */
+  context(context: AgentsContext): () => Promise<void>;
+  /** Adds a named prompt before the unnamed context, shadowing an earlier prompt of the same name (AGT-511). */
+  context(context: { prompt: string; agentsFiles?: never }, name: string): () => Promise<void>;
+  context(context: AgentsContext, name?: string): () => Promise<void> {
     const origin = this.origin();
     const { agentsFiles, prompt } = context;
+    if (name !== undefined) {
+      if (typeof name !== "string" || name.trim() === "") {
+        throw new TypeError("agents.context: name must be a non-empty string");
+      }
+      if (agentsFiles !== undefined || typeof prompt !== "string") {
+        throw new TypeError("agents.context: a named context requires a prompt string and does not take agentsFiles");
+      }
+      return this.record(this.registrar.declarations.agentPrompts, name.trim(), prompt, "agents.context", origin);
+    }
     if (
       !(agentsFiles === undefined || agentsFiles === "self" || Array.isArray(agentsFiles)) ||
       (prompt !== undefined && typeof prompt !== "string")

@@ -36,7 +36,7 @@ afterEach(async () => {
 setDefaultTimeout(30_000);
 
 /** A daemon on the scripted model and a thread running `prompt`, followed by a client. */
-async function run(prompt: string) {
+async function run(prompt: string, tools?: string[]) {
   const daemon = await jobsDaemon({
     threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
     model: MODEL,
@@ -46,10 +46,36 @@ async function run(prompt: string) {
   const c = wsClient(daemon.test.daemon, { name: "services-test" });
   clients.push(c);
   const workspaceId = daemon.workspaceIds[0] ?? "";
-  const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt });
+  const thread = await c.call("threads.create", {
+    workspace: { id: workspaceId },
+    prompt,
+    ...(tools === undefined ? {} : { tools }),
+  });
   c.subscribe(threadTopic(thread.id));
   return { c, folder: daemon.test.workspaces[0] ?? "", threadId: thread.id };
 }
+
+// spec: AGT-326
+test("an allowlisted job_progress is available directly and through codemode", async () => {
+  const { c, threadId } = await run("progress", ["job_start", "job_progress", "codemode"]);
+  c.subscribe(INDEX_TOPIC);
+  const state = () => c.model.thread(threadId)?.state;
+  await untilHosted(c, "the agent reporting progress", () => replies(state()).includes("reported"));
+  expect(toolResult(state(), "call_2")).toMatchObject({
+    isError: false,
+    text: expect.stringContaining("Reported progress"),
+  });
+  expect(toolResult(state(), "call_3")).toMatchObject({
+    isError: false,
+    text: expect.stringContaining("Reported progress"),
+  });
+  await untilHosted(
+    c,
+    "the report on the index",
+    (model) => model.index.threads.get(threadId)?.agentJobs?.[0]?.progress?.percent === 50,
+  );
+  expect(c.model.index.threads.get(threadId)?.agentJobs?.[0]?.progress).toEqual({ percent: 50 });
+});
 
 /** The assistant's replies of `state`, in order. */
 function replies(state: ThreadState | undefined): string[] {

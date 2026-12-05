@@ -9,6 +9,7 @@
  * - `ctx.views.define(id, { title, layout })`, `ctx.widgets.define(name, path)`, `ctx.keys.bind(keys, command, ...args)`,
  *   `ctx.jobs.define(name, spec)`, `ctx.window.load(path)`, `ctx.agents.context({ agentsFiles?, prompt? })`,
  *   `ctx.shell.slot(name, ref)`: declarations windows and agents read from the workspace's registry;
+ *   `ctx.agents.context({ prompt }, name)` adds a named prompt before the unnamed context (AGT-511);
  * - `ctx.agents.tool({ name, label?, description, parameters, readOnly?, run })`: a tool the workspace's agents call,
  *   run in the workspace host (`AgentToolDefinition`); `ctx.agents.uri(scheme, { description, read, list? })`: a URI
  *   scheme their `read` takes, read in the workspace host (`AgentUriDefinition`, omfp://docs/uris);

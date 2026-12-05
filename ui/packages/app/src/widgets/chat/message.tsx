@@ -20,13 +20,17 @@ import {
   type ToolCard as Card,
   expandedByDefault,
   formatDuration,
+  jobProgressLabel,
   lastOutputLine,
   loopbackCallback,
   markdownChunks,
+  runningJobProgress,
   strings,
   ThreadLink,
   useFileUrl,
   useOpenFile,
+  useThreadSummary,
+  useTickingClock,
   useUrlActions,
 } from "omfp/sdk";
 import { memo, type ReactNode, useCallback } from "react";
@@ -379,7 +383,7 @@ export function ToolCardView({
             </span>
           </>
         }
-        meta={<ToolMeta card={card} exitCode={exitCode} />}
+        meta={<ToolMeta threadId={threadId} card={card} exitCode={exitCode} />}
       >
         <ToolBody threadId={threadId} card={card} />
         {card.nested.length > 0 && (
@@ -501,7 +505,15 @@ function ReadGroupMeta({
 }
 
 /** Right-aligned metadata of a card's head: status, background job, live or settled duration, and exit code. */
-function ToolMeta({ card, exitCode }: { card: Card; exitCode: number | undefined }): ReactNode {
+function ToolMeta({
+  threadId,
+  card,
+  exitCode,
+}: {
+  threadId: string;
+  card: Card;
+  exitCode: number | undefined;
+}): ReactNode {
   const job = card.view.kind === "bash" ? card.view.background : undefined;
   const active = card.status === "composing" || card.status === "pending" || card.status === "running";
   const observedDuration = useObservedElapsed(`tool/${card.toolCallId}`, active);
@@ -519,18 +531,38 @@ function ToolMeta({ card, exitCode }: { card: Card; exitCode: number | undefined
           {lastLine}
         </span>
       )}
-      {job !== undefined && (
-        <Badge
-          tone={job.state === "completed" ? "success" : job.state === "running" ? "primary" : "default"}
-          data-testid="tool-background"
-          data-state={job.state}
-          title={text.tool.backgroundCommand(job.jobId)}
-        >
-          {text.tool.background[job.state]}
-        </Badge>
-      )}
+      {job !== undefined && <ToolBackground threadId={threadId} job={job} />}
       {duration !== undefined && <span data-testid="tool-duration">{formatDuration(duration)}</span>}
       {exitCode !== undefined && <ExitCode code={exitCode} data-testid="tool-exit" />}
+    </>
+  );
+}
+
+type ToolBackgroundJob = NonNullable<Extract<Card["view"], { kind: "bash" }>["background"]>;
+
+/** The tool event knows the job id and output; the owning summary carries its progress (UI-1258). */
+function ToolBackground({ threadId, job }: { threadId: string; job: ToolBackgroundJob }): ReactNode {
+  const summary = useThreadSummary(job.state === "running" ? threadId : undefined);
+  const progress = runningJobProgress(summary?.agentJobs, job.jobId);
+  const now = useTickingClock(progress?.etaAt);
+  const label = jobProgressLabel(progress, now);
+  const command = text.tool.backgroundCommand(job.jobId);
+  const title = progress?.note === undefined ? command : `${command}\n${progress.note}`;
+  return (
+    <>
+      <Badge
+        tone={job.state === "completed" ? "success" : job.state === "running" ? "primary" : "default"}
+        data-testid="tool-background"
+        data-state={job.state}
+        title={title}
+      >
+        {text.tool.background[job.state]}
+      </Badge>
+      {label !== undefined && (
+        <span className="omfp-job-progress" data-testid="tool-job-progress" title={title}>
+          {label}
+        </span>
+      )}
     </>
   );
 }

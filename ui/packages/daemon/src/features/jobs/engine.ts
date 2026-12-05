@@ -9,7 +9,7 @@
  */
 
 import { constants } from "node:os";
-import type { JobEvent, JobInfo, JobLine, JobState, JobStream } from "@omfp/protocol";
+import type { JobEvent, JobInfo, JobLine, JobProgress, JobState, JobStream } from "@omfp/protocol";
 import type { Span } from "@opentelemetry/api";
 import type { EventLog } from "../../kernel/event-log.ts";
 import { ulid } from "../../kernel/ids.ts";
@@ -168,6 +168,8 @@ export interface Job {
   /** The label its agent gave it (`job_start`'s `name`), unique among its thread's running jobs. */
   readonly name: string | undefined;
   readonly log: EventLog<JobEvent, JobTopic>;
+  /** The latest progress report, if any (AGT-326). */
+  readonly progress: JobProgress | undefined;
   /** Set once the shell exited and both outputs closed (`job_exited` published). */
   readonly finished: boolean;
   /** The daemon signalled it. */
@@ -175,6 +177,7 @@ export interface Job {
 }
 
 class Entry implements Job {
+  progress: JobProgress | undefined;
   finished = false;
   stopReason: string | null = null;
 
@@ -202,6 +205,7 @@ class Entry implements Job {
   }
 
   markEnded(): void {
+    this.progress = undefined;
     this.finished = true;
     this.#ended();
   }
@@ -298,6 +302,7 @@ export class JobEngine {
    */
   readonly #retiring = new Set<Entry>();
   readonly #startListeners = new Set<(job: Job) => void>();
+  readonly #progressListeners = new Set<(job: Job) => void>();
   readonly #outputListeners = new Set<(job: Job, line: JobLine) => void>();
   readonly #endListeners = new Set<(job: Job) => void>();
   /** The `job` span of each running job. */
@@ -315,6 +320,12 @@ export class JobEngine {
   onStarted(listener: (job: Job) => void): () => void {
     this.#startListeners.add(listener);
     return () => this.#startListeners.delete(listener);
+  }
+
+  /** Calls `listener` after a job's progress changes. */
+  onProgress(listener: (job: Job) => void): () => void {
+    this.#progressListeners.add(listener);
+    return () => this.#progressListeners.delete(listener);
   }
 
   /** Calls `listener` after each output line of any job, with that line. */
@@ -427,12 +438,29 @@ export class JobEngine {
    * else its newest ended one; `not_found` otherwise.
    */
   resolve(threadId: string, ref: string): Job {
+    return this.#resolve(threadId, ref);
+  }
+
+  #resolve(threadId: string, ref: string): Entry {
     const byId = this.#jobs.get(ref);
     if (byId !== undefined) return byId;
-    const named = this.ofThread(threadId).filter((job) => job.name === ref);
+    const named = [...this.#jobs.values()].filter((job) => job.startedBy === threadId && job.name === ref);
     const job = named.find((candidate) => !candidate.finished) ?? named.at(-1);
     if (job === undefined) throw new RpcFailure("not_found", `no job ${ref} (neither an id nor a name of your jobs)`);
     return job;
+  }
+
+  /** Replaces or clears progress on a running job of this thread. */
+  reportProgress(threadId: string, ref: string, progress: JobProgress | undefined): string {
+    const job = this.#resolve(threadId, ref);
+    if (job.startedBy !== threadId) throw new RpcFailure("unauthorized", `job ${job.id} is not yours`);
+    if (job.finished) throw new RpcFailure("conflict", `job ${job.id} is no longer running`);
+    const old = job.progress;
+    if (old?.percent !== progress?.percent || old?.etaAt !== progress?.etaAt || old?.note !== progress?.note) {
+      job.progress = progress;
+      for (const listener of [...this.#progressListeners]) listener(job);
+    }
+    return job.id;
   }
 
   /** The running jobs the agent of `threadId` started. */

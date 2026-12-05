@@ -26,7 +26,7 @@ test("outside yolo every tool that may write or execute asks; only reads run fre
   for (const mode of ["write", "always-ask", "always-ask-cached"] as const) {
     for (const [tool, input] of writing)
       expect([mode, tool, input, modeAsks(mode, tool, input)]).toEqual([mode, tool, input, true]);
-    for (const tool of ["read", "grep", "find", "ls", "job_wait", "task_wait", "ask"]) {
+    for (const tool of ["read", "grep", "find", "ls", "job_wait", "job_progress", "task_wait", "ask"]) {
       expect(modeAsks(mode, tool, {})).toBe(false);
     }
     for (const method of [

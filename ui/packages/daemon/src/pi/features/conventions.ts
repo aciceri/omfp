@@ -45,7 +45,7 @@ function workspaceNote(context: AgentContext): string {
   ].join("\n");
 }
 
-/** The widgets note (part of AGT-340): init files, views, widgets, mounts, cards, the check loop. */
+/** The widgets note (AGT-340, AGT-509): init files, views, mounts, cards, and consent for lasting widgets. */
 function widgetsNote(context: AgentContext): string {
   const init = `${context.workspace.path}/.omfp/init.ts`;
   return [
@@ -80,9 +80,9 @@ function widgetsNote(context: AgentContext): string {
     "- Phones too: views and widgets must also work in the narrow (under 1100 px) and mobile (under 700 px) layouts.",
     "- Notify the user with omfp_call agents.notify { title, body } when a long task finished or you need them; once",
     "  per occasion, never for progress.",
-    "- When something would read better as a visualization or controls, propose a widget in one sentence and build it",
-    "  only after the user agrees. Read omfp://docs/widgets before writing one, and omfp://docs/jobs before",
-    "  scheduling or keeping something running.",
+    "- For a lasting widget (a mount or view), propose it in one sentence and build it only after the user agrees.",
+    "  This does not apply to a moment's card or job progress. Read omfp://docs/widgets before writing a widget,",
+    "  and omfp://docs/jobs before scheduling or keeping something running.",
   ].join("\n");
 }
 

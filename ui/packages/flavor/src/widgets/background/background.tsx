@@ -139,6 +139,7 @@ interface RowProps {
 }
 
 function Row({ row, onPress, stop }: RowProps): ReactNode {
+  const title = row.progressNote === undefined ? row.label : `${row.label}\n${row.progressNote}`;
   return (
     <li className="omfp-background__item">
       <div className="omfp-background__head">
@@ -149,6 +150,8 @@ function Row({ row, onPress, stop }: RowProps): ReactNode {
           data-id={row.id}
           data-status={row.state}
           aria-label={text.showJob(row.id)}
+          aria-description={row.progressNote}
+          title={row.progressNote === undefined ? undefined : title}
           onClick={onPress}
         >
           <StateMark state={mark(row.state)} />
@@ -156,10 +159,17 @@ function Row({ row, onPress, stop }: RowProps): ReactNode {
           <span className="omfp-background__status" data-testid="background-state">
             {row.stopRequested ? text.stopRequested : text.state[row.state]}
           </span>
-          <span className="omfp-background__meta" data-testid="background-duration">
-            {row.durationMs === undefined ? "" : formatDuration(row.durationMs)}
+          <span className="omfp-background__meta omfp-background__timing">
+            <span data-testid="background-duration">
+              {row.durationMs === undefined ? "" : formatDuration(row.durationMs)}
+            </span>
+            {row.progressLabel !== undefined && (
+              <span className="omfp-job-progress" data-testid="background-progress">
+                {row.progressLabel}
+              </span>
+            )}
           </span>
-          <span className="omfp-background__task" data-testid="background-label" title={row.label}>
+          <span className="omfp-background__task" data-testid="background-label" title={title}>
             {row.label}
           </span>
           {row.lastLine !== undefined && (

@@ -80,6 +80,15 @@ function steps(prompt: string): { calls: [string, ToolCall["arguments"]][]; done
       });
     case "slow ready":
       return plain({ command: `echo ${"a".repeat(40)}!; ${gated("go-never", "x")}`, ready: { log: "^(a+)+$" } });
+    case "progress":
+      return {
+        calls: [
+          ["job_start", { command: gated("go-progress", "done"), name: "worker" }],
+          ["job_progress", { id: "worker", percent: 25, note: "Working" }],
+          ["codemode", { code: 'return await tools.job_progress({ id: "worker", percent: 50 })' }],
+        ],
+        done: () => "reported",
+      };
     case "names":
       return {
         calls: [

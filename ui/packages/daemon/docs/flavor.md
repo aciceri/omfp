@@ -34,6 +34,7 @@ ctx.plugin(flavor, {
 
 | Part | What it declares | Options |
 | --- | --- | --- |
+| `longTasks` | Agents announce long tasks with a rough estimate, report their jobs' progress without being asked, revise the estimate as needed and notify when done. This guidance is contributed alongside custom agent context. | |
 | `layout` | The default view (header over the `main` tabs with the chat, the `side` tabs with `omfp:canvas`) and the shell's slots: the threads column (`left: "omfp:threads"`), the mode line's view tabs (`modeLine: "omfp:views"`), the phone's area bar (`phoneBar: "omfp:areas"`), the chat's dial of your messages (`transcriptRail: "omfp:rail"`). | `view` (a layout, `false`: none), `title`, `slots` (per slot a reference or `false`) |
 | `keys` | Vim-style moves (`j`/`k`, `g g`, `Ctrl-d`…), the `Space` leader and its groups, `] v`/`[ v`, `Alt-…` chords, readline keys in the composer: the "Flavor bindings" of omfp://keymap. | |
 | `settings` | omfp's own look: `ui.skin: "crush"`, `ui.theme: "synth"` (the core's are `boring` and `graphite`); `threads.autoResume: true`: interrupted turns resume by themselves (the core's is `false`, omfp://docs/settings); `threads.prewarm: 1`: one spare thread worker kept loaded (the core's is off). | |
@@ -53,10 +54,9 @@ is chosen. So does a slot it fills with a module path (`ctx.shell.slot("left", "
 widget `shell.left`.
 
 Each part is also a plugin of its own, for a fork that picks some: `layoutPlugin`, `keysPlugin`, `settingsPlugin`,
-`widgetsPlugin`, `webPlugin`, `githubPlugin`, `readersPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin`
-(`ctx.plugin(webPlugin, { private: false })`). `web`, `github`, `readers`, `activity` and `predict` load in workspace
-hosts only (`inject: ["omfp"]`), `live` in the user's own
-host only (`inject: ["auth"]`); `activity` and
+`widgetsPlugin`, `webPlugin`, `githubPlugin`, `readersPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin` and
+`longTasksPlugin` (`ctx.plugin(webPlugin, { private: false })`). `web`, `github`, `readers`, `activity`, `predict` and
+`longTasks` load in workspace hosts only (`inject: ["omfp"]`), `live` in the user's own host only (`inject: ["auth"]`); `activity` and
 `predict` keep their data in their `ctx.dataDir` (`<data>/workspaces/<id>/plugins/flavor-activity|flavor-predict/`). The exports `BINDINGS`,
 `DEFAULT_LAYOUT`, `SLOTS`, `UI` and `WIDGETS` are the parts' data.
 

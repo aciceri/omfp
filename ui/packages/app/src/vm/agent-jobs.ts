@@ -20,6 +20,7 @@ export interface AgentJobRow {
   readonly command: string;
   readonly state: AgentJob["state"];
   readonly exitCode: number | null;
+  readonly progress?: AgentJob["progress"];
   /** When this window first saw it. */
   readonly start: number;
   /** When this window saw it end; `undefined` while it runs. */
@@ -46,6 +47,7 @@ function ended(row: AgentJobRow, job: AgentJob, selected: string | undefined, no
     ...row,
     state: job.state,
     exitCode: job.exitCode,
+    progress: undefined,
     end: now,
     pinned: job.state === "failed" && row.threadId !== selected,
   };
@@ -74,10 +76,15 @@ export function observeAgentJobs(
   const rows = new Map<string, AgentJobRow>();
   const done = new Set<string>();
   for (const [jobId, row] of seen.rows) {
-    const current = listed.get(jobId);
+    const entry = listed.get(jobId);
+    const current = entry?.threadId === row.threadId ? entry.job : undefined;
     let next = row;
-    if (current !== undefined && row.end === undefined && current.job.state !== "running") {
-      next = ended(row, current.job, selected, now);
+    if (current !== undefined && row.end === undefined) {
+      if (current.state !== "running") {
+        next = ended(row, current, selected, now);
+      } else if (current.progress !== row.progress) {
+        next = { ...row, progress: current.progress };
+      }
     }
     if (next.pinned && next.threadId === selected) {
       next = { ...next, pinned: false };
@@ -111,6 +118,7 @@ export function observeAgentJobs(
       command: job.command,
       state: "running",
       exitCode: null,
+      progress: job.progress,
       start: now,
       end: undefined,
       pinned: false,

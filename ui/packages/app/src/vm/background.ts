@@ -20,6 +20,9 @@ export interface BackgroundRow {
   readonly durationMs: number | undefined;
   /** Its last output line. */
   readonly lastLine: string | undefined;
+  /** Compact progress and optional tooltip note, joined from the owning thread summary. */
+  readonly progressLabel?: string;
+  readonly progressNote?: string;
   /** Stop was asked for it (a steer, UI-272) while it still runs. */
   readonly stopRequested: boolean;
 }

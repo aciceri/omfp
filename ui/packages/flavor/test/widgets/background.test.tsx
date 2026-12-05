@@ -2,12 +2,15 @@
 
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { ThreadEvent } from "@omfp/core";
+import type { ThreadSummary } from "@omfp/protocol";
 import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BACKGROUND_MEMORY } from "../../../app/src/sdk/background.ts";
 import { OPEN_BACKGROUND_JOB, REVEAL_WIDGET, SELECTED_THREAD } from "../../../app/src/sdk/index.ts";
+import { ClockContext } from "../../../app/src/widgets/chat/state.ts";
 import { renderWithHost, testHost } from "../../../app/test/support/host.tsx";
 import { fixtureEvents, isEvent, summary } from "../../../app/test/widgets/chat/fixtures.ts";
+import { ManualClock } from "../../../app/test/widgets/chat/harness.tsx";
 import { BackgroundWidget } from "../../src/widgets/background/index.ts";
 
 afterEach(cleanup);
@@ -16,13 +19,14 @@ const THREAD = "01T";
 const bash = fixtureEvents("async_bash_tool_call");
 /** Up to the call's end: the job runs. */
 const running = bash.slice(0, bash.findIndex(isEvent("tool_execution_end")) + 1);
-function setup(threadEvents: readonly ThreadEvent[]) {
+function setup(threadEvents: readonly ThreadEvent[], thread: ThreadSummary = summary(THREAD), clock?: ManualClock) {
   const base = testHost();
   base.client.answers.set("thread.prompt", () => ({}));
   base.host.window.set(SELECTED_THREAD, THREAD);
-  const test = renderWithHost(<BackgroundWidget />, base);
+  const ui = <BackgroundWidget />;
+  const test = renderWithHost(clock === undefined ? ui : <ClockContext value={clock}>{ui}</ClockContext>, base);
   test.client.connected();
-  test.client.index({ threads: [summary(THREAD)] });
+  test.client.index({ threads: [thread] });
   test.client.thread(THREAD, threadEvents);
   test.flush();
   return { ...test, user: userEvent.setup() };
@@ -41,6 +45,29 @@ describe("omfp:background", () => {
     expect(screen.getByTestId("background-state").textContent).toBe("running");
     // The call's own result is omp's notice to the model: no output yet.
     expect(screen.queryByTestId("background-last-line")).toBeNull();
+  });
+
+  // spec: UI-1258
+  test("running rows show progress with the note in a tooltip, counting down on the window clock", async () => {
+    const clock = new ManualClock(10_000);
+    const job = {
+      jobId: "bg_1",
+      command: "build",
+      exitCode: null,
+      state: "running" as const,
+      progress: { percent: 60, etaAt: 14_000, note: "Compiling" },
+    };
+    const test = setup(running, { ...summary(THREAD), agentJobs: [job] }, clock);
+    const row = screen.getByTestId("background-row");
+    expect(screen.getByTestId("background-progress").textContent).toBe("60% · ~4s");
+    expect(row.getAttribute("title")).toContain("Compiling");
+    act(() => clock.advance(2_000));
+    expect(screen.getByTestId("background-progress").textContent).toBe("60% · ~2s");
+    await test.user.click(row);
+    expect(test.host.window.get(REVEAL_WIDGET)?.reference).toBe("omfp:chat");
+    test.client.threadEvents(THREAD, ...bash.slice(running.length));
+    test.flush();
+    expect(screen.queryByTestId("background-progress")).toBeNull();
   });
 
   // spec: UI-680, UI-681

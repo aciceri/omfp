@@ -7,7 +7,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INDEX_TOPIC, jobsTopic, jobTopic, threadTopic } from "@omfp/protocol";
+import { INDEX_TOPIC, type JobInfo, jobsTopic, jobTopic, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
 import { type TestDaemon, client as wsClient } from "../kernel/support.ts";
 import { jobsDaemon, ManualClock, ORIGIN, REAL_HOST_TIMING, stopDaemons, untilHosted } from "./support.ts";
@@ -254,6 +254,86 @@ test("a thread's summary lists the jobs its agent started, running, then with ho
   // A thread whose agent started none lists none.
   const quiet = await c.call("threads.create", { workspace: { id: workspaceId } });
   expect(quiet.agentJobs).toBeUndefined();
+});
+
+// spec: PRT-355, AGT-326
+test("only the owning agent may replace or clear a running job's progress on its thread summary", async () => {
+  const clock = new ManualClock(ORIGIN);
+  const { test: daemon, k, workspaceIds } = await jobsDaemon({ clock });
+  const c = client(daemon);
+  const workspaceId = workspaceIds[0] ?? "";
+  c.subscribe(INDEX_TOPIC);
+  const thread = await c.call("threads.create", { workspace: { id: workspaceId } });
+  const other = await c.call("threads.create", { workspace: { id: workspaceId } });
+  const agent = (threadId: string) => ({
+    client: `thread/${threadId}`,
+    connection: null,
+    principal: { kind: "agent" as const, threadId },
+  });
+  const job = (await k.methods.call(
+    "jobs.start",
+    { workspaceId, name: "worker", command: "while [ ! -e go-progress ]; do sleep 0.02; done" },
+    agent(thread.id),
+  )) as JobInfo;
+  const listed = () => c.model.index.threads.get(thread.id)?.agentJobs?.find(({ jobId }) => jobId === job.id);
+  const report = (params: Record<string, unknown>, threadId = thread.id) =>
+    k.methods.call("jobs.agent_progress", params, agent(threadId));
+  await untilHosted(c, "the running job", () => listed()?.state === "running");
+  expect(listed()?.progress).toBeUndefined();
+
+  await report({ id: "worker", percent: 42.5, etaSeconds: 30, note: "Checking results" });
+  await untilHosted(c, "the progress on the index", () => listed()?.progress !== undefined);
+  const progress = { percent: 42.5, etaAt: ORIGIN + 30_000, note: "Checking results" };
+  expect(listed()?.progress).toEqual(progress);
+  clock.set(ORIGIN + 10_000);
+  expect(
+    (await c.call("threads.list", { workspaceId })).threads.find(({ id }) => id === thread.id)?.agentJobs?.[0]
+      ?.progress,
+  ).toEqual(progress);
+
+  for (const fields of [
+    { percent: -1 },
+    { percent: 101 },
+    { percent: NaN },
+    { percent: "42" },
+    { etaSeconds: -1 },
+    { etaSeconds: Infinity },
+    { etaSeconds: Number.MAX_VALUE },
+    { note: 123 },
+    { note: "x".repeat(501) },
+  ]) {
+    await expect(report({ id: job.id, ...fields })).rejects.toMatchObject({ code: "bad_request" });
+  }
+  await expect(report({ id: job.id, percent: 99 }, other.id)).rejects.toMatchObject({ code: "unauthorized" });
+  await expect(report({ id: "worker", percent: 99 }, other.id)).rejects.toMatchObject({ code: "not_found" });
+  const userJob = await c.call("jobs.start", { workspaceId, command: "sleep 30" });
+  await expect(report({ id: userJob.id, percent: 99 })).rejects.toMatchObject({ code: "unauthorized" });
+  await expect(
+    k.methods.call(
+      "jobs.agent_progress",
+      { id: job.id, percent: 99 },
+      {
+        client: "window",
+        connection: null,
+        principal: { kind: "window", connection: 1 },
+      },
+    ),
+  ).rejects.toMatchObject({ code: "unauthorized" });
+
+  const note = "x".repeat(500);
+  await report({ id: job.id, percent: 0, note });
+  await untilHosted(c, "the whole report to be replaced", () => listed()?.progress?.percent === 0);
+  expect(listed()?.progress).toEqual({ percent: 0, note });
+  await report({ id: "worker" });
+  await untilHosted(c, "the progress to clear", () => listed()?.progress === undefined);
+  await report({ id: "worker", percent: 100, etaSeconds: 0 });
+  await untilHosted(c, "progress before the job ends", () => listed()?.progress?.percent === 100);
+  expect(listed()?.progress).toEqual({ percent: 100, etaAt: ORIGIN + 10_000 });
+
+  writeFileSync(join(daemon.workspaces[0] ?? "", "go-progress"), "");
+  await untilHosted(c, "the job's end", () => listed()?.state === "completed");
+  expect(listed()?.progress).toBeUndefined();
+  await expect(report({ id: "worker", percent: 100 })).rejects.toMatchObject({ code: "conflict" });
 });
 
 const SCHEDULED = `import type { Context } from "@omfp/daemon/workspace";

@@ -9,7 +9,7 @@
 import { Icon, type MarkState, ThreadRow } from "@omfp/kit";
 import type { ThreadSummary } from "@omfp/protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { OPEN_BACKGROUND_JOB, REVEAL_WIDGET, useHost, useThreadActions } from "../../sdk/index.ts";
+import { OPEN_BACKGROUND_JOB, REVEAL_WIDGET, useHost, useThreadActions, useTickingClock } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
 import {
   type AgentJobRow,
@@ -19,12 +19,10 @@ import {
   nextAgentJobExpiry,
   observeAgentJobs,
 } from "../../vm/agent-jobs.ts";
+import { jobProgressLabel } from "../../vm/job-progress.ts";
 import { formatDuration } from "../../vm/tool.ts";
 
 const text = strings.shell.threads.agentJob;
-
-/** How often a running row's elapsed time ticks. */
-const TICK_MS = 1000;
 
 /**
  * The rows of the agents' jobs by thread id (UI-1070, UI-1071), on the window's monotonic clock (UI-681): the column
@@ -67,15 +65,9 @@ function mark(state: AgentJobRow["state"]): MarkState {
 export function AgentJobItem({ job, depth }: { job: AgentJobRow; depth: number }): ReactNode {
   const host = useHost();
   const actions = useThreadActions();
-  const running = job.end === undefined;
-  const [, setTicks] = useState(0);
-  useEffect(() => {
-    if (!running) {
-      return undefined;
-    }
-    const timer = setInterval(() => setTicks((ticks) => ticks + 1), TICK_MS);
-    return () => clearInterval(timer);
-  }, [running]);
+  const now = useTickingClock(job.state === "running" ? Infinity : undefined);
+  const progress = jobProgressLabel(job.progress, now);
+  const note = job.progress?.note;
   const state = mark(job.state);
   const open = () => {
     actions.select(job.threadId);
@@ -102,15 +94,26 @@ export function AgentJobItem({ job, depth }: { job: AgentJobRow; depth: number }
         </>
       }
       meta={
-        <span data-testid="agent-job-meta">
-          {job.state === "running"
-            ? formatDuration(agentJobElapsed(job, performance.now()))
-            : text.outcome(job.state, job.exitCode)}
+        <span className="omfp-threads__job-meta">
+          <span data-testid="agent-job-meta">
+            {job.state === "running"
+              ? formatDuration(agentJobElapsed(job, performance.now()))
+              : text.outcome(job.state, job.exitCode)}
+          </span>
+          {progress !== undefined && (
+            <span className="omfp-job-progress" data-testid="agent-job-progress">
+              {progress}
+            </span>
+          )}
         </span>
       }
       depth={depth}
       onSelect={open}
-      selectProps={{ title: job.command, "data-testid": "agent-job-open" }}
+      selectProps={{
+        title: note === undefined ? job.command : `${job.command}\n${note}`,
+        "aria-description": note,
+        "data-testid": "agent-job-open",
+      }}
       data-testid="agent-job"
       data-job-id={job.jobId}
       data-thread-id={job.threadId}

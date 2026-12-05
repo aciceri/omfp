@@ -14,14 +14,21 @@ Three ways to run a command, by who owns it:
 
 ```text
 job_start { command: "npm run dev", name: "web", ready: { log: "ready on \\d+" } }   # or ready: { port: 5173 }
-job_start { command: "cargo watch -x test", name: "tests", notify: "^(error|FAILED)" }
-job_wait { ids: ["tests"] }
+job_start { command: "just render", name: "render" }
+job_progress { id: "render", percent: 60, etaSeconds: 240, note: "Rendering the final batch" }
+job_wait { ids: ["render"] }
 read job://web            # status, then its output; offset/limit page it; job:// lists your jobs
 omfp_call jobs.kill { jobId: "web" }
 ```
 
-- `name`: a label unique among your running jobs; `job_wait`, `jobs.output`, `jobs.kill` and `job://` take it for the
-  id.
+- `name`: a label unique among your running jobs; `job_wait`, `job_progress`, `jobs.output`, `jobs.kill` and
+  `job://` take it for the id.
+- `job_progress { id, percent?, etaSeconds?, note? }` reports progress on a running command started by your thread.
+  Use a percentage from 0 to 100 and an estimate in seconds **remaining at the time of the report**; leave out what
+  you don't know. Keep the note to at most 500 characters. A report replaces the previous one; give just `id` to clear
+  it. The left column, command card, `omfp:background` and header badge show the progress, and the window counts down
+  the estimate without further calls.
+  This does not start, stop or keep the command alive. Subagent tasks and declared jobs do not use this tool.
 - `ready { log?, port?, host?, timeout? }`: the call returns once a line matches `log` or `port` accepts (`host`
   default `127.0.0.1`/`::1`), and the job keeps running. Not ready in `timeout` seconds (default 30,
   `agents.jobs.readyTimeoutSeconds`): it is killed and the call fails with its output; ended first: the call fails

@@ -88,7 +88,13 @@ A hook answers `"allow"`, `"deny"`, `{ ask: question }` or `undefined` (no decis
 `AGENTS.md` only) or a list of more files; a file whose content another loaded file has is left out. The repositories
 and folders of a workspace keep their own `AGENTS.md`: agents are told to read it before working there, so a workspace
 holding many of them does not carry them all in every prompt.
-`prompt` is added to the agents' system prompt. Both apply from the agents' next turn.
+`prompt` is added to the agents' system prompt. Both apply from the agents' next turn. Unnamed declarations
+replace the prior unnamed declaration.
+
+Use `ctx.agents.context({ prompt }, "plugin-name")` to contribute guidance without replacing the unnamed context.
+Named declarations take a non-blank name and a prompt only. Named prompts come in first-declaration order; reusing
+one name replaces its contribution in place. These prompts precede the effective unnamed prompt. Only the unnamed
+declaration controls `agentsFiles`.
 
 ## Subagents: budget, effort, steering
 

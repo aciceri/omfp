@@ -49,6 +49,19 @@ test("the system prompt carries the omfp conventions, the init file's prompt and
   }
 });
 
+// spec: AGT-509
+test("the core asks for consent to lasting widgets, not cards or job progress", async () => {
+  const a = await agents();
+  running.push(a);
+  const thread = await newThread(a);
+  const system = await answer(a, thread, "system: ", await prompt(a, thread, "system prompt"));
+  const widgets = systemMessages(system)[0]?.sections?.omfp;
+  expect(widgets).toContain("For a lasting widget (a mount or view)");
+  expect(widgets).toContain("only after the user agrees");
+  expect(widgets).toContain("does not apply to a moment's card or job progress");
+  expect(widgets).not.toContain("# Long tasks");
+});
+
 /** The system messages the model was given, from its `system: ` answer (one JSON message per line). */
 function systemMessages(text: string): { sections?: Record<string, string | null> }[] {
   return text

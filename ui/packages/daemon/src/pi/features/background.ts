@@ -2,7 +2,8 @@
  * Background jobs of an agent (AGT-320..AGT-327, AGT-460..AGT-463): `job_start` runs a shell command as a kernel job
  * owned by the thread (`jobs.start`) and returns at once, its tool run showing the job (PRT-351) — or, with `ready`,
  * once the job is ready (`jobs.agent_ready`): a matching line or a port accepting; one that ends or times out first is
- * a failed call carrying its end (killed, on a timeout). `job_wait` blocks until one of the awaited jobs ends. The agent
+ * a failed call carrying its end (killed, on a timeout). `job_progress` replaces its progress report while it runs.
+ * `job_wait` blocks until one of the awaited jobs ends. The agent
  * reads or kills one by id or name with `jobs.output` / `jobs.kill` through `omfp_call`, or reads it with
  * `read job://<id-or-name>`. A job that ends while nothing waits for it wakes the session that started it: its result
  * comes as a custom message (`omfp_job`) that starts a turn (AGT-324). While that session's run streams, the result is
@@ -15,6 +16,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { JobOutput, JobOutputParams } from "@omfp/protocol";
 import { Type } from "typebox";
 import {
+  AGENT_JOB_PROGRESS,
   AGENT_JOB_READY,
   AGENT_JOBS,
   type AgentJobIds,
@@ -23,9 +25,11 @@ import {
   type BackgroundEnded,
   type BackgroundNotice,
   JOB_MESSAGE,
+  JOB_PROGRESS_TOOL,
   JOB_WAIT_TOOL,
   type JobReady,
   type JobReadyParams,
+  PROGRESS_NOTE_CHARS,
   RESULT_CHARS,
 } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
@@ -238,7 +242,8 @@ const startParameters = Type.Object({
   command: Type.String({ description: "Shell command, run as `sh -c` in the workspace folder." }),
   name: Type.Optional(
     Type.String({
-      description: "Short label, unique among your running jobs: job_wait, jobs.kill, jobs.output and job:// take it.",
+      description:
+        "Short label, unique among your running jobs: job_progress, job_wait, jobs.kill, jobs.output and job:// take it.",
     }),
   ),
   notify: Type.Optional(
@@ -265,6 +270,18 @@ const startParameters = Type.Object({
           "and the call fails with its output; ended before: the call fails with its output.",
       },
     ),
+  ),
+});
+
+const progressParameters = Type.Object({
+  id: Type.String({ description: "Id or name of a running job started by your thread." }),
+  percent: Type.Optional(Type.Number({ minimum: 0, maximum: 100, description: "Estimated percent complete." })),
+  etaSeconds: Type.Optional(Type.Number({ minimum: 0, description: "Estimated number of seconds remaining." })),
+  note: Type.Optional(
+    Type.String({
+      maxLength: PROGRESS_NOTE_CHARS,
+      description: `Short status note for the user, at most ${PROGRESS_NOTE_CHARS} characters.`,
+    }),
   ),
 });
 
@@ -370,6 +387,26 @@ function installTools(pi: ExtensionAPI, background: Background): void {
           details: { async: { state: end.state, jobId: job.id }, jobs: end.state === "running" ? [] : [end] },
           isError: true,
         };
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+  pi.registerTool({
+    name: JOB_PROGRESS_TOOL,
+    label: "Report job progress",
+    description:
+      "Reports progress for a running background job started by your thread. Replaces the entire previous report; " +
+      "omitted fields are removed. Pass only the id to clear the report.",
+    parameters: progressParameters,
+    async execute(_toolCallId, params) {
+      try {
+        const jobId = (await host.callKernel(AGENT_JOB_PROGRESS, params)) as string;
+        return text(
+          params.percent === undefined && params.etaSeconds === undefined && params.note === undefined
+            ? `Cleared progress for background job ${jobId}.`
+            : `Reported progress for background job ${jobId}.`,
+        );
       } catch (error) {
         return failure(error);
       }

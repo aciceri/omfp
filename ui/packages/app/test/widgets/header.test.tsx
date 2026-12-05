@@ -20,6 +20,7 @@ import {
   SUCCESSES,
 } from "../../src/sdk/index.ts";
 import { Composer } from "../../src/widgets/chat/composer.tsx";
+import { ClockContext } from "../../src/widgets/chat/state.ts";
 import { ThreadMoreButton, ThreadRename } from "../../src/widgets/header/header.tsx";
 import { HeaderWidget } from "../../src/widgets/header/index.ts";
 import { captureDownloads } from "../support/downloads.ts";
@@ -27,6 +28,7 @@ import { folder, thread, workspace } from "../support/fixtures.ts";
 import { type FakeClient, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
 import { fixtureEvents, isEvent } from "./chat/fixtures.ts";
+import { ManualClock } from "./chat/harness.tsx";
 
 afterEach(cleanup);
 
@@ -56,11 +58,12 @@ function answer(client: FakeClient): void {
   }
 }
 
-function setup(summary: ThreadSummary = thread("t1", "checkout", "w1")) {
+function setup(summary: ThreadSummary = thread("t1", "checkout", "w1"), clock?: ManualClock) {
   const base = testHost();
   answer(base.client);
   base.host.window.set(SELECTED_THREAD, summary.id);
-  const test = renderWithHost(<HeaderWidget />, base);
+  const ui = <HeaderWidget />;
+  const test = renderWithHost(clock === undefined ? ui : <ClockContext value={clock}>{ui}</ClockContext>, base);
   test.client.connected();
   test.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [summary] });
   test.flush();
@@ -102,6 +105,55 @@ describe("omfp:header", () => {
     test.client.threadEvents("t1", ...events.slice(ended));
     test.flush();
     expect(screen.queryByTestId("background-badge")).toBeNull();
+  });
+
+  // spec: UI-1258
+  test("one running job shows progress inline; multiple jobs keep the count with progress in the tooltip", async () => {
+    const clock = new ManualClock(10_000);
+    const job = {
+      jobId: "bg_1",
+      command: "build",
+      exitCode: null,
+      state: "running" as const,
+      progress: { percent: 60, etaAt: 14_000, note: "Compiling" },
+    };
+    const summary = thread("t1", "build", "w1", { agentJobs: [job] });
+    const test = setup(summary, clock);
+    expect(screen.queryByTestId("background-badge")).toBeNull();
+    const events = fixtureEvents("async_bash_tool_call");
+    const running = events.slice(0, events.findIndex(isEvent("tool_execution_end")) + 1);
+    test.client.thread("t1", running);
+    test.flush();
+    const badge = screen.getByTestId("background-badge");
+    expect(screen.getByTestId("background-badge-progress").textContent).toBe("60% · ~4s");
+    await focusBackgroundBadge(test.user);
+    const tooltip = await screen.findByTestId("background-badge-tip");
+    expect(tooltip.textContent).toContain("Compiling");
+    act(() => clock.advance(2_000));
+    expect(screen.getByTestId("background-badge-progress").textContent).toBe("60% · ~2s");
+    test.client.indexEvents({
+      kind: "thread_upserted",
+      thread: {
+        ...summary,
+        agentJobs: [job, { ...job, jobId: "bg_2", command: "download", progress: { percent: 30 } }],
+      },
+    });
+    test.flush();
+    expect(badge.dataset.count).toBe("1");
+    const second: ThreadEvent[] = JSON.parse(
+      JSON.stringify(running.filter((event) => event.kind !== "history"))
+        .replaceAll("call_bash_bg", "call_bash_bg2")
+        .replaceAll('"bg_1"', '"bg_2"'),
+    );
+    test.client.threadEvents("t1", ...second);
+    test.flush();
+    expect(badge.textContent).toBe("2");
+    expect(tooltip.textContent).toContain("build: 60% · ~2s");
+    expect(tooltip.textContent).toContain("download: 30%");
+    act(() => clock.advance(1_000));
+    expect(tooltip.textContent).toContain("build: 60% · ~1s");
+    await test.user.keyboard("{Enter}");
+    expect(test.host.window.get(REVEAL_WIDGET)?.reference).toBe("omfp:background");
   });
 
   // spec: UI-690, UI-691, UI-692
@@ -858,6 +910,13 @@ describe("a job's thread in the header", () => {
   });
 });
 
+async function focusBackgroundBadge(user: UserEvent): Promise<void> {
+  for (let step = 0; step < 20 && document.activeElement?.getAttribute("data-testid") !== "background-badge"; step++) {
+    await user.tab();
+  }
+  expect(document.activeElement?.getAttribute("data-testid")).toBe("background-badge");
+}
+
 describe("one meaning of job in the header", () => {
   // spec: UI-747
   test("the background badge's tooltip names background commands, not jobs", async () => {
@@ -865,8 +924,9 @@ describe("one meaning of job in the header", () => {
     const events = fixtureEvents("async_bash_tool_call");
     test.client.thread("t1", events.slice(0, events.findIndex(isEvent("tool_execution_end")) + 1));
     test.flush();
-    const badge = within(screen.getByTestId("thread-header")).getByTestId("background-badge");
-    const tip = badge.querySelector("[title]")?.getAttribute("title");
-    expect(tip).toBe("1 background command runs: show them");
+    await focusBackgroundBadge(test.user);
+    expect((await screen.findByTestId("background-badge-tip")).textContent).toBe(
+      "1 background command runs: show them",
+    );
   });
 });

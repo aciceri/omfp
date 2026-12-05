@@ -17,6 +17,7 @@ import {
   SELECTED_THREAD,
 } from "../../src/sdk/index.ts";
 import { FINISHED_SHOWN_MS } from "../../src/vm/agent-jobs.ts";
+import { ClockContext } from "../../src/widgets/chat/state.ts";
 import {
   ARCHIVED_OPEN,
   COLLAPSED_WORKSPACES,
@@ -26,6 +27,7 @@ import {
 } from "../../src/widgets/threads/index.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
+import { ManualClock } from "./chat/harness.tsx";
 
 afterEach(cleanup);
 
@@ -908,8 +910,11 @@ describe("background commands in the column", () => {
   const root = (agentJobs: AgentJob[]) => thread("root", "build", "w1", { position: 0, agentJobs });
 
   /** The column with `root` (its agent running `j1`), its child `scout` and `other`. */
-  function column(jobs: AgentJob[] = [job()]) {
-    const test = renderWithHost(<ThreadsWidget />);
+  function column(jobs: AgentJob[] = [job()], progressClock?: ManualClock) {
+    const ui = <ThreadsWidget />;
+    const test = renderWithHost(
+      progressClock === undefined ? ui : <ClockContext value={progressClock}>{ui}</ClockContext>,
+    );
     test.client.connected();
     test.client.index({
       workspaces: [workspace("w1")],
@@ -975,6 +980,33 @@ describe("background commands in the column", () => {
     flush();
     expect(listed()).toEqual(["root", "child", "other"]);
     expect(toggle().getAttribute("aria-label")).toBe("Hide the subagent of \u201cbuild\u201d");
+  });
+
+  // spec: UI-1072, UI-1258
+  test("job progress counts down without index updates and goes away on completion, without changing row press", async () => {
+    const clock = new ManualClock(10_000);
+    const progress = { percent: 60, etaAt: 14_000, note: "Compiling" };
+    const { client, flush, host, user } = column([{ ...job(), progress }], clock);
+    const open = screen.getByTestId("agent-job-open");
+    expect(screen.getByTestId("agent-job-progress").textContent).toBe("60% · ~4s");
+    expect(open.getAttribute("title")).toBe("bun run build --watch\nCompiling");
+    act(() => clock.advance(3_000));
+    expect(screen.getByTestId("agent-job-progress").textContent).toBe("60% · ~1s");
+    act(() => clock.advance(2_000));
+    expect(screen.getByTestId("agent-job-progress").textContent).toBe("60% · ~0s");
+    client.indexEvents({
+      kind: "thread_upserted",
+      thread: root([{ ...job(), progress: { percent: 80, etaAt: 195_000, note: "Linking" } }]),
+    });
+    flush();
+    expect(screen.getByTestId("agent-job-progress").textContent).toBe("80% · ~3m");
+    expect(open.getAttribute("title")).toBe("bun run build --watch\nLinking");
+    await user.click(open);
+    expect(host.window.get(OPEN_BACKGROUND_JOB)).toMatchObject({ threadId: "root", jobId: "j1" });
+    client.indexEvents({ kind: "thread_upserted", thread: root([{ ...job("completed", 0), progress }]) });
+    flush();
+    expect(screen.queryByTestId("agent-job-progress")).toBeNull();
+    expect(open.getAttribute("title")).toBe("bun run build --watch");
   });
 
   // spec: UI-1076

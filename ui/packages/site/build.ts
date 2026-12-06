@@ -1,10 +1,11 @@
 import { copyFile, cp, mkdir, readdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { buildDocs } from "./docs/build.ts";
 import { indexHtml } from "./index-html.ts";
 
 const root = import.meta.dir;
 const repository = join(root, "../../..");
-const outdir = process.env.OMFP_SITE_OUT || join(root, "dist");
+const outdir = resolve(process.env.OMFP_SITE_OUT || join(root, "dist"));
 
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
@@ -46,3 +47,5 @@ await mkdir(join(outdir, "fonts"));
 for (const file of await readdir(fonts)) {
   await copyFile(join(fonts, file), join(outdir, "fonts", file));
 }
+
+await buildDocs(outdir);

@@ -1,6 +1,6 @@
 ---
 title: The Emacs model
-description: Init files as plugins, :reload-init, live evals, settings in code, and window changes that last only until a reload.
+description: Init files as plugins, :reload-init, live evals, and what settings and layouts persist.
 sidebar:
   order: 2
 ---
@@ -84,11 +84,14 @@ key or value fails the file and the window shows why. The full list of settings 
 [agents' reference](../../../agents/settings/); the daemon's other options are command-line flags
 (`omfp daemon --help`).
 
-## Window changes are runtime-only
+## What persists
 
-Changes made from a window — `:set font_size=15`, `:density compact`, `:theme`, `:voice`, a widget added with
-`:widget add`, a tab closed, a panel an agent mounted — apply at once and last until the next `:reload-init` (settings
-also only until the daemon restarts). Nothing is written to your files: to keep one, put it in `init.ts`.
+Settings changed from a window (`:set font_size=15`, `:density compact`, `:theme`, `:voice`) apply immediately but
+are cleared by `:reload-init` or a daemon restart. Set them in `init.ts` to keep them.
+
+Live changes to a workspace view (such as `:widget add` or a panel mounted by an agent) are stored by the daemon and
+survive a restart if the declared layout is unchanged. `:view-reset` or `:reload-init` discards them. These changes do
+not rewrite your init files; to keep a layout as part of the workspace configuration, declare it in `init.ts`.
 
 A user theme is the CSS file `theme.css` in the config folder, followed live (the matugen template in
 `contrib/matugen` makes one) and shown with `:theme matugen`, over Synth. `omfp theme set <file> [--daemon <url>]

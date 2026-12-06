@@ -13,7 +13,7 @@ The [default flavor](../flavor/) starts with a chat and a side panel. Ask an age
 build a React widget with buttons that act on your workspace. Save the widget and its actions in the workspace
 and load them from `.omfp/init.ts` if you want to use them again.
 
-![A conversation adding an RSS feed to a blog, beside its open GitHub issues and the uncommitted changes](../../../../../site/public/carousel/01-blog.webp)
+![A conversation adding an RSS feed to a blog, beside its open GitHub issues and the uncommitted changes](../../../../../public/carousel/01-blog.webp)
 
 - **Agents reshape the UI live.** Ask for a test dashboard or a deploy button and it appears; the built-in widgets are
   written the same way, so agents can change those too.

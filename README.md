@@ -40,16 +40,6 @@ build, not workflows that ship with the app.
 *The agent groups a pull request's diffs by topic and puts CI and review
 threads in one tab, beside its review.*
 
-<img alt="A conversation adding an RSS feed to a blog, beside its open issues and the uncommitted diff" src="ui/packages/site/public/carousel/01-blog.webp">
-
-*Ask, and the panel appears: the agent fixes an issue and puts the open issues
-and the diff next to the conversation.*
-
-<img alt="A browser widget showing Show HN with a summary tab the agent made" src="ui/packages/site/public/carousel/02-browser.webp">
-
-*A browser the agent can drive: it opens Show HN and adds a five-point summary
-as a tab under the page.*
-
 <img alt="omfp on a phone: a conversation with a card showing a rollout's progress and a reboot button" src="docs/brand/screenshot-phone.webp" width="320">
 
 *On a phone: ask for rollout progress and get a card with controls in the chat.*

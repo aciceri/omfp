@@ -1,6 +1,6 @@
 # Using omfp
 
-This guide moved to the documentation site, **<https://omfp.dev/docs/>** (sources in `ui/packages/docs`):
+This guide moved to the documentation site, **<https://omfp.dev/docs/>** (sources in `ui/packages/site/docs`):
 
 - [Install](https://omfp.dev/docs/humans/install/): Nix, releases, a checkout, the daemon as a service.
 - [First run](https://omfp.dev/docs/humans/first-run/): logging in, workspaces, yolo mode.

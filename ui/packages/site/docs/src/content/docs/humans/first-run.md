@@ -31,7 +31,8 @@ and type in the chat: that starts a thread, whose agent works in the workspace's
 **omfp is built for yolo mode.** A new thread's agent runs commands and edits files without asking, with your user's
 permissions, and nothing sandboxes it. That is what lets agents work in parallel and reshape the workspace while you
 are away, and also why omfp can be unsafe if you don't know what you are doing. Run it on machines, accounts and
-repositories you are willing to hand to an agent, or pick a stricter [approval mode](../concepts/approvals/).
+repositories you are willing to hand to an agent. A stricter [approval mode](../concepts/approvals/) can make the
+agent ask before certain calls, but it does not sandbox those calls.
 
 ## Help from inside
 

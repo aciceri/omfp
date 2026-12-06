@@ -24,14 +24,19 @@ web UI and the fd and ripgrep that pi's tools run. git must be installed.
 
 - **Linux (x86_64) or macOS (Apple silicon)**: run
   `curl -fsSL https://github.com/aciceri/omfp/releases/latest/download/install.sh | sh`. It downloads the package for
-  your machine, checks it against the release's `SHA256SUMS` and installs it; run it again to update (quit omfp
-  first).
+  your machine and checks it against the release's `SHA256SUMS` before installing. To update, quit the desktop windows
+  and stop the daemon first, then rerun the installer. Closing windows alone leaves the daemon running. Use the tray's
+  Quit action, `systemctl --user stop omfp` if it runs as a service, or Ctrl+C if it runs in the foreground. Start
+  it again after updating.
   - On Linux it installs the daemon and the web UI, without the desktop window, into `~/.local/lib/omfp`, with the
-    `omfp` command in `~/.local/bin` (`OMFP_PREFIX=<dir>` for another prefix than `~/.local`). Run `omfp daemon` and
-    open the URL it prints.
+    `omfp` and `omfp-daemon` commands linked in `~/.local/bin`. Run `omfp daemon` and open the URL it prints.
   - On macOS it puts `omfp.app` in `/Applications`, or in `~/Applications` when `/Applications` is not writable
     (`OMFP_APPLICATIONS=<dir>` for another folder), and links its `omfp` command into `~/.local/bin`. Open omfp from
     Launchpad or Spotlight.
+  - On either platform, set `OMFP_PREFIX` on the receiving shell to use a different prefix:
+    `curl -fsSL https://github.com/aciceri/omfp/releases/latest/download/install.sh | OMFP_PREFIX="$HOME/opt/omfp" sh`.
+    Add that prefix's `bin` to your `PATH`. On macOS this moves only the command link; `OMFP_APPLICATIONS` controls
+    where the app goes.
 - **macOS, by hand**: open `omfp-<version>-macos-arm64.dmg` and drag omfp to Applications. The app is not notarized:
   macOS refuses to open it the first time; open it once, then allow it in System Settings → Privacy & Security → Open
   Anyway (or run `xattr -dr com.apple.quarantine /Applications/omfp.app`). macOS asks for the microphone again after

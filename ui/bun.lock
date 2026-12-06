@@ -92,16 +92,6 @@
       "name": "@omfp/devtools",
       "version": "0.1.0",
     },
-    "packages/docs": {
-      "name": "@omfp/docs",
-      "version": "0.1.0",
-      "dependencies": {
-        "@astrojs/starlight": "0.43.2",
-        "astro": "7.4.14",
-        "astro-mermaid": "2.2.1",
-        "mermaid": "12.4.0",
-      },
-    },
     "packages/e2e": {
       "name": "@omfp/e2e",
       "version": "0.1.0",
@@ -174,7 +164,11 @@
       "name": "@omfp/site",
       "version": "0.1.0",
       "dependencies": {
+        "@astrojs/starlight": "0.43.2",
         "@omfp/kit": "workspace:*",
+        "astro": "7.4.14",
+        "astro-mermaid": "2.2.1",
+        "mermaid": "12.4.0",
         "react": "19.3.1",
         "react-dom": "19.3.1",
       },
@@ -520,8 +514,6 @@
     "@omfp/desktop": ["@omfp/desktop@workspace:packages/desktop"],
 
     "@omfp/devtools": ["@omfp/devtools@workspace:packages/devtools"],
-
-    "@omfp/docs": ["@omfp/docs@workspace:packages/docs"],
 
     "@omfp/e2e": ["@omfp/e2e@workspace:packages/e2e"],
 

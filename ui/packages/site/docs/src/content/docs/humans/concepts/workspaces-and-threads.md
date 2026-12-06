@@ -34,7 +34,7 @@ flowchart TB
 A thread and its children share a `local://` folder for plans, notes and reports; an agent reads another thread's
 transcript at `thread://<id>` and waits for one with `omfp_thread_wait`.
 
-![Two subagents fixing two bugs in parallel, the plan beside them, and the agent asking before shipping](../../../../../../site/public/carousel/06-agents.webp)
+![Two subagents fixing two bugs in parallel, the plan beside them, and the agent asking before shipping](../../../../../../public/carousel/06-agents.webp)
 
 ## MCP servers
 

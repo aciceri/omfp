@@ -7,25 +7,29 @@ sidebar:
 
 Before every tool call, the thread's host asks the kernel what to do. Two things decide:
 
-1. The workspace's **`tool/before` hooks**, in its init files: they may allow the call, deny it, or ask the user a
-   question. A hook that fails, or a workspace host that cannot answer, denies: a broken guard never lets a call
-   through.
-2. Otherwise the thread's **approval mode**. Tools known to change nothing (reads, searches, `omfp_call` of a method
-   that only reads) always run; for the others:
+1. The workspace's **`tool/before` hooks**, in its init files: the first answer wins. `deny` blocks the call;
+   `{ ask }` asks the user that question. `allow` or no answer defers to the thread's mode. A failing hook or a
+   workspace host that cannot answer blocks the call.
+2. The thread's **approval mode** applies when the hooks defer. Built-in reads and searches, and certain other
+   tools and methods, do not prompt at this stage; see the [agent tools reference](../../../agents/agent-tools/).
+   For calls the mode checks:
 
 | Mode | File edits (`edit`, `write`) | Everything else (shell, jobs, evals, MCP tools, …) |
 | --- | --- | --- |
 | `yolo` (default) | run | run |
 | `write` | run | ask |
 | `always-ask` | ask | ask |
-| `always-ask-cached` | ask | ask, and you may allow a tool for the rest of the session |
+| `always-ask-cached` | ask, with a session allowance | ask, with a session allowance |
+
+A session allowance covers one tool (one method for `omfp_call`) for the life of the thread host, or until you
+change the mode. It does not override workspace hooks.
 
 ```mermaid
 flowchart LR
   call["Tool call"] --> hooks{"tool/before hooks"}
   hooks -->|deny| blocked["Blocked: the agent reads why"]
   hooks -->|ask| card["Question card in the window"]
-  hooks -->|no decision| mode{"Approval mode"}
+  hooks -->|allow or no answer| mode{"Approval mode"}
   mode -->|runs| run["Runs"]
   mode -->|asks| card
   card -->|allowed| run
@@ -42,4 +46,5 @@ ctx.on("tool/before", ({ tool, args }) =>
 
 `:approvals` shows the selected thread's mode and `:approvals write` sets it; only a window can change it, so agents
 cannot loosen their own approvals. Questions show as cards in the windows following the thread; a subagent inherits
-its parent's mode.
+its parent's mode. These controls are not a sandbox: they gate the agent's tool calls, not what an approved shell
+command can do or what a client with the daemon's token can do.

@@ -5,7 +5,11 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@astrojs/starlight": "0.43.2",
     "@omfp/kit": "workspace:*",
+    "astro": "7.4.14",
+    "astro-mermaid": "2.2.1",
+    "mermaid": "12.4.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

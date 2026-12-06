@@ -1,6 +1,6 @@
 # omfp project website
 
-The single-page project site shares `@omfp/kit` with the app and builds independently into `dist/`. `just build-site` then builds the documentation site (`ui/packages/docs`, Astro Starlight) into `dist/docs/`, linked from the navigation.
+The single-page project site shares `@omfp/kit` with the app. Its build also runs the nested Astro Starlight project in `docs/`, which generates the agent reference from the daemon before rendering the documentation. The build writes the site to `dist/` and the documentation to `dist/docs/`, linked from the navigation at `/docs/`. Pass an absolute output path to `just build-site` or set `OMFP_SITE_OUT` when running `bun run build:site` from `ui/` to publish both to another directory.
 
 The document starts in the dark color scheme even when the operating system is light, so the dark workspace captures remain visually integrated. The navigation control still switches the complete page to the light scheme.
 

@@ -6,7 +6,7 @@ import { defineConfig, passthroughImageService } from "astro/config";
 import mermaid from "astro-mermaid";
 
 /** The kit's bundled faces; its tokens.css names them `/fonts/<file>`, as the app serves them. */
-const KIT_FONTS = fileURLToPath(new URL("../kit/fonts/", import.meta.url));
+const KIT_FONTS = fileURLToPath(new URL("../../kit/fonts/", import.meta.url));
 
 export default defineConfig({
   site: "https://omfp.dev",
@@ -31,14 +31,14 @@ export default defineConfig({
       title: "omfp docs",
       description: "omfp: a workspace your agents can reshape, on the pi coding agent.",
       logo: {
-        light: "../../../docs/brand/wordmark-light.svg",
-        dark: "../../../docs/brand/wordmark-dark.svg",
+        light: "../../../../docs/brand/wordmark-light.svg",
+        dark: "../../../../docs/brand/wordmark-dark.svg",
         alt: "omfp docs",
         replacesTitle: true,
       },
       favicon: "/icon.svg",
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/aciceri/omfp" }],
-      editLink: { baseUrl: "https://github.com/aciceri/omfp/edit/master/ui/packages/docs/" },
+      editLink: { baseUrl: "https://github.com/aciceri/omfp/edit/master/ui/packages/site/docs/" },
       customCss: ["./src/styles/omfp.css"],
       sidebar: [
         {

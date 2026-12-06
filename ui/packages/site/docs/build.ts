@@ -1,6 +1,6 @@
 /**
- * Builds the documentation site into `<website>/docs` (the website's output: `OMFP_SITE_OUT`, else
- * `../site/dist`), after the website's own build. The "For agents" pages are generated first, into
+ * Builds the documentation site into `<website>/docs`, after the website's own build. The "For agents" pages are
+ * generated first, into
  * `src/content/docs/agents/` (not versioned), from what the daemon serves at `omfp://` (`readUri`): the docs index and
  * every resource it lists (the docs of `ui/packages/daemon/docs`, the keymap, the views schema, the method catalogue
  * with one page per method an agent may call). Which methods the daemon defines is read from a kernel with every
@@ -11,16 +11,15 @@ import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { build } from "astro";
-import { METHODS_URL, notForAgents } from "../daemon/src/features/agents/catalog.ts";
-import { BUILTIN_URL, DOCS_URL, KEYMAP_URL, readUri, VIEWS_SCHEMA_URL } from "../daemon/src/features/agents/uris.ts";
-import { FEATURES } from "../daemon/src/features/index.ts";
-import { daemonVersions } from "../daemon/src/kernel/daemon.ts";
-import { Kernel } from "../daemon/src/kernel/kernel.ts";
-import { METHODS } from "../protocol/src/index.ts";
+import { METHODS_URL, notForAgents } from "../../daemon/src/features/agents/catalog.ts";
+import { BUILTIN_URL, DOCS_URL, KEYMAP_URL, readUri, VIEWS_SCHEMA_URL } from "../../daemon/src/features/agents/uris.ts";
+import { FEATURES } from "../../daemon/src/features/index.ts";
+import { daemonVersions } from "../../daemon/src/kernel/daemon.ts";
+import { Kernel } from "../../daemon/src/kernel/kernel.ts";
+import { METHODS } from "../../protocol/src/index.ts";
 
 const root = import.meta.dir;
-const repository = join(root, "../../..");
-const outDir = join(process.env.OMFP_SITE_OUT || join(root, "../site/dist"), "docs");
+const repository = join(root, "../../../..");
 const agents = join(root, "src/content/docs/agents");
 const SOURCE = "https://github.com/aciceri/omfp/blob/master/ui/packages";
 
@@ -34,9 +33,9 @@ async function definedMethods(): Promise<Set<string>> {
     paths: { dataDir, home: undefined, userInit: undefined, configDir: undefined },
     workspaces: [],
     model: undefined,
-    threadHost: new URL("../daemon/src/hosts/thread.ts", import.meta.url),
-    workspaceHost: new URL("../daemon/src/hosts/workspace.ts", import.meta.url),
-    userHost: new URL("../daemon/src/hosts/user.ts", import.meta.url),
+    threadHost: new URL("../../daemon/src/hosts/thread.ts", import.meta.url),
+    workspaceHost: new URL("../../daemon/src/hosts/workspace.ts", import.meta.url),
+    userHost: new URL("../../daemon/src/hosts/user.ts", import.meta.url),
     timing: { deadlineMs: 10_000, heartbeatMs: 2_000, maxRestarts: 0, restartWindowMs: 60_000 },
     log: () => {},
   });
@@ -162,14 +161,15 @@ async function writeMethods(defined: Set<string>, description: string, position:
   }
 }
 
-await generateAgentPages();
+export async function buildDocs(siteOut: string): Promise<void> {
+  await generateAgentPages();
 
-process.env.ASTRO_TELEMETRY_DISABLED = "1";
-// Astro moves files out of its cache into its output, so it builds next to the cache and the result is copied: the
-// website's output may be on another file system.
-const built = join(root, "dist");
-await rm(built, { recursive: true, force: true });
-await build({ root, outDir: built, logLevel: "warn" });
-await copyFile(join(repository, "docs/brand/icon.svg"), join(built, "icon.svg"));
-await rm(outDir, { recursive: true, force: true });
-await cp(built, outDir, { recursive: true });
+  process.env.ASTRO_TELEMETRY_DISABLED = "1";
+  // Astro moves files out of its cache into its output, so it builds next to the cache and the result is copied: the
+  // website's output may be on another file system.
+  const built = join(root, "dist");
+  await rm(built, { recursive: true, force: true });
+  await build({ root, outDir: built, logLevel: "warn" });
+  await copyFile(join(repository, "docs/brand/icon.svg"), join(built, "icon.svg"));
+  await cp(built, join(siteOut, "docs"), { recursive: true });
+}

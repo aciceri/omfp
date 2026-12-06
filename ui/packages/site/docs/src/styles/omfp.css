@@ -4,7 +4,7 @@
  * Serif for prose, Commit Mono for headings, navigation and code. Starlight flips its grey scale in the light scheme the
  * way the Material roles flip, so one mapping serves both schemes.
  */
-@import "../../../kit/src/tokens.css";
+@import "../../../../kit/src/tokens.css";
 
 :root {
   color-scheme: dark;

@@ -728,7 +728,6 @@
   "@omfp/daemon" = copyPathToStore ./packages/daemon;
   "@omfp/desktop" = copyPathToStore ./packages/desktop;
   "@omfp/devtools" = copyPathToStore ./packages/devtools;
-  "@omfp/docs" = copyPathToStore ./packages/docs;
   "@omfp/e2e" = copyPathToStore ./packages/e2e;
   "@omfp/flavor" = copyPathToStore ./packages/flavor;
   "@omfp/kit" = copyPathToStore ./packages/kit;

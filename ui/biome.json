@@ -7,8 +7,8 @@
       "!**/*.md",
       "!packages/app/dist",
       "!packages/site/dist",
-      "!packages/docs/.astro",
-      "!packages/docs/dist",
+      "!packages/site/docs/.astro",
+      "!packages/site/docs/dist",
       "!packages/kit/src/math/katex.css",
       "!packages/desktop/icons"
     ]

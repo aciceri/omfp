@@ -19,14 +19,15 @@ flowchart TB
   side --> mount["mounted by an agent"]
 ```
 
-![A pull request review widget with grouped diffs and CI, beside the agent's review in the chat](../../../../../../site/public/carousel/03-pr-review.webp)
+![A pull request review widget with grouped diffs and CI, beside the agent's review in the chat](../../../../../../public/carousel/03-pr-review.webp)
 
 ## Three ways a widget appears
 
 - **Declared** in an init file (`ctx.widgets.define`, `ctx.views.define`): part of the workspace until the file
   changes. A widget reloads as soon as one of its files changes, and shows its error in its place.
 - **Mounted** by an agent (`views.mount` through `omfp_call`), or added from the window (`:widget add`): a live change
-  every window shows at once, until it is removed or the init files reload.
+  every window shows at once. Live changes survive a daemon restart if the declared layout has not changed;
+  `:view-reset` or `:reload-init` clears them.
 - **Drawn in the chat** as a card (`omfp_card`), for one moment of the conversation: a chart of a result, a terminal,
   a question with its own controls the agent waits for.
 

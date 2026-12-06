@@ -2,7 +2,8 @@
  * Starts the TypeScript daemon (#396): the kernel (store, workspaces with their hosts, threads, registries), the
  * features (`features/index.ts`, then `options.features`), an HTTP server (`Bun.serve`) for the WebSocket protocol and
  * the web bundle, and the per-start secrets: the token (unless given), the keys of the widget and file bases, and the
- * connection numbering. `system.hello` reports this package's version as `daemon` and the installed pi SDK's as `omp`.
+ * connection numbering. `system.hello` reports the omfp workspace version as `daemon` and the installed pi SDK's as
+ * `omp`; both are passed to telemetry (DMN-1455).
  *
  * The caller sets `PI_OFFLINE` and `PI_CODING_AGENT_DIR` before starting it (`main.ts` does): every host gets a copy of
  * the kernel's `process.env` as it is when the host starts (DMN-1274), and a thread host pins `PI_CODING_AGENT_DIR` to
@@ -23,6 +24,7 @@ import type { ModelChoice } from "../contracts.ts";
 import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import { importLegacyMcpAuth } from "../features/mcp/legacy-auth.ts";
+import type { TelemetryVersions } from "../telemetry/sdk.ts";
 import { CdpRelay } from "./cdp-relay.ts";
 import { CLOSE_GOING_AWAY, Connection, type ConnectionContext, type SocketData } from "./connection.ts";
 import type { Feature } from "./context.ts";
@@ -130,14 +132,20 @@ function importLegacySignIns(from: string, options: DaemonOptions): void {
   }
 }
 
-/** Starts a daemon. */
-export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
-  const token = options.token ?? secret();
+/** The versions shared by the protocol and all telemetry providers. */
+export async function daemonVersions(): Promise<TelemetryVersions> {
   const [daemonVersion, piVersion] = await Promise.all([
     // The workspace version (ui/package.json, ENV-071), not the daemon package's own.
     manifest(new URL("../../../../package.json", import.meta.url)).then(({ version }) => version),
     installedVersion("@earendil-works/pi-coding-agent"),
   ]);
+  return { daemonVersion, piVersion };
+}
+
+/** Starts a daemon. */
+export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
+  const token = options.token ?? secret();
+  const versions = await daemonVersions();
   // One daemon per data directory (DMN-936): claimed before the store opens or any feature recovers state.
   const claim = claimDataDir(options.dataDir);
   let kernel: Kernel | undefined;
@@ -145,6 +153,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     if (options.legacyAgentDir !== undefined) importLegacySignIns(options.legacyAgentDir, options);
     kernel = new Kernel({
       daemon: options,
+      versions,
       paths: {
         dataDir: options.dataDir,
         home: options.home,
@@ -160,7 +169,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       log: options.log ?? (() => {}),
     });
     kernel.install([...FEATURES, ...(options.features ?? [])]);
-    return serve(options, kernel, claim, token, daemonVersion, piVersion);
+    return serve(options, kernel, claim, token, versions);
   } catch (error) {
     try {
       await kernel?.stop();
@@ -177,8 +186,7 @@ function serve(
   kernel: Kernel,
   claim: DataDirClaim,
   token: string,
-  daemonVersion: string,
-  piVersion: string,
+  { daemonVersion, piVersion }: TelemetryVersions,
 ): Daemon {
   const expected = new Bun.CryptoHasher("sha256").update(token).digest();
   const tokenMatches = (candidate: string) =>

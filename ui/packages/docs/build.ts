@@ -14,6 +14,7 @@ import { build } from "astro";
 import { METHODS_URL, notForAgents } from "../daemon/src/features/agents/catalog.ts";
 import { BUILTIN_URL, DOCS_URL, KEYMAP_URL, readUri, VIEWS_SCHEMA_URL } from "../daemon/src/features/agents/uris.ts";
 import { FEATURES } from "../daemon/src/features/index.ts";
+import { daemonVersions } from "../daemon/src/kernel/daemon.ts";
 import { Kernel } from "../daemon/src/kernel/kernel.ts";
 import { METHODS } from "../protocol/src/index.ts";
 
@@ -25,9 +26,11 @@ const SOURCE = "https://github.com/aciceri/omfp/blob/master/ui/packages";
 
 /** The protocol methods this daemon defines. */
 async function definedMethods(): Promise<Set<string>> {
+  const versions = await daemonVersions();
   const dataDir = await mkdtemp(join(tmpdir(), "omfp-docs-"));
   const kernel = new Kernel({
     daemon: { dataDir },
+    versions,
     paths: { dataDir, home: undefined, userInit: undefined, configDir: undefined },
     workspaces: [],
     model: undefined,

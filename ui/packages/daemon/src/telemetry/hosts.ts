@@ -9,17 +9,24 @@
 
 import type { Endpoint } from "../rpc.ts";
 import type { TelemetryConfig } from "./config.ts";
-import { configureTelemetry, flushTelemetry, reportToStderr, shutdownTelemetry } from "./sdk.ts";
+import {
+  configureTelemetry,
+  flushTelemetry,
+  reportToStderr,
+  shutdownTelemetry,
+  type TelemetryVersions,
+} from "./sdk.ts";
 
 /** The notice carrying the configuration to a host. */
 export const TELEMETRY_NOTICE = "host.telemetry";
 /** The call that makes a host export what it holds. */
 export const FLUSH_METHOD = "telemetry.flush";
 
-/** The `host.telemetry` notice: the configuration (`null`: off) and the host's name for its resource. */
+/** The `host.telemetry` notice: effective settings (`null`: off) and the host's resource identity (DMN-1455). */
 export interface TelemetryNotice {
   config: TelemetryConfig | null;
   host: string;
+  versions: TelemetryVersions;
 }
 
 /** How long a host's last export may take before its worker is terminated anyway. */
@@ -36,7 +43,10 @@ export class TelemetryHub {
   #applying: Promise<void> = Promise.resolve();
 
   /** `report` hears export failures (a line on stderr, never a log record). */
-  constructor(private readonly report: (line: string) => void) {}
+  constructor(
+    private readonly versions: TelemetryVersions,
+    private readonly report: (line: string) => void,
+  ) {}
 
   get enabled(): boolean {
     return this.#config !== undefined;
@@ -52,7 +62,12 @@ export class TelemetryHub {
     this.#key = key;
     this.#config = config;
     this.#applying = this.#applying.then(() =>
-      configureTelemetry(config, { host: "kernel", bridgeConsole: false, report: this.report }),
+      configureTelemetry(config, {
+        host: "kernel",
+        versions: this.versions,
+        bridgeConsole: false,
+        report: this.report,
+      }),
     );
     for (const [endpoint, host] of this.#hosts) endpoint.notify(TELEMETRY_NOTICE, this.#notice(host));
     return this.#applying;
@@ -93,15 +108,15 @@ export class TelemetryHub {
   }
 
   #notice(host: string): TelemetryNotice {
-    return { config: this.#config ?? null, host };
+    return { config: this.#config ?? null, host, versions: this.versions };
   }
 }
 
 /** The host side: installs the configuration of each `host.telemetry` notice and answers `telemetry.flush`. */
 export function serveTelemetry(endpoint: Endpoint): void {
   endpoint.onNotice(TELEMETRY_NOTICE, (payload) => {
-    const { config, host } = payload as TelemetryNotice;
-    void configureTelemetry(config ?? undefined, { host, bridgeConsole: true, report: reportToStderr });
+    const { config, host, versions } = payload as TelemetryNotice;
+    void configureTelemetry(config ?? undefined, { host, versions, bridgeConsole: true, report: reportToStderr });
   });
   endpoint.handle(FLUSH_METHOD, async () => {
     await flushTelemetry();

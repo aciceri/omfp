@@ -1,7 +1,7 @@
 /**
  * An in-process OTLP/HTTP collector for the telemetry tests: `Bun.serve` on port 0 taking `POST /v1/traces`,
  * `/v1/metrics` and `/v1/logs` in OTLP JSON (`http/json`), flattened into spans, metric names and log records with
- * their resource's attributes; `posts` counts every request, whatever its encoding.
+ * their resource attributes and instrumentation scopes; `posts` counts every request, whatever its encoding.
  */
 
 /** An OTLP JSON attribute value. */
@@ -18,10 +18,25 @@ interface KeyValue {
   value: AnyValue;
 }
 
+/** Versions for tests that install providers without starting a daemon. */
+export const TEST_VERSIONS = { daemonVersion: "1.2.3", piVersion: "4.5.6" };
+
 type Attributes = Record<string, unknown>;
 
+interface Scope {
+  name?: string;
+  version?: string;
+}
+
+type Scoped<Key extends string> = { scope?: Scope } & Partial<Record<Key, Record<string, unknown>[]>>;
+
+interface Exported {
+  resource: Attributes;
+  scope: Scope | undefined;
+}
+
 /** One received span. */
-export interface CollectedSpan {
+export interface CollectedSpan extends Exported {
   traceId: string;
   spanId: string;
   parentSpanId: string;
@@ -32,23 +47,20 @@ export interface CollectedSpan {
   status: number;
   statusMessage: string;
   links: { traceId: string; spanId: string }[];
-  resource: Attributes;
 }
 
 /** One received log record. */
-export interface CollectedLog {
+export interface CollectedLog extends Exported {
   body: string;
   traceId: string;
   spanId: string;
   severityNumber: number;
-  resource: Attributes;
 }
 
 /** One received metric, by name, with its data points' attributes. */
-export interface CollectedMetric {
+export interface CollectedMetric extends Exported {
   name: string;
   points: Attributes[];
-  resource: Attributes;
 }
 
 export class Collector {
@@ -87,7 +99,7 @@ export class Collector {
     if (path === "/v1/traces") {
       for (const resourceSpans of data.resourceSpans ?? []) {
         const resource = attributes(resourceSpans.resource?.attributes);
-        for (const scope of (resourceSpans.scopeSpans ?? []) as { spans?: Record<string, unknown>[] }[]) {
+        for (const scope of (resourceSpans.scopeSpans ?? []) as Scoped<"spans">[]) {
           for (const span of scope.spans ?? []) {
             this.spans.push({
               traceId: String(span.traceId),
@@ -103,6 +115,7 @@ export class Collector {
                 spanId,
               })),
               resource,
+              scope: scope.scope,
             });
           }
         }
@@ -110,7 +123,7 @@ export class Collector {
     } else if (path === "/v1/logs") {
       for (const resourceLogs of data.resourceLogs ?? []) {
         const resource = attributes(resourceLogs.resource?.attributes);
-        for (const scope of (resourceLogs.scopeLogs ?? []) as { logRecords?: Record<string, unknown>[] }[]) {
+        for (const scope of (resourceLogs.scopeLogs ?? []) as Scoped<"logRecords">[]) {
           for (const record of scope.logRecords ?? []) {
             this.logs.push({
               body: String(value((record.body ?? {}) as AnyValue)),
@@ -118,6 +131,7 @@ export class Collector {
               spanId: String(record.spanId ?? ""),
               severityNumber: Number(record.severityNumber ?? 0),
               resource,
+              scope: scope.scope,
             });
           }
         }
@@ -125,13 +139,13 @@ export class Collector {
     } else if (path === "/v1/metrics") {
       for (const resourceMetrics of data.resourceMetrics ?? []) {
         const resource = attributes(resourceMetrics.resource?.attributes);
-        for (const scope of (resourceMetrics.scopeMetrics ?? []) as { metrics?: Record<string, unknown>[] }[]) {
+        for (const scope of (resourceMetrics.scopeMetrics ?? []) as Scoped<"metrics">[]) {
           for (const metric of scope.metrics ?? []) {
             const kind = (metric.sum ?? metric.gauge ?? metric.histogram) as
               | { dataPoints?: { attributes?: KeyValue[] }[] }
               | undefined;
             const points = (kind?.dataPoints ?? []).map((point) => attributes(point.attributes));
-            this.metrics.push({ name: String(metric.name), points, resource });
+            this.metrics.push({ name: String(metric.name), points, resource, scope: scope.scope });
           }
         }
       }

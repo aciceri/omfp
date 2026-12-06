@@ -9,6 +9,7 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- Telemetry from the kernel and every host reports omfp's and pi's versions on spans, metrics and logs.
 - Agents can report progress and an estimated time remaining on running background commands with `job_progress`.
   The estimate counts down in the window. The default flavor asks agents to keep long-running work up to date and
   notify when it finishes.

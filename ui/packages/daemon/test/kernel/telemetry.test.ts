@@ -10,7 +10,7 @@ import { Endpoint, RpcFailure, type RpcFrame } from "../../src/rpc.ts";
 import { telemetryConfig } from "../../src/telemetry/config.ts";
 import { FLUSH_METHOD, serveTelemetry, TELEMETRY_NOTICE, TelemetryHub } from "../../src/telemetry/hosts.ts";
 import { configureTelemetry, reportToStderr, shutdownTelemetry } from "../../src/telemetry/sdk.ts";
-import { Collector } from "../telemetry/collector.ts";
+import { Collector, TEST_VERSIONS } from "../telemetry/collector.ts";
 
 let collector: Collector | undefined;
 
@@ -22,7 +22,12 @@ afterEach(async () => {
 async function on(): Promise<Collector> {
   collector = new Collector();
   const config = telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json" });
-  await configureTelemetry(config, { host: "kernel", bridgeConsole: false, report: reportToStderr });
+  await configureTelemetry(config, {
+    host: "kernel",
+    versions: TEST_VERSIONS,
+    bridgeConsole: false,
+    report: reportToStderr,
+  });
   return collector;
 }
 
@@ -154,7 +159,7 @@ test("a method call is a server span with its caller; a failure counts in omfp.e
 test("the hub hands each host the configuration when it joins and at each change, and waits for their exports", async () => {
   const { caller: kernel, callee: host, frames } = connected();
   serveTelemetry(host);
-  const hub = new TelemetryHub(reportToStderr);
+  const hub = new TelemetryHub(TEST_VERSIONS, reportToStderr);
   const leave = hub.join(kernel, "workspace/w1");
   // Off: nothing to hand over, nothing to wait for.
   await hub.flushHosts();
@@ -183,8 +188,8 @@ test("the hub hands each host the configuration when it joins and at each change
 
   const notices = frames.filter(({ frame }) => frame.rpc === "notice" && frame.name === TELEMETRY_NOTICE);
   expect(notices.map(({ frame }) => (frame.rpc === "notice" ? frame.payload : undefined))).toEqual([
-    { config, host: "workspace/w1" },
-    { config, host: "workspace/w1" },
+    { config, host: "workspace/w1", versions: TEST_VERSIONS },
+    { config, host: "workspace/w1", versions: TEST_VERSIONS },
   ]);
   const flushes = frames.filter(({ frame }) => frame.rpc === "call" && frame.method === FLUSH_METHOD);
   expect(flushes.length).toBe(1);

@@ -69,7 +69,7 @@ function one(spans: readonly CollectedSpan[], what: string, match: (span: Collec
   return found[0] as CollectedSpan;
 }
 
-// spec: DMN-1260, DMN-1261, DMN-1262, DMN-1263, DMN-1264, DMN-1265, DMN-1266, DMN-1267, DMN-1268, DMN-1269, DMN-1270
+// spec: DMN-1260, DMN-1261, DMN-1262, DMN-1263, DMN-1264, DMN-1265, DMN-1266, DMN-1267, DMN-1268, DMN-1269, DMN-1270, DMN-1455
 test("one prompt is one trace across the kernel and its hosts, with GenAI spans, metrics and log records", async () => {
   const { a, collector } = await daemon(`
 import { otlp } from "@omfp/otel";
@@ -102,7 +102,21 @@ export default (ctx) => {
   a.client.subscribe(jobTopic(job.id));
   await until(a.client, "the job to exit", (model) => model.jobs.get(job.id)?.job.status.state === "exited");
   await expect(callRaw(a, "settings.set", { ui: { fontSize: 99 } })).rejects.toThrow("fontSize");
+  const connection = a.client.model.connection;
+  if (connection.kind !== "connected") throw new Error("the window is not connected");
+  const { daemon: daemonVersion, omp: runtime } = connection.hello;
   await stop(a);
+
+  expect(daemonVersion).not.toBe("");
+  expect(runtime).toMatch(/^pi .+/);
+  const items = [...collector.spans, ...collector.metrics, ...collector.logs];
+  expect(new Set(items.map((item) => item.resource["omfp.host.kind"]))).toEqual(
+    new Set(["kernel", "user", "workspace", "thread"]),
+  );
+  for (const item of items) {
+    expect(item.resource).toMatchObject({ "service.version": daemonVersion, "omfp.pi.version": runtime.slice(3) });
+    expect(item.scope).toMatchObject({ name: "omfp", version: daemonVersion });
+  }
 
   const spans = collector.spans;
   const rpc = one(
@@ -213,17 +227,30 @@ export default (ctx) => {
   expect(requests?.points[0]).toMatchObject({ "gen_ai.provider.name": "faux", "gen_ai.request.model": "faux-1" });
 }, 60_000);
 
-// spec: DMN-1266, DMN-1267
+// spec: DMN-1266, DMN-1267, DMN-1455
 test("with includeContent the spans carry the prompt, the reply, and the tool's arguments and result", async () => {
   const { a, collector } = await daemon(`
 export default (ctx) => {
-  ctx.settings({ telemetry: { endpoint: ENDPOINT, protocol: "http/json", includeContent: true } });
+  ctx.settings({ telemetry: {
+    endpoint: ENDPOINT,
+    protocol: "http/json",
+    includeContent: true,
+    resourceAttributes: { "service.version": "custom-omfp", "omfp.pi.version": "custom-pi" },
+  } });
 };
 `);
   const thread = await newThread(a);
   await callTools(a, thread, [{ name: "probe", args: {} }]);
   await answer(a, thread, "you said hello there", await prompt(a, thread, "hello there"));
+  const connection = a.client.model.connection;
+  if (connection.kind !== "connected") throw new Error("the window is not connected");
+  const daemonVersion = connection.hello.daemon;
   await stop(a);
+
+  for (const item of [...collector.spans, ...collector.metrics, ...collector.logs]) {
+    expect(item.resource).toMatchObject({ "service.version": "custom-omfp", "omfp.pi.version": "custom-pi" });
+    expect(item.scope).toMatchObject({ name: "omfp", version: daemonVersion });
+  }
 
   const chat = one(collector.spans, "the hello reply", (span) =>
     String(span.attributes["gen_ai.output.messages"]).includes("you said hello there"),

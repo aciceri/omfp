@@ -16,6 +16,7 @@ import { HostStandby } from "../host-standby.ts";
 import { narrowTools } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { TelemetryHub } from "../telemetry/hosts.ts";
+import type { TelemetryVersions } from "../telemetry/sdk.ts";
 import { emitLog, Severity } from "../telemetry/signals.ts";
 import { type DeclaredSettings, mergeSettings } from "../workspace/settings.ts";
 import type {
@@ -82,6 +83,7 @@ function hostCall(from: HostOrigin): CallContext {
 export interface KernelOptions {
   /** The options the daemon was started with, as features see them. */
   daemon: DaemonOptions;
+  versions: TelemetryVersions;
   paths: KernelPaths;
   /** Workspace folders besides the workspaces root's, in the left column's order. */
   workspaces: string[];
@@ -108,7 +110,7 @@ export class Kernel implements KernelContext {
   readonly user: UserHostRuntime;
   readonly hosts = new HostHandlerTable();
   /** The telemetry of the kernel and its hosts (DMN-1260); export failures go to the daemon's log only. */
-  readonly telemetry = new TelemetryHub((line) => this.config.log(line));
+  readonly telemetry: TelemetryHub;
   readonly paths: KernelPaths;
   readonly options: Readonly<DaemonOptions>;
   readonly #store: Store;
@@ -132,6 +134,7 @@ export class Kernel implements KernelContext {
   #started = false;
 
   constructor(private readonly config: KernelOptions) {
+    this.telemetry = new TelemetryHub(config.versions, (line) => config.log(line));
     this.paths = config.paths;
     this.options = config.daemon;
     this.#threadStandby = new HostStandby(config.threadHost, config.timing.deadlineMs);

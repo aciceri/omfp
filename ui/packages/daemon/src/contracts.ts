@@ -235,6 +235,10 @@ export const WorkspaceMethods = {
    * function's answer; `false` when it throws or the tool has none).
    */
   toolReadOnly: "workspace.tool_read_only",
+  /** `SearchProviderRun` → `SearchProviderOutcome`: tries the declared providers in order. */
+  searchRun: "workspace.search_run",
+  /** `{ runId }` → `null`: cancels a search, even if it has not started yet. */
+  searchCancel: "workspace.search_cancel",
   /**
    * `UriRead` → `UriText` once the URI scheme `ctx.agents.uri` declared answered `uri` (`not_found` without one): its
    * `list` for the bare `<scheme>://` when it has one, else its `read`. A cancelled read fails with `aborted` at once.
@@ -345,6 +349,32 @@ export interface ToolRun {
 /** Params of `workspace.tool_cancel`. */
 export interface ToolCancel {
   runId: string;
+}
+
+/** A provider of the built-in `web_search` tool, without its code. */
+export interface DeclaredSearchProvider {
+  name: string;
+  description?: string;
+}
+
+/** The data a declared search provider supplies to `web_search`. */
+export interface SearchProviderResult {
+  answer?: string;
+  sources: { title: string; url: string; snippet?: string; publishedDate?: string }[];
+}
+
+/** The workspace host's first valid search result, if any, and notes on preceding attempts. */
+export type SearchProviderOutcome = { notes: string[] } & (
+  | { provider: string; result: SearchProviderResult }
+  | { provider?: never; result?: never }
+);
+
+/** Params of `workspace.search_run`; the kernel picks `runId`. */
+export interface SearchProviderRun {
+  runId: string;
+  threadId: string;
+  toolCallId: string;
+  query: string;
 }
 
 /** A URI scheme agents read with `read`, as the workspace's init files declare it (`ctx.agents.uri`), without its code. */
@@ -584,6 +614,8 @@ export interface Registry {
   mcp: { name: string; config: Record<string, unknown>; origin: string }[];
   /** Agent tools declared with `ctx.agents.tool`, by name. */
   tools: (DeclaredTool & { origin: string })[];
+  /** Providers declared with `ctx.agents.searchProvider`, in declaration order. */
+  searchProviders: (DeclaredSearchProvider & { origin: string })[];
   /** URI schemes declared with `ctx.agents.uri`, by scheme. */
   uris: (DeclaredUri & { origin: string })[];
   /** File readers declared with `ctx.agents.reader`, by name. */

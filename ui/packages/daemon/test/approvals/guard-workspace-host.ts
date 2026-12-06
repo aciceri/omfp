@@ -21,6 +21,7 @@ const endpoint = serveHost(() => {
     tools: [],
     uris: [],
     readers: [],
+    searchProviders: [],
     settings: [],
     errors: [],
   };

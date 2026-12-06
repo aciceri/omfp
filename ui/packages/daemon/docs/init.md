@@ -46,6 +46,7 @@ the files in a throwaway host first, without touching what runs (omfp://docs/che
 | `window.load(path)` | A module every window on the workspace runs. | window-modules |
 | `agents.context({ agentsFiles?, prompt? })` | Which `AGENTS.md` files agents load (`"self"`, the default: the workspace folder's own; or a list of more files) and a prompt added to their system prompt. | agent-tools |
 | `agents.tool(definition)` | A tool the workspace's agents call, run in the host. | agent-tools |
+| `agents.searchProvider(name, { description?, search })` | A fallback provider for the built-in `web_search`, run in the host. | agent-tools |
 | `agents.uri(scheme, { description, read, list? })` | A URI scheme the workspace's agents read with `read`, read in the host. | uris |
 | `agents.reader({ name, description, extensions, read })` | A reader of the files with those extensions for the workspace's agents' `read` (`<file>:<selector>` inside), read in the host. | readers |
 | `mcp.define(name, config)` | An MCP server (an `mcpServers` entry) for the workspace's threads and widgets. | agent-tools |

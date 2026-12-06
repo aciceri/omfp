@@ -39,6 +39,7 @@ const endpoint = serveHost<WorkspaceInit>((endpoint, init): WorkspaceReady => {
     tools: [],
     uris: [],
     readers: [],
+    searchProviders: [],
     settings: [],
     errors: [],
   };

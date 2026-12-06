@@ -8,6 +8,7 @@ import * as agentCalls from "./agent-calls.ts";
 import * as agents from "./agents.ts";
 import * as approvals from "./approvals.ts";
 import * as auth from "./auth.ts";
+import * as declaredSearch from "./declared-search.ts";
 import * as declaredTools from "./declared-tools.ts";
 import * as ephemeral from "./ephemeral.ts";
 import * as files from "./files.ts";
@@ -41,6 +42,7 @@ export const FEATURES: readonly Feature[] = [
   push,
   mcp,
   declaredTools,
+  declaredSearch,
   subagents,
   jobs,
   views,

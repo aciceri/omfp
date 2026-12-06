@@ -50,6 +50,7 @@ import {
   type Stacks,
 } from "./registry.ts";
 import { currentJobCallSignal } from "./runs.ts";
+import { checkSearchProvider, type SearchProvider, type SearchProviderDefinition } from "./search-providers.ts";
 import { checkSettings, type DeclaredSettings, type SettingsDeclaration } from "./settings.ts";
 import { type AgentTool, type AgentToolDefinition, checkTool } from "./tools.ts";
 import { type AgentUri, type AgentUriDefinition, checkUri } from "./uris.ts";
@@ -353,6 +354,20 @@ export class AgentsService extends DeclaringService {
         for (const controller of tool.runs) controller.abort();
       };
     }, `agents.tool(${declared.name})`);
+  }
+
+  /** Adds a fallback engine for the built-in `web_search`; disposing it aborts its running searches. */
+  searchProvider(name: string, definition: SearchProviderDefinition): () => Promise<void> {
+    const declared = checkSearchProvider(name, definition);
+    const provider: SearchProvider = { declared, definition, runs: new Set() };
+    const origin = this.origin();
+    return this.ctx.effect(() => {
+      const remove = this.registrar.declarations.searchProviders.add(name, provider, origin.label);
+      return () => {
+        remove();
+        for (const controller of provider.runs) controller.abort();
+      };
+    }, `agents.searchProvider(${name})`);
   }
 
   /**

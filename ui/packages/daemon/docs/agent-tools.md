@@ -31,6 +31,39 @@ ctx.agents.tool({
 A thread reads its workspace's tools when its pi session starts: a tool declared or removed later reaches a running
 thread once it is idle, by restarting its session. A call has no deadline of its own.
 
+## `ctx.agents.searchProvider`: a fallback for `web_search`
+
+`web_search` tries the thread model's hosted search when supported, then a small catalog model of a configured
+hosted provider (currently Anthropic). Each hosted request sends the query, not the thread transcript, using
+that provider's own credentials. The result names the provider and model that served it.
+
+Declare a search engine in an init file, plugin or eval. It adds no new tool and does not replace `web_search`:
+
+```ts
+ctx.agents.searchProvider("example-search", {
+  description: "Search the example documentation.",
+  async search(query, { signal }) {
+    const url = new URL("https://search.example/api");
+    url.searchParams.set("q", query);
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw new Error("search request failed");
+    const { sources } = (await response.json()) as { sources: { title: string; url: string }[] };
+    return { sources };
+  },
+});
+```
+
+Names use 1–64 letters, digits, `_` or `-`. After hosted search candidates, `web_search` tries the live declarations
+in order (user init, workspace init, then evals). Declaring a name again replaces its provider in place; disposing
+the declaration restores the previous one, if any. Changes apply on the next search without restarting the thread.
+
+`search(query, { threadId, toolCallId, signal })` runs in the workspace host. Return `{ answer?, sources }`
+(`SearchProviderResult` in `@omfp/daemon/workspace`). Each source has `title`, an
+HTTP(S) `url`, and optional `snippet` and `publishedDate`. An empty `sources` array is valid when there were no
+matches. The first valid result wins; a throw, rejection or invalid answer tries the next provider. Failure
+notes name the candidate without including its error text. Stopping the turn or thread aborts the search.
+Disposing a provider aborts its pending attempts; always pass `signal` to requests your provider makes.
+
 ## The browser plugin
 
 `@omfp/browser` gives the workspace's agents a Chromium driven over the DevTools protocol:

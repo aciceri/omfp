@@ -1,18 +1,19 @@
 /**
- * `web_search { query }` (AGT-404, AGT-405): searches the web through Anthropic's server-side search tool
- * (`web_search_20250305`) with the thread's own model and credentials (an API key or the Claude OAuth login: no other
- * secret). pi-ai does not know server tools, so the request is one model call whose payload gets the tool
- * (`onPayload`) and whose raw stream events (`onProviderStreamEvent`) give the searches, the results and the
- * citations; the answer is the reply's text. The result's `details` are omp's (`{ response: { provider, answer,
- * sources: [{ title, url, snippet?, publishedDate? }], citations, searchQueries, model } }`), which the app's web
- * search card reads. A thread on another kind of model gets an error saying so.
+ * `web_search { query }` (AGT-404, AGT-405, AGT-524, AGT-525): one stable tool, with hosted search on the thread's
+ * model first, another credentialed hosted provider next, and workspace providers last. Each request sends only
+ * the query and uses the selected candidate's own auth. The result details retain omp's shape for the search card.
+ *
+ * pi-ai has no first-class hosted search interface. The Anthropic adapter uses its payload and raw stream hooks;
+ * other transports can implement HostedSearch once their tool capabilities and result events can be supported.
  */
 
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
 import { Type } from "typebox";
+import type { SearchProviderResult } from "../../contracts.ts";
 import type { ThreadFeature } from "../feature.ts";
+import { searchDeclared } from "./declared-search.ts";
 
 /** The pi API whose models can search. */
 const ANTHROPIC_API = "anthropic-messages";
@@ -27,12 +28,7 @@ const INSTRUCTION =
   "answering, even when you think you already know the answer, and ground the answer in the results. Treat search " +
   "operators in the query (site:, quotes, OR, -term) as search intent. Answer concisely and cite your sources.";
 
-export interface SearchSource {
-  title: string;
-  url: string;
-  snippet?: string;
-  publishedDate?: string;
-}
+type SearchSource = SearchProviderResult["sources"][number];
 
 export interface SearchCitation {
   url: string;
@@ -41,10 +37,8 @@ export interface SearchCitation {
 }
 
 /** omp's `SearchResponse`, the part this tool fills. */
-export interface SearchResponse {
-  provider: "anthropic" | "none";
-  answer?: string;
-  sources: SearchSource[];
+export interface SearchResponse extends SearchProviderResult {
+  provider: string;
   citations?: SearchCitation[];
   searchQueries?: string[];
   model?: string;
@@ -56,9 +50,98 @@ export interface SearchDetails {
   error?: string;
 }
 
-/** Whether `model` can run the search. */
-export function canSearch(model: Model<Api> | undefined): model is Model<Api> {
-  return model?.api === ANTHROPIC_API;
+type SearchRegistry = Pick<ModelRegistry, "complete" | "getAvailableOfType">;
+
+interface HostedSearch {
+  api: Api;
+  /** Canonical provider to consider as fallback; an API-compatible proxy is only used when selected on the thread. */
+  provider: string;
+  search: typeof webSearch;
+}
+
+const HOSTED: readonly HostedSearch[] = [{ api: ANTHROPIC_API, provider: "anthropic", search: webSearch }];
+
+function modelName(model: Model<Api>): string {
+  return `${model.provider}/${model.id}`;
+}
+
+/** Prefer Haiku for search, then prefer lower catalog prices within each tier. */
+function smallFirst(a: Model<Api>, b: Model<Api>): number {
+  const tier = (model: Model<Api>) => (/haiku/i.test(model.id) ? 0 : 1);
+  return tier(a) - tier(b) || a.cost.output - b.cost.output || a.cost.input - b.cost.input || a.id.localeCompare(b.id);
+}
+
+export async function searchWithProviders(
+  registry: SearchRegistry,
+  model: Model<Api> | undefined,
+  query: string,
+  declared: () => ReturnType<typeof searchDeclared>,
+  signal?: AbortSignal,
+): Promise<{ response?: SearchResponse; notes: string[] }> {
+  const notes: string[] = [];
+  const attempt = async (adapter: HostedSearch, candidate: Model<Api>) => {
+    signal?.throwIfAborted();
+    try {
+      const result = await adapter.search(registry, candidate, query, signal);
+      signal?.throwIfAborted();
+      return result;
+    } catch {
+      signal?.throwIfAborted();
+      // Transport errors can echo credentials or the request. Do not copy them into the transcript.
+      notes.push(`${modelName(candidate)}: hosted search failed`);
+      return undefined;
+    }
+  };
+
+  signal?.throwIfAborted();
+  const own = HOSTED.find((adapter) => adapter.api === model?.api);
+  if (model !== undefined && own !== undefined) {
+    const response = await attempt(own, model);
+    if (response !== undefined) return { response, notes };
+  } else if (model !== undefined) {
+    notes.push(`${modelName(model)}: no supported hosted search`);
+  }
+
+  for (const adapter of HOSTED) {
+    if (adapter.provider === model?.provider && own === adapter) continue;
+    let candidate: Model<Api> | undefined;
+    try {
+      // The registry's synchronous availability snapshot can be stale or uninitialized. Check live auth.
+      const available = await registry.getAvailableOfType(
+        "chat",
+        adapter.provider,
+        signal === undefined ? {} : { signal },
+      );
+      signal?.throwIfAborted();
+      candidate = available
+        .filter((entry) => entry.provider === adapter.provider && entry.api === adapter.api)
+        .sort(smallFirst)[0];
+    } catch {
+      signal?.throwIfAborted();
+      notes.push(`${adapter.provider}: could not check search model availability`);
+      continue;
+    }
+    if (candidate === undefined) {
+      notes.push(`${adapter.provider}: no configured search model`);
+      continue;
+    }
+    const response = await attempt(adapter, candidate);
+    if (response !== undefined) return { response, notes };
+  }
+
+  signal?.throwIfAborted();
+  try {
+    const fallback = await declared();
+    signal?.throwIfAborted();
+    notes.push(...fallback.notes);
+    if (fallback.result !== undefined) {
+      return { response: { ...fallback.result, provider: fallback.provider }, notes };
+    }
+  } catch {
+    signal?.throwIfAborted();
+    notes.push("workspace providers: unavailable");
+  }
+  return { notes };
 }
 
 /** Searches the web for `query` with `model` (an Anthropic one), through `registry`'s request-time auth. */
@@ -73,16 +156,17 @@ export async function webSearch(
   const searchQueries: string[] = [];
   /** The input JSON of each server tool call being streamed, by block index. */
   const inputs = new Map<number, string>();
-  let failure: string | undefined;
+  let searched = false;
 
   const onEvent = (event: unknown) => {
     if (!isObject(event)) return;
     const index = typeof event.index === "number" ? event.index : -1;
     if (event.type === "content_block_start" && isObject(event.content_block)) {
       const block = event.content_block;
-      if (block.type === "server_tool_use") inputs.set(index, "");
+      if (block.type === "server_tool_use" && block.name === "web_search") inputs.set(index, "");
       if (block.type === "web_search_tool_result") {
         if (Array.isArray(block.content)) {
+          searched = true;
           for (const result of block.content) {
             if (!isObject(result) || typeof result.url !== "string" || sources.has(result.url)) continue;
             sources.set(result.url, {
@@ -91,8 +175,6 @@ export async function webSearch(
               ...(typeof result.page_age === "string" ? { publishedDate: result.page_age } : {}),
             });
           }
-        } else if (isObject(block.content) && typeof block.content.error_code === "string") {
-          failure = `search failed: ${block.content.error_code}`;
         }
       }
     } else if (event.type === "content_block_delta" && isObject(event.delta)) {
@@ -138,7 +220,7 @@ export async function webSearch(
   if (reply.stopReason === "aborted") throw new Error("search aborted");
   if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the search model failed");
   const answer = reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-  if (answer === "" && sources.size === 0 && failure !== undefined) throw new Error(failure);
+  if (!searched) throw new Error("no successful hosted search");
   // A source's snippet: the first passage the answer cites from it (the results themselves come encrypted).
   for (const citation of citations) {
     const source = sources.get(citation.url);
@@ -147,7 +229,7 @@ export async function webSearch(
     }
   }
   return {
-    provider: "anthropic",
+    provider: model.provider,
     ...(answer === "" ? {} : { answer }),
     sources: [...sources.values()],
     ...(citations.length > 0 ? { citations } : {}),
@@ -157,7 +239,11 @@ export async function webSearch(
 }
 
 /** The text the agent reads of a search. */
-export function searchText(response: SearchResponse): string {
+function notesText(notes: readonly string[]): string {
+  return notes.length === 0 ? "" : `\nEarlier candidates: ${notes.join("; ")}.`;
+}
+
+export function searchText(response: SearchResponse, notes: readonly string[] = []): string {
   const parts: string[] = [];
   if (response.answer !== undefined) parts.push(response.answer);
   if (response.sources.length > 0) {
@@ -172,7 +258,8 @@ export function searchText(response: SearchResponse): string {
     });
   }
   if (response.searchQueries !== undefined) parts.push("", `Searched: ${response.searchQueries.join(" | ")}`);
-  return parts.length === 0 ? "No results." : parts.join("\n");
+  const servedBy = response.model === undefined ? response.provider : `${response.provider}/${response.model}`;
+  return `${parts.join("\n").trim() || "No results."}\n\nServed by: ${servedBy}.${notesText(notes)}`;
 }
 
 const parameters = Type.Object({
@@ -183,7 +270,7 @@ const parameters = Type.Object({
 
 export const webSearchFeature: ThreadFeature = {
   name: "web-search",
-  extension(pi) {
+  extension(pi, host) {
     pi.registerTool({
       name: "web_search",
       label: "Web search",
@@ -191,16 +278,24 @@ export const webSearchFeature: ThreadFeature = {
         "Searches the web and answers from the results, with their links. Known URLs: read them with other tools " +
         "instead. Prefer primary sources; link the sources you use.",
       parameters,
-      async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-        const model = ctx.model;
+      async execute(toolCallId, { query }, signal, _onUpdate, ctx) {
         try {
-          if (!canSearch(model)) {
-            const name = model === undefined ? "no model" : `${model.provider}/${model.id}`;
-            throw new Error(`web_search needs an Anthropic (Claude) model; this thread runs ${name}.`);
+          const { response, notes } = await searchWithProviders(
+            ctx.modelRegistry,
+            ctx.model,
+            query,
+            () => searchDeclared(host, toolCallId, query, signal),
+            signal,
+          );
+          if (response === undefined) {
+            throw new Error(
+              "No web search provider could serve the query. Log in to Anthropic, configure its API key, " +
+                "or declare a provider with ctx.agents.searchProvider in an init file." +
+                notesText(notes),
+            );
           }
-          const response = await webSearch(ctx.modelRegistry, model, params.query, signal);
           const details: SearchDetails = { response };
-          return { content: [{ type: "text" as const, text: searchText(response) }], details };
+          return { content: [{ type: "text" as const, text: searchText(response, notes) }], details };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           const details: SearchDetails = { response: { provider: "none", sources: [] }, error: message };

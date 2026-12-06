@@ -2,9 +2,10 @@
 // the test: it answers `omfp_eval` and folds the host's notices with the `@omfp/core` reducer.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createEditToolDefinition, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { isObject, replay, type ThreadEvent } from "@omfp/core";
 import { toolCard } from "../../../app/src/vm/tool.ts";
 import {
@@ -20,7 +21,7 @@ import {
 } from "../../src/contracts.ts";
 import { type AgentContext, AgentMethods } from "../../src/features/agents/contract.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../src/features/approvals.ts";
-import { editPreview } from "../../src/pi/features/edit-preview.ts";
+import { previewingEdit } from "../../src/pi/features/edit-preview.ts";
 import { Host } from "../../src/supervisor.ts";
 import { EVAL_CALL } from "../fixtures/faux-eval.ts";
 import { decodeEvent, PiSandbox, summary, transcript } from "./support.ts";
@@ -147,6 +148,66 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
 });
 
 // spec: UI-055
+test("pi edit previews the same bytes as its result even if the file is saved at preview time", async () => {
+  const { cwd } = sandbox.init(SCRIPT);
+  const ctx = { cwd } as ExtensionToolContext;
+  const path = "plan.txt";
+  const file = join(cwd, path);
+  const saved = join(cwd, "saved.txt");
+  const original = "\uFEFFstep one\r\nkeep me\n";
+  const input = { path, edits: [{ oldText: "one", newText: "two" }] };
+  writeFileSync(file, original);
+  const native = await createEditToolDefinition(cwd).execute("native", input, undefined, undefined, ctx);
+  const expectedContent = readFileSync(file, "utf8");
+  writeFileSync(file, original);
+  writeFileSync(saved, "step one\nnew context\n");
+
+  const previews: unknown[] = [];
+  const contentsAtPreview: string[] = [];
+  const result = await previewingEdit(cwd).execute(
+    "preview",
+    input,
+    undefined,
+    (update) => {
+      previews.push(update.details);
+      contentsAtPreview.push(readFileSync(file, "utf8"));
+      // Make an atomic editor save, deterministically between preview and completion.
+      renameSync(saved, file);
+    },
+    ctx,
+  );
+  expect(contentsAtPreview).toEqual([original]);
+  expect(native.details?.diff).toContain("+1 step two");
+  expect(previews).toEqual([
+    { editPreview: { diff: native.details?.diff, firstChangedLine: native.details?.firstChangedLine } },
+  ]);
+  expect(result).toEqual(native);
+  expect(readFileSync(file, "utf8")).toBe(expectedContent);
+  expect(expectedContent).toBe("\uFEFFstep two\r\nkeep me\n");
+});
+
+// spec: UI-055
+test("pi edit skips preview when already canceled and skips writing when canceled at preview time", async () => {
+  const { cwd } = sandbox.init(SCRIPT);
+  const file = join(cwd, "plan.txt");
+  writeFileSync(file, "step one\n");
+  const tool = previewingEdit(cwd);
+  const input = { path: "plan.txt", edits: [{ oldText: "one", newText: "two" }] };
+  const ctx = { cwd } as ExtensionToolContext;
+  const previews: unknown[] = [];
+  await expect(
+    tool.execute("already-aborted", input, AbortSignal.abort(), (update) => previews.push(update), ctx),
+  ).rejects.toThrow("Operation aborted");
+  expect(previews).toEqual([]);
+
+  const controller = new AbortController();
+  await expect(
+    tool.execute("abort-at-preview", input, controller.signal, () => controller.abort(), ctx),
+  ).rejects.toThrow("Operation aborted");
+  expect(readFileSync(file, "utf8")).toBe("step one\n");
+});
+
+// spec: UI-055
 test("pi edit calls preview a diff or matching error in their live card before settling", async () => {
   const script = fileURLToPath(new URL("../agents/faux-tools.ts", import.meta.url));
   const init = sandbox.init(script);
@@ -155,11 +216,6 @@ test("pi edit calls preview a diff or matching error in their live card before s
   const invalidFile = join(init.cwd, "duplicate.txt");
   writeFileSync(invalidFile, "needle\nneedle\n");
   const replacement = { oldText: "one", newText: "two" };
-  expect(await editPreview({ path: localFile, edits: [replacement] }, init.cwd)).toMatchObject({
-    diff: expect.stringContaining("+1 step two"),
-  });
-  expect(readFileSync(localFile, "utf8")).toBe("\uFEFFstep one\r\nkeep me\r\n");
-  expect(await editPreview({ path: localFile, edits: [replacement] }, init.cwd, AbortSignal.abort())).toBeUndefined();
   const deniedPath = "denied.txt";
   const deniedFile = join(init.cwd, deniedPath);
   writeFileSync(deniedFile, "step one\n");

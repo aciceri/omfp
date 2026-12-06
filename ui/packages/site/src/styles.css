@@ -101,6 +101,11 @@
     z-index: 1;
   }
 
+  .site-hero__example {
+    min-inline-size: 0;
+    margin: 0;
+  }
+
   .site-kicker {
     margin: 0 0 var(--omfp-s3);
     font-family: var(--omfp-font-code);

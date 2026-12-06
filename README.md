@@ -10,8 +10,8 @@
 <sub>The f stands for fabulous, right?</sub>
 
 omfp is a local workspace with the [Pi coding agent](https://pi.dev) built in.
-Run several agents in parallel from the desktop app or a browser, and ask them
-to build the tools you need while you work.
+Run several agents in parallel from the desktop app or a browser. The default
+view starts with a chat and an empty side panel that you or an agent can fill.
 
 For a pull request review, ask an agent to bring the diff and checks into one
 panel and have a second agent look for missing tests. Add a button that sends

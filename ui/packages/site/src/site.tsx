@@ -320,7 +320,12 @@ export function Site() {
               Pi is included. <a href={FIRST_RUN}>Set up your first workspace</a>.
             </p>
           </div>
-          <Screenshot scheme={scheme} />
+          <figure className="site-hero__example">
+            <Screenshot scheme={scheme} />
+            <figcaption className="site-hero__note">
+              Custom view: issues and a diff beside the chat. The default view starts with an empty side panel.
+            </figcaption>
+          </figure>
         </section>
 
         <Showcase />

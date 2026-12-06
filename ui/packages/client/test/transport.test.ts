@@ -1,6 +1,6 @@
 /**
  * The transport suite (TST-030, UI-001): the client over Bun's `WebSocket` against a real daemon (the test daemon
- * `just test-ts` starts, `ui/packages/daemon/examples/test-daemon.ts` with fake thread and workspace hosts; its URL and
+ * `just test-ts` starts, `ui/packages/daemon/test/support/transport-daemon.ts` with fake thread and workspace hosts; its URL and
  * token come from `OMFP_TEST_DAEMON_URL` and `OMFP_TEST_DAEMON_TOKEN`). The daemon is shared by every test and keeps
  * running: a {@link Switch} between the client and its WebSocket drops the live connection from the client side and
  * holds reconnect attempts.

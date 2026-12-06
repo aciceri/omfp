@@ -887,23 +887,6 @@ describe("transcript", () => {
     expect(shown()).toBe(false);
   });
 
-  // spec: UI-044, UI-042
-  test("the jump button scrolls to the end, pins the transcript so it follows streaming, and goes away", async () => {
-    const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
-    const element = transcript();
-    fireEvent.wheel(element, { deltaY: -100 });
-    scrollTo(element, 1000, 5000);
-    const jump = screen.getByTestId("jump-to-bottom");
-    await userEvent.click(jump);
-    expect([element.scrollTop, element.dataset.pinned]).toEqual([5000, "true"]);
-    expect(screen.queryByTestId("jump-to-bottom") === null).toBe(true);
-    expect(document.activeElement === element).toBe(true);
-    Object.defineProperty(element, "scrollHeight", { configurable: true, value: 5100 });
-    client.thread(THREAD, longHistory(51));
-    flush();
-    expect([element.scrollTop, element.dataset.pinned]).toEqual([5100, "true"]);
-  });
-
   // spec: UI-044
   test("the jump button is reachable from the keyboard: Enter on it jumps to the end", async () => {
     renderThread(<TranscriptWidget />, longHistory(50));
@@ -1355,8 +1338,8 @@ describe("rail slot", () => {
     expect(rule(".omfp-transcript__rail .omfp-widget__loading").get("display")).toBe("none");
   });
 
-  // spec: UI-1250, UI-044, UI-042
-  test("scrolls the user did not cause are not theirs: a sent message, the reply, clamps, a restore, the jump to the end", () => {
+  // spec: UI-1250, UI-042
+  test("scrolls the user did not cause are not theirs: a sent message, the reply, clamps, a restore", () => {
     const clock = new ManualClock(0);
     const { client, flush, host } = renderThread(withRail(<TranscriptWidget />), longHistory(50), clock);
     let element = transcript();
@@ -1399,17 +1382,25 @@ describe("rail slot", () => {
     expect([element.dataset.pinned, heard()]).toEqual(["false", "app"]);
   });
 
-  // spec: UI-1250, UI-044
-  test("the jump to the latest message is no scroll of the user's", async () => {
+  // spec: UI-044, UI-042, UI-1250
+  test("clicking Jump to the latest message pins the transcript, focuses it and reports an app scroll", async () => {
     const { client, flush } = renderThread(withRail(<TranscriptWidget />), longHistory(50));
     const element = transcript();
     fireEvent.wheel(element, { deltaY: -100 });
-    scrollTo(element, 1200, 4800);
-    client.thread(THREAD, longHistory(50));
-    flush();
+    scrollTo(element, 1000, 5000);
+    expect(heard()).toBe("user");
+
     await userEvent.click(screen.getByTestId("jump-to-bottom"));
+    expect([element.scrollTop, element.dataset.pinned]).toEqual([5000, "true"]);
+    expect(screen.queryByTestId("jump-to-bottom") === null).toBe(true);
+    expect(document.activeElement === element).toBe(true);
     fireEvent.scroll(element);
-    expect([element.dataset.pinned, heard()]).toEqual(["true", "app"]);
+    expect(heard()).toBe("app");
+
+    Object.defineProperty(element, "scrollHeight", { configurable: true, value: 5100 });
+    client.thread(THREAD, longHistory(51));
+    flush();
+    expect([element.scrollTop, element.dataset.pinned]).toEqual([5100, "true"]);
   });
 
   // spec: UI-1250, UI-095

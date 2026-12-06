@@ -1,43 +1,10 @@
-/**
- * Thread fixtures (TST-012) for the conversation view models and widgets: `ui/test/fixtures/threads/<name>.jsonl`,
- * recorded from omp 19.4.0 and converted to the reducer's pi events (`@omfp/core` `ThreadEvent`): omp's frames became
- * the pi events of the same meaning, its dialogs `interaction`s, its presentation requests `presentation`s; frames
- * with no pi counterpart (goal, live voice, prompt results, tool stream previews) were dropped.
- */
+/** Replay helpers for using recorded thread fixtures in the app's conversation view models and widgets. */
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { replay, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { FileCandidates, ThreadSummary } from "@omfp/protocol";
+import { type FixtureName, fixtureEvents } from "../../../../../test/thread-fixtures.ts";
 
-export type FixtureName =
-  | "text_reply"
-  | "bash_tool_call"
-  | "async_bash_tool_call"
-  | "bash_tool_error"
-  | "approval_granted"
-  | "ask_answered"
-  | "ask_cancelled"
-  | "follow_up_then_abort"
-  | "restart_with_history"
-  | "read_tool_calls"
-  | "edit_tool_calls"
-  | "write_tool_calls"
-  | "search_tool_calls"
-  | "code_intel_tool_calls"
-  | "todo_tool_calls"
-  | "web_tool_calls"
-  | "task_tool_call"
-  | "local_command_output";
-
-/** The `ThreadEvent`s of `ui/test/fixtures/threads/<name>.jsonl`. */
-export function fixtureEvents(name: FixtureName): ThreadEvent[] {
-  const path = join(import.meta.dir, "../../../../../test/fixtures/threads", `${name}.jsonl`);
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line) => JSON.parse(line) as ThreadEvent);
-}
+export { type FixtureName, fixtureEvents };
 
 /** The events before the first one `stop` accepts (all of them when none does). */
 export function eventsUntil(name: FixtureName, stop: (event: ThreadEvent) => boolean): ThreadEvent[] {

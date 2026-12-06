@@ -8,7 +8,6 @@ import {
   chooseFile,
   DRAFT_MESSAGE,
   DRAFT_THREAD,
-  type KeyValueStorage,
   type OmfpHost,
   openFile,
   REVEAL_WIDGET,
@@ -19,6 +18,7 @@ import {
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
+import { MemoryStorage } from "../support/storage.ts";
 
 afterEach(() => {
   cleanup();
@@ -45,16 +45,6 @@ const MANIFEST = {
     lean: { title: "Lean", layout: ["tabs", { id: "main" }, "omfp:chat", "omfp:todos"] },
   },
 };
-
-class MemoryStorage implements KeyValueStorage {
-  readonly items = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.items.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.items.set(key, value);
-  }
-}
 
 function setup(storage = new MemoryStorage()) {
   const base = testHost(undefined, {

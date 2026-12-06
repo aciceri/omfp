@@ -23,40 +23,33 @@ test(
   JOURNEY_MS,
 );
 
+// spec: UI-020, UI-023, UI-765
 test(
-  "+ workspace creates a workspace and opens a draft thread in it",
-  async () => {
-    const journey = await start("new-workspace");
-    await journey.click("[data-testid=add-workspace]");
-    await journey.type("[data-testid=new-workspace-input]", "garden", { enter: true });
-    await journey.element("[data-testid=workspace-section-name]", "garden");
-    await journey.element("[data-testid=draft-thread]");
-    const { workspaces } = await journey.call<WorkspaceList>("workspaces.list", {});
-    expect(workspaces.map(({ name }) => name)).toContain("garden");
-  },
-  JOURNEY_MS,
-);
-
-test(
-  "a first message creates a thread whose answer streams in, with a tool card",
+  "+ workspace opens a draft; its first prompt creates a thread, and a read shows a tool card",
   async () => {
     const journey = await start("messages", { home: { "alpha/README.md": "# hello from alpha\n" } });
     await journey.click("[data-testid=add-workspace]");
-    await journey.type("[data-testid=new-workspace-input]", "chat", { enter: true });
-    await journey.element("[data-testid=draft-thread]");
+    await journey.type("[data-testid=new-workspace-input]", "garden", { enter: true });
+    await journey.element("[data-testid=workspace-section-name]", "garden");
+    const { workspaces } = await journey.call<WorkspaceList>("workspaces.list", {});
+    const garden = workspaces.find(({ name }) => name === "garden");
+    if (garden === undefined) throw new Error("garden is missing from workspaces.list");
+    const scope = `[data-workspace-id="${garden.id}"]`;
+    await journey.element(`[data-testid=draft-thread]${scope}`);
+    expect(garden.threadIds).toEqual([]);
     await journey.type("[data-testid=composer-input]", "hello there", { enter: true });
-    await journey.element("[data-testid=thread-row]");
+    await journey.element(`${scope} [data-testid=thread-row]`);
     await journey.element("[data-testid=message]", "you said hello there");
     await journey.screenshot("answered");
 
     // A tool call shows as a card; the thread of a workspace with a file reads it.
-    await journey.call("threads.create", {
+    const thread = await journey.call<{ id: string }>("threads.create", {
       workspace: { id: await journey.workspaceId("alpha") },
       prompt: "read README.md",
     });
-    await journey.click("[data-testid=thread-row]", "read README.md");
-    await journey.element("[data-testid=tool-card]");
-    await journey.element("[data-testid=message]", "read done");
+    await journey.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
+    await journey.element("[data-testid=tool-card][data-tool=read]", "README.md");
+    await journey.element("[data-testid=message]", "read done: # hello from alpha");
     await journey.screenshot("tool-card");
   },
   JOURNEY_MS,

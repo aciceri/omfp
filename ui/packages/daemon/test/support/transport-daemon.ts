@@ -1,22 +1,21 @@
 #!/usr/bin/env bun
 /**
- * The daemon the TypeScript client's transport suite runs against (`just test-ts`, TST-030), in place of the Rust
- * daemon's `test_daemon` example: the TypeScript daemon on `127.0.0.1:0` with the fake thread and workspace hosts of the
- * kernel tests, its data in the directory given as the only argument and its workspaces root in `<data>/home`.
+ * The daemon for the client's transport suite (`just test-ts`, TST-030), on `127.0.0.1:0` with fake thread and
+ * workspace hosts. It takes the data directory as its only argument and uses `<data>/home` for workspaces.
  *
  * It prints `<websocket url> <token>` on one line and serves until SIGINT or SIGTERM.
  *
  * ```sh
- * bun packages/daemon/examples/test-daemon.ts <data-dir>
+ * bun packages/daemon/test/support/transport-daemon.ts <data-dir>
  * ```
  */
 
 import { join, resolve } from "node:path";
-import { startDaemon } from "../src/index.ts";
+import { startDaemon } from "../../src/index.ts";
 
 const argument = process.argv[2];
 if (argument === undefined || argument === "") {
-  process.stderr.write("usage: test-daemon.ts <data-dir>\n");
+  process.stderr.write("usage: transport-daemon.ts <data-dir>\n");
   process.exit(2);
 }
 const dataDir = resolve(argument);
@@ -29,8 +28,8 @@ const daemon = await startDaemon({
   dataDir,
   home: join(dataDir, "home"),
   model: { provider: "fake", id: "fake" },
-  threadHost: new URL("../test/fixtures/fake-thread-host.ts", import.meta.url),
-  workspaceHost: new URL("../test/fixtures/fake-workspace-host.ts", import.meta.url),
+  threadHost: new URL("../fixtures/fake-thread-host.ts", import.meta.url),
+  workspaceHost: new URL("../fixtures/fake-workspace-host.ts", import.meta.url),
   log: (line) => process.stderr.write(`${line}\n`),
 });
 process.stdout.write(`${daemon.url} ${daemon.token}\n`);

@@ -1,7 +1,5 @@
 /** Test helpers shared by the model and session tests: recorded fixtures and DTO builders. */
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import {
   type EventFrame,
@@ -12,15 +10,6 @@ import {
   threadTopic,
   type Workspace,
 } from "@omfp/protocol";
-
-/** The `ThreadEvent`s of a thread fixture (TST-012), `ui/test/fixtures/threads/<name>.jsonl`. */
-export function fixture(name: string): ThreadEvent[] {
-  const path = join(import.meta.dir, "../../../test/fixtures/threads", `${name}.jsonl`);
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line) => JSON.parse(line) as ThreadEvent);
-}
 
 export const FIXTURES = [
   "text_reply",

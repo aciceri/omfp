@@ -21,6 +21,7 @@ import {
   type WidgetInfo,
   type WorkspaceBinding,
 } from "@omfp/protocol";
+import { fixtureEvents as fixture } from "../../../test/thread-fixtures.ts";
 import { decodeServerFrame } from "../src/decode.ts";
 import {
   type Dirty,
@@ -32,7 +33,7 @@ import {
   TERMINAL_CHUNKS_LIMIT,
   type ThreadView,
 } from "../src/index.ts";
-import { FIXTURES, fixture, indexFrame, indexState, summary, threadFrame, workspace } from "./support.ts";
+import { FIXTURES, indexFrame, indexState, summary, threadFrame, workspace } from "./support.ts";
 
 const THREAD = "01THREAD";
 const TOPIC = threadTopic(THREAD);
@@ -817,7 +818,7 @@ describe("model", () => {
   });
 
   test("interactions closed by live events are kept with their resolution", () => {
-    for (const name of ["approval_granted", "ask_answered"]) {
+    for (const name of ["approval_granted", "ask_answered"] as const) {
       const events = fixture(name);
       const model = following("e1", []);
       applyAll(model, "e1", 1, events);

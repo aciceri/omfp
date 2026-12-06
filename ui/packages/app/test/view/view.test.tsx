@@ -50,8 +50,8 @@ interface ManifestCase {
   readonly error: string | null;
 }
 
-// The shared fixture of the repository (`fixtures/views/cases.json`), whose shape the daemon's test checks too.
-const FIXTURE = JSON.parse(readFileSync(join(import.meta.dir, "../../../../../fixtures/views/cases.json"), "utf8")) as {
+// Manifest parsing and validation cases for the view renderer.
+const FIXTURE = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/cases.json"), "utf8")) as {
   readonly cases: readonly ManifestCase[];
 };
 const CASES = FIXTURE.cases;

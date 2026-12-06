@@ -12,7 +12,6 @@ import {
   chooseFile,
   EDITOR_MODE,
   FILE_PICKER,
-  type KeyValueStorage,
   OPEN_FILES,
   openFile,
   SELECTED_THREAD,
@@ -25,6 +24,7 @@ import { chosenTab, decodeTabChoices, NO_TAB_CHOICES } from "../../src/vm/tab-ch
 import { FileWidget } from "../../src/widgets/file/index.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
+import { MemoryStorage } from "../support/storage.ts";
 
 afterEach(() => {
   cleanup();
@@ -69,16 +69,6 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:changes", () => <p>changes</p>],
   ["omfp:file", StubFile],
 ]);
-
-class MemoryStorage implements KeyValueStorage {
-  readonly items = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.items.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.items.set(key, value);
-  }
-}
 
 /** The tab thread `t1` selected in the `main` slot (or the floating file panel) of `viewId`, as kept in `storage`. */
 function storedTab(storage: MemoryStorage, viewId: string): string | undefined {

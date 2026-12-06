@@ -8,7 +8,6 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { Frame } from "../../src/frame/frame.tsx";
 import {
-  type KeyValueStorage,
   type OmfpHost,
   OPEN_FILES,
   openFile,
@@ -21,6 +20,7 @@ import {
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
+import { MemoryStorage } from "../support/storage.ts";
 
 afterEach(() => {
   cleanup();
@@ -53,16 +53,6 @@ function FirstInstance() {
   const { instance } = useWidget();
   const [first] = useState(instance);
   return <p data-testid="stub-first">{first}</p>;
-}
-
-class MemoryStorage implements KeyValueStorage {
-  readonly items = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.items.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.items.set(key, value);
-  }
 }
 
 function setup(

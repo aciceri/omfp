@@ -9,51 +9,36 @@
 
 <sub>The f stands for fabulous, right?</sub>
 
-Different work needs different interfaces, not always the same chat with an
-agent. In omfp, agents shape the interface around the work as it changes, and
-several of them work in parallel, each conversation with its own
-[pi](https://pi.dev) coding agent running in the background. In your browser,
-on your phone or as a desktop app.
+omfp is a local workspace with the [Pi coding agent](https://pi.dev) built in.
+Run several agents in parallel from the desktop app or a browser. The default
+view starts with a chat and an empty side panel that you or an agent can fill.
+
+For a pull request review, ask an agent to bring the diff and checks into one
+panel and have a second agent look for missing tests. Add a button that sends
+only the findings you select back to the coding agent. To use it on the next
+PR, ask the agent to save the panel and its actions as files in the workspace,
+loaded from `.omfp/init.ts`.
+
+omfp borrows an idea from Emacs: **change the tool from inside it, while it runs.**
+
+[Install](https://omfp.dev/docs/humans/install/) · [First run](https://omfp.dev/docs/humans/first-run/) · [Releases](https://github.com/aciceri/omfp/releases) · [Website](https://omfp.dev/)
+
+## Demo
 
 https://github.com/user-attachments/assets/8fe5c860-9d36-4773-9cf7-6439df66605b
 
 *One minute in omfp: an inbox as a deck of cards, a review room for a pull
-request and a video editor, each asked for in the chat. Real views, staged
-data.*
+request and a video editor, each asked for in the chat.*
 
-- **Agents reshape the UI live.** Everything around the chat is made of React
-  widgets. Ask for a test dashboard or a deploy button and it shows up live;
-  the built-ins work the same way, so agents can change those too.
-- **Run agents in parallel.** Every conversation (a thread) is a separate pi
-  session and keeps working when you close the window. Pick it up from your
-  laptop or your phone.
-- **Agents on a schedule.** Workspaces declare jobs: shell commands or agent
-  prompts run by hand, on a cron schedule or as services, like a nightly
-  cleanup or a morning digest.
-- **Workspaces are directories.** Keep repositories, skills and
-  omfp's views, widgets, jobs and keys (declared in `.omfp/init.ts`) together.
-  Threads share the directory; its contents remain ordinary files.
-- **One daemon, many windows.** A local headless daemon keeps the work running.
-  Connect from a browser, phone or desktop app, and open as many windows as the
-  workflow needs. The daemon is not meant to face the internet: reach it
-  through a VPN, an SSH tunnel or an authenticating proxy
-  ([remote access](https://omfp.dev/docs/humans/security/)).
-- **Bring your subscription.** Works with your ChatGPT or Claude plan, or any
-  API key pi supports.
-- **Small core, explicit primitives.** omfp defines threads and how widgets
-  plug into a workspace. What those primitives become is up to you and your
-  agents.
-- **Emacs philosophy at heart.** Change the tool from inside it, while it runs.
-  No rebuilds.
+## Example workspaces
 
-Early and changing fast.
+These views run in omfp with staged data. They're examples of what you can
+build, not workflows that ship with the app.
 
-## Interfaces shaped by the work
+<img alt="A pull request review widget with grouped diffs, beside the agent's review" src="ui/packages/site/public/carousel/03-pr-review.webp">
 
-Agents build and reshape these views live. They are examples, not prescribed
-workflows: real omfp views from my own workspaces, where I asked an agent to
-replace the private content (names, chats, repositories, conversations) with
-invented data.
+*The agent groups a pull request's diffs by topic and puts CI and review
+threads in one tab, beside its review.*
 
 <img alt="A conversation adding an RSS feed to a blog, beside its open issues and the uncommitted diff" src="ui/packages/site/public/carousel/01-blog.webp">
 
@@ -65,18 +50,27 @@ and the diff next to the conversation.*
 *A browser the agent can drive: it opens Show HN and adds a five-point summary
 as a tab under the page.*
 
-<img alt="A pull request review widget with grouped diffs, beside the agent's review" src="ui/packages/site/public/carousel/03-pr-review.webp">
-
-*Review a pull request: the diff grouped by topic, CI and threads in one tab,
-the agent's remarks beside it.*
-
 <img alt="omfp on a phone: a conversation with a card showing a rollout's progress and a reboot button" src="docs/brand/screenshot-phone.webp" width="320">
 
-*From your phone: the same threads, and cards with live controls.*
+*On a phone: ask for rollout progress and get a card with controls in the chat.*
 
-[See more ways a workspace can take shape →](https://omfp.dev/#showcase)
+[More screenshots](https://omfp.dev/#showcase)
 
-**Docs:** [omfp.dev/docs](https://omfp.dev/docs/): install, first run, how it works.
+## How it works
+
+- **Kernel.** Close every window and the work keeps running. The local daemon's
+  kernel stores state and supervises workers for threads and workspaces. To
+  connect from another device, set up [private access](https://omfp.dev/docs/humans/security/).
+- **Pi SDK.** The daemon hosts a Pi session in a worker for each thread. It
+  doesn't launch the Pi CLI. omfp registers tools and hooks in those sessions,
+  so a workspace can expose an action both as an agent tool and as a button.
+- **Flavor.** The default flavor gives you a layout, React widgets and
+  keybindings. Keep them, change them one at a time, or replace the flavor.
+  Your workspace can define its own views, tools and scheduled jobs without
+  modifying or rebuilding omfp.
+
+Early and changing fast. [Architecture](https://omfp.dev/docs/humans/architecture/) ·
+[Remote access](https://omfp.dev/docs/humans/security/) · [All docs](https://omfp.dev/docs/)
 
 ---
 

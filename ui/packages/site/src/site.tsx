@@ -3,9 +3,26 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 const REPOSITORY = "https://github.com/aciceri/omfp";
 const RELEASES = `${REPOSITORY}/releases/latest`;
+const DEMO = `${REPOSITORY}/blob/master/README.md#demo`;
 /** The documentation site, built into the website's `docs/` (`ui/packages/docs`). */
 const DOCS = "./docs/";
+const INSTALL = "./docs/humans/install/";
+const FIRST_RUN = "./docs/humans/first-run/";
 const HOW_IT_WORKS = "./docs/humans/architecture/";
+const FLAVOR = "./docs/humans/flavor/";
+const DEMO_INIT = `import type { Context } from "@omfp/daemon/workspace";
+
+export default (ctx: Context) => {
+  ctx.widgets.define("review", "./review.tsx");
+  ctx.views.define("pr-review", {
+    title: "PR review",
+    layout: ["row", {},
+      ["col", {}, "omfp:header",
+        ["tabs", { id: "main" }, "omfp:chat"]],
+      "review",
+    ],
+  });
+};`;
 
 type Scheme = "dark" | "light";
 
@@ -57,33 +74,33 @@ function Screenshot({ scheme }: { scheme: Scheme }) {
 
 const SHOWCASE_SLIDES = [
   {
+    src: "./carousel/03-pr-review.webp",
+    title: "Review a pull request",
+    description: "The agent groups the diff by topic and puts CI and review threads next to the chat.",
+    alt: "A pull request review widget with grouped changed files and diffs, beside the agent's review summary.",
+  },
+  {
     src: "./carousel/01-blog.webp",
-    title: "Ask, and the panel appears",
+    title: "Fix an issue",
     description: "The agent fixes an issue and puts the open issues and the uncommitted diff next to the conversation.",
     alt: "A conversation adding an RSS feed to a blog, beside its open GitHub issues and the uncommitted changes.",
   },
   {
     src: "./carousel/02-browser.webp",
-    title: "A browser the agent can drive",
-    description: "Open Show HN, ask for a five-point summary, and the rewrite opens as a tab under the page.",
+    title: "Summarize a page",
+    description: "The agent opens Show HN and adds a five-point summary in a tab below the page.",
     alt: "A browser widget showing Show HN with a summary tab, and the agent's list of launches in the chat.",
   },
   {
-    src: "./carousel/03-pr-review.webp",
-    title: "Review a pull request",
-    description: "The diff grouped by topic, CI and the review threads in one tab, the agent's remarks beside it.",
-    alt: "A pull request review widget with grouped changed files and diffs, beside the agent's review summary.",
-  },
-  {
     src: "./carousel/04-homelab.webp",
-    title: "Run the homelab",
-    description: "Metrics, alerts and a live NixOS deploy, with the agent rolling the kernel bump across the fleet.",
+    title: "Track a deploy",
+    description: "A custom view puts host metrics, alerts and the rollout status next to the conversation.",
     alt: "An observatory of a NixOS fleet and a running deploy, beside the agent's rollout report.",
   },
   {
     src: "./carousel/05-messages.webp",
-    title: "Every chat in one place",
-    description: "Bridged chats from every network; the agent reads a group and drafts the reply you asked for.",
+    title: "Draft a reply",
+    description: "A custom messaging widget shows the group chat beside the agent's draft reply.",
     alt: "A messaging widget with a group chat and the chat list, beside the agent's drafted reply.",
   },
   {
@@ -94,8 +111,8 @@ const SHOWCASE_SLIDES = [
   },
   {
     src: "./carousel/07-github-inbox.webp",
-    title: "An inbox for maintainers",
-    description: "Your pull requests, review requests and mentions on nixpkgs, and a nixpkgs-review report.",
+    title: "Triage a GitHub inbox",
+    description: "A custom inbox lists pull requests, review requests and mentions beside the agent’s report.",
     alt: "A GitHub inbox of nixpkgs pull requests and mentions, beside the agent's nixpkgs-review report.",
   },
   {
@@ -160,18 +177,11 @@ function Showcase() {
       }}
     >
       <header className="site-showcase__head">
-        <div>
-          <p className="site-kicker">the deeply customizable orchestrator for hackers</p>
-          <h1 id="showcase-title">
-            Every workflow is different.
-            <br />
-            Why should the interface be the same?
-          </h1>
-          <p className="site-hero__note">
-            Real omfp views from my own workspaces. I asked an agent to replace the private content (names, chats,
-            repositories, conversations) with invented data.
-          </p>
-        </div>
+        <h2 id="showcase-title">Example workspaces</h2>
+        <p className="site-hero__note">
+          Custom workspaces recorded on omfp 0.4 with sample data and scripted replies. The integrations shown are not
+          part of the default setup.
+        </p>
       </header>
 
       <fieldset
@@ -215,8 +225,8 @@ function Showcase() {
 
       <div className="site-showcase__caption" aria-live="polite">
         <div>
-          <Badge tone="primary">agent-built workspace</Badge>
-          <h2>{current.title}</h2>
+          <Badge tone="primary">example workspace</Badge>
+          <h3>{current.title}</h3>
           <p>{current.description}</p>
         </div>
         <span className="site-showcase__count">
@@ -246,23 +256,23 @@ function Showcase() {
 const FEATURES = [
   {
     icon: "folder-git-2" as const,
-    title: "A workspace is just a directory",
-    body: "A workspace is simply a directory. You might keep repositories, UI and widget declarations, skills, or background-job definitions there—or add your own conventions and tooling, such as encrypted-secret support. These are examples, not requirements. Threads work inside it and can start more threads; the directory itself is the only structure omfp imposes.",
+    title: "Schedule the routine work",
+    body: "Run a shell command or start a thread on a schedule. The daemon keeps a history of each job, even when no window is open.",
   },
   {
     icon: "panel-right" as const,
-    title: "Ask the agent to reshape the UI",
-    body: "Change a workspace view live by asking the agent. Under the hood, every view is made of React widgets. Even the default components are editable—a starting canvas, not a fixed product interface.",
+    title: "Start with a chat and a canvas",
+    body: "The default view has a chat and a side panel. Ask an agent to fill it, or open a ready-made widget for Git changes, a terminal, or jobs.",
   },
   {
     icon: "globe" as const,
-    title: "One daemon, many windows",
-    body: "A headless local daemon keeps the work running. Connect from a browser, the mobile PWA, or the desktop app on macOS and Linux. Open several windows on the same daemon and arrange them around your workflow and window manager.",
+    title: "Close the window, not the session",
+    body: "Threads and jobs keep running when you close the browser or desktop app. Reopen the window to pick up where you left off.",
   },
   {
     icon: "command" as const,
-    title: "Mouse-friendly. Keyboard-first.",
-    body: "The default widgets work well with a mouse, but every surface is designed for serious keyboard use. The default interaction model borrows from modal editors such as Helix and Vim.",
+    title: "Change the defaults",
+    body: "The default flavor is a plugin. Keep the widgets and keybindings you want, replace parts of the layout, or start with just the core.",
   },
 ];
 
@@ -293,37 +303,38 @@ export function Site() {
       </header>
 
       <main id="top">
-        <Showcase />
-
         <section className="site-hero" aria-labelledby="hero-title">
           <div className="site-hero__copy">
-            <p className="site-kicker">a workspace your agents can reshape</p>
-            <h2 id="hero-title">Many agents. One workspace. Your interface.</h2>
+            <h1 id="hero-title">A workspace your agents can reshape.</h1>
             <p className="site-hero__lead">
-              omfp is a browser and desktop client for the pi coding agent: parallel conversations, persistent
-              workspaces, and a UI the agent can rewrite while it runs.
+              Run Pi coding agents in parallel on your machine. Ask one to build a pull request panel with the diff,
+              checks, and a button to send selected findings back to the coding agent. Save it for the next review.
             </p>
             <div className="site-actions">
-              <ActionLink href={RELEASES} primary>
-                Get omfp
+              <ActionLink href={INSTALL} primary>
+                Install omfp
               </ActionLink>
-              <ActionLink href={REPOSITORY}>View source</ActionLink>
+              <ActionLink href={DEMO}>Watch the demo</ActionLink>
             </div>
-            <p className="site-hero__note">Bring your ChatGPT or Claude plan, or any API key pi supports.</p>
+            <p className="site-hero__note">
+              Pi is included. <a href={FIRST_RUN}>Set up your first workspace</a>.
+            </p>
           </div>
-          <Screenshot scheme={scheme} />
+          <figure className="site-hero__example">
+            <Screenshot scheme={scheme} />
+            <figcaption className="site-hero__note">
+              Custom view: issues and a diff beside the chat. The default view starts with an empty side panel.
+            </figcaption>
+          </figure>
         </section>
+
+        <Showcase />
         <section className="site-section" id="why" aria-labelledby="why-title">
           <div className="site-section__copy">
-            <p className="site-kicker">stable core, replaceable interface</p>
-            <h2 id="why-title">
-              A small core.
-              <br />
-              The rest is yours.
-            </h2>
+            <h2 id="why-title">Pi inside the daemon</h2>
             <p>
-              omfp keeps orchestration, persistence, and remote access boring. Everything specific to the way you work
-              can stay visible, editable, and disposable.
+              The local daemon embeds Pi through its SDK instead of launching the CLI. Your workspace can give the agent
+              a tool and call the same action from a button in a panel.
             </p>
           </div>
           <div className="site-feature-grid">
@@ -345,39 +356,27 @@ export function Site() {
         </section>
 
         <section className="site-section site-interface" id="interface" aria-labelledby="interface-title">
-          <div className="site-interface__demo">
-            <div className="site-interface__command">▸ “Add a release panel with checks and deploy.”</div>
-            <Card title="╭─ release / v0.1.0" tone="success">
-              <div className="site-check">
-                <span>●</span> Linux package <strong>passed</strong>
-              </div>
-              <div className="site-check">
-                <span>●</span> macOS package <strong>passed</strong>
-              </div>
-              <div className="site-check">
-                <span>●</span> contract suite <strong>passed</strong>
-              </div>
-              <div className="site-deploy">
-                deploy production <span>enter</span>
-              </div>
-            </Card>
-          </div>
+          <figure className="site-interface__demo">
+            <figcaption className="site-kicker">.omfp/init.ts</figcaption>
+            <pre>
+              <code>{DEMO_INIT}</code>
+            </pre>
+          </figure>
           <div className="site-section__copy">
-            <p className="site-kicker">emacs philosophy at heart</p>
-            <h2 id="interface-title">Change the tool from inside the tool.</h2>
+            <h2 id="interface-title">Keep the panel for next time</h2>
             <p>
-              Tell the agent what the task needs. It writes and mounts a React view using the same SDK and Crush
-              components as the built-ins. Manual editing stays available when you want it; no app rebuild.
+              An agent can mount a panel while you work. If you want it to stick around, save the widget and its actions
+              in your workspace and load them from <code>.omfp/init.ts</code>. This example adds a review view next to
+              the default one, with <code>review.tsx</code> beside the chat.
             </p>
-            <ActionLink href={HOW_IT_WORKS}>See how it works</ActionLink>
+            <ActionLink href={FLAVOR}>Customize the default flavor</ActionLink>
           </div>
         </section>
 
         <section className="site-cta" aria-labelledby="cta-title">
           <LogoMark aria-hidden="true" />
           <div>
-            <p className="site-kicker">early, open, changing fast</p>
-            <h2 id="cta-title">Make the workspace fit the work.</h2>
+            <h2 id="cta-title">Try omfp</h2>
           </div>
           <ActionLink href={RELEASES} primary>
             Download the latest release

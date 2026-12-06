@@ -1,7 +1,7 @@
 @layer omfp-site {
   :root {
     --omfp-site-max: 112rem;
-    --omfp-site-hero: 5.5rem;
+    --omfp-site-hero: 4.25rem;
     --omfp-site-section: 5rem;
     --omfp-site-frame: 1.25rem;
     scroll-behavior: smooth;
@@ -101,6 +101,11 @@
     z-index: 1;
   }
 
+  .site-hero__example {
+    min-inline-size: 0;
+    margin: 0;
+  }
+
   .site-kicker {
     margin: 0 0 var(--omfp-s3);
     font-family: var(--omfp-font-code);
@@ -123,10 +128,9 @@
   }
 
   h1 {
-    max-inline-size: 13ch;
     margin-block-end: var(--omfp-s5);
     font-family: var(--omfp-font-code);
-    font-size: clamp(3.25rem, 6vw, var(--omfp-site-hero));
+    font-size: clamp(2.5rem, 4vw, var(--omfp-site-hero));
     font-weight: var(--omfp-fw-strong);
     line-height: 0.96;
     letter-spacing: -0.055em;
@@ -252,11 +256,8 @@
     margin-block-end: var(--omfp-s5);
   }
 
-  .site-showcase__head h1 {
-    max-inline-size: none;
+  .site-showcase__head h2 {
     margin-block-end: 0;
-    font-size: clamp(2.75rem, 4vw, 4.5rem);
-    text-wrap: balance;
   }
 
   .site-showcase__stage {
@@ -320,8 +321,9 @@
     min-inline-size: 0;
   }
 
-  .site-showcase__caption h2 {
+  .site-showcase__caption h3 {
     margin: var(--omfp-s2) 0 var(--omfp-s1);
+    font-family: var(--omfp-font-code);
     font-size: clamp(1.6rem, 2.5vw, 2.5rem);
     letter-spacing: -0.03em;
   }
@@ -439,6 +441,8 @@
   }
 
   .site-interface__demo {
+    min-inline-size: 0;
+    margin: 0;
     padding: var(--omfp-s5);
     border: var(--omfp-bw) solid var(--omfp-rule);
     border-radius: var(--omfp-r-card);
@@ -447,50 +451,12 @@
       var(--omfp-surface-container-lowest);
   }
 
-  .site-interface__command {
-    margin-block-end: var(--omfp-s4);
-    padding-inline-start: var(--omfp-s3);
-    font-family: var(--omfp-font-prose);
-    font-size: var(--omfp-fs-prose);
+  .site-interface__demo pre {
+    overflow-x: auto;
+    margin: 0;
+    font-family: var(--omfp-font-code);
+    font-size: var(--omfp-fs-xs);
     line-height: var(--omfp-lh-prose);
-    color: var(--omfp-tertiary);
-    border-inline-start: 2px solid var(--omfp-tertiary);
-  }
-
-  .site-check {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    gap: var(--omfp-s2);
-    padding-block: var(--omfp-s2);
-    font-family: var(--omfp-font-code);
-    font-size: var(--omfp-fs-xs);
-    border-block-end: var(--omfp-bw) solid var(--omfp-rule);
-  }
-
-  .site-check span,
-  .site-check strong {
-    color: var(--omfp-ok);
-  }
-
-  .site-deploy {
-    display: flex;
-    justify-content: space-between;
-    margin-block-start: var(--omfp-s4);
-    padding: var(--omfp-s3);
-    font-family: var(--omfp-font-code);
-    font-size: var(--omfp-fs-xs);
-    font-weight: var(--omfp-fw-strong);
-    color: var(--omfp-on-primary);
-    border-radius: var(--omfp-r-ctl);
-    background: var(--omfp-grad);
-  }
-
-  .site-deploy span {
-    padding: var(--omfp-kbd-pad);
-    font-size: var(--omfp-fs-2xs);
-    line-height: 1;
-    border: var(--omfp-bw) solid color-mix(in oklab, var(--omfp-on-primary) 45%, transparent);
-    border-radius: var(--omfp-r-chip);
   }
 
   .site-cta {
@@ -560,10 +526,6 @@
 
     .site-showcase {
       padding-block: var(--omfp-s4) var(--omfp-site-section);
-    }
-
-    .site-showcase__head h1 {
-      font-size: clamp(2.5rem, 8vw, 3.5rem);
     }
 
     .site-showcase__caption {

@@ -4,10 +4,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { indexHtml, webManifest } from "../../../app/index-html.ts";
 import type { Feature } from "../../src/index.ts";
-import { RawSocket, removeDir, type TestDaemon, testDaemon, within } from "./support.ts";
+import { RawSocket, removeDir, type TestDaemon, testDaemon, testDaemonPaths, within } from "./support.ts";
 
 const running: TestDaemon[] = [];
+const INDEX = indexHtml({
+  importMap: { imports: { react: "/assets/react.js" } },
+  styles: ["/assets/app.css"],
+  main: "/assets/app.js",
+});
 
 afterEach(async () => {
   for (const test of running.splice(0)) {
@@ -18,13 +24,13 @@ afterEach(async () => {
 
 /** A daemon serving a bundle with `index.html`, `assets/app.js` and `manifest.webmanifest`. */
 async function withBundle(): Promise<{ test: TestDaemon; base: string }> {
-  const probe = await testDaemon();
-  await probe.stop();
-  const web = join(probe.dir, "web");
+  const paths = testDaemonPaths();
+  const web = join(paths.dir, "web");
   mkdirSync(join(web, "assets"), { recursive: true });
-  writeFileSync(join(web, "index.html"), "<!doctype html><title>omfp</title>");
+  writeFileSync(join(web, "index.html"), INDEX);
   writeFileSync(join(web, "assets", "app.js"), "console.log('app');");
-  const test = await testDaemon({ webDir: web }, probe);
+  writeFileSync(join(web, "manifest.webmanifest"), JSON.stringify(webManifest()));
+  const test = await testDaemon({ webDir: web }, paths);
   running.push(test);
   return { test, base: `http://127.0.0.1:${test.daemon.port}` };
 }
@@ -40,15 +46,65 @@ test("the bundle's files are served, other paths get index.html", async () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(page.headers.get("cache-control")).toBe("no-store");
-    expect(await page.text()).toBe("<!doctype html><title>omfp</title>");
+    expect(await page.text()).toBe(INDEX);
   }
   // A path leaving the bundle never reaches the file it names.
-  expect(await (await fetch(`${base}/%2e%2e/data/omfp.sqlite`)).text()).toBe("<!doctype html><title>omfp</title>");
+  expect(await (await fetch(`${base}/%2e%2e/data/omfp.sqlite`)).text()).toBe(INDEX);
   expect((await fetch(`${base}/widgets/key/x.js`)).status).toBe(404);
   expect((await fetch(`${base}/files/key/a.txt`)).status).toBe(404);
   const theme = await fetch(`${base}/theme.css`);
   expect(theme.headers.get("content-type")).toBe("text/css; charset=utf-8");
   expect(await theme.text()).toBe("");
+});
+
+// spec: UI-425, UI-676, UI-1008, UI-1021
+test("view apps link their own manifest and launch plain and full installs on the requested view", async () => {
+  const { base } = await withBundle();
+  const global = await fetch(`${base}/manifest.webmanifest`);
+  expect(global.headers.get("content-type")).toContain("application/manifest+json");
+  expect(await global.json()).toMatchObject({ id: "/", start_url: "/", scope: "/" });
+
+  const folderView = "/app/%2Fprojects%2Fexample/My%20view";
+  for (const [path, search, name, full] of [
+    ["/app/workspace/Inbox", "", "Inbox", false],
+    [folderView, "?name=Review+%26+notes", "Review & notes", false],
+    [folderView, "?name=Review+%26+notes&full=1", "Review & notes", true],
+  ] as const) {
+    const manifestUrl = `${path}/manifest.webmanifest${search}`;
+    const manifest = await fetch(base + manifestUrl);
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get("content-type")).toContain("application/manifest+json");
+    expect(manifest.headers.get("cache-control")).toBe("no-store");
+    expect(await manifest.json()).toEqual({
+      ...webManifest(),
+      id: full ? `${path}?full=1` : path,
+      start_url: path + search,
+      scope: path,
+      name,
+      short_name: name,
+    });
+
+    const pageUrl = base + path + search;
+    const page = await fetch(pageUrl);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    expect(page.headers.get("content-security-policy")).toBeNull();
+    expect(await page.text()).toBe(
+      INDEX.replace('href="/manifest.webmanifest"', `href="${manifestUrl.replaceAll("&", "&amp;")}"`),
+    );
+
+    for (const [url, type] of [
+      [pageUrl, "text/html"],
+      [base + manifestUrl, "application/manifest+json"],
+    ] as const) {
+      const head = await fetch(url, { method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-type")).toContain(type);
+      expect(head.headers.get("cache-control")).toBe("no-store");
+      expect(await head.text()).toBe("");
+    }
+  }
 });
 
 test("a WebSocket upgrade from a foreign origin is refused, the daemon's own origin is accepted", async () => {

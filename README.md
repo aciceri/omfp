@@ -9,11 +9,15 @@
 
 <sub>The f stands for fabulous, right?</sub>
 
-Different work needs different interfaces, not always the same chat with an
-agent. In omfp, agents shape the interface around the work as it changes, and
-several of them work in parallel, each conversation with its own
-[pi](https://pi.dev) coding agent running in the background. In your browser,
-on your phone or as a desktop app.
+Different work needs different interfaces, not always the same chat. In omfp,
+your agents can work in parallel and build the panels and controls they need
+as they go. Use the same workspace in your browser, on your phone or in the
+desktop app.
+
+omfp embeds [pi](https://pi.dev) through its SDK. The local daemon hosts a pi
+session in a worker for each thread, without launching the pi CLI. omfp adds
+its own tools to those sessions, so agents can open panels, show interactive
+cards and work with the same workspace you see.
 
 https://github.com/user-attachments/assets/8fe5c860-9d36-4773-9cf7-6439df66605b
 

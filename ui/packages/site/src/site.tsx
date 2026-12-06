@@ -300,8 +300,8 @@ export function Site() {
             <p className="site-kicker">a workspace your agents can reshape</p>
             <h2 id="hero-title">Many agents. One workspace. Your interface.</h2>
             <p className="site-hero__lead">
-              omfp is a browser and desktop client for the pi coding agent: parallel conversations, persistent
-              workspaces, and a UI the agent can rewrite while it runs.
+              omfp is a workspace for pi agents. Run several sessions in parallel and ask your agents to build the
+              panels and controls you need as you work.
             </p>
             <div className="site-actions">
               <ActionLink href={RELEASES} primary>
@@ -322,8 +322,8 @@ export function Site() {
               The rest is yours.
             </h2>
             <p>
-              omfp keeps orchestration, persistence, and remote access boring. Everything specific to the way you work
-              can stay visible, editable, and disposable.
+              omfp embeds pi through its SDK rather than launching its CLI. The local daemon hosts each session and
+              gives it tools to work with your workspace, from showing interactive cards to mounting new panels.
             </p>
           </div>
           <div className="site-feature-grid">

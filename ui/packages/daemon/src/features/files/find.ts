@@ -1,5 +1,5 @@
 /**
- * Finding files of a workspace by a bare or partial name (DMN-1462): `theme.ts` or `src/theme.ts` when the path as
+ * Finding files of a workspace by a bare or partial name (DMN-1472): `theme.ts` or `src/theme.ts` when the path as
  * given does not exist, or a fuzzy subsequence. Each version control tree supplies its inventory; plain
  * directories are walked. Files a thread's tool cards name rank first among candidates that match alike.
  */
@@ -229,7 +229,7 @@ async function inventory(folder: string, cache: WorkspaceTreeCache) {
 }
 
 /**
- * The files of the workspace `folder` that `query` names (DMN-1462), best first: the exact path (relative to the
+ * The files of the workspace `folder` that `query` names (DMN-1472), best first: the exact path (relative to the
  * folder or to its version control tree), then paths ending with the query, then files with its name, then (with `fuzzy`)
  * case-insensitive subsequences, whitespace ignored (an empty query lists files); among equal matches, files in
  * `mentioned` first, then shallower paths. At most {@link MAX_CANDIDATES}. Strict lookup resolves the query as a path

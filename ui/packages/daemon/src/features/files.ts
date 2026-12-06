@@ -1,6 +1,6 @@
 /**
  * Workspace files: read and write the working copy, delegate provider-aware search, base snapshots and path
- * completion to the declaring host, and serve raw bytes (DMN-090, DMN-250, DMN-1460..DMN-1465).
+ * completion to the declaring host, and serve raw bytes (DMN-090, DMN-250, DMN-1470..DMN-1475).
  */
 
 import { homedir } from "node:os";

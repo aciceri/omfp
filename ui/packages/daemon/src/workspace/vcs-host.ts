@@ -1,5 +1,5 @@
 /**
- * Provider operations in the workspace or user host (DMN-1460..DMN-1464). Raw base blobs move over RPC in
+ * Provider operations in the workspace or user host (DMN-1470..DMN-1474). Raw base blobs move over RPC in
  * bounded, pull-driven chunks. The first pass hashes the snapshot; subsequent pulls reopen those exact bytes.
  */
 

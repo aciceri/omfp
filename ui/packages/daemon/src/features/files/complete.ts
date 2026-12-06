@@ -1,5 +1,5 @@
 /**
- * Path completion on the daemon host (DMN-1464): the child directories of a typed path, so a client can type a folder
+ * Path completion on the daemon host (DMN-1474): the child directories of a typed path, so a client can type a folder
  * path with completion even when it runs on another machine.
  */
 

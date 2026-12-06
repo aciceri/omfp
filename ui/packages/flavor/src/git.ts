@@ -1,6 +1,6 @@
 /**
- * The flavor's Git provider: working tree roots, live inventories and immutable blobs at HEAD (DMN-1460..DMN-1463),
- * plus the Git-only root listing for the changes widget (DMN-1466). Git environment overrides are removed so the
+ * The flavor's Git provider: working tree roots, live inventories and immutable blobs at HEAD (DMN-1470..DMN-1473),
+ * plus the Git-only root listing for the changes widget (DMN-1476). Git environment overrides are removed so the
  * commands use the directory they name, even if omfp was started from a Git hook.
  */
 

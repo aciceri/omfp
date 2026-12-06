@@ -64,7 +64,7 @@ test("checkAll checks each item once, at most CHECK_CONCURRENCY at a time, its r
   expect(most).toBe(CHECK_CONCURRENCY);
 });
 
-// spec: DMN-1462
+// spec: DMN-1472
 test("find_file returns the best 50 of many matches, a deleted tracked file replaced by the next one", async () => {
   const ws = folder();
   const files: Record<string, string> = {};
@@ -85,7 +85,7 @@ test("find_file returns the best 50 of many matches, a deleted tracked file repl
   expect(exact.candidates[0]?.path).toBe("app/src/f10.ts");
 });
 
-// spec: DMN-1464
+// spec: DMN-1474
 test("fs.complete gives the first 200 directories by name, links to directories counted, files never", async () => {
   const dir = folder();
   for (let n = 0; n < MAX_ENTRIES + 50; n++) mkdirSync(join(dir, `d${String(n).padStart(3, "0")}`));
@@ -102,7 +102,7 @@ test("fs.complete gives the first 200 directories by name, links to directories 
   expect(entries.at(-1)?.name).toBe("d198");
 });
 
-// spec: DMN-1461
+// spec: DMN-1471
 test("a HEAD text over the cap is hashed, not shown; the raw HEAD bytes stream whole", async () => {
   const ws = folder();
   const big = `${"x".repeat(1023)}\n`.repeat(TEXT_CAP / 1024 + 1);
@@ -120,7 +120,7 @@ test("a HEAD text over the cap is hashed, not shown; the raw HEAD bytes stream w
   expect(streamed.length).toBe(big.length);
 });
 
-// spec: DMN-1461
+// spec: DMN-1471
 test("one line over the cap is cut at its last whole character, never inside one", async () => {
   const ws = folder();
   // Two-byte characters: the cap ends right after a whole one (all kept); shifted by one byte, inside one (dropped).

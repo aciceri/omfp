@@ -1,5 +1,5 @@
 /**
- * A path input with completion (DMN-1464): the child directories of the typed path on the daemon host. ARIA combobox
+ * A path input with completion (DMN-1474): the child directories of the typed path on the daemon host. ARIA combobox
  * pattern: the focus stays in the input, the arrows move a highlight through the options (`aria-activedescendant`),
  * Enter takes the highlighted option (else submits), Tab completes the longest common prefix of the directories, Escape
  * closes the list.

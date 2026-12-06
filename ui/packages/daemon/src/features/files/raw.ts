@@ -1,9 +1,9 @@
 /**
- * Raw workspace files (DMN-250..DMN-1463, DMN-314): `GET <fileBase>/<workspaceId>/<path>` serves the bytes of a
+ * Raw workspace files (DMN-250..DMN-1473, DMN-314): `GET <fileBase>/<workspaceId>/<path>` serves the bytes of a
  * workspace file for `<video>`, `<audio>`, `<img>` and `fetch`, which cannot carry the token in a header. The path is
  * resolved as `workspaces.read_file` resolves it, an absolute path outside the folder included (after one more `/`);
  * every failure — a wrong key, an unknown workspace, a relative path leaving the folder, a missing file, a folder — is
- * the same `404`. `?rev=base` serves the first claiming provider's snapshot (DMN-1463).
+ * the same `404`. `?rev=base` serves the first claiming provider's snapshot (DMN-1473).
  */
 
 import { open, stat } from "node:fs/promises";
@@ -134,7 +134,7 @@ export interface RawBase extends BaseData {
   close(): void;
 }
 
-/** Whole base bytes with their SHA-1 as a strong validator; no ranges (DMN-1463). */
+/** Whole base bytes with their SHA-1 as a strong validator; no ranges (DMN-1473). */
 function respondBase(request: Request, shown: string, base: RawBase): Response {
   const tag = `"${base.hash}"`;
   const current = (request.headers.get("if-none-match") ?? "").split(",").some((named) => named.trim() === tag);

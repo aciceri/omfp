@@ -1,5 +1,5 @@
 /**
- * Files of a workspace (DMN-1461, DMN-090, DMN-310, DMN-313, DMN-315): read a file and its provider's base
+ * Files of a workspace (DMN-1471, DMN-090, DMN-310, DMN-313, DMN-315): read a file and its provider's base
  * version, or write one unless it changed on disk since it was read.
  *
  * Paths are relative to the workspace folder or absolute; `..` is resolved without following links. A relative path
@@ -28,9 +28,9 @@ import type { FileContent, FileKind, FileWritten } from "@omfp/protocol";
 import { RpcFailure } from "../../rpc.ts";
 import type { BaseFile } from "../../workspace/vcs.ts";
 
-/** Text beyond this many bytes is cut at the last line end before it (DMN-1461). */
+/** Text beyond this many bytes is cut at the last line end before it (DMN-1471). */
 export const TEXT_CAP = 2 * 1024 * 1024;
-/** Images up to this many bytes carry their content (DMN-1461). */
+/** Images up to this many bytes carry their content (DMN-1471). */
 export const IMAGE_CAP = 8 * 1024 * 1024;
 /** How many links a write follows to find the file it replaces. */
 const MAX_LINKS = 40;
@@ -102,7 +102,7 @@ function normalize(path: string): string | undefined {
 export type Resolved = { inside: string } | { outside: string };
 
 /**
- * The file `path` of the workspace `folder` (DMN-1461, DMN-310, DMN-312): relative to the folder when inside it (an
+ * The file `path` of the workspace `folder` (DMN-1471, DMN-310, DMN-312): relative to the folder when inside it (an
  * absolute path inside it too), else an absolute path as it is; `bad_request` when a relative path leaves the folder,
  * or for the folder itself.
  */
@@ -145,7 +145,7 @@ async function canonical(path: string): Promise<string | undefined> {
 }
 
 /**
- * Where the file `path` of the workspace `folder` is (DMN-1461, DMN-310): a relative path is the folder's own, never
+ * Where the file `path` of the workspace `folder` is (DMN-1471, DMN-310): a relative path is the folder's own, never
  * looked up elsewhere (bare or partial names are `workspaces.find_file`'s); an absolute path outside the folder is
  * taken as it is.
  */
@@ -257,7 +257,7 @@ export type BaseLookup = (
 ) => Promise<Pick<BaseFile, "root" | "data"> | undefined>;
 
 /**
- * Read a file (DMN-1461, DMN-1465). A matching working hash and (when supplied) base hash return `unchanged`
+ * Read a file (DMN-1471, DMN-1475). A matching working hash and (when supplied) base hash return `unchanged`
  * without content, root or base side.
  */
 export async function readFile(

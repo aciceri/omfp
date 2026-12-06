@@ -1,4 +1,4 @@
-/** Visible directory walking and provider inventory scopes for file search (DMN-1462). */
+/** Visible directory walking and provider inventory scopes for file search (DMN-1472). */
 
 import type { Dirent } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";

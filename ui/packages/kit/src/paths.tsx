@@ -1,7 +1,7 @@
 /**
  * File paths in text (UI-116): what reads as a path (`src/lib.rs`, `src/lib.rs:12`, `README.md`) and the inline
  * control that opens it. Which file a path names is the daemon's business (it resolves it against the workspace and
- * its repositories, DMN-1461); this only tells a path from other inline code.
+ * its repositories, DMN-1471); this only tells a path from other inline code.
  */
 import type { ReactNode } from "react";
 import { languageOfPath } from "./highlight.tsx";

@@ -52,7 +52,7 @@ test("the files a thread's tool cards name come from its runs and its transcript
   expect([...namedFiles(state())].sort()).toEqual(["/abs/g.ts", "app/src/b.ts", "f.ts", "notes/c.md", "w.ts"]);
 });
 
-// spec: DMN-1462
+// spec: DMN-1472
 test("a workspace inside a tree searches only its portion of Git's inventory", async () => {
   const tree = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));
   dirs.push(tree);
@@ -65,7 +65,7 @@ test("a workspace inside a tree searches only its portion of Git's inventory", a
   expect(all.candidates.map(({ path }) => path)).toEqual(["src/file.ts"]);
 });
 
-// spec: DMN-1462
+// spec: DMN-1472
 test("file lookup reuses discovery but lists the current tracked and untracked files", async () => {
   const tree = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));
   dirs.push(tree);

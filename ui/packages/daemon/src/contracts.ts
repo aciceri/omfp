@@ -202,7 +202,7 @@ export interface WorkspaceReady {
   errors: InitError[];
 }
 
-/** Kernel → workspace or user host: provider calls (DMN-1460). */
+/** Kernel → workspace or user host: provider calls (DMN-1470). */
 export const VcsMethods = {
   complete: "vcs.complete",
   find: "vcs.find",

@@ -164,7 +164,7 @@ export class MethodsService extends DeclaringService {
   }
 }
 
-/** `ctx.vcs` (DMN-1460). */
+/** `ctx.vcs` (DMN-1470). */
 export class VcsService extends DeclaringService {
   constructor(ctx: Context, registrar: Registrar) {
     super(ctx, "vcs", registrar);

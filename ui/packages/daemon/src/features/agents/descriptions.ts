@@ -9,15 +9,15 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   unsubscribe: "Stops delivery of a topic.",
   watch:
     "Sets whether the live subscription of a `thread/<id>` topic watches the thread, without a new snapshot (PRT-223): `false` when the window only keeps it for a quick return, `true` when a widget shows it again.",
-  "fs.complete": "Child directories of a path on the daemon host (DMN-1464).",
+  "fs.complete": "Child directories of a path on the daemon host (DMN-1474).",
   "workspaces.create":
     "Creates a workspace: a new folder under the workspaces root, optionally holding a link to a directory.",
   "workspaces.update": "Renames a workspace.",
   "workspaces.remove": "Removes a workspace without threads and its folder (links unlinked, never followed).",
   "workspaces.rescan": "Lists the workspace folder's top-level folders again.",
-  "workspaces.read_file": "A file of a workspace with its hash and available base text (DMN-1461).",
+  "workspaces.read_file": "A file of a workspace with its hash and available base text (DMN-1471).",
   "workspaces.find_file":
-    "Files across the workspace folder and its provider-managed trees: strict name/path lookup or fuzzy path search (DMN-1462).",
+    "Files across the workspace folder and its provider-managed trees: strict name/path lookup or fuzzy path search (DMN-1472).",
   "workspaces.write_file": "Writes a file of a workspace unless it changed since it was read (DMN-090).",
   "workspaces.reorder": "Puts a workspace just before another in the left column, or last (PRT-170, DMN-281).",
   "threads.create":

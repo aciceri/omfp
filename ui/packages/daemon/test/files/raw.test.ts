@@ -119,8 +119,8 @@ test("ETag and Last-Modified make 304s, If-Range drops a stale range", async () 
   expect([stale.status, await stale.text()]).toEqual([200, "version"]);
 });
 
-// spec: DMN-1463
-// spec: DMN-1465
+// spec: DMN-1473
+// spec: DMN-1475
 test("?rev=base serves the bytes at HEAD, even of a deleted file, with their SHA-1 as ETag", async () => {
   const { test, folder, url } = await setup();
   writeFiles(folder, { "app/a.txt": "changed\n" });

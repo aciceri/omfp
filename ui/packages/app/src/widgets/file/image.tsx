@@ -1,7 +1,7 @@
 /**
  * Images in `omfp:file` (UI-548..UI-555): the kit's `ImageView`, zoomed and panned, from the bytes the daemon sent or,
  * over its 8 MiB cap, from the file's raw bytes (`useFileUrl`, DMN-250); an image that differs from its base revision (its
- * `baseHash`, DMN-1463) compares with it side by side or under a slider.
+ * `baseHash`, DMN-1473) compares with it side by side or under a slider.
  */
 
 import type { FileContent } from "@omfp/protocol";

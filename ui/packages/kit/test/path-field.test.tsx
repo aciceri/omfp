@@ -1,4 +1,4 @@
-/** L4: the path field (completion for typed paths, DMN-1464) used by UI-023. */
+/** L4: the path field (completion for typed paths, DMN-1474) used by UI-023. */
 
 import { afterEach, describe, expect, type Mock, mock, test } from "bun:test";
 import { act, cleanup, configure, getConfig, render, screen, waitFor } from "@testing-library/react";
@@ -8,7 +8,7 @@ import { type PathCompletion, PathField } from "../src/index.ts";
 
 afterEach(cleanup);
 
-/** A fake daemon host: directories by parent, answered as `fs.complete` does (DMN-1464). */
+/** A fake daemon host: directories by parent, answered as `fs.complete` does (DMN-1474). */
 const TREE: Readonly<Record<string, readonly { name: string; isVcsRoot: boolean }[]>> = {
   "/": [
     { name: "abc", isVcsRoot: false },
@@ -88,7 +88,7 @@ function completedPaths(source: Sources): string[] {
 }
 
 describe("PathField", () => {
-  // spec: UI-023, DMN-1464
+  // spec: UI-023, DMN-1474
   test("lists the directories of the typed path, VCS roots marked", async () => {
     const user = userEvent.setup();
     const source = sources();
@@ -111,7 +111,7 @@ describe("PathField", () => {
     expect(screen.getByTestId("path-options").getAttribute("role")).toBe("listbox");
   });
 
-  // spec: UI-023, DMN-1464
+  // spec: UI-023, DMN-1474
   test("asks for completions of the typed path only when it starts with / or ~", async () => {
     const user = userEvent.setup();
     const source = sources();
@@ -125,7 +125,7 @@ describe("PathField", () => {
     expect(completedPaths(source).at(-1)).toBe("/a");
   });
 
-  // spec: DMN-1464
+  // spec: DMN-1474
   test("ignores answers to a path that is no longer typed", async () => {
     const user = userEvent.setup();
     const pending = new Map<string, (entries: readonly PathCompletion[]) => void>();
@@ -141,7 +141,7 @@ describe("PathField", () => {
     expect(shown().map((option) => option.path)).toEqual(["/abc"]);
   });
 
-  // spec: UI-023, DMN-1464
+  // spec: UI-023, DMN-1474
   test("keeps every key of a long path typed in one burst while completions answer late and out of order", async () => {
     // A burst of key presses with no task in between, as a fast typist or WebDriver produces: no `act` around each
     // event (it would flush React's pending work after every key) and no delay between keys.
@@ -171,7 +171,7 @@ describe("PathField", () => {
     }
   });
 
-  // spec: UI-023, DMN-1464
+  // spec: UI-023, DMN-1474
   test("Tab completes the common prefix of the directories, then a single match with its slash", async () => {
     const user = userEvent.setup();
     const source = sources();
@@ -202,7 +202,7 @@ describe("PathField", () => {
     expect(document.activeElement === screen.getByTestId("after")).toBe(true);
   });
 
-  // spec: UI-023, DMN-1464
+  // spec: UI-023, DMN-1474
   test("picking a directory appends a slash and keeps the list open for its children", async () => {
     const user = userEvent.setup();
     const source = sources();

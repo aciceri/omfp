@@ -554,7 +554,7 @@ describe("a path that does not exist", () => {
     mentioned: false,
   });
 
-  // spec: UI-117, DMN-1462
+  // spec: UI-117, DMN-1472
   test("with one candidate, the candidate takes the tab's place with its line", async () => {
     const test = missing("theme.ts", [candidate("ui/src/theme.ts")]);
     await waitFor(() =>

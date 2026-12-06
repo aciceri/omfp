@@ -66,7 +66,7 @@ function load(options?: Parameters<typeof flavor.apply>[1]) {
 }
 
 describe("the flavor plugin", () => {
-  // spec: DMN-1219, DMN-1460, AGT-510
+  // spec: DMN-1219, DMN-1470, AGT-510
   test("by default loads every part with its defaults; the URI parts load in workspace hosts only, live in the user host", () => {
     const { plugins, of } = load();
     expect(plugins).toEqual([

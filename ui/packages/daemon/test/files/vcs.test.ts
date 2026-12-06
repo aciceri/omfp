@@ -1,4 +1,4 @@
-/** Provider registration and file operations through real workspace and user hosts (DMN-1460..DMN-1465). */
+/** Provider registration and file operations through real workspace and user hosts (DMN-1470..DMN-1475). */
 
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -51,7 +51,7 @@ export default (ctx) => {
 };
 `;
 
-// spec: DMN-1460, DMN-1461, DMN-1462, DMN-1463, DMN-1464
+// spec: DMN-1470, DMN-1471, DMN-1472, DMN-1473, DMN-1474
 test("the first provider to claim the path wins; disposal reveals the next provider", async () => {
   const configDir = realpathSync(mkdtempSync(join(tmpdir(), "omfp-vcs-")));
   const userInit = join(configDir, "init.ts");

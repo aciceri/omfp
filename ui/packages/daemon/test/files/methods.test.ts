@@ -61,7 +61,7 @@ async function setup(): Promise<Setup> {
   };
 }
 
-// spec: DMN-1461
+// spec: DMN-1471
 test("read_file answers text with its hash, repository and HEAD side; unchanged while the hashes hold", async () => {
   const { folder, call } = await setup();
   writeFileSync(join(folder, "app/src/main.ts"), "export const a = 2;\n");
@@ -101,7 +101,7 @@ test("read_file answers text with its hash, repository and HEAD side; unchanged 
   });
 });
 
-// spec: DMN-1461
+// spec: DMN-1471
 test("read_file names the physical git root through a workspace link, including nested repositories", async () => {
   const { test, folder, call } = await setup();
   const actual = join(test.dir, "actual");
@@ -120,7 +120,7 @@ test("read_file names the physical git root through a workspace link, including 
   expect(result.candidates).toEqual([{ root: "actual", path: "alias/a.txt", match: "exact", mentioned: false }]);
 });
 
-// spec: DMN-1461
+// spec: DMN-1471
 test("read_file reads a relative path in the workspace folder only, refuses folders and the missing", async () => {
   const { failure, call } = await setup();
   expect((await call<FileContent>("workspaces.read_file", { path: "app/src/main.ts" })).path).toBe("app/src/main.ts");
@@ -134,7 +134,7 @@ test("read_file reads a relative path in the workspace folder only, refuses fold
   expect(await failure("workspaces.read_file", { path: "." })).toStartWith("bad_request:");
 });
 
-// spec: DMN-1461
+// spec: DMN-1471
 test("read_file tells images and binaries apart and cuts long text at a line end", async () => {
   const { folder, call } = await setup();
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);
@@ -159,7 +159,7 @@ test("read_file tells images and binaries apart and cuts long text at a line end
 });
 
 // spec: DMN-310
-// spec: DMN-1465
+// spec: DMN-1475
 // spec: PRT-620
 test("an absolute path outside the folder is read as it is, with the working tree holding it", async () => {
   const { test, call } = await setup();
@@ -247,7 +247,7 @@ test("write_file refuses an absolute path outside the folder before touching the
   expect(existsSync(target)).toBe(false);
 });
 
-// spec: DMN-1462
+// spec: DMN-1472
 test("find_file ranks exact, suffix, basename and fuzzy matches over git and plain folders", async () => {
   const { folder, call } = await setup();
   writeFiles(folder, {
@@ -293,7 +293,7 @@ test("find_file ranks exact, suffix, basename and fuzzy matches over git and pla
   );
 });
 
-// spec: DMN-1462
+// spec: DMN-1472
 test("find_file uses the innermost tree's inventory, even under an enclosing workspace repo", async () => {
   const { folder, call } = await setup();
   repository(folder, { "group/deep/child/ignored.log": "in the outer index\n", "group/outer.txt": "outer\n" });
@@ -315,7 +315,7 @@ test("find_file uses the innermost tree's inventory, even under an enclosing wor
   ]);
 });
 
-// spec: DMN-1466
+// spec: DMN-1476
 test("git_roots discovers nested repositories and linked worktrees within its depth limit", async () => {
   const { test, folder, call } = await setup();
   repository(folder, { "workspace.txt": "root\n" });
@@ -332,7 +332,7 @@ test("git_roots discovers nested repositories and linked worktrees within its de
   });
 });
 
-// spec: DMN-1464
+// spec: DMN-1474
 test("fs.complete lists child directories, marking git roots, hidden ones only when asked", async () => {
   const { folder, call } = await setup();
   mkdirSync(join(folder, ".hidden2"));

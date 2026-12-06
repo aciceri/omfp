@@ -91,7 +91,7 @@ export interface ToolRun {
   status: ToolStatus;
   /** Latest `tool_execution_update` partial result. */
   partial_result: JsonValue | null;
-  /** A projection of the in-flight call (e.g. a diff preview); omp's, no pi event sets one, so it stays `null`. */
+  /** The latest in-flight edit diff or error from a `tool_execution_update` (UI-055), cleared on completion. */
   preview: JsonValue | null;
   /** Final result from `tool_execution_end`. */
   result: JsonValue | null;

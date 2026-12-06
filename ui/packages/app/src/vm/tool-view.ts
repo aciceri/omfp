@@ -404,11 +404,20 @@ function splitSelector(path: string): { path: string; selector: string | undefin
 
 /** omp's edit diff (` 2|ctx`, `-4|old`, `+4|new`) as diff lines; other lines (`...`) become separators. */
 export function ompDiffLines(diff: string): DiffLine[] {
+  return numberedDiffLines(diff, /^([ +-])\s*(\d+)\|(.*)$/);
+}
+
+/** pi uses a single space (not a pipe) between the line number and its contents. */
+function piEditDiffLines(diff: string): DiffLine[] {
+  return numberedDiffLines(diff, /^([ +-])\s*(\d+) (.*)$/);
+}
+
+function numberedDiffLines(diff: string, linePattern: RegExp): DiffLine[] {
   if (diff === "") {
     return [];
   }
   return diff.split("\n").map((line): DiffLine => {
-    const match = /^([ +-])\s*(\d+)\|(.*)$/.exec(line);
+    const match = linePattern.exec(line);
     if (match === null) {
       return { kind: "hunk", text: line };
     }
@@ -580,9 +589,9 @@ export function toolView(
       return {
         kind: "edit",
         path,
-        diff: diff === undefined || diff === "" ? undefined : ompDiffLines(diff),
+        diff: diff ? (typeof details.patch === "string" ? piEditDiffLines(diff) : ompDiffLines(diff)) : undefined,
         preview: files,
-        input: edit,
+        input: edit ?? (Array.isArray(input.edits) ? JSON.stringify(input.edits, null, 2) : undefined),
         language: path === undefined ? undefined : languageOfPath(path),
       };
     }
@@ -769,7 +778,7 @@ export function toolView(
   }
 }
 
-/** The files of omp's latest preview of an `edit` (`{ files: [{ path, diff?, error?, rename? }], … }`, UI-055). */
+/** The files of the latest `edit` preview (`{ files: [{ path, diff?, error?, rename? }], … }`, UI-055). */
 function editPreview(preview: unknown): EditPreviewFile[] {
   return records(isRecord(preview) ? preview.files : undefined).flatMap((file) => {
     const path = str(file.path);
@@ -780,7 +789,7 @@ function editPreview(preview: unknown): EditPreviewFile[] {
           {
             path,
             rename: str(file.rename),
-            diff: diff === undefined || diff === "" ? undefined : ompDiffLines(diff),
+            diff: diff ? (file.format === "pi" ? piEditDiffLines(diff) : ompDiffLines(diff)) : undefined,
             error: str(file.error),
             language: languageOfPath(path),
           },

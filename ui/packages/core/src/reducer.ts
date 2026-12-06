@@ -101,6 +101,17 @@ function jobFrame(result: unknown): BackgroundJob | null {
   };
 }
 
+/** A pi edit's preview is keyed by the original path, not the file path a URI resolved to (UI-055). */
+function editPreview(result: JsonValue | undefined, args: JsonValue | null): JsonValue | null {
+  const details = isObject(result) ? result.details : undefined;
+  const preview = isObject(details) ? details.editPreview : undefined;
+  if (!isObject(preview) || !isObject(args) || typeof args.path !== "string") return null;
+  const { diff, error } = preview;
+  const path = args.path;
+  if (typeof error === "string") return { files: [{ path, error }] };
+  return typeof diff === "string" ? { files: [{ path, diff, format: "pi" }] } : null;
+}
+
 /** A job as its start result reports it: without output. */
 function startedJob(job: BackgroundJob | null): BackgroundJob | null {
   return job === null ? null : { ...job, output: null };
@@ -260,18 +271,26 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
     }
     case "tool_execution_update": {
       const update = toolExecutionUpdateEvent(event);
-      return updateTool(state, update.toolCallId, update.toolName, update.parentToolCallId, "running", (run) => ({
-        ...run,
-        args: update.args ?? run.args,
-        partial_result: update.partialResult ?? null,
-        background: jobFrame(update.partialResult) ?? run.background,
-      }));
+      return updateTool(state, update.toolCallId, update.toolName, update.parentToolCallId, "running", (run) => {
+        const args = update.args ?? run.args;
+        const preview = run.tool_name === "edit" ? editPreview(update.partialResult, args) : null;
+        if (preview !== null) {
+          return run.status === "running" || run.status === "pending" ? { ...run, args, preview } : run;
+        }
+        return {
+          ...run,
+          args,
+          partial_result: update.partialResult ?? null,
+          background: jobFrame(update.partialResult) ?? run.background,
+        };
+      });
     }
     case "tool_execution_end": {
       const end = toolExecutionEndEvent(event);
       return updateTool(state, end.toolCallId, end.toolName, end.parentToolCallId, "running", (run) => ({
         ...run,
         result: end.result ?? null,
+        preview: null,
         status: end.isError ? "failed" : "succeeded",
         // The start result of a background job: its text is the tool's notice to the model, not the job's output;
         // later updates, which may have come first, are newer.

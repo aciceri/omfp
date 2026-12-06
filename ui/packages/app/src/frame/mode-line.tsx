@@ -11,8 +11,6 @@ import {
   ModeMessages,
   ModeNotice,
   ModeSegment,
-  ModeViewPick,
-  ModeViews,
   StateMark,
   type VimMode,
 } from "@omfp/kit";
@@ -38,23 +36,6 @@ import { strings } from "../strings/index.ts";
 import { displayTitle, statusLabel, threadMark, threadStatus } from "../vm/threads.ts";
 import { ThreadMoreButton, ThreadRename } from "../widgets/header/header.tsx";
 import { MESSAGES_COMMAND } from "./messages.tsx";
-
-/** A phone's view in the mode line (UI-1003): the current view's title, opening the view picker (`view.pick`), so a
- * window with many views never cuts their tabs off. */
-function PhoneView({ views }: { views: ModeLineViews }): ReactNode {
-  const { commands } = useHost();
-  const current = views.views.find((view) => view.id === views.current);
-  const title = current?.title ?? views.current ?? "";
-  return (
-    <ModeViewPick
-      title={title}
-      live={current?.live}
-      label={strings.shell.frame.pickViewLabel(title)}
-      data-testid="mode-view-pick"
-      onPress={() => commands.run("view.pick", [])}
-    />
-  );
-}
 
 const text = strings.shell.mode;
 
@@ -102,15 +83,6 @@ export function useMode(): WindowMode {
   return mode;
 }
 
-/** The window's views as the mode line's tabs show them (UI-301). */
-export interface ModeLineViews {
-  /** `live`: the tooltip of a view with live changes (UI-1133), marked. */
-  readonly views: readonly { readonly id: string; readonly title: string; readonly live?: string }[];
-  /** The view the window shows. */
-  readonly current: string | undefined;
-  readonly onSelect: (id: string) => void;
-}
-
 /**
  * The window's mode line, the kit's (UI-167, UI-441): `lead` (Show threads while the wide left column is collapsed,
  * UI-986), the mode pill — the keymap's mode, or vim's while a file editor has the focus (`vim`, UI-112) — then the
@@ -136,7 +108,7 @@ export function WindowModeLine({
   vim?: VimMode | undefined;
   /** The window's bindings, for the key chip of `notice.open`. */
   bindings: readonly Binding[];
-  views?: ModeLineViews | undefined;
+  views?: ReactNode;
   lead?: ReactNode;
   trail?: ReactNode;
   phone?: boolean;
@@ -154,16 +126,7 @@ export function WindowModeLine({
       mode={pill}
       modeLabel={vim === undefined ? text.names[mode] : text.vim[vim]}
       pillProps={{ "data-testid": "mode-line", "data-vim": vim }}
-      views={
-        mode !== "cmdline" &&
-        views !== undefined &&
-        views.views.length > 0 &&
-        (phone ? (
-          <PhoneView views={views} />
-        ) : (
-          <ModeViews label={strings.shell.frame.viewTabs} data-testid="mode-views" {...views} />
-        ))
-      }
+      views={views}
       notice={
         <>
           {mode !== "cmdline" && (

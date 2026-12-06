@@ -533,6 +533,13 @@ export {
   useSetSettings,
   useSettings,
 } from "./settings.ts";
+export {
+  type PhoneAreas,
+  type ShellArea,
+  type ShellViewControls,
+  usePhoneAreas,
+  useShellViews,
+} from "./shell-controls.ts";
 export { ShellSlot, type ShellSlotProps, ShellSlotScope } from "./shell-slot.tsx";
 export {
   type Job,

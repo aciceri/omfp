@@ -269,6 +269,12 @@
     flex: 0 0 auto;
   }
 
+  /* Keep the mode-line widget's controls in the same flex row as the pill and thread segments. */
+  .omfp-frame__slot[data-slot="modeLine"],
+  .omfp-frame__slot[data-slot="modeLine"] > .omfp-widget {
+    display: contents;
+  }
+
   .omfp-safety-net {
     border-block-start: 1px solid var(--omfp-outline-variant);
     background: var(--omfp-surface-container);

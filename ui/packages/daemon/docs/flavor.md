@@ -61,6 +61,10 @@ Each part is also a plugin of its own, for a fork that picks some: `layoutPlugin
 `predict` keep their data in their `ctx.dataDir` (`<data>/workspaces/<id>/plugins/flavor-activity|flavor-predict/`). The exports `BINDINGS`,
 `DEFAULT_LAYOUT`, `SLOTS`, `UI` and `WIDGETS` are the parts' data.
 
+The `layout` part provides the `omfp:views` and `omfp:areas` widget modules for their active slots, independently
+of `widgets`. A slot set to `false` draws nothing. An init that uses one of these references without the flavor
+can load `layoutPlugin` or declare its own widget under that name. The core still provides the threads column.
+
 ## Changing a flavor widget
 
 `:widget copy omfp:<name> [<new name>]` (`widgets.copy`) copies the widget's folder into

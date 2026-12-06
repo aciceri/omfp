@@ -6,6 +6,7 @@
  * Declared from the user's init file, the slots reach every window (`Settings.shell`), before any workspace exists.
  */
 
+import { fileURLToPath } from "node:url";
 import type { Context, LayoutNode } from "@omfp/daemon/workspace";
 
 /** The slots the flavor fills, by name. */
@@ -37,11 +38,20 @@ export const SLOTS: Readonly<Partial<Record<SlotName, string>>> = {
   transcriptRail: "omfp:rail",
 };
 
+/** Layout-owned modules: independent of the ready `widgets` part and its exclusions. */
+export const SHELL_WIDGETS = { views: "views/index.tsx", areas: "areas/index.tsx" } as const;
+
+export function shellWidgetEntry(name: keyof typeof SHELL_WIDGETS): string {
+  return fileURLToPath(new URL(`./widgets/${SHELL_WIDGETS[name]}`, import.meta.url));
+}
+
 /** Declares the default view and fills the slots. */
 export function layout(ctx: Context, options: LayoutOptions = {}): void {
   const view = options.view ?? DEFAULT_LAYOUT;
   if (view !== false) ctx.views.define("default", { title: options.title ?? "Default", layout: view });
   const slots: Partial<Record<SlotName, string | false>> = { ...SLOTS, ...options.slots };
+  if (slots.modeLine === "omfp:views") ctx.widgets.define("views", shellWidgetEntry("views"));
+  if (slots.phoneBar === "omfp:areas") ctx.widgets.define("areas", shellWidgetEntry("areas"));
   for (const [name, reference] of Object.entries(slots)) {
     if (typeof reference === "string") ctx.shell.slot(name, reference);
   }

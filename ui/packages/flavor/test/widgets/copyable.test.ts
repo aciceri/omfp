@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { SHELL_WIDGETS, shellWidgetEntry } from "../../src/layout.ts";
 import { WIDGETS, widgetEntry } from "../../src/widgets.ts";
 
 const FOLDERS = join(import.meta.dir, "../../src/widgets");
@@ -32,8 +33,9 @@ describe("copyable flavor widgets", () => {
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort();
-    expect(Object.keys(WIDGETS).sort()).toEqual(folders);
-    for (const [name, entry] of Object.entries(WIDGETS)) expect(dirname(entry)).toBe(name);
+    const definitions = { ...SHELL_WIDGETS, ...WIDGETS };
+    expect(Object.keys(definitions).sort()).toEqual(folders);
+    for (const [name, entry] of Object.entries(definitions)) expect(dirname(entry)).toBe(name);
     const forbidden = folders
       .flatMap(valueImports)
       .filter(({ path }) => !ALLOWED.has(path) && !(path.startsWith("./") && !path.includes("..")));
@@ -45,6 +47,10 @@ describe("copyable flavor widgets", () => {
     for (const name of Object.keys(WIDGETS)) {
       // Each by the path the daemon loads it from (`widgetEntry`), as a view's `omfp:<name>` does.
       const module = (await import(widgetEntry(name))) as { default?: unknown };
+      expect([name, typeof module.default]).toEqual([name, "function"]);
+    }
+    for (const name of ["views", "areas"] as const) {
+      const module = (await import(shellWidgetEntry(name))) as { default?: unknown };
       expect([name, typeof module.default]).toEqual([name, "function"]);
     }
     expect(() => widgetEntry("nope")).toThrow("@omfp/flavor has no widget nope");

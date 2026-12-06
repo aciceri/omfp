@@ -327,6 +327,42 @@ test("a shell slot the user's init file fills with a module path reaches windows
   });
 });
 
+// spec: UI-1265, DMN-972
+test("the flavor's layout serves views and areas as user widget modules", async () => {
+  const t = await started(
+    { ".omfp/init.ts": "export default () => {};\n" },
+    {
+      userInit: {
+        "init.ts": 'import { layoutPlugin } from "@omfp/flavor"; export default (ctx) => ctx.plugin(layoutPlugin);\n',
+      },
+    },
+  );
+  await until(
+    t.client,
+    "the flavor's shell controls",
+    (model) =>
+      model.index.widgets.some(({ name }) => name === "views") &&
+      model.index.widgets.some(({ name }) => name === "areas"),
+  );
+  const { settings, widgets } = t.client.model.index;
+  expect(settings.shell).toMatchObject({ modeLine: "omfp:views", phoneBar: "omfp:areas" });
+  const state = await views(t, "the workspace's inherited controls", (state) => state.widgets.length === 2);
+  for (const [name, hook] of [
+    ["views", "useShellViews"],
+    ["areas", "usePhoneAreas"],
+  ] as const) {
+    const widget = widgets.find((widget) => widget.name === name);
+    if (!widget?.entry) throw new Error(`no entry for ${name}`);
+    expect(widget.source).toBe("user");
+    expect(state.widgets.find((item) => item.name === name)).toEqual({ ...widget, source: "workspace" });
+    const module = await get(t, `${t.widgetBase}/user/${name}/${widget.version}/${widget.entry}`);
+    expect(module.status).toBe(200);
+    const compiled = await module.text();
+    expect(compiled).not.toContain("compileError");
+    expect(compiled).toContain(hook);
+  }
+});
+
 // spec: DMN-1441
 test("a workspace that fills no slot of its own shows the user's slot module, served as the same user widget", async () => {
   const t = await started(

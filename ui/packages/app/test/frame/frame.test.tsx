@@ -6,7 +6,9 @@ import { ERROR_TOAST_MS } from "@omfp/kit";
 import type { BuiltinTheme, Settings, ThreadSummary, ViewsState } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Frame, type FrameProps } from "../../src/frame/frame.tsx";
+import AreasWidget from "../../../flavor/src/widgets/areas/index.tsx";
+import ViewsWidget from "../../../flavor/src/widgets/views/index.tsx";
+import { Frame as CoreFrame, type FrameProps } from "../../src/frame/frame.tsx";
 import { LOGIN_RUN } from "../../src/frame/login.tsx";
 import type { NotificationPort } from "../../src/frame/notifications.ts";
 import { COARSE_POINTER, SHORT_TOUCH_SCREEN } from "../../src/frame/responsive.ts";
@@ -42,6 +44,7 @@ import { SIDE_COLLAPSED } from "../../src/view/side.ts";
 import { DEFAULT_MANIFEST } from "../../src/view/views.ts";
 import { COLLAPSED_WORKSPACES } from "../../src/widgets/threads/index.ts";
 import { FLAVOR_SETTINGS, thread, workspace } from "../support/fixtures.ts";
+import { Frame } from "../support/flavor-frame.tsx";
 import { type FakeClient, ManualTimers, released, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
 
@@ -176,7 +179,7 @@ class SystemMotion {
 function shownWidgets(): (string | undefined)[] {
   return screen
     .getAllByTestId("widget")
-    .filter((widget) => widget.closest("[hidden]") === null)
+    .filter((widget) => widget.closest("[hidden]") === null && !widget.dataset.path?.startsWith("shell."))
     .map((widget) => widget.dataset.widget);
 }
 
@@ -1355,6 +1358,60 @@ describe("views of the current workspace", () => {
     expect(within(screen.getByTestId("left-column")).queryAllByTestId("workspace-section").length).toBe(0);
   });
 
+  // spec: UI-1265, UI-1120
+  test("flavor controls use ordinary widget resolution before and after a workspace is selected", async () => {
+    const widget = (name: string, source: "user" | "workspace", version: string) => ({
+      name,
+      source,
+      entry: "index.tsx",
+      version,
+    });
+    const base = testHost(undefined, {
+      importer: async (url) => ({
+        default: url.endsWith("/f1/index.tsx")
+          ? url.includes("/views/")
+            ? ViewsWidget
+            : AreasWidget
+          : stub(url.includes("/user/") ? "user-control" : "workspace-control"),
+      }),
+    });
+    const stop = installResizeObserver();
+    try {
+      const { client, host, flush } = renderWithHost(<CoreFrame registry={registry} />, base);
+      client.connected();
+      client.flavor = false;
+      client.index({ workspaces: [workspace("w1")], threads });
+      flush();
+      resize(screen.getByTestId("app"), 640);
+      expect(screen.queryAllByTestId("shell-modeLine").length).toBe(0);
+      expect(screen.queryAllByTestId("shell-phoneBar").length).toBe(0);
+
+      client.flavor = true;
+      const userWidgets = (version: string) => [widget("views", "user", version), widget("areas", "user", version)];
+      client.index({ workspaces: [workspace("w1")], threads, widgets: userWidgets("f1") });
+      flush();
+      const slots = () => [screen.getByTestId("shell-modeLine"), screen.getByTestId("shell-phoneBar")];
+      await waitFor(() => {
+        expect(within(screen.getByTestId("shell-modeLine")).queryAllByTestId("mode-view-pick").length).toBe(1);
+        expect(within(screen.getByTestId("shell-phoneBar")).queryAllByTestId("area-bar").length).toBe(1);
+        expect(slots().map((slot) => within(slot).getByTestId("widget").dataset.source)).toEqual(["user", "user"]);
+      });
+      client.indexEvents({ kind: "widgets_changed", widgets: userWidgets("u1") });
+      flush();
+      await waitFor(() => {
+        expect(slots().map((slot) => within(slot).queryAllByTestId("stub-user-control").length)).toEqual([1, 1]);
+      });
+      act(() => host.window.set(SELECTED_THREAD, "t1"));
+      client.views("w1", { widgets: [widget("views", "workspace", "w1"), widget("areas", "workspace", "w1")] });
+      flush();
+      await waitFor(() => {
+        expect(slots().map((slot) => within(slot).queryAllByTestId("stub-workspace-control").length)).toEqual([1, 1]);
+      });
+    } finally {
+      stop();
+    }
+  });
+
   // spec: UI-1110, UI-301
   test("the mode line's view tabs list views by title in the manifest's order; a click switches the thread's view; so does `:view <id>`", async () => {
     const { client, flush, host, user } = inWorkspace({ manifest: MANIFEST });
@@ -1708,6 +1765,8 @@ describe("adding a widget", () => {
       "widget add omfp:chat",
       "widget add omfp:workspace",
       "widget add omfp:transcript",
+      "widget add omfp:views",
+      "widget add omfp:areas",
       "widget add ./widgets/tests",
       "widget add ./widgets/clock",
     ]);

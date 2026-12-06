@@ -4,11 +4,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { CallMethod } from "@omfp/client";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Frame } from "../../src/frame/frame.tsx";
 import { commandGroup } from "../../src/keymap/which-key.ts";
 import { type KeyValueStorage, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
+import { Frame } from "../support/flavor-frame.tsx";
 import { ManualTimers, renderWithHost, type TestHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
 

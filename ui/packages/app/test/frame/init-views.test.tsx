@@ -5,7 +5,6 @@ import type { CallMethod } from "@omfp/client";
 import type { ReportWidgetsParams } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Frame } from "../../src/frame/frame.tsx";
 import { initUrl } from "../../src/frame/init.tsx";
 import {
   chooseView,
@@ -17,6 +16,7 @@ import {
 } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
+import { Frame } from "../support/flavor-frame.tsx";
 import { ManualTimers, renderWithHost, type TestHost, testHost } from "../support/host.tsx";
 
 afterEach(() => {

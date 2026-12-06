@@ -9,6 +9,7 @@ import { Markdown } from "omfp/kit";
 import fileViewers from "../../../flavor/src/file-viewers/window/index.ts";
 import { FileImage } from "../../../flavor/src/file-viewers/window/markdown.tsx";
 import { type FilePoll, OPEN_FILES, SELECTED_THREAD, SUCCESSES } from "../../src/sdk/index.ts";
+import { WidgetBoundary } from "../../src/view/slot.tsx";
 import { FileWidget } from "../../src/widgets/file/index.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
 import { FakeClient, renderWithHost, testHost } from "../support/host.tsx";
@@ -49,7 +50,12 @@ async function setup(path: string, content: string, extra: Partial<FileContent> 
   if (loadViewers) await base.host.init.load("user", "/file-viewers");
   base.host.window.set(SELECTED_THREAD, "t1");
   base.client.answers.set("workspaces.read_file", () => text(path, content, extra));
-  const test = renderWithHost(<FileWidget path={path} />, base);
+  const test = renderWithHost(
+    <WidgetBoundary reference="omfp:file">
+      <FileWidget path={path} />
+    </WidgetBoundary>,
+    base,
+  );
   test.client.connected();
   test.client.index({
     workspaces: [workspace("w1", [folder("w1", "fe")])],
@@ -72,6 +78,57 @@ async function editorText(): Promise<string> {
   });
   return shown;
 }
+
+let brokenPreview = true;
+function FlakyPreview() {
+  if (brokenPreview) throw new Error("preview crashed");
+  return <p>Recovered preview</p>;
+}
+
+function ReplacementPreview() {
+  return <p>Replacement preview</p>;
+}
+
+// spec: UI-1267
+test("a throwing contribution falls back to editable source and can recover in the same file tab", async () => {
+  const { host, user } = await setup("notes.log", "log source", {}, false);
+  brokenPreview = true;
+  const viewer = { extensions: ["log"], name: "log", label: "Preview", View: FlakyPreview };
+  let remove = () => {};
+  act(() => {
+    remove = host.fileViewers.add(viewer, undefined);
+  });
+  expect((await screen.findByTestId("file-viewer-error")).textContent).toContain("preview crashed");
+  expect(await editorText()).toBe("log source");
+  await user.click(screen.getByTestId("file-edit"));
+  expect(screen.getByTestId("file-editor").dataset.mode).toBe("edit");
+  await user.click(screen.getByTestId("file-done"));
+  expect(screen.getByTestId("file-view-toggle").getAttribute("aria-pressed")).toBe("false");
+
+  brokenPreview = false;
+  await user.click(screen.getByTestId("file-view-toggle"));
+  expect((await screen.findByTestId("file-viewer")).textContent).toBe("Recovered preview");
+
+  // A new registration of the same kind gets its own failure state.
+  brokenPreview = true;
+  act(() => {
+    remove();
+    remove = host.fileViewers.add(viewer, undefined);
+  });
+  await screen.findByTestId("file-viewer-error");
+  let removeReplacement = () => {};
+  act(() => {
+    removeReplacement = host.fileViewers.add({ ...viewer, View: ReplacementPreview }, undefined);
+  });
+  expect((await screen.findByTestId("file-viewer")).textContent).toBe("Replacement preview");
+  expect(screen.queryAllByTestId("file-viewer-error")).toHaveLength(0);
+
+  // The earlier viewer also gets a fresh attempt when it becomes active again.
+  brokenPreview = false;
+  act(removeReplacement);
+  expect((await screen.findByTestId("file-viewer")).textContent).toBe("Recovered preview");
+  act(remove);
+});
 
 const README =
   "# Guide\n\nRead [the next part](next.md#L3) and [the root](../README.md).\n\n<script>window.pwned = 1</script>\n";

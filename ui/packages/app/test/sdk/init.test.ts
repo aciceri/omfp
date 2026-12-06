@@ -135,6 +135,89 @@ describe("init files", () => {
     expect(label("w1")).toBeUndefined();
   });
 
+  // spec: UI-1268, UI-260, UI-1266
+  test("load, compile and execution failures only discard the affected window modules", async () => {
+    const viewer = { extensions: ["log"], name: "log", label: "Fallback", View: EmptyPreview };
+    const cleanup: string[] = [];
+    const scope = (...files: string[]) => ({ windowModules: files.map((file) => ({ file, url: `/${file}` })) });
+    const good =
+      (label: string): Main =>
+      (omfp) => {
+        omfp.fileViewer({ ...viewer, label });
+        return () => cleanup.push(label);
+      };
+    const { host } = setup({
+      "/before": scope("old.ts"),
+      "/after": scope("fallback.ts", "broken.ts", "absent.ts", "throws.ts", "rejects.ts", "last.ts"),
+      "/fixed": scope("fallback.ts", "last.ts"),
+      "/old.ts": module(good("Old")),
+      "/fallback.ts": module(good("Fallback")),
+      "/broken.ts": { compileError: { file: "helper.ts", line: 2, message: "Invalid syntax" } },
+      "/throws.ts": module((omfp) => {
+        omfp.fileViewer({ ...viewer, label: "Throwing", extensions: ["log", "throw"] });
+        omfp.onCleanup(() => cleanup.push("Throwing"));
+        throw new Error("setup failed");
+      }),
+      "/rejects.ts": module(async (omfp) => {
+        omfp.fileViewer({ ...viewer, label: "Rejecting", extensions: ["log", "reject"] });
+        omfp.onCleanup(() => cleanup.push("Rejecting"));
+        throw new Error("async setup failed");
+      }),
+      "/last.ts": module(good("Last")),
+    });
+    await host.init.load("user", "/before");
+    expect(host.fileViewers.get("log", undefined)?.label).toBe("Old");
+    await host.init.load("user", "/after");
+    expect(host.init.getSnapshot().errors.map(({ message }) => message)).toEqual([
+      "broken.ts: helper.ts:2: Invalid syntax",
+      "absent.ts: cannot load it: 404 /absent.ts",
+      "throws.ts: setup failed",
+      "rejects.ts: async setup failed",
+    ]);
+    expect(host.fileViewers.get("log", undefined)?.label).toBe("Last");
+    expect(host.fileViewers.get("throw", undefined)).toBeUndefined();
+    expect(host.fileViewers.get("reject", undefined)).toBeUndefined();
+    expect(cleanup).toEqual(["Old", "Throwing", "Rejecting"]);
+
+    await host.init.load("user", "/fixed");
+    expect(cleanup).toEqual(["Old", "Throwing", "Rejecting", "Last", "Fallback"]);
+    expect(host.init.getSnapshot().errors).toEqual([]);
+    expect(host.fileViewers.get("log", undefined)?.label).toBe("Last");
+    await host.init.load("user", undefined);
+    expect(host.fileViewers.get("log", undefined)).toBeUndefined();
+  });
+
+  // spec: UI-1268, UI-267
+  test("a late setup rejection restores the healthy module's shadowed views and panel", async () => {
+    const pending = Promise.withResolvers<void>();
+    const { host } = setup({
+      "/scope": {
+        windowModules: [
+          { file: "healthy.ts", url: "/healthy" },
+          { file: "rejects.ts", url: "/rejects" },
+        ],
+      },
+      "/healthy": module((omfp) => {
+        omfp.views.use(omfp.views.load("views.json").add("healthy", { layout: ["row", {}, "omfp:chat"] }));
+        omfp.panel("tools", ["./widgets/tools", { title: "Healthy" }]);
+      }),
+      "/rejects": module((omfp) => {
+        omfp.views.use(omfp.views.load("views.json").add("broken", { layout: ["row", {}, "omfp:chat"] }));
+        omfp.panel("tools", ["./widgets/tools", { title: "Broken" }]);
+        return pending.promise;
+      }),
+    });
+    const shown = () => ({
+      panel: host.init.getSnapshot().panels[0]?.title,
+      views: host.init.getSnapshot().views?.views.views.map(({ id }) => id),
+    });
+    await host.init.load("user", "/scope");
+    expect(shown()).toEqual({ panel: "Broken", views: ["default", "broken"] });
+    pending.reject(new Error("late setup failure"));
+    await Promise.resolve();
+    expect(shown()).toEqual({ panel: "Healthy", views: ["default", "healthy"] });
+  });
+
   // spec: UI-263
   test("a compile error, a failed import, a throw, a rejected promise or a failing command becomes the file's error", async () => {
     const { host } = setup({

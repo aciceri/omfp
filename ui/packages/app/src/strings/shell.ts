@@ -556,6 +556,7 @@ export const shell = {
     noPath: "No file: give this widget a path prop.",
     loading: "Reading the file…",
     loadingEditor: "Loading the editor…",
+    previewFailed: (message: string) => `Cannot show the preview: ${message}`,
     missing: (path: string) => `${path} does not exist.`,
     finding: (path: string) => `Looking for ${path} in the workspace…`,
     choosing: (path: string) => `Several files match ${path}: choose one below.`,

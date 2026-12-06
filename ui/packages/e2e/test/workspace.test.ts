@@ -57,7 +57,7 @@ test(
 /** The editor of the file the window shows. */
 const EDITOR = "[role=tabpanel] [data-testid=file] [data-testid=file-editor]";
 
-// spec: UI-560, UI-1266
+// spec: UI-560, UI-1266, UI-1268
 test(
   "the default flavor previews Markdown, and reloading can remove and restore the preview in the already open file",
   async () => {
@@ -69,10 +69,16 @@ test(
     const style = 'style[data-omfp="file-viewers"]';
     await journey.element(heading, "Field notes");
 
-    async function reload(fileViewers: boolean): Promise<void> {
+    const config = join(journey.dir, "config");
+    async function reload(fileViewers: boolean, custom = false): Promise<void> {
       writeFileSync(
-        join(journey.dir, "config", "init.ts"),
-        `import flavor from "@omfp/flavor";\nexport default (ctx) => { ctx.plugin(flavor, { fileViewers: ${fileViewers} }); };\n`,
+        join(config, "init.ts"),
+        `import flavor from "@omfp/flavor";
+export default (ctx) => {
+  ctx.plugin(flavor, { fileViewers: ${fileViewers} });
+  ${custom ? 'ctx.window.load("./preview.tsx");' : ""}
+};
+`,
       );
       await journey.call("workspaces.reload_init", {});
     }
@@ -80,9 +86,23 @@ test(
     await journey.element(`${EDITOR} .cm-content`, "# Field notes");
     await journey.gone("[role=tabpanel] [data-testid=file-view-toggle]");
     await journey.gone(style);
-    await reload(true);
+    const preview = join(config, "preview.tsx");
+    writeFileSync(preview, "export default = ;\n");
+    await reload(true, true);
+    await journey.element("[data-testid=init-error][data-file=user]", "preview.tsx");
     await journey.element(heading, "Field notes");
     expect(await journey.session.execute("return document.querySelectorAll(arguments[0]).length;", [style])).toBe(1);
+
+    // Repairing the same-scope module reruns it after the flavor, so the custom contribution wins.
+    writeFileSync(
+      preview,
+      `export default (omfp) => {
+  omfp.fileViewer({ extensions: ["md"], name: "custom", label: "Custom", View: () => <p>Custom preview</p> });
+};
+`,
+    );
+    await journey.element("[role=tabpanel] [data-testid=file-viewer][data-viewer=custom]", "Custom preview");
+    await journey.gone("[data-testid=init-error]");
   },
   JOURNEY_MS,
 );

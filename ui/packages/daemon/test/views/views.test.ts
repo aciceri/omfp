@@ -189,7 +189,10 @@ test("an init file that fails to load is the window-side init module's compile e
   expect(reloaded.workspaces[0]?.errors).toHaveLength(1);
   const state = await views(t, "the init error", (state) => typeof state.init === "string");
   const module = await (await get(t, `${t.widgetBase}/init/${t.id}/${state.init}/init.ts`)).text();
-  const error = JSON.parse(/\?\? (\{.*\}) \?\? undefined;/.exec(module)?.[1] ?? "null") as Record<string, unknown>;
+  const error = JSON.parse(/export const compileError = (\{.*\});/.exec(module)?.[1] ?? "null") as Record<
+    string,
+    unknown
+  >;
   expect(error).toMatchObject({ file: ".omfp/init.ts", line: 2 });
   // Its views are gone with it: the default view stands in.
   expect(hasView(state, "default")).toBe(true);
@@ -212,7 +215,7 @@ test("window modules of the workspace and of the user's init file are served thr
   );
   const state = await views(t, "the window module", (state) => typeof state.init === "string");
   const workspace = await (await get(t, `${t.widgetBase}/init/${t.id}/${state.init}/init.ts`)).text();
-  const imported = /import \* as m0 from "([^"]+)";/.exec(workspace)?.[1];
+  const imported = /"url":"([^"]+)"/.exec(workspace)?.[1];
   expect(imported).toEndWith(`${t.folder}/ui/window.tsx`);
   const windowModule = await (await get(t, imported ?? "")).text();
   expect(windowModule).toContain('from "./helper.ts"');
@@ -221,6 +224,53 @@ test("window modules of the workspace and of the user's init file are served thr
   const user = await (await get(t, `${t.widgetBase}/init/user/${t.client.model.index.init}/init.ts`)).text();
   expect(user).toContain("/config/user-window.ts");
   expect(workspace).not.toContain("user-window");
+});
+
+// spec: DMN-1477, DMN-1478
+test("window scopes list modules in declaration order and serve compile failures only at the affected entry", async () => {
+  const init = (first: string, last: string, prefix = ".") =>
+    `export default (ctx) => {
+      ctx.window.load("${prefix}/${first}");
+      ctx.window.load("${prefix}/${last}");
+    };\n`;
+  const files = {
+    "z-first.ts": "export default () => {};\n",
+    "a-last.ts": 'import "./broken.ts"; export default () => {};\n',
+    "broken.ts": "const bad = ;\n",
+  };
+  const t = await started(
+    { ".omfp/init.ts": init("z-first.ts", "a-last.ts", ".."), ...files },
+    { userInit: { "init.ts": init("z-first.ts", "a-last.ts"), ...files } },
+  );
+  const read = async (scope: string, version: string | null) => {
+    const entry = await (await get(t, `${t.widgetBase}/init/${scope}/${version}/init.ts`)).text();
+    const modules: { file: string; url: string }[] = JSON.parse(
+      /export const windowModules = (\[.*\]);/.exec(entry)?.[1] ?? "[]",
+    );
+    expect(entry).not.toContain("compileError");
+    return modules;
+  };
+  const state = await views(t, "the workspace init version", (state) => typeof state.init === "string");
+  if (state.init === undefined) throw new Error("no workspace init");
+  await until(t.client, "the user init version", (model) => typeof model.index.init === "string");
+  const userVersion = t.client.model.index.init;
+  const workspace = await read(t.id, state.init);
+  const user = await read("user", userVersion);
+  expect(workspace.map(({ file }) => file)).toEqual(["z-first.ts", "a-last.ts"]);
+  expect(user.map(({ file }) => file)).toEqual([join(t.dir, "config/z-first.ts"), join(t.dir, "config/a-last.ts")]);
+  for (const [first, last] of [workspace, user]) {
+    expect(await (await get(t, first?.url ?? "")).text()).toContain("as default");
+    expect(await (await get(t, last?.url ?? "")).text()).toMatch(/export const compileError = .*broken\.ts/);
+  }
+  writeFileSync(join(t.dir, "config/init.ts"), init("a-last.ts", "z-first.ts"));
+  await call(t, "workspaces.reload_init", {});
+  await until(t.client, "the reordered user init version", (model) => {
+    const version = model.index.init;
+    return version !== null && version !== userVersion;
+  });
+  expect((await read("user", t.client.model.index.init)).map(({ file }) => file)).toEqual(
+    user.map(({ file }) => file).reverse(),
+  );
 });
 
 // spec: DMN-976, DMN-1272

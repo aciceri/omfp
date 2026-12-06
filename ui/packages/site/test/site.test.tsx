@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { indexHtml } from "../index-html.ts";
 import { Site } from "../src/site.tsx";
 
@@ -22,17 +22,28 @@ describe("project website", () => {
     expect(document.documentElement.dataset.colorScheme).toBe("dark");
   });
 
-  test("the carousel of real captures leads the page and steps through its views", () => {
-    const { container } = render(<Site />);
+  test("the hero links to installation and the demo before the showcase", () => {
+    render(<Site />);
 
-    const sections = [...container.querySelectorAll("main > section")];
-    expect(sections[0]?.id).toBe("showcase");
+    const main = screen.getByRole("main");
+    const hero = screen.getByRole("region", { name: "A workspace your agents can reshape." });
+    const install = within(hero).getByRole("link", { name: "Install omfp" });
+    const demo = within(hero).getByRole("link", { name: "Watch the demo" });
+    expect(main.firstElementChild === hero).toBe(true);
+    expect(hero.nextElementSibling?.id).toBe("showcase");
+    expect(install.getAttribute("href")).toBe("./docs/humans/install/");
+    expect(demo.getAttribute("href")).toBe("https://github.com/aciceri/omfp/blob/master/README.md#demo");
+  });
+
+  test("the showcase starts with the pull request review and can step through its views", () => {
+    render(<Site />);
 
     const stage = screen.getByTestId("showcase-stage");
     expect(stage.dataset.slide).toBe("0");
+    expect(screen.getByRole("heading", { name: "Review a pull request" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Next workspace" }));
     expect(stage.dataset.slide).toBe("1");
-    expect(screen.getByRole("heading", { name: "A browser the agent can drive" }).tagName).toBe("H2");
+    expect(screen.getByRole("heading", { name: "Fix an issue" })).toBeDefined();
   });
 
   test("the generated page loads Cloudflare Web Analytics without blocking rendering", () => {

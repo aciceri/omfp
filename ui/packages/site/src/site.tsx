@@ -3,8 +3,11 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 const REPOSITORY = "https://github.com/aciceri/omfp";
 const RELEASES = `${REPOSITORY}/releases/latest`;
+const DEMO = `${REPOSITORY}/blob/master/README.md#demo`;
 /** The documentation site, built into the website's `docs/` (`ui/packages/docs`). */
 const DOCS = "./docs/";
+const INSTALL = "./docs/humans/install/";
+const FIRST_RUN = "./docs/humans/first-run/";
 const HOW_IT_WORKS = "./docs/humans/architecture/";
 
 type Scheme = "dark" | "light";
@@ -57,22 +60,22 @@ function Screenshot({ scheme }: { scheme: Scheme }) {
 
 const SHOWCASE_SLIDES = [
   {
+    src: "./carousel/03-pr-review.webp",
+    title: "Review a pull request",
+    description: "The agent groups the diff by topic and puts CI and review threads next to the chat.",
+    alt: "A pull request review widget with grouped changed files and diffs, beside the agent's review summary.",
+  },
+  {
     src: "./carousel/01-blog.webp",
-    title: "Ask, and the panel appears",
+    title: "Fix an issue",
     description: "The agent fixes an issue and puts the open issues and the uncommitted diff next to the conversation.",
     alt: "A conversation adding an RSS feed to a blog, beside its open GitHub issues and the uncommitted changes.",
   },
   {
     src: "./carousel/02-browser.webp",
-    title: "A browser the agent can drive",
-    description: "Open Show HN, ask for a five-point summary, and the rewrite opens as a tab under the page.",
+    title: "Summarize a page",
+    description: "The agent opens Show HN and adds a five-point summary in a tab below the page.",
     alt: "A browser widget showing Show HN with a summary tab, and the agent's list of launches in the chat.",
-  },
-  {
-    src: "./carousel/03-pr-review.webp",
-    title: "Review a pull request",
-    description: "The diff grouped by topic, CI and the review threads in one tab, the agent's remarks beside it.",
-    alt: "A pull request review widget with grouped changed files and diffs, beside the agent's review summary.",
   },
   {
     src: "./carousel/04-homelab.webp",
@@ -160,18 +163,8 @@ function Showcase() {
       }}
     >
       <header className="site-showcase__head">
-        <div>
-          <p className="site-kicker">the deeply customizable orchestrator for hackers</p>
-          <h1 id="showcase-title">
-            Every workflow is different.
-            <br />
-            Why should the interface be the same?
-          </h1>
-          <p className="site-hero__note">
-            Real omfp views from my own workspaces. I asked an agent to replace the private content (names, chats,
-            repositories, conversations) with invented data.
-          </p>
-        </div>
+        <h2 id="showcase-title">Example workspaces</h2>
+        <p className="site-hero__note">Custom views running in omfp with sample data and scripted agent replies.</p>
       </header>
 
       <fieldset
@@ -215,8 +208,8 @@ function Showcase() {
 
       <div className="site-showcase__caption" aria-live="polite">
         <div>
-          <Badge tone="primary">agent-built workspace</Badge>
-          <h2>{current.title}</h2>
+          <Badge tone="primary">example workspace</Badge>
+          <h3>{current.title}</h3>
           <p>{current.description}</p>
         </div>
         <span className="site-showcase__count">
@@ -246,18 +239,18 @@ function Showcase() {
 const FEATURES = [
   {
     icon: "folder-git-2" as const,
-    title: "A workspace is just a directory",
-    body: "A workspace is simply a directory. You might keep repositories, UI and widget declarations, skills, or background-job definitions there—or add your own conventions and tooling, such as encrypted-secret support. These are examples, not requirements. Threads work inside it and can start more threads; the directory itself is the only structure omfp imposes.",
+    title: "Keep the workflow in the repo",
+    body: "A workspace is a directory. Views, tools and scheduled jobs can live in ordinary files next to your code. Keep them in Git if you want to share them.",
   },
   {
     icon: "panel-right" as const,
-    title: "Ask the agent to reshape the UI",
-    body: "Change a workspace view live by asking the agent. Under the hood, every view is made of React widgets. Even the default components are editable—a starting canvas, not a fixed product interface.",
+    title: "Replace the defaults",
+    body: "The default flavor gives you a layout, React widgets and keybindings. Change a single panel or replace the whole flavor.",
   },
   {
     icon: "globe" as const,
-    title: "One daemon, many windows",
-    body: "A headless local daemon keeps the work running. Connect from a browser, the mobile PWA, or the desktop app on macOS and Linux. Open several windows on the same daemon and arrange them around your workflow and window manager.",
+    title: "Close the window, not the session",
+    body: "The local daemon keeps threads and jobs running when you close the browser or desktop app.",
   },
   {
     icon: "command" as const,
@@ -293,37 +286,33 @@ export function Site() {
       </header>
 
       <main id="top">
-        <Showcase />
-
         <section className="site-hero" aria-labelledby="hero-title">
           <div className="site-hero__copy">
-            <p className="site-kicker">a workspace your agents can reshape</p>
-            <h2 id="hero-title">Many agents. One workspace. Your interface.</h2>
+            <h1 id="hero-title">A workspace your agents can reshape.</h1>
             <p className="site-hero__lead">
-              omfp is a workspace for pi agents. Run several sessions in parallel and ask your agents to build the
-              panels and controls you need as you work.
+              Run Pi coding agents in parallel on your machine. Ask one to build a pull request panel with the diff,
+              checks, and a button to send selected findings back to the coding agent. Save it for the next review.
             </p>
             <div className="site-actions">
-              <ActionLink href={RELEASES} primary>
-                Get omfp
+              <ActionLink href={INSTALL} primary>
+                Install omfp
               </ActionLink>
-              <ActionLink href={REPOSITORY}>View source</ActionLink>
+              <ActionLink href={DEMO}>Watch the demo</ActionLink>
             </div>
-            <p className="site-hero__note">Bring your ChatGPT or Claude plan, or any API key pi supports.</p>
+            <p className="site-hero__note">
+              <a href={FIRST_RUN}>First run</a>
+            </p>
           </div>
           <Screenshot scheme={scheme} />
         </section>
+
+        <Showcase />
         <section className="site-section" id="why" aria-labelledby="why-title">
           <div className="site-section__copy">
-            <p className="site-kicker">stable core, replaceable interface</p>
-            <h2 id="why-title">
-              A small core.
-              <br />
-              The rest is yours.
-            </h2>
+            <h2 id="why-title">Pi inside the daemon</h2>
             <p>
-              omfp embeds pi through its SDK rather than launching its CLI. The local daemon hosts each session and
-              gives it tools to work with your workspace, from showing interactive cards to mounting new panels.
+              The local daemon embeds Pi through its SDK instead of launching the CLI. Your workspace can give the agent
+              a tool and call the same action from a button in a panel.
             </p>
           </div>
           <div className="site-feature-grid">
@@ -366,8 +355,8 @@ export function Site() {
             <p className="site-kicker">emacs philosophy at heart</p>
             <h2 id="interface-title">Change the tool from inside the tool.</h2>
             <p>
-              Tell the agent what the task needs. It writes and mounts a React view using the same SDK and Crush
-              components as the built-ins. Manual editing stays available when you want it; no app rebuild.
+              The agent can mount a panel while you work. To keep it, save the React widget and its actions in your
+              workspace and load them from <code>.omfp/init.ts</code>. No app rebuild.
             </p>
             <ActionLink href={HOW_IT_WORKS}>See how it works</ActionLink>
           </div>
@@ -376,8 +365,7 @@ export function Site() {
         <section className="site-cta" aria-labelledby="cta-title">
           <LogoMark aria-hidden="true" />
           <div>
-            <p className="site-kicker">early, open, changing fast</p>
-            <h2 id="cta-title">Make the workspace fit the work.</h2>
+            <h2 id="cta-title">Try omfp</h2>
           </div>
           <ActionLink href={RELEASES} primary>
             Download the latest release

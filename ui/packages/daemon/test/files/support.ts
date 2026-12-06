@@ -15,10 +15,13 @@ const WORKSPACE_HOST = new URL("../../src/hosts/workspace.ts", import.meta.url);
 export async function gitTestDaemon(): Promise<TestDaemon> {
   const configDir = mkdtempSync(join(tmpdir(), "omfp-git-provider-"));
   const userInit = join(configDir, "init.ts");
-  writeFileSync(userInit, `
+  writeFileSync(
+    userInit,
+    `
     import { gitPlugin } from "@omfp/flavor";
     export default (ctx) => { ctx.plugin(gitPlugin); };
-  `);
+  `,
+  );
   try {
     const test = await testDaemon({ workspaceHost: WORKSPACE_HOST, configDir, userInit });
     return {

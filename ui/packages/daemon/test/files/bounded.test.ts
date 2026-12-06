@@ -12,9 +12,9 @@ import { gitProvider } from "../../../flavor/src/git.ts";
 import { complete, MAX_ENTRIES } from "../../src/features/files/complete.ts";
 import { readFile, sha1, TEXT_CAP } from "../../src/features/files/files.ts";
 import { findFile, MAX_CANDIDATES, NAMED_SCAN, namedFiles } from "../../src/features/files/find.ts";
+import { CHECK_CONCURRENCY, checkAll, TopN } from "../../src/features/files/select.ts";
 import { WorkspaceTreeCache } from "../../src/features/files/trees.ts";
 import { baseFile } from "../../src/workspace/vcs.ts";
-import { CHECK_CONCURRENCY, checkAll, TopN } from "../../src/features/files/select.ts";
 import { repository } from "./support.ts";
 
 const dirs: string[] = [];

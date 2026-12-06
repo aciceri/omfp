@@ -9,8 +9,8 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { ThreadState } from "@omfp/core";
 import type { FileCandidate, FileCandidates, FileMatch } from "@omfp/protocol";
-import { resolve } from "./files.ts";
 import { pathIn, tryVcs } from "../../workspace/vcs.ts";
+import { resolve } from "./files.ts";
 import { checkAll, TopN } from "./select.ts";
 import { plainFileBatches, WorkspaceTreeCache } from "./trees.ts";
 

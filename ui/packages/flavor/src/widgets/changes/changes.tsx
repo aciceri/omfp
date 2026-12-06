@@ -76,13 +76,10 @@ function Changes({ workspaceId, only }: { workspaceId: string; only: string | un
   }, [runs, refresh]);
 
   const path = workspace?.path;
-  const candidates = useMemo(
-    () => {
-      const paths = (roots as { paths: string[] } | undefined)?.paths ?? [];
-      return path === undefined ? [] : repoCandidates(path, paths, only);
-    },
-    [path, roots, only],
-  );
+  const candidates = useMemo(() => {
+    const paths = (roots as { paths: string[] } | undefined)?.paths ?? [];
+    return path === undefined ? [] : repoCandidates(path, paths, only);
+  }, [path, roots, only]);
   const [found, setFound] = useState<Found>(() => new Map());
   const report = useCallback((folder: string, repo: ChangesRepo | null | undefined) => {
     setFound((previous) => {

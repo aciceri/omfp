@@ -71,7 +71,10 @@ test("file lookup reuses discovery but lists the current tracked and untracked f
   dirs.push(tree);
   repository(tree, { "tracked.txt": "" });
   let now = 0;
-  const cache = new WorkspaceTreeCache(() => [gitProvider], () => now);
+  const cache = new WorkspaceTreeCache(
+    () => [gitProvider],
+    () => now,
+  );
   const discovery = cache.get(tree);
   expect(cache.get(tree)).toBe(discovery);
   expect((await findFile(tree, "fresh.txt", new Set(), false, cache)).candidates).toEqual([]);

@@ -10,7 +10,9 @@ them in the window.
 
 A filter field, then one section per workspace: its threads with their state marks (running, awaiting input, failed,
 idle, unread) and "+ thread" (a draft; the thread is created with its first message), then "Jobs (N)" and "Archived
-(N)" rows. "+ workspace" (`Space w`) takes a name or a path (`/…`, `~/…`) to link. Rows and sections reorder by drag
+(N)" rows. At startup the daemon finds workspaces in visible directories directly under `--home` (default
+`~/.omfp`) and at explicit `--workspace` paths. No `.omfp/init.ts` is required. "+ workspace" (`Space w`)
+creates a new folder, optionally with a link to a path (`/…`, `~/…`). Rows and sections reorder by drag
 or `Alt-ArrowUp`/`Alt-ArrowDown` (agents: `workspaces.reorder`, `threads.reorder`); a thread dropped on another
 workspace moves there. Selecting a thread makes its workspace the **current workspace**: the view, the init file's
 views, keys and window modules, and `:widget add` follow it. `Space b` hides the column in a wide window; under
@@ -38,8 +40,12 @@ right; `:messages` lists the last 100.
 
 Files open as tabs of the view's `main` tabs, after its own tabs. A widget the view does not show opens there too
 when something reveals it (the header's `N in background` badge), titled with its name; a view without `main` floats
-it in a panel. These tabs are per window and workspace, in italics, and close with `×`, a middle click or Delete. The
-view's own tabs close the same way unless alone or holding the chat; that is a live change with Undo in the toast.
+it in a panel. These tabs are per window and workspace, in italics, and close with `×`, a middle click or Delete.
+
+Layout tabs close the same way unless alone or holding the chat. A tab declared in an init file is hidden **only in
+this window**, remembered per workspace and view. Undo, the tab bar's `↺ N` button or `:tabs-restore` brings it
+back. Closing a live tab (for example one added with `:widget add`) changes the view for **every window**; the
+toast's Undo restores it. See omfp://docs/views.
 
 ## Context menus
 
@@ -54,8 +60,9 @@ modules add items (omfp://docs/keys).
 
 | Command | What it does |
 | --- | --- |
-| `:view <id>`, `:view-reset` | Switch view; drop the live changes of the workspace's views. |
-| `:widget add <reference>`, `:widget copy <reference> [<name>]` | Add a widget to the current view (a live change); copy a built-in into `.omfp/widgets/<name>/`. |
+| `:view <id>`, `:view-reset` | Switch view; after confirmation, drop the workspace's live view changes in every window and restore the tabs hidden in this window. |
+| `:tabs-restore` | Show the declared tabs this window hid in the current view. |
+| `:widget add <reference>`, `:widget copy omfp:<name> [<new name>]` | Add a widget to the current view (a live change); copy a built-in or flavor widget into the workspace's `.omfp/widgets/` (omfp://docs/flavor). |
 | `:reload-init` | Run the init files again. Editing them does nothing until then. |
 | `:open <path>[:<line>]`, `:copy-path` | Open a file next to the chat; copy a path. |
 | `:new`, `:workspace`, `:rename`, `:archive`, `:delete`, `:fork` | Threads and workspaces. |
@@ -84,11 +91,13 @@ Threads/View mode restores the last draft `Ctrl-c` cleared. Readline keys (`Ctrl
 ## Logging in
 
 pi needs a model it can use. omfp keeps its own credentials on the daemon's host (`<data-dir>/pi-agent/auth.json`),
-shared by every omfp window and thread, never with standalone pi. `:login` opens the provider picker (`:login
-anthropic` skips it); the provider's page opens in a new tab, and a provider that shows a code asks for it in a
-dialog. `:logout <provider>` removes omfp's stored credentials. Instead of a login, an API key (`ANTHROPIC_API_KEY`,
-`OPENAI_API_KEY`, `GEMINI_API_KEY`, …) works in the daemon's environment (restart the daemon) or in that file; the
-first-run welcome says where.
+shared by every omfp window and thread, never with standalone pi. `:login` and the **Log in** buttons in the welcome
+screen and model picker open the provider picker. `:login anthropic` skips the picker. The provider's page opens in
+a new tab; if a dialog asks for a code or callback URL, paste it there. A running thread can use a saved login on
+its next prompt or model change without a restart. `:logout <provider>` removes omfp's stored credentials.
+
+Instead of a login, an API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, …) works in the daemon's
+environment (restart the daemon) or in that file; the first-run welcome says where.
 
 ## Agents and the window
 

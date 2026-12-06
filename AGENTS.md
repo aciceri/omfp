@@ -4,8 +4,9 @@ Guidance for coding agents working on **omfp**, a GUI client (web + desktop) for
 (`@earendil-works/pi-coding-agent`). The daemon is TypeScript on Bun (`ui/packages/daemon`): a **kernel** (HTTP and
 WebSocket server, method router, registries, SQLite store, supervisor) runs no agent or user code and supervises
 **hosts**, Bun workers it kills and restarts in milliseconds: one per thread holding its pi session in process, one per
-workspace running its `.omfp/init.ts` and live evals as cordis plugins (D-23, D-24, D-29). A workspace is any directory
-with `.omfp/init.ts` (D-28). The `omfp` command and the desktop shell are TypeScript too (`ui/packages/desktop`: `omfp
+workspace running its `.omfp/init.ts` and live evals as cordis plugins (D-23, D-24, D-29). The daemon discovers workspaces from the visible directories directly under
+`--home` (default `~/.omfp`) and explicit `--workspace` paths. A workspace's optional `.omfp/init.ts` declares its
+customizations (D-28, DMN-1271). The `omfp` command and the desktop shell are TypeScript too (`ui/packages/desktop`: `omfp
 daemon`, `omfp desktop` on Electron, the tray, `omfp theme set`, D-25). The UI is
 TypeScript/React built and tested with Bun. Direction (D-17): agents get full access to the protocol and build widgets
 in JavaScript; never design something only the human UI can reach.
@@ -13,7 +14,7 @@ in JavaScript; never design something only the human UI can reach.
 ## Read first
 
 - `docs/specs/README.md`: index, conventions (row style, retired IDs), decisions.
-- The spec for the area you touch (`00`…`09`); `07-roadmap.md` is one line per milestone and spike.
+- The spec for the area you touch (`00`…`09`); `07-roadmap.md` records the cutover milestones and spikes.
 
 ## Ground rules
 
@@ -33,8 +34,7 @@ in JavaScript; never design something only the human UI can reach.
   separate correction commits. Keep unrelated changes in their own commits and preserve signatures when rewriting.
 - Keep docs in sync: when behavior or a decision changes, update the spec rows in the same change. Spec rows follow the
   row style in `docs/specs/README.md`; implementation detail goes in the module's doc comment.
-- No new dependencies without a reason. No placeholder stubs; in the desktop shell no `Box::leak` and no `unwrap()` in
-  non-test code where an error can be returned.
+- No new dependencies without a reason. No placeholder stubs.
 - Places: omfp keeps its data in `$XDG_DATA_HOME/omfp` (else `~/.local/share/omfp`), its workspaces root in `~/.omfp`
   and its config in `$XDG_CONFIG_HOME/omfp` (else `~/.config/omfp`: `init.ts`, `theme.css`), port 7420 (D-40). Tests
   use temporary directories, never these.
@@ -47,7 +47,7 @@ in JavaScript; never design something only the human UI can reach.
 nix develop                      # or: nix develop -c sh -c '<command>'
 just ci                          # everything CI runs (ci_recipes), on one web bundle
 just check                       # lint, spec-trace, check-workflow
-just test [path]                 # fast bun tests without a daemon of their own (protocol, core, client, daemon, devtools)
+just test <path>                 # focused Bun tests, e.g. just test packages/core (no DOM preload or test daemon)
 just test-ts                     # every bun test in ui/, with coverage; `cov` gates the reports
 just test-contract               # L3: a real pi session against the fake LLM over loopback
 just test-e2e                    # L5 journeys (ui/packages/e2e): headless Chromium; shots in a new /tmp/omfp-shots-*
@@ -59,12 +59,11 @@ just serve; just desktop         # try omfp on its default places (port 7420)
 just brand                       # regenerate the logo files
 ```
 
-In `ui/`: `bun run check` (tsc), `biome check --write <files>`. Clippy (desktop shell) runs with `pedantic` as errors.
+In `ui/`: `bun run check` (tsc), `biome check --write <files>`.
 
 ## Layout
 
-Every module starts with a doc comment (a header comment in TypeScript, `//!` in Rust) saying what it does and which
-requirement IDs it implements; `rg 'spec: <ID>'` finds the tests of a requirement.
+Every module starts with a header comment saying what it does and which requirement IDs it implements; `rg 'spec: <ID>'` finds the tests of a requirement.
 
 | Path | What |
 | --- | --- |
@@ -95,7 +94,7 @@ table of pi's builtin `/` commands (UI-975) and the contract tests.
 
 - `PI_CODING_AGENT_DIR` is process-global: pi falls back to it (else `~/.pi/agent`) wherever `agentDir` is not passed
   (auth, settings, `fd`/`rg` downloads, crash log). The daemon sets it and `PI_OFFLINE=1` before any worker starts and
-  passes `agentDir` everywhere; omfp's logins live in `<data>/auth.json`, never `~/.pi/agent` (D-35).
+  passes `agentDir` everywhere; omfp's logins live in `<data>/pi-agent/auth.json`, never `~/.pi/agent` (D-35).
 - A Bun `Worker` does not see what the kernel sets in `process.env` (nor do processes `Bun.spawn` starts without an
   explicit `env`): the supervisor hands each host a copy of the kernel's environment, and a thread host pins
   `PI_CODING_AGENT_DIR` to its init's `agentDir`, since pi's MCP credentials fall back to it (DMN-1274, DMN-1275).
@@ -119,11 +118,7 @@ table of pi's builtin `/` commands (UI-975) and the contract tests.
 
 ## Tooling gotchas
 
-- Browsers in tests, spikes and smoke checks always run **headless** (Chromium `--headless=new`; WebKitGTK under
-  `xvfb-run`), never on the user's display: a visible window can be disturbed by the mouse and changes results.
-- `WebKitWebDriver`'s wheel actions fire DOM `wheel` events in WebKitGTK but scroll nothing: click the wheel buttons on
-  the `xvfb-run` display with `xdotool` instead. WebKitGTK then scrolls smoothly, a few pixels per frame, and
-  dispatches scroll events at the next frame.
+- Run web journeys and browser smoke checks in **headless Chromium** (`--headless=new`), never on the user's display.
 - The desktop shell (ui/packages/desktop) runs on Electron's Node, which strips the types of `src/shell/*.ts` itself:
   erasable TypeScript only (no enums, no parameter properties), `.ts` extensions in imports, and its preloads plain
   CommonJS (`*.cjs`, sandboxed). It talks to the daemon over HTTP and WebSocket only. On Linux its window tests run
@@ -133,11 +128,10 @@ table of pi's builtin `/` commands (UI-975) and the contract tests.
 - macOS: the Mac's login shell may not be POSIX, so run remote commands as `sh -s < script`; Nix there may need
   `--option builders ''`; a flake build sees git-tracked files only (`git add -A` in a scratch copy). The desktop tests
   open windows on the logged-in user's screen (from SSH too); microphone requests from an SSH session are denied
-  without a dialog, so the microphone dialog is checked by hand through `omfp.app`. AppKit objects must be created and
-  dropped on the main thread (`run_on_main_thread`).
-- Component tests need a DOM: `bun run test` (in `ui/`) preloads `ui/test/dom.ts` (happy-dom) only for
-  `packages/kit` and `packages/app`, because happy-dom replaces `WebSocket`, `fetch` and timers, which the client's
-  transport suite and the daemon need from Bun. Never run the client or daemon tests with the preload.
+  without a dialog, so the microphone dialog is checked by hand through `omfp.app`.
+- Component tests need a DOM: `bun run test:dom` (in `ui/`) preloads `ui/test/dom.ts` (happy-dom). For a focused
+  component test use `bun test --preload ./test/dom.ts <path>`. Never use the preload with the client or daemon tests:
+  happy-dom replaces the `WebSocket`, `fetch` and timers they need from Bun.
 - Never pass DOM elements to `expect(…).toEqual`/`toBe` in component tests: when it fails, Bun's diff walks React's
   whole fiber graph — gigabytes of output, then the OOM killer. Compare counts, test ids or text instead.
 - TypeScript (`ui/`): one root `tsconfig.json` (strict, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`),

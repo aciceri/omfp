@@ -63,7 +63,8 @@ Each part is also a plugin of its own, for a fork that picks some: `layoutPlugin
 
 ## Changing a flavor widget
 
-`:widget copy omfp:<name> [<name>]` (`widgets.copy`) copies the widget's folder into the workspace's
-`widgets/<name>`. Declared there under the same name (`ctx.widgets.define("todos", "./widgets/todos/index.ts")` in
-`.omfp/init.ts`), the copy replaces the flavor's in that workspace. The flavor's widgets are written like any agent
-widget (omfp://docs/widgets), so the copy runs as it is.
+`:widget copy omfp:<name> [<new name>]` (`widgets.copy`) copies the widget's folder into
+`<workspace>/.omfp/widgets/<name>/` (or `<new name>/` if given). The copy is live until the next init reload.
+To keep it, declare its entry point relative to `.omfp/init.ts`, for example
+`ctx.widgets.define("todos", "./widgets/todos/index.ts")`. Using the same name replaces the flavor's widget
+in that workspace. The flavor's widgets are written like any agent widget (omfp://docs/widgets), so the copy runs as is.

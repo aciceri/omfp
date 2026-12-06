@@ -79,11 +79,19 @@ const FAILURE_LOG_LINES = 20;
  */
 const PROBE = `((wait) => {
   const q = (s) => document.querySelector(s);
+  const surface = q("[data-testid=view], [data-testid=welcome]");
+  const banner = q("[data-testid=connection-banner]");
   return {
-    ready: !!q("[data-testid=view], [data-testid=welcome]") && !q("[data-testid=connection-banner]"),
+    ready: !!surface && !banner,
     waited: wait === null || !!q(wait),
     scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
     href: location.href,
+    documentState: document.readyState,
+    visibility: document.visibilityState,
+    surface: surface?.dataset.testid ?? null,
+    connection: banner?.getAttribute("data-tone") ?? null,
+    tokenScreen: !!q("[data-testid=token-screen]"),
+    tokenRejected: !!q("[data-testid=token-rejected]"),
     rtcPeerConnection: typeof RTCPeerConnection,
     notification: typeof Notification === "function" ? Notification.permission : "undefined",
     mediaDevices: typeof navigator.mediaDevices,
@@ -194,15 +202,21 @@ class Windows {
       note(`omfp desktop: cannot load ${redacted(spec.url, token)}: ${redacted(String(error), token)}`);
     });
     if (spec.daemon?.token !== undefined) this.#follow(spec.daemon.base, spec.daemon.token, host);
-    if (smoke !== undefined)
+    if (smoke !== undefined) {
+      // Report renderer startup errors in the process owning the smoke window, including a handed-over window.
+      contents.on("console-message", (event) => {
+        if (event.level === "error") note(`omfp desktop renderer: ${redacted(event.message, spec.daemon?.token)}`);
+      });
       smokeCheck(
         window,
         smoke,
+        spec.daemon?.token,
         (state) => this.#ready(shown, state),
         () => {
           shown.code = 1;
         },
       );
+    }
     return window;
   }
 
@@ -299,7 +313,13 @@ function iconPath(): string {
  * Polls {@link PROBE} every 100 ms; once the shell is ready (in `scheme` and with `wait` matching, when given) says the
  * state (with `pageFocus`) and closes the window like the user would, else fails it after the deadline.
  */
-function smokeCheck(window: BrowserWindow, smoke: SmokeWait, ready: (state: string) => void, fail: () => void): void {
+function smokeCheck(
+  window: BrowserWindow,
+  smoke: SmokeWait,
+  token: string | undefined,
+  ready: (state: string) => void,
+  fail: () => void,
+): void {
   const probe = `${PROBE}(${JSON.stringify(smoke.wait ?? null)})`;
   const deadline = Date.now() + SMOKE_DEADLINE_MS;
   let last = "";
@@ -317,11 +337,12 @@ function smokeCheck(window: BrowserWindow, smoke: SmokeWait, ready: (state: stri
         window.close();
         return;
       }
-    } catch {
+    } catch (error) {
       // The page is not there yet (loading, reloading): the next poll asks again, until the deadline.
+      last = String(error);
     }
     if (Date.now() > deadline) {
-      note(`omfp desktop: the shell was not ready: ${last}`);
+      note(`omfp desktop: the shell was not ready: ${redacted(last, token)}`);
       fail();
       window.close();
       return;

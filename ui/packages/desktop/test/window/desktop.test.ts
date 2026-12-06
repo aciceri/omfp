@@ -5,10 +5,13 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { connect, webSocketConnector } from "../../../client/src/index.ts";
+import { logFile, readToken } from "../../src/daemon.ts";
 import { DBusError, Variant } from "../../src/dbus.ts";
+import { redacted } from "../../src/shell/policy.ts";
 import {
   PrivateBus as Buses,
   isolated,
@@ -38,11 +41,37 @@ function place() {
   return dir.path;
 }
 
-/** `omfp desktop <args>` with `env`; it must print `OMFP_SMOKE_READY` and exit 0. */
+function contents(file: string): string {
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
+
+function trayPid(stderr: string): number {
+  return Number(/started the daemon \(pid (\d+)\)/.exec(stderr)?.[1] ?? 0);
+}
+
+function stopTray(pid: number): void {
+  if (pid === 0) return;
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
+function diagnostics(data: string, output: string): string {
+  const tokenPath = join(data, "token");
+  const token = existsSync(tokenPath) ? contents(tokenPath).trim() : undefined;
+  return redacted(`${output}\nDaemon log:\n${contents(logFile(data))}`, token || undefined);
+}
+
+/** Run a smoke window on the daemon of `home/data`; it must print `OMFP_SMOKE_READY` and exit 0. */
 async function desktop(home: string, env: Record<string, string>, args: string[]) {
-  const output = await run(shellCommand(["desktop", ...args]), isolated(home, env));
+  const data = join(home, "data");
+  const output = await run(shellCommand(["desktop", "--data-dir", data, "--", ...args]), isolated(home, env));
+  const pid = trayPid(output.stderr);
+  if (pid > 0) cleanups.push(() => stopTray(pid));
   if (output.code !== 0 || !output.stdout.includes("OMFP_SMOKE_READY")) {
-    throw new Error(`omfp desktop failed (${output.code}):\n${output.stdout}\n${output.stderr}`);
+    throw new Error(diagnostics(data, `omfp desktop failed (${output.code}):\n${output.stdout}\n${output.stderr}`));
   }
   return output;
 }
@@ -52,15 +81,7 @@ async function desktop(home: string, env: Record<string, string>, args: string[]
 test("the desktop window renders the shell", async () => {
   const home = place();
   const data = join(home, "data");
-  const output = await desktop(home, { OMFP_SMOKE: "1" }, [
-    "--data-dir",
-    data,
-    "--",
-    "--web",
-    WEB,
-    "--home",
-    join(home, "workspaces"),
-  ]);
+  const output = await desktop(home, { OMFP_SMOKE: "1" }, ["--web", WEB, "--home", join(home, "workspaces")]);
   const state = readyState(output);
   // The smoke test's own daemon stopped with the window.
   expect(await listening(readyAddress(data))).toBe(false);
@@ -78,25 +99,17 @@ test("the desktop window renders the shell", async () => {
   expect(native.pid).toBeGreaterThan(0);
 }, 120_000);
 
-// spec: DMN-128
-// spec: UI-1101
+// spec: TST-033, DMN-128, UI-1101
 test("a second window reuses the background daemon that outlives the first", async () => {
   const home = place();
   const data = join(home, "data");
-  const port = await freePort();
-  const listen = `127.0.0.1:${port}`;
-  const args = ["--data-dir", data, "--", "--web", WEB, "--home", join(home, "workspaces"), "--listen", listen];
-
-  const first = await desktop(home, { OMFP_SMOKE: "local" }, args);
+  const args = ["--web", WEB, "--home", join(home, "workspaces"), "--listen"];
+  // Let the daemon bind its port, instead of releasing a pre-bound port and hoping it is still free.
+  const first = await desktop(home, { OMFP_SMOKE: "local" }, [...args, "127.0.0.1:0"]);
   // The first window closed; its background daemon still runs (D-16), under the tray (DMN-128).
-  const pid = Number(/started the daemon \(pid (\d+)\)/.exec(first.stderr)?.[1]);
+  const pid = trayPid(first.stderr);
   expect(pid).toBeGreaterThan(0);
-  cleanups.push(() => {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {}
-  });
-  expect(readyAddress(data)).toBe(listen);
+  const listen = readyAddress(data);
   expect(await listening(listen)).toBe(true);
   // DMN-180, DMN-181: neither the log nor its directory are open to others.
   expect(statSync(data).mode & 0o777).toBe(0o700);
@@ -111,7 +124,7 @@ test("a second window reuses the background daemon that outlives the first", asy
   const url = `omfp desktop: http://${listen}/ (add #token=<token> from ${join(data, "token")})`;
   expect(first.stdout).toContain(url);
 
-  const second = await desktop(home, { OMFP_SMOKE: "local" }, args);
+  const second = await desktop(home, { OMFP_SMOKE: "local" }, [...args, listen]);
   expect(second.stderr).toContain(`found the daemon on ${listen}`);
   expect(second.stderr).not.toContain("started the daemon");
   expect(second.stdout).toContain(url);
@@ -131,38 +144,59 @@ test("a second window reuses the background daemon that outlives the first", asy
   expect(kept.filter((name) => name !== "init.ts" && name !== "theme.css")).toEqual([]);
 }, 180_000);
 
+// spec: TST-033, UI-1101
 test("a later launch hands its window to the process of the data directory and waits for it", async () => {
   const home = place();
   const data = join(home, "data");
-  const port = await freePort();
-  const listen = `127.0.0.1:${port}`;
-  const args = ["--data-dir", data, "--", "--web", WEB, "--home", join(home, "workspaces"), "--listen", listen];
-  // The first process keeps its window open (no smoke check) while the second asks for one.
-  const first = Bun.spawn(shellCommand(["desktop", ...args]), { env: isolated(home), stdout: "pipe", stderr: "pipe" });
+  const args = ["--web", WEB, "--home", join(home, "workspaces"), "--listen"];
+  // Keep the first window open. Files let us read its diagnostics even while it runs, without blocking on pipe EOF.
+  const stdout = join(home, "first.stdout");
+  const stderr = join(home, "first.stderr");
+  const first = Bun.spawn(shellCommand(["desktop", "--data-dir", data, "--", ...args, "127.0.0.1:0"], [], "150s"), {
+    env: isolated(home),
+    stdout: Bun.file(stdout),
+    stderr: Bun.file(stderr),
+  });
   cleanups.push(async () => {
     first.kill("SIGTERM");
     await first.exited;
-    // Its background daemon, under the tray.
-    const pid = Number(/started the daemon \(pid (\d+)\)/.exec(await new Response(first.stderr).text())?.[1]);
-    if (pid > 0) process.kill(pid, "SIGTERM");
+    stopTray(trayPid(contents(stderr)));
   });
-  // The lock is a symlink to `<host>-<pid>`, which exists nowhere: look at the link itself.
-  await until(
-    "the first process's lock",
-    () => lstatSync(join(data, "electron", "SingletonLock"), { throwIfNoEntry: false }) !== undefined,
-    60_000,
-  );
-  const second = await desktop(home, { OMFP_SMOKE: "local" }, args);
-  expect(second.stderr).toMatch(/the window opened in the omfp desktop process of .* \(pid \d+\)/);
-  expect(readyState(second).ready).toBe(true);
-  expect(first.exitCode).toBeNull();
+
+  try {
+    const listen = await until("the daemon's address", () => readyAddress(data));
+    const pid = await reportedWindow(data, listen);
+    const second = await desktop(home, { OMFP_SMOKE: "local" }, [...args, listen]);
+    expect(second.stderr).toContain(`the window opened in the omfp desktop process of ${data} (pid ${pid})`);
+    const state = readyState(second);
+    expect(state.ready).toBe(true);
+    expect(state.desktop).toMatchObject({ pid, title: "omfp · 2" });
+    expect(first.exitCode).toBeNull();
+  } catch (error) {
+    throw new Error(diagnostics(data, `${String(error)}\nFirst desktop:\n${contents(stdout)}\n${contents(stderr)}`), {
+      cause: error,
+    });
+  }
 }, 180_000);
 
-async function freePort(): Promise<number> {
-  const server = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-  const { port } = server;
-  server.stop(true);
-  return port;
+/** A lock alone is not a ready primary. Wait for its actual renderer to connect and report its desktop identity. */
+async function reportedWindow(data: string, listen: string): Promise<number> {
+  const client = connect({
+    connector: webSocketConnector(`ws://${listen}/api/ws`),
+    client: "omfp/desktop-test",
+    token: readToken(data),
+  });
+  const deadline = setTimeout(() => client.close(), 30_000);
+  try {
+    return await until("the first window to report to the daemon", async () => {
+      const { windows } = await client.call("windows.list", {});
+      return windows.find((window) => window.client === "omfp/web" && window.desktop?.title === "omfp · 1")?.desktop
+        ?.pid;
+    });
+  } finally {
+    clearTimeout(deadline);
+    client.close();
+  }
 }
 
 const PORTAL_PATH = "/org/freedesktop/portal/desktop";
@@ -205,7 +239,7 @@ async function schemeOn(bus: PrivateBus, expected: string): Promise<unknown> {
   const output = await desktop(
     home,
     { OMFP_SMOKE: "1", OMFP_SMOKE_SCHEME: expected, DBUS_SESSION_BUS_ADDRESS: bus.address },
-    ["--data-dir", join(home, "data"), "--", "--web", WEB, "--home", join(home, "workspaces")],
+    ["--web", WEB, "--home", join(home, "workspaces")],
   );
   return readyState(output).scheme;
 }

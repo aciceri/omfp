@@ -9,6 +9,20 @@ const DOCS = "./docs/";
 const INSTALL = "./docs/humans/install/";
 const FIRST_RUN = "./docs/humans/first-run/";
 const HOW_IT_WORKS = "./docs/humans/architecture/";
+const FLAVOR = "./docs/humans/flavor/";
+const DEMO_INIT = `import type { Context } from "@omfp/daemon/workspace";
+
+export default (ctx: Context) => {
+  ctx.widgets.define("review", "./review.tsx");
+  ctx.views.define("pr-review", {
+    title: "PR review",
+    layout: ["row", {},
+      ["col", {}, "omfp:header",
+        ["tabs", { id: "main" }, "omfp:chat"]],
+      "review",
+    ],
+  });
+};`;
 
 type Scheme = "dark" | "light";
 
@@ -79,14 +93,14 @@ const SHOWCASE_SLIDES = [
   },
   {
     src: "./carousel/04-homelab.webp",
-    title: "Run the homelab",
-    description: "Metrics, alerts and a live NixOS deploy, with the agent rolling the kernel bump across the fleet.",
+    title: "Track a deploy",
+    description: "A custom view puts host metrics, alerts and the rollout status next to the conversation.",
     alt: "An observatory of a NixOS fleet and a running deploy, beside the agent's rollout report.",
   },
   {
     src: "./carousel/05-messages.webp",
-    title: "Every chat in one place",
-    description: "Bridged chats from every network; the agent reads a group and drafts the reply you asked for.",
+    title: "Draft a reply",
+    description: "A custom messaging widget shows the group chat beside the agent's draft reply.",
     alt: "A messaging widget with a group chat and the chat list, beside the agent's drafted reply.",
   },
   {
@@ -97,8 +111,8 @@ const SHOWCASE_SLIDES = [
   },
   {
     src: "./carousel/07-github-inbox.webp",
-    title: "An inbox for maintainers",
-    description: "Your pull requests, review requests and mentions on nixpkgs, and a nixpkgs-review report.",
+    title: "Triage a GitHub inbox",
+    description: "A custom inbox lists pull requests, review requests and mentions beside the agent’s report.",
     alt: "A GitHub inbox of nixpkgs pull requests and mentions, beside the agent's nixpkgs-review report.",
   },
   {
@@ -164,7 +178,10 @@ function Showcase() {
     >
       <header className="site-showcase__head">
         <h2 id="showcase-title">Example workspaces</h2>
-        <p className="site-hero__note">Custom views running in omfp with sample data and scripted agent replies.</p>
+        <p className="site-hero__note">
+          Custom workspaces recorded on omfp 0.4 with sample data and scripted replies. The integrations shown are not
+          part of the default setup.
+        </p>
       </header>
 
       <fieldset
@@ -239,23 +256,23 @@ function Showcase() {
 const FEATURES = [
   {
     icon: "folder-git-2" as const,
-    title: "Keep the workflow in the repo",
-    body: "A workspace is a directory. Views, tools and scheduled jobs can live in ordinary files next to your code. Keep them in Git if you want to share them.",
+    title: "Schedule the routine work",
+    body: "Run a shell command or start a thread on a schedule. The daemon keeps a history of each job, even when no window is open.",
   },
   {
     icon: "panel-right" as const,
-    title: "Replace the defaults",
-    body: "The default flavor gives you a layout, React widgets and keybindings. Change a single panel or replace the whole flavor.",
+    title: "Start with a chat and a canvas",
+    body: "The default view has a chat and a side panel. Ask an agent to fill it, or open a ready-made widget for Git changes, a terminal, or jobs.",
   },
   {
     icon: "globe" as const,
     title: "Close the window, not the session",
-    body: "The local daemon keeps threads and jobs running when you close the browser or desktop app.",
+    body: "Threads and jobs keep running when you close the browser or desktop app. Reopen the window to pick up where you left off.",
   },
   {
     icon: "command" as const,
-    title: "Mouse-friendly. Keyboard-first.",
-    body: "The default widgets work well with a mouse, but every surface is designed for serious keyboard use. The default interaction model borrows from modal editors such as Helix and Vim.",
+    title: "Change the defaults",
+    body: "The default flavor is a plugin. Keep the widgets and keybindings you want, replace parts of the layout, or start with just the core.",
   },
 ];
 
@@ -300,7 +317,7 @@ export function Site() {
               <ActionLink href={DEMO}>Watch the demo</ActionLink>
             </div>
             <p className="site-hero__note">
-              <a href={FIRST_RUN}>First run</a>
+              Pi is included. <a href={FIRST_RUN}>Set up your first workspace</a>.
             </p>
           </div>
           <Screenshot scheme={scheme} />
@@ -334,31 +351,20 @@ export function Site() {
         </section>
 
         <section className="site-section site-interface" id="interface" aria-labelledby="interface-title">
-          <div className="site-interface__demo">
-            <div className="site-interface__command">▸ “Add a release panel with checks and deploy.”</div>
-            <Card title="╭─ release / v0.1.0" tone="success">
-              <div className="site-check">
-                <span>●</span> Linux package <strong>passed</strong>
-              </div>
-              <div className="site-check">
-                <span>●</span> macOS package <strong>passed</strong>
-              </div>
-              <div className="site-check">
-                <span>●</span> contract suite <strong>passed</strong>
-              </div>
-              <div className="site-deploy">
-                deploy production <span>enter</span>
-              </div>
-            </Card>
-          </div>
+          <figure className="site-interface__demo">
+            <figcaption className="site-kicker">.omfp/init.ts</figcaption>
+            <pre>
+              <code>{DEMO_INIT}</code>
+            </pre>
+          </figure>
           <div className="site-section__copy">
-            <p className="site-kicker">emacs philosophy at heart</p>
-            <h2 id="interface-title">Change the tool from inside the tool.</h2>
+            <h2 id="interface-title">Keep the panel for next time</h2>
             <p>
-              The agent can mount a panel while you work. To keep it, save the React widget and its actions in your
-              workspace and load them from <code>.omfp/init.ts</code>. No app rebuild.
+              An agent can mount a panel while you work. If you want it to stick around, save the widget and its actions
+              in your workspace and load them from <code>.omfp/init.ts</code>. This example adds a review view next to
+              the default one, with <code>review.tsx</code> beside the chat.
             </p>
-            <ActionLink href={HOW_IT_WORKS}>See how it works</ActionLink>
+            <ActionLink href={FLAVOR}>Customize the default flavor</ActionLink>
           </div>
         </section>
 

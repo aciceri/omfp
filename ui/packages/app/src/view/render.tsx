@@ -21,16 +21,7 @@ import {
 } from "react";
 import { focusPane, shownPanes, TAB_STEP_EVENT } from "../keymap/panes.ts";
 import { closeOpened, useWorkspaceFolder } from "../sdk/files.ts";
-import {
-  type FileTabsState,
-  fileName,
-  fileTabId,
-  REVEAL_WIDGET,
-  useFileTabs,
-  useHost,
-  useWindowState,
-  widgetTabId,
-} from "../sdk/index.ts";
+import { type FileTabsState, REVEAL_WIDGET, useFileTabs, useHost, useWindowState, widgetTabId } from "../sdk/index.ts";
 import { sameJson } from "../sdk/json.ts";
 import { HIDDEN_TABS } from "../sdk/keys.ts";
 import { useChosenTab } from "../sdk/tab-choices.ts";
@@ -45,8 +36,6 @@ import {
   chatCell,
   childKeys,
   containsReveal,
-  FILE_WIDGET,
-  fileProps,
   holdsChat,
   keysAt,
   type LayoutTree,
@@ -56,6 +45,7 @@ import {
   tabsHold,
   widgetsIn,
 } from "./layout.ts";
+import { type OpenedTab, openedFileTab, renderOpenedPanel, renderOpenedTab } from "./opened-tab.tsx";
 import type { WidgetRegistry } from "./resolve.ts";
 import { isSideSlot, SIDE_COLLAPSED, sideKey, withSide } from "./side.ts";
 import { effectiveSizes, PANE_SIZES, sizesKey, withSizes } from "./sizes.ts";
@@ -409,31 +399,12 @@ export function useTabSteps(
   }, [anchor, selected]);
 }
 
-/** A tab the `main` slot opened: a file (`omfp:file`) or a widget a reveal opened there (UI-373). */
-interface OpenedTab {
-  readonly id: string;
-  readonly kind: "file" | "widget";
-  readonly title: string;
-  readonly tooltip: string;
-  readonly reference: string;
-  readonly props: Readonly<Record<string, unknown>>;
-  readonly file: string | undefined;
-}
-
 /** This window's open files of the workspace, then the widgets reveals opened in the `main` slot. A widget tab has no
  * props but the `instance` its reveal asked for (UI-1105): without one its instance (useStored, AGT-018) is its
  * reference, as a view node without `instance`. */
 function openedTabs(files: FileTabsState): OpenedTab[] {
   return [
-    ...files.tabs.map((tab) => ({
-      id: fileTabId(tab.path),
-      kind: "file" as const,
-      title: fileName(tab.path),
-      tooltip: tab.path,
-      reference: FILE_WIDGET,
-      props: fileProps(tab),
-      file: tab.path,
-    })),
+    ...files.tabs.map(openedFileTab),
     ...files.widgets.map(({ reference, instance }) => ({
       id: widgetTabId(reference, instance),
       kind: "widget" as const,
@@ -632,17 +603,7 @@ function TabsNode({
                 </Tab>
               );
             }),
-            ...opened.map((tab) => (
-              <Tab key={tab.id} id={tab.id} data-testid={`${tab.kind}-tab`} data-tab={tab.id} data-file={tab.file}>
-                <ClosableTabLabel
-                  id={tab.id}
-                  title={tab.title}
-                  tooltip={tab.tooltip}
-                  kind={tab.kind}
-                  onClose={closeTab}
-                />
-              </Tab>
-            )),
+            ...opened.map((tab) => renderOpenedTab(tab, closeTab)),
           ]}
         </TabList>
         {hiddenHere.length > 0 && (
@@ -664,20 +625,7 @@ function TabsNode({
           <Node tree={child} path={at} scope={scope} />
         </TabPanel>
       ))}
-      {opened.map((tab) => (
-        <TabPanel key={tab.id} id={tab.id} className="omfp-view__panel" keepMounted>
-          <div className="omfp-view__item omfp-focus-inset" tabIndex={-1}>
-            <WidgetSlot
-              reference={tab.reference}
-              props={tab.props}
-              path={tab.id}
-              workspaceId={scope.workspaceId}
-              views={scope.views}
-              registry={scope.registry}
-            />
-          </div>
-        </TabPanel>
-      ))}
+      {opened.map((tab) => renderOpenedPanel(tab, scope, "omfp-view__panel"))}
     </Tabs>
   );
 }

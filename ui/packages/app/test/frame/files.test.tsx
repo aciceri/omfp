@@ -326,6 +326,36 @@ describe("file tabs in the main slot", () => {
     expect(screen.queryByTestId("floating-file")).toBeNull();
   });
 
+  // spec: UI-095, UI-365, UI-366, UI-401
+  test("floating tabs step and focus the file pane; Delete and middle click close the targeted tab", () => {
+    const test = setup({
+      manifest: { default: "plain", views: { plain: { layout: ["row", {}, "omfp:chat"] } } },
+    });
+    act(() => openFile(test.host, "a.rs"));
+    act(() => openFile(test.host, "b.rs"));
+    act(() => openFile(test.host, "c.rs"));
+    const tab = (path: string) => {
+      const found = screen.getAllByTestId("floating-file-tab").find((item) => item.dataset.file === path);
+      if (found === undefined) throw new Error(`Missing tab ${path}`);
+      return found;
+    };
+    act(() => tab("c.rs").focus());
+    press("g");
+    press("t");
+    expect(shownFile()).toMatchObject({ path: "a.rs" });
+    expect(document.activeElement?.classList.contains("omfp-view__item")).toBe(true);
+    expect(document.activeElement?.querySelector('[data-testid="stub-file"]')?.textContent).toContain("a.rs");
+    expect(screen.getAllByTestId("stub-file")).toHaveLength(3);
+
+    act(() => tab("b.rs").focus());
+    press("Delete");
+    expect(test.host.window.get(OPEN_FILES).w1?.tabs.map(({ path }) => path)).toEqual(["a.rs", "c.rs"]);
+    expect(shownFile()).toMatchObject({ path: "a.rs" });
+    expect(fireEvent.mouseDown(tab("a.rs"), { button: 1 })).toBe(false);
+    fireEvent(tab("a.rs"), new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+    expect(shownFile()).toMatchObject({ path: "c.rs" });
+  });
+
   // spec: UI-115
   test("the floating panel moves, resizes and minimises, and keeps that in this window", async () => {
     const test = setup({

@@ -19,6 +19,7 @@ import type {
   ViewSpec,
 } from "../contracts.ts";
 import type { AgentReader } from "./readers.ts";
+import type { SearchProvider } from "./search-providers.ts";
 import type { DeclaredSettings } from "./settings.ts";
 import type { AgentTool } from "./tools.ts";
 import type { AgentUri } from "./uris.ts";
@@ -152,6 +153,7 @@ export class Declarations {
   readonly toolHooks: Stacks<ToolHook>;
   readonly mcp: Stacks<Record<string, unknown>>;
   readonly tools: Stacks<AgentTool>;
+  readonly searchProviders: Stacks<SearchProvider>;
   readonly uris: Stacks<AgentUri>;
   readonly readers: Stacks<AgentReader>;
   readonly settings: Stacks<DeclaredSettings>;
@@ -174,6 +176,7 @@ export class Declarations {
     this.toolHooks = new Stacks(changed);
     this.mcp = new Stacks(changed);
     this.tools = new Stacks(changed);
+    this.searchProviders = new Stacks(changed);
     this.uris = new Stacks(changed);
     this.readers = new Stacks(changed);
     this.settings = new Stacks(changed);
@@ -204,6 +207,7 @@ export class Declarations {
       toolHooks: this.toolHooks.live().map(([, { origin }]) => ({ origin })),
       mcp: this.mcp.sorted().map(([name, { value, origin }]) => ({ name, config: value, origin })),
       tools: this.tools.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
+      searchProviders: this.searchProviders.ordered().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       uris: this.uris.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       readers: this.readers.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),

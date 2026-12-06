@@ -29,6 +29,7 @@ const endpoint = serveHost<WorkspaceInit>(async (endpoint, init): Promise<Worksp
     tools: [],
     uris: [],
     readers: [],
+    searchProviders: [],
     settings: [],
     errors: [],
   };

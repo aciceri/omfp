@@ -23,6 +23,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- `web_search` works across thread models: it tries hosted search with configured credentials, then providers
+  declared with `ctx.agents.searchProvider`. Results name the provider that answered.
 - File search honors Git's file inventory in nested repositories, and file tabs use the working tree's real folder
   name rather than a workspace link's name. `omfp:changes` discovers roots up to six levels deep; its `repo` prop
   takes a workspace-relative path (use `.` instead of the workspace folder's name for its own repository).

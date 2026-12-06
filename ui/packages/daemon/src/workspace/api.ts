@@ -11,7 +11,8 @@
  *   `ctx.shell.slot(name, ref)`: declarations windows and agents read from the workspace's registry;
  *   `ctx.agents.context({ prompt }, name)` adds a named prompt before the unnamed context (AGT-511);
  * - `ctx.agents.tool({ name, label?, description, parameters, readOnly?, run })`: a tool the workspace's agents call,
- *   run in the workspace host (`AgentToolDefinition`); `ctx.agents.uri(scheme, { description, read, list? })`: a URI
+ *   run in the workspace host (`AgentToolDefinition`); `ctx.agents.searchProvider(name, { description?, search })`:
+ *   a fallback provider for `web_search` (`SearchProviderDefinition`); `ctx.agents.uri(scheme, { description, read, list? })`: a URI
  *   scheme their `read` takes, read in the workspace host (`AgentUriDefinition`, omfp://docs/uris);
  *   `ctx.agents.reader({ name, description, extensions, read })`: a reader of local files their `read` takes by
  *   extension, `<file>:<selector>` naming something inside, read in the workspace host (`AgentReaderDefinition`,
@@ -60,6 +61,7 @@ export type {
   FollowedThread,
   LayoutNode,
   MethodCaller,
+  SearchProviderResult,
   ToolCall,
   ToolContent,
   ToolDecision,
@@ -71,6 +73,7 @@ export { RpcFailure } from "../rpc.ts";
 export type { TelemetryProtocol, TelemetrySettings, TelemetrySignal } from "../telemetry/config.ts";
 export type { AgentReaderDefinition, FileReadCall, ReaderAnswer } from "./readers.ts";
 export type { JobRunContext, JobRunFunction, MethodHandler, ToolHook } from "./registry.ts";
+export type { SearchProviderCall, SearchProviderDefinition } from "./search-providers.ts";
 export {
   AgentsService,
   AuthService,

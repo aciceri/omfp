@@ -1,15 +1,24 @@
 // `web_search`: the search through Anthropic's server tool against a loopback Anthropic Messages server (the request
-// it sends, the answer, sources and citations it reads from the stream), and the tool in a real thread host, whose
-// faux model cannot search, in omp's result shape that the app's web search card reads.
+// it sends and the results it reads from the stream), provider selection with faux models, and the empty chain
+// in a real thread host. The result still uses the shape that the app's web search card reads.
 
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
 import { toolCard } from "../../../app/src/vm/tool.ts";
-import { SEARCH_TOOL, searchText, webSearch } from "../../src/pi/features/web-search.ts";
+import type { SearchProviderOutcome } from "../../src/contracts.ts";
+import { DeclaredSearchMethods } from "../../src/features/declared-search.ts";
+import {
+  SEARCH_TOOL,
+  searchText,
+  searchWithProviders,
+  webSearch,
+  webSearchFeature,
+} from "../../src/pi/features/web-search.ts";
 import { thread, useSandbox } from "./support.ts";
 
 const sandbox = useSandbox();
@@ -106,7 +115,7 @@ function searchReply(model: string): string {
 }
 
 /** A model runtime whose `loop` provider speaks Anthropic Messages to a loopback server; `requests` gets the bodies. */
-async function loopbackRuntime() {
+async function loopbackRuntime(reply = searchReply, provider = "loop") {
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -114,7 +123,7 @@ async function loopbackRuntime() {
     async fetch(request) {
       const body = (await request.json()) as Record<string, unknown>;
       requests.push(body);
-      return new Response(searchReply(String(body.model)), { headers: { "content-type": "text/event-stream" } });
+      return new Response(reply(String(body.model)), { headers: { "content-type": "text/event-stream" } });
     },
   });
   const dir = mkdtempSync(join(tmpdir(), "omfp-search-"));
@@ -127,23 +136,26 @@ async function loopbackRuntime() {
     modelsPath: null,
     refreshOnCreate: false,
   });
-  runtime.registerProvider("loop", {
+  const modelId = provider === "anthropic" ? "faux-haiku" : "loop-claude";
+  const modelDefinition = {
+    id: modelId,
+    name: "Loop Claude",
+    reasoning: false,
+    input: ["text" as const],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 200_000,
+    maxTokens: 8_192,
+  };
+  runtime.registerProvider(provider, {
     baseUrl: `http://127.0.0.1:${server.port}`,
     api: "anthropic-messages",
     apiKey: "test-key",
     models: [
-      {
-        id: "loop-claude",
-        name: "Loop Claude",
-        reasoning: false,
-        input: ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 200_000,
-        maxTokens: 8_192,
-      },
+      { ...modelDefinition, id: "faux-large", cost: { ...modelDefinition.cost, input: 3, output: 15 } },
+      modelDefinition,
     ],
   });
-  const model = runtime.getModel("loop", "loop-claude");
+  const model = runtime.getModel(provider, modelId);
   if (model === undefined) throw new Error("the loop model is not registered");
   return { runtime, model, requests };
 }
@@ -157,7 +169,7 @@ test("a search asks the model with Anthropic's web search tool and reads the ans
   expect(requests[0]?.tools).toEqual([SEARCH_TOOL]);
   expect(requests[0]?.messages).toMatchObject([{ role: "user", content: [{ type: "text", text: "bun 1.4" }] }]);
   expect(response).toEqual({
-    provider: "anthropic",
+    provider: "loop",
     answer: "Bun 1.4 is out.",
     sources: [
       { title: "Bun 1.4", url: URL_A, publishedDate: "2 days ago", snippet: "Bun v1.4 is here." },
@@ -177,6 +189,8 @@ test("a search asks the model with Anthropic's web search tool and reads the ans
       `[2] Releases\n    ${URL_B}`,
       "",
       "Searched: bun 1.4 release",
+      "",
+      "Served by: loop/loop-claude.",
     ].join("\n"),
   );
   // The app's web search card lists the sources.
@@ -203,20 +217,123 @@ test("a search asks the model with Anthropic's web search tool and reads the ans
   });
 });
 
+async function fauxSearch(outcome: SearchProviderOutcome) {
+  // The fake worker inherits the environment; never allow an ambient Anthropic credential to reach it.
+  const credentials = Object.entries(process.env).filter(([name]) => name.startsWith("ANTHROPIC_"));
+  for (const [name] of credentials) delete process.env[name];
+  try {
+    const host = await thread(sandbox.init(), (method, params) => {
+      if (method !== DeclaredSearchMethods.run) return null;
+      expect(params).toEqual({ query: "bun 1.4", toolCallId: "call_search" });
+      return outcome;
+    });
+    const state = await host.prompt("search");
+    return state.tools.find((candidate) => candidate.tool_name === "web_search");
+  } finally {
+    for (const [name, value] of credentials) {
+      if (value !== undefined) process.env[name] = value;
+    }
+  }
+}
+
 // spec: AGT-405
-test("web_search on a thread whose model cannot search fails saying so", async () => {
-  const host = await thread(sandbox.init());
-  const state = await host.prompt("search");
-  const run = state.tools.find((candidate) => candidate.tool_name === "web_search");
+test("web_search without any usable provider explains how to enable it", async () => {
+  const run = await fauxSearch({ notes: [] });
   expect(run?.status).toBe("failed");
-  expect(isObject(run?.result) ? run.result.details : undefined).toEqual({
-    response: { provider: "none", sources: [] },
-    error: "web_search needs an Anthropic (Claude) model; this thread runs faux/faux-1.",
-  });
-  expect(state.transcript.at(-1)?.message).toMatchObject({
-    role: "assistant",
-    content: [
-      { type: "text", text: "searched: web_search needs an Anthropic (Claude) model; this thread runs faux/faux-1." },
-    ],
-  });
+  const details = isObject(run?.result) ? run.result.details : undefined;
+  expect(details).toHaveProperty("response", { provider: "none", sources: [] });
+  const message = isObject(details) ? details.error : undefined;
+  expect(message).toContain("Log in to Anthropic");
+  expect(message).toContain("ctx.agents.searchProvider");
 }, 20_000);
+
+// spec: AGT-524, AGT-525, DMN-1460
+test("the built-in tool sends the query to the workspace and displays the declared provider's sources", async () => {
+  const result = { answer: "Example answer", sources: [{ title: "Index", url: URL_A }] };
+  const run = await fauxSearch({ provider: "index", result, notes: ["first-engine: search failed"] });
+  expect(run?.status).toBe("succeeded");
+  const details = isObject(run?.result) ? run.result.details : undefined;
+  expect(details).toEqual({ response: { ...result, provider: "index" } });
+  expect(JSON.stringify(run?.result)).toContain("Served by: index");
+  expect(JSON.stringify(run?.result)).toContain("first-engine: search failed");
+}, 20_000);
+
+const noDeclared = async () => ({ notes: [] });
+
+function nonHosted(model: Model<Api>): Model<Api> {
+  return { ...model, api: "openai-completions", provider: "faux", id: "faux-1" };
+}
+
+// spec: AGT-524
+test("the thread's hosted model wins without consulting other candidates", async () => {
+  const { runtime, model, requests } = await loopbackRuntime();
+  const result = await searchWithProviders(
+    {
+      complete: runtime.complete.bind(runtime),
+      getAvailableOfType: async () => {
+        throw new Error("unneeded");
+      },
+    },
+    model,
+    "query",
+    async () => {
+      throw new Error("unneeded");
+    },
+  );
+  expect(result).toMatchObject({ response: { provider: "loop", model: "loop-claude" }, notes: [] });
+  expect(requests.map(({ model }) => model)).toEqual(["loop-claude"]);
+});
+
+// spec: AGT-524, AGT-525
+test("another model uses the configured Anthropic provider's small catalog model", async () => {
+  const { runtime, model, requests } = await loopbackRuntime(searchReply, "anthropic");
+  const result = await searchWithProviders(new ModelRegistry(runtime), nonHosted(model), "query", noDeclared);
+  expect(result.response).toMatchObject({ provider: "anthropic", model: "faux-haiku" });
+  if (result.response === undefined) throw new Error(result.notes.join("; "));
+  expect(searchText(result.response, result.notes)).toContain("anthropic/faux-haiku");
+  expect(searchText(result.response, result.notes)).toContain("faux/faux-1");
+  expect(requests.map(({ model }) => model)).toEqual(["faux-haiku"]);
+});
+
+// spec: AGT-524, AGT-525
+test("a hosted reply without evidence of search falls through to a declared engine", async () => {
+  const { runtime, model } = await loopbackRuntime((id) =>
+    searchReply(id)
+      .split("\n\n")
+      .filter((event) => {
+        const serialized = event.slice(event.indexOf("data: ") + 6);
+        if (!serialized || !event.includes("content_block")) return true;
+        return JSON.parse(serialized).index === 2;
+      })
+      .join("\n\n"),
+  );
+  const result = await searchWithProviders(
+    { complete: runtime.complete.bind(runtime), getAvailableOfType: async () => [] },
+    model,
+    "query",
+    async () => ({ provider: "index", result: { sources: [{ title: "Index", url: URL_A }] }, notes: [] }),
+  );
+  expect(result.response).toEqual({ provider: "index", sources: [{ title: "Index", url: URL_A }] });
+  expect(result.notes.join(" ")).toContain("loop/loop-claude");
+});
+
+// spec: AGT-525
+test("the registered description is model-independent", async () => {
+  const { model } = await loopbackRuntime();
+  const threadModel = nonHosted(model);
+  const describe = (threadModel: Model<Api>) => {
+    let description: string | undefined;
+    webSearchFeature.extension?.(
+      {
+        registerTool: (tool: { description: string }) => {
+          description = tool.description;
+        },
+      } as never,
+      { session: () => ({ model: threadModel }) } as never,
+    );
+    return description;
+  };
+  expect(describe(model)).toBeString();
+  expect(describe(model)).toBe(describe(threadModel));
+  expect(describe(model)).not.toMatch(/Anthropic|model/i);
+});

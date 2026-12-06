@@ -23,6 +23,7 @@ import {
   type JobStop,
   type MethodCall,
   type ReadCancel,
+  type SearchProviderRun,
   type ThreadEventOf,
   type ToolCall,
   type ToolCancel,
@@ -40,6 +41,7 @@ import { InitFiles } from "../workspace/init-files.ts";
 import { Loader } from "../workspace/loader.ts";
 import { Declarations, Origins } from "../workspace/registry.ts";
 import { decideTool, JobRuns } from "../workspace/runs.ts";
+import { SearchProviderRuns } from "../workspace/search-providers.ts";
 import { emitAgentCall, emitLifecycle, emitStopping, provideServices } from "../workspace/services.ts";
 import { readOnlyCall, ToolRuns } from "../workspace/tools.ts";
 import { DeclaredReads } from "../workspace/uris.ts";
@@ -71,6 +73,7 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   );
   const tools = new ToolRuns(declarations, (update) => endpoint.notify(WorkspaceNotices.toolUpdate, update));
   const reads = new DeclaredReads(declarations);
+  const searches = new SearchProviderRuns(declarations);
   const files = [...(init.userInit === undefined ? [] : [init.userInit]), join(init.path, ".omfp", "init.ts")];
   const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), declarations, files);
 
@@ -91,6 +94,8 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.handle(WorkspaceMethods.uriRead, (params) => reads.uri(params as UriRead));
   endpoint.handle(WorkspaceMethods.fileRead, (params) => reads.file(params as FileRead));
   endpoint.handle(WorkspaceMethods.readCancel, (params) => reads.cancel(params as ReadCancel));
+  endpoint.handle(WorkspaceMethods.searchRun, (params) => searches.run(params as SearchProviderRun));
+  endpoint.handle(WorkspaceMethods.searchCancel, (params) => searches.cancel((params as { runId: string }).runId));
   endpoint.handle(WorkspaceMethods.stopping, () => emitStopping(root));
 
   return initFiles.load();

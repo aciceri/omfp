@@ -42,7 +42,7 @@ export function useSandbox(): { init(): ThreadInit } {
 }
 
 /** A started thread host whose events are collected; `prompt` resolves with the state once that run settled. */
-export async function thread(init: ThreadInit) {
+export async function thread(init: ThreadInit, callKernel?: (method: string, params: unknown) => unknown) {
   const events: ThreadEvent[] = [];
   let settled = Promise.withResolvers<void>();
   const host = new Host(
@@ -59,7 +59,7 @@ export async function thread(init: ThreadInit) {
       attach(endpoint) {
         endpoint.handle(KernelMethodsForThreads.eval, () => ({ output: "" }));
         endpoint.handle(KernelMethodsForThreads.call, (params) => {
-          const { method } = params as KernelCall;
+          const { method, params: args } = params as KernelCall;
           if (method === AgentMethods.context) {
             return {
               threadId: init.threadId,
@@ -68,7 +68,7 @@ export async function thread(init: ThreadInit) {
             } satisfies AgentContext;
           }
           if (method === DECIDE_METHOD) return { mode: "yolo", decision: "allow" } satisfies ApprovalDecision;
-          return null;
+          return callKernel?.(method, args) ?? null;
         });
         endpoint.onNotice(ThreadNotices.event, (payload) => {
           const event = payload as ThreadEvent;

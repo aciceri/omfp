@@ -49,7 +49,7 @@ function SearchInput({
         return {
           id: file.path,
           title: file.path.slice(slash + 1),
-          description: `${file.repo ?? text.workspaceFolder} · ${slash < 0 ? "." : file.path.slice(0, slash)}`,
+          description: `${file.root ?? text.workspaceFolder} · ${slash < 0 ? "." : file.path.slice(0, slash)}`,
         };
       })}
       search={setQuery}

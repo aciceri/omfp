@@ -613,7 +613,7 @@ export const shell = {
     outside: "Outside the workspace: this file can be read here, not edited.",
     binary: (size: string) => `Binary file (${size}), not shown.`,
     imageLabel: (path: string) => `Image ${path}`,
-    headImage: (path: string) => `${path} at HEAD`,
+    baseImage: (path: string) => `${path} at base`,
     slider: "Slider",
     /** The image viewer (UI-548..UI-555). */
     image: {
@@ -623,9 +623,9 @@ export const shell = {
       actualSize: "100%",
       toolbar: "Zoom",
       failed: "This window cannot show this image.",
-      before: "HEAD",
+      before: "Base revision",
       after: "Working copy",
-      slider: "HEAD | working copy",
+      slider: "Base revision | working copy",
     },
     cannotPlay: (kind: "video" | "audio", size: string) => `This window cannot play this ${kind} file (${size}).`,
     playerLabel: (kind: "video" | "audio", path: string) => `${kind === "video" ? "Video" : "Audio"} ${path}`,
@@ -642,8 +642,8 @@ export const shell = {
       toolbar: "Zoom and pages",
       pages: "Pages",
     },
-    noRepository: "Not in a repository: there is no HEAD to compare with.",
-    newFile: "Not in HEAD yet: every line is new.",
+    noProvider: "No version control provider claims this file.",
+    newFile: "Not in the base revision yet: every line is new.",
     conflict:
       "The file changed on disk since you started editing. Left: the file now; right: your text. Nothing was written.",
     keepEditing: "Keep editing",

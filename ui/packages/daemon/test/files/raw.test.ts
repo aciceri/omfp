@@ -1,5 +1,5 @@
 // The raw files route `<fileBase>/<workspaceId>/<path>` against a real daemon: bytes, types, ranges, validators,
-// inert headers, files outside the folder, `?rev=HEAD`, and the same `404` for every refusal.
+// inert headers, files outside the folder, `?rev=base`, and the same `404` for every refusal.
 
 import { afterEach, expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
@@ -7,8 +7,8 @@ import { join } from "node:path";
 import type { WorkspaceList } from "@omfp/protocol";
 import { sha1 } from "../../src/features/files/files.ts";
 import { contentType, parseRange } from "../../src/features/files/raw.ts";
-import { type RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
-import { hello, repository, writeFiles } from "./support.ts";
+import { type RawSocket, removeDir, resultOf, type TestDaemon } from "../kernel/support.ts";
+import { gitTestDaemon, hello, repository, writeFiles } from "./support.ts";
 
 const running: TestDaemon[] = [];
 const sockets: RawSocket[] = [];
@@ -23,7 +23,7 @@ afterEach(async () => {
 
 /** A daemon whose workspace `alpha` holds the repository `app`; `url(path)` is the raw URL of a file of it. */
 async function setup(): Promise<{ test: TestDaemon; folder: string; base: string; url: (path: string) => string }> {
-  const test = await testDaemon();
+  const test = await gitTestDaemon();
   running.push(test);
   const folder = test.workspaces[0] ?? "";
   repository(join(folder, "app"), { "a.txt": "committed\n" });
@@ -119,28 +119,34 @@ test("ETag and Last-Modified make 304s, If-Range drops a stale range", async () 
   expect([stale.status, await stale.text()]).toEqual([200, "version"]);
 });
 
-// spec: DMN-255
-// spec: DMN-311
-test("?rev=HEAD serves the bytes at HEAD, even of a deleted file, with their SHA-1 as ETag", async () => {
+// spec: DMN-1463
+// spec: DMN-1465
+test("?rev=base serves the bytes at HEAD, even of a deleted file, with their SHA-1 as ETag", async () => {
   const { test, folder, url } = await setup();
   writeFiles(folder, { "app/a.txt": "changed\n" });
-  const head = await fetch(url("app/a.txt?x=1&rev=HEAD"));
+  const head = await fetch(url("app/a.txt?x=1&rev=base"));
   expect([head.status, await head.text()]).toEqual([200, "committed\n"]);
   expect(head.headers.get("etag")).toBe(`"${sha1("committed\n")}"`);
   expect(head.headers.get("accept-ranges")).toBe("none");
   expect(head.headers.get("content-security-policy")).toBe("sandbox");
-  const again = await fetch(url("app/a.txt?rev=HEAD"), { headers: { "if-none-match": `"${sha1("committed\n")}"` } });
+  const again = await fetch(url("app/a.txt?rev=base"), { headers: { "if-none-match": `"${sha1("committed\n")}"` } });
   expect(again.status).toBe(304);
+  const headers = await fetch(url("app/a.txt?rev=base"), { method: "HEAD" });
+  expect([headers.status, headers.headers.get("etag"), await headers.text()]).toEqual([
+    200,
+    `"${sha1("committed\n")}"`,
+    "",
+  ]);
   rmSync(join(folder, "app/a.txt"));
-  expect(await (await fetch(url("app/a.txt?rev=HEAD"))).text()).toBe("committed\n");
+  expect(await (await fetch(url("app/a.txt?rev=base"))).text()).toBe("committed\n");
   writeFiles(folder, { "app/untracked.txt": "u", "notes/plain.txt": "p" });
-  expect((await fetch(url("app/untracked.txt?rev=HEAD"))).status).toBe(404);
-  expect((await fetch(url("notes/plain.txt?rev=HEAD"))).status).toBe(404);
+  expect((await fetch(url("app/untracked.txt?rev=base"))).status).toBe(404);
+  expect((await fetch(url("notes/plain.txt?rev=base"))).status).toBe(404);
   // A file outside the folder, at HEAD of its own working tree.
   const elsewhere = join(test.dir, "elsewhere");
   repository(elsewhere, { "lib.ts": "old\n" });
   writeFileSync(join(elsewhere, "lib.ts"), "new\n");
-  expect(await (await fetch(url(`${elsewhere}/lib.ts?rev=HEAD`))).text()).toBe("old\n");
+  expect(await (await fetch(url(`${elsewhere}/lib.ts?rev=base`))).text()).toBe("old\n");
 });
 
 // spec: DMN-314

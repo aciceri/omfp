@@ -252,7 +252,7 @@ export function PathFields() {
               (candidate) => ({
                 name: candidate.slice(candidate.lastIndexOf("/") + 1),
                 path: candidate,
-                isGitRoot: candidate.endsWith("pmo"),
+                isVcsRoot: candidate.endsWith("pmo"),
               }),
             )
           }

@@ -40,6 +40,7 @@ ctx.plugin(flavor, {
 | `settings` | omfp's own look: `ui.skin: "crush"`, `ui.theme: "synth"` (the core's are `boring` and `graphite`); `threads.autoResume: true`: interrupted turns resume by themselves (the core's is `false`, omfp://docs/settings); `threads.prewarm: 1`: one spare thread worker kept loaded (the core's is off). | |
 | `widgets` | The ready widgets as `omfp:<name>` (omfp://docs/builtins): activity, background, canvas, changes, debug, jobs, mcp, rail, terminal, todos, tree, web, workspace. | `exclude` (names) |
 | `web` | `https://` and `http://` for agents' `read`: a page as Markdown (omfp://docs/uris). | `private`, `timeoutMs`, `maxBytes`, `maxRedirects`, `cacheSize`, `cacheTtlMs`, `userAgent`, `readability` |
+| `git` | A Git provider for file search, base diffs against HEAD, and path completion, plus the `git.roots` workspace method for `omfp:changes`. | |
 | `github` | `pr://` and `issue://` for agents' `read`, through the user's `gh`. | `gh`, `git`, `remotes`, `hosts`, `timeoutMs`, `listLimit` |
 | `readers` | File readers for agents' `read` (omfp://docs/readers), each `false` or its options: `archive` (zip, tar, tar.gz, tar.zst), `sqlite` (read-only), `json` (JSON and JSON Lines through `jq`), `pdf` (text by page), `notebook` (`.ipynb`). | `archive`: `zip`, `tar` (extensions), `maxMemberBytes` (8 MiB), `timeoutMs` (30 s); `sqlite`: `extensions`, `rows` (100), `maxCellChars` (500), `timeoutMs` (10 s); `json`: `jq` (command), `json`, `jsonl` (extensions), `maxOutputBytes` (4 MiB), `timeoutMs` (30 s); `pdf`: `extensions`, `maxBytes` (64 MiB), `maxPages` (100), `timeoutMs` (60 s); `notebook`: `extensions`, `maxBytes` (32 MiB), `maxOutputChars` (2000) |
 | `activity` | The log of what agents did through omfp (`omfp:activity`), as the workspace method `activity.list` (`workspace.call`). | `keep` (entries kept, 10000) |
@@ -54,7 +55,7 @@ is chosen. So does a slot it fills with a module path (`ctx.shell.slot("left", "
 widget `shell.left`.
 
 Each part is also a plugin of its own, for a fork that picks some: `layoutPlugin`, `keysPlugin`, `settingsPlugin`,
-`widgetsPlugin`, `webPlugin`, `githubPlugin`, `readersPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin` and
+`widgetsPlugin`, `webPlugin`, `gitPlugin`, `githubPlugin`, `readersPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin` and
 `longTasksPlugin` (`ctx.plugin(webPlugin, { private: false })`). `web`, `github`, `readers`, `activity`, `predict` and
 `longTasks` load in workspace hosts only (`inject: ["omfp"]`), `live` in the user's own host only (`inject: ["auth"]`); `activity` and
 `predict` keep their data in their `ctx.dataDir` (`<data>/workspaces/<id>/plugins/flavor-activity|flavor-predict/`). The exports `BINDINGS`,

@@ -1,4 +1,4 @@
-// The files methods against a real daemon (fake hosts, port 0, a temporary directory with git repositories):
+// The files methods against a real daemon (port 0, a temporary directory with git repositories):
 // `workspaces.read_file`, `workspaces.write_file`, `workspaces.find_file` and `fs.complete`.
 
 import { afterEach, expect, test } from "bun:test";
@@ -7,8 +7,8 @@ import { join } from "node:path";
 import type { FileCandidates, FileContent, FileWritten, PathCompletions, WorkspaceList } from "@omfp/protocol";
 import { sha1, TEXT_CAP } from "../../src/features/files/files.ts";
 import type { RawSocket } from "../kernel/support.ts";
-import { removeDir, type TestDaemon, testDaemon } from "../kernel/support.ts";
-import { git, hello, repository, writeFiles } from "./support.ts";
+import { removeDir, type TestDaemon } from "../kernel/support.ts";
+import { git, gitTestDaemon, hello, repository, writeFiles } from "./support.ts";
 
 const running: TestDaemon[] = [];
 const sockets: RawSocket[] = [];
@@ -33,7 +33,7 @@ interface Setup {
 
 /** A daemon whose workspace `alpha` holds the git repository `app` and the plain folder `notes`. */
 async function setup(): Promise<Setup> {
-  const test = await testDaemon();
+  const test = await gitTestDaemon();
   running.push(test);
   const folder = test.workspaces[0] ?? "";
   repository(join(folder, "app"), { "src/main.ts": "export const a = 1;\n", "README.md": "# app\n" });
@@ -61,7 +61,7 @@ async function setup(): Promise<Setup> {
   };
 }
 
-// spec: DMN-1443
+// spec: DMN-1461
 test("read_file answers text with its hash, repository and HEAD side; unchanged while the hashes hold", async () => {
   const { folder, call } = await setup();
   writeFileSync(join(folder, "app/src/main.ts"), "export const a = 2;\n");
@@ -72,14 +72,14 @@ test("read_file answers text with its hash, repository and HEAD side; unchanged 
     size: 20,
     hash: sha1("export const a = 2;\n"),
     content: "export const a = 2;\n",
-    repo: "app",
-    head: "export const a = 1;\n",
-    headHash: sha1("export const a = 1;\n"),
+    root: "app",
+    base: "export const a = 1;\n",
+    baseHash: sha1("export const a = 1;\n"),
   });
   const same = await call<FileContent>("workspaces.read_file", {
     path: "app/src/main.ts",
     knownHash: file.hash,
-    knownHeadHash: file.headHash,
+    knownBaseHash: file.baseHash,
   });
   expect(same).toEqual({ path: "app/src/main.ts", kind: "text", size: 20, hash: file.hash, unchanged: true });
   // A commit moves HEAD without touching the file: the known HEAD hash no longer holds.
@@ -87,11 +87,11 @@ test("read_file answers text with its hash, repository and HEAD side; unchanged 
   const committed = await call<FileContent>("workspaces.read_file", {
     path: "app/src/main.ts",
     knownHash: file.hash,
-    knownHeadHash: file.headHash,
+    knownBaseHash: file.baseHash,
   });
   expect(committed.unchanged).toBeUndefined();
-  expect(committed.head).toBe("export const a = 2;\n");
-  // Outside every repository: no repo, no HEAD side.
+  expect(committed.base).toBe("export const a = 2;\n");
+  // Outside every repository: no root, no HEAD side.
   expect(await call<FileContent>("workspaces.read_file", { path: "notes/todo.md" })).toEqual({
     path: "notes/todo.md",
     kind: "text",
@@ -101,7 +101,7 @@ test("read_file answers text with its hash, repository and HEAD side; unchanged 
   });
 });
 
-// spec: DMN-1443
+// spec: DMN-1461
 test("read_file names the physical git root through a workspace link, including nested repositories", async () => {
   const { test, folder, call } = await setup();
   const actual = join(test.dir, "actual");
@@ -109,18 +109,18 @@ test("read_file names the physical git root through a workspace link, including 
   repository(join(actual, "group/child"), { "b.txt": "inner\n" });
   symlinkSync(actual, join(folder, "alias"));
   expect(await call<FileContent>("workspaces.read_file", { path: "alias/a.txt" })).toMatchObject({
-    repo: "actual",
-    head: "outer\n",
+    root: "actual",
+    base: "outer\n",
   });
   expect(await call<FileContent>("workspaces.read_file", { path: "alias/group/child/b.txt" })).toMatchObject({
-    repo: "child",
-    head: "inner\n",
+    root: "child",
+    base: "inner\n",
   });
   const result = await call<FileCandidates>("workspaces.find_file", { query: "a.txt" });
-  expect(result.candidates).toEqual([{ repo: "actual", path: "alias/a.txt", match: "exact", mentioned: false }]);
+  expect(result.candidates).toEqual([{ root: "actual", path: "alias/a.txt", match: "exact", mentioned: false }]);
 });
 
-// spec: DMN-1443
+// spec: DMN-1461
 test("read_file reads a relative path in the workspace folder only, refuses folders and the missing", async () => {
   const { failure, call } = await setup();
   expect((await call<FileContent>("workspaces.read_file", { path: "app/src/main.ts" })).path).toBe("app/src/main.ts");
@@ -134,7 +134,7 @@ test("read_file reads a relative path in the workspace folder only, refuses fold
   expect(await failure("workspaces.read_file", { path: "." })).toStartWith("bad_request:");
 });
 
-// spec: DMN-1443
+// spec: DMN-1461
 test("read_file tells images and binaries apart and cuts long text at a line end", async () => {
   const { folder, call } = await setup();
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);
@@ -159,8 +159,8 @@ test("read_file tells images and binaries apart and cuts long text at a line end
 });
 
 // spec: DMN-310
-// spec: DMN-311
-// spec: PRT-195
+// spec: DMN-1465
+// spec: PRT-620
 test("an absolute path outside the folder is read as it is, with the working tree holding it", async () => {
   const { test, call } = await setup();
   const elsewhere = join(test.dir, "elsewhere");
@@ -171,12 +171,12 @@ test("an absolute path outside the folder is read as it is, with the working tre
     path: join(elsewhere, "lib.ts"),
     outside: true,
     content: "new\n",
-    repo: "elsewhere",
-    head: "old\n",
+    root: "elsewhere",
+    base: "old\n",
   });
   writeFileSync(join(test.dir, "plain.txt"), "plain\n");
   const plain = await call<FileContent>("workspaces.read_file", { path: join(test.dir, "plain.txt") });
-  expect([plain.outside, plain.repo, plain.content]).toEqual([true, undefined, "plain\n"]);
+  expect([plain.outside, plain.root, plain.content]).toEqual([true, undefined, "plain\n"]);
   // An absolute path inside the folder is the workspace's file.
   const inside = await call<FileContent>("workspaces.read_file", { path: join(test.workspaces[0] ?? "", "top.txt") });
   expect([inside.path, inside.outside]).toEqual(["top.txt", undefined]);
@@ -247,7 +247,7 @@ test("write_file refuses an absolute path outside the folder before touching the
   expect(existsSync(target)).toBe(false);
 });
 
-// spec: DMN-1444
+// spec: DMN-1462
 test("find_file ranks exact, suffix, basename and fuzzy matches over git and plain folders", async () => {
   const { folder, call } = await setup();
   writeFiles(folder, {
@@ -258,8 +258,8 @@ test("find_file ranks exact, suffix, basename and fuzzy matches over git and pla
   });
   const strict = await call<FileCandidates>("workspaces.find_file", { query: "main.ts" });
   expect(strict.candidates).toEqual([
-    { path: "app/lib/main.ts", repo: "app", match: "basename", mentioned: false },
-    { path: "app/src/main.ts", repo: "app", match: "basename", mentioned: false },
+    { path: "app/lib/main.ts", root: "app", match: "basename", mentioned: false },
+    { path: "app/src/main.ts", root: "app", match: "basename", mentioned: false },
     { path: "notes/deep/main.ts", match: "basename", mentioned: false },
   ]);
   const exact = await call<FileCandidates>("workspaces.find_file", { query: "src/main.ts" });
@@ -293,7 +293,7 @@ test("find_file ranks exact, suffix, basename and fuzzy matches over git and pla
   );
 });
 
-// spec: DMN-1444
+// spec: DMN-1462
 test("find_file uses the innermost tree's inventory, even under an enclosing workspace repo", async () => {
   const { folder, call } = await setup();
   repository(folder, { "group/deep/child/ignored.log": "in the outer index\n", "group/outer.txt": "outer\n" });
@@ -304,7 +304,7 @@ test("find_file uses the innermost tree's inventory, even under an enclosing wor
   const result = await call<FileCandidates>("workspaces.find_file", { query: "", fuzzy: true });
   const relevant = result.candidates
     .filter(({ path }) => path.startsWith("group/"))
-    .map(({ path, repo }) => [path, repo])
+    .map(({ path, root }) => [path, root])
     .sort();
   expect(relevant).toEqual([
     ["group/deep/child/.gitignore", "child"],
@@ -315,7 +315,7 @@ test("find_file uses the innermost tree's inventory, even under an enclosing wor
   ]);
 });
 
-// spec: DMN-1446
+// spec: DMN-1466
 test("git_roots discovers nested repositories and linked worktrees within its depth limit", async () => {
   const { test, folder, call } = await setup();
   repository(folder, { "workspace.txt": "root\n" });
@@ -327,21 +327,21 @@ test("git_roots discovers nested repositories and linked worktrees within its de
   repository(join(test.dir, "external/group/project"), { x: "linked\n" });
   symlinkSync(join(test.dir, "external"), join(folder, "alias"));
   symlinkSync(join(test.dir, "external"), join(folder, "group", "deeper-alias"));
-  expect(await call<{ paths: string[] }>("workspaces.git_roots", {})).toEqual({
+  expect(await call<{ paths: string[] }>("workspace.call", { method: "git.roots" })).toEqual({
     paths: [".", "a/b/c/d/e/f", "alias/group/project", "app", "group/deep/worktree", "group/sub/nested"],
   });
 });
 
-// spec: DMN-021
+// spec: DMN-1464
 test("fs.complete lists child directories, marking git roots, hidden ones only when asked", async () => {
   const { folder, call } = await setup();
   mkdirSync(join(folder, ".hidden2"));
   const children = await call<PathCompletions>("fs.complete", { path: `${folder}/` });
   expect(children.entries).toEqual([
-    { name: "app", path: join(folder, "app"), isGitRoot: true },
-    { name: "linked", path: join(folder, "linked"), isGitRoot: false },
-    { name: "notes", path: join(folder, "notes"), isGitRoot: false },
-    { name: "src", path: join(folder, "src"), isGitRoot: false },
+    { name: "app", path: join(folder, "app"), isVcsRoot: true },
+    { name: "linked", path: join(folder, "linked"), isVcsRoot: false },
+    { name: "notes", path: join(folder, "notes"), isVcsRoot: false },
+    { name: "src", path: join(folder, "src"), isVcsRoot: false },
   ]);
   const prefixed = await call<PathCompletions>("fs.complete", { path: `${folder}/n` });
   expect(prefixed.entries.map(({ name }) => name)).toEqual(["notes"]);

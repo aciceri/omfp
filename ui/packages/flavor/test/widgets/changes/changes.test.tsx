@@ -70,7 +70,7 @@ let current: FileContent = {
   size: 33,
   hash: "h1",
   content: "fn one() {}\nfn two() -> u8 { 2 }\n",
-  repo: "fe",
+  root: "fe",
 };
 
 interface SetupOptions {
@@ -130,7 +130,7 @@ async function setup(options: SetupOptions = {}): Promise<Setup> {
     base.client.viewsEvents(id, { kind: "widget_stored", instance, key, value });
     return {};
   });
-  base.client.answers.set("workspaces.git_roots", (params) => ({
+  base.client.answers.set("workspace.call", (params) => ({
     paths:
       (params as { workspaceId: string }).workspaceId === "w1"
         ? (options.gitRoots ?? [".", ...folders.map(({ name }) => name)])
@@ -358,16 +358,16 @@ describe("omfp:changes", () => {
     expect(fe.querySelectorAll(".omfp-changes__workspace-icon").length).toBe(0);
   });
 
-  // spec: UI-1254, UI-267
+  // spec: UI-1263, UI-267
   test("with a repo prop it runs and lists only that path, without discovery", async () => {
     const test = await setup({ props: { repo: "./area/services/be/" } });
     expect(startsFrom(test, 0)).toEqual([{ workspaceId: "w1", command: statusCommand("area/services/be") }]);
-    expect(test.client.callsTo("workspaces.git_roots")).toEqual([]);
+    expect(test.client.callsTo("workspace.call")).toEqual([]);
     statuses(test, { "area/services/be": clean("main") });
     expect(repoNames()).toEqual(["area/services/be"]);
   });
 
-  // spec: UI-1254
+  // spec: UI-1263
   test("discovered nested repositories have workspace-relative file paths and discovery is refreshed", async () => {
     const paths = ["group/server"];
     const test = await setup({ gitRoots: paths });
@@ -378,9 +378,9 @@ describe("omfp:changes", () => {
     paths.push("group/client");
     await test.user.click(screen.getByTestId("changes-refresh"));
     await settle(test);
-    expect(test.client.callsTo("workspaces.git_roots").map(({ params }) => params)).toEqual([
-      { workspaceId: "w1" },
-      { workspaceId: "w1" },
+    expect(test.client.callsTo("workspace.call").map(({ params }) => params)).toEqual([
+      { workspaceId: "w1", method: "git.roots" },
+      { workspaceId: "w1", method: "git.roots" },
     ]);
     statuses(test, { "group/server": CHANGED, "group/client": CHANGED });
     expect(repoNames()).toEqual(["group/server", "group/client"]);
@@ -423,7 +423,7 @@ describe("omfp:changes", () => {
 
   // spec: UI-080, UI-090
   test("a file the patch does not fit (binary, changed since) shows the highlighted patch", async () => {
-    current = { path: "fe/src/lib.rs", kind: "binary", size: 9, hash: "h2", repo: "fe" };
+    current = { path: "fe/src/lib.rs", kind: "binary", size: 9, hash: "h2", root: "fe" };
     try {
       const test = await setup();
       statuses(test, { ".": [], fe: CHANGED, be: clean("main") });

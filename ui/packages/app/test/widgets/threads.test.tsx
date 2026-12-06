@@ -338,7 +338,7 @@ describe("omfp:threads", () => {
       ...workspace("w9"),
       name: typeof params === "object" && params !== null && "name" in params ? String(params.name) : "workspace",
     }));
-    client.answers.set("fs.complete", () => ({ entries: [{ name: "app", path: "/srv/app", isGitRoot: true }] }));
+    client.answers.set("fs.complete", () => ({ entries: [{ name: "app", path: "/srv/app", isVcsRoot: true }] }));
     expect(screen.queryByTestId("new-workspace-input")).toBeNull();
     await user.click(screen.getByTestId("add-workspace"));
     await user.type(screen.getByTestId("new-workspace-input"), "billing{Enter}");

@@ -143,8 +143,8 @@ const NOTES: FileContent = {
   unchanged: false,
   content: "first",
   truncated: false,
-  repo: null,
-  head: null,
+  root: null,
+  base: null,
 };
 
 function Notes() {

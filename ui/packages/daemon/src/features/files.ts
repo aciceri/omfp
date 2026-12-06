@@ -1,45 +1,92 @@
 /**
- * Files: `workspaces.read_file` (DMN-1443, DMN-310, DMN-311, DMN-315), `workspaces.write_file` (DMN-090, DMN-313),
- * `workspaces.find_file` (DMN-1444, DMN-312; files the given thread's tool cards name rank first),
- * `workspaces.git_roots` (DMN-1446), `fs.complete` (DMN-021) and the raw bytes route
- * `<fileBase>/<workspaceId>/<path>` (DMN-250..DMN-255, DMN-314). The work is in `files/`.
+ * Workspace files: read and write the working copy, delegate provider-aware search, base snapshots and path
+ * completion to the declaring host, and serve raw bytes (DMN-090, DMN-250, DMN-1460..DMN-1465).
  */
 
 import { homedir } from "node:os";
-import type { KernelContext } from "../kernel/context.ts";
+import type { FileCandidates, PathEntry } from "@omfp/protocol";
+import { VcsMethods } from "../contracts.ts";
+import type { KernelContext, Principal } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
+import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
+import type { BaseAnswer, BaseRequest, FindRequest } from "../workspace/vcs-host.ts";
 import { complete } from "./files/complete.ts";
-import { readFile, writeFile } from "./files/files.ts";
+import { type BaseLookup, readFile, writeFile } from "./files/files.ts";
 import { findFile, namedFiles } from "./files/find.ts";
-import { serveRaw } from "./files/raw.ts";
-import { gitRoots } from "./files/trees.ts";
+import { type RawBase, serveRaw } from "./files/raw.ts";
+
+/** Wait for the init declarations before serving a client, but not when init code itself is the caller. */
+async function hasProviders(workspace: WorkspaceRuntime, caller?: Principal): Promise<boolean> {
+  if (caller?.kind !== "workspace" && caller?.kind !== "user" && workspace.host.state !== "running") {
+    await workspace.host.start().catch(() => {});
+  }
+  return workspace.host.state === "running" && workspace.registry.vcs === true;
+}
+
+async function baseIn(workspace: WorkspaceRuntime, params: BaseRequest): Promise<BaseAnswer | undefined> {
+  return (await workspace.callHost(VcsMethods.base, params)) as BaseAnswer | undefined;
+}
+
+async function rawBase(workspace: WorkspaceRuntime, full: string, keep: number): Promise<RawBase | undefined> {
+  if (!(await hasProviders(workspace))) return undefined;
+  const answer = await baseIn(workspace, { full, keep, raw: true });
+  const token = answer?.token;
+  if (answer?.data === undefined || token === undefined) return undefined;
+  const close = () => {
+    void workspace.callHost(VcsMethods.close, token).catch(() => {});
+  };
+  return {
+    ...answer.data,
+    close,
+    stream: () =>
+      new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const chunk = (await workspace.callHost(VcsMethods.pull, token)) as Uint8Array | null;
+            if (chunk === null) controller.close();
+            else controller.enqueue(chunk);
+          } catch (error) {
+            close();
+            controller.error(error);
+          }
+        },
+        cancel: close,
+      }),
+  };
+}
 
 export function install(k: KernelContext): void {
-  const folder = (params: Params) => k.workspaces.require(params.string("workspaceId")).row.path;
+  const workspaceOf = (params: Params) => k.workspaces.require(params.string("workspaceId"));
 
-  k.methods.define("workspaces.read_file", (raw) => {
+  k.methods.define("workspaces.read_file", (raw, { principal }) => {
     const params = new Params("workspaces.read_file", raw);
+    const workspace = workspaceOf(params);
+    const lookup: BaseLookup = async (full, keep) => {
+      if (!(await hasProviders(workspace, principal))) return undefined;
+      return baseIn(workspace, { full, ...(keep === undefined ? {} : { keep }) }).catch(() => undefined);
+    };
     return readFile(
-      folder(params),
+      workspace.row.path,
       params.string("path"),
       params.optionalString("knownHash"),
-      params.optionalString("knownHeadHash"),
+      params.optionalString("knownBaseHash"),
+      lookup,
     );
   });
 
   k.methods.define("workspaces.write_file", (raw) => {
     const params = new Params("workspaces.write_file", raw);
     return writeFile(
-      folder(params),
+      workspaceOf(params).row.path,
       params.string("path"),
       params.string("content"),
       params.optionalString("expectedHash"),
     );
   });
 
-  k.methods.define("workspaces.find_file", async (raw) => {
+  k.methods.define("workspaces.find_file", async (raw, { principal }) => {
     const params = new Params("workspaces.find_file", raw);
-    const path = folder(params);
+    const workspace = workspaceOf(params);
     const threadId = params.optionalString("threadId");
     let mentioned = new Set<string>();
     if (threadId !== undefined) {
@@ -47,18 +94,43 @@ export function install(k: KernelContext): void {
       await thread.hydrate();
       mentioned = namedFiles(thread.state);
     }
-    return findFile(path, params.string("query"), mentioned, params.optionalBoolean("fuzzy") ?? false);
+    const query = params.string("query");
+    const fuzzy = params.optionalBoolean("fuzzy") ?? false;
+    if (await hasProviders(workspace, principal)) {
+      return (await workspace.callHost(VcsMethods.find, {
+        query,
+        fuzzy,
+        mentioned: [...mentioned],
+      } satisfies FindRequest)) as FileCandidates;
+    }
+    return findFile(workspace.row.path, query, mentioned, fuzzy);
   });
 
-  k.methods.define("workspaces.git_roots", async (raw) => {
-    const params = new Params("workspaces.git_roots", raw);
-    return { paths: await gitRoots(folder(params)) };
-  });
-
-  k.methods.define("fs.complete", async (raw) => {
+  k.methods.define("fs.complete", async (raw, { principal }) => {
     const params = new Params("fs.complete", raw);
-    return { entries: await complete(params.string("path"), homedir()) };
+    const path = params.string("path");
+    const workspaceId = params.optionalString("workspaceId");
+    if (workspaceId !== undefined) {
+      const workspace = k.workspaces.require(workspaceId);
+      if (await hasProviders(workspace, principal)) {
+        return { entries: (await workspace.callHost(VcsMethods.complete, path)) as PathEntry[] };
+      }
+    } else {
+      if (principal.kind !== "user" && principal.kind !== "workspace") await k.user.ready();
+      if (k.user.registry.vcs === true) {
+        const entries = await k.user.callHost(VcsMethods.complete, path).catch(() => undefined);
+        if (entries !== undefined) return { entries: entries as PathEntry[] };
+      }
+    }
+    return { entries: await complete(path, homedir()) };
   });
 
-  k.http.route(k.http.fileBase, (request, rest) => serveRaw(request, rest, (id) => k.workspaces.get(id)?.row.path));
+  k.http.route(k.http.fileBase, (request, rest) =>
+    serveRaw(request, rest, (id) => {
+      const workspace = k.workspaces.get(id);
+      return workspace === undefined
+        ? undefined
+        : { folder: workspace.row.path, base: (full, keep) => rawBase(workspace, full, keep) };
+    }),
+  );
 }

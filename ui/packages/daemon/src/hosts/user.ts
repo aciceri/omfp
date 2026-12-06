@@ -30,6 +30,7 @@ import { InitFiles } from "../workspace/init-files.ts";
 import { Loader } from "../workspace/loader.ts";
 import { Declarations, Origins } from "../workspace/registry.ts";
 import { emitAgentCall, emitLifecycle, emitStopping, provideServices } from "../workspace/services.ts";
+import { registerVcsHost } from "../workspace/vcs-host.ts";
 
 serveHost<UserInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   const declarations = new Declarations((registry) => endpoint.notify(WorkspaceNotices.registry, registry));
@@ -49,6 +50,7 @@ serveHost<UserInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.onNotice(HostNotices.lifecycle, (payload) => emitLifecycle(root, payload as HostLifecycle));
   endpoint.onNotice(HostNotices.threadEvent, (payload) => threads.deliver(payload as ThreadEventOf));
   const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), declarations, [init.userInit], false);
+  registerVcsHost(endpoint, declarations);
   endpoint.handle(WorkspaceMethods.call, (params) => {
     const { method, params: args, caller } = params as MethodCall;
     const handler = declarations.method(method);

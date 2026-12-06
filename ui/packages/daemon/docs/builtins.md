@@ -13,7 +13,7 @@ Every window has them. Their sources are at omfp://widgets/builtin: copy one as 
 | `omfp:header` | The thread's title, state, model and cost; running background command count and reported progress. | |
 | `omfp:chat` | Transcript, interactions, queue and composer together. | |
 | `omfp:transcript`, `omfp:interactions`, `omfp:composer` | The chat's parts, alone. | |
-| `omfp:file` | A file: viewed, edited with vim bindings, diffed against `HEAD`; media play, PDFs and images show, Markdown renders, CSV/TSV as a table, JSON/YAML as a tree. | `path`, `line?`, `diff?` |
+| `omfp:file` | A file: viewed, edited with vim bindings, diffed against the provider's base; media play, PDFs and images show, Markdown renders, CSV/TSV as a table, JSON/YAML as a tree. | `path`, `line?`, `diff?` |
 
 ## The default flavor's
 

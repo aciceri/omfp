@@ -34,7 +34,6 @@ export const READS_OWN_THREAD: readonly string[] = [
 export const READS_OWN_WORKSPACE: readonly string[] = [
   "workspaces.read_file",
   "workspaces.find_file",
-  "workspaces.git_roots",
   "workspaces.mcp_servers",
   "workspaces.check",
   "mcp.test",

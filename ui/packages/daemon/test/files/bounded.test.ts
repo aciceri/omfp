@@ -8,10 +8,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
+import { gitProvider } from "../../../flavor/src/git.ts";
 import { complete, MAX_ENTRIES } from "../../src/features/files/complete.ts";
-import { readFile, readHead, sha1, TEXT_CAP } from "../../src/features/files/files.ts";
+import { readFile, sha1, TEXT_CAP } from "../../src/features/files/files.ts";
 import { findFile, MAX_CANDIDATES, NAMED_SCAN, namedFiles } from "../../src/features/files/find.ts";
-import { blobStream } from "../../src/features/files/git.ts";
+import { WorkspaceTreeCache } from "../../src/features/files/trees.ts";
+import { baseFile } from "../../src/workspace/vcs.ts";
 import { CHECK_CONCURRENCY, checkAll, TopN } from "../../src/features/files/select.ts";
 import { repository } from "./support.ts";
 
@@ -62,7 +64,7 @@ test("checkAll checks each item once, at most CHECK_CONCURRENCY at a time, its r
   expect(most).toBe(CHECK_CONCURRENCY);
 });
 
-// spec: DMN-1444
+// spec: DMN-1462
 test("find_file returns the best 50 of many matches, a deleted tracked file replaced by the next one", async () => {
   const ws = folder();
   const files: Record<string, string> = {};
@@ -70,54 +72,55 @@ test("find_file returns the best 50 of many matches, a deleted tracked file repl
   repository(join(ws, "app"), files);
   // Tracked, listed by git, gone from the working tree: never a candidate.
   rmSync(join(ws, "app", "src", "f00.ts"));
-  const found = await findFile(ws, "", new Set(), true);
+  const cache = new WorkspaceTreeCache(() => [gitProvider]);
+  const found = await findFile(ws, "", new Set(), true, cache);
   expect(found.truncated).toBe(true);
   expect(found.candidates).toHaveLength(MAX_CANDIDATES);
   expect(found.candidates[0]?.path).toBe("app/src/f01.ts");
   expect(found.candidates.at(-1)?.path).toBe("app/src/f50.ts");
   // Exactly 50 left after more deletions: none is cut.
   for (let n = 1; n <= 9; n++) rmSync(join(ws, "app", "src", `f0${n}.ts`));
-  const exact = await findFile(ws, "", new Set(), true);
+  const exact = await findFile(ws, "", new Set(), true, cache);
   expect([exact.candidates.length, exact.truncated]).toEqual([50, false]);
   expect(exact.candidates[0]?.path).toBe("app/src/f10.ts");
 });
 
-// spec: DMN-021
+// spec: DMN-1464
 test("fs.complete gives the first 200 directories by name, links to directories counted, files never", async () => {
   const dir = folder();
   for (let n = 0; n < MAX_ENTRIES + 50; n++) mkdirSync(join(dir, `d${String(n).padStart(3, "0")}`));
   for (let n = 0; n < 50; n++) writeFileSync(join(dir, `a-file-${n}`), "");
   symlinkSync(join(dir, "d001"), join(dir, "c-link"));
   symlinkSync(join(dir, "a-file-0"), join(dir, "b-link-to-file"));
-  mkdirSync(join(dir, "d000", ".git"));
-  const entries = await complete(`${dir}/`, undefined);
+  const entries = await complete(`${dir}/`, undefined, async (path) => path === join(dir, "d000"));
   expect(entries).toHaveLength(MAX_ENTRIES);
   expect(entries.slice(0, 3)).toEqual([
-    { name: "c-link", path: join(dir, "c-link"), isGitRoot: false },
-    { name: "d000", path: join(dir, "d000"), isGitRoot: true },
-    { name: "d001", path: join(dir, "d001"), isGitRoot: false },
+    { name: "c-link", path: join(dir, "c-link"), isVcsRoot: false },
+    { name: "d000", path: join(dir, "d000"), isVcsRoot: true },
+    { name: "d001", path: join(dir, "d001"), isVcsRoot: false },
   ]);
   expect(entries.at(-1)?.name).toBe("d198");
 });
 
-// spec: DMN-1443
+// spec: DMN-1461
 test("a HEAD text over the cap is hashed, not shown; the raw HEAD bytes stream whole", async () => {
   const ws = folder();
   const big = `${"x".repeat(1023)}\n`.repeat(TEXT_CAP / 1024 + 1);
   repository(join(ws, "app"), { "big.txt": big });
   writeFileSync(join(ws, "app", "big.txt"), "small now\n");
-  const file = await readFile(ws, "app/big.txt", undefined, undefined);
+  const lookup = (path: string, keep: number | undefined) => baseFile([gitProvider], path, keep);
+  const file = await readFile(ws, "app/big.txt", undefined, undefined, lookup);
   expect(file.content).toBe("small now\n");
-  expect(file.head).toBeUndefined();
-  expect(file.headHash).toBe(sha1(big));
-  const head = await readHead(ws, "app/big.txt", 512);
-  expect(head?.hash).toBe(sha1(big));
-  expect(head?.start.length).toBe(512);
-  const streamed = head === undefined ? "" : await new Response(blobStream(head.blob)).text();
+  expect(file.base).toBeUndefined();
+  expect(file.baseHash).toBe(sha1(big));
+  const snapshot = await lookup(join(ws, "app/big.txt"), 512);
+  expect(snapshot?.data?.hash).toBe(sha1(big));
+  expect(snapshot?.data?.start.length).toBe(512);
+  const streamed = await new Response(snapshot?.blob?.()).text();
   expect(streamed.length).toBe(big.length);
 });
 
-// spec: DMN-1443
+// spec: DMN-1461
 test("one line over the cap is cut at its last whole character, never inside one", async () => {
   const ws = folder();
   // Two-byte characters: the cap ends right after a whole one (all kept); shifted by one byte, inside one (dropped).

@@ -1,4 +1,4 @@
-/** L4: the CodeMirror editor and merge view of the kit (S-13, UI-110, UI-111, UI-114), loaded lazily. */
+/** L4: the CodeMirror editor and merge view of the kit (S-13, UI-110, UI-111, UI-1260), loaded lazily. */
 
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -96,7 +96,7 @@ describe("CodeEditor", () => {
 });
 
 describe("CodeDiff", () => {
-  // spec: UI-114
+  // spec: UI-1260
   test("unified: the new text with the deleted lines inline; split: both sides", async () => {
     const { rerender } = render(
       <CodeDiff

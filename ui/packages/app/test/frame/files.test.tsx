@@ -389,8 +389,8 @@ describe("unsaved edits of an open file", () => {
       unchanged: false,
       content: TEXT,
       truncated: false,
-      repo: "fe",
-      head: TEXT,
+      root: "fe",
+      base: TEXT,
     }));
     const test = renderWithHost(<Frame registry={withFile} now={() => 0} />, base);
     test.client.connected();
@@ -457,8 +457,8 @@ describe("unsaved edits of an open file", () => {
 
 describe("the file picker", () => {
   const candidates = [
-    { path: "app/src/theme.ts", repo: "app", match: "basename", mentioned: true },
-    { path: "lib/theme.ts", repo: "lib", match: "basename", mentioned: false },
+    { path: "app/src/theme.ts", root: "app", match: "basename", mentioned: true },
+    { path: "lib/theme.ts", root: "lib", match: "basename", mentioned: false },
     { path: "notes/theme.ts", match: "basename", mentioned: false },
   ] as const;
 
@@ -509,8 +509,8 @@ describe("the file picker", () => {
 
 describe("workspace-wide file picker", () => {
   const candidates = [
-    { path: "app/src/config.ts", repo: "app", match: "fuzzy", mentioned: false },
-    { path: "lib/ui/config.ts", repo: "lib", match: "fuzzy", mentioned: false },
+    { path: "app/src/config.ts", root: "app", match: "fuzzy", mentioned: false },
+    { path: "lib/ui/config.ts", root: "lib", match: "fuzzy", mentioned: false },
   ] as const;
 
   // spec: UI-731

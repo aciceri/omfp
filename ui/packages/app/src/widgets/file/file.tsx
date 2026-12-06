@@ -2,8 +2,8 @@
  * `omfp:file { path, line?, diff? }` (UI-110..114): a workspace file in CodeMirror, read-only until `i` or Edit, then
  * edited with vim bindings and saved with `:w` / Ctrl-S against the hash the text was based on; a refused save shows
  * the file on disk against the user's text and writes nothing until the user decides. `diff` shows the whole file
- * against `HEAD`, unified or side by side. The text follows the file on disk while it has no unsaved change. Images
- * zoom, pan and compare with `HEAD` (image.tsx, UI-548..UI-555); video and audio files play in the browser's player
+ * against the base revision, unified or side by side. The text follows the file on disk while it has no unsaved change. Images
+ * zoom, pan and compare with the base revision (image.tsx, UI-548..UI-555); video and audio files play in the browser's player
  * (media.tsx, UI-541); PDF documents show in the kit's viewer (pdf.tsx, UI-547). A file with a viewer (`viewers.tsx`:
  * Markdown, UI-560) shows it while read-only, with a toggle to its source. A file outside the workspace folder, opened
  * by its absolute path, is only read (UI-700).
@@ -236,8 +236,10 @@ function TextFile({ file, content, line, jump, diff, save, reload, root }: TextF
   );
 
   const editing = mode !== "view";
-  const previewing = mode === "view" && !showDiff && preview && viewer !== undefined && failed === undefined;
-  const showEditor = mode !== "view" || (!showDiff && !previewing);
+  const hasRoot = typeof file.root === "string";
+  const comparing = showDiff && hasRoot;
+  const previewing = mode === "view" && !comparing && preview && viewer !== undefined && failed === undefined;
+  const showEditor = mode !== "view" || (!comparing && !previewing);
   return (
     <>
       <FileBar file={file}>
@@ -250,7 +252,7 @@ function TextFile({ file, content, line, jump, diff, save, reload, root }: TextF
               onPress={() => {
                 // Over the diff, the toggle shows the viewer; else it switches between the viewer and the source. A
                 // viewer that failed tries again.
-                setPreview((on) => showDiff || failed !== undefined || !on);
+                setPreview((on) => comparing || failed !== undefined || !on);
                 setShowDiff(false);
                 setFailure(undefined);
               }}
@@ -259,18 +261,18 @@ function TextFile({ file, content, line, jump, diff, save, reload, root }: TextF
               {viewer.label}
             </Button>
           )}
-          {mode === "view" && (
+          {mode === "view" && hasRoot && (
             <Button
               size="sm"
               variant="quiet"
-              aria-pressed={showDiff}
+              aria-pressed={comparing}
               onPress={() => setShowDiff((on) => !on)}
               data-testid="file-diff"
             >
               {text.diff}
             </Button>
           )}
-          {mode === "view" && showDiff && (
+          {mode === "view" && comparing && (
             <Button
               size="sm"
               variant="quiet"
@@ -341,7 +343,12 @@ function TextFile({ file, content, line, jump, diff, save, reload, root }: TextF
           }}
         />
       )}
-      {mode === "view" && showDiff && <HeadDiff file={file} content={content} layout={layout} />}
+      {mode === "view" && showDiff && !hasRoot && (
+        <p className="omfp-file__notice" data-testid="file-head-note">
+          {text.noProvider}
+        </p>
+      )}
+      {mode === "view" && comparing && <BaseDiff file={file} content={content} layout={layout} />}
       {previewing && (
         <div className="omfp-file__viewer" data-testid="file-viewer" data-viewer={viewer.name}>
           <viewer.View file={file} content={content} onError={onViewerError} />
@@ -374,8 +381,8 @@ function TextFile({ file, content, line, jump, diff, save, reload, root }: TextF
   );
 }
 
-/** The whole file against its `HEAD` text (UI-114). */
-function HeadDiff({
+/** The whole file against its base text (UI-1260). */
+function BaseDiff({
   file,
   content,
   layout,
@@ -384,17 +391,16 @@ function HeadDiff({
   content: string;
   layout: CodeDiffLayout;
 }): ReactNode {
-  const outside = typeof file.repo !== "string";
   return (
     <>
-      {(outside || typeof file.head !== "string") && (
+      {typeof file.base !== "string" && (
         <p className="omfp-file__notice" data-testid="file-head-note">
-          {outside ? text.noRepository : text.newFile}
+          {text.newFile}
         </p>
       )}
       <CodeDiff
         className="omfp-file__diff"
-        original={typeof file.head === "string" ? file.head : ""}
+        original={typeof file.base === "string" ? file.base : ""}
         value={content}
         path={file.path}
         layout={layout}

@@ -45,6 +45,7 @@ import { SearchProviderRuns } from "../workspace/search-providers.ts";
 import { emitAgentCall, emitLifecycle, emitStopping, provideServices } from "../workspace/services.ts";
 import { readOnlyCall, ToolRuns } from "../workspace/tools.ts";
 import { DeclaredReads } from "../workspace/uris.ts";
+import { registerVcsHost } from "../workspace/vcs-host.ts";
 
 serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   const declarations = new Declarations((registry) => endpoint.notify(WorkspaceNotices.registry, registry));
@@ -74,6 +75,7 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   const tools = new ToolRuns(declarations, (update) => endpoint.notify(WorkspaceNotices.toolUpdate, update));
   const reads = new DeclaredReads(declarations);
   const searches = new SearchProviderRuns(declarations);
+  registerVcsHost(endpoint, declarations, init.path);
   const files = [...(init.userInit === undefined ? [] : [init.userInit]), join(init.path, ".omfp", "init.ts")];
   const initFiles = new InitFiles(root, origins, new Loader(init.cacheDir), declarations, files);
 

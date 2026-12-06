@@ -58,8 +58,8 @@ function text(content: string, extra: Partial<FileContent> = {}): FileContent {
     unchanged: false,
     content,
     truncated: false,
-    repo: "fe",
-    head: "fn one() {}\n",
+    root: "fe",
+    base: "fn one() {}\n",
     ...extra,
   };
 }
@@ -84,7 +84,7 @@ function setup(props: Record<string, unknown> = {}, first: FileContent = text(TE
   let disk = first;
   base.client.answers.set("workspaces.read_file", (params) => {
     const { knownHash } = params as { knownHash?: string };
-    return knownHash === disk.hash ? { ...disk, content: null, head: null, unchanged: true } : disk;
+    return knownHash === disk.hash ? { ...disk, content: null, base: null, unchanged: true } : disk;
   });
   const test = renderWithHost(
     <Hideable>
@@ -149,7 +149,7 @@ describe("omfp:file", () => {
       workspaceId: "w1",
       path: "src/lib.rs",
       knownHash: `h-${TEXT.length}`,
-      knownHeadHash: "",
+      knownBaseHash: "",
     });
     expect(await editorText()).toBe(TEXT);
     test.setDisk(text("fn changed() {}\n"));
@@ -256,7 +256,7 @@ describe("omfp:file", () => {
     });
   });
 
-  // spec: UI-114
+  // spec: UI-1260
   test("diff shows the whole file against HEAD, unified first, then side by side", async () => {
     const test = setup({ diff: true });
     const diff = await screen.findByTestId("file-head-diff");
@@ -289,26 +289,29 @@ describe("omfp:file", () => {
     expect(screen.getByTestId("file-editor").dataset.dirty).toBe("true");
   });
 
-  // spec: UI-114
+  // spec: UI-1260
   test("a file HEAD lacks is all new; outside a repository there is nothing to compare with", async () => {
-    setup({ diff: true }, text("new\n", { head: null }));
-    expect((await screen.findByTestId("file-head-note")).textContent).toContain("Not in HEAD");
+    setup({ diff: true }, text("new\n", { base: null }));
+    expect((await screen.findByTestId("file-head-note")).textContent).toContain("Not in the base revision");
     cleanup();
-    setup({ diff: true }, text("x\n", { head: null, repo: null }));
-    expect((await screen.findByTestId("file-head-note")).textContent).toContain("Not in a repository");
+    setup({ diff: true }, text("x\n", { base: null, root: null }));
+    expect((await screen.findByTestId("file-head-note")).textContent).toContain("No version control provider");
+    expect(screen.queryByTestId("file-head-diff")).toBeNull();
+    expect(screen.queryByTestId("file-diff")).toBeNull();
+    expect(await editorText()).toBe("x\n");
   });
 
   // spec: UI-110
   test("images render, binaries are named, cut files say so and cannot be edited, missing files say so", async () => {
-    setup({}, { ...text(""), kind: "image", content: "aGk=", mime: "image/png", head: null });
+    setup({}, { ...text(""), kind: "image", content: "aGk=", mime: "image/png", base: null });
     expect((await screen.findByTestId("file-image")).querySelector("img")?.getAttribute("src")).toBe(
       "data:image/png;base64,aGk=",
     );
     cleanup();
-    setup({}, { ...text(""), kind: "binary", content: null, size: 2048, head: null });
+    setup({}, { ...text(""), kind: "binary", content: null, size: 2048, base: null });
     expect((await screen.findByTestId("file-binary")).textContent).toBe("Binary file (2.0 KiB), not shown.");
     cleanup();
-    setup({}, text("start\n", { truncated: true, size: 3 * 1024 * 1024, head: null }));
+    setup({}, text("start\n", { truncated: true, size: 3 * 1024 * 1024, base: null }));
     expect(await screen.findByText(/Only the beginning of this 3\.0 MiB file/)).toBeDefined();
     expect(screen.queryByTestId("file-edit")).toBeNull();
     cleanup();
@@ -330,7 +333,7 @@ describe("omfp:file", () => {
   // spec: UI-700
   test("a file outside the workspace folder shows read-only with a note, without Edit", async () => {
     const path = "/tmp/elsewhere/notes.txt";
-    const test = setup({ path }, text("# Elsewhere\n", { path, repo: null, head: null, outside: true }));
+    const test = setup({ path }, text("# Elsewhere\n", { path, root: null, base: null, outside: true }));
     expect(test.client.callsTo("workspaces.read_file").map((call) => call.params)).toEqual([
       { workspaceId: "w1", path },
     ]);
@@ -350,20 +353,20 @@ describe("omfp:file", () => {
     expect(screen.getByTestId("file").dataset.outside).toBeUndefined();
   });
 
-  // spec: UI-704
+  // spec: UI-1262
   test("an outside file in a git working tree shows its repository and compares with its HEAD", async () => {
     const path = "/tmp/elsewhere/notes.txt";
     setup(
       { path, diff: true },
-      text("# Elsewhere\nmore\n", { path, repo: "elsewhere", head: "# Elsewhere\n", outside: true }),
+      text("# Elsewhere\nmore\n", { path, root: "elsewhere", base: "# Elsewhere\n", outside: true }),
     );
     expect(within(await screen.findByTestId("file-bar")).getByText("elsewhere")).toBeDefined();
     const diff = await screen.findByTestId("file-head-diff");
     await waitFor(() => expect(diff.querySelector(".cm-changedLine")?.textContent).toBe("more"));
     expect(screen.queryAllByTestId("file-head-note").length).toBe(0);
     cleanup();
-    setup({ path, diff: true }, text("x\n", { path, repo: null, head: null, outside: true }));
-    expect((await screen.findByTestId("file-head-note")).textContent).toContain("Not in a repository");
+    setup({ path, diff: true }, text("x\n", { path, root: null, base: null, outside: true }));
+    expect((await screen.findByTestId("file-head-note")).textContent).toContain("No version control provider");
   });
 
   // spec: UI-705
@@ -398,7 +401,7 @@ describe("omfp:file", () => {
       content: null,
       size: 4096,
       hash: "v1",
-      head: null,
+      base: null,
     };
     const { setDisk, poll } = setup({ path: "media/clip one.WebM" }, clip);
     const player = await screen.findByTestId("file-player");
@@ -436,7 +439,7 @@ describe("omfp:file", () => {
     fakePdfjs.documents.set("/files/test/w1/docs/Guide%20v2.PDF?v=p1", { pages: 2, width: 612, height: 792 });
     fakePdfjs.documents.set("/files/test/w1/docs/Guide%20v2.PDF?v=p2", { pages: 3, width: 612, height: 792 });
     // An all-ASCII PDF is text to the daemon.
-    const guide = text("%PDF-1.4\n%%EOF\n", { path: "docs/Guide v2.PDF", hash: "p1", head: null });
+    const guide = text("%PDF-1.4\n%%EOF\n", { path: "docs/Guide v2.PDF", hash: "p1", base: null });
     const { setDisk, poll } = setup({ path: "docs/Guide v2.PDF" }, guide);
     const view = await screen.findByTestId("pdf-view");
     expect(view.getAttribute("data-url")).toBe("/files/test/w1/docs/Guide%20v2.PDF?v=p1");
@@ -465,7 +468,7 @@ describe("omfp:file", () => {
       content: null,
       size: 9 * 1024 * 1024,
       hash: "b1",
-      head: null,
+      base: null,
     };
     const { setDisk, poll } = setup({ path: "art/big photo.png" }, big);
     const image = await screen.findByTestId("image-after");
@@ -480,7 +483,7 @@ describe("omfp:file", () => {
     );
   });
 
-  // spec: UI-553
+  // spec: UI-1261
   test("an image that differs from HEAD compares with it side by side or under a slider", async () => {
     const logo: FileContent = {
       ...text(""),
@@ -489,8 +492,8 @@ describe("omfp:file", () => {
       mime: "image/png",
       content: "aGk=",
       hash: "now",
-      head: null,
-      headHash: "then",
+      base: null,
+      baseHash: "then",
     };
     const { user } = setup({ path: "fe/logo.png" }, logo);
     const diff = await screen.findByTestId("file-diff");
@@ -498,8 +501,8 @@ describe("omfp:file", () => {
     expect(screen.getAllByTestId("image-viewport").length).toBe(1);
     await user.click(diff);
     expect(screen.getByTestId("file-image").dataset.compare).toBe("split");
-    expect(screen.getByTestId("image-before").getAttribute("src")).toBe("/files/test/w1/fe/logo.png?rev=HEAD&v=then");
-    expect(screen.getByTestId("image-before").getAttribute("alt")).toBe("fe/logo.png at HEAD");
+    expect(screen.getByTestId("image-before").getAttribute("src")).toBe("/files/test/w1/fe/logo.png?rev=base&v=then");
+    expect(screen.getByTestId("image-before").getAttribute("alt")).toBe("fe/logo.png at base");
     expect(screen.getByTestId("image-after").getAttribute("src")).toBe("data:image/png;base64,aGk=");
     const layout = screen.getByTestId("file-layout");
     expect(layout.textContent).toBe("Slider");
@@ -509,12 +512,12 @@ describe("omfp:file", () => {
     expect(screen.getByTestId("file-image").dataset.compare).toBe("none");
     cleanup();
 
-    // `diff` opens it compared; an image as at HEAD, or not at HEAD, has nothing to compare.
+    // `diff` opens it compared; an image as at base, or not at base, has nothing to compare.
     setup({ path: "fe/logo.png", diff: true }, logo);
     expect((await screen.findByTestId("file-image")).dataset.compare).toBe("split");
     cleanup();
-    for (const headHash of ["now", null]) {
-      setup({ path: "fe/logo.png" }, { ...logo, headHash });
+    for (const baseHash of ["now", null]) {
+      setup({ path: "fe/logo.png" }, { ...logo, baseHash });
       await screen.findByTestId("file-image");
       expect(screen.queryAllByTestId("file-diff").length).toBe(0);
       cleanup();
@@ -551,7 +554,7 @@ describe("a path that does not exist", () => {
     mentioned: false,
   });
 
-  // spec: UI-117, DMN-1444
+  // spec: UI-117, DMN-1462
   test("with one candidate, the candidate takes the tab's place with its line", async () => {
     const test = missing("theme.ts", [candidate("ui/src/theme.ts")]);
     await waitFor(() =>

@@ -327,6 +327,8 @@ export interface UserHost {
    * when it defines none of that name (or there is no user init file), host failures `internal`.
    */
   call(method: string, params: unknown, caller: MethodCaller): Promise<unknown>;
+  /** Calls a private host method, not exposed by user.call. */
+  callHost(method: string, params: unknown): Promise<unknown>;
   /** Calls `listener` when the host went away (it starts again from scratch); returns the function that stops it. */
   onExited(listener: () => void): () => void;
 }

@@ -30,7 +30,7 @@ export function FileBar({ file, children }: { file: FileContent; children?: Reac
     <div className="omfp-file__bar" data-testid="file-bar">
       <span className="omfp-file__path">
         <Icon name="file" className="omfp-file__icon" />
-        {typeof file.repo === "string" && <Chip>{file.repo}</Chip>}
+        {typeof file.root === "string" && <Chip>{file.root}</Chip>}
         <span data-testid="file-path">{file.path}</span>
       </span>
       {children}

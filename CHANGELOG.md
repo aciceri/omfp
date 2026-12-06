@@ -26,6 +26,13 @@ The version's section is also the source of the GitHub release notes.
 
 - `web_search` works across thread models: it tries hosted search with configured credentials, then providers
   declared with `ctx.agents.searchProvider`. Results name the provider that answered.
+- File search, base diffs and path completion now use version control providers from `ctx.vcs.define`. The default
+  flavor still provides Git and compares against HEAD. Without a provider, search walks non-hidden files and file
+  views do not show a version-control diff. See omfp://docs/init for the provider API.
+- **File API migration:** use `root` in place of `repo` in file results, `base`/`baseHash` in place of
+  `head`/`headHash`, and `knownBaseHash` in read requests. Use `?rev=base` for raw base bytes and `isVcsRoot` in
+  path completions. A custom changes client should call the flavor's `git.roots` via `workspace.call` rather than
+  `workspaces.git_roots`. The `omfp:changes` widget's `repo` prop is unchanged.
 - File search honors Git's file inventory in nested repositories, and file tabs use the working tree's real folder
   name rather than a workspace link's name. `omfp:changes` discovers roots up to six levels deep; its `repo` prop
   takes a workspace-relative path (use `.` instead of the workspace folder's name for its own repository).

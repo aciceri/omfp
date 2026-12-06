@@ -118,8 +118,15 @@ export class UserHostRuntime implements UserHost {
     if (host === undefined || this.#stopped || !this.#methods.has(method)) {
       throw new RpcFailure("not_found", `the user's init file defines no method \`${method}\``);
     }
+    return this.callHost(WorkspaceMethods.call, { method, params, caller } satisfies MethodCall);
+  }
+
+  async callHost(method: string, params: unknown): Promise<unknown> {
+    const host = this.#host;
+    // Do not wait on a host that called the kernel while loading its init.
+    if (host?.state !== "running" || this.#stopped) throw new RpcFailure("not_found", "no running user host");
     try {
-      return await host.call(WorkspaceMethods.call, { method, params, caller } satisfies MethodCall);
+      return await host.call(method, params);
     } catch (error) {
       throw hostFailure(error, "internal");
     }

@@ -281,7 +281,7 @@ function useZoom(viewports: RefObject<(HTMLElement | null)[]>, view: Size, box: 
 
 /**
  * An image fitted to the viewer or zoomed and panned (UI-549..UI-551), alone or compared with `before` side by side
- * or under a slider (UI-553..UI-555). It fills the height its container gives it.
+ * or under a slider (UI-1261..UI-555). It fills the height its container gives it.
  */
 export function ImageView({ src, alt, before, compare, labels, className, ...props }: ImageViewProps): ReactNode {
   const mode = before === undefined ? undefined : compare;

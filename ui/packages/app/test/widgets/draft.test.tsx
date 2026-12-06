@@ -130,7 +130,7 @@ describe("draft thread", () => {
       client.callsTo("workspaces.find_file")[0]?.resolve({
         candidates: [
           { path: "README.md", match: "fuzzy" },
-          { path: "fe/README.md", repo: "fe", match: "fuzzy" },
+          { path: "fe/README.md", root: "fe", match: "fuzzy" },
         ],
       }),
     );

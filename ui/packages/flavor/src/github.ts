@@ -15,8 +15,8 @@
 
 import { stat } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { gitEnv } from "../../daemon/src/features/files/git.ts";
 import type { Context, UriReadCall, UriText } from "../../daemon/src/workspace/api.ts";
+import { gitEnv } from "./git.ts";
 
 /** What `github` takes. */
 export interface GithubOptions {

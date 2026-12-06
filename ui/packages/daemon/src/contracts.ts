@@ -202,6 +202,15 @@ export interface WorkspaceReady {
   errors: InitError[];
 }
 
+/** Kernel → workspace or user host: provider calls (DMN-1460). */
+export const VcsMethods = {
+  complete: "vcs.complete",
+  find: "vcs.find",
+  base: "vcs.base",
+  pull: "vcs.pull",
+  close: "vcs.close",
+} as const;
+
 /** Kernel → workspace host (and, for `call`, `reload` and `stopping`, the user host): calls. */
 export const WorkspaceMethods = {
   /** `MethodCall` → the method's result: a method `init.ts` or an eval defined. */
@@ -589,6 +598,8 @@ export interface AgentsContext {
  * (from the workspace folder for an eval).
  */
 export interface Registry {
+  /** Set when this host has providers (the definitions and callbacks stay in the host). */
+  vcs?: true;
   /** Methods callable through `workspace.call`, by name. */
   methods: { name: string; origin: string }[];
   /** Views, in declaration order (DMN-1280). */

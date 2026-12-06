@@ -17,6 +17,7 @@
  * - `settings` (`settings.ts`): omfp's own look, Crush and Synth;
  * - `widgets` (`widgets.ts`): the ready widgets (terminal, jobs, todos, changes, …), as `omfp:<name>`;
  * - `web` (`web.ts`): `https://` and `http://` pages for agents' `read`, as Markdown;
+ * - `git` (`git.ts`): the Git provider and the changes widget's root discovery;
  * - `github` (`github.ts`): `pr://` and `issue://` through `gh`;
  * - `readers` (`readers/`): file readers for agents' `read` — archives, SQLite, JSON through jq, PDF text,
  *   notebooks — each `false` or its options;
@@ -35,6 +36,7 @@
 
 import type { Context } from "../../daemon/src/workspace/api.ts";
 import { type ActivityOptions, activity } from "./activity.ts";
+import { gitPlugin } from "./git.ts";
 import { type GithubOptions, github } from "./github.ts";
 import { keys } from "./keys.ts";
 import { type LayoutOptions, layout } from "./layout.ts";
@@ -54,6 +56,7 @@ import { settings } from "./settings.ts";
 import { type WebOptions, web } from "./web.ts";
 import { type WidgetsOptions, widgets } from "./widgets.ts";
 
+export { gitPlugin } from "./git.ts";
 export { BINDINGS, type FlavorBinding } from "./keys.ts";
 export { DEFAULT_LAYOUT, type LayoutOptions, SLOTS, type SlotName } from "./layout.ts";
 export type { LiveThread, LiveVoice } from "./live/types.ts";
@@ -82,6 +85,7 @@ export interface FlavorOptions {
   settings?: boolean;
   widgets?: boolean | WidgetsOptions;
   web?: boolean | WebOptions;
+  git?: boolean;
   github?: boolean | GithubOptions;
   readers?: boolean | ReadersOptions;
   activity?: boolean | ActivityOptions;
@@ -126,6 +130,7 @@ function apply(ctx: Context, options: FlavorOptions = {}): void {
   if (widgetsOptions !== undefined) ctx.plugin(widgetsPlugin, widgetsOptions);
   const webOptions = optionsOf(options.web);
   if (webOptions !== undefined) ctx.plugin(webPlugin, webOptions);
+  if (options.git !== false) ctx.plugin(gitPlugin);
   const githubOptions = optionsOf(options.github);
   if (githubOptions !== undefined) ctx.plugin(githubPlugin, githubOptions);
   const readersOptions = optionsOf(options.readers);

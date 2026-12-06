@@ -19,7 +19,7 @@ import { strings } from "../strings/index.ts";
 import { CommandRegistry } from "./commands.ts";
 import { ComposerParts } from "./composer-parts.ts";
 import { ContextMenus } from "./context-menu.ts";
-import { type FilePoll, intervalPoll } from "./files.ts";
+import { type FilePoll, intervalPoll } from "./file-poll.ts";
 import { type FrameScheduler, FrameStore, type ModelSource, type Snapshot } from "./frame-store.ts";
 import { InitFiles } from "./init.ts";
 import { browserImporter, type Importer, WidgetModules } from "./modules.ts";

@@ -7,6 +7,8 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+## 0.5.1 — 2026-12-06
+
 ### Added
 
 - Telemetry from the kernel and every host reports omfp's and pi's versions on spans, metrics and logs.
@@ -24,6 +26,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
+- The website and README show how to build a review workflow with Pi and save it in a workspace, with setup links
+  before the demo and examples labeled separately from the default view.
 - `web_search` works across thread models: it tries hosted search with configured credentials, then providers
   declared with `ctx.agents.searchProvider`. Results name the provider that answered.
 - File search, base diffs and path completion now use version control providers from `ctx.vcs.define`. The default

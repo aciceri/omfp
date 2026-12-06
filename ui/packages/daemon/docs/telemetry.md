@@ -30,7 +30,14 @@ export default (ctx) => {
 | `signals` | Which of `traces`, `metrics`, `logs` (default all). |
 
 Declarations merge key by key (`headers` and `resourceAttributes` as a whole); `telemetry: null` turns it off. Every
-span, metric and log record carries `omfp.host`: `kernel`, `thread/<id>`, `workspace/<id>` or `user`.
+span, metric and log record carries these resource attributes:
+
+- `omfp.host`: `kernel`, `thread/<id>`, `workspace/<id>` or `user`.
+- `service.version`: omfp's version, matching `system.hello`.
+- `omfp.pi.version`: the installed pi version, without the runtime name prefix from `system.hello`.
+
+`resourceAttributes` can override either version attribute. The `omfp` instrumentation scope still uses omfp's actual
+version.
 
 ## Spans
 

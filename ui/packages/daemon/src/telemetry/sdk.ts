@@ -1,12 +1,13 @@
 /**
- * The OpenTelemetry SDK of one process (DMN-1260): the kernel, or the worker of one host. `configureTelemetry`
+ * The OpenTelemetry SDK of one process (DMN-1260, DMN-1455): the kernel, or the worker of one host. `configureTelemetry`
  * installs the global providers of `@opentelemetry/api` from the effective `telemetry` setting — a tracer provider
  * sampling root spans at `sampling` (children follow their parent), a meter provider exporting every
  * `metricsIntervalMs`, a logger provider — each batching to its OTLP exporter (`otlp.ts`), plus the W3C trace context
  * propagator and an `AsyncLocalStorage` context manager, so the active span follows `await`s. `undefined` removes
  * them: the API is a no-op again. Only the signals of `signals` get a provider. Every span, metric and log record
- * carries the resource `service.name`, `omfp.host` (`kernel`, `thread/<id>`, `workspace/<id>`, `user`),
- * `omfp.host.kind` and `resourceAttributes`. In a host, `console` lines also become log records (`bridgeConsole`).
+ * carries the resource `service.name`, `service.version`, `omfp.pi.version`, `omfp.host` (`kernel`, `thread/<id>`,
+ * `workspace/<id>`, `user`), `omfp.host.kind` and `resourceAttributes`. In a host, `console` lines also become log
+ * records (`bridgeConsole`).
  * Bun has no auto-instrumentation: every span is omfp's own (`signals.ts`).
  */
 
@@ -26,8 +27,15 @@ import type { TelemetryConfig } from "./config.ts";
 import { OtlpLogExporter, OtlpMetricExporter, OtlpSpanExporter } from "./otlp.ts";
 import { emitLog, instruments, reconfigured, Severity } from "./signals.ts";
 
+/** The daemon and runtime versions reported by the kernel, shared with every host. */
+export interface TelemetryVersions {
+  daemonVersion: string;
+  piVersion: string;
+}
+
 /** Which process the providers serve. */
 export interface TelemetryProcess {
+  versions: TelemetryVersions;
   /** `kernel`, `thread/<id>`, `workspace/<id>` or `user`. */
   host: string;
   /** Whether `console` lines become log records (in hosts: their plugins and features log with `console`). */
@@ -64,8 +72,19 @@ export async function configureTelemetry(
   config: TelemetryConfig | undefined,
   process: TelemetryProcess,
 ): Promise<void> {
-  const key = config === undefined ? "" : JSON.stringify([config, process.host]);
-  if ((installed?.key ?? "") === key) return;
+  if (config === undefined) return shutdownTelemetry();
+  const key = JSON.stringify([config, process.host, process.versions]);
+  if (installed?.key === key) return;
+  const previous = uninstall();
+  reconfigured(config.includeContent, process.versions.daemonVersion);
+  installed = install(config, process, key);
+  // The observed gauges report from the first export on, whether or not anything was counted yet.
+  instruments();
+  await previous?.shutdown();
+}
+
+/** Detaches the old providers synchronously so their last export cannot race a new installation. */
+function uninstall(): Installed | undefined {
   const previous = installed;
   installed = undefined;
   if (previous !== undefined) {
@@ -77,13 +96,7 @@ export async function configureTelemetry(
     // Before a new bridge replaces it: restoring later would remove the new one.
     Object.assign(console, CONSOLE);
   }
-  reconfigured(config?.includeContent === true);
-  if (config !== undefined) {
-    installed = install(config, process, key);
-    // The observed gauges report from the first export on, whether or not anything was counted yet.
-    instruments();
-  }
-  await previous?.shutdown();
+  return previous;
 }
 
 /** Exports what the providers hold now. */
@@ -93,12 +106,18 @@ export async function flushTelemetry(): Promise<void> {
 
 /** Flushes and removes the providers (shutting a provider down exports what it holds). */
 export async function shutdownTelemetry(): Promise<void> {
-  await configureTelemetry(undefined, { host: "", bridgeConsole: false, report: reportToStderr });
+  const previous = uninstall();
+  if (previous !== undefined) {
+    reconfigured(false);
+    await previous.shutdown();
+  }
 }
 
 function install(config: TelemetryConfig, process: TelemetryProcess, key: string): Installed {
   const slash = process.host.indexOf("/");
   const resource = resourceFromAttributes({
+    "service.version": process.versions.daemonVersion,
+    "omfp.pi.version": process.versions.piVersion,
     ...config.resourceAttributes,
     "service.name": config.serviceName,
     "omfp.host": process.host,

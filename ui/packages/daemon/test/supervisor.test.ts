@@ -8,7 +8,7 @@ import { HOST_RESTARTED, Host, type HostExit, type HostSpec } from "../src/super
 import { telemetryConfig } from "../src/telemetry/config.ts";
 import { TelemetryHub } from "../src/telemetry/hosts.ts";
 import { activeHosts } from "../src/telemetry/signals.ts";
-import { Collector } from "./telemetry/collector.ts";
+import { Collector, TEST_VERSIONS } from "./telemetry/collector.ts";
 
 const hosts: Host[] = [];
 
@@ -241,7 +241,7 @@ test("a start a stop cancels while the previous worker drains fails, and so does
 // spec: DMN-1264
 test("with telemetry, a host's start, failure, restart and stop are spans, and it exports before it goes", async () => {
   const collector = new Collector();
-  const hub = new TelemetryHub(() => {});
+  const hub = new TelemetryHub(TEST_VERSIONS, () => {});
   try {
     await hub.set(telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json" }));
     const { host, starts, exits } = supervised({ name: "thread/lifecycle", heartbeatMs: 500, telemetry: hub });
@@ -296,7 +296,7 @@ test("with telemetry, a host's start, failure, restart and stop are spans, and i
 
 // spec: DMN-1264
 test("without telemetry a stopped host goes at once and nothing waits for it", async () => {
-  const hub = new TelemetryHub(() => {});
+  const hub = new TelemetryHub(TEST_VERSIONS, () => {});
   const { host, starts } = supervised({ telemetry: hub });
   await host.start();
   await starts.next();
@@ -309,7 +309,7 @@ test("without telemetry a stopped host goes at once and nothing waits for it", a
 // spec: DMN-1264
 test("with telemetry, a stopped host drains, then exports what it holds, before its worker goes", async () => {
   const collector = new Collector();
-  const hub = new TelemetryHub(() => {});
+  const hub = new TelemetryHub(TEST_VERSIONS, () => {});
   try {
     await hub.set(telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json", signals: ["traces"] }));
     const late: unknown[] = [];

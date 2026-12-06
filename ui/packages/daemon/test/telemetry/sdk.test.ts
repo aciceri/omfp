@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import { trace } from "@opentelemetry/api";
 import { telemetryConfig } from "../../src/telemetry/config.ts";
 import { configureTelemetry, flushTelemetry, reportToStderr, shutdownTelemetry } from "../../src/telemetry/sdk.ts";
-import { Collector } from "./collector.ts";
+import { Collector, TEST_VERSIONS } from "./collector.ts";
 
 let collector: Collector | undefined;
 
@@ -19,10 +19,11 @@ test("sampling 0 keeps no trace; sampling 1 keeps them all", async () => {
   collector = new Collector();
   const at = (sampling: number) =>
     telemetryConfig({ endpoint: collector?.endpoint ?? "", protocol: "http/json", sampling });
-  await configureTelemetry(at(0), { host: "kernel", bridgeConsole: false, report: reportToStderr });
+  const process = { host: "kernel", versions: TEST_VERSIONS, bridgeConsole: false, report: reportToStderr };
+  await configureTelemetry(at(0), process);
   trace.getTracer("test").startSpan("dropped").end();
   await flushTelemetry();
-  await configureTelemetry(at(1), { host: "kernel", bridgeConsole: false, report: reportToStderr });
+  await configureTelemetry(at(1), process);
   trace.getTracer("test").startSpan("kept").end();
   await flushTelemetry();
   expect(collector.spans.map((span) => span.name)).toEqual(["kept"]);
@@ -32,7 +33,7 @@ test("sampling 0 keeps no trace; sampling 1 keeps them all", async () => {
 test("in a host, console lines are also log records in the active span, until telemetry goes", async () => {
   collector = new Collector();
   const config = telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json", signals: ["traces", "logs"] });
-  const process = { host: "workspace/w1", bridgeConsole: true, report: reportToStderr };
+  const process = { host: "workspace/w1", versions: TEST_VERSIONS, bridgeConsole: true, report: reportToStderr };
   const original = console.info;
   await configureTelemetry(config, process);
   // The same configuration again changes nothing: the bridge stays.
@@ -77,7 +78,12 @@ test("a failing collector is reported once until it answers again", async () => 
       headers: { "x-key": "k" },
       signals: ["traces"],
     });
-    await configureTelemetry(config, { host: "kernel", bridgeConsole: false, report: (line) => reports.push(line) });
+    await configureTelemetry(config, {
+      host: "kernel",
+      versions: TEST_VERSIONS,
+      bridgeConsole: false,
+      report: (line) => reports.push(line),
+    });
     for (const ok of [false, false, true, false]) {
       failing = !ok;
       trace.getTracer("test").startSpan("s").end();

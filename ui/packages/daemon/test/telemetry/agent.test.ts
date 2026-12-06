@@ -8,7 +8,7 @@ import type { ThreadInit } from "../../src/contracts.ts";
 import { AgentTelemetry, withToolSpans } from "../../src/telemetry/agent.ts";
 import { telemetryConfig } from "../../src/telemetry/config.ts";
 import { configureTelemetry, reportToStderr, shutdownTelemetry } from "../../src/telemetry/sdk.ts";
-import { type CollectedSpan, Collector } from "./collector.ts";
+import { type CollectedSpan, Collector, TEST_VERSIONS } from "./collector.ts";
 
 let collector: Collector | undefined;
 
@@ -30,7 +30,12 @@ const MODEL = { provider: "faux", id: "faux-1" };
 async function start(includeContent: boolean): Promise<Collector> {
   collector = new Collector();
   const config = telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json", includeContent });
-  await configureTelemetry(config, { host: "thread/t1", bridgeConsole: false, report: reportToStderr });
+  await configureTelemetry(config, {
+    host: "thread/t1",
+    versions: TEST_VERSIONS,
+    bridgeConsole: false,
+    report: reportToStderr,
+  });
   return collector;
 }
 

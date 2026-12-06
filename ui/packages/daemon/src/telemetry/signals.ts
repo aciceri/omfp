@@ -21,7 +21,7 @@ import {
   trace,
 } from "@opentelemetry/api";
 
-/** The instrumentation scope of every span, metric and log record. */
+/** The instrumentation scope name of every span, metric and log record (DMN-1455). */
 export const SCOPE = "omfp";
 
 /** Running hosts of this process by kind (`thread`, `workspace`, `user`), observed as `omfp.hosts.active`. */
@@ -50,12 +50,14 @@ export interface Instruments {
 /** Bumped by every reconfiguration: instruments of an earlier one belong to a provider that is gone. */
 let generation = 0;
 let content = false;
+let scopeVersion: string | undefined;
 let cached: { generation: number; instruments: Instruments } | undefined;
 
-/** Called by `sdk.ts` after it installed (or removed) providers. */
-export function reconfigured(includeContent: boolean): void {
+/** Called by `sdk.ts` when replacing or removing providers. */
+export function reconfigured(includeContent: boolean, version?: string): void {
   generation++;
   content = includeContent;
+  scopeVersion = version;
 }
 
 /** Whether spans may carry prompts, replies, tool arguments and results (`telemetry.includeContent`). */
@@ -64,13 +66,13 @@ export function includeContent(): boolean {
 }
 
 export function tracer(): Tracer {
-  return trace.getTracer(SCOPE);
+  return trace.getTracer(SCOPE, scopeVersion);
 }
 
 /** The instruments of the current meter provider, made (and the gauges registered) once per configuration. */
 export function instruments(): Instruments {
   if (cached?.generation === generation) return cached.instruments;
-  const meter = metrics.getMeter(SCOPE);
+  const meter = metrics.getMeter(SCOPE, scopeVersion);
   meter.createObservableGauge("omfp.hosts.active", { description: "Running hosts" }).addCallback((result) => {
     for (const [kind, count] of activeHosts) result.observe(count, { "omfp.host.kind": kind });
   });
@@ -131,7 +133,7 @@ export function emitLog(
   attributes: Attributes = {},
   ctx: Context = context.active(),
 ): void {
-  logs.getLogger(SCOPE).emit({
+  logs.getLogger(SCOPE, scopeVersion).emit({
     body,
     severityNumber: severity,
     severityText: SeverityNumber[severity],

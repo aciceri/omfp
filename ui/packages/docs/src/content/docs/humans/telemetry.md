@@ -63,3 +63,7 @@ Both presets, and `ctx.settings({ telemetry: { … } })` itself, take:
 - **Metrics**: running processes and busy threads, model requests, tokens and cost, tool call durations, errors and
   job runs.
 - **Logs**: omfp's own log lines and your plugins' `console` output, each linked to the trace it happened in.
+
+Every span, metric and log record from the kernel or a host has two resource attributes you can group by:
+`service.version` (the omfp version) and `omfp.pi.version` (the installed pi version). You can override either
+with `resourceAttributes`; the `omfp` instrumentation scope still reports omfp's actual version.

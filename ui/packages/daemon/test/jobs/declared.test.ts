@@ -15,7 +15,7 @@ import { RunStore } from "../../src/features/jobs/store.ts";
 import { telemetryConfig } from "../../src/telemetry/config.ts";
 import { configureTelemetry, shutdownTelemetry } from "../../src/telemetry/sdk.ts";
 import { within } from "../kernel/support.ts";
-import { Collector } from "../telemetry/collector.ts";
+import { Collector, TEST_VERSIONS } from "../telemetry/collector.ts";
 import { declaredOn, job, jobsDaemon, ManualClock, ORIGIN, stopDaemons, untilLog } from "./support.ts";
 
 const MINUTE = 60_000;
@@ -396,6 +396,7 @@ test("a prompt run is a job span holding its prompt's trace, counted by outcome 
   const collector = new Collector();
   try {
     await configureTelemetry(telemetryConfig({ endpoint: collector.endpoint, protocol: "http/json" }), {
+      versions: TEST_VERSIONS,
       host: "kernel",
       bridgeConsole: false,
       report: () => {},

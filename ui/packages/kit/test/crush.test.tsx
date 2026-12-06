@@ -1043,7 +1043,7 @@ describe("path field", () => {
     ]);
     expect(options.map((option) => option.querySelector("b")?.textContent)).toEqual(["p", "p"]);
     expect(options.map((option) => option.querySelector(".omfp-path-field__meta")?.textContent)).toEqual([
-      "git",
+      "VCS root",
       "folder",
     ]);
   });

@@ -23,6 +23,7 @@ import {
 
 /** `text` with `@` standing for the citation marker, so this file does not itself cite the IDs in it. */
 const marked = (text: string) => text.replaceAll("@", "spec:");
+const testSource = (text: string) => `import { describe, it, test } from "bun:test";\n${marked(text)}`;
 
 function cited(pairs: [string, string][]): Citations {
   const citations: Citations = new Map();
@@ -87,7 +88,7 @@ test("cited IDs accept single and comma-separated citations", () => {
 
 // spec: TST-040
 test("a citation counts only in a comment, never inside a string or template literal", () => {
-  const source = marked(
+  const source = testSource(
     [
       "const a = '// @ UI-001';",
       'const b = "@ UI-002";',
@@ -101,12 +102,17 @@ test("a citation counts only in a comment, never inside a string or template lit
     ].join("\n"),
   );
 
-  expect(sourceCitations(source)).toEqual({ run: ["UI-004", "UI-005", "UI-006"], ignored: [], conditional: [] });
+  expect(sourceCitations(source)).toEqual({
+    run: ["UI-006"],
+    ignored: [],
+    conditional: [],
+    orphaned: ["UI-004", "UI-005"],
+  });
 });
 
 // spec: TST-114
 test("citations of skipped and todo tests are apart", () => {
-  const source = marked(
+  const source = testSource(
     [
       "  // @ UI-001",
       '  test("runs", () => {});',
@@ -118,13 +124,19 @@ test("citations of skipped and todo tests are apart", () => {
     ].join("\n"),
   );
 
-  expect(sourceCitations(source)).toEqual({ run: ["UI-001"], ignored: ["UI-002", "UI-003"], conditional: [] });
+  expect(sourceCitations(source)).toEqual({
+    run: ["UI-001"],
+    ignored: ["UI-002", "UI-003"],
+    conditional: [],
+    orphaned: [],
+  });
 });
 
 // spec: TST-123
 test("citations of tests skipped on a condition are apart, unless a platform they always run on is named", () => {
-  const source = marked(
+  const source = testSource(
     [
+      'const LINUX = process.platform === "linux";',
       "// @ UI-001",
       'test.skipIf(!LINUX)("a", () => {});',
       "// @ UI-002",
@@ -151,14 +163,125 @@ test("citations of tests skipped on a condition are apart, unless a platform the
       'test.skipIf(!PLAN9)("j", () => {});',
       "// @ UI-009",
       'test("k", () => {});',
+      "// @ UI-010",
+      "// spec-platform: linux",
+      'test.skipIf(true)("never", () => {});',
+      "// @ UI-011",
+      "// spec-platform: linux",
+      'test.skipIf(allLinux || unavailable)("not provable", () => {});',
+      "// @ UI-012",
+      'test.if(true)("still needs a platform", () => {});',
     ].join("\n"),
   );
 
   expect(sourceCitations(source)).toEqual({
-    run: ["UI-002", "UI-005", "UI-009"],
+    run: ["UI-002", "UI-009"],
     ignored: ["UI-006"],
-    conditional: ["UI-001", "UI-003", "UI-004", "UI-007", "UI-008"],
+    conditional: ["UI-001", "UI-003", "UI-004", "UI-005", "UI-007", "UI-008", "UI-010", "UI-011", "UI-012"],
+    orphaned: [],
   });
+});
+
+// spec: TST-114
+test("markers on suites, helpers, unreachable registrations, and non-Bun calls do not count", () => {
+  const source = testSource(
+    [
+      "// @ UI-001",
+      "function helper() {",
+      "  // @ UI-002",
+      '  test("not registered", () => {});',
+      "}",
+      "// @ UI-003",
+      'describe("suite", () => {',
+      "  // @ UI-004",
+      '  test.each([1, 2])("runs", () => {});',
+      "  // @ UI-005",
+      '  test.each([])("no cases", () => {});',
+      "});",
+    ].join("\n"),
+  );
+  expect(sourceCitations(source)).toEqual({
+    run: ["UI-004"],
+    ignored: ["UI-005"],
+    conditional: [],
+    orphaned: ["UI-001", "UI-002", "UI-003"],
+  });
+  const unrelated = marked('const test = () => {};\n// @ UI-006\ntest("not Bun", () => {});');
+  expect(sourceCitations(unrelated).orphaned).toEqual(["UI-006"]);
+});
+
+// spec: TST-114
+test("CI selection follows recipes and their Bun scripts, not the scan paths", () => {
+  const tests = (id: string) => testSource(`// @ ${id}\ntest("a test", () => {});`);
+  const root = repository({
+    "docs/specs/04-ui.md": Array.from({ length: 5 }, (_, i) => `| UI-00${i + 1} | X. |`).join("\n"),
+    "ui/package.json": JSON.stringify({ scripts: { "test:plain": "bun test selected" } }),
+    justfile: [
+      'ci_recipes := "test-ts"',
+      "test-ts: workflow",
+      "    #!/usr/bin/env bash",
+      "    cd ui",
+      "    bun run test:plain",
+      "review-only:",
+      "    cd ui && bun test extras",
+      "workflow:",
+      "    bun test ./.github",
+    ].join("\n"),
+    "ui/selected/a.test.ts": tests("UI-001"),
+    "ui/extras/b.test.ts": tests("UI-002"),
+    "ui/selected/helper.ts": tests("UI-003"),
+    ".github/workflow.test.ts": tests("UI-004"),
+    "ui/selected-extra/c.test.ts": tests("UI-005"),
+  });
+  const report = run(root, "docs/specs", ["ui", ".github"]);
+  expect([...report.citations.keys()].sort()).toEqual(["UI-001", "UI-004"]);
+  expect([...report.notRun.keys()].sort()).toEqual(["UI-002", "UI-003", "UI-005"]);
+  expect(report.errors).toHaveLength(3);
+});
+
+// spec: TST-114, TST-123
+test("desktop test selection and platform proof use the actual loop, filename and imported guard", () => {
+  const linuxTest = testSource(
+    [
+      'import { ON_LINUX as LINUX } from "./harness.ts";',
+      'const onlyLinux = it.if(LINUX && (process.platform !== "darwin" || unknownFlag));',
+      "// @ UI-001",
+      "// spec-platform: linux",
+      'onlyLinux("checks a Linux-only behavior", () => {});',
+      "// @ UI-002",
+      "// spec-platform: darwin",
+      'test.skipIf(process.platform === "linux")("not selected on Darwin", () => {});',
+    ].join("\n"),
+  );
+  const root = repository({
+    "docs/specs/04-ui.md": "| UI-001 | X. |\n| UI-002 | Y. |\n| UI-003 | Z. |",
+    justfile: [
+      'ci_recipes := "test-desktop"',
+      String.raw`test-desktop: (with-web-bundle "echo setup; cd ui && failed=0; for file in windows/*.test.ts; do bun test --timeout 1000 \"$file\" || failed=1; done; exit $failed")`,
+      "with-web-bundle command:",
+      "    {{ command }}",
+    ].join("\n"),
+    "ui/windows/a.test.ts": linuxTest,
+    "ui/windows/harness.ts": 'export const ON_LINUX = process.platform === "linux";',
+    "ui/windows/sub/a.test.ts": testSource('// @ UI-003\ntest("not part of the window loop", () => {});'),
+  });
+  const report = run(root, "docs/specs", ["ui"]);
+  expect([...report.citations.keys()]).toEqual(["UI-001"]);
+  expect([...report.notRun.keys()]).toEqual(["UI-002", "UI-003"]);
+});
+
+// spec: TST-114
+test("JSX closing tags do not break attribution of later component tests", () => {
+  const source = testSource(
+    [
+      'describe("components", () => {',
+      '  test("uncited", () => { render(<><span>{thing}</span></>); });',
+      "  // @ UI-001",
+      '  test("cited", () => {});',
+      "});",
+    ].join("\n"),
+  );
+  expect(sourceCitations(source, ["linux"], undefined, true).run).toEqual(["UI-001"]);
 });
 
 // spec: TST-114
@@ -321,7 +444,8 @@ test("citations are read from TypeScript and the justfile outside dependency, bu
 test("a repository whose specs define an ID twice fails", () => {
   const root = repository({
     "docs/specs/04-ui.md": "| UI-001 | A. |\n| UI-001 | B. |\n",
-    "ui/a.test.ts": marked('// @ UI-001\ntest("a", () => {});\n'),
+    "ui/a.test.ts": testSource('// @ UI-001\ntest("a", () => {});\n'),
+    justfile: 'ci_recipes := "check"\ncheck:\n    cd ui && bun test ./a.test.ts\n',
   });
 
   expect(run(root, "docs/specs", ["ui"]).errors).toEqual(["UI-001 is defined more than once: 04-ui.md:1, 04-ui.md:2"]);
@@ -333,10 +457,10 @@ test("a repository is traced against the specs of one folder", () => {
     "docs/next/README.md": "- Retired IDs: UI-009.\n",
     "docs/next/04-ui.md": "| ID | Requirement |\n| --- | --- |\n| UI-001 | A. |\n| UI-002 | B. |\n| UI-005 | C. |\n",
     "docs/old/04-ui.md": "| UI-003 | Old. |\n",
-    "ui/a.test.ts": marked('// @ UI-001\ntest("a", () => {});\n// @ UI-002\ntest.skip("b", () => {});\n'),
-    "ui/b.test.ts": marked('// @ UI-003\ntest("c", () => {});\n// @ UI-005\ntest.skipIf(x)("d", () => {});\n'),
+    "ui/a.test.ts": testSource('// @ UI-001\ntest("a", () => {});\n// @ UI-002\ntest.skip("b", () => {});\n'),
+    "ui/b.test.ts": testSource('// @ UI-003\ntest("c", () => {});\n// @ UI-005\ntest.skipIf(x)("d", () => {});\n'),
     "ui/src/c.ts": "/** Names UI-001 and UI-004. */\n",
-    justfile: marked('ci_recipes := "x"\n\n# @ UI-009\nx:\n    true\n'),
+    justfile: marked('ci_recipes := "x"\n\n# @ UI-009\nx:\n    cd ui && bun test ./a.test.ts ./b.test.ts\n'),
   });
 
   const report = run(root, "docs/next", ["ui", "justfile"]);
@@ -353,6 +477,6 @@ test("a repository is traced against the specs of one folder", () => {
     "UI-003 is cited in ui/b.test.ts but defined in no spec",
     "UI-009 is retired but cited in justfile",
     "UI-002 has no test (cited only where nothing runs: ui/a.test.ts (a test that never runs))",
-    "UI-005 has no test (cited only where nothing runs: ui/b.test.ts (a test skipped on a condition, no spec-platform))",
+    "UI-005 has no test (cited only where nothing runs: ui/b.test.ts (a test not proven to run on a CI platform))",
   ]);
 });

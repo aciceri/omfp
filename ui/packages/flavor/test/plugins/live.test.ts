@@ -124,7 +124,7 @@ const signal = (what: string, match: (live: LiveThread) => boolean) =>
 const phase = (value: string) => (live: LiveThread) => live.session?.phase === value;
 const ended = (live: LiveThread) => live.session === null;
 
-// spec: DMN-100, DMN-101, DMN-105, DMN-946, DMN-947, DMN-118, DMN-1230, PRT-456, DMN-1225, DMN-1226
+// spec: DMN-100, DMN-101, DMN-102, DMN-105, DMN-946, DMN-947, DMN-118, DMN-1230, PRT-456, DMN-1225, DMN-1226
 test("a window's offer is relayed, the voice's request reaches the thread and the agent's answer the voice", async () => {
   const connected = resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer-sdp" })) as {
     sdpAnswer: string;
@@ -167,7 +167,6 @@ test("a window's offer is relayed, the voice's request reaches the thread and th
     ),
   );
 
-  // spec: DMN-102
   expect(resultOf(await userCall("live.mute", { threadId, muted: true }))).toEqual({ muted: true });
   await signal("the muted call", phase("muted"));
   expect(await userCall("live.connect", { threadId, sdpOffer: "again" })).toMatchObject({

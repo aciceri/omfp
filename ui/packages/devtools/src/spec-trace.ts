@@ -4,7 +4,8 @@
  * every cited ID must be defined. A citation in a TypeScript file counts only inside a comment, never inside a string
  * literal. An ID defined by more than one row is an error (TST-122). Citations of `.skip`/`.todo` tests, of tests
  * skipped on a condition (`.skipIf`) without a `spec-platform:` line (TST-123), of justfile recipes `just ci` does not run and of justfile comments
- * outside any recipe are listed apart and count as none. An ID the specs' README lists as retired may be neither
+ * outside any recipe are listed apart and count as none. Markers detached from a Bun test declaration or in files
+ * not selected by CI also count as none. An ID the specs' README lists as retired may be neither
  * defined nor cited. Sources (files under a `src/` folder) may name requirements anywhere, in comments, method
  * descriptions or other strings (`(TST-040)`), without citing them: each one named must be defined and not retired,
  * so a source never points to a row that is gone (TST-130).
@@ -75,97 +76,229 @@ export function retiredIds(markdown: string): string[] {
   return retired;
 }
 
-/** How a test runs: always, never (`.skip`/`.todo`), or unless a condition holds (`.skipIf`/`.if`/`.todoIf`). */
-type Runs = "always" | "never" | "conditional";
+type Registration = {
+  suite: boolean;
+  modifier?: string;
+  condition?: string;
+  args?: number;
+};
 
-/** What a test or suite is declared through: `test.skip`, `describe.skipIf()` (called with its condition), … */
-function runsOf(callee: string, aliases: Map<string, Runs>): Runs {
-  const alias = aliases.get(callee.replace(/\(\)$/, ""));
-  if (alias !== undefined && callee.endsWith("()") === false) return alias;
-  if (/^(?:test|it|describe)\.(?:skip|todo)$/.test(callee)) return "never";
-  if (/^(?:test|it|describe)\.(?:skipIf|if|todoIf)\(\)$/.test(callee)) return "conditional";
-  return "always";
+/** A tiny boolean evaluator for the guards used by the tests, not a JS evaluator. Unknown facts stay unknown. */
+function conditionOn(
+  source: string,
+  platform: string,
+  binding: (name: string) => string | undefined,
+  depth = 0,
+): boolean | undefined {
+  if (depth > 12) return undefined;
+  const tokens = tokenize(source);
+  const values = tokens.map(({ start, end }) => source.slice(start, end));
+  const recur = (parts: string[]) => conditionOn(parts.join(" "), platform, binding, depth + 1);
+  let nesting = 0;
+  let or = -1;
+  let and = -1;
+  for (const [index, value] of values.entries()) {
+    if (value === "(" || value === "[" || value === "{") nesting++;
+    else if (value === ")" || value === "]" || value === "}") nesting--;
+    else if (nesting === 0 && value === "||") or = index;
+    else if (nesting === 0 && value === "&&") and = index;
+    else if (nesting === 0 && (value === "?" || value === "??" || value === "," || value === "=")) return undefined;
+  }
+  if (or !== -1 || and !== -1) {
+    const split = or === -1 ? and : or;
+    const decisive = or !== -1;
+    const left = recur(values.slice(0, split));
+    const right = recur(values.slice(split + 1));
+    return left === decisive || right === decisive ? decisive : left === right ? left : undefined;
+  }
+  const expr = values.join(" ");
+  const compare = /^process \. platform (===|!==) ["'](\w+)["']$/.exec(expr);
+  if (compare !== null) return (platform === compare[2]) === (compare[1] === "===");
+  if (expr === "true" || expr === "false") return expr === "true";
+  if (values[0] === "(" && values.at(-1) === ")") return recur(values.slice(1, -1));
+  if (/^! (?:[\w$]+|\(.*\))$/.test(expr)) {
+    const nested = recur(values.slice(1));
+    return nested === undefined ? undefined : !nested;
+  }
+  const bound = /^[$\w]+$/.test(expr) ? binding(expr) : undefined;
+  return bound === undefined ? undefined : conditionOn(bound, platform, binding, depth + 1);
 }
 
-const worst = (a: Runs, b: Runs): Runs => (a === "never" || b === "never" ? "never" : a === "always" ? b : a);
-
-/** The platforms a `spec-platform:` line may name: values of `process.platform` CI runs the tests on. */
-const PLATFORMS = new Set(["linux", "darwin"]);
+/** The simple, single-line const bindings allowed in platform guards. */
+function constant(source: string, name: string, exported = false): string | undefined {
+  if (!/^[$\w]+$/.test(name)) return undefined;
+  const declaration = new RegExp(String.raw`^${exported ? "export " : ""}const ([$\w]+)\s*=\s*([^;\n]+);`, "gm");
+  const found = [...source.matchAll(declaration)].filter((match) => match[1] === name);
+  return found.length === 1 ? found[0]?.[2] : undefined;
+}
 
 /**
- * Requirement IDs cited in the comments of TypeScript `source`: `run`; `ignored` for those whose test right under the
- * citation (other comment lines between), or whose enclosing `describe`, is `.skip`/`.todo`; `conditional` for those
- * declared through `.skipIf`/`.if`/`.todoIf` (or a name bound to one, `const onBus = test.skipIf(…)`), which may skip
- * where CI runs them (TST-123). A `// spec-platform: linux` (or `darwin`) line in the citation's comment block states
- * that the condition only skips the test off that platform, where CI runs it: such a citation counts as run.
+ * A citation must directly precede a test registration (comments between them are fine), not a helper or suite.
+ * Include the restrictions on any enclosing suites. A platform label counts only if CI selects this file on that
+ * platform and the test and every enclosing suite can be shown to run there (TST-114, TST-123).
  */
-export function sourceCitations(source: string): { run: string[]; ignored: string[]; conditional: string[] } {
-  const lines = source.split("\n");
+export function sourceCitations(
+  source: string,
+  platforms: readonly string[] = ["linux"],
+  readImport: (path: string) => string | undefined = () => undefined,
+  jsx = false,
+): { run: string[]; ignored: string[]; conditional: string[]; orphaned: string[] } {
   const line = lineOf(source);
-  const tokens = tokenize(source);
+  const tokens = tokenize(source, jsx);
   const text = (index: number) => {
     const token = tokens[index];
     return token === undefined ? "" : source.slice(token.start, token.end);
   };
-  const aliases = new Map<string, Runs>();
-  for (const match of source.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*((?:test|it|describe)\.\w+)\s*(\()?/g)) {
-    const runs = runsOf(`${match[2]}${match[3] === undefined ? "" : "()"}`, new Map());
-    if (runs !== "always") aliases.set(match[1] ?? "", runs);
-  }
-  /** The open parentheses: how the call each belongs to runs. */
-  const open: Runs[] = [];
-  /** The callee of each open parenthesis, and of the last one closed (for `describe.skipIf(…)(…)`). */
-  const callees: string[] = [];
-  let closed = { at: -1, callee: "" };
-  const run: string[] = [];
-  const ignored: string[] = [];
-  const conditional: string[] = [];
+  const closing = new Map<number, number>();
+  const open: number[] = [];
   for (const [index, token] of tokens.entries()) {
-    const value = text(index);
-    if (token.kind === "punct" && value === "(") {
-      let callee = "";
-      if (closed.at === index - 1) callee = `${closed.callee}()`;
-      else {
-        for (let back = index - 1; tokens[back]?.kind === "name"; back -= 2) {
-          callee = callee === "" ? text(back) : `${text(back)}.${callee}`;
-          if (text(back - 1) !== ".") break;
-        }
-      }
-      callees.push(callee);
-      open.push(runsOf(callee, aliases));
-      continue;
+    if (token.kind !== "punct") continue;
+    if (text(index) === "(") open.push(index);
+    if (text(index) === ")") {
+      const start = open.pop();
+      if (start !== undefined) closing.set(start, index);
     }
-    if (token.kind === "punct" && value === ")") {
-      if (open.length === 0) continue;
-      open.pop();
-      closed = { at: index, callee: callees.pop() ?? "" };
-      continue;
-    }
-    if (token.kind !== "comment") continue;
-    const ids = citedIds(value);
-    if (ids.length === 0) continue;
-    let runs = open.reduce(worst, "always");
-    const block: string[] = [];
-    for (let above = line(token.start) - 2; lines[above]?.trim().startsWith("//"); above--)
-      block.push(lines[above] ?? "");
-    for (const next of lines.slice(line(token.start) - 1)) {
-      const code = next.trim();
-      if (code.startsWith("//")) {
-        block.push(code);
-        continue;
-      }
-      const callee = /^([\w$]+(?:\.[\w$]+)*)\s*\(/.exec(code)?.[1] ?? "";
-      const called = /^[\w$.]+\s*\([^()]*\)\s*\(/.test(code) ? `${callee}()` : callee;
-      runs = worst(runs, runsOf(called, aliases));
-      break;
-    }
-    const platform = block.some((comment) =>
-      [...comment.matchAll(/spec-platform:\s*(\w+)/g)].some((match) => PLATFORMS.has(match[1] ?? "")),
-    );
-    if (runs === "conditional" && platform) runs = "always";
-    ({ always: run, never: ignored, conditional })[runs].push(...ids);
   }
-  return { run, ignored, conditional };
+  const imports = new Map<string, { from: string; member: string }>();
+  for (const [index, token] of tokens.entries()) {
+    if (token.kind !== "name" || text(index) !== "import" || text(index + 1) !== "{") continue;
+    const end = tokens.findIndex((part, at) => at > index && part.kind === "punct" && text(at) === "}");
+    const target = text(end + 2);
+    if (end === -1 || text(end + 1) !== "from" || tokens[end + 2]?.kind !== "string") continue;
+    const bindings = tokens
+      .slice(index + 2, end)
+      .filter((part) => part.kind !== "comment")
+      .map(({ start, end }) => source.slice(start, end))
+      .join(" ");
+    for (const item of bindings.split(",")) {
+      const match = /^\s*([\w$]+)(?:\s+as\s+([\w$]+))?\s*$/.exec(item);
+      const member = match?.[1];
+      if (member !== undefined) imports.set(match?.[2] ?? member, { from: target.slice(1, -1), member });
+    }
+  }
+  const aliases = new Map<string, Registration>();
+  const registration = (index: number): Registration | undefined => {
+    const base = text(index);
+    const alias = aliases.get(base);
+    if (alias !== undefined && text(index + 1) === "(") return { ...alias, args: index + 1 };
+    const imported = imports.get(base);
+    if (
+      imported?.from !== "bun:test" ||
+      !/^(test|it|describe)$/.test(imported.member) ||
+      [".", "?."].includes(text(index - 1))
+    )
+      return undefined;
+    const suite = imported.member === "describe";
+    if (text(index + 1) === "(") return { suite, args: index + 1 };
+    if (text(index + 1) !== ".") return undefined;
+    const modifier = text(index + 2);
+    if (/^(skip|todo|only|concurrent|serial)$/.test(modifier)) {
+      return text(index + 3) === "(" ? { suite, modifier, args: index + 3 } : { suite, modifier };
+    }
+    const end = closing.get(index + 3);
+    if (end === undefined || !/^(if|skipIf|todoIf|each)$/.test(modifier)) return undefined;
+    const condition = tokens
+      .slice(index + 4, end)
+      .filter((token) => token.kind !== "comment")
+      .map(({ start, end }) => source.slice(start, end))
+      .join(" ");
+    const result = { suite, modifier, condition };
+    return text(end + 1) === "(" ? { ...result, args: end + 1 } : result;
+  };
+  const suites = new Map<number, Registration>();
+  for (const [index, token] of tokens.entries()) {
+    if (token.kind !== "name") continue;
+    if (text(index) === "const" && text(index + 2) === "=") {
+      const alias = registration(index + 3);
+      if (alias !== undefined && alias.args === undefined) aliases.set(text(index + 1), alias);
+    }
+    const call = registration(index);
+    if (call?.suite && call.args !== undefined) suites.set(call.args, call);
+  }
+  const binding = (name: string) => {
+    const local = constant(source, name);
+    if (local !== undefined) return local;
+    const entry = imports.get(name);
+    if (!entry?.from.startsWith("./") && !entry?.from.startsWith("../")) return undefined;
+    const imported = readImport(entry.from);
+    // Do not resolve a name in an imported expression against the test file's own bindings.
+    const value = imported === undefined ? undefined : constant(imported, entry.member, true);
+    return value !== undefined && /^process\.platform\s*(?:===|!==)\s*["']\w+["']$/.test(value) ? value : undefined;
+  };
+  const result = {
+    run: [] as string[],
+    ignored: [] as string[],
+    conditional: [] as string[],
+    orphaned: [] as string[],
+  };
+  const onOwnLine = (start: number) => source.slice(source.lastIndexOf("\n", start - 1) + 1, start).trim() === "";
+  const scopes: (Registration | undefined)[] = [];
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token?.kind === "punct") {
+      const value = text(index);
+      if (value === "(") open.push(index);
+      if (value === ")") open.pop();
+      if (value === "{") scopes.push(text(index - 1) === "=>" ? suites.get(open.at(-1) ?? -1) : undefined);
+      if (value === "}") scopes.pop();
+    }
+    if (token?.kind !== "comment") continue;
+    const block = [text(index)];
+    const ownLine = onOwnLine(token.start);
+    let last = token.end;
+    while (
+      ownLine &&
+      tokens[index + 1]?.kind === "comment" &&
+      !/\n\s*\n/.test(source.slice(last, tokens[index + 1]?.start))
+    ) {
+      index++;
+      block.push(text(index));
+      last = tokens[index]?.end ?? last;
+    }
+    const ids = block.flatMap(citedIds);
+    if (ids.length === 0) continue;
+    const call = registration(index + 1);
+    const next = tokens[index + 1];
+    if (
+      !ownLine ||
+      next === undefined ||
+      line(next.start) !== line(last) + 1 ||
+      open.length !== scopes.length ||
+      scopes.some((scope) => scope === undefined) ||
+      call === undefined ||
+      call.suite ||
+      call.args === undefined ||
+      !closing.has(call.args)
+    ) {
+      result.orphaned.push(...ids);
+      continue;
+    }
+    const calls = [...scopes.filter((scope) => scope !== undefined), call];
+    if (
+      calls.some(
+        ({ modifier, condition }) =>
+          modifier === "skip" || modifier === "todo" || (modifier === "each" && /^\[\s*\]$/.test(condition ?? "")),
+      )
+    ) {
+      result.ignored.push(...ids);
+      continue;
+    }
+    const guarded = calls.filter(({ modifier }) => modifier === "if" || modifier === "skipIf" || modifier === "todoIf");
+    const passes =
+      guarded.length === 0 ||
+      block.some((comment) => {
+        const platform = /^\/\/\s*spec-platform:\s*(\w+)\s*$/.exec(comment)?.[1];
+        return (
+          platform !== undefined &&
+          platforms.includes(platform) &&
+          guarded.every(
+            ({ modifier, condition }) => conditionOn(condition ?? "", platform, binding) === (modifier === "if"),
+          )
+        );
+      });
+    result[passes ? "run" : "conditional"].push(...ids);
+  }
+  return result;
 }
 
 /** Requirement IDs named anywhere in `text` (comments, strings, code), each once, in order. */
@@ -183,6 +316,8 @@ export function isSource(path: string): boolean {
 export interface Recipe {
   dependencies: string[];
   cited: string[];
+  header: string;
+  body: string[];
 }
 
 /** A justfile as `spec-trace` reads it. */
@@ -237,6 +372,7 @@ export function parseJustfile(source: string): Justfile {
   let current: Recipe | undefined;
   for (const line of source.split(/\r?\n/)) {
     if (line.startsWith(" ") || line.startsWith("\t")) {
+      current?.body.push(line.trim());
       (current?.cited ?? justfile.loose).push(...citedIds(line));
       continue;
     }
@@ -255,7 +391,7 @@ export function parseJustfile(source: string): Justfile {
     const recipe = header.exec(line);
     if (recipe !== null && !assignment.test(line)) {
       pending.push(...citedIds(line));
-      current = { dependencies: dependencies(recipe[2] ?? ""), cited: pending };
+      current = { dependencies: dependencies(recipe[2] ?? ""), cited: pending, header: recipe[2] ?? "", body: [] };
       pending = [];
       justfile.recipes.set(recipe[1] ?? "", current);
     } else {
@@ -268,8 +404,11 @@ export function parseJustfile(source: string): Justfile {
 
 /** The recipes `just ci` runs: `ci`, `ci_recipes` and everything they depend on. */
 export function runByCi(justfile: Justfile): Set<string> {
+  return recipeGraph(justfile, [...justfile.ciRecipes, "ci"]);
+}
+
+function recipeGraph(justfile: Justfile, pending: string[]): Set<string> {
   const run = new Set<string>();
-  const pending = [...justfile.ciRecipes, "ci"];
   for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
     const recipe = justfile.recipes.get(name);
     if (recipe === undefined || run.has(name)) continue;
@@ -291,6 +430,63 @@ export function justfileCitations(justfile: Justfile): { run: string[]; notRun: 
   }
   notRun.push(...justfile.loose.map((id): [string, string] => [id, "no recipe"]));
   return { run, notRun };
+}
+
+/** Bun's default test discovery names. A TS test need not be under a directory called `test`. */
+const TEST_FILE = /(?:^|[/._])(?:test|spec)\.tsx?$/;
+
+/**
+ * The root-relative paths selected by the Bun invocations in the CI recipe graph. Recognize the command forms used
+ * by that graph: direct `bun test`, `test:plain`/`test:dom` in the UI shell recipe, and the two web-bundle recipes.
+ * Do not interpret arbitrary shell or treat every file beneath a package as a test.
+ */
+function ciTestPaths(justfile: Justfile, scripts: Record<string, string>): string[] {
+  const paths = new Set<string>();
+  const direct = (cwd: string, command: string) => {
+    const match = /^bun test(?: --preload \.\/test\/dom\.ts)? ([\w./ -]+)$/.exec(command);
+    if (match?.[1] === undefined) return;
+    const selectors = match[1].trim().split(/\s+/);
+    if (selectors.some((selector) => !/^(?:\.\/)?[\w][\w./-]*$/.test(selector) && selector !== "./.github")) return;
+    for (const selector of selectors) paths.add(join(cwd, selector).split(sep).join("/"));
+  };
+  for (const name of recipeGraph(justfile, [...justfile.ciRecipes])) {
+    const recipe = justfile.recipes.get(name);
+    if (recipe === undefined) continue;
+    let inUi = false;
+    for (const line of recipe.body) {
+      if (line === "cd ui") inUi = true;
+      if (line === "cd ..") inUi = false;
+      if (line.startsWith("cd ui && ")) direct("ui", line.slice("cd ui && ".length));
+      direct(inUi ? "ui" : "", line.replace(/^JUST=\{\{ quote\(just_executable\(\)\) \}\} /, ""));
+      const script =
+        /^bun run (test:(?:plain|dom))(?: --coverage --coverage-reporter=lcov --coverage-dir="\$out\/(?:plain|dom)")?$/.exec(
+          line,
+        )?.[1];
+      if (inUi && script !== undefined) direct("ui", scripts[script] ?? "");
+    }
+    if (!recipe.dependencies.includes("with-web-bundle")) continue;
+    const e2e = /; cd ui && (bun test [\w/.-]+)'\)\s*$/.exec(recipe.header)?.[1];
+    if (e2e !== undefined) direct("ui", e2e);
+    const windowLoop =
+      /; cd ui && failed=0; for file in ([\w/.-]+)\/\*\.test\.ts; do bun test --timeout \d+ \\"\$file\\" \|\| failed=1; done; exit \$failed"\)\s*$/;
+    const windowDir = windowLoop.exec(recipe.header)?.[1];
+    if (windowDir !== undefined) paths.add(`ui/${windowDir}/*.test.ts`);
+  }
+  return [...paths];
+}
+
+function selected(file: string, paths: string[]): boolean {
+  return (
+    TEST_FILE.test(file) &&
+    paths.some((path) => {
+      if (path.endsWith("/*.test.ts")) {
+        return (
+          file.slice(0, file.lastIndexOf("/")) === path.slice(0, -"/*.test.ts".length) && file.endsWith(".test.ts")
+        );
+      }
+      return file === path || file.startsWith(`${path}/`);
+    })
+  );
 }
 
 /** Each requirement with the places citing it. */
@@ -398,6 +594,13 @@ export function run(root: string, specs: string, scan: string[]): Report {
   const citations: Citations = new Map();
   const notRun: Citations = new Map();
   const mentions: Mentions = new Map();
+  const readIfPresent = (path: string) =>
+    statSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path, "utf8") : undefined;
+  const justfile = parseJustfile(readIfPresent(resolve(root, "justfile")) ?? "");
+  const manifest = JSON.parse(readIfPresent(resolve(root, "ui/package.json")) ?? "{}") as {
+    scripts?: Record<string, string>;
+  };
+  const paths = ciTestPaths(justfile, manifest.scripts ?? {});
   for (const file of citingFiles(root, scan)) {
     const source = readFileSync(join(root, file), "utf8");
     if (isSource(file)) for (const id of mentionedIds(source)) add(mentions, id, file);
@@ -406,10 +609,21 @@ export function run(root: string, specs: string, scan: string[]): Report {
       for (const id of cited.run) add(citations, id, file);
       for (const [id, why] of cited.notRun) add(notRun, id, `${file} (${why})`);
     } else {
-      const cited = sourceCitations(source);
-      for (const id of cited.run) add(citations, id, file);
+      // The recipes of the blocking CI jobs run on Linux. An advisory runner is not evidence that these tests run there.
+      const runs = selected(file, paths);
+      const cited = sourceCitations(
+        source,
+        runs ? ["linux"] : [],
+        (path) => readIfPresent(resolve(root, file, "..", path)),
+        file.endsWith(".tsx"),
+      );
+      for (const id of cited.orphaned) add(notRun, id, `${file} (not attached to a test)`);
       for (const id of cited.ignored) add(notRun, id, `${file} (a test that never runs)`);
-      for (const id of cited.conditional) add(notRun, id, `${file} (a test skipped on a condition, no spec-platform)`);
+      for (const id of cited.conditional) add(notRun, id, `${file} (a test not proven to run on a CI platform)`);
+      for (const id of cited.run) {
+        if (runs) add(citations, id, file);
+        else add(notRun, id, `${file} (not selected by CI)`);
+      }
     }
   }
   const report = trace(defined, citations, notRun, new Set(retired), mentions);

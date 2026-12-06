@@ -4,8 +4,8 @@
  * executable>`.
  *
  * - TST-070: CI runs on pushes to master and on pull requests; each recipe job sets up the dev shell and runs only `nix
- *   develop -c just <recipe>`; every recipe `just ci` runs has a job that runs it on pull requests too (no `if:`), and
- *   no job runs a recipe `just ci` does not. A job may run `mutants-gate` as its shards instead (TST-121): one job per
+ *   develop -c just <recipe>`; every recipe `just ci` runs has an unconditional blocking job and step that propagate
+ *   failure, and no job runs a recipe `just ci` does not. A job may run `mutants-gate` as its shards instead (TST-121): one job per
  *   shard 1 to n of its matrix, each run to its end.
  * - TST-071: actionlint passes; every action of every workflow (ENV-051 too) is pinned by a major tag or a commit SHA.
  *   The other rules are about `ci.yml` only.
@@ -34,7 +34,12 @@
  */
 import { $ } from "bun";
 
+interface RunDefaults {
+  run?: { shell?: string };
+}
 export interface Step {
+  "continue-on-error"?: boolean | string;
+  shell?: string;
   id?: string;
   name?: string;
   uses?: string;
@@ -44,6 +49,8 @@ export interface Step {
   with?: Record<string, string>;
 }
 export interface Job {
+  "continue-on-error"?: boolean | string;
+  defaults?: RunDefaults;
   name?: string;
   "runs-on"?: string;
   if?: string;
@@ -54,6 +61,7 @@ export interface Job {
   steps?: Step[];
 }
 export interface Workflow {
+  defaults?: RunDefaults;
   on?: {
     push?: { branches?: string[]; tags?: string[] };
     pull_request?: { types?: string[] } | null;
@@ -137,7 +145,32 @@ function jobsByRecipe(workflow: Workflow): Map<string, string[]> {
   return ranBy;
 }
 
-/** TST-070 */
+/** Only default success gating and literal false preserve the blocking contract. */
+const propagates = (part: Job | Step) => part["continue-on-error"] === undefined || part["continue-on-error"] === false;
+const unguarded = (step: Step) => step.if === undefined && propagates(step);
+
+function blockingRecipe(workflow: Workflow, id: string, recipe: string): boolean {
+  const job = workflow.jobs[id];
+  if (job === undefined || job.if !== undefined || !propagates(job) || !/^ubuntu-[\w.-]+$/.test(job["runs-on"] ?? "")) {
+    return false;
+  }
+  if (job.defaults?.run?.shell !== undefined || workflow.defaults?.run?.shell !== undefined) return false;
+  const steps = job.steps ?? [];
+  const setup = steps.findIndex((step) => step.uses === SETUP_USES && unguarded(step));
+  return (
+    setup !== -1 &&
+    steps.some(
+      (step, index) =>
+        index > setup &&
+        recipeOf(step) === recipe &&
+        unguarded(step) &&
+        step.shell === undefined &&
+        (step.run?.trim() === SHARD_RUN ? runsEveryShard(job) : job.strategy?.matrix === undefined),
+    )
+  );
+}
+
+/** TST-070, TST-118 */
 function checkRecipes({ workflow, recipes, ci }: Inputs, ranBy: Map<string, string[]>, problems: string[]) {
   if (!workflow.on?.push?.branches?.includes("master") || !workflow.on || !("pull_request" in workflow.on)) {
     problems.push(`${WORKFLOW} must run on pushes to master and on pull requests`);
@@ -166,10 +199,12 @@ function checkRecipes({ workflow, recipes, ci }: Inputs, ranBy: Map<string, stri
       }
     }
   }
+  const blocking = new Set([workflow.jobs[REQUIRED_GATE]?.needs ?? []].flat());
   for (const recipe of ci) {
-    const always = (ranBy.get(recipe) ?? []).filter((id) => workflow.jobs[id]?.if === undefined);
-    if (always.length === 0) {
-      problems.push(`\`just ci\` runs ${recipe}, no job of ${WORKFLOW} does on every run (pull requests too)`);
+    if (!(ranBy.get(recipe) ?? []).some((id) => blocking.has(id) && blockingRecipe(workflow, id, recipe))) {
+      problems.push(
+        `\`just ci\` runs ${recipe}, no job of ${WORKFLOW} runs it as an unconditional, failure-propagating step in the required aggregate (pull requests too)`,
+      );
     }
   }
   for (const [recipe, ids] of ranBy) {
@@ -189,18 +224,25 @@ function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
     problems.push("job required must be named `required CI`");
   }
   const needs = [gate.needs ?? []].flat();
-  if (needs.length !== REQUIRED_JOBS.length || needs.some((id, index) => id !== REQUIRED_JOBS[index])) {
+  if (needs.length !== REQUIRED_JOBS.length || REQUIRED_JOBS.some((id) => !needs.includes(id) || !workflow.jobs[id])) {
     problems.push(`job required must need exactly ${REQUIRED_JOBS.join(", ")}`);
   }
   if (gate.if !== "always()") {
     problems.push("job required must run with `always()`");
   }
-  const steps = gate.steps ?? [];
+  const [guard, ...extra] = gate.steps ?? [];
   if (
     gate["runs-on"] !== "ubuntu-latest" ||
-    steps.length !== 1 ||
-    steps[0]?.env?.RESULTS !== expression("toJSON(needs)") ||
-    steps[0]?.run?.trim() !== REQUIRED_RUN
+    !propagates(gate) ||
+    gate.strategy !== undefined ||
+    gate.defaults?.run?.shell !== undefined ||
+    workflow.defaults?.run?.shell !== undefined ||
+    guard === undefined ||
+    extra.length > 0 ||
+    !unguarded(guard) ||
+    guard.shell !== undefined ||
+    guard.env?.RESULTS !== expression("toJSON(needs)") ||
+    guard.run?.trim() !== REQUIRED_RUN
   ) {
     problems.push("job required must fail unless every blocking job succeeded");
   }

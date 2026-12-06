@@ -74,7 +74,7 @@ const NAME = /[\p{ID_Start}$_#][\p{ID_Continue}$\u200c\u200d]*/uy;
 const NUMBER = /(?:0[xXbBoO][\da-fA-F_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?)n?/y;
 
 /** The tokens of `source`, whitespace left out. */
-export function tokenize(source: string): Token[] {
+export function tokenize(source: string, jsx = false): Token[] {
   const tokens: Token[] = [];
   /** Brace depth inside each open `${` of a template literal, innermost last. */
   const templates: number[] = [];
@@ -131,6 +131,7 @@ export function tokenize(source: string): Token[] {
     }
     if (
       c === "/" &&
+      !(jsx && source[index - 1] === "<" && (next === ">" || /^[\w$]$/.test(next ?? ""))) &&
       regexAllowed(
         source,
         tokens.findLast((token) => token.kind !== "comment"),

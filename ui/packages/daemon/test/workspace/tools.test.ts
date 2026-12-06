@@ -32,7 +32,11 @@ export default (ctx) => {
     parameters: { type: "object", properties: {} },
     run: (_args, { signal, update }) => new Promise((_resolve, reject) => {
       update({ content: [{ type: "text", text: "started" }] });
-      signal.addEventListener("abort", () => { globalThis.cancelled = (globalThis.cancelled ?? 0) + 1; reject(new Error("stopped")); });
+      signal.addEventListener("abort", () => {
+        globalThis.cancelled = (globalThis.cancelled ?? 0) + 1;
+        update({ content: [{ type: "text", text: "too late" }] });
+        reject(new Error("stopped"));
+      });
     }),
   });
   ctx.agents.tool({ name: "boom", description: "Throws.", parameters: { type: "object" }, run() { throw new Error("it broke"); } });
@@ -108,12 +112,19 @@ test("a cancel aborts the run's signal and fails it at once; one before the run 
   const running = rejection(ws.toolRun(run("wait_abort", "r1")));
   expect((await ws.toolUpdates.next()).runId).toBe("r1");
   expect(await ws.toolCancel("r1")).toBeNull();
-  expect((await running).code).toBe("aborted");
+  expect(await running).toMatchObject({ code: "aborted", message: "wait_abort was cancelled" });
   expect(await ws.call("cancelled")).toBe(1);
 
   expect(await ws.toolCancel("r2")).toBeNull();
-  expect((await rejection(ws.toolRun(run("wait_abort", "r2")))).code).toBe("aborted");
+  expect(await rejection(ws.toolRun(run("wait_abort", "r2")))).toMatchObject({
+    code: "aborted",
+    message: "wait_abort was cancelled before it ran",
+  });
   expect(await ws.call("cancelled")).toBe(1);
+
+  await ws.toolRun(run("greet", "r3", { who: "Ada" }));
+  // The cancelled run's last update never crossed the host boundary.
+  expect((await ws.toolUpdates.next()).runId).toBe("r3");
 });
 
 // spec: DMN-1214

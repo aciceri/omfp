@@ -10,6 +10,7 @@
 
 import type { DeclaredUri, FileRead, FileText, ReadCancel, UriRead, UriText } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
+import { CancellableRuns } from "./cancellable-runs.ts";
 import { describeError } from "./errors.ts";
 import type { FileReadCall } from "./readers.ts";
 import type { Declarations } from "./registry.ts";
@@ -60,9 +61,6 @@ const SCHEME = /^[a-z][a-z0-9+.-]*$/;
 /** The longest text a read answers, in characters; a longer one is cut with a note. */
 export const MAX_URI_TEXT = 4 * 1024 * 1024;
 
-/** How many cancels of reads not started yet are kept. */
-const EARLY_CANCELS = 256;
-
 /** Checks a declaration; throws a `TypeError` naming what is wrong. */
 export function checkUri(scheme: unknown, definition: unknown): DeclaredUri {
   if (typeof scheme !== "string" || !SCHEME.test(scheme)) {
@@ -105,9 +103,7 @@ const CONTENT_TYPES: readonly UriText["contentType"][] = ["text/markdown", "appl
 
 /** The reads of declared schemes and file readers. */
 export class DeclaredReads {
-  private readonly running = new Map<string, AbortController>();
-  /** Cancels of reads not started yet: the kernel sends a cancel as soon as the agent's call is aborted. */
-  private readonly early = new Set<string>();
+  private readonly reads = new CancellableRuns("read");
 
   constructor(private readonly declarations: Declarations) {}
 
@@ -146,55 +142,36 @@ export class DeclaredReads {
    * Runs one read as `readId` of `what` by `who`, its controller in `reads` (its declaration's) while it runs: its
    * answer checked and cut, a throw `read_failed`, a cancel `aborted` at once.
    */
-  private async run(
+  private run(
     readId: string,
     what: string,
     who: string,
     reads: Set<AbortController>,
     read: (signal: AbortSignal) => unknown,
   ): Promise<FileText> {
-    if (this.running.has(readId)) throw new RpcFailure("conflict", `read ${readId} is already running`);
-    if (this.early.delete(readId)) throw new RpcFailure("aborted", `reading ${what} was cancelled`);
-    const controller = new AbortController();
-    const { promise: aborted, reject } = Promise.withResolvers<never>();
-    controller.signal.addEventListener(
-      "abort",
-      () => reject(new RpcFailure("aborted", `reading ${what} was cancelled`)),
-      { once: true },
+    return this.reads.run(
+      readId,
+      reads,
+      () => `reading ${what} was cancelled`,
+      (signal) =>
+        Promise.resolve()
+          .then(() => read(signal))
+          .then(
+            (value) => {
+              const text = answerText(value);
+              if (typeof text === "string") throw new RpcFailure("read_failed", `${who} answered: ${text}`);
+              return text;
+            },
+            (error: unknown) => {
+              throw new RpcFailure("read_failed", describeError(error));
+            },
+          ),
     );
-    this.running.set(readId, controller);
-    reads.add(controller);
-    const reading = Promise.resolve()
-      .then(() => read(controller.signal))
-      .then(
-        (value) => {
-          const text = answerText(value);
-          if (typeof text === "string") throw new RpcFailure("read_failed", `${who} answered: ${text}`);
-          return text;
-        },
-        (error: unknown) => {
-          throw new RpcFailure("read_failed", describeError(error));
-        },
-      );
-    try {
-      return await Promise.race([reading, aborted]);
-    } finally {
-      this.running.delete(readId);
-      reads.delete(controller);
-      // An aborted read's own end is ignored.
-      reading.catch(() => {});
-    }
   }
 
   /** Aborts read `readId`; a read that has not started yet is aborted when it does. */
   cancel({ readId }: ReadCancel): null {
-    const controller = this.running.get(readId);
-    if (controller !== undefined) {
-      controller.abort();
-      return null;
-    }
-    this.early.add(readId);
-    if (this.early.size > EARLY_CANCELS) this.early.delete(this.early.values().next().value as string);
+    this.reads.cancel(readId);
     return null;
   }
 }

@@ -11,7 +11,7 @@
  * - `mcp.tools` / `mcp.call` reach a server from the daemon with pi's own connection (stdio or Streamable HTTP, OAuth
  *   credentials from `<data>/pi-agent/mcp-auth.json`), one per workspace and server, opened on first use and opened
  *   again when its config entry changes.
- * - A running thread whose servers changed since it started is restarted once it is idle (`mcp/reload.ts`).
+ * - A running thread whose servers changed since it started is restarted once it is idle (`threads/reload.ts`).
  */
 
 import { join } from "node:path";
@@ -23,7 +23,6 @@ import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { RpcFailure } from "../rpc.ts";
 import { loadPiMcp, type McpCredentialStore, type McpServerConnection } from "./mcp/pi-mcp.ts";
 import { probeServer } from "./mcp/probe.ts";
-import { installReload } from "./mcp/reload.ts";
 import {
   type DeclaredMcpServer,
   isEnabled,
@@ -32,6 +31,7 @@ import {
   type ThreadMcpState,
   workspaceMcpConfig,
 } from "./mcp/servers.ts";
+import { installReload } from "./threads/reload.ts";
 
 /** One open connection of the daemon's client. */
 interface Open {

@@ -1,10 +1,9 @@
 /**
- * New MCP servers and agent tools without asking for a restart (DMN-1097, DMN-1213): a thread's session loads its
- * workspace's servers and tools when its host starts, so the daemon remembers what they were then (`fingerprint`: the
- * servers' names and entries, the tools' declarations) and checks every running thread each second. When they changed
- * (a config file edited, an init file or an eval declaring others), the thread's host restarts on the same session
- * once the thread is idle (`reloadable`): at once when it is, else as soon as it gets there. Background jobs wake its
- * agent when they end, so a restart waits for them as the idle reaper does.
+ * Restarting thread hosts when their workspace configuration changes (DMN-1097, DMN-1208, DMN-1213): each
+ * configuration provider takes a fingerprint when a host starts and checks every running thread each second.
+ * A change restarts the host on the same session once the thread is idle (`reloadable`): at once when it is,
+ * else as soon as it gets there. Background jobs wake its agent when they end, so a restart waits for them as
+ * the idle reaper does.
  *
  * The fingerprint is taken when the host starts (its `starting` event, as the kernel builds its init), never later:
  * what changes while it starts (a workspace's init files finishing meanwhile) may have missed the host, and restarts it.

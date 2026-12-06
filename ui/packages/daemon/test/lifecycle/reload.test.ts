@@ -1,16 +1,16 @@
-// When a thread whose MCP servers changed may be restarted (fake thread hosts): only once its host runs with nothing
+// When a thread whose configuration changed may be restarted (fake thread hosts): only once its host runs with nothing
 // under way and nothing waiting for the user; a card waiting for an answer holds the restart back. What changes while
 // a host starts restarts it too.
 
 import { afterEach, expect, test } from "bun:test";
-import { installReload, reloadable } from "../../src/features/mcp/reload.ts";
-import { answered, created, lifecycle, untilThread } from "../lifecycle/support.ts";
+import { installReload, reloadable } from "../../src/features/threads/reload.ts";
 import { cleanup } from "../threads/support.ts";
+import { answered, created, lifecycle, untilThread } from "./support.ts";
 
 afterEach(cleanup);
 
 // spec: DMN-1097
-test("a dialog, a waiting card or a host call holds an MCP restart back", async () => {
+test("a dialog, a waiting card or a host call holds an idle restart back", async () => {
   const life = await lifecycle();
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);

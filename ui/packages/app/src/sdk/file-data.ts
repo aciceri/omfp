@@ -15,7 +15,7 @@ import { useHost } from "./host.tsx";
 import { type ResultCache, resultKey } from "./results.ts";
 import { WidgetScope } from "./widget.ts";
 
-/** The current workspace's contributed preview for a lower-case extension (UI-1264), if any. */
+/** The current workspace's contributed preview for a lower-case extension (UI-1266), if any. */
 export function useFileViewer(extension: string | undefined): FileViewer | undefined {
   const { fileViewers } = useHost();
   const workspaceId = useCurrentWorkspaceId();

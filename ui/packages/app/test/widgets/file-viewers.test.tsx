@@ -76,7 +76,7 @@ async function editorText(): Promise<string> {
 const README =
   "# Guide\n\nRead [the next part](next.md#L3) and [the root](../README.md).\n\n<script>window.pwned = 1</script>\n";
 
-// spec: UI-1264
+// spec: UI-1266
 test("without a viewer contribution, known text formats open as editable source and offer no preview toggle", async () => {
   for (const [path, content] of [
     ["guide.md", README],

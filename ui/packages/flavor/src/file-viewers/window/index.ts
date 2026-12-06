@@ -1,4 +1,4 @@
-/** The flavor's file previews for Markdown, delimited tables and structured data (UI-560..UI-570, UI-1264). */
+/** The flavor's file previews for Markdown, delimited tables and structured data (UI-560..UI-570, UI-1266). */
 
 import { type FileViewer, type InitApi, strings } from "omfp/sdk";
 import { MarkdownViewer } from "./markdown.tsx";

@@ -102,7 +102,7 @@ describe("init files", () => {
     expect(host.init.getSnapshot().bindings.workspace).toEqual([]);
   });
 
-  // spec: UI-1264
+  // spec: UI-1266
   test("text previews pick the last match by scope and restore the preceding match on disposal or reload", async () => {
     const viewer = {
       extensions: ["LOG"],

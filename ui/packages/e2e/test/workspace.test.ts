@@ -57,7 +57,7 @@ test(
 /** The editor of the file the window shows. */
 const EDITOR = "[role=tabpanel] [data-testid=file] [data-testid=file-editor]";
 
-// spec: UI-560, UI-1264
+// spec: UI-560, UI-1266
 test(
   "the default flavor previews Markdown, and reloading can remove and restore the preview in the already open file",
   async () => {

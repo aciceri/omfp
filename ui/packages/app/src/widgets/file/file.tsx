@@ -5,7 +5,7 @@
  * against the base revision, unified or side by side. The text follows the file on disk while it has no unsaved change. Images
  * zoom, pan and compare with the base revision (image.tsx, UI-548..UI-555); video and audio files play in the browser's player
  * (media.tsx, UI-541); PDF documents show in the kit's viewer (pdf.tsx, UI-547). Read-only text files with a
- * contributed preview (UI-1264) offer a toggle to the source. A file outside the workspace folder, opened
+ * contributed preview (UI-1266) offer a toggle to the source. A file outside the workspace folder, opened
  * by its absolute path, is only read (UI-700).
  */
 

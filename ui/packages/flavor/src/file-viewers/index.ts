@@ -1,4 +1,4 @@
-/** The default flavor's file previews (UI-1264), delivered as a window module by the daemon. */
+/** The default flavor's file previews (UI-1266), delivered as a window module by the daemon. */
 
 import { fileURLToPath } from "node:url";
 import type { Context } from "@omfp/daemon/workspace";

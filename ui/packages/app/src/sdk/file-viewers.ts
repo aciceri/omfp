@@ -1,5 +1,5 @@
 /**
- * Read-only text previews contributed by window modules (UI-1264). Every window owns its registrations; a workspace's
+ * Read-only text previews contributed by window modules (UI-1266). Every window owns its registrations; a workspace's
  * last matching contribution wins over the user's, and removing it restores the preceding contribution.
  */
 

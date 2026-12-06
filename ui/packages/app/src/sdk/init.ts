@@ -129,7 +129,7 @@ export interface InitApi {
    */
   composer(part: ComposerPart): () => void;
   /**
-   * Contributes a read-only text preview for the given extensions (UI-1264). Workspace previews take priority;
+   * Contributes a read-only text preview for the given extensions (UI-1266). Workspace previews take priority;
    * within each scope the last registration wins. Returns its removal and removes it when this init run ends.
    */
   fileViewer(viewer: FileViewer): () => void;

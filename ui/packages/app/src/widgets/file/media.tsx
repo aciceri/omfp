@@ -7,7 +7,7 @@ import type { FileContent } from "@omfp/protocol";
 import { EmptyState } from "omfp/kit";
 import { strings, useFileUrl } from "omfp/sdk";
 import { type ReactNode, useState } from "react";
-import { extension, versionedUrl } from "./viewers.tsx";
+import { extension, versionedUrl } from "./file-bar.tsx";
 
 const text = strings.shell.file;
 

@@ -375,6 +375,7 @@ export {
 } from "./context-menu.ts";
 export { type ConversationActions, conversationActions, useConversationActions } from "./conversation.ts";
 export { useThreadCost } from "./cost.ts";
+export type { FileViewer, FileViewerFailure, FileViewerProps } from "./file-viewers.ts";
 export {
   cancelFilePicker,
   chooseFile,
@@ -395,6 +396,7 @@ export {
   useFile,
   useFileTabs,
   useFileUrl,
+  useFileViewer,
   useFindFile,
   useMissingFile,
   useOpenFile,

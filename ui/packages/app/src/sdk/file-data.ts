@@ -5,14 +5,22 @@
 
 import { CallError } from "@omfp/client";
 import type { FileCandidates, FileContent } from "@omfp/protocol";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { strings } from "../strings/index.ts";
 import { errorMessage, useCurrentWorkspaceId } from "./actions.ts";
 import { useChangeRuns } from "./change-runs.ts";
+import type { FileViewer } from "./file-viewers.ts";
 import { useCall, useSnapshot } from "./hooks.ts";
 import { useHost } from "./host.tsx";
 import { type ResultCache, resultKey } from "./results.ts";
 import { WidgetScope } from "./widget.ts";
+
+/** The current workspace's contributed preview for a lower-case extension (UI-1264), if any. */
+export function useFileViewer(extension: string | undefined): FileViewer | undefined {
+  const { fileViewers } = useHost();
+  const workspaceId = useCurrentWorkspaceId();
+  return useSyncExternalStore(fileViewers.subscribe, () => fileViewers.get(extension, workspaceId));
+}
 
 /** The latest answer of {@link useFindFile}: what `workspaces.find_file` found for `query`, or why it failed. */
 export interface FoundFiles {

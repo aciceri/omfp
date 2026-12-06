@@ -16,6 +16,7 @@
  * - `keys` (`keys.ts`): vim-style moves, the `Space` leader, the composer's readline keys;
  * - `settings` (`settings.ts`): omfp's own look, Crush and Synth;
  * - `widgets` (`widgets.ts`): the ready widgets (terminal, jobs, todos, changes, …), as `omfp:<name>`;
+ * - `fileViewers` (`file-viewers/`): previews of Markdown, CSV/TSV, JSON/JSONC and YAML in opened files;
  * - `web` (`web.ts`): `https://` and `http://` pages for agents' `read`, as Markdown;
  * - `git` (`git.ts`): the Git provider and the changes widget's root discovery;
  * - `github` (`github.ts`): `pr://` and `issue://` through `gh`;
@@ -36,6 +37,7 @@
 
 import type { Context } from "@omfp/daemon/workspace";
 import { type ActivityOptions, activity } from "./activity.ts";
+import { fileViewersPlugin } from "./file-viewers/index.ts";
 import { gitPlugin } from "./git.ts";
 import { type GithubOptions, github } from "./github.ts";
 import { keys } from "./keys.ts";
@@ -56,6 +58,7 @@ import { settings } from "./settings.ts";
 import { type WebOptions, web } from "./web.ts";
 import { type WidgetsOptions, widgets } from "./widgets.ts";
 
+export { fileViewersPlugin } from "./file-viewers/index.ts";
 export { gitPlugin } from "./git.ts";
 export { BINDINGS, type FlavorBinding } from "./keys.ts";
 export { DEFAULT_LAYOUT, type LayoutOptions, SLOTS, type SlotName } from "./layout.ts";
@@ -84,6 +87,7 @@ export interface FlavorOptions {
   keys?: boolean;
   settings?: boolean;
   widgets?: boolean | WidgetsOptions;
+  fileViewers?: boolean;
   web?: boolean | WebOptions;
   git?: boolean;
   github?: boolean | GithubOptions;
@@ -128,6 +132,7 @@ function apply(ctx: Context, options: FlavorOptions = {}): void {
   if (options.settings !== false) ctx.plugin(settingsPlugin);
   const widgetsOptions = optionsOf(options.widgets);
   if (widgetsOptions !== undefined) ctx.plugin(widgetsPlugin, widgetsOptions);
+  if (options.fileViewers !== false) ctx.plugin(fileViewersPlugin);
   const webOptions = optionsOf(options.web);
   if (webOptions !== undefined) ctx.plugin(webPlugin, webOptions);
   if (options.git !== false) ctx.plugin(gitPlugin);

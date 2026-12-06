@@ -1,9 +1,8 @@
 /** The Markdown preview of `omfp:file` (UI-560..562): the kit's renderer, links and images relative to the file. */
 
 import { Markdown, type MarkdownImageProps } from "omfp/kit";
-import { strings, useFileUrl, useOpenFile } from "omfp/sdk";
+import { type FileViewerProps, strings, useFileUrl, useOpenFile } from "omfp/sdk";
 import { type ReactNode, useCallback } from "react";
-import type { ViewerProps } from "./viewers.tsx";
 
 const text = strings.shell.file;
 
@@ -28,7 +27,7 @@ function folderOf(path: string): string {
   return slash < 0 ? "" : path.slice(0, slash);
 }
 
-export function MarkdownViewer({ file, content }: ViewerProps): ReactNode {
+export function MarkdownViewer({ file, content }: FileViewerProps): ReactNode {
   const openFile = useOpenFile();
   const openPath = useCallback(
     (reference: { path: string; line: number | undefined }) => openFile(reference.path, { line: reference.line }),

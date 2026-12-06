@@ -4,8 +4,8 @@
  * the file on disk against the user's text and writes nothing until the user decides. `diff` shows the whole file
  * against the base revision, unified or side by side. The text follows the file on disk while it has no unsaved change. Images
  * zoom, pan and compare with the base revision (image.tsx, UI-548..UI-555); video and audio files play in the browser's player
- * (media.tsx, UI-541); PDF documents show in the kit's viewer (pdf.tsx, UI-547). A file with a viewer (`viewers.tsx`:
- * Markdown, UI-560) shows it while read-only, with a toggle to its source. A file outside the workspace folder, opened
+ * (media.tsx, UI-541); PDF documents show in the kit's viewer (pdf.tsx, UI-547). Read-only text files with a
+ * contributed preview (UI-1264) offer a toggle to the source. A file outside the workspace folder, opened
  * by its absolute path, is only read (UI-700).
  */
 
@@ -22,8 +22,11 @@ import {
 import {
   EDITOR_MODE,
   type FileState,
+  type FileViewer,
+  type FileViewerFailure,
   strings,
   useFile,
+  useFileViewer,
   useMissingFile,
   useReportError,
   useReportSuccess,
@@ -31,10 +34,10 @@ import {
   type WidgetProps,
 } from "omfp/sdk";
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { extension, FileBar } from "./file-bar.tsx";
 import { ImageFile } from "./image.tsx";
 import { MediaFile, mediaKind } from "./media.tsx";
 import { PdfFile } from "./pdf.tsx";
-import { extension, FileBar, type ViewerFailure, viewerOf } from "./viewers.tsx";
 
 const text = strings.shell.file;
 
@@ -176,14 +179,16 @@ function TextFile({ file, content, line, jump, diff, save, reload, root }: TextF
   // A cut file, or one outside the workspace folder (the daemon refuses to write it, DMN-313), is only read (UI-700).
   const editable = file.truncated !== true && file.outside !== true;
   // A file with a viewer shows it while read-only, until the toggle shows the source (UI-560).
-  const viewer = viewerOf(file.path);
+  const viewer = useFileViewer(extension(file.path));
   const [preview, setPreview] = useState(true);
-  // A viewer that cannot show this version of the file hands it back to the source (UI-569).
-  const [failure, setFailure] = useState<{ readonly hash: string; readonly failure: ViewerFailure } | undefined>();
-  const failed = failure?.hash === file.hash ? failure.failure : undefined;
+  // A failure only belongs to this contribution and version of the file (UI-569); a reload can replace either.
+  const [failure, setFailure] = useState<{ hash: string; viewer: FileViewer; reason: FileViewerFailure }>();
+  const failed = failure?.hash === file.hash && failure.viewer === viewer ? failure.reason : undefined;
   const onViewerError = useCallback(
-    (viewerFailure: ViewerFailure) => setFailure({ hash: file.hash, failure: viewerFailure }),
-    [file.hash],
+    (reason: FileViewerFailure) => {
+      if (viewer !== undefined) setFailure({ hash: file.hash, viewer, reason });
+    },
+    [file.hash, viewer],
   );
 
   // The file on disk changed: follow it while nothing is unsaved (UI-110).

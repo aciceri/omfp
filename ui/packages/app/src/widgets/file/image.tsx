@@ -8,7 +8,7 @@ import type { FileContent } from "@omfp/protocol";
 import { Button, type ImageCompare, ImageView } from "omfp/kit";
 import { strings, useFileUrl } from "omfp/sdk";
 import { type ReactNode, useState } from "react";
-import { FileBar, versionedUrl } from "./viewers.tsx";
+import { FileBar, versionedUrl } from "./file-bar.tsx";
 
 const text = strings.shell.file;
 

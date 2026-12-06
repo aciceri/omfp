@@ -43,6 +43,7 @@ export {
   type SaveResult,
   useFile,
   useFileUrl,
+  useFileViewer,
   useFindFile,
 } from "./file-data.ts";
 export { FILE_POLL_MS, type FilePoll, intervalPoll } from "./file-poll.ts";

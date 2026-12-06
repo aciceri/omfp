@@ -3,10 +3,9 @@
  * click on a header, with only the rows in view rendered.
  */
 
-import { strings, useVirtualizer } from "omfp/sdk";
+import { type FileViewerProps, strings, useVirtualizer } from "omfp/sdk";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { parseDelimited, type SortDirection, sortedRows } from "./csv.ts";
-import type { ViewerProps } from "./viewers.tsx";
 
 const text = strings.shell.file;
 
@@ -28,7 +27,7 @@ function tableOf(content: string, delimiter: string, cut: boolean) {
   return { header: records[0] ?? [], body, columns };
 }
 
-function TableViewer({ file, content, delimiter }: ViewerProps & { readonly delimiter: string }): ReactNode {
+function TableViewer({ file, content, delimiter }: FileViewerProps & { readonly delimiter: string }): ReactNode {
   const cut = file.truncated === true;
   const { header, body, columns } = useMemo(() => tableOf(content, delimiter, cut), [content, delimiter, cut]);
   const [sort, setSort] = useState<Sort | undefined>(undefined);
@@ -96,10 +95,10 @@ function TableViewer({ file, content, delimiter }: ViewerProps & { readonly deli
   );
 }
 
-export function CsvViewer(props: ViewerProps): ReactNode {
+export function CsvViewer(props: FileViewerProps): ReactNode {
   return <TableViewer {...props} delimiter="," />;
 }
 
-export function TsvViewer(props: ViewerProps): ReactNode {
+export function TsvViewer(props: FileViewerProps): ReactNode {
   return <TableViewer {...props} delimiter={"\t"} />;
 }

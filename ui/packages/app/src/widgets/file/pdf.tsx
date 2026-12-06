@@ -7,7 +7,7 @@ import type { FileContent } from "@omfp/protocol";
 import { PdfView } from "omfp/kit";
 import { strings, useFileUrl } from "omfp/sdk";
 import type { ReactNode } from "react";
-import { versionedUrl } from "./viewers.tsx";
+import { versionedUrl } from "./file-bar.tsx";
 
 const text = strings.shell.file;
 

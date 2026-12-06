@@ -23,6 +23,10 @@ function setup(modules: Record<string, unknown>) {
 
 const module = (main: Main) => ({ default: main });
 
+function EmptyPreview(): null {
+  return null;
+}
+
 describe("init files", () => {
   // spec: UI-260, UI-261
   test("each file runs once per version; a new version cleans the previous run up first, then runs", async () => {
@@ -96,6 +100,39 @@ describe("init files", () => {
     expect(order).toEqual(["user", "workspace w1", "workspace w2"]);
     await host.init.load("workspace", undefined, "w3");
     expect(host.init.getSnapshot().bindings.workspace).toEqual([]);
+  });
+
+  // spec: UI-1264
+  test("text previews pick the last match by scope and restore the preceding match on disposal or reload", async () => {
+    const viewer = {
+      extensions: ["LOG"],
+      name: "log",
+      label: "User",
+      View: EmptyPreview,
+    };
+    let removeOverride: (() => void) | undefined;
+    const { host } = setup({
+      "/u": module((omfp) => omfp.fileViewer(viewer)),
+      "/u/updated": module((omfp) => omfp.fileViewer({ ...viewer, label: "Updated" })),
+      "/w": module((omfp) => {
+        omfp.fileViewer({ ...viewer, label: "Workspace" });
+        removeOverride = omfp.fileViewer({ ...viewer, label: "Override" });
+      }),
+    });
+    const label = (workspaceId: string) => host.fileViewers.get("log", workspaceId)?.label;
+
+    await host.init.load("user", "/u");
+    await host.init.load("workspace", "/w", "w1");
+    expect([label("w1"), label("w2")]).toEqual(["Override", "User"]);
+    await host.init.load("user", "/u/updated");
+    expect([label("w1"), label("w2")]).toEqual(["Override", "Updated"]);
+    removeOverride?.();
+    removeOverride?.(); // an explicit removal is idempotent and can also precede cleanup
+    expect(label("w1")).toBe("Workspace");
+    await host.init.load("workspace", undefined, "w1");
+    expect(label("w1")).toBe("Updated");
+    await host.init.load("user", undefined);
+    expect(label("w1")).toBeUndefined();
   });
 
   // spec: UI-263

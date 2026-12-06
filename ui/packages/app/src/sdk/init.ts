@@ -25,6 +25,7 @@ import { errorMessage } from "./actions.ts";
 import { type Command, scopesAt } from "./commands.ts";
 import type { ComposerPart } from "./composer-parts.ts";
 import type { ContextMenu } from "./context-menu.ts";
+import type { FileViewer } from "./file-viewers.ts";
 import type { OmfpHost, SdkClient } from "./host.tsx";
 import { type InitFile, InitViews } from "./init-views.ts";
 import { type JobActions, jobActions } from "./jobs.ts";
@@ -127,6 +128,11 @@ export interface InitApi {
    * one); returns its removal.
    */
   composer(part: ComposerPart): () => void;
+  /**
+   * Contributes a read-only text preview for the given extensions (UI-1264). Workspace previews take priority;
+   * within each scope the last registration wins. Returns its removal and removes it when this init run ends.
+   */
+  fileViewer(viewer: FileViewer): () => void;
   /** Registers a command for the keymap and the `:` line; returns its removal. */
   command(command: InitCommand): () => void;
   /** Binds keys over the defaults, the daemon's settings and the workspace's `ctx.keys.bind`; returns the removal of these bindings. */
@@ -456,6 +462,7 @@ export class InitFiles {
         callWorkspace<R>(host, run.workspaceId ?? this.#context.workspaceId, method, params),
       callUser: <R>(method: string, params?: unknown) => callUser<R>(host, method, params),
       composer: (part) => this.#own(run, host.composer.add(part)),
+      fileViewer: (viewer) => this.#own(run, host.fileViewers.add(viewer, run.workspaceId)),
       command: (command) =>
         this.#own(
           run,

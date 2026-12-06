@@ -4,10 +4,9 @@
  * handed back to the source with its error.
  */
 
-import { parseYaml, strings, useReportError, useReportSuccess, type YamlResult } from "omfp/sdk";
+import { type FileViewerProps, parseYaml, strings, useReportError, useReportSuccess, type YamlResult } from "omfp/sdk";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { fromValue, isJsonc, type ParseError, parseJson, pathText, type TreeValue, valueText } from "./structured.ts";
-import type { ViewerProps } from "./viewers.tsx";
 
 const text = strings.shell.file;
 
@@ -56,7 +55,7 @@ function yamlTree(result: YamlResult): Tree {
   }
 }
 
-function TreeViewer({ file, content, onError, yaml }: ViewerProps & { readonly yaml: boolean }): ReactNode {
+function TreeViewer({ file, content, onError, yaml }: FileViewerProps & { readonly yaml: boolean }): ReactNode {
   const json = useMemo<Tree | undefined>(
     () => (yaml ? undefined : { documents: 1, ...parseJson(content, isJsonc(file.path)) }),
     [yaml, content, file.path],
@@ -194,10 +193,10 @@ function TreeNode({ label, value, path, open: initiallyOpen, documents = false, 
   );
 }
 
-export function JsonViewer(props: ViewerProps): ReactNode {
+export function JsonViewer(props: FileViewerProps): ReactNode {
   return <TreeViewer {...props} yaml={false} />;
 }
 
-export function YamlViewer(props: ViewerProps): ReactNode {
+export function YamlViewer(props: FileViewerProps): ReactNode {
   return <TreeViewer {...props} yaml={true} />;
 }

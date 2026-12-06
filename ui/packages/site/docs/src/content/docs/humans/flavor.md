@@ -31,7 +31,8 @@ alone, with a "No flavor loaded" hint saying how to bring it back. Run `:reload-
 ## What the flavor adds
 
 The default flavor adds the usual workspace layout and leader keys, the Crush look, and widgets such as the terminal
-and changes panel. It also extends what agents can read: ask one to summarize `issue://42` or to show the rows in
+and changes panel. It also adds read-only Markdown, CSV/TSV and JSON/JSONC/YAML previews. Set `fileViewers: false`
+to open these as source without disabling editing, diffs or binary viewers. The flavor also extends what agents can read: ask one to summarize `issue://42` or to show the rows in
 `shop.sqlite:users`.
 
 See the [flavor reference](../../agents/flavor/) for its parts, options and defaults, or the
@@ -58,7 +59,7 @@ the same keys, your own `default` view, `ctx.shell.slot("left", "./widgets/my-co
 `.omfp/init.ts` wins over yours for its views and widgets.
 
 Each part is also exported as a plugin of its own (`layoutPlugin`, `keysPlugin`, `settingsPlugin`, `widgetsPlugin`,
-`webPlugin`, `githubPlugin`, `readersPlugin`), so a flavor of your own can load just the ones it wants:
+`fileViewersPlugin`, `webPlugin`, `githubPlugin`, `readersPlugin`), so a flavor of your own can load just the ones it wants:
 
 ```ts
 import { keysPlugin, webPlugin } from "@omfp/flavor";

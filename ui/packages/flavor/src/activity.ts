@@ -7,7 +7,7 @@
 
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { type Context, RpcFailure } from "../../daemon/src/workspace/api.ts";
+import { type Context, RpcFailure } from "@omfp/daemon/workspace";
 import type { ActivityEntry, ActivityPage } from "./widgets/activity/types.ts";
 
 /** What `activity` takes. */

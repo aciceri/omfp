@@ -6,7 +6,7 @@
  * Declared from the user's init file, the slots reach every window (`Settings.shell`), before any workspace exists.
  */
 
-import type { Context, LayoutNode } from "../../daemon/src/workspace/api.ts";
+import type { Context, LayoutNode } from "@omfp/daemon/workspace";
 
 /** The slots the flavor fills, by name. */
 export type SlotName = "left" | "modeLine" | "phoneBar" | "main" | "transcriptRail";

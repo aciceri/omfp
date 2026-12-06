@@ -10,7 +10,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FileReadCall, ReaderAnswer } from "../../../daemon/src/workspace/api.ts";
+import type { FileReadCall, ReaderAnswer } from "@omfp/daemon/workspace";
 import { deadline, reasonOf } from "./common.ts";
 
 /** What the JSON reader takes. */

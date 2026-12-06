@@ -13,6 +13,9 @@
     "pdfjs-dist": "6.5.438",
     "turndown": "7.2.5"
   },
+  "peerDependencies": {
+    "@omfp/daemon": "workspace:*"
+  },
   "devDependencies": {
     "@omfp/client": "workspace:*",
     "@omfp/core": "workspace:*",

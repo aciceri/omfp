@@ -36,6 +36,9 @@
       "devDependencies": {
         "react": "19.3.1",
       },
+      "peerDependencies": {
+        "@omfp/daemon": "workspace:*",
+      },
     },
     "packages/client": {
       "name": "@omfp/client",
@@ -113,6 +116,9 @@
         "@types/turndown": "5.0.6",
         "react": "19.3.1",
       },
+      "peerDependencies": {
+        "@omfp/daemon": "workspace:*",
+      },
     },
     "packages/kit": {
       "name": "@omfp/kit",
@@ -149,6 +155,9 @@
     "packages/otel": {
       "name": "@omfp/otel",
       "version": "0.1.0",
+      "peerDependencies": {
+        "@omfp/daemon": "workspace:*",
+      },
     },
     "packages/protocol": {
       "name": "@omfp/protocol",

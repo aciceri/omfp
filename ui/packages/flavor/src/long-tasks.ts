@@ -2,7 +2,7 @@
  * The default flavor's guidance for reporting on long tasks (AGT-510), contributed alongside custom agent context.
  */
 
-import type { Context } from "../../daemon/src/workspace/api.ts";
+import type { Context } from "@omfp/daemon/workspace";
 
 const NAME = "flavor-long-tasks";
 const PROMPT = [

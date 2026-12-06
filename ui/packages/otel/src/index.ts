@@ -20,7 +20,7 @@
  * `resourceAttributes`, `signals`); `langfuseTelemetry` returns Langfuse's settings alone, for a plugin of one's own.
  */
 
-import type { Context, TelemetrySettings } from "../../daemon/src/workspace/api.ts";
+import type { Context, TelemetrySettings } from "@omfp/daemon/workspace";
 
 /** Where Langfuse Cloud takes OTLP. */
 export const LANGFUSE_CLOUD = "https://cloud.langfuse.com";

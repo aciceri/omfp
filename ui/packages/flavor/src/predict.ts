@@ -12,8 +12,8 @@
 
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
+import { type Context, RpcFailure } from "@omfp/daemon/workspace";
 import type { Empty, PredictedWord, PromptHistoryEntry } from "@omfp/protocol";
-import { type Context, RpcFailure } from "../../daemon/src/workspace/api.ts";
 import { MAX_LEARNED_CHARS, WordModel, wordQueryAt } from "./predict/ngram.ts";
 
 /** What `predict` takes. */

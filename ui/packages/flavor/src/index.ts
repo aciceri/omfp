@@ -34,7 +34,7 @@
  * load in workspace hosts only, `inject: ["omfp"]`); live voice runs daemon-wide in the user host (`inject: ["auth"]`).
  */
 
-import type { Context } from "../../daemon/src/workspace/api.ts";
+import type { Context } from "@omfp/daemon/workspace";
 import { type ActivityOptions, activity } from "./activity.ts";
 import { gitPlugin } from "./git.ts";
 import { type GithubOptions, github } from "./github.ts";

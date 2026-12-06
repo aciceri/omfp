@@ -7,6 +7,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "peerDependencies": {
+    "@omfp/daemon": "workspace:*"
+  },
   "devDependencies": {
     "react": "19.3.1"
   }

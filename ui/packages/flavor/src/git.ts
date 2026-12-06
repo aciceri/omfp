@@ -5,8 +5,8 @@
  */
 
 import { realpath } from "node:fs/promises";
+import type { Context, VcsProvider } from "@omfp/daemon/workspace";
 import { directories } from "../../daemon/src/features/files/trees.ts";
-import type { Context, VcsProvider } from "../../daemon/src/workspace/api.ts";
 
 /** Variables that would point git at another repository than the folder's. */
 const REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"];

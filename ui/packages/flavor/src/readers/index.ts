@@ -6,7 +6,7 @@
  * `notebook`) replaces the flavor's.
  */
 
-import type { AgentReaderDefinition, Context } from "../../../daemon/src/workspace/api.ts";
+import type { AgentReaderDefinition, Context } from "@omfp/daemon/workspace";
 import { ARCHIVE_DESCRIPTION, type ArchiveOptions, archiveReader } from "./archive.ts";
 import { JSON_DESCRIPTION, type JsonOptions, jsonReader } from "./json.ts";
 import { NOTEBOOK_DESCRIPTION, type NotebookOptions, notebookReader } from "./notebook.ts";

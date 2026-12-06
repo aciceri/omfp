@@ -6,7 +6,7 @@
  */
 
 import { fileURLToPath } from "node:url";
-import type { Context } from "../../daemon/src/workspace/api.ts";
+import type { Context } from "@omfp/daemon/workspace";
 
 /** The widgets, by name: the folder of each under `src/widgets/` and its entry file. */
 export const WIDGETS: Readonly<Record<string, string>> = {

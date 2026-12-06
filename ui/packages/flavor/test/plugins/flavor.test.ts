@@ -6,6 +6,7 @@ import flavor, {
   BINDINGS,
   DEFAULT_LAYOUT,
   githubPlugin,
+  gitPlugin,
   keysPlugin,
   layoutPlugin,
   livePlugin,
@@ -35,6 +36,8 @@ const APPLIED = new Set([
   "flavor-settings",
   "flavor-widgets",
   "flavor-web",
+  "flavor-git",
+  "flavor-git-roots",
   "flavor-github",
 ]);
 
@@ -53,6 +56,8 @@ function load(options?: Parameters<typeof flavor.apply>[1]) {
     settings: (...args: unknown[]) => declared.push(["settings", ...args]),
     widgets: { define: (...args: unknown[]) => declared.push(["widget", ...args]) },
     agents: { uri: (scheme: string) => declared.push(["uri", scheme]) },
+    vcs: { define: (name: string) => declared.push(["vcs", name]) },
+    methods: { define: (name: string) => declared.push(["method", name]) },
     omfp: { path: "/work/w1" },
   };
   ctx.plugin(flavor as Plugin, options);
@@ -61,7 +66,7 @@ function load(options?: Parameters<typeof flavor.apply>[1]) {
 }
 
 describe("the flavor plugin", () => {
-  // spec: DMN-1219, AGT-510
+  // spec: DMN-1219, DMN-1460, AGT-510
   test("by default loads every part with its defaults; the URI parts load in workspace hosts only, live in the user host", () => {
     const { plugins, of } = load();
     expect(plugins).toEqual([
@@ -70,6 +75,8 @@ describe("the flavor plugin", () => {
       ["flavor-settings", undefined],
       ["flavor-widgets", {}],
       ["flavor-web", {}],
+      ["flavor-git", undefined],
+      ["flavor-git-roots", undefined],
       ["flavor-github", {}],
       ["flavor-readers", {}],
       ["flavor-activity", {}],
@@ -97,6 +104,9 @@ describe("the flavor plugin", () => {
     expect(of("settings")).toEqual([[{ ui: UI, threads: THREADS }]]);
     expect(of("widget")).toEqual(Object.keys(WIDGETS).map((name) => [name, widgetEntry(name)]));
     expect(of("uri")).toEqual([["https"], ["http"], ["pr"], ["issue"]]);
+    expect("inject" in gitPlugin).toBe(false);
+    expect(of("vcs")).toEqual([["git"]]);
+    expect(of("method")).toEqual([["git.roots"]]);
   });
 
   // spec: DMN-1219, AGT-510
@@ -104,6 +114,7 @@ describe("the flavor plugin", () => {
     const { plugins, of } = load({
       keys: false,
       settings: false,
+      git: false,
       github: false,
       readers: false,
       activity: false,
@@ -116,7 +127,7 @@ describe("the flavor plugin", () => {
     });
     expect(plugins.map(([name]) => name)).toEqual(["flavor-layout", "flavor-widgets", "flavor-web"]);
     expect(plugins.find(([name]) => name === "flavor-web")?.[1]).toEqual({ private: false });
-    expect([of("key"), of("settings")]).toEqual([[], []]);
+    expect([of("key"), of("settings"), of("vcs"), of("method")]).toEqual([[], [], [], []]);
     expect(of("uri")).toEqual([["https"], ["http"]]);
     expect(of("widget").map(([name]) => name)).not.toContain("terminal");
     expect(of("widget").length).toBe(Object.keys(WIDGETS).length - 2);

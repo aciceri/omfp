@@ -80,6 +80,7 @@ type Registration = {
   suite: boolean;
   modifier?: string;
   condition?: string;
+  fileScope?: boolean;
   args?: number;
 };
 
@@ -87,7 +88,7 @@ type Registration = {
 function conditionOn(
   source: string,
   platform: string,
-  binding: (name: string) => string | undefined,
+  binding: ((name: string) => string | undefined) | undefined,
   depth = 0,
 ): boolean | undefined {
   if (depth > 12) return undefined;
@@ -113,23 +114,54 @@ function conditionOn(
   }
   const expr = values.join(" ");
   const compare = /^process \. platform (===|!==) ["'](\w+)["']$/.exec(expr);
-  if (compare !== null) return (platform === compare[2]) === (compare[1] === "===");
+  if (compare !== null) return binding === undefined ? undefined : (platform === compare[2]) === (compare[1] === "===");
   if (expr === "true" || expr === "false") return expr === "true";
   if (values[0] === "(" && values.at(-1) === ")") return recur(values.slice(1, -1));
   if (/^! (?:[\w$]+|\(.*\))$/.test(expr)) {
     const nested = recur(values.slice(1));
     return nested === undefined ? undefined : !nested;
   }
-  const bound = /^[$\w]+$/.test(expr) ? binding(expr) : undefined;
+  const bound = /^[$\w]+$/.test(expr) ? binding?.(expr) : undefined;
   return bound === undefined ? undefined : conditionOn(bound, platform, binding, depth + 1);
 }
 
 /** The simple, single-line const bindings allowed in platform guards. */
-function constant(source: string, name: string, exported = false): string | undefined {
+function constant(
+  source: string,
+  name: string,
+  exported: boolean,
+  accept = (_offset: number) => true,
+): string | undefined {
   if (!/^[$\w]+$/.test(name)) return undefined;
   const declaration = new RegExp(String.raw`^${exported ? "export " : ""}const ([$\w]+)\s*=\s*([^;\n]+);`, "gm");
-  const found = [...source.matchAll(declaration)].filter((match) => match[1] === name);
+  const found = [...source.matchAll(declaration)].filter((match) => match[1] === name && accept(match.index));
   return found.length === 1 ? found[0]?.[2] : undefined;
+}
+
+/** Only an inline array with an explicit row proves that .each registers at least one test. */
+function hasRows(source: string): boolean {
+  const values = tokenize(source)
+    .filter((token) => token.kind !== "comment")
+    .map((token) => source.slice(token.start, token.end));
+  if (values[0] !== "[") return false;
+  let depth = 1;
+  let rowStart = true;
+  let hasRow = false;
+  for (let index = 1; index < values.length; index++) {
+    const value = values[index] ?? "";
+    if (depth === 1 && value === "]") {
+      const suffix = values.slice(index + 1);
+      if (suffix.at(-1) === ",") suffix.pop();
+      return hasRow && (suffix.length === 0 || suffix.join(" ") === "as const");
+    }
+    if (depth === 1) {
+      if (rowStart && value !== "," && value !== "...") hasRow = true;
+      rowStart = value === ",";
+    }
+    if (["(", "[", "{"].includes(value)) depth++;
+    if ([")", "]", "}"].includes(value)) depth--;
+  }
+  return false;
 }
 
 /**
@@ -150,13 +182,30 @@ export function sourceCitations(
     return token === undefined ? "" : source.slice(token.start, token.end);
   };
   const closing = new Map<number, number>();
+  const opening = new Map<number, number>();
+  const fileScope = new Set<number>();
   const open: number[] = [];
+  const braces: number[] = [];
+  const bodyEnds = new Map<number, number>();
+  let depth = 0;
   for (const [index, token] of tokens.entries()) {
+    if (depth === 0) fileScope.add(token.start);
     if (token.kind !== "punct") continue;
-    if (text(index) === "(") open.push(index);
-    if (text(index) === ")") {
+    const value = text(index);
+    if (["(", "[", "{"].includes(value)) depth++;
+    if ([")", "]", "}"].includes(value)) depth--;
+    if (value === "{") braces.push(index);
+    if (value === "}") {
+      const start = braces.pop();
+      if (start !== undefined) bodyEnds.set(start, index);
+    }
+    if (value === "(") open.push(index);
+    if (value === ")") {
       const start = open.pop();
-      if (start !== undefined) closing.set(start, index);
+      if (start !== undefined) {
+        closing.set(start, index);
+        opening.set(index, start);
+      }
     }
   }
   const imports = new Map<string, { from: string; member: string }>();
@@ -202,7 +251,8 @@ export function sourceCitations(
       .filter((token) => token.kind !== "comment")
       .map(({ start, end }) => source.slice(start, end))
       .join(" ");
-    const result = { suite, modifier, condition };
+    const start = tokens[index]?.start ?? -1;
+    const result = { suite, modifier, condition, fileScope: fileScope.has(start) };
     return text(end + 1) === "(" ? { ...result, args: end + 1 } : result;
   };
   const suites = new Map<number, Registration>();
@@ -216,7 +266,7 @@ export function sourceCitations(
     if (call?.suite && call.args !== undefined) suites.set(call.args, call);
   }
   const binding = (name: string) => {
-    const local = constant(source, name);
+    const local = constant(source, name, false, (offset) => fileScope.has(offset));
     if (local !== undefined) return local;
     const entry = imports.get(name);
     if (!entry?.from.startsWith("./") && !entry?.from.startsWith("../")) return undefined;
@@ -224,6 +274,26 @@ export function sourceCitations(
     // Do not resolve a name in an imported expression against the test file's own bindings.
     const value = imported === undefined ? undefined : constant(imported, entry.member, true);
     return value !== undefined && /^process\.platform\s*(?:===|!==)\s*["']\w+["']$/.test(value) ? value : undefined;
+  };
+  const suiteBody = (brace: number): Registration | undefined => {
+    const args = open.at(-1) ?? -1;
+    const suite = suites.get(args);
+    if (suite === undefined || text(brace - 1) === "=>") return suite;
+
+    // The function must be the callback argument itself, not a subexpression whose value is passed instead.
+    const end = bodyEnds.get(brace);
+    const callEnd = closing.get(args);
+    if (end === undefined || (callEnd !== end + 1 && !(callEnd === end + 2 && text(end + 1) === ","))) {
+      return undefined;
+    }
+    // A direct function expression starts after the argument separator, possibly with a name.
+    const params = opening.get(brace - 1);
+    if (params === undefined) return undefined;
+    let keyword = params - 1;
+    if (text(keyword) !== "function" && tokens[keyword]?.kind === "name") keyword--;
+    if (text(keyword) !== "function") return undefined;
+    const before = keyword - (text(keyword - 1) === "async" ? 2 : 1);
+    return text(before) === "," ? suite : undefined;
   };
   const result = {
     run: [] as string[],
@@ -239,7 +309,7 @@ export function sourceCitations(
       const value = text(index);
       if (value === "(") open.push(index);
       if (value === ")") open.pop();
-      if (value === "{") scopes.push(text(index - 1) === "=>" ? suites.get(open.at(-1) ?? -1) : undefined);
+      if (value === "{") scopes.push(suiteBody(index));
       if (value === "}") scopes.pop();
     }
     if (token?.kind !== "comment") continue;
@@ -277,7 +347,7 @@ export function sourceCitations(
     if (
       calls.some(
         ({ modifier, condition }) =>
-          modifier === "skip" || modifier === "todo" || (modifier === "each" && /^\[\s*\]$/.test(condition ?? "")),
+          modifier === "skip" || modifier === "todo" || (modifier === "each" && !hasRows(condition ?? "")),
       )
     ) {
       result.ignored.push(...ids);
@@ -292,7 +362,9 @@ export function sourceCitations(
           platform !== undefined &&
           platforms.includes(platform) &&
           guarded.every(
-            ({ modifier, condition }) => conditionOn(condition ?? "", platform, binding) === (modifier === "if"),
+            ({ modifier, condition, fileScope }) =>
+              // Do not assume a nested guard sees the file's bindings rather than a local declaration or parameter.
+              conditionOn(condition ?? "", platform, fileScope ? binding : undefined) === (modifier === "if"),
           )
         );
       });

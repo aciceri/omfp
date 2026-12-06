@@ -44,14 +44,6 @@ const forest = findRule(
   ":root",
 );
 
-/** Name, omfp's base tokens, the theme's tokens (UI-136). */
-const STATUS_THEMES: readonly (readonly [string, CssRule, CssRule])[] = [
-  ["Synth light", light, light],
-  ["Synth dark", dark, dark],
-  ["matugen forest light", light, schemeRule(forest, "light")],
-  ["matugen forest dark", dark, schemeRule(forest, "dark")],
-];
-
 /** Where status text sits: the app, the left column and mode line, code and popovers (UI-130). */
 const STATUS_BACKGROUNDS = ["surface", "surface-container-lowest", "surface-container-low", "surface-container"];
 
@@ -199,21 +191,23 @@ describe("tokens.css", () => {
   });
 
   // spec: UI-136, UI-137
-  test.each(STATUS_THEMES)(
-    "ok and warn reach 4.5:1 as text on the surfaces they sit on in %s",
-    (_name, base, theme) => {
-      // A theme without status roles keeps omfp's (UI-136).
-      const color = (token: string) => value(theme.declarations.has(prop(token)) ? theme : base, token);
-      const failing = ["success", "warning"].flatMap((status) => {
-        const text = mixOklab(color(status), color("surface"), 0.85);
-        return STATUS_BACKGROUNDS.map((background) => ({
-          pair: `${status} 85% on ${background}`,
-          ratio: contrast(text, color(background)),
-        })).filter(({ ratio }) => ratio < 4.5);
-      });
-      expect(failing).toEqual([]);
-    },
-  );
+  test.each([
+    ["Synth light", light, light],
+    ["Synth dark", dark, dark],
+    ["matugen forest light", light, schemeRule(forest, "light")],
+    ["matugen forest dark", dark, schemeRule(forest, "dark")],
+  ] as const)("ok and warn reach 4.5:1 as text on the surfaces they sit on in %s", (_name, base, theme) => {
+    // A theme without status roles keeps omfp's (UI-136).
+    const color = (token: string) => value(theme.declarations.has(prop(token)) ? theme : base, token);
+    const failing = ["success", "warning"].flatMap((status) => {
+      const text = mixOklab(color(status), color("surface"), 0.85);
+      return STATUS_BACKGROUNDS.map((background) => ({
+        pair: `${status} 85% on ${background}`,
+        ratio: contrast(text, color(background)),
+      })).filter(({ ratio }) => ratio < 4.5);
+    });
+    expect(failing).toEqual([]);
+  });
 
   // spec: UI-121, UI-142
   test("prose is IBM Plex Serif, code Commit Mono, and the interface follows the code family", () => {

@@ -34,15 +34,19 @@ describe("themes.css", () => {
   });
 
   // spec: UI-511
-  test.each(PALETTES)("%s sets every colour role as #rrggbb in light and in dark", (name) => {
-    const { light, dark } = themeRules(name);
-    for (const rule of [light, dark]) {
-      expect(COLOR_TOKENS.filter((token) => !/^#[0-9a-f]{6}$/.test(rule.declarations.get(prop(token)) ?? ""))).toEqual(
-        [],
-      );
-      expect([...rule.declarations.keys()]).toEqual(COLOR_TOKENS.map(prop));
+  test("each palette sets every colour role as #rrggbb in light and in dark", () => {
+    expect(PALETTES.length).toBeGreaterThan(0);
+    for (const name of PALETTES) {
+      const { light, dark } = themeRules(name);
+      for (const rule of [light, dark]) {
+        const invalid = COLOR_TOKENS.filter(
+          (token) => !/^#[0-9a-f]{6}$/.test(rule.declarations.get(prop(token)) ?? ""),
+        );
+        expect(invalid, name).toEqual([]);
+        expect([...rule.declarations.keys()], name).toEqual(COLOR_TOKENS.map(prop));
+      }
+      expect([...light.declarations], name).not.toEqual([...dark.declarations]);
     }
-    expect([...light.declarations]).not.toEqual([...dark.declarations]);
   });
 
   // spec: UI-512

@@ -210,6 +210,95 @@ test("markers on suites, helpers, unreachable registrations, and non-Bun calls d
   expect(sourceCitations(unrelated).orphaned).toEqual(["UI-006"]);
 });
 
+// spec: TST-123
+test("guard names are not resolved through a shadowing suite scope", () => {
+  const source = testSource(
+    [
+      "const ENABLED = true;",
+      "// @ UI-001",
+      "// spec-platform: linux",
+      'test.if(ENABLED)("top-level guard", () => {});',
+      'describe("suite", () => {',
+      "  const ENABLED = false;",
+      "  // @ UI-002",
+      "  // spec-platform: linux",
+      '  test.if(ENABLED)("shadowed guard", () => {});',
+      "  // @ UI-003",
+      "  // spec-platform: linux",
+      '  test.if(true)("literal guard", () => {});',
+      "});",
+    ].join("\n"),
+  );
+  expect(sourceCitations(source)).toEqual({
+    run: ["UI-001", "UI-003"],
+    ignored: [],
+    conditional: ["UI-002"],
+    orphaned: [],
+  });
+});
+
+// spec: TST-114
+test("parameterized registrations need provably nonempty rows", () => {
+  const source = testSource(
+    [
+      "const cases = [];",
+      "// @ UI-001",
+      'test.each(cases)("no cases", () => {});',
+      "// @ UI-002",
+      'test.each([...cases])("no explicit row", () => {});',
+      "// @ UI-003",
+      'test.each([[1]] as const)("known row", () => {});',
+      "const table = describe.each(cases);",
+      'table("no suites", () => {',
+      "  // @ UI-004",
+      '  test("not registered", () => {});',
+      "});",
+      "// @ UI-005",
+      'test.each([1].filter(() => false))("not an inline array", () => {});',
+      "// @ UI-006",
+      'test.each([...cases, 1],)("still has a known row", () => {});',
+    ].join("\n"),
+  );
+  expect(sourceCitations(source)).toEqual({
+    run: ["UI-003", "UI-006"],
+    ignored: ["UI-001", "UI-002", "UI-004", "UI-005"],
+    conditional: [],
+    orphaned: [],
+  });
+});
+
+// spec: TST-114, TST-123
+test("ordinary function suites register tests and inherit enclosing skips", () => {
+  const source = testSource(
+    [
+      'describe("suite", function () {',
+      "  // @ UI-001",
+      '  test("registered", () => {});',
+      '  describe.skip("skipped suite", function named() {',
+      '    describe("inner suite", () => {',
+      "      // @ UI-002",
+      '      test("skipped", () => {});',
+      "    });",
+      "  });",
+      "});",
+      'describe("not the suite body", wrap(function () {',
+      "  // @ UI-003",
+      '  test("not proven to register", () => {});',
+      "}));",
+      'describe("uses a different callback", function () {',
+      "  // @ UI-004",
+      '  test("not registered", () => {});',
+      "} && (() => {}));",
+    ].join("\n"),
+  );
+  expect(sourceCitations(source)).toEqual({
+    run: ["UI-001"],
+    ignored: ["UI-002"],
+    conditional: [],
+    orphaned: ["UI-003", "UI-004"],
+  });
+});
+
 // spec: TST-114
 test("CI selection follows recipes and their Bun scripts, not the scan paths", () => {
   const tests = (id: string) => testSource(`// @ ${id}\ntest("a test", () => {});`);

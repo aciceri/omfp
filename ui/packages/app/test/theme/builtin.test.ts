@@ -6,7 +6,6 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import type { BuiltinTheme } from "@omfp/protocol";
 import { TEXT_PAIRS } from "../../../kit/test/support/tokens.ts";
 import { THEMES } from "../../src/frame/set.ts";
 import { contrastAdjustments, contrastRatio, parseCssColor, type Rgb } from "../../src/theme/contrast.ts";
@@ -44,21 +43,28 @@ function problems(colors: ReadonlyMap<string, Rgb>): string[] {
 
 describe("built-in themes", () => {
   // spec: UI-511, UI-510, UI-196
-  test.each(
-    PALETTES.filter((theme) => theme !== "accent").flatMap((theme) => SCHEMES.map((scheme) => [theme, scheme])),
-  )("%s in %s passes the guard as it is and its text pairs reach AA", (theme, scheme) => {
-    expect(problems(builtinColors(theme as BuiltinTheme, scheme as Scheme))).toEqual([]);
+  test("the fixed palettes pass the guard as they are and their text pairs reach AA", () => {
+    const fixed = PALETTES.filter((theme) => theme !== "accent");
+    expect(fixed.length).toBeGreaterThan(0);
+    for (const theme of fixed) {
+      for (const scheme of SCHEMES) {
+        expect(problems(builtinColors(theme, scheme)), `${theme} in ${scheme}`).toEqual([]);
+      }
+    }
   });
 
   // spec: UI-512, UI-196
-  test.each(Object.entries(MACOS_ACCENTS).flatMap(([name, hex]) => SCHEMES.map((scheme) => [name, hex, scheme])))(
-    "accent from macOS %s (%s) in %s passes the guard as it is and its text pairs reach AA",
-    (_name, hex, scheme) => {
+  test("each macOS accent passes the guard as it is and its text pairs reach AA", () => {
+    const accents = Object.entries(MACOS_ACCENTS);
+    expect(accents.length).toBeGreaterThan(0);
+    for (const [name, hex] of accents) {
       const accent = parseCssColor(hex);
       if (accent === undefined) throw new Error(hex);
-      expect(problems(builtinColors("accent", scheme as Scheme, accent))).toEqual([]);
-    },
-  );
+      for (const scheme of SCHEMES) {
+        expect(problems(builtinColors("accent", scheme, accent)), `${name} in ${scheme}`).toEqual([]);
+      }
+    }
+  });
 
   // spec: UI-511
   test("each palette has its own colours, light and dark apart", () => {

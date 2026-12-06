@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import {
@@ -73,8 +73,6 @@ import {
   ToolCard,
   WorkspaceSection,
 } from "../src/index.ts";
-
-afterEach(cleanup);
 
 /** Common forwarded props: every component puts them on its root element. */
 const FORWARDED = { "data-testid": "subject", id: "subject-id", className: "extra" } as const;
@@ -306,15 +304,22 @@ const CASES: readonly Case[] = [
 
 describe("kit components", () => {
   // spec: UI-093, UI-131, UI-157, UI-160, UI-161, UI-163, UI-164, UI-167, UI-168, UI-169, UI-170, UI-171, UI-172, UI-187, UI-193, UI-198
-  test.each(CASES.map((c) => [c.name, c] as const))("%s renders and forwards id, className, data-*", (_name, c) => {
-    render(c.element);
-    const root = screen.getByTestId("subject");
-    const withId = document.getElementById("subject-id");
-    expect(c.idOnControl === true ? withId !== root && root.contains(withId) : withId === root).toBe(true);
-    expect(root.classList.contains(c.base)).toBe(true);
-    expect(root.classList.contains("extra")).toBe(true);
-    if (c.role !== undefined) {
-      expect(root.getAttribute("role") ?? (root.tagName === "BUTTON" ? "button" : null)).toBe(c.role);
+  test("components render and forward id, className, data-*", () => {
+    expect(CASES.length).toBeGreaterThan(0);
+    for (const c of CASES) {
+      try {
+        render(c.element);
+        const root = screen.getByTestId("subject");
+        const withId = document.getElementById("subject-id");
+        expect(c.idOnControl === true ? withId !== root && root.contains(withId) : withId === root, c.name).toBe(true);
+        expect(root.classList.contains(c.base), c.name).toBe(true);
+        expect(root.classList.contains("extra"), c.name).toBe(true);
+        if (c.role !== undefined) {
+          expect(root.getAttribute("role") ?? (root.tagName === "BUTTON" ? "button" : null), c.name).toBe(c.role);
+        }
+      } finally {
+        cleanup();
+      }
     }
   });
 });

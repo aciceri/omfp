@@ -133,6 +133,9 @@ function runsEveryShard({ strategy }: Job): boolean {
   );
 }
 
+const validShardStep = (id: string, job: Job, step: Step) =>
+  id === "mutants" && step.run?.trim() === SHARD_RUN && runsEveryShard(job);
+
 /** The jobs running each recipe, in workflow order. */
 function jobsByRecipe(workflow: Workflow): Map<string, string[]> {
   const ranBy = new Map<string, string[]>();
@@ -165,7 +168,7 @@ function blockingRecipe(workflow: Workflow, id: string, recipe: string): boolean
         recipeOf(step) === recipe &&
         unguarded(step) &&
         step.shell === undefined &&
-        (step.run?.trim() === SHARD_RUN ? runsEveryShard(job) : job.strategy?.matrix === undefined),
+        (recipe === SHARDED ? validShardStep(id, job, step) : job.strategy?.matrix === undefined),
     )
   );
 }
@@ -192,7 +195,7 @@ function checkRecipes({ workflow, recipes, ci }: Inputs, ranBy: Map<string, stri
       if (step.run.trim() === SHARD_RUN && !(SHARD_RECIPE in recipes)) {
         problems.push(`job ${id} runs \`just ${SHARD_RECIPE}\`, which the justfile does not define`);
       }
-      if (step.run.trim() === SHARD_RUN && !runsEveryShard(job)) {
+      if (recipe === SHARDED && !validShardStep(id, job, step)) {
         problems.push(
           `job ${id} must run every shard of ${SHARDED} to its end: matrix shard 1 to n alone, fail-fast false`,
         );

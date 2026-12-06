@@ -64,8 +64,12 @@ describe("kit styles", () => {
   });
 
   // spec: UI-091
-  test.each(styleFiles.map((path) => [basename(path), path] as const))("%s has no color literals", (_name, path) => {
-    expect(colorLiterals(readFileSync(path, "utf8"))).toEqual([]);
+  test("component stylesheets have no color literals", () => {
+    expect(styleFiles.length).toBeGreaterThan(0);
+    const literals = styleFiles.flatMap((path) =>
+      colorLiterals(readFileSync(path, "utf8")).map((literal) => `${basename(path)}: ${literal}`),
+    );
+    expect(literals).toEqual([]);
   });
 
   // spec: UI-091, UI-132

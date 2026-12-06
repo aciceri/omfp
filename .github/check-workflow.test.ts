@@ -203,6 +203,31 @@ describe("check-workflow", () => {
     expect(problems).toContain("job required must fail unless every blocking job succeeded");
   });
 
+  // spec: TST-070, TST-121
+  test("the plain mutation gate cannot replace the shard command", () => {
+    const replace = (workflow: Workflow, keepMatrix: boolean) => {
+      const mutants = job(workflow, "mutants");
+      const step = mutants.steps?.find((step) => step.run?.includes("just mutants-gate-shard"));
+      if (step === undefined) throw new Error("no mutants-gate-shard step");
+      step.run = "nix develop -c just mutants-gate";
+      if (!keepMatrix) delete mutants.strategy;
+    };
+    for (const keepMatrix of [false, true]) {
+      const problems = check(withWorkflow((workflow) => replace(workflow, keepMatrix)));
+      expect(problems).toContain(nonblocking("mutants-gate"));
+      expect(problems).toContain(
+        "job mutants must run every shard of mutants-gate to its end: matrix shard 1 to n alone, fail-fast false",
+      );
+    }
+    expect(
+      check(
+        withWorkflow((workflow) => {
+          job(workflow, "mutants").strategy = { "fail-fast": false, matrix: { shard: [1, 2] } };
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   // spec: TST-121
   test("a mutation gate skipping a shard, or cancelling the others when one fails, fails", () => {
     const problem =

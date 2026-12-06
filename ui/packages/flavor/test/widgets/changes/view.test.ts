@@ -51,7 +51,7 @@ function candidate(name: string): RepoCandidate {
 }
 
 describe("changes", () => {
-  // spec: UI-1254, UI-341
+  // spec: UI-1263, UI-341
   test("repository paths keep same-named nested repositories distinct; a repo prop is a workspace-relative path", () => {
     expect(repoCandidates("/workspaces/w1", [".", "a/be", "b/be"], undefined)).toEqual([
       { folder: ".", name: "w1", isWorkspace: true },

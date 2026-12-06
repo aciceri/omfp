@@ -74,7 +74,9 @@ in git history; a row kept its old ID when the behavior stayed the same and got 
   working there), UI-911 and UI-1074 (pi's estimated token counts shown as exact ones), DMN-089 (a relative path the
   workspace folder lacked looked up in its top-level git working trees), DMN-092 (file search limited Git inventory to
   the workspace and top-level folders), DMN-1442 (file repository names preferred top-level links), and DMN-1222
-  (short GitHub URIs inferred a repository from top-level folders).
+  (short GitHub URIs inferred a repository from top-level folders). DMN-021, DMN-255, DMN-311, DMN-1443,
+  DMN-1444 and PRT-195 were the Git-specific file and completion contracts; DMN-1446 and UI-1254 used a core
+  method for Git roots. UI-114, UI-553 and UI-704 compared to Git HEAD rather than a provider's base.
   The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,

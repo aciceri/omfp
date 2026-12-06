@@ -23,6 +23,7 @@ import type { SearchProvider } from "./search-providers.ts";
 import type { DeclaredSettings } from "./settings.ts";
 import type { AgentTool } from "./tools.ts";
 import type { AgentUri } from "./uris.ts";
+import type { VcsProvider } from "./vcs.ts";
 
 /**
  * Answers `workspace.call` (a workspace host) or `user.call` (the user host) for one method; `params` comes from the
@@ -157,6 +158,7 @@ export class Declarations {
   readonly uris: Stacks<AgentUri>;
   readonly readers: Stacks<AgentReader>;
   readonly settings: Stacks<DeclaredSettings>;
+  readonly vcs: Stacks<VcsProvider>;
   private errors: InitError[] = [];
   private scheduled = false;
   private jobsBeforeReload: Registry["jobs"] | undefined;
@@ -180,6 +182,7 @@ export class Declarations {
     this.uris = new Stacks(changed);
     this.readers = new Stacks(changed);
     this.settings = new Stacks(changed);
+    this.vcs = new Stacks(changed);
   }
 
   /** Replaces the errors of the last load of the init files. */
@@ -196,6 +199,7 @@ export class Declarations {
 
   registry(): Registry {
     return {
+      ...(this.vcs.live().length === 0 ? {} : { vcs: true as const }),
       methods: this.methods.sorted().map(([name, { origin }]) => ({ name, origin })),
       views: this.views.ordered().map(([id, { value, origin }]) => ({ id, ...value, origin })),
       widgets: this.widgets.sorted().map(([name, { value, origin }]) => ({ name, path: value, origin })),

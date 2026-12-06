@@ -7,8 +7,8 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | ID | Requirement |
 | --- | --- |
 | PRT-150 | The `system.hello` result MUST carry `fileBase` (`/files/<key>`, DMN-250): a client loads file `path` of workspace `id` from `<fileBase>/<id>/<path>`. |
-| PRT-195 | `FileContent` MUST carry `outside: boolean`: `true` for a file read by an absolute path outside the workspace folder (DMN-310), `path` then absolute and `repo` its git working tree (DMN-311); a missing field reads as `false`. A client MUST NOT offer to write an `outside` file (UI-700). |
-| PRT-196 | `workspaces.read_file` MUST accept an absolute path outside the workspace (DMN-310); `write_file` answers it `bad_request` (DMN-313), strict `find_file` no candidate (DMN-312). A relative path leaving the folder is `bad_request` for all three. Fuzzy `find_file` never searches outside (DMN-1444). |
+| PRT-620 | `FileContent` MUST carry `outside: true` for an absolute file outside the workspace folder (DMN-310), with an absolute `path` and provider fields as in DMN-1475. A missing `outside` reads as false; a client MUST NOT offer to write an outside file (UI-700). |
+| PRT-196 | `workspaces.read_file` MUST accept an absolute path outside the workspace (DMN-310); `write_file` answers it `bad_request` (DMN-313), strict `find_file` no candidate (DMN-312). A relative path leaving the folder is `bad_request` for all three. Fuzzy `find_file` never searches outside (DMN-1472). |
 | PRT-197 | A client MUST load the raw bytes of a file outside the workspace folder from `<fileBase>/<id>/<absolute path>` (PRT-150; `//` after the id, each segment percent-encoded) (DMN-314). |
 | PRT-129 | `auth.providers {}` MUST answer `AuthProviders { providers }`: each provider pi-ai can log in to with OAuth, `{ id, name, available, authenticated }` (`name` the login's, `authenticated`: a stored credential or an environment key). |
 | PRT-130 | `auth.login { providerId }` MUST log in (DMN-220) and answer `LoggedIn { providerId, name }` once the credential is stored; unknown provider `bad_request`, the flow's failure `omp_error`, a cancelled login `conflict` (PRT-132). |

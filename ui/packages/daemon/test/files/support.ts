@@ -3,11 +3,42 @@
  * socket after `system.hello` with the hello result (its `fileBase`).
  */
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type HelloResult, PROTOCOL_VERSION } from "@omfp/protocol";
 import type { Daemon } from "../../src/index.ts";
-import { RawSocket, resultOf } from "../kernel/support.ts";
+import { RawSocket, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
+
+const WORKSPACE_HOST = new URL("../../src/hosts/workspace.ts", import.meta.url);
+
+export async function gitTestDaemon(): Promise<TestDaemon> {
+  const configDir = mkdtempSync(join(tmpdir(), "omfp-git-provider-"));
+  const userInit = join(configDir, "init.ts");
+  writeFileSync(
+    userInit,
+    `
+    import { gitPlugin } from "@omfp/flavor";
+    export default (ctx) => { ctx.plugin(gitPlugin); };
+  `,
+  );
+  try {
+    const test = await testDaemon({ workspaceHost: WORKSPACE_HOST, configDir, userInit });
+    return {
+      ...test,
+      async stop() {
+        try {
+          await test.stop();
+        } finally {
+          rmSync(configDir, { recursive: true, force: true });
+        }
+      },
+    };
+  } catch (error) {
+    rmSync(configDir, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 /** Runs git in `dir`, failing the test when git fails. */
 export function git(dir: string, ...args: string[]): string {

@@ -49,6 +49,7 @@ the files in a throwaway host first, without touching what runs (omfp://docs/che
 | `agents.searchProvider(name, { description?, search })` | A fallback provider for the built-in `web_search`, run in the host. | agent-tools |
 | `agents.uri(scheme, { description, read, list? })` | A URI scheme the workspace's agents read with `read`, read in the host. | uris |
 | `agents.reader({ name, description, extensions, read })` | A reader of the files with those extensions for the workspace's agents' `read` (`<file>:<selector>` inside), read in the host. | readers |
+| `vcs.define(name, provider)` | A version control provider for file search, base diffs and path completion. | See below |
 | `mcp.define(name, config)` | An MCP server (an `mcpServers` entry) for the workspace's threads and widgets. | agent-tools |
 | `on("tool/before", hook)` | A hook asked before an agent's tool call. | agent-tools |
 | `on("agent/call", (call) => …)` | Told after each call an agent made of a protocol method: `{ at, threadId, client, method, params, error }`, strings in `params` over 200 characters cut. In the user's own host every agent's, in a workspace host its own agents'. Never waited for. | |
@@ -73,6 +74,30 @@ The daemon also loads the user's init file once without a workspace, in the user
 settings, key bindings and methods (daemon-wide code like the default flavor's live voice): there `ctx.omfp` does not
 exist, so a plugin that needs it declares `inject: ["omfp"]` and then loads in workspaces only; `ctx.auth` exists
 only there, so a plugin declaring `inject: ["auth"]` loads there only.
+
+## Version control providers
+
+Register a `VcsProvider` with `ctx.vcs.define(name, { root, files, base })`:
+
+- `root(dir)` takes an existing physical directory and returns the absolute physical root of its tree, or
+  `undefined` when the provider does not claim it. For a deleted file, omfp starts at its nearest existing parent.
+- `files(root)` returns slash-separated paths relative to that root, including tracked and non-ignored untracked
+  files. omfp filters the inventory to the workspace's scope and checks whether candidates still exist.
+- `base(root, path)` takes a root-relative path and returns a function opening a fresh
+  `ReadableStream<Uint8Array>`, or `undefined` when the base lacks the file. The function must reopen the **same**
+  snapshot each time: capture an immutable revision or object ID instead of resolving a moving revision on each
+  open. omfp hashes the bytes to make the raw response validator, then streams them when needed.
+
+Callbacks may return promises. The first active provider that claims the path supplies its inventory and base,
+even if it has no base for that file. A later registration of the same name replaces the earlier definition in
+its original position until disposed. A provider with a fixed metadata entry may supply `marker` (a single entry
+name) to skip probing subdirectories without that entry: those inherit its claim from the parent unless entered
+through a top-level link. Do not set it if your roots cannot be detected that way.
+
+Both user and workspace init files contribute providers to the workspace's host. For `fs.complete` without a
+`workspaceId`, only providers from the user's init file run. Core falls back to walking non-hidden files and does
+not show a base diff without a claim. Use `ctx.plugin(flavor, { git: false })` to skip the flavor's Git provider
+and its Git-only root listing. This does not disable independently configured GitHub URI schemes.
 
 ## Trying code live: `omfp_eval`
 

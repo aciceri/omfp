@@ -27,8 +27,8 @@ function text(path: string, content: string, extra: Partial<FileContent> = {}): 
     unchanged: false,
     content,
     truncated: false,
-    repo: "fe",
-    head: content,
+    root: "fe",
+    base: content,
     ...extra,
   };
 }

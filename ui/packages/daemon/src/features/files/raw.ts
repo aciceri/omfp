@@ -1,14 +1,14 @@
 /**
- * Raw workspace files (DMN-250..DMN-255, DMN-314): `GET <fileBase>/<workspaceId>/<path>` serves the bytes of a
+ * Raw workspace files (DMN-250..DMN-1473, DMN-314): `GET <fileBase>/<workspaceId>/<path>` serves the bytes of a
  * workspace file for `<video>`, `<audio>`, `<img>` and `fetch`, which cannot carry the token in a header. The path is
  * resolved as `workspaces.read_file` resolves it, an absolute path outside the folder included (after one more `/`);
  * every failure — a wrong key, an unknown workspace, a relative path leaving the folder, a missing file, a folder — is
- * the same `404`. `?rev=HEAD` serves the file's bytes at `HEAD` of the git working tree holding it.
+ * the same `404`. `?rev=base` serves the first claiming provider's snapshot (DMN-1473).
  */
 
 import { open, stat } from "node:fs/promises";
-import { checkReadable, extension, type FileAtHead, imageMime, locate, readHead } from "./files.ts";
-import { blobStream } from "./git.ts";
+import type { BaseData } from "../../workspace/vcs.ts";
+import { checkReadable, extension, imageMime, locate } from "./files.ts";
 
 /** Bytes read to tell a file's type when its extension does not. */
 const SNIFF = 512;
@@ -128,28 +128,41 @@ function ifRangeHolds(request: Request, tag: string, lastModified: string): bool
   return value.startsWith('"') ? value === tag : value === lastModified;
 }
 
-/** The bytes of a file at `HEAD` (DMN-255), whole and streamed, with their hex SHA-1 as strong validator; no ranges. */
-function respondHead(request: Request, head: FileAtHead): Response {
-  const tag = `"${head.hash}"`;
-  const current = (request.headers.get("if-none-match") ?? "").split(",").some((named) => named.trim() === tag);
-  const headers = new Headers({ "content-type": contentType(head.shown, head.start) });
-  sharedHeaders(headers, tag, "none");
-  if (current) return new Response(null, { status: 304, headers });
-  // Streamed from git a second time: the first pass hashed it for the tag without holding it.
-  return new Response(request.method === "HEAD" ? null : blobStream(head.blob), { status: 200, headers });
+/** A snapshot already hashed by the host, whose contents can now be streamed (or released unused). */
+export interface RawBase extends BaseData {
+  stream(): ReadableStream<Uint8Array>;
+  close(): void;
 }
 
-/** Answers a request of `<fileBase>/<rest>` for the workspace folder `folderOf(id)`. */
+/** Whole base bytes with their SHA-1 as a strong validator; no ranges (DMN-1473). */
+function respondBase(request: Request, shown: string, base: RawBase): Response {
+  const tag = `"${base.hash}"`;
+  const current = (request.headers.get("if-none-match") ?? "").split(",").some((named) => named.trim() === tag);
+  const headers = new Headers({ "content-type": contentType(shown, base.start) });
+  sharedHeaders(headers, tag, "none");
+  if (current || request.method === "HEAD") {
+    base.close();
+    return new Response(null, { status: current ? 304 : 200, headers });
+  }
+  return new Response(base.stream(), { status: 200, headers });
+}
+
+interface RawWorkspace {
+  folder: string;
+  base(full: string, keep: number): Promise<RawBase | undefined>;
+}
+
+/** Answers a request of `<fileBase>/<rest>` for the resolved workspace. */
 export async function serveRaw(
   request: Request,
   rest: string,
-  folderOf: (workspaceId: string) => string | undefined,
+  workspaceOf: (workspaceId: string) => RawWorkspace | undefined,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
   const slash = rest.indexOf("/");
   if (slash < 0) return notFound();
-  const folder = folderOf(rest.slice(0, slash));
-  if (folder === undefined) return notFound();
+  const workspace = workspaceOf(rest.slice(0, slash));
+  if (workspace === undefined) return notFound();
   let path: string;
   try {
     path = decodeURIComponent(rest.slice(slash + 1));
@@ -157,11 +170,11 @@ export async function serveRaw(
     return notFound();
   }
   try {
-    if (new URL(request.url).searchParams.getAll("rev").includes("HEAD")) {
-      const head = await readHead(folder, path, SNIFF);
-      return head === undefined ? notFound() : respondHead(request, head);
+    const located = await locate(workspace.folder, path);
+    if (new URL(request.url).searchParams.getAll("rev").includes("base")) {
+      const base = await workspace.base(located.full, SNIFF);
+      return base === undefined ? notFound() : respondBase(request, located.shown, base);
     }
-    const located = await locate(folder, path);
     await checkReadable(located.full, path);
     return await respondFile(request, located.full, located.shown);
   } catch {

@@ -1,10 +1,10 @@
 /**
- * Path completion on the daemon host (DMN-021): the child directories of a typed path, so a client can type a folder
+ * Path completion on the daemon host (DMN-1474): the child directories of a typed path, so a client can type a folder
  * path with completion even when it runs on another machine.
  */
 
 import type { Dirent } from "node:fs";
-import { access, readdir, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { PathEntry } from "@omfp/protocol";
 import { checkAll, TopN } from "./select.ts";
@@ -25,7 +25,11 @@ export function expandHome(typed: string, home: string | undefined): string | un
  * starts with `.`; links to directories count. Sorted by name, at most {@link MAX_ENTRIES}. Paths not absolute (after
  * `~`) and directories that cannot be read complete to nothing.
  */
-export async function complete(typed: string, home: string | undefined): Promise<PathEntry[]> {
+export async function complete(
+  typed: string,
+  home: string | undefined,
+  marksRoot?: (path: string) => Promise<boolean>,
+): Promise<PathEntry[]> {
   const expanded = expandHome(typed, home);
   if (expanded === undefined) return [];
   // `join` drops the trailing `/` of `~/x/`: keep it, it says "list the children".
@@ -60,15 +64,17 @@ export async function complete(typed: string, home: string | undefined): Promise
           () => false,
         ));
       if (!directory) return undefined;
-      const isGitRoot = await access(join(path, ".git")).then(
-        () => true,
-        () => false,
-      );
-      return { name: child.name, path, isGitRoot };
+      return { name: child.name, path, isVcsRoot: false };
     });
     for (const entry of found) if (entry !== undefined) entries.push(entry);
     if (batch.offered <= batch.items.length) break;
     after = batch.items.at(-1)?.name;
   }
-  return entries.slice(0, MAX_ENTRIES);
+  const result = entries.slice(0, MAX_ENTRIES);
+  if (marksRoot !== undefined) {
+    await checkAll(result, async (entry) => {
+      entry.isVcsRoot = await marksRoot(entry.path);
+    });
+  }
+  return result;
 }

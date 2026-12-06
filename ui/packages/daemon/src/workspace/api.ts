@@ -17,6 +17,7 @@
  *   `ctx.agents.reader({ name, description, extensions, read })`: a reader of local files their `read` takes by
  *   extension, `<file>:<selector>` naming something inside, read in the workspace host (`AgentReaderDefinition`,
  *   omfp://docs/readers);
+ * - `ctx.vcs.define(name, { root, files, base })`: a provider of file inventories and base revisions (DMN-1470);
  * - `ctx.on("tool/before", (call) => "allow" | "deny" | { ask } | undefined)`: approvals of agents' tool calls;
  * - `ctx.on("agent/call", (call) => …)`: told after each call an agent made of a protocol method (`AgentCall`): in
  *   the user host every agent's, in a workspace host its own agents'; never waited for;
@@ -90,6 +91,7 @@ export {
   SettingsService,
   ShellService,
   ThreadsService,
+  VcsService,
   ViewsService,
   WidgetsService,
   WindowService,
@@ -97,6 +99,7 @@ export {
 export type { DeclaredSettings, SettingsDeclaration } from "./settings.ts";
 export type { AgentToolDefinition, ToolRunCall } from "./tools.ts";
 export type { AgentUriDefinition, UriAnswer, UriReadCall } from "./uris.ts";
+export type { VcsBlob, VcsProvider } from "./vcs.ts";
 
 /** A plugin object an init file can default-export. */
 export interface InitPluginObject {

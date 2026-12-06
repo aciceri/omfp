@@ -1,5 +1,5 @@
 /**
- * A path input with completion (DMN-021): the child directories of the typed path on the daemon host. ARIA combobox
+ * A path input with completion (DMN-1474): the child directories of the typed path on the daemon host. ARIA combobox
  * pattern: the focus stays in the input, the arrows move a highlight through the options (`aria-activedescendant`),
  * Enter takes the highlighted option (else submits), Tab completes the longest common prefix of the directories, Escape
  * closes the list.
@@ -13,7 +13,7 @@ import { Icon } from "./icons.tsx";
 export interface PathCompletion {
   readonly name: string;
   readonly path: string;
-  readonly isGitRoot: boolean;
+  readonly isVcsRoot: boolean;
 }
 
 export interface PathFieldProps extends FieldTexts {
@@ -28,8 +28,8 @@ export interface PathFieldProps extends FieldTexts {
   inputRef?: Ref<HTMLInputElement>;
   /** Heading of the directories section. */
   directoriesLabel?: string;
-  /** Metadata of directories that are git repositories. */
-  gitRootLabel?: string;
+  /** Metadata of directories that are version control roots. */
+  vcsRootLabel?: string;
   /** Metadata of the other directories. */
   folderLabel?: string;
   /** The key chip at the field's end (the key that completes, `tab` by default; UI-148). */
@@ -102,7 +102,7 @@ export function PathField({
   autoFocus,
   inputRef,
   directoriesLabel = "Folders",
-  gitRootLabel = "git",
+  vcsRootLabel = "VCS root",
   folderLabel = "folder",
   kbd = "tab",
   isDisabled,
@@ -161,7 +161,7 @@ export function PathField({
 
   const pick = (option: PathCompletion) => {
     setActive(null);
-    if (option.isGitRoot) {
+    if (option.isVcsRoot) {
       setOpen(false);
       onChange(option.path);
     } else {
@@ -240,20 +240,20 @@ export function PathField({
         data-testid="path-option"
         data-path={option.path}
         data-kind="directory"
-        data-git-root={option.isGitRoot ? "true" : undefined}
+        data-vcs-root={option.isVcsRoot ? "true" : undefined}
         data-focused={index === active ? "true" : undefined}
         // Keeps the focus in the input, which would otherwise blur and close the list before the click.
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => pick(option)}
       >
-        <Icon name={option.isGitRoot ? "folder-git-2" : "folder"} />
+        <Icon name={option.isVcsRoot ? "folder-open" : "folder"} />
         <span className="omfp-path-field__name">
           <span className="omfp-path-field__dir">{typedDirectory}</span>
           {matched > 0 && <b>{option.name.slice(0, matched)}</b>}
           {option.name.slice(matched)}
-          {!option.isGitRoot && "/"}
+          {!option.isVcsRoot && "/"}
         </span>
-        <span className="omfp-path-field__meta">{option.isGitRoot ? gitRootLabel : folderLabel}</span>
+        <span className="omfp-path-field__meta">{option.isVcsRoot ? vcsRootLabel : folderLabel}</span>
       </div>
     );
   };

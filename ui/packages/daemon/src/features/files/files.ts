@@ -1,6 +1,6 @@
 /**
- * Files of a workspace (DMN-1443, DMN-090, DMN-310..DMN-315): reading one with its hash and its text at `HEAD` of the
- * git working tree holding it, writing one unless it changed on disk since it was read.
+ * Files of a workspace (DMN-1471, DMN-090, DMN-310, DMN-313, DMN-315): read a file and its provider's base
+ * version, or write one unless it changed on disk since it was read.
  *
  * Paths are relative to the workspace folder or absolute; `..` is resolved without following links. A relative path
  * may not leave the folder, while links inside it (linked folders) are followed: they are the workspace's. An absolute
@@ -23,14 +23,14 @@ import {
   stat,
   writeFile as writeBytes,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, posix } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { FileContent, FileKind, FileWritten } from "@omfp/protocol";
 import { RpcFailure } from "../../rpc.ts";
-import { type HeadBlob, headBlob, scanBlob, toplevel } from "./git.ts";
+import type { BaseFile } from "../../workspace/vcs.ts";
 
-/** Text beyond this many bytes is cut at the last line end before it (DMN-1443). */
+/** Text beyond this many bytes is cut at the last line end before it (DMN-1471). */
 export const TEXT_CAP = 2 * 1024 * 1024;
-/** Images up to this many bytes carry their content (DMN-1443). */
+/** Images up to this many bytes carry their content (DMN-1471). */
 export const IMAGE_CAP = 8 * 1024 * 1024;
 /** How many links a write follows to find the file it replaces. */
 const MAX_LINKS = 40;
@@ -102,7 +102,7 @@ function normalize(path: string): string | undefined {
 export type Resolved = { inside: string } | { outside: string };
 
 /**
- * The file `path` of the workspace `folder` (DMN-1443, DMN-310, DMN-312): relative to the folder when inside it (an
+ * The file `path` of the workspace `folder` (DMN-1471, DMN-310, DMN-312): relative to the folder when inside it (an
  * absolute path inside it too), else an absolute path as it is; `bad_request` when a relative path leaves the folder,
  * or for the folder itself.
  */
@@ -145,7 +145,7 @@ async function canonical(path: string): Promise<string | undefined> {
 }
 
 /**
- * Where the file `path` of the workspace `folder` is (DMN-1443, DMN-310): a relative path is the folder's own, never
+ * Where the file `path` of the workspace `folder` is (DMN-1471, DMN-310): a relative path is the folder's own, never
  * looked up elsewhere (bare or partial names are `workspaces.find_file`'s); an absolute path outside the folder is
  * taken as it is.
  */
@@ -153,44 +153,6 @@ export async function locate(folder: string, path: string): Promise<Located> {
   const resolved = resolve(folder, path);
   if ("outside" in resolved) return { full: resolved.outside, shown: resolved.outside, folder: undefined };
   return { full: join(folder, resolved.inside), shown: resolved.inside, folder };
-}
-
-/** The git working tree holding a located file, where its `HEAD` version is read (DMN-1443, DMN-311). */
-interface Holder {
-  /** The file's nearest existing folder, which `inside` is relative to. */
-  dir: string;
-  /** The name results give the working tree. */
-  name: string;
-  /** The file's path from `dir`: its name, under the folders deleted from the working tree if any. */
-  inside: string;
-}
-
-/**
- * The git working tree holding a located file, named after its physical root folder; `undefined` outside every
- * working tree or when git cannot tell. A file whose
- * folders were deleted is looked for from its nearest existing folder, so its `HEAD` version is still found.
- */
-export async function holderOf(located: Located): Promise<Holder | undefined> {
-  let dir = dirname(located.full);
-  while (
-    !(await stat(dir).then(
-      (info) => info.isDirectory(),
-      () => false,
-    ))
-  ) {
-    if (dir === "/") return undefined;
-    dir = dirname(dir);
-  }
-  const inside = posix.relative(dir, located.full);
-  const tree = await toplevel(dir);
-  const top = tree === undefined ? undefined : await canonical(tree);
-  if (top === undefined) return undefined;
-  return { dir, name: basename(top), inside };
-}
-
-/** The blob of a held file at `HEAD` of its repository; `undefined` when `HEAD` does not have it. */
-export function atHead(holder: Holder): Promise<HeadBlob | undefined> {
-  return headBlob(holder.dir, holder.inside);
 }
 
 function isMissing(error: unknown): boolean {
@@ -288,16 +250,22 @@ function shownText(start: Uint8Array, size: number): [string, boolean] {
   return [decoder.decode(capped.subarray(0, end)), true];
 }
 
+/** Obtains the owning tree's root name and, when keep is given, its base snapshot metadata. */
+export type BaseLookup = (
+  path: string,
+  keep: number | undefined,
+) => Promise<Pick<BaseFile, "root" | "data"> | undefined>;
+
 /**
- * The file `path` of the workspace `folder` (DMN-1443), or, for an absolute path outside it, that file, read-only
- * (DMN-310). With `knownHash` equal to the file's hash (and `knownHeadHash`, when given, to its `headHash`, `""` for
- * none) the result is `unchanged`, without content, `repo` or `HEAD` side.
+ * Read a file (DMN-1471, DMN-1475). A matching working hash and (when supplied) base hash return `unchanged`
+ * without content, root or base side.
  */
 export async function readFile(
   folder: string,
   path: string,
   knownHash: string | undefined,
-  knownHeadHash: string | undefined,
+  knownBaseHash: string | undefined,
+  lookup?: BaseLookup,
 ): Promise<FileContent> {
   const located = await locate(folder, path);
   await checkReadable(located.full, path);
@@ -305,16 +273,12 @@ export async function readFile(
   const scanned = await scan(located.full, mime !== undefined ? IMAGE_CAP : TEXT_CAP);
   const kind: FileKind = mime !== undefined ? "image" : scanned.text ? "text" : "binary";
   const same = knownHash === scanned.hash;
-  // A text cut at the cap has no `HEAD` side, and its whole `HEAD` blob is never loaded (bounded memory).
+  // A truncated working copy has no base side. For images only the base hash is needed.
   const compared = kind === "image" || (kind === "text" && scanned.size <= TEXT_CAP);
-  // Finding the working tree runs git: a file polled as unchanged skips it unless its `HEAD` is compared.
-  const holder = same && (knownHeadHash === undefined || !compared) ? undefined : await holderOf(located);
-  const blob = holder !== undefined && compared ? await atHead(holder) : undefined;
-  // The blob is streamed: hashed whole, kept only up to the text cap (one byte more tells a longer one), never for
-  // an image.
-  const head = blob === undefined ? undefined : await scanBlob(blob, kind === "text" ? TEXT_CAP + 1 : 0);
-  const headHash = head?.hash;
-  const unchanged = same && (knownHeadHash === undefined || (headHash ?? "") === knownHeadHash);
+  const keep = compared ? (kind === "text" ? TEXT_CAP : 0) : undefined;
+  const base = same && knownBaseHash === undefined ? undefined : await lookup?.(located.full, keep);
+  const baseHash = base?.data?.hash;
+  const unchanged = same && (knownBaseHash === undefined || (baseHash ?? "") === knownBaseHash);
   const result: FileContent = { path: located.shown, kind, size: scanned.size, hash: scanned.hash };
   if (mime !== undefined) result.mime = mime;
   if (located.folder === undefined) result.outside = true;
@@ -326,44 +290,20 @@ export async function readFile(
     const [content, truncated] = shownText(scanned.start, scanned.size);
     result.content = content;
     if (truncated) result.truncated = true;
-    // The `HEAD` text is shown only when it fits the cap, like the working copy's.
-    if (head !== undefined && head.size <= TEXT_CAP) {
+    // Base text is shown only when it fits the cap, like the working copy's.
+    if (base?.data !== undefined && base.data.size <= TEXT_CAP && !base.data.start.includes(0)) {
       try {
-        result.head = new TextDecoder("utf-8", { fatal: true }).decode(head.start);
+        result.base = new TextDecoder("utf-8", { fatal: true }).decode(base.data.start);
       } catch {
-        // A `HEAD` that is no UTF-8 text has no text to compare with.
+        // A non-UTF-8 base has no text to compare with.
       }
     }
   } else if (kind === "image" && scanned.size <= IMAGE_CAP) {
     result.content = Buffer.from(scanned.start).toString("base64");
   }
-  if (holder !== undefined) result.repo = holder.name;
-  if (headHash !== undefined) result.headHash = headHash;
+  if (base !== undefined) result.root = base.root;
+  if (baseHash !== undefined) result.baseHash = baseHash;
   return result;
-}
-
-/** A file's blob at `HEAD`, with the hex SHA-1 of its bytes and its first bytes (to tell its type). */
-export interface FileAtHead {
-  blob: HeadBlob;
-  hash: string;
-  start: Uint8Array;
-  /** The path results name. */
-  shown: string;
-}
-
-/**
- * The file `path` of the workspace `folder` at `HEAD` of the git working tree holding it (DMN-255, DMN-311): its
- * blob, read once to hash it (never held whole) and keeping its first `keep` bytes; the file need not exist any more.
- * `undefined` for a file `HEAD` lacks or outside every working tree.
- */
-export async function readHead(folder: string, path: string, keep: number): Promise<FileAtHead | undefined> {
-  const located = await locate(folder, path);
-  const holder = await holderOf(located);
-  const blob = holder === undefined ? undefined : await atHead(holder);
-  const scanned = blob === undefined ? undefined : await scanBlob(blob, keep);
-  return blob === undefined || scanned === undefined
-    ? undefined
-    : { blob, hash: scanned.hash, start: scanned.start, shown: located.shown };
 }
 
 /** Where a new file at `full` goes: through links (even dangling ones) to the file they name, in an existing folder. */

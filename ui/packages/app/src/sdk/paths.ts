@@ -1,5 +1,5 @@
 /**
- * The source for the kit's `PathField` (DMN-021): directories on the daemon host (`fs.complete`), so paths complete on
+ * The source for the kit's `PathField` (DMN-1474): directories on the daemon host (`fs.complete`), so paths complete on
  * the daemon's machine even when the browser is remote.
  */
 

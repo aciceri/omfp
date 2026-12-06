@@ -1018,8 +1018,8 @@ function CompletingPathField() {
       value={value}
       onChange={setValue}
       complete={async () => [
-        { name: "pmo", path: "/home/u/projects/pmo", isGitRoot: true },
-        { name: "papers", path: "/home/u/projects/papers", isGitRoot: false },
+        { name: "pmo", path: "/home/u/projects/pmo", isVcsRoot: true },
+        { name: "papers", path: "/home/u/projects/papers", isVcsRoot: false },
       ]}
       data-testid="path"
     />
@@ -1043,7 +1043,7 @@ describe("path field", () => {
     ]);
     expect(options.map((option) => option.querySelector("b")?.textContent)).toEqual(["p", "p"]);
     expect(options.map((option) => option.querySelector(".omfp-path-field__meta")?.textContent)).toEqual([
-      "git",
+      "VCS root",
       "folder",
     ]);
   });

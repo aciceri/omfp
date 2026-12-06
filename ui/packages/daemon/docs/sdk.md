@@ -29,7 +29,7 @@ omfp://protocol/methods.
 | `useMcpTool(server, tool, args, { workspaceId? })` | `useCall("mcp.call", …)`: `{ data, error, refreshing, refresh }`; `args` `null` calls nothing. |
 | `mcpText(result)` | The text blocks of an MCP result, joined with newlines. |
 | `useFile(path, { follow? })` | `{ status, file, error, refreshing, reload, save }`: a file of the workspace (`status`: `loading`, `ready`, `missing`, `error`), checked every 2 s unless `follow: false`. A path outside the folder is read-only. `save(content, expectedHash?)` resolves `{ ok: true, file }` or `{ ok: false, conflict, error }`. |
-| `useFileUrl(path)` | A URL of the file's raw bytes for `<img>`, `<video>`, `<audio>`, `fetch`: any size, byte ranges; `?v=<hash>` reloads it, `?rev=HEAD` gives `HEAD`'s version. Never print or send it out of the window. |
+| `useFileUrl(path)` | A URL of the file's raw bytes for `<img>`, `<video>`, `<audio>`, `fetch`: any size, byte ranges; `?v=<hash>` reloads it, `?rev=base` gives the provider's base version. Never print or send it out of the window. |
 | `parseYaml(text)` | `Promise<{ ok: true, documents } \| { ok: false, message, line, column }>`. |
 
 ## Threads, workspaces, the window

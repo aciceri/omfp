@@ -110,8 +110,8 @@ const NOTES: FileContent = {
   unchanged: false,
   content: "notes",
   truncated: false,
-  repo: null,
-  head: null,
+  root: null,
+  base: null,
 };
 
 const threads: ThreadSummary[] = [thread("t1", "one", "w1"), thread("t2", "two", "w2")];

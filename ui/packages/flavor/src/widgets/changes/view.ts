@@ -1,5 +1,5 @@
 /**
- * What `omfp:changes` shows (UI-080): the discovered or selected repository paths (UI-1254), each repository's head
+ * What `omfp:changes` shows (UI-080): the discovered or selected repository paths (UI-1263), each repository's head
  * and changed files from its status job, and the clean repositories grouped at the bottom (UI-342).
  */
 

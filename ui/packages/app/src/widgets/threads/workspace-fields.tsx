@@ -10,7 +10,7 @@ import { isWorkspacePath, newWorkspaceParams } from "../../vm/threads.ts";
 const text = strings.shell.threads;
 
 /** "+ workspace"'s field (UI-020): it takes the focus when it opens and a name (optional) or, when it starts with `/`
- * or `~`, the path of a folder to link (completed as in DMN-021); Enter creates the workspace and opens a draft
+ * or `~`, the path of a folder to link (completed as in DMN-1474); Enter creates the workspace and opens a draft
  * thread in it. Creating the workspace, Escape, or leaving the field empty closes it. */
 function NewWorkspace({
   inputRef,

@@ -373,13 +373,15 @@ export type CompiledWidget = {
   module: string;
 };
 
-/** `fs.complete` params (DMN-021). */
+/** `fs.complete` params (DMN-1474). */
 export type CompletePathParams = {
   /**
    * An absolute path or one starting with `~`: ending with `/`, its children are listed; otherwise the children
    * of its parent starting with its last segment.
    */
   path: string;
+  /** Use this workspace's providers instead of the user's. */
+  workspaceId?: string;
 };
 
 /** The context window's use by the session's current branch. */
@@ -570,18 +572,18 @@ export type ErrorCode =
    */
   | "omp_error";
 
-/** A file found by `workspaces.find_file` (DMN-1444). */
+/** A file found by `workspaces.find_file` (DMN-1472). */
 export type FileCandidate = {
   match: FileMatch;
   /** A tool card of the given thread names the file. */
   mentioned?: boolean;
   /** Relative to the workspace folder (what `workspaces.read_file` takes). */
   path: string;
-  /** The name of the git working tree holding the file, as in `FileContent`; absent outside every repository. */
-  repo?: string | null;
+  /** The name of the provider-managed tree holding the file, as in `FileContent`. */
+  root?: string | null;
 };
 
-/** The result of `workspaces.find_file` (DMN-1444): the candidates, best first. */
+/** The result of `workspaces.find_file` (DMN-1472): the candidates, best first. */
 export type FileCandidates = {
   /** At most 50. */
   candidates: FileCandidate[];
@@ -589,7 +591,7 @@ export type FileCandidates = {
   truncated?: boolean;
 };
 
-/** A file of a workspace (DMN-1443). */
+/** A file of a workspace (DMN-1471). */
 export type FileContent = {
   /**
    * `text`: the text (its first 2 MiB, cut at a line end, when `truncated`); `image`: the bytes in base64 (absent
@@ -599,21 +601,21 @@ export type FileContent = {
   /** Hex SHA-1 of the file's bytes: the `expectedHash` of `workspaces.write_file`. */
   hash: string;
   /**
-   * The file's text at `HEAD` of that repository; absent for a file `HEAD` does not have (new, untracked), for
-   * binary, truncated or `unchanged` files and outside repositories.
+   * The file's text at its provider's base revision; absent for a file the base lacks (new, untracked), for
+   * binary, truncated or `unchanged` files and outside provider-managed trees.
    */
-  head?: string | null;
+  base?: string | null;
   /**
-   * For a text or an image: the hex SHA-1 of its bytes at `HEAD` of that repository (DMN-255), an image's whatever
-   * its size; absent for a file `HEAD` does not have, for binary and truncated text files, when `unchanged` and
-   * outside repositories.
+   * For a text or an image: the hex SHA-1 of its bytes at its provider's base revision (DMN-1473), an image's whatever
+   * its size; absent for a file the base lacks, for binary and truncated text files, when `unchanged` and
+   * outside provider-managed trees.
    */
-  headHash?: string | null;
+  baseHash?: string | null;
   kind: FileKind;
   /** The MIME type of an image. */
   mime?: string | null;
   /**
-   * The file is outside the workspace folder, read by its absolute path (DMN-310, PRT-195): read-only,
+   * The file is outside the workspace folder, read by its absolute path (DMN-310, PRT-620): read-only,
    * `workspaces.write_file` refuses it (DMN-313).
    */
   outside?: boolean;
@@ -623,15 +625,15 @@ export type FileContent = {
    */
   path: string;
   /**
-   * The physical root folder's name of the git working tree holding the file (DMN-1443, DMN-311); absent
-   * outside every repository and when `unchanged`.
+   * The physical root folder's name of the provider-managed tree holding the file (DMN-1471, DMN-1475); absent
+   * without a claiming provider or when `unchanged`.
    */
-  repo?: string | null;
+  root?: string | null;
   /** Size in bytes. */
   size: number;
-  /** The text was cut (DMN-1443's cap). */
+  /** The text was cut (DMN-1471's cap). */
   truncated?: boolean;
-  /** The `knownHash` of the request still matches: no `content`, no `head` and no `headHash`. */
+  /** The `knownHash` of the request still matches: no `content`, no `base` and no `baseHash`. */
   unchanged?: boolean;
 };
 
@@ -643,7 +645,7 @@ export type FileErrorReport = {
   message: string;
 };
 
-/** What a file of a workspace holds, as `workspaces.read_file` shows it (DMN-1443). */
+/** What a file of a workspace holds, as `workspaces.read_file` shows it (DMN-1471). */
 export type FileKind =
   /** UTF-8 text without NUL bytes. */
   | "text"
@@ -652,9 +654,9 @@ export type FileKind =
   /** Anything else: named, never shown. */
   | "binary";
 
-/** How a candidate of `workspaces.find_file` matches the query (DMN-1444), best first. */
+/** How a candidate of `workspaces.find_file` matches the query (DMN-1472), best first. */
 export type FileMatch =
-  /** The query is the file's path relative to the workspace folder or to the git working tree holding it. */
+  /** The query is the file's path relative to the workspace folder or to its version control root. */
   | "exact"
   /** The file's path ends with the query, which has a `/`. */
   | "suffix"
@@ -672,7 +674,7 @@ export type FileWritten = {
   size: number;
 };
 
-/** `workspaces.find_file` params (DMN-1444). */
+/** `workspaces.find_file` params (DMN-1472). */
 export type FindFileParams = {
   /** Search every eligible workspace file before applying the result limit; empty query lists candidates. */
   fuzzy?: boolean;
@@ -681,17 +683,6 @@ export type FindFileParams = {
   /** A thread of the workspace: files its tool cards name rank first among candidates of the same match. */
   threadId?: string | null;
   workspaceId: string;
-};
-
-/** `workspaces.git_roots` params (DMN-1446). */
-export type GitRootsParams = {
-  workspaceId: string;
-};
-
-/** The working trees found by `workspaces.git_roots` (DMN-1446). */
-export type GitRoots = {
-  /** Workspace-relative paths to the roots, with `.` for the workspace folder itself. */
-  paths: string[];
 };
 
 /** CSS `font-family` values overriding the font tokens; absent ones keep the theme's. */
@@ -1430,10 +1421,10 @@ export type PathCompletions = {
   entries: PathEntry[];
 };
 
-/** A child directory on the daemon host, offered while typing a path (DMN-021). */
+/** A child directory on the daemon host, offered while typing a path (DMN-1474). */
 export type PathEntry = {
-  /** The directory is the root of a git repository. */
-  isGitRoot: boolean;
+  /** The directory is a version control root, according to the first claiming provider. */
+  isVcsRoot: boolean;
   name: string;
   /** Absolute path, `~` expanded. */
   path: string;
@@ -1625,18 +1616,18 @@ export type ReloadedWorkspace = {
   workspaceId: string;
 };
 
-/** `workspaces.read_file` params (DMN-1443). */
+/** `workspaces.read_file` params (DMN-1471). */
 export type ReadFileParams = {
   /**
    * The `hash` the client already shows: while the file still has it, the result is `unchanged` and carries
-   * neither its content nor its `HEAD` text.
+   * neither its content nor its base text.
    */
   knownHash?: string | null;
   /**
-   * With `knownHash`: the `headHash` the client shows (`""` for none); `unchanged` also needs the file's version at
-   * `HEAD` to be the same, so a commit made anywhere refreshes it (DMN-1443).
+   * With `knownHash`: the `baseHash` the client shows (`""` for none); `unchanged` also needs the file's
+   * base hash to be the same (DMN-1471).
    */
-  knownHeadHash?: string | null;
+  knownBaseHash?: string | null;
   /**
    * Relative to the workspace folder, or absolute inside the workspace folder.
    */
@@ -2763,7 +2754,6 @@ export interface Methods {
   "workspaces.rescan": { params: WorkspaceRef; result: Workspace };
   "workspaces.read_file": { params: ReadFileParams; result: FileContent };
   "workspaces.find_file": { params: FindFileParams; result: FileCandidates };
-  "workspaces.git_roots": { params: GitRootsParams; result: GitRoots };
   "workspaces.write_file": { params: WriteFileParams; result: FileWritten };
   "workspaces.reorder": { params: ReorderWorkspaceParams; result: Empty };
   "threads.create": { params: CreateThreadParams; result: ThreadSummary };
@@ -2879,7 +2869,6 @@ export const METHODS: readonly MethodName[] = [
   "workspaces.rescan",
   "workspaces.read_file",
   "workspaces.find_file",
-  "workspaces.git_roots",
   "workspaces.write_file",
   "workspaces.reorder",
   "threads.create",

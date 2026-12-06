@@ -54,6 +54,7 @@ import { checkSearchProvider, type SearchProvider, type SearchProviderDefinition
 import { checkSettings, type DeclaredSettings, type SettingsDeclaration } from "./settings.ts";
 import { type AgentTool, type AgentToolDefinition, checkTool } from "./tools.ts";
 import { type AgentUri, type AgentUriDefinition, checkUri } from "./uris.ts";
+import type { VcsProvider } from "./vcs.ts";
 
 declare module "cordis" {
   interface Context {
@@ -65,6 +66,8 @@ declare module "cordis" {
     widgets: WidgetsService;
     /** Key bindings of windows on the workspace. */
     keys: KeysService;
+    /** Version control providers for files in this host. */
+    vcs: VcsService;
     /** Declared jobs. */
     jobs: JobsService;
     /** Modules every window on the workspace loads. */
@@ -158,6 +161,33 @@ export class MethodsService extends DeclaringService {
   define<P = unknown>(name: string, handler: MethodHandler<P>): () => Promise<void> {
     if (typeof handler !== "function") throw new TypeError(`methods.define(${name}): the handler is not a function`);
     return this.record(this.registrar.declarations.methods, name, handler, `methods.define(${name})`);
+  }
+}
+
+/** `ctx.vcs` (DMN-1470). */
+export class VcsService extends DeclaringService {
+  constructor(ctx: Context, registrar: Registrar) {
+    super(ctx, "vcs", registrar);
+  }
+
+  /** Registers a provider until the declaring plugin is disposed or the returned function is called. */
+  define(name: string, provider: VcsProvider): () => Promise<void> {
+    if (typeof name !== "string" || name.trim() === "") throw new TypeError("vcs.define: expected a provider name");
+    if (
+      typeof provider?.root !== "function" ||
+      typeof provider.files !== "function" ||
+      typeof provider.base !== "function"
+    ) {
+      throw new TypeError(`vcs.define(${name}): expected root, files and base functions`);
+    }
+    const { marker } = provider;
+    if (
+      marker !== undefined &&
+      (typeof marker !== "string" || marker === "" || marker.includes("/") || marker === "." || marker === "..")
+    ) {
+      throw new TypeError(`vcs.define(${name}): marker must be an entry name`);
+    }
+    return this.record(this.registrar.declarations.vcs, name, provider, `vcs.define(${name})`);
   }
 }
 
@@ -709,6 +739,7 @@ export function provideServices(
     },
   });
   new MethodsService(root, registrar);
+  new VcsService(root, registrar);
   new ViewsService(root, registrar);
   new WidgetsService(root, registrar);
   new KeysService(root, registrar);

@@ -6,6 +6,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
+import { gitProvider } from "../../../flavor/src/git.ts";
 import { findFile, namedFiles } from "../../src/features/files/find.ts";
 import { TREE_CACHE_MS, WorkspaceTreeCache } from "../../src/features/files/trees.ts";
 import { repository, writeFiles } from "./support.ts";
@@ -51,25 +52,29 @@ test("the files a thread's tool cards name come from its runs and its transcript
   expect([...namedFiles(state())].sort()).toEqual(["/abs/g.ts", "app/src/b.ts", "f.ts", "notes/c.md", "w.ts"]);
 });
 
-// spec: DMN-1444
+// spec: DMN-1472
 test("a workspace inside a tree searches only its portion of Git's inventory", async () => {
   const tree = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));
   dirs.push(tree);
   repository(tree, { "area/src/file.ts": "", "elsewhere.txt": "", ".gitignore": "*.log\n" });
   writeFiles(tree, { "area/src/ignored.log": "" });
-  const found = await findFile(join(tree, "area"), "area/src/file.ts", new Set(), false);
-  expect(found.candidates).toEqual([{ path: "src/file.ts", repo: basename(tree), match: "exact", mentioned: false }]);
-  const all = await findFile(join(tree, "area"), "", new Set(), true);
+  const cache = new WorkspaceTreeCache(() => [gitProvider]);
+  const found = await findFile(join(tree, "area"), "area/src/file.ts", new Set(), false, cache);
+  expect(found.candidates).toEqual([{ path: "src/file.ts", root: basename(tree), match: "exact", mentioned: false }]);
+  const all = await findFile(join(tree, "area"), "", new Set(), true, cache);
   expect(all.candidates.map(({ path }) => path)).toEqual(["src/file.ts"]);
 });
 
-// spec: DMN-1444
+// spec: DMN-1472
 test("file lookup reuses discovery but lists the current tracked and untracked files", async () => {
   const tree = realpathSync(mkdtempSync(join(tmpdir(), "omfp-find-")));
   dirs.push(tree);
   repository(tree, { "tracked.txt": "" });
   let now = 0;
-  const cache = new WorkspaceTreeCache(() => now);
+  const cache = new WorkspaceTreeCache(
+    () => [gitProvider],
+    () => now,
+  );
   const discovery = cache.get(tree);
   expect(cache.get(tree)).toBe(discovery);
   expect((await findFile(tree, "fresh.txt", new Set(), false, cache)).candidates).toEqual([]);
@@ -84,7 +89,7 @@ test("file lookup reuses discovery but lists the current tracked and untracked f
   now += TREE_CACHE_MS;
   expect(cache.get(tree)).not.toBe(discovery);
   expect((await findFile(tree, "src/deep.txt", new Set(), false, cache)).candidates).toEqual([
-    { path: "area/project/src/deep.txt", repo: "project", match: "exact", mentioned: false },
+    { path: "area/project/src/deep.txt", root: "project", match: "exact", mentioned: false },
   ]);
 });
 
@@ -94,9 +99,10 @@ test("named files rank first among equal matches, absolute names inside the fold
   dirs.push(folder);
   repository(join(folder, "app"), { "x/main.ts": "", "y/main.ts": "" });
   writeFiles(folder, { "notes/main.ts": "" });
-  const plain = await findFile(folder, "main.ts", new Set(), false);
+  const cache = new WorkspaceTreeCache(() => [gitProvider]);
+  const plain = await findFile(folder, "main.ts", new Set(), false, cache);
   expect(plain.candidates.map(({ path }) => path)).toEqual(["notes/main.ts", "app/x/main.ts", "app/y/main.ts"]);
-  const named = await findFile(folder, "main.ts", new Set([`${folder}/notes/main.ts`, "y/main.ts"]), false);
+  const named = await findFile(folder, "main.ts", new Set([`${folder}/notes/main.ts`, "y/main.ts"]), false, cache);
   expect(named.candidates.map(({ path, mentioned }) => [path, mentioned])).toEqual([
     ["notes/main.ts", true],
     ["app/y/main.ts", true],

@@ -1,7 +1,7 @@
 /**
  * `omfp:changes` (UI-080): the git repositories of the current workspace, each with its branch, ahead/behind and
- * changed files with +/− counts; a file expands to its diff. It discovers roots with `workspaces.git_roots` unless
- * given a repository path (UI-1254), then runs Git through `useJob` (`git.ts`): one job per root for its status and one
+ * changed files with +/− counts; a file expands to its diff. It discovers roots with the flavor's `git.roots` method unless
+ * given a repository path (UI-1263), then runs Git through `useJob` (`git.ts`): one job per root for its status and one
  * per expanded file for its patch. The clean repositories other than the workspace folder's (UI-341) are one
  * collapsed group at the bottom (UI-342); a repository's head is one line (UI-343). A mount shows the stored jobs'
  * last output; the refresh button and the end of each `edit`, `write` or `bash` run of the selected thread run the
@@ -59,7 +59,7 @@ function Changes({ workspaceId, only }: { workspaceId: string; only: string | un
     error,
     refreshing,
     refresh: discover,
-  } = useCall("workspaces.git_roots", only === undefined ? { workspaceId } : null);
+  } = useCall("workspace.call", only === undefined ? { workspaceId, method: "git.roots" } : null);
   const runs = useChangeRuns();
   const [refreshes, setRefreshes] = useState(0);
   const refresh = useCallback(() => {
@@ -76,10 +76,10 @@ function Changes({ workspaceId, only }: { workspaceId: string; only: string | un
   }, [runs, refresh]);
 
   const path = workspace?.path;
-  const candidates = useMemo(
-    () => (path === undefined ? [] : repoCandidates(path, roots?.paths ?? [], only)),
-    [path, roots, only],
-  );
+  const candidates = useMemo(() => {
+    const paths = (roots as { paths: string[] } | undefined)?.paths ?? [];
+    return path === undefined ? [] : repoCandidates(path, paths, only);
+  }, [path, roots, only]);
   const [found, setFound] = useState<Found>(() => new Map());
   const report = useCallback((folder: string, repo: ChangesRepo | null | undefined) => {
     setFound((previous) => {

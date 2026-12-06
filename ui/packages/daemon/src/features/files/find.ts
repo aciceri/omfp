@@ -1,6 +1,6 @@
 /**
- * Finding files of a workspace by a bare or partial name (DMN-1444): `theme.ts` or `src/theme.ts` when the path as
- * given does not exist, or a fuzzy subsequence. Each working tree supplies its inventory through Git; plain
+ * Finding files of a workspace by a bare or partial name (DMN-1472): `theme.ts` or `src/theme.ts` when the path as
+ * given does not exist, or a fuzzy subsequence. Each version control tree supplies its inventory; plain
  * directories are walked. Files a thread's tool cards name rank first among candidates that match alike.
  */
 
@@ -9,8 +9,8 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { ThreadState } from "@omfp/core";
 import type { FileCandidate, FileCandidates, FileMatch } from "@omfp/protocol";
+import { pathIn, tryVcs } from "../../workspace/vcs.ts";
 import { resolve } from "./files.ts";
-import { listFiles } from "./git.ts";
 import { checkAll, TopN } from "./select.ts";
 import { plainFileBatches, WorkspaceTreeCache } from "./trees.ts";
 
@@ -21,10 +21,10 @@ export const MAX_CANDIDATES = 50;
 
 const MATCH_ORDER: Record<FileMatch, number> = { exact: 0, suffix: 1, basename: 2, fuzzy: 3 };
 
-/** One file of the workspace: its path relative to the folder and, in a git working tree, its name and inner path. */
+/** One file of the workspace: its path relative to the folder and, in a tree, its root name and inner path. */
 interface Listed {
   path: string;
-  repo?: { name: string; inside: string };
+  tree?: { name: string; inside: string };
 }
 
 /** How `path` matches `query` (both relative, `/`-separated); `inside` is the path in its working tree. */
@@ -189,38 +189,48 @@ function mentionedIn(
   return found;
 }
 
-/** The nearest Git inventory scope containing this directory, if any. */
-function gitScope(path: string, scopes: ReadonlySet<string>): string | undefined {
+/** The nearest inventory scope containing this directory, if any. */
+function treeScope(path: string, scopes: ReadonlySet<string>): string | undefined {
   for (let dir = path; ; dir = dirname(dir)) {
     if (scopes.has(dir)) return dir;
     if (dir === ".") return undefined;
   }
 }
 
-/** Read each tree's current Git inventory and walk only the plain parts of the workspace. The nearest tree owns its
- * paths, so an enclosing tree's index cannot reintroduce a nested tree's ignored files. */
+/** Read each tree's live inventory. An enclosing tree cannot reintroduce a nested tree's ignored files. */
 async function inventory(folder: string, cache: WorkspaceTreeCache) {
-  const { entries, links } = await cache.get(folder);
-  const scopes = new Set(entries.map(({ path }) => path));
+  const { entries, links, plainScopes } = await cache.get(folder);
+  const scopes = new Set([...entries.map(({ path }) => path), ...plainScopes]);
   const listed: Listed[] = [];
-  for (const { path, dir, tree, fromRoot } of entries) {
-    const name = basename(tree);
-    for (const file of (await listFiles(dir)) ?? []) {
-      const shown = path === "." ? file : `${path}/${file}`;
-      if (gitScope(dirname(shown), scopes) === path) {
-        listed.push({ path: shown, repo: { name, inside: join(fromRoot, file) } });
+  for (const { path, provider, root, fromRoot } of entries) {
+    const name = basename(root);
+    for (const file of (await tryVcs(() => provider.files(root))) ?? []) {
+      if (typeof file !== "string" || isAbsolute(file) || file.split("/").includes("..")) continue;
+      const local = pathIn(join(root, fromRoot), join(root, file));
+      if (!local) continue;
+      const shown = join(path, local);
+      if (treeScope(dirname(shown), scopes) === path) {
+        listed.push({ path: shown, tree: { name, inside: join(fromRoot, local) } });
       }
     }
   }
-  for await (const files of plainFileBatches(folder, scopes)) {
+  const plain = new Set(plainScopes);
+  const batches =
+    plain.size === 0
+      ? plainFileBatches(folder, scopes)
+      : plainFileBatches(folder, new Set(), (dir) => {
+          const scope = treeScope(dir, scopes);
+          return scope === undefined || plain.has(scope);
+        });
+  for await (const files of batches) {
     for (const path of files) listed.push({ path });
   }
   return { listed, links };
 }
 
 /**
- * The files of the workspace `folder` that `query` names (DMN-1444), best first: the exact path (relative to the
- * folder or to a git working tree), then paths ending with the query, then files with its name, then (with `fuzzy`)
+ * The files of the workspace `folder` that `query` names (DMN-1472), best first: the exact path (relative to the
+ * folder or to its version control tree), then paths ending with the query, then files with its name, then (with `fuzzy`)
  * case-insensitive subsequences, whitespace ignored (an empty query lists files); among equal matches, files in
  * `mentioned` first, then shallower paths. At most {@link MAX_CANDIDATES}. Strict lookup resolves the query as a path
  * and names no file for an absolute path outside the folder (DMN-312).
@@ -249,14 +259,14 @@ export async function findFile(
     for (const file of listed) {
       if (seen.has(file.path) || missing.has(file.path)) continue;
       seen.add(file.path);
-      const inside = file.repo?.inside;
+      const inside = file.tree?.inside;
       const match =
         matches(query, file.path, inside) ??
         (fuzzyQuery !== undefined && fuzzyMatches(fuzzyQuery, file.path) ? "fuzzy" : undefined);
       if (match === undefined) continue;
       best.offer({
         path: file.path,
-        ...(file.repo === undefined ? {} : { repo: file.repo.name }),
+        ...(file.tree === undefined ? {} : { root: file.tree.name }),
         match,
         mentioned: mentionedPaths.has(file.path) || (inside !== undefined && mentionedPaths.has(inside)),
       });

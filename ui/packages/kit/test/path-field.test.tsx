@@ -1,4 +1,4 @@
-/** L4: the path field (completion for typed paths, DMN-021) used by UI-023. */
+/** L4: the path field (completion for typed paths, DMN-1474) used by UI-023. */
 
 import { afterEach, describe, expect, type Mock, mock, test } from "bun:test";
 import { act, cleanup, configure, getConfig, render, screen, waitFor } from "@testing-library/react";
@@ -8,20 +8,20 @@ import { type PathCompletion, PathField } from "../src/index.ts";
 
 afterEach(cleanup);
 
-/** A fake daemon host: directories by parent, answered as `fs.complete` does (DMN-021). */
-const TREE: Readonly<Record<string, readonly { name: string; isGitRoot: boolean }[]>> = {
+/** A fake daemon host: directories by parent, answered as `fs.complete` does (DMN-1474). */
+const TREE: Readonly<Record<string, readonly { name: string; isVcsRoot: boolean }[]>> = {
   "/": [
-    { name: "abc", isGitRoot: false },
-    { name: "home", isGitRoot: false },
+    { name: "abc", isVcsRoot: false },
+    { name: "home", isVcsRoot: false },
   ],
   "/home/u/": [
-    { name: "projects", isGitRoot: false },
-    { name: "prototypes", isGitRoot: false },
-    { name: "src", isGitRoot: false },
+    { name: "projects", isVcsRoot: false },
+    { name: "prototypes", isVcsRoot: false },
+    { name: "src", isVcsRoot: false },
   ],
   "/home/u/projects/": [
-    { name: "api", isGitRoot: true },
-    { name: "archive", isGitRoot: false },
+    { name: "api", isVcsRoot: true },
+    { name: "archive", isVcsRoot: false },
   ],
 };
 
@@ -75,11 +75,11 @@ function input(): HTMLInputElement {
   return element;
 }
 
-function shown(): { path: string | null; kind: string | null; git: boolean }[] {
+function shown(): { path: string | null; kind: string | null; vcs: boolean }[] {
   return screen.queryAllByTestId("path-option").map((option) => ({
     path: option.getAttribute("data-path"),
     kind: option.getAttribute("data-kind"),
-    git: option.hasAttribute("data-git-root"),
+    vcs: option.hasAttribute("data-vcs-root"),
   }));
 }
 
@@ -88,30 +88,30 @@ function completedPaths(source: Sources): string[] {
 }
 
 describe("PathField", () => {
-  // spec: UI-023, DMN-021
-  test("lists the directories of the typed path, git roots marked", async () => {
+  // spec: UI-023, DMN-1474
+  test("lists the directories of the typed path, VCS roots marked", async () => {
     const user = userEvent.setup();
     const source = sources();
     render(<Harness source={source} initial="/home/u/projects/" />);
     await user.click(input());
     await waitFor(() => expect(shown().length).toBe(2));
     expect(shown()).toEqual([
-      { path: "/home/u/projects/api", kind: "directory", git: true },
-      { path: "/home/u/projects/archive", kind: "directory", git: false },
+      { path: "/home/u/projects/api", kind: "directory", vcs: true },
+      { path: "/home/u/projects/archive", kind: "directory", vcs: false },
     ]);
     await user.clear(input());
     await user.type(input(), "/home/u/");
     await waitFor(() => expect(shown().length).toBe(3));
     expect(shown()).toEqual([
-      { path: "/home/u/projects", kind: "directory", git: false },
-      { path: "/home/u/prototypes", kind: "directory", git: false },
-      { path: "/home/u/src", kind: "directory", git: false },
+      { path: "/home/u/projects", kind: "directory", vcs: false },
+      { path: "/home/u/prototypes", kind: "directory", vcs: false },
+      { path: "/home/u/src", kind: "directory", vcs: false },
     ]);
     expect(input().getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("path-options").getAttribute("role")).toBe("listbox");
   });
 
-  // spec: UI-023, DMN-021
+  // spec: UI-023, DMN-1474
   test("asks for completions of the typed path only when it starts with / or ~", async () => {
     const user = userEvent.setup();
     const source = sources();
@@ -125,7 +125,7 @@ describe("PathField", () => {
     expect(completedPaths(source).at(-1)).toBe("/a");
   });
 
-  // spec: DMN-021
+  // spec: DMN-1474
   test("ignores answers to a path that is no longer typed", async () => {
     const user = userEvent.setup();
     const pending = new Map<string, (entries: readonly PathCompletion[]) => void>();
@@ -136,12 +136,12 @@ describe("PathField", () => {
     });
     render(<Harness source={{ complete }} />);
     await user.type(input(), "/a");
-    await act(async () => pending.get("/a")?.([{ name: "abc", path: "/abc", isGitRoot: false }]));
+    await act(async () => pending.get("/a")?.([{ name: "abc", path: "/abc", isVcsRoot: false }]));
     await act(async () => pending.get("/")?.(fakeComplete("/")));
     expect(shown().map((option) => option.path)).toEqual(["/abc"]);
   });
 
-  // spec: UI-023, DMN-021
+  // spec: UI-023, DMN-1474
   test("keeps every key of a long path typed in one burst while completions answer late and out of order", async () => {
     // A burst of key presses with no task in between, as a fast typist or WebDriver produces: no `act` around each
     // event (it would flush React's pending work after every key) and no delay between keys.
@@ -171,7 +171,7 @@ describe("PathField", () => {
     }
   });
 
-  // spec: UI-023, DMN-021
+  // spec: UI-023, DMN-1474
   test("Tab completes the common prefix of the directories, then a single match with its slash", async () => {
     const user = userEvent.setup();
     const source = sources();
@@ -202,7 +202,7 @@ describe("PathField", () => {
     expect(document.activeElement === screen.getByTestId("after")).toBe(true);
   });
 
-  // spec: UI-023, DMN-021
+  // spec: UI-023, DMN-1474
   test("picking a directory appends a slash and keeps the list open for its children", async () => {
     const user = userEvent.setup();
     const source = sources();
@@ -222,7 +222,7 @@ describe("PathField", () => {
   });
 
   // spec: UI-023
-  test("the arrows highlight an option; Enter on a git root takes its path and closes the list", async () => {
+  test("the arrows highlight an option; Enter on a VCS root takes its path and closes the list", async () => {
     const user = userEvent.setup();
     const onSubmit = mock((_value: string) => undefined);
     const source = sources();

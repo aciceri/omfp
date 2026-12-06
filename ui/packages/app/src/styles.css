@@ -1405,24 +1405,6 @@
     font-size: var(--omfp-fs-xs);
   }
 
-  /* omfp:todos (UI-082): the goal, then a border box per phase (UI-187) holding the kit's todo list (UI-447). */
-  .omfp-todos__objective {
-    margin: 0;
-    font-family: var(--omfp-font-prose);
-    font-size: var(--omfp-fs-sm);
-  }
-
-  .omfp-todos__meta {
-    margin: 0;
-    font-size: var(--omfp-fs-2xs);
-    font-variant-numeric: tabular-nums;
-    color: var(--omfp-on-surface-variant);
-  }
-
-  .omfp-todos__goal[data-status="active"] .omfp-bbox__end {
-    color: var(--omfp-primary);
-  }
-
   .omfp-tree__empty {
     margin: 0;
     font-size: var(--omfp-fs-2xs);

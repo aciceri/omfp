@@ -49,11 +49,7 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "thread.compact": "Compacts the context.",
   "thread.tree": "Session tree.",
   "thread.navigate": "Moves the session leaf.",
-  "thread.fork":
-    "Not supported by this daemon (`bad_request`): `threads.fork` forks a thread into a new thread instead.",
   "thread.label": "Labels a session entry.",
-  "thread.goal": "Not supported by this daemon (`bad_request`).",
-  "thread.btw": "Not supported by this daemon (`bad_request`).",
   "thread.bash": "Runs a shell command in the session.",
   "thread.state":
     "The thread's whole state as its `thread/<id>` topic holds it (transcript, queue, pending requests, …), with its session's model, thinking level and context usage (DMN-1449); starts the thread host.",
@@ -93,10 +89,6 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "jobs.list": "The declared jobs of a workspace, as on `jobs/<id>` (PRT-202).",
   "jobs.runs": "The stored runs of a declared job, newest first (PRT-203).",
   "jobs.run": "Starts a run of a declared job (PRT-204).",
-  "jobs.define":
-    "Always `bad_request`: jobs are declared with `ctx.jobs.define` in an init file or an eval, then `workspaces.reload_init` (PRT-352).",
-  "jobs.remove":
-    "Always `bad_request`: remove the `ctx.jobs.define` declaration from the init file or eval instead (PRT-352).",
   "jobs.enable":
     "Enables or disables a declared job in the daemon's memory, writing nothing: it lasts until the job's declaration changes or the daemon restarts, then the declared `enabled` applies again; to keep it, change `enabled` in the declaration (PRT-350).",
   "views.errors": "The init file errors every window showing the workspace reports (PRT-116).",

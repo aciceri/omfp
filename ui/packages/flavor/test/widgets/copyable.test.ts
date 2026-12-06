@@ -26,7 +26,7 @@ function valueImports(folder: string): { file: string; path: string }[] {
 }
 
 describe("copyable flavor widgets", () => {
-  // spec: AGT-021, AGT-012, UI-082, UI-083, UI-273, UI-290, UI-749, DMN-1219
+  // spec: AGT-021, AGT-012, UI-1264, UI-083, UI-273, UI-290, UI-749, DMN-1219
   test("every folder is a declared widget; value imports come only from react, omfp/sdk, omfp/kit and the folder", () => {
     const folders = readdirSync(FOLDERS, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())

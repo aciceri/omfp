@@ -121,7 +121,6 @@ export default function apply(ctx: Context) {
 // spec: PRT-204
 // spec: PRT-210
 // spec: DMN-335
-// spec: PRT-352
 test("jobs declared in init.ts are listed, counted, run by hand and kept with their runs", async () => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "omfp-jobs-")));
   folders.push(folder);
@@ -184,9 +183,6 @@ test("jobs declared in init.ts are listed, counted, run by hand and kept with th
 
   await expect(c.call("jobs.run", { workspaceId, job: "nope" })).rejects.toMatchObject({
     failure: { error: { code: "not_found" } },
-  });
-  await expect(c.call("jobs.define", { workspaceId, name: "x", job: {} })).rejects.toMatchObject({
-    failure: { error: { code: "bad_request" } },
   });
 });
 

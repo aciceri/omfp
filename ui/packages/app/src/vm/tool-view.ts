@@ -2,7 +2,7 @@
  * Specialized tool cards (UI-050, UI-051): what each card shows, read from the argument and result shapes recorded
  * from the pinned omp (`fixtures/threads/<omp>/*tool_call*.jsonl`, `crates/omfp-daemon/tests/contract_tool_cards.rs`).
  * Tools without a recorded shape keep the fallback card (`generic`). omp's discoverable tools run as tool commands
- * inside a `bash` call (`lsp diagnostics src/a.ts`), and ran as `xd://` devices in omp 18.x (a `write` of their JSON
+ * inside a `bash` call (`ast_grep …`), and ran as `xd://` devices in omp 18.x (a `write` of their JSON
  * arguments to `xd://<tool>`): `deviceCall` turns such a call back into one of the tool (UI-915). While the model
  * writes a call's arguments, its view is built from those parsed so far (UI-054); an `edit` shows omp's diff preview
  * until its result (UI-055).
@@ -14,7 +14,7 @@ import { languageOfPath } from "@omfp/kit";
 import type { Workspace } from "@omfp/protocol";
 import { isObject as isRecord } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
-import { type AstMatch, astEditDiffs, astMatches, type EditedFile, type LspResult, lspResult } from "./code-intel.ts";
+import { type AstMatch, astEditDiffs, astMatches, type EditedFile } from "./code-intel.ts";
 import { cardQuestion } from "./form/data.ts";
 import { parseHtmlForm } from "./form/parse.ts";
 
@@ -135,18 +135,6 @@ export type ToolView =
       readonly reason: string | undefined;
       /** The files an applied preview changed (UI-917). */
       readonly files: readonly EditedFile[];
-    }
-  | {
-      readonly kind: "lsp";
-      readonly action: string;
-      /** The file it asked about (`*` for the workspace), the line and the symbol there. */
-      readonly file: string | undefined;
-      readonly line: number | undefined;
-      readonly symbol: string | undefined;
-      /** The answer once it came (UI-918, UI-919). */
-      readonly result: LspResult | undefined;
-      /** omp found no language server for the file or action: it starts them from the daemon's environment. */
-      readonly noServer: boolean;
     }
   | { readonly kind: "todo"; readonly op: string; readonly phases: readonly TodoPhase[] }
   | {
@@ -288,7 +276,7 @@ function fetchNotes(details: Readonly<Record<string, unknown>>): string[] {
 /**
  * Why a call that omp did not flag `isError` still failed: `web_search` reports engine failures in `details.error`,
  * a `read` of a URL that could not be fetched has `details.method` `failed`, an `lsp` call that failed has
- * `details.success` `false` and says why in its text (UI-918).
+ * `details.success` `false` and says why in its text (UI-052), even on the fallback card.
  */
 export function quietFailure(name: string, output: ToolOutput | undefined): string | undefined {
   if (output === undefined) {
@@ -471,7 +459,6 @@ const SHOWN_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
   glob: ["path"],
   ast_grep: ["pat"],
   ast_edit: ["ops"],
-  lsp: ["action", "file", "line", "symbol"],
   web_search: ["query"],
   ask: ["html"],
   omfp_card: ["widget", "code", "props", "title"],
@@ -672,25 +659,8 @@ export function toolView(
             ? records(source.fileReplacements).map((file) => ({
                 path: str(file.path) ?? "",
                 note: plural(num(file.count) ?? 0, "replacement", "replacements"),
-                edits: undefined,
-                removed: false,
               }))
             : [],
-      };
-    }
-    case "lsp": {
-      const action = str(input.action) ?? str(details.action) ?? "";
-      const answer = output?.text;
-      const symbol = str(input.symbol);
-      return {
-        kind: "lsp",
-        action,
-        file: str(input.file),
-        line: num(input.line),
-        symbol,
-        result: answer === undefined ? undefined : lspResult(action, answer, { symbol, newName: str(input.new_name) }),
-        // omp 19.4: "No language server handles .txt files", "… found for this file", "… servers configured".
-        noServer: answer?.includes("No language server") === true,
       };
     }
     case "todo": {

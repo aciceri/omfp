@@ -19,7 +19,6 @@ export { type AnsiRun, ansiLines, ansiRuns } from "../vm/ansi.ts";
 export { type BackgroundRow, type BackgroundSections, type JobTimes, lastOutputLine } from "../vm/background.ts";
 export {
   AGENT_ITEMS,
-  ANSWER_LINES,
   BODY_LINES,
   bodyCut,
   type Cut,
@@ -27,7 +26,6 @@ export {
   earlierLines,
   follows,
   LIST_ITEMS,
-  LOCATION_ITEMS,
   liveBody,
   MATCH_ITEMS,
   QUESTION_ITEMS,
@@ -37,16 +35,7 @@ export {
   type WindowScroll,
   wheelScrolls,
 } from "../vm/bounded.ts";
-export type {
-  AstMatch,
-  CodeActionItem,
-  CodeLocation,
-  CodeSymbol,
-  Diagnostic,
-  EditedFile,
-  LspResult,
-  SourceLine,
-} from "../vm/code-intel.ts";
+export type { AstMatch, EditedFile } from "../vm/code-intel.ts";
 export {
   acceptGhost,
   activityOf,
@@ -270,7 +259,7 @@ export {
   threadMark,
   threadTools,
 } from "../vm/threads.ts";
-export { type GoalView, type TodoPhaseView, type TodoRow, type TodosView, todosView } from "../vm/todos.ts";
+export { type TodoPhaseView, type TodoRow, type TodosView, todosView } from "../vm/todos.ts";
 export { type CardImage, expandedByDefault, formatDuration, type ToolCard, type Turn } from "../vm/tool.ts";
 export {
   type AnswerState,

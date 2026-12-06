@@ -19,7 +19,7 @@ import type { SubagentRun } from "../../../src/vm/tool-view.ts";
 import { type MessageView, messageView } from "../../../src/vm/transcript.ts";
 import { MessageRow, ToolCardView } from "../../../src/widgets/chat/message.tsx";
 import { type Clock, ClockContext } from "../../../src/widgets/chat/state.ts";
-import { card, cards, composingCard, lspCard, streaming } from "../../support/cards.ts";
+import { card, cards, composingCard, deviceCard, streaming } from "../../support/cards.ts";
 import { folder, thread, workspace } from "../../support/fixtures.ts";
 import { renderWithHost, type TestHost, testHost } from "../../support/host.tsx";
 import { fixtureEvents, isEvent } from "./fixtures.ts";
@@ -682,20 +682,6 @@ describe("bounded bodies", () => {
     expect([texts(element, "tool-file").length, texts(element, "tool-match").length]).toEqual([10, 8]);
   });
 
-  // spec: UI-935, UI-919
-  test("an lsp answer: its first 2 locations, the rest on demand", async () => {
-    const found = [2, 5, 9].map((line) => `  src/main.rs:${line}:9\n    ${line}:     add(1, 2)`);
-    const element = await open(
-      lspCard(
-        { action: "references", file: "src/lib.rs", line: 3, symbol: "add" },
-        `Found 3 reference(s):\n${found.join("\n")}`,
-      ),
-    );
-    expect(texts(element, "lsp-location-item").length).toBe(2);
-    await userEvent.click(byTestId(element, "tool-more"));
-    expect(texts(element, "lsp-location-item").length).toBe(3);
-  });
-
   // spec: UI-935
   test("web results: the first 8 links, each excerpt at most 3 lines", async () => {
     const search = card("web_tool_calls", "call_web_search_1");
@@ -887,131 +873,19 @@ describe("code-intelligence cards", () => {
     expect(opened()).toEqual([{ path: "src/lib.rs", line: undefined, diff: true }]);
   });
 
-  // spec: UI-918, UI-051
-  test("lsp without a server: omp's note and where omp looks for language servers", async () => {
-    const element = await open(card("code_intel_tool_calls", "call_lsp_1"));
-    expect(element.dataset.tool).toBe("lsp");
-    expect(texts(element, "lsp-note")).toEqual(["notes.txt: No language server handles .txt files"]);
-    expect(byTestId(element, "lsp-environment").textContent).toBe(text.serverEnvironment);
-  });
-
-  // spec: UI-918, UI-116
-  test("lsp diagnostics: severity, location opening the file at its line, message and source", async () => {
-    const answer = "1 error(s):\n# src/\n## lib.rs\n  4:5 [error] [rustc] mismatched types (E0308)";
-    const element = await open(lspCard({ action: "diagnostics", file: "src/lib.rs" }, answer));
-    const [row] = within(element).getAllByTestId("lsp-diagnostic");
-    expect(row?.dataset.severity).toBe("error");
-    expect(row?.textContent).toBe("errorsrc/lib.rs:4:5mismatched typesrustc · E0308");
-    await userEvent.click(byTestId(element, "lsp-location"));
-    expect(opened()).toEqual([{ path: "src/lib.rs", line: 4, diff: undefined }]);
+  // spec: UI-050, UI-052
+  test("an old lsp dispatch uses the fallback card without losing arguments, output or errors", async () => {
+    const success = await open(card("code_intel_tool_calls", "call_lsp_1"));
+    expect([success.dataset.tool, success.dataset.status]).toEqual(["lsp", "succeeded"]);
+    expect(byTestId(success, "tool-args").textContent).toContain('"file": "notes.txt"');
+    expect(byTestId(success, "tool-result").textContent).toBe("✘ notes.txt: No language server handles .txt files\n");
     cleanup();
-    expect(
-      byTestId(await open(lspCard({ action: "diagnostics", file: "src/lib.rs" }, "OK")), "lsp-clean").textContent,
-    ).toBe(text.noIssues);
-  });
 
-  // spec: UI-918
-  test("lsp diagnostics: no 'No issues' while a file was not checked; the unchecked file is named", async () => {
-    const answer = "✓ src/a.ts: no issues\n⚠ src/b.ts: no diagnostics report yet from tsserver; retry once it finishes";
-    const element = await open(lspCard({ action: "diagnostics", file: "src/*.ts" }, answer));
-    expect(within(element).queryByTestId("lsp-clean")).toBeNull();
-    expect(texts(element, "lsp-note")).toEqual([
-      "src/b.ts: no diagnostics report yet from tsserver; retry once it finishes",
-    ]);
-  });
-
-  // spec: UI-918, UI-052
-  test("lsp: a failed call shows omp's error, not an answer", () => {
-    const element = show(
-      lspCard({ action: "hover", file: "src/lib.rs", line: 4 }, "LSP error: request timed out", false),
+    const failure = show(
+      deviceCard("lsp", { action: "hover", file: "src/lib.rs" }, "LSP error: request timed out", { success: false }),
     );
-    expect(element.dataset.status).toBe("failed");
-    expect(byTestId(element, "tool-error").textContent).toBe("LSP error: request timed out");
-    expect(within(element).queryByTestId("tool-result")).toBeNull();
-  });
-
-  // spec: UI-919, UI-116
-  test("lsp references: the file and line in the head, each location with its source, opening at its line", async () => {
-    const answer = "Found 1 reference(s):\n  src/main.rs:2:9\n    2:     add(1, 2)";
-    const element = await open(lspCard({ action: "references", file: "src/lib.rs", line: 3, symbol: "add" }, answer));
-    expect([element.dataset.omfpPath, element.dataset.omfpLine]).toEqual(["src/lib.rs", "3"]);
-    expect(byTestId(element, "lsp-context").textContent).toBe("    add(1, 2)");
-    await userEvent.click(byTestId(element, "lsp-location"));
-    expect(opened()).toEqual([{ path: "src/main.rs", line: 2, diff: undefined }]);
-  });
-
-  // spec: UI-919, UI-116
-  test("lsp rename: the files it changed open against HEAD; a deleted file does not", async () => {
-    const answer = "Applied rename:\n  Applied 2 edit(s) to src/lib.rs\n  Deleted src/old.rs";
-    const element = await open(lspCard({ action: "rename", file: "src/lib.rs", line: 3, new_name: "sum" }, answer));
-    expect(texts(element, "tool-file")).toEqual(["src/lib.rs2 edits", "src/old.rsdeleted"]);
-    expect(byTestId(element, "lsp-rename").textContent).toBe("renamed to sum");
-    expect(byTestId(element, "lsp-edit-total").textContent).toBe("2 edits in 1 file");
-    const [changed, deleted] = within(element).getAllByTestId("tool-file");
-    expect(deleted !== undefined && within(deleted).queryByTestId("path-link")).toBeNull();
-    await userEvent.click(within(changed as HTMLElement).getByTestId("path-link"));
-    expect(opened()).toEqual([{ path: "src/lib.rs", line: undefined, diff: true }]);
-  });
-
-  // spec: UI-919, UI-116
-  test("lsp rename preview: old → new name, the total; files open at the call's line, a long list collapses", async () => {
-    const paths = Array.from({ length: 10 }, (_, index) => `src/m${index}.rs`);
-    const rows = paths.map((path, index) => `  ${path}: ${index + 1} ${index === 0 ? "edit" : "edits"}`);
-    const element = await open(
-      lspCard(
-        { action: "rename", file: "src/m1.rs", line: 3, symbol: "add", new_name: "sum", apply: false },
-        `Rename preview:\n${rows.join("\n")}`,
-      ),
-    );
-    expect(byTestId(element, "lsp-rename").textContent).toBe("add → sum");
-    expect(byTestId(element, "lsp-edit-total").textContent).toBe("55 edits in 10 files");
-    expect(texts(element, "tool-file")).toEqual(
-      paths.slice(0, 8).map((path, index) => `${path}${index + 1} ${index === 0 ? "edit" : "edits"}`),
-    );
-    const more = byTestId(element, "tool-more");
-    expect([more.textContent, more.getAttribute("aria-expanded")]).toEqual(["… 2 more files", "false"]);
-    await userEvent.click(more);
-    expect(texts(element, "tool-file").length).toBe(10);
-    expect(byTestId(element, "tool-more").textContent).toBe(text.fewer(text.nouns.file));
-    const links = within(element).getAllByTestId("path-link");
-    await userEvent.click(links[1] as HTMLElement);
-    await userEvent.click(links[9] as HTMLElement);
-    expect(opened()).toEqual([
-      { path: "src/m1.rs", line: 3, diff: undefined },
-      { path: "src/m9.rs", line: undefined, diff: undefined },
-    ]);
-  });
-
-  // spec: UI-919
-  test("lsp symbols open at their lines; hover is Markdown; code actions are listed", async () => {
-    const symbols = await open(
-      lspCard({ action: "symbols", file: "src/lib.rs" }, "Symbols in src/lib.rs:\nƒ add @ line 3"),
-    );
-    await userEvent.click(byTestId(symbols, "lsp-symbol-line"));
-    expect(opened()).toEqual([{ path: "src/lib.rs", line: 3, diff: undefined }]);
-    cleanup();
-    const workspace = await open(
-      lspCard(
-        { action: "symbols", file: "*", query: "add" },
-        'Found 1 symbol(s) matching "add":\n  ƒ add (Calc) @ src/main.rs:3:8',
-      ),
-    );
-    expect(texts(workspace, "lsp-symbol")).toEqual(["add (Calc)src/main.rs:3"]);
-    await userEvent.click(byTestId(workspace, "lsp-symbol-line"));
-    expect(opened()).toEqual([{ path: "src/main.rs", line: 3, diff: undefined }]);
-    cleanup();
-    const hover = await open(
-      lspCard({ action: "hover", file: "src/lib.rs", line: 3 }, "```rust\nfn add()\n```\n\nAdds."),
-    );
-    // Five lines: the first 4, the rest on demand.
-    expect(byTestId(hover, "tool-more").textContent).toBe(text.more(1, text.nouns.line));
-    await userEvent.click(byTestId(hover, "tool-more"));
-    expect(byTestId(hover, "lsp-hover").querySelector("p")?.textContent).toBe("Adds.");
-    cleanup();
-    const actions = await open(
-      lspCard({ action: "code_actions", file: "src/lib.rs", line: 3 }, "1 code action(s):\n  0: [quickfix] Use u32"),
-    );
-    expect(texts(actions, "lsp-action")).toEqual(["0quickfixUse u32"]);
+    expect([failure.dataset.tool, failure.dataset.status]).toEqual(["lsp", "failed"]);
+    expect(byTestId(failure, "tool-result").textContent).toBe("LSP error: request timed out");
   });
 });
 

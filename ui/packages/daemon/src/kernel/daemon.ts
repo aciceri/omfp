@@ -7,8 +7,7 @@
  *
  * The caller sets `PI_OFFLINE` and `PI_CODING_AGENT_DIR` before starting it (`main.ts` does): every host gets a copy of
  * the kernel's `process.env` as it is when the host starts (DMN-1274), and a thread host pins `PI_CODING_AGENT_DIR` to
- * its init's `agentDir` (DMN-1275). With `legacyAgentDir`, the MCP sign-ins found there are imported once, after the
- * data directory is claimed (DMN-1276).
+ * its init's `agentDir` (DMN-1275).
  *
  * `stop` (DMN-1120, DMN-1071) refuses new connections and closes the open ones, then stops the kernel: its features hear
  * it first (the threads whose turn it cuts are marked interrupted, jobs are killed), every host stops for good, and
@@ -23,7 +22,6 @@ import { fileURLToPath } from "node:url";
 import type { ModelChoice } from "../contracts.ts";
 import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
-import { importLegacyMcpAuth } from "../features/mcp/legacy-auth.ts";
 import type { TelemetryVersions } from "../telemetry/sdk.ts";
 import { CdpRelay } from "./cdp-relay.ts";
 import { CLOSE_GOING_AWAY, Connection, type ConnectionContext, type SocketData } from "./connection.ts";
@@ -72,11 +70,6 @@ export interface DaemonOptions {
    * (its daemon-wide settings, DMN-1272); default: none.
    */
   userInit?: string;
-  /**
-   * pi's default agent directory of the environment the daemon started with: its MCP sign-ins are imported once into
-   * `<dataDir>/pi-agent` (DMN-1276), with the data directory claimed and before any host starts; default: none.
-   */
-  legacyAgentDir?: string;
   /** The model of every thread; without one, threads cannot start. */
   model?: ModelChoice;
   /** The thread host's module; default `src/hosts/thread.ts`. Tests pass a fake. */
@@ -119,19 +112,6 @@ export interface Daemon {
   stop(): Promise<void>;
 }
 
-/** The one import of DMN-1276; a failure is logged, never fatal. */
-function importLegacySignIns(from: string, options: DaemonOptions): void {
-  const log = options.log ?? (() => {});
-  try {
-    const imported = importLegacyMcpAuth(from, join(options.dataDir, "pi-agent"));
-    if (imported.length > 0) {
-      log(`imported the MCP sign-ins of ${imported.join(", ")} from ${join(from, "mcp-auth.json")}`);
-    }
-  } catch (error) {
-    log(`could not import the MCP sign-ins of ${from}: ${String(error)}`);
-  }
-}
-
 /** The versions shared by the protocol and all telemetry providers. */
 export async function daemonVersions(): Promise<TelemetryVersions> {
   const [daemonVersion, piVersion] = await Promise.all([
@@ -150,7 +130,6 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const claim = claimDataDir(options.dataDir);
   let kernel: Kernel | undefined;
   try {
-    if (options.legacyAgentDir !== undefined) importLegacySignIns(options.legacyAgentDir, options);
     kernel = new Kernel({
       daemon: options,
       versions,

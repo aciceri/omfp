@@ -301,13 +301,12 @@ describe("properties", () => {
     for (let seed = 0; seed < CASES; seed += 1) {
       const random = new Random(seed);
       let state = emptyThreadState();
-      let last: QueueState = { steering: [], follow_up: [], live_steered: 0 };
+      let last: QueueState = { steering: [], follow_up: [] };
       for (let step = random.below(40); step > 0; step -= 1) {
         if (random.below(2) === 0) {
           const queue: QueueState = {
             steering: Array.from({ length: random.below(4) }, () => random.string(PRINTABLE, 0, 12)),
             follow_up: Array.from({ length: random.below(4) }, () => random.string(PRINTABLE, 0, 12)),
-            live_steered: 0,
           };
           state = reduce(state, pi({ type: "queue_update", steering: queue.steering, followUp: queue.follow_up }));
           last = queue;

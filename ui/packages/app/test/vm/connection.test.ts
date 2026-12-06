@@ -19,7 +19,7 @@ const connected: ConnectionStatus = {
   hello: {
     protocol: 1,
     daemon: "0.1.0",
-    omp: "18.18.6",
+    omp: "pi 1.7.0",
     warnings: [],
     widgetBase: "/widgets/test",
     fileBase: "/files/test",

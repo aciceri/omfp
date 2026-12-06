@@ -299,7 +299,7 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
     }
     case "queue_update": {
       const queue = queueUpdateEvent(event);
-      return { ...state, queue: { steering: queue.steering, follow_up: queue.followUp, live_steered: 0 } };
+      return { ...state, queue: { steering: queue.steering, follow_up: queue.followUp } };
     }
   }
   if (Object.hasOwn(NOTICE_EVENTS, type)) {

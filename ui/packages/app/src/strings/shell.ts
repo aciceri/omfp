@@ -426,22 +426,12 @@ export const shell = {
     views: "Each workspace can have several views; this is the default one.",
     tour: "New here? Ask the agent for a crash course on what omfp can do, from views and scheduled jobs to modal (vim-like) keybindings.",
   },
-  /** `omfp:todos` (UI-082). */
+  /** `omfp:todos` (UI-1264). */
   todos: {
     label: "Todos",
     noThread: "No thread selected",
     none: "No todo list",
     noneHint: "The agent's todo tool fills it.",
-    goal: "Goal",
-    tokens: (used: string) => `${used} tokens`,
-    tokensOf: (used: string, budget: string) => `${used} / ${budget} tokens`,
-    goalStatus: {
-      active: "active",
-      paused: "paused",
-      "budget-limited": "budget reached",
-      complete: "complete",
-      dropped: "dropped",
-    } as Readonly<Record<string, string>>,
     taskStatus: {
       pending: "pending",
       in_progress: "in progress",

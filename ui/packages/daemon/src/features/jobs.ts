@@ -281,14 +281,6 @@ export function install(k: KernelContext): void {
     if (typeof enabled !== "boolean") throw params.invalid("`enabled` must be a boolean");
     return declared.enable(params.string("workspaceId"), params.string("name"), enabled);
   });
-  for (const method of ["jobs.define", "jobs.remove"]) {
-    k.methods.define(method, () => {
-      throw new RpcFailure(
-        "bad_request",
-        "jobs are declared in the workspace's .omfp/init.ts (ctx.jobs.define) or an eval; reload it to apply a change",
-      );
-    });
-  }
 }
 
 /** Who started a run by hand (DMN-330). */

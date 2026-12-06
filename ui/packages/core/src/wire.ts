@@ -377,20 +377,6 @@ export const availableSlashCommand = record<AvailableSlashCommand>({
   ),
 });
 
-export type GoalStatus = "active" | "paused" | "budget-limited" | "complete" | "dropped";
-
-/** A tracked goal (omp's): no event sets one since omp is gone; `ThreadState.goal` stays `null`. */
-export interface Goal {
-  id: string;
-  objective: string;
-  status: GoalStatus;
-  tokensUsed: number;
-  timeUsedSeconds: number;
-  createdAt: number;
-  updatedAt: number;
-  tokenBudget?: number;
-}
-
 export type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
 
 export interface TodoItem {

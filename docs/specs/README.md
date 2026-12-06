@@ -77,7 +77,9 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   (short GitHub URIs inferred a repository from top-level folders). DMN-021, DMN-255, DMN-311, DMN-1443,
   DMN-1444 and PRT-195 were the Git-specific file and completion contracts; DMN-1446 and UI-1254 used a core
   method for Git roots. UI-114, UI-553 and UI-704 compared to Git HEAD rather than a provider's base.
-  The spec-trace fails on a retired ID defined or cited.
+  DMN-1276 (one-time import of MCP sign-ins), PRT-352 (job declaration migration stubs), PRT-056 and UI-082
+  (omp's session goal; the todo list remains), and UI-918 and UI-919 (omp's specialized `lsp` card) are
+  retired. The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,
   limits) and may name public API. It leaves out source paths and internal identifiers (code doc comments hold them),

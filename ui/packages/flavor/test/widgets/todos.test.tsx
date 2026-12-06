@@ -1,4 +1,4 @@
-/** L4: `omfp:todos` over a fake client (UI-082). */
+/** L4: `omfp:todos` over a fake client (UI-1264). */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ThreadEvent } from "@omfp/core";
@@ -26,7 +26,7 @@ function setup(events: readonly ThreadEvent[], select = true) {
 }
 
 describe("omfp:todos", () => {
-  // spec: UI-082, UI-187, PRT-057
+  // spec: UI-1264, UI-187, PRT-057
   test("each phase of the thread's todo list is a box titled on its border with its progress", () => {
     setup(fixtureEvents("todo_tool_calls"));
     const [phase] = screen.getAllByTestId("todos-phase");
@@ -41,10 +41,9 @@ describe("omfp:todos", () => {
       ["Read the code", "completed"],
       ["Fix the bug", "completed"],
     ]);
-    expect(screen.queryByTestId("todos-goal")).toBeNull();
   });
 
-  // spec: UI-082
+  // spec: UI-1264
   test("without a selected thread, an empty state", () => {
     setup([], false);
     expect(screen.getByTestId("todos-no-thread").textContent).toContain("No thread selected");

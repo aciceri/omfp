@@ -110,7 +110,7 @@ describe("reducer", () => {
         background: { job_id: "bg_1", state: "completed", output: "ok", exit_code: null },
       },
     ]);
-    expect(state.queue).toEqual({ steering: [], follow_up: [], live_steered: 0 });
+    expect(state.queue).toEqual({ steering: [], follow_up: [] });
     expect(state.notices.map(({ position, frame }) => [position, frame.type])).toEqual([
       [3, "auto_retry_start"],
       [3, "auto_retry_end"],
@@ -467,7 +467,7 @@ describe("reducer", () => {
       pi({ type: "queue_update", steering: ["s1"], followUp: ["f1", "f2"] }),
       pi({ type: "queue_update", steering: [], followUp: ["f2"] }),
     ]);
-    expect(state.queue).toEqual({ steering: [], follow_up: ["f2"], live_steered: 0 });
+    expect(state.queue).toEqual({ steering: [], follow_up: ["f2"] });
   });
 
   // spec: TST-010, DMN-050

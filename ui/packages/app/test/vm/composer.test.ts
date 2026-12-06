@@ -221,9 +221,7 @@ describe("composer", () => {
     expect(keyAction("Escape", PLAIN, IDLE)).toEqual({ type: "leave" });
     const queued = fixtureUntil("follow_up_then_abort", isEvent("message_start"));
     expect(canAbort(fixture("text_reply"))).toBe(false);
-    expect(canAbort({ ...fixture("text_reply"), queue: { steering: [], follow_up: ["x"], live_steered: 0 } })).toBe(
-      true,
-    );
+    expect(canAbort({ ...fixture("text_reply"), queue: { steering: [], follow_up: ["x"] } })).toBe(true);
     expect(canAbort(queued)).toBe(true);
   });
 

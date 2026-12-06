@@ -5,7 +5,6 @@ import type { DiffLine } from "@omfp/kit";
 import { ansiLines } from "../../src/vm/ansi.ts";
 import {
   AGENT_ITEMS,
-  ANSWER_LINES,
   BODY_LINES,
   bodyCut,
   DIFF_HUNKS,
@@ -14,7 +13,6 @@ import {
   earlierLines,
   follows,
   LIST_ITEMS,
-  LOCATION_ITEMS,
   liveBody,
   MATCH_ITEMS,
   QUESTION_ITEMS,
@@ -36,8 +34,8 @@ function diff(hunks: number, lines: number): DiffLine[] {
 describe("bounded bodies", () => {
   // spec: UI-935
   test("omp's limits: 12 lines, a diff's 40 lines and 8 hunks, a read's 10 lines, each list's items", () => {
-    expect([BODY_LINES, DIFF_LINES, DIFF_HUNKS, READ_LINES, ANSWER_LINES]).toEqual([12, 40, 8, 10, 4]);
-    expect([LIST_ITEMS, MATCH_ITEMS, LOCATION_ITEMS, QUESTION_ITEMS, AGENT_ITEMS]).toEqual([8, 6, 2, 3, 4]);
+    expect([BODY_LINES, DIFF_LINES, DIFF_HUNKS, READ_LINES]).toEqual([12, 40, 8, 10]);
+    expect([LIST_ITEMS, MATCH_ITEMS, QUESTION_ITEMS, AGENT_ITEMS]).toEqual([8, 6, 3, 4]);
   });
 
   // spec: UI-935
@@ -65,7 +63,6 @@ describe("bounded bodies", () => {
     expect(bodyCut(12)).toBeUndefined();
     expect(bodyCut(30)).toEqual({ start: 0, end: 12 });
     expect(bodyCut(30, BODY_LINES, "tail")).toEqual({ start: 18, end: 30 });
-    expect(bodyCut(3, LOCATION_ITEMS)).toEqual({ start: 0, end: 2 });
   });
 
   // spec: UI-935

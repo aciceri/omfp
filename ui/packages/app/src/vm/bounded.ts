@@ -23,10 +23,6 @@ export const READ_LINES = 10;
 export const LIST_ITEMS = 8;
 /** Matches of a search result's file shown before it is expanded. */
 export const MATCH_ITEMS = 6;
-/** Locations of an `lsp` answer shown before it is expanded. */
-export const LOCATION_ITEMS = 2;
-/** Lines of an `lsp` hover or plain answer shown before it is expanded. */
-export const ANSWER_LINES = 4;
 /** Questions of an `ask` shown before it is expanded. */
 export const QUESTION_ITEMS = 3;
 /** Subagents of a `task` shown before it is expanded. */

@@ -59,39 +59,6 @@ export function deviceCard(tool: string, args: JsonObject, answer: string, inner
 }
 
 /**
- * The card of an `lsp` call built by hand in omp 19.4.0's shape (`lsp/tool.ts`, `tools/tool-commands.ts`): a `bash`
- * call running the `lsp` tool command whose result's text is the answer and whose single `details.toolCommands`
- * dispatch echoes the arguments and carries the tool's own details (`{ action, serverName, success }`). Recorded fixtures need a language server; these do not.
- */
-export function lspCard(args: JsonObject, answer: string, success = true): ToolCard {
-  const run: ToolRun = {
-    tool_call_id: "call_lsp",
-    tool_name: "bash",
-    args: { command: `lsp ${Object.values(args).join(" ")}` },
-    intent: null,
-    status: "succeeded",
-    partial_result: null,
-    preview: null,
-    result: {
-      content: [{ type: "text", text: answer }],
-      details: {
-        toolCommands: [
-          {
-            tool: "lsp",
-            mode: "execute",
-            exitCode: success ? 0 : 1,
-            args,
-            inner: { action: args.action ?? null, serverName: "rust-analyzer", success, request: args },
-          },
-        ],
-      },
-    },
-    background: null,
-  };
-  return toolCard("call_lsp", undefined, run, undefined, undefined);
-}
-
-/**
  * The card of an `omfp_card` call (AGT-096) built by hand: its arguments, its run's status and, once it ended, the text
  * of its result (`{"status":"shown"}`, omp's error).
  */

@@ -22,7 +22,7 @@ export default function apply(ctx: Context) {
 }
 `;
 
-// spec: AGT-340, AGT-507, AGT-409
+// spec: AGT-340, AGT-507, AGT-409, AGT-526
 test("the system prompt carries the omfp conventions, the init file's prompt and the listed AGENTS.md files", async () => {
   const a = await agents({
     ".omfp/init.ts": INIT,
@@ -42,7 +42,10 @@ test("the system prompt carries the omfp conventions, the init file's prompt and
   expect(system).toContain("LIB-RULES: keep it small.");
   // The tools the model gets: omfp_call names the methods agents use most; the old one-method tools are gone.
   expect(system).toContain('"name":"omfp_call"');
-  expect(system).toContain("agents.notify { title, body }");
+  expect(system).toContain("agents.notify");
+  expect(system).toContain("Use this tool for protocol calls from a thread.");
+  expect(system).toContain("call it through `codemode` when available");
+  expect(system).toContain("Use the `omfp call` CLI for shell scripts or to connect to another daemon.");
   expect(system).toContain("omfp://protocol/methods");
   for (const gone of ["omfp_notify", "omfp_ui_mount", "omfp_windows", "set_thread_title", "job_output"]) {
     expect(system).not.toContain(`"name":"${gone}"`);

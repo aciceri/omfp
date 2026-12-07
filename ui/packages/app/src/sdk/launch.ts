@@ -13,7 +13,7 @@ import { type AppRoute, findWorkspace, type Launch } from "../vm/launch.ts";
 import { reportError, threadActions } from "./actions.ts";
 import { chooseView } from "./active-view.ts";
 import type { OmfpHost } from "./host.tsx";
-import { DRAFT_MESSAGE, SELECTED_THREAD } from "./keys.ts";
+import { DRAFT_MESSAGE, DRAFT_THREAD, SELECTED_THREAD } from "./keys.ts";
 import { windowKey } from "./window-store.ts";
 
 /** The window opens on a thread or a workspace whose views it does not show yet (UI-223): the frame hides its shell
@@ -44,6 +44,18 @@ export function applyLaunch(host: OmfpHost, launch: Launch): void {
       chooseView(host, view);
     }
   }
+  const cached = workspace === undefined ? undefined : host.launchCache?.workspace(workspace);
+  const open = (id: string) => {
+    threadActions(host).openDraft(id);
+    if (view !== undefined) {
+      chooseView(host, view);
+    }
+    if (prompt !== undefined) {
+      host.window.set(DRAFT_MESSAGE, (draft) => ({ ...draft, text: prompt }));
+    }
+  };
+  if (cached !== undefined) open(cached);
+  const startupDraft = host.window.get(DRAFT_MESSAGE);
   const settle = (): boolean => {
     const snapshot = host.frames.getSnapshot();
     if (snapshot.topics.find((state) => state.topic === INDEX_TOPIC)?.sync.kind !== "live") {
@@ -52,22 +64,32 @@ export function applyLaunch(host: OmfpHost, launch: Launch): void {
     if (workspace === undefined) {
       // A thread the index lacks has no workspace whose views could show.
       if (thread !== undefined && !snapshot.index.threads.has(thread)) {
+        if (host.browserStartup && host.window.get(SELECTED_THREAD) === thread) {
+          host.window.set(SELECTED_THREAD, undefined);
+        }
         host.window.set(LAUNCHING, false);
       }
       return true;
     }
     const found = findWorkspace(snapshot.index.workspaces.values(), workspace);
+    if (cached !== undefined) {
+      const current = host.window.get(DRAFT_THREAD);
+      // The window may have moved on while offline. Do not select, refocus or reseed a draft on reconciliation.
+      if (current?.workspaceId !== cached || host.window.get(SELECTED_THREAD) !== undefined) return true;
+      if (found?.id !== cached) {
+        if (host.window.get(DRAFT_MESSAGE) !== startupDraft) {
+          // A reused name or folder must never silently change where the user's offline text will go.
+          reportError(host, strings.shell.launch.draftDestinationChanged(workspace));
+          return true;
+        }
+        host.window.set(DRAFT_THREAD, found === undefined ? undefined : { ...current, workspaceId: found.id });
+      }
+    } else if (found !== undefined) {
+      open(found.id);
+    }
     if (found === undefined) {
       host.window.set(LAUNCHING, false);
       reportError(host, strings.shell.launch.unknownWorkspace(workspace));
-      return true;
-    }
-    threadActions(host).openDraft(found.id);
-    if (view !== undefined) {
-      chooseView(host, view);
-    }
-    if (prompt !== undefined) {
-      host.window.set(DRAFT_MESSAGE, (draft) => ({ ...draft, text: prompt }));
     }
     return true;
   };

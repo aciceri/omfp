@@ -26,6 +26,8 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { BUILTINS } from "./builtins.ts";
 import { APP_ICONS, FAVICONS, indexHtml, MANIFEST_NAME, webManifest } from "./index-html.ts";
+import { eagerScripts } from "./offline-assets.ts";
+import type { ShellRelease } from "./src/shell-cache.ts";
 
 const require = createRequire(import.meta.url);
 const root = import.meta.dir;
@@ -117,20 +119,6 @@ if (!result.success) {
   process.exit(1);
 }
 
-const worker = await Bun.build({
-  entrypoints: [join(root, "src/sw.ts")],
-  outdir,
-  format: "iife",
-  minify: true,
-  naming: "sw.js",
-});
-if (!worker.success) {
-  for (const log of worker.logs) {
-    console.error(log);
-  }
-  process.exit(1);
-}
-
 /** The URL of the entry chunk built from `<name>.ts`/`.tsx`. */
 function entryUrl(name: string): string {
   const output = result.outputs.find(
@@ -155,7 +143,8 @@ await Bun.write(join(outdir, "widget-exports.json"), `${JSON.stringify(exportsBy
 
 const fonts = join(root, "../kit/fonts");
 await mkdir(join(outdir, "fonts"));
-for (const file of await readdir(fonts)) {
+const fontFiles = await readdir(fonts);
+for (const file of fontFiles) {
   await copyFile(join(fonts, file), join(outdir, "fonts", file));
 }
 
@@ -177,8 +166,50 @@ for (const folder of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
 const katex = dirname(kitRequire.resolve("katex/package.json"));
 await mkdir(join(outdir, "katex/fonts"), { recursive: true });
 await copyFile(join(katex, "LICENSE"), join(outdir, "katex/LICENSE"));
-for (const file of (await readdir(join(katex, "dist/fonts"))).filter((name) => name.endsWith(".woff2"))) {
+const katexFiles = (await readdir(join(katex, "dist/fonts"))).filter((name) => name.endsWith(".woff2"));
+for (const file of katexFiles) {
   await copyFile(join(katex, "dist/fonts", file), join(outdir, "katex/fonts", file));
+}
+
+// Precache the shell's static graph (including shared import-map entries), brand assets and core fonts. Allow
+// the optional chunks/fonts to enter CacheStorage only when used. Do not copy source maps, theme, widget sources or
+// PDF support data used only with a fetched document into the worker's allowlist.
+const appFiles = [
+  ...result.outputs.filter((output) => !output.path.endsWith(".map")).map((output) => basename(output.path)),
+  ...[...FAVICONS, ...APP_ICONS].map(({ name }) => name),
+  MANIFEST_NAME,
+  ...fontFiles.filter((file) => file.endsWith(".woff2")).map((file) => `fonts/${file}`),
+  ...katexFiles.map((file) => `katex/fonts/${file}`),
+].sort();
+
+async function offlineAsset(file: string, path = `/${file}`): Promise<ShellRelease["shell"]> {
+  const sha256 = new Bun.CryptoHasher("sha256").update(await Bun.file(join(outdir, file)).arrayBuffer());
+  return { path, integrity: `sha256-${sha256.digest("base64")}` };
+}
+
+const shell = await offlineAsset("index.html", "/");
+const scripts = new Set(appFiles.filter((file) => /\.[cm]?js$/.test(file)).map((file) => `/${file}`));
+const eager = await eagerScripts([entryUrl("main"), ...Object.values(importMap.imports)], scripts, (path) =>
+  Bun.file(join(outdir, path.slice(1))).text(),
+);
+const allAssets = await Promise.all(appFiles.map((file) => offlineAsset(file)));
+const assets = allAssets.filter(({ path }) => (scripts.has(path) ? eager.has(path) : !path.startsWith("/katex/")));
+const lazy = allAssets.filter((asset) => !assets.includes(asset));
+const version = new Bun.CryptoHasher("sha256").update(JSON.stringify([shell, assets, lazy])).digest("hex");
+const release: ShellRelease = { version, shell, assets, lazy };
+const worker = await Bun.build({
+  entrypoints: [join(root, "src/sw.ts")],
+  outdir,
+  format: "iife",
+  minify: true,
+  naming: "sw.js",
+  define: { __OMFP_OFFLINE_RELEASE__: JSON.stringify(release) },
+});
+if (!worker.success) {
+  for (const log of worker.logs) {
+    console.error(log);
+  }
+  process.exit(1);
 }
 
 for (const { name, folder, part } of BUILTINS) {

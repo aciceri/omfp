@@ -11,13 +11,16 @@ import {
   type WorkerClient,
   type WorkerScope,
 } from "../src/sw.ts";
+import { CAPTURE_WIDGET_PATHS } from "../src/view/offline-widget.ts";
 
 const ORIGIN = "https://omfp.example";
 
 type Listener = (event: never) => void;
 
 /** A worker scope that records what it shows, focuses, posts and opens; `fire` dispatches an event and awaits it. */
-function fakeScope(urls: readonly string[]) {
+function fakeScope(urls: readonly string[], shell?: Parameters<typeof installServiceWorker>[1], hasActive = false) {
+  let skipped = 0;
+  let claimed = 0;
   const shown: Array<[string, NotificationOptions]> = [];
   const opened: string[] = [];
   const log: string[] = [];
@@ -32,6 +35,7 @@ function fakeScope(urls: readonly string[]) {
   const scope: WorkerScope = {
     location: { origin: ORIGIN },
     registration: {
+      active: hasActive ? {} : null,
       showNotification: async (title, options) => {
         shown.push([title, options]);
       },
@@ -41,14 +45,18 @@ function fakeScope(urls: readonly string[]) {
       openWindow: async (url) => {
         opened.push(url);
       },
-      claim: async () => {},
+      claim: async () => {
+        claimed += 1;
+      },
     },
-    skipWaiting: async () => {},
+    skipWaiting: async () => {
+      skipped += 1;
+    },
     addEventListener: (type: string, listener: Listener) => {
       listeners.set(type, listener);
     },
   };
-  installServiceWorker(scope);
+  installServiceWorker(scope, shell);
   const fire = async (type: string, event: object) => {
     const waits: Promise<unknown>[] = [];
     listeners.get(type)?.({ ...event, waitUntil: (promise: Promise<unknown>) => waits.push(promise) } as never);
@@ -59,10 +67,74 @@ function fakeScope(urls: readonly string[]) {
     const notification: PressedNotification = { tag, data, close: () => log.push(`close ${tag}`) };
     return fire("notificationclick", { notification });
   };
-  return { shown, opened, log, push, press };
+  return { shown, opened, log, push, press, fire, skipped: () => skipped, claimed: () => claimed };
 }
 
 describe("the service worker", () => {
+  // spec: UI-1600
+  test("keeps the active worker if a new release is not ready, but lets the first worker retry later", async () => {
+    const shell = {
+      warm: async () => false,
+      hasPreviousRelease: async () => true,
+      clean: async () => {},
+      respond: () => undefined,
+      capture: async () => {},
+    };
+    const update = fakeScope([], shell, true);
+    await expect(update.fire("install", {})).rejects.toThrow("Could not warm the new app shell");
+    expect(update.skipped()).toBe(0);
+    const first = fakeScope([], shell);
+    await first.fire("install", {});
+    expect(first.skipped()).toBe(1);
+    const notificationOnly = fakeScope([], { ...shell, hasPreviousRelease: async () => false }, true);
+    await notificationOnly.fire("install", {});
+    expect(notificationOnly.skipped()).toBe(1);
+  });
+
+  // spec: UI-1604
+  test("a successful upgrade waits for the old documents to close before cleaning their release", async () => {
+    let cleaned = 0;
+    const shell = {
+      warm: async () => true,
+      hasPreviousRelease: async () => true,
+      clean: async () => {
+        cleaned += 1;
+      },
+      respond: () => undefined,
+      capture: async () => {},
+    };
+    const update = fakeScope(["/app/alpha/reader"], shell, true);
+    await update.fire("install", {});
+    expect([update.skipped(), update.claimed(), cleaned]).toEqual([0, 0, 0]);
+
+    // The browser activates the waiting worker only when no clients use the old worker.
+    await update.fire("activate", {});
+    expect([update.skipped(), update.claimed(), cleaned]).toEqual([0, 0, 1]);
+
+    const first = fakeScope(["/"], { ...shell, hasPreviousRelease: async () => false });
+    await first.fire("install", {});
+    await first.fire("activate", {});
+    expect([first.skipped(), first.claimed(), cleaned]).toEqual([1, 1, 2]);
+  });
+
+  // spec: UI-1601
+  test("only accepts same-origin early widget capture messages", async () => {
+    const observed: unknown[] = [];
+    const scope = fakeScope([], {
+      warm: async () => true,
+      hasPreviousRelease: async () => false,
+      clean: async () => {},
+      respond: () => undefined,
+      capture: async (paths) => {
+        observed.push(paths);
+      },
+    });
+    const data = { type: CAPTURE_WIDGET_PATHS, paths: ["/widgets/scope/file"] };
+    await scope.fire("message", { origin: "https://other.invalid", data });
+    await scope.fire("message", { origin: ORIGIN, data: { ...data, type: "unrelated" } });
+    await scope.fire("message", { origin: ORIGIN, data });
+    expect(observed).toEqual([data.paths]);
+  });
   // spec: UI-1011
   test("a push shows its title and body with its tag, the app's icon, and where a press goes", async () => {
     const worker = fakeScope([]);

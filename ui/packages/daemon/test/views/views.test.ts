@@ -95,13 +95,29 @@ test("the widget base serves a widget's entry and its relative imports compiled 
   expect((await get(t, `/widgets/wrong/${t.id}/clock/${widget.version}/${widget.entry}`)).status).toBe(404);
 });
 
+// spec: DMN-1600
+test("only current widget JavaScript and its declared import graph are marked for offline retention", async () => {
+  const t = await started({ ...WORKSPACE, "lib/unrelated.ts": "export const secret = 'not a widget import';\n" });
+  const [widget] = (await views(t, "the widget", (state) => state.widgets.length === 1)).widgets;
+  if (widget === undefined) throw new Error("no widget");
+  const path = widgetPath(t, widget);
+  const related = (name: string) => new URL(`../lib/${name}`, `${t.origin}${path}`).pathname;
+  const marker = "x-omfp-offline-module";
+  expect((await get(t, path)).headers.get(marker)).toBe("1");
+  expect((await get(t, related("format.ts"))).headers.get(marker)).toBe("1");
+  expect((await get(t, related("unrelated.ts"))).headers.get(marker)).toBeNull();
+  expect((await get(t, path.replace(`/${widget.version}/`, "/stale/"))).headers.get(marker)).toBeNull();
+});
+
 // spec: DMN-973
 test("a widget whose graph does not compile is served as a stand-in carrying the first error", async () => {
   const t = await started({ ...WORKSPACE, "lib/format.ts": "export const format = (n: number => n;\n" });
   const state = await views(t, "the widget", (state) => state.widgets.length === 1);
   const widget = state.widgets[0];
   if (widget === undefined) throw new Error("no widget");
-  const module = await (await get(t, widgetPath(t, widget))).text();
+  const reply = await get(t, widgetPath(t, widget));
+  expect(reply.headers.has("x-omfp-offline-module")).toBe(false);
+  const module = await reply.text();
   expect(module).toContain("export const compileError = ");
   const error = JSON.parse(/export const compileError = (.*);/.exec(module)?.[1] ?? "null") as Record<string, unknown>;
   expect(error).toMatchObject({ file: "lib/format.ts", line: 1 });

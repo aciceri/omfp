@@ -111,7 +111,10 @@ export function appPath(route: AppRoute, name: string): string {
  * The workspace `wanted` names: by id, else by name, else by name ignoring case when only one matches, else by folder
  * (a trailing `/` ignored).
  */
-export function findWorkspace(workspaces: Iterable<Workspace>, wanted: string): Workspace | undefined {
+export function findWorkspace<W extends Pick<Workspace, "id" | "name" | "path">>(
+  workspaces: Iterable<W>,
+  wanted: string,
+): W | undefined {
   const all = [...workspaces];
   const lower = wanted.toLowerCase();
   const folder = wanted.length > 1 ? wanted.replace(/\/+$/, "") : wanted;

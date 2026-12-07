@@ -4,7 +4,8 @@
  * daemon's Web Push messages (`{ title, body, tag?, url?, threadId? }`) as system notifications, and on a press focuses
  * a window of the app — one under the `url`'s `/app/<workspace>/<view>` path for a view's app, else one that is no
  * app — and tells it what was pressed (`omfp-notification-click`); with no such window it opens `url` (else `/`). The
- * windows' own notifications shown through it (Chrome on Android, UI-1014) come back the same way.
+ * windows' own notifications shown through it (Chrome on Android, UI-1014) come back the same way. It also serves
+ * the verified browser release shell, built assets and previously loaded widget modules (UI-1600, UI-1601).
  *
  * The root tsconfig has the DOM library, not WebWorker: the worker scope is typed by the minimal interfaces below, and
  * the logic is plain functions over them, which the bun tests drive with fakes. {@link installServiceWorker} runs only
@@ -12,6 +13,11 @@
  */
 
 import { isObject } from "./sdk/json.ts";
+import { createShellCache, type ShellRelease } from "./shell-cache.ts";
+import { CAPTURE_WIDGET_PATHS } from "./view/offline-widget.ts";
+
+// Defined only in the worker bundle, not the page bundle that also imports notification message helpers.
+declare const __OMFP_OFFLINE_RELEASE__: ShellRelease;
 
 /** The `type` of the message a window gets when one of the app's notifications is pressed. */
 export const NOTIFICATION_CLICK = "omfp-notification-click";
@@ -151,7 +157,10 @@ export interface PressedNotification {
 /** What the worker uses of its global scope. */
 export interface WorkerScope {
   readonly location: { readonly origin: string };
-  readonly registration: { showNotification(title: string, options: NotificationOptions): Promise<void> };
+  readonly registration: {
+    readonly active?: unknown;
+    showNotification(title: string, options: NotificationOptions): Promise<void>;
+  };
   readonly clients: {
     matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<readonly WorkerClient[]>;
     openWindow(url: string): Promise<unknown>;
@@ -160,6 +169,22 @@ export interface WorkerScope {
   skipWaiting(): Promise<void>;
   addEventListener(type: "install", listener: (event: { waitUntil(promise: Promise<unknown>): void }) => void): void;
   addEventListener(type: "activate", listener: (event: { waitUntil(promise: Promise<unknown>): void }) => void): void;
+  addEventListener(
+    type: "fetch",
+    listener: (event: {
+      readonly request: Request;
+      respondWith(response: Promise<Response>): void;
+      waitUntil(promise: Promise<unknown>): void;
+    }) => void,
+  ): void;
+  addEventListener(
+    type: "message",
+    listener: (event: {
+      readonly origin: string;
+      readonly data: unknown;
+      waitUntil(promise: Promise<unknown>): void;
+    }) => void,
+  ): void;
   addEventListener(
     type: "push",
     listener: (event: { readonly data: { text(): string } | null; waitUntil(promise: Promise<unknown>): void }) => void,
@@ -210,10 +235,47 @@ export async function pressNotification(
   await client.focus();
 }
 
-/** Wires the worker's events: a new version takes over at once; pushes and presses as above. */
-export function installServiceWorker(scope: WorkerScope): void {
-  scope.addEventListener("install", (event) => event.waitUntil(scope.skipWaiting()));
-  scope.addEventListener("activate", (event) => event.waitUntil(scope.clients.claim()));
+/** Installs the first cache promptly; an update leaves open documents with their own worker (UI-1604). */
+export function installServiceWorker(scope: WorkerScope, shell?: ReturnType<typeof createShellCache>): void {
+  scope.addEventListener("install", (event) =>
+    event.waitUntil(
+      (shell?.warm() ?? Promise.resolve(true)).then(async (ready) => {
+        if (scope.registration.active && (await shell?.hasPreviousRelease())) {
+          if (!ready) throw new Error("Could not warm the new app shell");
+          // The browser keeps this worker waiting until documents using the old release are gone.
+          return;
+        }
+        // First installs and notification-only predecessors can start serving the shell immediately.
+        await scope.skipWaiting();
+      }),
+    ),
+  );
+  scope.addEventListener("activate", (event) =>
+    event.waitUntil(
+      (async () => {
+        // On an upgrade, don't take over any still-uncontrolled documents from the old release either.
+        const upgrading = await shell?.hasPreviousRelease();
+        await shell?.clean();
+        if (!upgrading) await scope.clients.claim();
+      })(),
+    ),
+  );
+  if (shell !== undefined) {
+    scope.addEventListener("fetch", (event) => {
+      const response = shell.respond(event.request, (promise) => event.waitUntil(promise));
+      if (response !== undefined) event.respondWith(response);
+    });
+    scope.addEventListener("message", (event) => {
+      const { data } = event;
+      if (
+        event.origin === scope.location.origin &&
+        isObject(data) &&
+        data.type === CAPTURE_WIDGET_PATHS &&
+        Array.isArray(data.paths)
+      )
+        event.waitUntil(shell.capture(data.paths));
+    });
+  }
   scope.addEventListener("push", (event) => {
     if (event.data !== null) {
       event.waitUntil(showPush(scope, event.data.text()));
@@ -224,5 +286,9 @@ export function installServiceWorker(scope: WorkerScope): void {
 
 if ("ServiceWorkerGlobalScope" in globalThis) {
   // The worker's global scope is a `WorkerScope` (see the module comment).
-  installServiceWorker(globalThis as unknown as WorkerScope);
+  const scope = globalThis as unknown as WorkerScope;
+  const shell = createShellCache(scope.location.origin, __OMFP_OFFLINE_RELEASE__, globalThis.caches, (request, init) =>
+    fetch(request, init),
+  );
+  installServiceWorker(scope, shell);
 }

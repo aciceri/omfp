@@ -29,6 +29,7 @@ import {
   alternative,
   behavior,
   canAbort,
+  canSendPrompt,
   commandsOf,
   complete,
   DRAFT_CREATING,
@@ -74,6 +75,7 @@ import {
   type ThreadActivity,
   useAnnounce,
   useCall,
+  useCanSendPrompt,
   useCommand,
   useComposerHeld,
   useComposerParts,
@@ -252,6 +254,7 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, undefined);
   const [creating] = useWindowState(DRAFT_CREATING);
+  const canSend = useCanSendPrompt(draft.workspaceId);
   /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
    * after the part gave up. It is read-only and takes no images meanwhile. */
   const locked = sending || creating || held;
@@ -267,7 +270,7 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
     inputRef.current?.focus();
   }, [draft]);
   const send = () => {
-    if (locked || (isBlank(message) && reads.size === 0)) {
+    if (!canSendPrompt(host, draft.workspaceId) || locked || (isBlank(message) && reads.size === 0)) {
       return;
     }
     word.dismiss();
@@ -357,7 +360,11 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
           <AttachmentPicker disabled={locked} onFiles={attach} />
           {parts.map((part) =>
             part.DraftButton === undefined ? null : (
-              <part.DraftButton key={part.id} disabled={sending || creating} ready={() => Promise.all(reads)} />
+              <part.DraftButton
+                key={part.id}
+                disabled={!canSend || sending || creating}
+                ready={() => Promise.all(reads)}
+              />
             ),
           )}
           <Button
@@ -368,7 +375,7 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
             kbd={keyless ? undefined : keyLabel("Enter")}
             data-testid="send"
             data-mode="draft"
-            isDisabled={locked}
+            isDisabled={!canSend || locked}
           >
             {labels.send}
           </Button>
@@ -1026,7 +1033,12 @@ export const Composer = memo(function Composer({
   };
 
   const send = (chosen: SendMode) => {
-    if (imageReads > 0 || isBlank(draft) || host.window.get(MODEL_CHANGING).includes(threadId)) {
+    if (
+      !canSendPrompt(host) ||
+      imageReads > 0 ||
+      isBlank(draft) ||
+      host.window.get(MODEL_CHANGING).includes(threadId)
+    ) {
       return;
     }
     const message = expandPastes(draft.text, draft.pastes).trim();
@@ -1298,7 +1310,8 @@ const ComposerActions = memo(function ComposerActions({
   readingImages: boolean;
 }) {
   const [changing] = useWindowState(MODEL_CHANGING);
-  const sendDisabled = readingImages || changing.includes(threadId);
+  const canSend = useCanSendPrompt();
+  const sendDisabled = !canSend || readingImages || changing.includes(threadId);
   const short = keyless || tight;
   const labels = short ? text.sendShort : text.send;
   return (

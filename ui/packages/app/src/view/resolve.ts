@@ -39,7 +39,7 @@ export const USER_SCOPE = "user";
 export function resolveWidget(
   reference: string,
   workspaceId: string | undefined,
-  views: ViewsState | undefined,
+  views: Pick<ViewsState, "widgets"> | undefined,
   registry: WidgetRegistry,
   user: readonly WidgetInfo[] = [],
 ): ResolvedWidget {

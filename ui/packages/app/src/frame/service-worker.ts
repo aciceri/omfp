@@ -6,7 +6,14 @@
  * notifications as `message` events.
  */
 
+import type { Importer } from "../sdk/modules.ts";
 import { isNotificationClick, type NotificationClick } from "../sw.ts";
+import {
+  CAPTURE_WIDGET_PATH_LIMIT,
+  CAPTURE_WIDGET_PATHS,
+  liveWidgetModulePath,
+  timedWidgetPaths,
+} from "../view/offline-widget.ts";
 
 /** The service worker as the window uses it. */
 export interface WorkerNotifications {
@@ -16,6 +23,8 @@ export interface WorkerNotifications {
   onClick(listener: (click: NotificationClick) => void): () => void;
   /** The push manager of the active worker's registration; `undefined` where the browser has none. */
   pushManager(): Promise<PushManager | undefined>;
+  /** Gives the first visit a short chance to capture the real widget import and its relative imports (UI-1601). */
+  readonly importWidget?: Importer;
 }
 
 /** Where the window registers the worker, and what tells the desktop app's window. */
@@ -23,6 +32,27 @@ export interface WorkerPage {
   readonly serviceWorker: ServiceWorkerContainer | undefined;
   /** The desktop app's window (`hasNativeWebViews`). */
   readonly desktop: boolean;
+}
+
+// Only the first private widget import can wait. A failed or slow install never holds other UI or makes widgets fail.
+const CONTROL_GRACE_MS = 750;
+
+function controllerGate(container: ServiceWorkerContainer, ready: Promise<ServiceWorkerRegistration>): Promise<void> {
+  if (container.controller) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      container.removeEventListener("controllerchange", changed);
+      resolve();
+    };
+    const changed = () => {
+      if (container.controller) done();
+    };
+    const timer = setTimeout(done, CONTROL_GRACE_MS);
+    container.addEventListener("controllerchange", changed);
+    changed();
+    void ready.catch(done);
+  });
 }
 
 /** Registers `/sw.js` in a browser; `undefined` in the desktop window and where there are no service workers. */
@@ -35,7 +65,39 @@ export function registerServiceWorker(page: WorkerPage): WorkerNotifications | u
   // use, no unhandled rejection.
   const ready = container.register("/sw.js", { scope: "/" }).then(() => container.ready);
   ready.catch(() => undefined);
+  let controlled: Promise<void> | undefined;
+  const recaptured = new Set<string>();
+  const captureEarly = (url: string) => {
+    // Browsers disagree on how to label imported modules. Only the server can attest these are declared JS.
+    const resources = performance.getEntriesByType("resource");
+    const batch: string[] = [];
+    for (const path of timedWidgetPaths(window.location.origin, url, resources)) {
+      if (recaptured.size >= CAPTURE_WIDGET_PATH_LIMIT) break;
+      if (recaptured.has(path)) continue;
+      recaptured.add(path);
+      batch.push(path);
+    }
+    if (batch.length > 0) {
+      void ready
+        .then((registration) => registration.active?.postMessage({ type: CAPTURE_WIDGET_PATHS, paths: batch }))
+        .catch(() => undefined);
+    }
+  };
   return {
+    importWidget: async (url) => {
+      if (liveWidgetModulePath(url) === undefined || container.controller) return import(url);
+      controlled ??= controllerGate(container, ready);
+      await controlled;
+      const early = !container.controller;
+      const module: unknown = await import(url);
+      if (early) {
+        // The slow-install case never delays displaying a working widget a second time.
+        void Promise.resolve()
+          .then(() => captureEarly(url))
+          .catch(() => undefined);
+      }
+      return module;
+    },
     show: async (title, options) => {
       const registration = await ready;
       await registration.showNotification(title, options);

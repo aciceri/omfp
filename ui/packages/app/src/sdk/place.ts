@@ -76,8 +76,11 @@ export function restorePlace(host: OmfpHost): void {
     return;
   }
   host.window.set(LAUNCHING, true);
+  const cached = "workspace" in place && host.launchCache?.workspace(place.workspace) === place.workspace;
   if ("thread" in place) {
     host.window.set(SELECTED_THREAD, place.thread);
+  } else if (cached) {
+    host.window.set(DRAFT_THREAD, { workspaceId: place.workspace });
   }
   const settle = (): boolean => {
     const snapshot = host.frames.getSnapshot();
@@ -100,6 +103,9 @@ export function restorePlace(host: OmfpHost): void {
         host.window.set(LAUNCHING, false);
       }
     } else {
+      if (cached && host.window.get(DRAFT_THREAD)?.workspaceId === place.workspace) {
+        host.window.set(DRAFT_THREAD, undefined);
+      }
       host.window.set(LAUNCHING, false);
     }
     return true;

@@ -5,7 +5,7 @@
  * module widgets to the daemon ({@link SlotReport}, AGT-026).
  */
 
-import type { ViewsState, WidgetInfo, WidgetReportState } from "@omfp/protocol";
+import { type ViewsState, viewsTopic, type WidgetInfo, type WidgetReportState } from "@omfp/protocol";
 import { Component, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
   type LoadedWidget,
@@ -17,6 +17,7 @@ import {
   type WidgetReporter,
   WidgetScope,
 } from "../sdk/index.ts";
+import { indexLive } from "../sdk/launch-cache.ts";
 import { strings } from "../strings/index.ts";
 import { resolveWidget, type WidgetRegistry, widgetModulePath, widgetScope, widgetUrl } from "./resolve.ts";
 
@@ -43,6 +44,7 @@ interface Shown {
   readonly folder: string;
   readonly version: string;
   readonly loaded: LoadedWidget;
+  readonly offline?: boolean;
 }
 
 const NO_ENTRY: LoadedWidget = {
@@ -70,9 +72,12 @@ function useWidgetModule(
   widget: WidgetInfo | undefined,
   workspaceId: string | undefined,
   user: readonly WidgetInfo[],
+  liveBase: string | undefined,
+  alias: string | undefined,
 ): Shown | undefined {
   const { modules } = useHost();
-  const base = useWidgetBase();
+  const offline = liveBase === undefined && alias !== undefined;
+  const base = liveBase ?? alias;
   const folder = widget === undefined ? undefined : `${widget.source}/${widget.name}`;
   const version = widget?.version;
   const entry = widget?.entry ?? undefined;
@@ -89,13 +94,13 @@ function useWidgetModule(
     let live = true;
     void modules.load(url).then((loaded) => {
       if (live) {
-        setShown({ folder, version, loaded });
+        setShown({ folder, version, loaded, offline });
       }
     });
     return () => {
       live = false;
     };
-  }, [modules, url, folder, version]);
+  }, [modules, url, folder, version, offline]);
 
   if (folder === undefined || version === undefined) {
     return undefined;
@@ -105,7 +110,7 @@ function useWidgetModule(
   }
   const settled = url === undefined ? undefined : modules.get(url);
   if (settled !== undefined) {
-    return { folder, version, loaded: settled };
+    return { folder, version, loaded: settled, offline };
   }
   return shown?.folder === folder ? shown : undefined;
 }
@@ -147,20 +152,20 @@ function useModuleReport(
   element: RefObject<HTMLDivElement | null>,
   reporter: WidgetReporter | undefined,
   user: readonly WidgetInfo[],
+  base: string | undefined,
 ): SlotReport | undefined {
   const host = useHost();
   const reports = reporter ?? host.reports;
-  const base = useWidgetBase() ?? "";
   const scope = widget === undefined ? undefined : widgetScope(widget, workspaceId, user);
   const identity =
-    widget === undefined || scope === undefined
+    widget === undefined || scope === undefined || (host.browserStartup && base === undefined)
       ? undefined
       : {
           reference,
           instance,
           source: widget.source,
           name: widget.name,
-          modulePath: widgetModulePath(base, scope, widget),
+          modulePath: widgetModulePath(base ?? "", scope, widget),
         };
   const slot = useRef<SlotReport | undefined>(undefined);
   if (identity === undefined) {
@@ -227,12 +232,27 @@ export function WidgetSlot({
 }: WidgetSlotProps): ReactNode {
   const instance = typeof props.instance === "string" ? props.instance : reference;
   const scope = useMemo(() => ({ instance, reference, workspaceId }), [instance, reference, workspaceId]);
-  const user = useSnapshot((snapshot) => snapshot.index.widgets);
-  const resolved = resolveWidget(reference, workspaceId, views, registry, user);
+  const { launchCache } = useHost();
+  const chrome = launchCache?.chrome(workspaceId);
+  const workspaceTopic = workspaceId === undefined ? undefined : viewsTopic(workspaceId);
+  const confirmed = useSnapshot(
+    (snapshot) =>
+      indexLive(snapshot) &&
+      (workspaceTopic === undefined ||
+        snapshot.topics.some((topic) => topic.topic === workspaceTopic && topic.sync.kind === "live")),
+  );
+  // A hello only proves the connection. It cannot authorize using old layout descriptors with the new widget base.
+  const usingCache = chrome !== undefined && !confirmed;
+  const liveUser = useSnapshot((snapshot) => snapshot.index.widgets);
+  const user = usingCache ? chrome.userWidgets : liveUser;
+  const resolved = resolveWidget(reference, workspaceId, usingCache ? chrome : views, registry, user);
   const widget = resolved.kind === "module" ? resolved.widget : undefined;
-  const module = useWidgetModule(widget, workspaceId, user);
+  const liveBase = useWidgetBase();
+  const alias = usingCache ? chrome.widgetAlias : undefined;
+  const base = usingCache ? undefined : liveBase;
+  const module = useWidgetModule(widget, workspaceId, user, base, alias);
   const element = useRef<HTMLDivElement>(null);
-  const report = useModuleReport(widget, module, reference, instance, workspaceId, element, reporter, user);
+  const report = useModuleReport(widget, module, reference, instance, workspaceId, element, reporter, user, base);
 
   let body: ReactNode;
   switch (resolved.kind) {
@@ -251,7 +271,20 @@ export function WidgetSlot({
     case "pending":
       body = <WidgetLoading reference={reference} />;
       break;
-    case "module":
+    case "module": {
+      const Builtin = registry.get(reference);
+      if (
+        Builtin !== undefined &&
+        ((module?.offline === true && module.loaded.kind === "error") ||
+          (base === undefined && chrome !== undefined && alias === undefined))
+      ) {
+        body = (
+          <WidgetBoundary reference={reference}>
+            <Builtin {...props} />
+          </WidgetBoundary>
+        );
+        break;
+      }
       // A new version is a new boundary: a render error of the previous one does not stick (AGT-014).
       body =
         module === undefined ? (
@@ -260,6 +293,7 @@ export function WidgetSlot({
           loadedBody(reference, props, module.loaded, module.version, report)
         );
       break;
+    }
   }
   const moduleAttributes =
     resolved.kind === "module"

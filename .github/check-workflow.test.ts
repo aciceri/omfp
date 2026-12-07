@@ -57,6 +57,55 @@ describe("check-workflow", () => {
     expect(check(repository)).toEqual([]);
   });
 
+  // spec: TST-131
+  test("required CI validates the PR title using the same types as the commit hook", () => {
+    const script = job(repository.workflow, "required").steps?.find(
+      (step) => step.name === "Check pull request title",
+    )?.run;
+    if (script === undefined) throw new Error("Missing pull request title check");
+    for (const [title, expected] of [
+      ["feat: add a command", 0],
+      ["fix(ci): preserve the build", 0],
+      ["refactor(api)!: remove a legacy endpoint", 0],
+      ["chore!: drop a compatibility shim", 0],
+      ["docs: document `omfp` and $(exit 3)", 0],
+      ["chore(nix): update flake.lock", 0],
+      ["Clean up the repository layout", 1],
+      ["unknown: add a command", 1],
+      ["fix(): preserve the build", 1],
+      ["fix(two words): preserve the build", 1],
+      ["fix:missing space", 1],
+      ["fix:   ", 1],
+      ["fix: valid\nsecond line", 1],
+      ["$(exit 0)", 1],
+      ["", 1],
+    ] as const) {
+      const result = Bun.spawnSync(["bash", "-e", "-c", script], {
+        env: { ...process.env, PR_TITLE: title },
+      });
+      expect(result.exitCode, JSON.stringify(title)).toBe(expected);
+      if (expected !== 0) expect(result.stdout.toString()).toContain("::error::");
+    }
+  });
+
+  // spec: TST-131
+  test("editing a title retriggers CI, and the required gate cannot skip or mask the check", () => {
+    const missingEdit = withWorkflow((workflow) => {
+      workflow.on = { ...workflow.on, pull_request: { types: ["opened", "synchronize", "reopened"] } };
+    });
+    expect(check(missingEdit)).toContain(
+      `${WORKFLOW} must run on opened, synchronized, reopened and edited pull requests`,
+    );
+
+    for (const change of [{ if: "false" }, { "continue-on-error": true }, { env: { PR_TITLE: "feat: fake title" } }]) {
+      const weakened = withWorkflow((workflow) => {
+        const step = job(workflow, "required").steps?.find((candidate) => candidate.name === "Check pull request title");
+        Object.assign(step ?? {}, change);
+      });
+      expect(check(weakened)).toContain("job required must check the pull request title without masking failure");
+    }
+  });
+
   // spec: TST-112
   test("removing the Linux desktop job fails, though the macOS job runs the recipe on pushes", () => {
     const problems = check(

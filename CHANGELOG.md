@@ -18,6 +18,10 @@ The version's section is also the source of the GitHub release notes.
 
 - The `omfp_call` tool description tells agents when to use the tool, how to filter results, and when to use the CLI.
 
+### Changed
+
+- Pull request titles must follow Conventional Commits so GitHub's default squash commit message is compliant.
+
 ### Fixed
 
 - On narrow phones the composer keeps all actions on one row with touch-sized controls. Short prompts leave more

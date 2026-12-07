@@ -35,10 +35,6 @@ export const text = {
   muteCommand: "Mute or unmute live voice",
   muteDescription:
     "Mutes the microphone of this window's live voice call, or unmutes it, like Space on the live panel and its Mute button. Offered only while this window runs a call.",
-  /** `:prewarm-live` (UI-1606). */
-  prewarmCommand: "Prepare live voice",
-  prewarmDescription: "Warm one connection for this thread for up to two minutes without using the microphone.",
-  prewarmed: "Live connection ready. Press the mic to use it before it expires.",
   /** `:voice` (UI-999). */
   voiceCommand:
     "Voice of live calls (:voice <voice>: one of the realtime model's voices, sol by default), until the daemon restarts",

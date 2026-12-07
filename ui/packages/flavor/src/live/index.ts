@@ -1,5 +1,5 @@
 /**
- * Live voice (DMN-100..DMN-105, DMN-118, DMN-946, DMN-947, DMN-1230, DMN-1601): a talk with the voice of Codex realtime that
+ * Live voice (DMN-100..DMN-105, DMN-118, DMN-946, DMN-947, DMN-1230, DMN-1602): a talk with the voice of Codex realtime that
  * hands the user's requests to a thread's agent. It runs in the user host (`inject: ["auth"]`): daemon-wide, with
  * omfp's `openai-codex` login (`ctx.auth.token`). Windows reach it with `user.call` and load its window module
  * (`window/index.tsx`: the mic button, the live panel, `:live`, `:mute`, `:voice`) through `ctx.window.load`.
@@ -11,7 +11,9 @@
  *   (`caller.window`).
  * - `live.prepare { threadId, sdpOffer, preparationId }` opens one sideband daemon-wide with neutral instructions,
  *   unrelated provider IDs, and a two-minute lifetime. It follows no thread. The same window may `live.activate`
- *   with the thread and exact preparation ID to adopt it into a call, or `live.discard` to free it.
+ *   with the exact preparation ID and original thread ID (or an actual thread ID if prepared with `null` for a draft),
+ *   or `live.discard` with the original parameters' IDs to free it. `live.prewarm.available` reports whether
+ *   preparation is enabled.
  * - `live.stop { threadId }`, the owner window closing (`window/closed`), the thread stopping, being archived or
  *   deleted (`thread/stopped`), the daemon stopping (`daemon/stopping`) or the plugin's disposal end it; a
  *   `live.connect` still on its way gives up (its requests cancelled) and frees the thread for the next one at once;
@@ -51,7 +53,9 @@ export interface LiveOptions {
   endpoint?: LiveEndpoint;
   /** How long opening a call may take, in ms; signaling 30 s and sideband 15 s by default. */
   timeouts?: Partial<LiveTimeouts>;
-  /** Enables the temporary manual live prewarm experiment; off by default. */
+  /** Allows windows to prepare live calls; on by default. */
+  prewarm?: boolean;
+  /** @deprecated Use `prewarm`, which takes precedence. */
   prewarmPilot?: boolean;
 }
 
@@ -59,8 +63,13 @@ const DEFAULT_VOICE: LiveVoice = "sol";
 const PREPARATION_MS = 120_000;
 const PREPARATION_INSTRUCTIONS = "Wait for the user to speak. Do not speak or delegate before they do.";
 
+interface OpeningCall {
+  owner: LiveOwner;
+  stopped: boolean;
+}
+
 interface PreparedCall {
-  threadId: string;
+  threadId: string | null;
   id: string;
   owner: LiveOwner;
   voice: LiveVoice;
@@ -68,11 +77,13 @@ interface PreparedCall {
   deadline: number;
   timer: Timer;
   transport?: LiveTransport;
-  activating: boolean;
+  activation?: { threadId: string; opening: OpeningCall };
 }
 
 /** The window module: the mic, the panel and the commands. */
 const WINDOW_MODULE = fileURLToPath(new URL("./window/index.tsx", import.meta.url));
+
+type ThreadParams<T> = { threadId: T; [key: string]: unknown };
 
 function voiceOf(value: unknown, label: string): LiveVoice {
   const voice = LIVE_VOICES.find((known) => known === value);
@@ -82,14 +93,15 @@ function voiceOf(value: unknown, label: string): LiveVoice {
   return voice;
 }
 
-/** `params` as an object with a string `threadId`; `bad_request` otherwise. */
-function threadParams(method: string, params: unknown): { threadId: string; [key: string]: unknown } {
-  if (typeof params !== "object" || params === null || !("threadId" in params)) {
-    throw new RpcFailure("bad_request", `${method}: \`threadId\` must be a string`);
+/** `params` as an object with a string `threadId` (or `null` for draft operations); `bad_request` otherwise. */
+function threadParams(method: string, params: unknown): ThreadParams<string>;
+function threadParams(method: string, params: unknown, nullable: true): ThreadParams<string | null>;
+function threadParams(method: string, params: unknown, nullable = false): ThreadParams<string | null> {
+  if (typeof params === "object" && params !== null && "threadId" in params) {
+    const { threadId } = params;
+    if (typeof threadId === "string" || (nullable && threadId === null)) return { ...params, threadId };
   }
-  const { threadId } = params;
-  if (typeof threadId !== "string") throw new RpcFailure("bad_request", `${method}: \`threadId\` must be a string`);
-  return { ...params, threadId };
+  throw new RpcFailure("bad_request", `${method}: \`threadId\` must be a string${nullable ? " or null" : ""}`);
 }
 
 function nonEmptyParam(method: string, name: string, value: unknown): string {
@@ -108,12 +120,13 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
   let voice = options.voice === undefined ? DEFAULT_VOICE : voiceOf(options.voice, "live");
   const endpoint = options.endpoint ?? environmentEndpoint();
   const timeouts: LiveTimeouts = { ...DEFAULT_LIVE_TIMEOUTS, ...options.timeouts };
+  const prewarm = options.prewarm ?? options.prewarmPilot ?? true;
   const calls = new Map<string, LiveCall>();
   /**
-   * Threads whose `live.connect` is on its way, by the window connecting: the slot is taken before anything is
-   * awaited, and `stopped` once stopping gave it up.
+   * Threads whose `live.connect` or `live.activate` is on its way: the slot is taken before anything is awaited,
+   * and `stopped` once stopping gave it up.
    */
-  const connecting = new Map<string, { owner: LiveOwner; stopped: boolean }>();
+  const connecting = new Map<string, OpeningCall>();
   let prepared: PreparedCall | undefined;
   const errors = new Map<string, string>();
   const view = (threadId: string): LiveThread => ({
@@ -139,6 +152,11 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
   };
   const discard = (candidate: PreparedCall) => {
     if (!release(candidate)) return;
+    const activation = candidate.activation;
+    if (activation !== undefined && connecting.get(activation.threadId) === activation.opening) {
+      activation.opening.stopped = true;
+      connecting.delete(activation.threadId);
+    }
     candidate.opening.abort();
     candidate.transport?.stop();
   };
@@ -146,22 +164,19 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
     if (prepared !== undefined && performance.now() >= prepared.deadline) discard(prepared);
     return prepared;
   };
-  const ownedPreparation = (method: string, raw: unknown, owner: LiveOwner) => {
-    const { threadId, preparationId } = threadParams(method, raw);
+  const ownedPreparation = (method: string, preparationId: unknown, owner: LiveOwner) => {
     const id = nonEmptyParam(method, "preparationId", preparationId);
     const current = currentPreparation();
-    return current?.threadId === threadId && current.id === id && current.owner.window === owner.window
-      ? current
-      : undefined;
+    return current?.id === id && current.owner.window === owner.window ? current : undefined;
   };
   const checkNoCall = (threadId: string) => {
     const owner = calls.get(threadId)?.owner ?? connecting.get(threadId)?.owner;
     if (owner !== undefined)
       throw new RpcFailure("conflict", `a live session is already running on this thread (${owner.client})`);
   };
-  /** Ends the thread's call and any preparation: the thread is free again at once. */
+  /** Ends the thread's call and any preparation tied to it: the thread is free again at once. */
   const stop = (threadId: string) => {
-    if (prepared?.threadId === threadId) discard(prepared);
+    if (prepared?.threadId === threadId || prepared?.activation?.threadId === threadId) discard(prepared);
     const opening = connecting.get(threadId);
     if (opening !== undefined) {
       opening.stopped = true;
@@ -268,15 +283,15 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
     }
   });
 
-  ctx.methods.define("live.prewarm.available", () => ({ enabled: options.prewarmPilot === true }));
+  ctx.methods.define("live.prewarm.available", () => ({ enabled: prewarm }));
 
   ctx.methods.define("live.prepare", async (raw, caller): Promise<{ sdpAnswer: string }> => {
-    if (options.prewarmPilot !== true) throw new RpcFailure("conflict", "the live prewarm pilot is disabled");
-    const { threadId, sdpOffer, preparationId } = threadParams("live.prepare", raw);
+    if (!prewarm) throw new RpcFailure("conflict", "live preparation is disabled");
+    const { threadId, sdpOffer, preparationId } = threadParams("live.prepare", raw, true);
     const id = nonEmptyParam("live.prepare", "preparationId", preparationId);
     const offer = nonEmptyParam("live.prepare", "sdpOffer", sdpOffer);
     const owner = windowOwner(caller);
-    checkNoCall(threadId);
+    if (threadId !== null) checkNoCall(threadId);
     if (currentPreparation() !== undefined) throw new RpcFailure("conflict", "a live preparation already exists");
     const candidate: PreparedCall = {
       threadId,
@@ -286,7 +301,6 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
       opening: new AbortController(),
       deadline: performance.now() + PREPARATION_MS,
       timer: setTimeout(() => discard(candidate), PREPARATION_MS),
-      activating: false,
     };
     prepared = candidate;
     try {
@@ -319,19 +333,27 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
   });
 
   ctx.methods.define("live.activate", async (raw, caller): Promise<{ context: string[] }> => {
-    const candidate = ownedPreparation("live.activate", raw, windowOwner(caller));
+    const { threadId, preparationId } = threadParams("live.activate", raw);
+    const candidate = ownedPreparation("live.activate", preparationId, windowOwner(caller));
     const transport = candidate?.transport;
-    if (candidate === undefined || transport === undefined || !transport.ready || candidate.activating) {
+    if (
+      candidate === undefined ||
+      (candidate.threadId !== null && candidate.threadId !== threadId) ||
+      transport === undefined ||
+      !transport.ready ||
+      candidate.activation !== undefined
+    ) {
       throw new RpcFailure("conflict", "no matching live preparation is ready");
     }
-    const { threadId, owner } = candidate;
     checkNoCall(threadId);
-    candidate.activating = true;
+    const opening = { owner: candidate.owner, stopped: false };
+    candidate.activation = { threadId, opening };
+    connecting.set(threadId, opening);
     try {
       return await attach(
         threadId,
-        owner,
-        () => currentPreparation() === candidate && transport.ready,
+        opening.owner,
+        () => !opening.stopped && currentPreparation() === candidate && transport.ready,
         (call, about, { state, summary }) => {
           const context = windowContext(liveIdentity(about, state));
           // Codex gets silent setup via the window; a stand-in endpoint gets its usual sideband instructions.
@@ -343,14 +365,16 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
         },
       );
     } finally {
+      if (connecting.get(threadId) === opening) connecting.delete(threadId);
       // An unsuccessful activation frees the slot, but a successful transfer is no longer ours to close.
       discard(candidate);
     }
   });
 
   ctx.methods.define("live.discard", (raw, caller): Empty => {
-    const candidate = ownedPreparation("live.discard", raw, windowOwner(caller));
-    if (candidate !== undefined) discard(candidate);
+    const { threadId, preparationId } = threadParams("live.discard", raw, true);
+    const candidate = ownedPreparation("live.discard", preparationId, windowOwner(caller));
+    if (candidate?.threadId === threadId) discard(candidate);
     return {};
   });
 

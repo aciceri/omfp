@@ -90,9 +90,7 @@ async function createThread(socket: RawSocket): Promise<string> {
 
 beforeEach(async () => {
   realtime = new FakeRealtime();
-  daemon = await FlavorDaemon.start(
-    init(`{ prewarmPilot: true, endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`),
-  );
+  daemon = await FlavorDaemon.start(init(`{ endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`));
   threadId = await createThread(daemon.socket);
 });
 
@@ -187,7 +185,7 @@ test("a window's offer is relayed, the voice's request reaches the thread and th
   });
 });
 
-// spec: DMN-1601
+// spec: DMN-1602
 test("preparing a peer is private and inactive; activation uses fresh context and reuses the sideband", async () => {
   expect(resultOf(await userCall("live.prewarm.available", {}))).toEqual({ enabled: true });
   const { socket } = daemon;
@@ -251,8 +249,8 @@ test("preparing a peer is private and inactive; activation uses fresh context an
   expect(JSON.stringify(answer)).toContain("echo: active request");
 });
 
-// spec: DMN-1601
-test("the daemon admits one preparation; only the owning window and exact ID can use or discard it", async () => {
+// spec: DMN-1602
+test("the daemon admits one preparation; only the owning window and exact ID and thread can use it", async () => {
   const other = await RawSocket.ready(daemon.test.daemon);
   const params = { threadId, preparationId: "current" };
   try {
@@ -269,6 +267,7 @@ test("the daemon admits one preparation; only the owning window and exact ID can
     for (const [request, socket] of [
       [params, daemon.socket],
       [{ ...params, preparationId: "old" }, other],
+      [{ ...params, threadId: otherThread }, other],
     ] as const) {
       expect(await userCall("live.activate", request, socket)).toMatchObject({
         ok: false,
@@ -288,7 +287,68 @@ test("the daemon admits one preparation; only the owning window and exact ID can
   await within("the activated call closes with its owner", realtime.closed.promise);
 });
 
-// spec: DMN-1601
+// spec: DMN-1602
+test("a draft preparation has no thread until its owner activates it once on a newly created thread", async () => {
+  const other = await RawSocket.ready(daemon.test.daemon);
+  const draft = { threadId: null, preparationId: "draft" };
+  try {
+    expect(
+      await userCall("live.prepare", { preparationId: draft.preparationId, sdpOffer: "missing thread" }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "bad_request" },
+    });
+    expect(resultOf(await userCall("live.prepare", { ...draft, sdpOffer: "draft offer" }))).toEqual({
+      sdpAnswer: "answer-sdp",
+    });
+    expect(resultOf(await userCall("live.state", { threadId }))).toEqual({ session: null, error: null });
+    expect(signals()).toEqual([]);
+    expect(await userCall("live.activate", draft)).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect(await userCall("live.prepare", { threadId, preparationId: "existing", sdpOffer: "second" })).toMatchObject({
+      ok: false,
+      error: { code: "conflict" },
+    });
+    expect(resultOf(await userCall("live.discard", draft, other))).toEqual({});
+    expect(resultOf(await userCall("live.discard", { ...draft, threadId }))).toEqual({});
+    resultOf(await userCall("live.stop", { threadId }));
+    const unrelated = threadId;
+    threadId = await createThread(daemon.socket);
+    const activation = { ...draft, threadId };
+    expect(await userCall("live.activate", activation, other)).toMatchObject({
+      ok: false,
+      error: { code: "conflict" },
+    });
+    const first = userCall("live.activate", activation);
+    const rebind = userCall("live.activate", { ...activation, threadId: unrelated });
+    expect(resultOf(await first)).toMatchObject({ context: expect.any(Array) });
+    expect(await rebind).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(await userCall("live.activate", activation)).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(realtime.offers).toEqual(["draft offer"]);
+    await signal("the activated draft call", phase("listening"));
+    expect(resultOf(await userCall("live.state", { threadId: unrelated }))).toEqual({ session: null, error: null });
+  } finally {
+    other.close();
+  }
+});
+
+// spec: DMN-1602
+test("discard and a failed activation both close a draft preparation", async () => {
+  const draft = { threadId: null, preparationId: "draft" };
+  resultOf(await userCall("live.prepare", { ...draft, sdpOffer: "discard me" }));
+  expect(resultOf(await userCall("live.discard", draft))).toEqual({});
+  await within("the discarded draft closes", realtime.closed.promise);
+
+  realtime.closed = Promise.withResolvers<void>();
+  resultOf(await userCall("live.prepare", { ...draft, sdpOffer: "try to activate" }));
+  expect(await userCall("live.activate", { ...draft, threadId: "not-a-thread" })).toMatchObject({ ok: false });
+  await within("the failed draft closes", realtime.closed.promise);
+  expect(await userCall("live.activate", { ...draft, threadId })).toMatchObject({
+    ok: false,
+    error: { code: "conflict" },
+  });
+});
+
+// spec: DMN-1602
 test("discard cancels a pending preparation without signals and a same-thread cold call can replace a ready one", async () => {
   const params = { threadId, preparationId: "pending" };
   const stalled = Promise.withResolvers<void>();
@@ -320,10 +380,10 @@ test("discard cancels a pending preparation without signals and a same-thread co
   expect(resultOf(await userCall("live.state", { threadId }))).toMatchObject({ session: { phase: "listening" } });
 });
 
-// spec: DMN-1601
+// spec: DMN-1602
 test("an idle preparation closes with its window or when its original two-minute timer fires", async () => {
   await daemon.stop();
-  const options = `{ prewarmPilot: true, endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`;
+  const options = `{ endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`;
   // Drive the preparation's timer in the test user host without sleeping or changing the production deadline.
   daemon = await FlavorDaemon.start(`import { livePlugin } from "@omfp/flavor";
 export default (ctx) => {
@@ -342,7 +402,7 @@ export default (ctx) => {
 };`);
   threadId = await createThread(daemon.socket);
   const owner = await RawSocket.ready(daemon.test.daemon);
-  const params = { threadId, preparationId: "expires" };
+  const params = { threadId: null, preparationId: "expires" };
   try {
     resultOf(await userCall("live.prepare", { ...params, sdpOffer: "first" }, owner));
   } finally {
@@ -357,9 +417,12 @@ export default (ctx) => {
   });
   expect(resultOf(await userCall("test.expire", {}))).toEqual({ count: 2 });
   await within("the second idle sideband closes at expiry", realtime.closed.promise);
-  expect(await userCall("live.activate", params)).toMatchObject({ ok: false });
+  expect(await userCall("live.activate", { ...params, threadId })).toMatchObject({
+    ok: false,
+    error: { code: "conflict" },
+  });
   realtime.closed = Promise.withResolvers<void>();
-  resultOf(await userCall("live.prepare", { ...params, sdpOffer: "third" }));
+  resultOf(await userCall("live.prepare", { ...params, threadId, sdpOffer: "third" }));
   resultOf(await userCall("live.stop", { threadId }));
   await within("the third idle sideband closes on stop", realtime.closed.promise);
   expect(signals()).toEqual([]);
@@ -488,16 +551,30 @@ test("`live.voice` answers the voice of the next calls and sets it; an unknown v
   resultOf(await userCall("live.stop", { threadId }));
 });
 
-// spec: DMN-104, DMN-1601
-test("a default daemon has no prewarm pilot and still reports a missing Codex login", async () => {
+// spec: DMN-1602
+test.each([
+  { flags: "prewarm: false, prewarmPilot: true", enabled: false },
+  { flags: "prewarmPilot: false", enabled: false },
+  { flags: "prewarm: true, prewarmPilot: false", enabled: true },
+])("preparation follows $flags without signaling when disabled", async ({ flags, enabled }) => {
+  await daemon.stop();
+  daemon = await FlavorDaemon.start(init(`{ ${flags}, endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`));
+  expect(resultOf(await userCall("live.prewarm.available", {}))).toEqual({ enabled });
+  const prepare = await userCall("live.prepare", { threadId: null, sdpOffer: "offer", preparationId: "configured" });
+  if (enabled) {
+    expect(resultOf(prepare)).toEqual({ sdpAnswer: "answer-sdp" });
+    expect(realtime.offers).toEqual(["offer"]);
+  } else {
+    expect(prepare).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(realtime.offers).toEqual([]);
+  }
+});
+
+// spec: DMN-104
+test("a default daemon still reports a missing Codex login", async () => {
   await daemon.stop();
   daemon = await FlavorDaemon.start(init("{}"));
   threadId = await createThread(daemon.socket);
-  expect(resultOf(await userCall("live.prewarm.available", {}))).toEqual({ enabled: false });
-  expect(await userCall("live.prepare", { threadId, sdpOffer: "offer", preparationId: "off" })).toMatchObject({
-    ok: false,
-    error: { code: "conflict" },
-  });
   expect(await userCall("live.connect", { threadId, sdpOffer: "offer" })).toMatchObject({
     ok: false,
     error: {

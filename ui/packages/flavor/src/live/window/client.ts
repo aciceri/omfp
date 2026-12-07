@@ -18,10 +18,11 @@ const SPEAKING_LEVEL = 0.015;
 /** … and for this long after (UI-184). */
 const SPEAKING_HOLD_MS = 350;
 
-/** The window's opt-in pilot slot (UI-1606); the server independently bounds the call's lifetime. */
+/** The window's preparation (UI-1607); null stands for a draft that has no thread yet. */
 interface Preparation {
-  threadId: string;
+  threadId: string | null;
   preparationId: string;
+  deadline: number;
   release(): void;
   link?: WarmLiveLink;
 }
@@ -169,24 +170,88 @@ export class LiveClient {
     };
   }
 
-  /** Prepares one peer only for the selected thread, in response to an explicit command (UI-1606). */
-  async prewarm(threadId: string): Promise<boolean> {
+  #preparationPlace(): { key: string; threadId: string | null } | undefined {
     const store = this.#host.window;
-    if (store.get(SELECTED_THREAD) !== threadId || this.support() !== "webrtc") return false;
+    const threadId = store.get(SELECTED_THREAD);
+    if (threadId !== undefined) return { key: `thread/${threadId}`, threadId };
+    const draft = store.get(DRAFT_THREAD);
+    return draft === undefined ? undefined : { key: `draft/${draft.workspaceId}`, threadId: null };
+  }
+
+  /** At most one try as each place opens. Visibility loss closes it, and revisiting focus alone never renews it. */
+  watchPrewarm(
+    foreground = () => document.visibilityState === "visible" && document.hasFocus(),
+    audioAllowed = () => navigator.userActivation?.hasBeenActive !== false,
+  ): () => void {
+    const store = this.#host.window;
+    let last: string | undefined;
+    let attempted = false;
+    let queued = false;
+    let stopped = false;
+    const reconcile = () => {
+      if (queued || stopped) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (stopped) return;
+        const place = this.#preparationPlace();
+        if (place?.key !== last) {
+          last = place?.key;
+          attempted = false;
+        }
+        if (!foreground()) {
+          this.#discardPreparation();
+          return;
+        }
+        if (attempted || place === undefined || !audioAllowed()) return;
+        attempted = true;
+        // Prewarming is opportunistic: errors must not block or interrupt the mic's normal path.
+        void this.prewarm(place.threadId).catch(() => undefined);
+      });
+    };
+    const stopThread = store.subscribe(SELECTED_THREAD, reconcile);
+    const stopDraft = store.subscribe(DRAFT_THREAD, reconcile);
+    window.addEventListener("focus", reconcile);
+    window.addEventListener("blur", reconcile);
+    window.addEventListener("pointerup", reconcile);
+    window.addEventListener("keydown", reconcile);
+    document.addEventListener("visibilitychange", reconcile);
+    reconcile();
+    return () => {
+      stopped = true;
+      stopThread();
+      stopDraft();
+      window.removeEventListener("focus", reconcile);
+      window.removeEventListener("blur", reconcile);
+      window.removeEventListener("pointerup", reconcile);
+      window.removeEventListener("keydown", reconcile);
+      document.removeEventListener("visibilitychange", reconcile);
+      this.#discardPreparation();
+    };
+  }
+
+  async prewarm(threadId: string | null): Promise<boolean> {
+    const store = this.#host.window;
+    const place = this.#preparationPlace();
+    if (place?.threadId !== threadId || this.support() !== "webrtc") return false;
     if (this.#snapshot.local.kind === "starting" || this.#snapshot.local.kind === "running") return false;
     this.#discardPreparation();
     const discard = () => this.#discardPreparation(preparation);
-    const unsubscribe = store.subscribe(SELECTED_THREAD, () => {
-      if (store.get(SELECTED_THREAD) !== threadId) discard();
-    });
+    const changed = () => {
+      if (this.#preparationPlace()?.key !== place.key) discard();
+    };
+    const unsubscribeThread = store.subscribe(SELECTED_THREAD, changed);
+    const unsubscribeDraft = store.subscribe(DRAFT_THREAD, changed);
     const timer = setTimeout(discard, 120_000);
     window.addEventListener("pagehide", discard);
     const preparation: Preparation = {
       threadId,
       preparationId: crypto.randomUUID(),
+      deadline: performance.now() + 120_000,
       release() {
         clearTimeout(timer);
-        unsubscribe();
+        unsubscribeThread();
+        unsubscribeDraft();
         window.removeEventListener("pagehide", discard);
       },
     };
@@ -243,7 +308,7 @@ export class LiveClient {
       return;
     }
     this.end();
-    const starting: LocalLive = { kind: "starting", threadId: typeof target === "string" ? target : undefined };
+    let starting: LocalLive = { kind: "starting", threadId: typeof target === "string" ? target : undefined };
     this.#set(starting);
     this.#seen = false;
     this.#connected = false;
@@ -256,10 +321,48 @@ export class LiveClient {
     let threadId: string | undefined;
     try {
       const preparation = this.#preparation;
-      if (preparation !== undefined && preparation.threadId === target && preparation.link?.readyToActivate()) {
+      if (
+        preparation !== undefined &&
+        preparation.threadId === (typeof target === "string" ? target : null) &&
+        performance.now() < preparation.deadline &&
+        preparation.link?.readyToActivate()
+      ) {
         this.#preparation = undefined;
         preparation.release();
-        if (await this.#activateWarm(preparation, preparation.link, starting)) return;
+        const warm = preparation.link;
+        this.#link = warm;
+        let activated = false;
+        try {
+          await warm.attach();
+          if (this.#snapshot.local !== starting) return;
+          threadId = typeof target === "string" ? target : await this.#create(target, starting, warm, watch.show);
+          if (threadId === undefined) return;
+          starting = this.#snapshot.local;
+          this.#open(threadId, warm);
+          const { context } = await callUser<Pick<LiveConnected, "context">>(this.#host, "live.activate", {
+            threadId,
+            preparationId: preparation.preparationId,
+          });
+          activated = true;
+          if (this.#snapshot.local !== starting) return;
+          warm.context(context);
+          this.#connected = true;
+          warm.ready();
+          this.#set({ kind: "running", threadId, connected: true, speaking: false, muted: false });
+          this.#check();
+          return;
+        } catch (error) {
+          if (this.#snapshot.local !== starting) return;
+          if (this.#link === warm) this.#close();
+          if (activated) await callUser(this.#host, "live.stop", { threadId }).catch(() => undefined);
+          if (this.#snapshot.local !== starting) return;
+          if (error instanceof LiveOpenError && error.stage === "microphone") {
+            this.#failed(threadId ?? target, text.microphone(daemonMessage(error)));
+            return;
+          }
+        } finally {
+          if (!activated) this.#discardRemote(preparation);
+        }
       } else {
         this.#discardPreparation();
       }
@@ -268,7 +371,7 @@ export class LiveClient {
       } catch (error) {
         if (this.#snapshot.local === starting) {
           const stage = error instanceof LiveOpenError ? error.stage : "peer";
-          this.#failed(target, text[stage](daemonMessage(error)));
+          this.#failed(threadId ?? target, text[stage](daemonMessage(error)));
         }
         return;
       }
@@ -276,47 +379,12 @@ export class LiveClient {
         link.close();
         return;
       }
-      threadId = typeof target === "string" ? target : await this.#create(target, starting, link, watch.show);
+      threadId ??= typeof target === "string" ? target : await this.#create(target, starting, link, watch.show);
     } finally {
       watch.stop();
     }
     if (threadId !== undefined) {
       await this.#connect(threadId, link);
-    }
-  }
-
-  /** Returns false only if this start is still wanted and needs to retry cold. */
-  async #activateWarm(preparation: Preparation, link: WarmLiveLink, starting: LocalLive): Promise<boolean> {
-    const { threadId, preparationId } = preparation;
-    this.#link = link;
-    let activated = false;
-    try {
-      await link.attach();
-      if (this.#snapshot.local !== starting) return true;
-      this.#open(threadId, link);
-      const { context } = await callUser<Pick<LiveConnected, "context">>(this.#host, "live.activate", {
-        threadId,
-        preparationId,
-      });
-      activated = true;
-      if (this.#snapshot.local !== starting) return true;
-      link.context(context);
-      this.#connected = true;
-      link.ready();
-      this.#set({ kind: "running", threadId, connected: true, speaking: false, muted: false });
-      this.#check();
-      return true;
-    } catch (error) {
-      if (this.#snapshot.local !== starting) return true;
-      if (this.#link === link) this.#close();
-      if (activated) await callUser(this.#host, "live.stop", { threadId }).catch(() => undefined);
-      if (error instanceof LiveOpenError && error.stage === "microphone") {
-        this.#failed(threadId, text.microphone(daemonMessage(error)));
-        return true;
-      }
-      return this.#snapshot.local !== starting;
-    } finally {
-      if (!activated) this.#discardRemote(preparation);
     }
   }
 

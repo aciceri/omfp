@@ -55,7 +55,7 @@ class Node {
   disconnect() {}
 }
 
-function browser() {
+function browser(state = "running") {
   const mic = Promise.withResolvers<Stream>();
   const synthetic = new Stream();
   const gains: Node[] = [];
@@ -111,7 +111,7 @@ function browser() {
   stub(
     "AudioContext",
     class extends EventTarget {
-      readonly state = "suspended"; // Exercise the playback path that falls back to the audio element.
+      readonly state = state;
       readonly destination = new Node();
       constructor() {
         super();
@@ -187,7 +187,15 @@ function browser() {
   return { mic, synthetic, gains, oscillators, destination, calls, audio, peer, events };
 }
 
-// spec: UI-1606, UI-531, UI-533
+// spec: UI-1607
+test("a suspended audio clock aborts prewarm without asking for a microphone", async () => {
+  const { calls, peer } = browser("suspended");
+  await expect(browserLiveMedia().prepare(() => {})).rejects.toThrow("silent audio source");
+  expect(calls.microphone).toBe(0);
+  expect(peer.closed).toBe(true);
+});
+
+// spec: UI-1607, UI-531, UI-533
 test("prepare negotiates a silent track; attach swaps in a disabled mic until ready", async () => {
   const { mic, synthetic, gains, oscillators, destination, calls, audio, peer, events } = browser();
   const preparing = browserLiveMedia().prepare(() => {});
@@ -239,7 +247,7 @@ test("prepare negotiates a silent track; attach swaps in a disabled mic until re
   expect(oscillators).toHaveLength(1);
   link.ready();
   expect(microphone.track.enabled).toBe(true);
-  expect(audio.muted).toBe(false);
+  expect(audio.muted).toBe(true); // Once Web Audio runs, only the gain path plays back.
   expect(remoteGate?.gain.value).toBe(1);
   expect(oscillators).toHaveLength(3);
   link.close();
@@ -247,7 +255,7 @@ test("prepare negotiates a silent track; attach swaps in a disabled mic until re
   expect(calls.release).toBe(1);
 });
 
-// spec: UI-1606, UI-531
+// spec: UI-1607, UI-531
 test("closing during permission frees the prepared transport and stops a late microphone", async () => {
   const { mic, synthetic, calls, audio, peer, events } = browser();
   const link = await browserLiveMedia().prepare(() => {});
@@ -271,7 +279,7 @@ test("closing during permission frees the prepared transport and stops a late mi
   expect(calls.wake).toBe(0);
 });
 
-// spec: UI-1606
+// spec: UI-1607
 test("waiting for a prepared transport rejects when the data channel closes", async () => {
   const { peer, events } = browser();
   const link = await browserLiveMedia().prepare(() => {});
@@ -287,7 +295,7 @@ test("waiting for a prepared transport rejects when the data channel closes", as
   }
 });
 
-// spec: UI-1606
+// spec: UI-1607
 test("waiting for a prepared transport rejects when its link is cancelled", async () => {
   browser();
   const link = await browserLiveMedia().prepare(() => {});

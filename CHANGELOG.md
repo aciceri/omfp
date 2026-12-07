@@ -13,9 +13,9 @@ The version's section is also the source of the GitHub release notes.
   and unsupported files are reported without discarding the other images.
 - The browser home screen and installed view apps reopen from a local cache without waiting for the daemon. Drafts
   can be edited while connecting, and each installed view app still opens on its own view.
-- The opt-in live prewarm pilot can prepare a live voice connection for the selected thread for up to two minutes
-  without opening the microphone. It is off by default; enabling `live.prewarmPilot` exposes the temporary
-  `:prewarm-live` command.
+- Live voice now prepares a connection for the foreground thread or draft for up to two minutes, without opening
+  the microphone or creating a thread. Start with the normal mic button; no command is needed. The preparation
+  does not renew, and `live: { prewarm: false }` in flavor options disables it.
 
 ### Changed
 

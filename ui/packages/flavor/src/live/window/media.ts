@@ -5,7 +5,7 @@
  * returned as silent context (DMN-118), and keeps the voice silent until it answers the user (UI-533); a cue says when
  * the peer connected and the voice hears the user. While the window holds the microphone it keeps the screen
  * on (UI-531). A prepared call sends synthetic silence until the user attaches the microphone and the call
- * is ready (UI-1606). {@link LiveMedia} is what the client uses; tests replace it.
+ * is ready (UI-1607). {@link LiveMedia} is what the client uses; tests replace it.
  */
 
 import { errorMessage } from "omfp/sdk";
@@ -40,7 +40,7 @@ export interface LiveLink {
   close(): void;
 }
 
-/** A peer negotiated with a silent track instead of a microphone (UI-1606). */
+/** A peer negotiated with a silent track instead of a microphone (UI-1607). */
 export interface WarmLiveLink extends LiveLink {
   /** Whether the peer is connected and its data channel is open. */
   readyToActivate(): boolean;
@@ -239,6 +239,10 @@ async function openPeer(
     if (offer === undefined || offer === "") {
       throw new Error("the browser made no SDP offer");
     }
+    if (initialMicrophone === undefined && context.state !== "running") {
+      // Autoplay policy can suspend Web Audio indefinitely. Don't open a provider session without its silence source.
+      throw new Error("the browser has not started the silent audio source");
+    }
     const syncMic = () => {
       for (const local of microphone?.getAudioTracks() ?? []) {
         local.enabled = active && !muted;
@@ -277,7 +281,8 @@ async function openPeer(
     if (initialMicrophone !== undefined) {
       return link;
     }
-    const readyToActivate = () => !closed && peer.connectionState === "connected" && events.readyState === "open";
+    const readyToActivate = () =>
+      !closed && context.state === "running" && peer.connectionState === "connected" && events.readyState === "open";
     const cancelled = () => new DOMException("the prepared call closed", "AbortError");
     const attachMicrophone = async () => {
       try {
@@ -336,6 +341,7 @@ async function openPeer(
           };
           const options = { signal: watch.signal };
           peer.addEventListener("connectionstatechange", check, options);
+          context.addEventListener("statechange", check, options);
           events.addEventListener("open", check, options);
           events.addEventListener("closing", check, options);
           events.addEventListener("close", check, options);

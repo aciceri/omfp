@@ -28,6 +28,7 @@ The version's section is also the source of the GitHub release notes.
   room for typing, and activity previews that do not fit are hidden rather than wrapped or cut off.
 - Resuming an old omp session no longer blocks new turns on blob-backed images. Requests restore images from the
   former omfp profile when available, or note that they are unavailable, without rewriting the transcript.
+- Cut, Copy and Paste in the desktop text context menu use the same editing commands as keyboard shortcuts.
 
 ## 0.5.1 — 2026-12-06
 

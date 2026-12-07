@@ -1,10 +1,9 @@
 /**
  * omfp's text menu (UI-1005, UI-1006) where the window answers every right click itself, the Linux desktop window,
  * whose page gets `window.omfpOwnMenus` from the window's own script: Cut, Copy, Paste and Select all on a text field,
- * Copy on text selected elsewhere. Each item is the engine's own editing command (`document.execCommand`, which the
- * desktop window lets reach the clipboard), so a paste is the field's own paste event, an image's included. The menu
- * takes the focus and a click on it can drop the selection: the focus and selection of the right click are kept and
- * given back before the command runs.
+ * Copy on text selected elsewhere. Clipboard actions go through the desktop shell's native editing commands, so a
+ * paste is the field's own paste event, an image's included. The menu takes the focus and a click on it can drop the
+ * selection: the focus and selection of the right click are kept and given back before the command runs.
  */
 
 /** What an item of the text menu does, as the engine's editing command of that name. */
@@ -14,7 +13,7 @@ export type TextAction = "cut" | "copy" | "paste" | "selectAll";
 export interface TextMenu {
   readonly actions: readonly TextAction[];
   /** Gives back the click's focus and selection, then runs `action`; `false` when the engine refused it. */
-  readonly run: (action: TextAction) => boolean;
+  readonly run: (action: TextAction) => boolean | Promise<boolean>;
 }
 
 /** Whether the window answers every right click itself, with no engine menu worth keeping (UI-1005). */
@@ -62,7 +61,7 @@ export function selectedAt(element: Element): boolean {
 }
 
 /** Selects `ranges` again (none: a field's own selection stays) and runs `action` on the selection. */
-function restoreAndRun(ranges: readonly Range[], action: TextAction): boolean {
+function restoreAndRun(ranges: readonly Range[], action: TextAction): boolean | Promise<boolean> {
   const selection = window.getSelection();
   if (selection !== null && ranges.length > 0) {
     selection.removeAllRanges();
@@ -70,6 +69,13 @@ function restoreAndRun(ranges: readonly Range[], action: TextAction): boolean {
       selection.addRange(range);
     }
   }
+  const { omfpEdit } = window as Window & {
+    omfpEdit?: (action: Exclude<TextAction, "selectAll">) => boolean | Promise<boolean>;
+  };
+  if (action !== "selectAll" && omfpEdit !== undefined) {
+    return omfpEdit(action);
+  }
+  // Select all is local; older desktop shells do not provide the native editing bridge.
   return typeof document.execCommand === "function" && document.execCommand(action);
 }
 

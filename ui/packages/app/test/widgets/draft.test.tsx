@@ -181,6 +181,25 @@ describe("draft thread", () => {
     expect(host.window.get(DRAFT_MESSAGE).images.length).toBe(0);
   });
 
+  // spec: UI-1270
+  test("the draft picker allows reselecting a removed image, then locks while the thread is being created", async () => {
+    const { client, user } = setup();
+    const picker = screen.getByTestId("composer").querySelector<HTMLInputElement>('input[type="file"]');
+    if (!picker) throw new Error("Missing file picker");
+    const png = pngFile();
+    await user.upload(picker, png);
+    await user.click(await screen.findByRole("button", { name: "Remove image 1" }));
+    expect(screen.queryByTestId("attachment")).toBeNull();
+    await user.upload(picker, png);
+    await screen.findByTestId("attachment");
+    await user.click(screen.getByTestId("send"));
+    expect(client.callsTo("threads.create").map((call) => call.params)).toEqual([
+      { workspace: { id: "w1" }, images: [PNG] },
+    ]);
+    expect(screen.getByRole("button", { name: "Attach files" }).hasAttribute("disabled")).toBe(true);
+    expect(picker.disabled).toBe(true);
+  });
+
   // spec: UI-023, UI-060
   test("when the creation fails, the draft keeps its text and its images", async () => {
     const { client, host, user } = setup();
@@ -359,7 +378,7 @@ describe("draft thread", () => {
     ]);
   });
 
-  // spec: UI-421, UI-422, UI-423, UI-023
+  // spec: UI-421, UI-422, UI-1273, UI-023
   test("on a touch screen the draft's Enter makes a new line and Send creates the thread", async () => {
     const pointer = new PointerMedia(true);
     try {

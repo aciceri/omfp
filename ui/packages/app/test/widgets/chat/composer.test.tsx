@@ -372,7 +372,7 @@ describe("composer", () => {
     await userEvent.keyboard("{Tab}");
     expect(input().value).toBe("/security mail me@exa @README.md ");
   });
-  // spec: UI-693
+  // spec: UI-1274
   test("active work is named and timed above the composer, with the one Abort action", async () => {
     const clock = new ManualClock(1_000);
     const { client } = renderThread(<ComposerWidget />, activeEditEvents(), clock);
@@ -389,7 +389,7 @@ describe("composer", () => {
     expect(client.callsTo("thread.abort").map((call) => call.params)).toEqual([{ threadId: THREAD }]);
   });
 
-  // spec: UI-693
+  // spec: UI-1274
   test("streamed reasoning previews its latest line as plain text above the composer until a tool or settling", () => {
     const update = (assistantMessageEvent: JsonObject): ThreadEvent =>
       ({ kind: "pi", event: { type: "message_update", assistantMessageEvent } }) as ThreadEvent;
@@ -443,6 +443,63 @@ describe("composer", () => {
     expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
       threadId: THREAD,
       text: "",
+      images: [{ type: "image", data: "iVBORw==", mimeType: "image/png" }],
+    });
+  });
+
+  // spec: UI-1270
+  test("the picker opens from the labelled button, attaches images, and reports a mixed selection", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const picker = screen.getByTestId("composer").querySelector<HTMLInputElement>('input[type="file"]');
+    if (!picker) throw new Error("Missing file picker");
+    const attach = screen.getByRole("button", { name: "Attach files" });
+    expect(picker.accept).toBe("image/*");
+    expect(picker.multiple).toBe(true);
+    let opens = 0;
+    picker.addEventListener("click", () => opens++);
+    await userEvent.click(attach);
+    expect(opens).toBe(1);
+    expect(host.window.get(ERRORS)).toHaveLength(0);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+
+    const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "a.png", { type: "image/png" });
+    const text = new File(["hi"], "a.txt", { type: "text/plain" });
+    fireEvent.change(picker, { target: { files: [png, text] } });
+    await screen.findByTestId("attachment");
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "Cannot attach “a.txt”: only image files are supported.",
+    ]);
+    await userEvent.click(screen.getByTestId("send"));
+    expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "",
+      images: [{ type: "image", data: "iVBORw==", mimeType: "image/png" }],
+    });
+  });
+
+  // spec: UI-1270
+  test("a slow file read does not send a partial prompt, and a failed read does not discard the other images", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const picker = screen.getByTestId("composer").querySelector<HTMLInputElement>('input[type="file"]');
+    if (!picker) throw new Error("Missing file picker");
+    await userEvent.type(input(), "look");
+    const bytes = Promise.withResolvers<ArrayBuffer>();
+    const slow = new File([], "slow.png", { type: "image/png" });
+    Object.defineProperty(slow, "arrayBuffer", { value: () => bytes.promise });
+    const broken = new File([], "broken.png", { type: "image/png" });
+    Object.defineProperty(broken, "arrayBuffer", { value: () => Promise.reject(new Error("unreadable")) });
+    fireEvent.change(picker, { target: { files: [slow, broken] } });
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(true);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+
+    await act(async () => bytes.resolve(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer));
+    await screen.findByTestId("attachment");
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Could not read “broken.png”."]);
+    await userEvent.click(screen.getByTestId("send"));
+    expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "look",
       images: [{ type: "image", data: "iVBORw==", mimeType: "image/png" }],
     });
   });
@@ -845,7 +902,7 @@ describe("the composer's bar by pointer and width", () => {
     }
   });
 
-  // spec: UI-423
+  // spec: UI-1273
   test("one row without key hints: Abort as an icon, short send labels; a mouse brings the desktop bar back", () => {
     pointer = new PointerMedia(true);
     renderThread(<ComposerWidget />, queuedEvents());
@@ -868,7 +925,7 @@ describe("the composer's bar by pointer and width", () => {
     ]);
   });
 
-  // spec: UI-423, UI-421
+  // spec: UI-1273, UI-421
   test("on a phone with a keyboard the bar shows no keys either, and Enter still sends", async () => {
     pointer = new PointerMedia(false);
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
@@ -896,13 +953,13 @@ describe("the composer's bar by pointer and width", () => {
     renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const idle = bar();
     expect(idle.hints).toEqual(["alt+enter newline", "esc view"]);
-    expect(idle.actions).toEqual(["send"]);
+    expect(idle.actions).toEqual(["attach-files", "send"]);
     cleanup();
     renderThread(<ComposerWidget />, queuedEvents());
     const busy = bar();
     // The ctrl+c hint remains; the live activity row owns the one Abort action.
     expect(busy.hints).toEqual(["ctrl+c interrupt", "alt+enter newline", "esc view"]);
-    expect(busy.actions).toEqual(["send-alternative", "send"]);
+    expect(busy.actions).toEqual(["attach-files", "send-alternative", "send"]);
   });
 
   // spec: UI-481

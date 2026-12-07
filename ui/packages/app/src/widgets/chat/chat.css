@@ -1154,7 +1154,7 @@
   }
 
   /* The activity row adds a touch target above the box. Tighten only its surrounding gap so a phone keyboard still
-   * leaves useful transcript space (UI-424, UI-693). */
+   * leaves useful transcript space (UI-424, UI-1274). */
   .omfp-composer-area:has(.omfp-composer__activity) {
     padding-block-start: var(--omfp-s1);
   }
@@ -1164,7 +1164,7 @@
     margin-block-end: var(--omfp-s2);
   }
 
-  /* Current turn activity sits immediately over the text box: spinner, elapsed time, intent and the one Abort (UI-693).
+  /* Current turn activity sits immediately over the text box: spinner, elapsed time, intent and the one Abort (UI-1274).
    * The gap under it keeps the Abort button, taller than the text, off the box's border. */
   .omfp-composer__activity {
     display: grid;
@@ -1189,6 +1189,7 @@
   }
 
   .omfp-composer__activity-label {
+    display: block;
     overflow: hidden;
     color: var(--omfp-on-surface);
     text-overflow: ellipsis;
@@ -1266,7 +1267,7 @@
     color: var(--omfp-warn);
   }
 
-  /* A touch screen (UI-423): the actions on one row, whatever the width; the text area grows up to a quarter of the
+  /* A touch screen (UI-1273): the actions on one row, whatever the width; the text area grows up to a quarter of the
    * visual viewport (`--vvh` on a phone, else the dynamic viewport, which the on-screen keyboard shrinks with
    * `interactive-widget=resizes-content`, UI-424) and then scrolls, so the transcript keeps the rest. */
   .omfp-composer[data-touch] .omfp-compose__actions {
@@ -1277,8 +1278,33 @@
     max-block-size: calc(var(--vvh, 100dvh) / 4);
   }
 
-  /* On a phone (UI-423) the actions sit beside the text, at its bottom, as chat apps place them, instead of on a row
-   * under it; attachment and paste chips keep rows of their own above. The text area grows upwards as before. */
+  /* On phones, display the activity preview whole or not at all (UI-1272). The zero-width first item keeps a
+   * label wider than the space available on the second line, outside the one-line viewport. */
+  .omfp-composer[data-phone] .omfp-composer__activity-preview {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: start;
+    overflow: hidden;
+    block-size: 1lh;
+  }
+
+  .omfp-composer[data-phone] .omfp-composer__activity-preview::before {
+    content: "";
+    flex: none;
+    block-size: 1lh;
+  }
+
+  .omfp-composer[data-phone] .omfp-composer__activity-label {
+    flex: none;
+    text-overflow: clip;
+  }
+
+  /* On a phone (UI-1273) the actions sit beside the text if both fit. At very narrow widths they get a row of their
+   * own, so the editable field does not have to squeeze beside them (UI-1271). */
+  .omfp-composer[data-phone] {
+    container: omfp-phone-composer / inline-size;
+  }
+
   .omfp-composer[data-phone] .omfp-compose {
     display: flex;
     flex-wrap: wrap;
@@ -1286,11 +1312,12 @@
   }
 
   .omfp-composer[data-phone] .omfp-compose > * {
+    box-sizing: border-box;
     flex: 1 0 100%;
   }
 
   .omfp-composer[data-phone] .omfp-compose > .omfp-compose__ghost-host {
-    flex: 1 1 0;
+    flex: 1 1 8rem;
     min-inline-size: 0;
   }
 
@@ -1303,11 +1330,24 @@
   }
 
   .omfp-composer[data-phone] .omfp-compose__field .omfp-textarea {
-    padding-block: calc(var(--omfp-s1) + (var(--omfp-ctl-h-sm) - 1lh) / 2);
+    padding-block: calc(var(--omfp-s1) + (max(var(--omfp-touch), var(--omfp-ctl-h-sm)) - 1lh) / 2);
+  }
+
+  @container omfp-phone-composer (max-width: 24rem) {
+    .omfp-composer[data-phone] .omfp-compose > :is(.omfp-compose__ghost-host, .omfp-compose__bar) {
+      flex: 1 0 100%;
+    }
   }
 
   .omfp-composer[data-phone] .omfp-compose__actions {
     flex-wrap: nowrap;
+  }
+
+  .omfp-composer[data-phone]
+    :is(.omfp-compose__actions, .omfp-composer__activity, .omfp-composer__attachments)
+    .omfp-button {
+    min-inline-size: var(--omfp-touch);
+    min-block-size: var(--omfp-touch);
   }
 
   .omfp-composer__attachments,
@@ -1322,11 +1362,16 @@
 
   .omfp-composer__attachment {
     position: relative;
+    min-inline-size: var(--omfp-touch);
+    max-inline-size: 100%;
   }
 
   .omfp-composer__attachment img {
     display: block;
+    box-sizing: border-box;
     block-size: 4rem;
+    max-inline-size: 100%;
+    object-fit: contain;
     border: var(--omfp-bw) solid color-mix(in oklab, var(--omfp-primary) 30%, var(--omfp-rule));
     border-radius: var(--omfp-r-chip);
   }

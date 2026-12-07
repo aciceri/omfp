@@ -24,7 +24,7 @@ export function isBlank(draft: Draft): boolean {
 export function isBusy(state: ThreadState): boolean {
   return !state.settled;
 }
-/** The compact activity shown over a busy thread's composer (UI-693). */
+/** The compact activity shown over a busy thread's composer (UI-1274). */
 export type ThreadActivity =
   | { readonly key: string; readonly kind: "awaiting" }
   | { readonly key: string; readonly kind: "thinking"; readonly preview?: string }
@@ -34,7 +34,7 @@ export type ThreadActivity =
 /**
  * The most specific live activity known for a busy thread: a question waiting for the user (an approval, `ask`, …,
  * UI-1051), then an executing tool, then its streamed thinking block (with a plain-text preview of its latest line
- * when it has one), otherwise generic work. Settled history has no live activity (UI-693).
+ * when it has one), otherwise generic work. Settled history has no live activity (UI-1274).
  */
 export function activityOf(state: ThreadState): ThreadActivity | undefined {
   if (state.settled) {
@@ -76,14 +76,14 @@ export function activityOf(state: ThreadState): ThreadActivity | undefined {
   return { key: "working", kind: "working" };
 }
 
-/** Longest reasoning preview kept; the activity row ellipsizes it further to its width (UI-693). */
+/** Longest reasoning preview kept; the activity row ellipsizes it further to its width (UI-1274). */
 const PREVIEW_MAX = 200;
 
 /**
  * The latest line of streamed reasoning as one line of plain text: Markdown heading, quote and list markers,
  * emphasis, code and link syntax dropped, whitespace collapsed, bounded to {@link PREVIEW_MAX} characters. Only the
  * tail of the text is scanned, so a long block costs no more than its last lines. `undefined` when nothing readable
- * remains (UI-693).
+ * remains (UI-1274).
  */
 export function reasoningPreview(thinking: string): string | undefined {
   let end = thinking.length;

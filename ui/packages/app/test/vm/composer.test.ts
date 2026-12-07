@@ -47,7 +47,7 @@ const BUSY = { busy: true, hasSuggestions: false };
 const names = (draft: string) => slashSuggestions(draft, COMMANDS).map((suggestion) => suggestion.name);
 
 describe("composer", () => {
-  // spec: UI-693
+  // spec: UI-1274
   test("activity identifies a live tool, live thinking, generic work, and no settled work", () => {
     const settled = fixture("text_reply");
     const thinking = {
@@ -119,7 +119,7 @@ describe("composer", () => {
     });
   });
 
-  // spec: UI-693
+  // spec: UI-1274
   test("live thinking previews its latest readable line as plain text, or falls back without text", () => {
     const streamed = (blocks: { type: "thinking"; thinking?: string }[]) => ({
       ...fixture("text_reply"),
@@ -153,7 +153,7 @@ describe("composer", () => {
     });
   });
 
-  // spec: UI-693
+  // spec: UI-1274
   test("the reasoning preview drops Markdown syntax, collapses whitespace and is bounded", () => {
     expect(reasoningPreview("## Planning   the\tfix\n\n")).toBe("Planning the fix");
     expect(reasoningPreview("intro\n> - *Check* `cargo` [docs](https://x.y) and __bold__")).toBe(

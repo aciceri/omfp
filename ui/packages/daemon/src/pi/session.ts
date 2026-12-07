@@ -30,6 +30,7 @@ import { oomCommandPrefix } from "../oom.ts";
 import { withToolSpans } from "../telemetry/agent.ts";
 import { loadFauxModel } from "./faux.ts";
 import type { ThreadFeature, ThreadHostContext } from "./feature.ts";
+import { restoreLegacyImages } from "./legacy-images.ts";
 import { createModelRuntime } from "./models.ts";
 import { toolAllowlist } from "./tool-names.ts";
 
@@ -93,6 +94,7 @@ export async function createThreadSession(
       {
         name: "omfp",
         factory: (pi) => {
+          restoreLegacyImages(pi, init.agentDir);
           // The features' tools run in their call's span, so what they ask the kernel belongs to it.
           const traced = withToolSpans(pi, host.telemetry);
           for (const feature of features) feature.extension?.(traced, host);

@@ -5,7 +5,7 @@
 
 import { CallError } from "@omfp/client";
 import { compactNumber } from "@omfp/kit";
-import type { CloseJobs, RunInfo } from "@omfp/protocol";
+import { type CloseJobs, INDEX_TOPIC, type RunInfo } from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
@@ -15,7 +15,8 @@ import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
 import { messageEntryId } from "../vm/tree.ts";
 import { adoptDraftView, dropDraftView } from "../vm/view-choices.ts";
 import { currentWorkspaceId as workspaceOf } from "../vm/workspaces.ts";
-import { useThreadSummary, useWindowState } from "./hooks.ts";
+import type { Snapshot } from "./frame-store.ts";
+import { useSnapshot, useWindowState } from "./hooks.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
 import { isObject } from "./json.ts";
 import {
@@ -35,6 +36,7 @@ import {
   TAB_CHOICES,
   VIEW_CHOICES,
 } from "./keys.ts";
+import { indexLive } from "./launch-cache.ts";
 
 export interface ThreadActions {
   /** Shows `threadId` in this window (`undefined`: none); leaving an empty draft thread discards it (UI-023). */
@@ -204,14 +206,50 @@ export function useUrlActions(): UrlActions {
 export function useCurrentWorkspaceId(): string | undefined {
   const [selected] = useWindowState(SELECTED_THREAD);
   const [draft] = useWindowState(DRAFT_THREAD);
-  return workspaceOf(selected, useThreadSummary(selected), draft);
+  const host = useHost();
+  return useSnapshot(
+    (snapshot) =>
+      selectedWorkspace(snapshot, selected, draft) ??
+      (selected === undefined || indexLive(snapshot) ? undefined : host.launchCache?.thread(selected)),
+  );
 }
 
 /** The workspace this window works in: the selected thread's, else the draft thread's (UI-100). */
 export function currentWorkspaceId(host: OmfpHost): string | undefined {
   const selected = host.window.get(SELECTED_THREAD);
-  const summary = selected === undefined ? undefined : host.frames.getSnapshot().index.threads.get(selected);
-  return workspaceOf(selected, summary, host.window.get(DRAFT_THREAD));
+  const snapshot = host.frames.getSnapshot();
+  const workspaceId = selectedWorkspace(snapshot, selected, host.window.get(DRAFT_THREAD));
+  // An imperative action must not target a workspace known only to presentation hints.
+  return host.browserStartup && workspaceId !== undefined && !snapshot.index.workspaces.has(workspaceId)
+    ? undefined
+    : workspaceId;
+}
+
+function selectedWorkspace(snapshot: Snapshot, selected: string | undefined, draft: DraftThread | undefined) {
+  const summary = selected === undefined ? undefined : snapshot.index.threads.get(selected);
+  return workspaceOf(selected, summary, draft);
+}
+
+/** The live transport and index, not launch hints, authorize prompt submission (UI-1602). */
+export function canSendPrompt(host: OmfpHost, workspaceId?: string): boolean {
+  const model = host.client.model;
+  return (
+    !host.browserStartup ||
+    (model.connection.kind === "connected" &&
+      model.topic(INDEX_TOPIC)?.sync.kind === "live" &&
+      (workspaceId === undefined || model.index.workspaces.has(workspaceId)))
+  );
+}
+
+export function useCanSendPrompt(workspaceId?: string): boolean {
+  const host = useHost();
+  return useSnapshot(
+    (snapshot) =>
+      !host.browserStartup ||
+      (snapshot.connection.kind === "connected" &&
+        indexLive(snapshot) &&
+        (workspaceId === undefined || snapshot.index.workspaces.has(workspaceId))),
+  );
 }
 
 /** Drops what the window keeps for a thread that is archived or deleted: selection, draft, open editors (UI-026). */
@@ -267,7 +305,11 @@ async function createFromDraft(
   const prompt = expandPastes(message.text, message.pastes).trim();
   const images = message.images;
   // A first message may be images only, as in a thread (UI-060).
-  if (draft === undefined || (!empty && prompt === "" && images.length === 0)) {
+  if (
+    draft === undefined ||
+    !canSendPrompt(host, draft.workspaceId) ||
+    (!empty && prompt === "" && images.length === 0)
+  ) {
     return undefined;
   }
   window.set(DRAFT_CREATING, true);

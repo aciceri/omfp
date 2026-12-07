@@ -46,6 +46,8 @@
  * (`compile.ts`), so relative imports resolve in the browser like on disk, anywhere in those folders. The topics and
  * the user scope's version follow the files: every folder holding a file of a module graph, or the nearest existing one
  * of a missing entry or of a file a missing relative import names, is watched, and a change publishes the new versions.
+ * Only current, successfully served JavaScript from a widget's declared graph is marked for browser offline retention
+ * (DMN-1600); having the widget capability alone does not opt a request into the offline cache.
  */
 
 import { existsSync, type FSWatcher, watch } from "node:fs";
@@ -380,7 +382,7 @@ export class ViewsHub {
       return this.#serveInit(second);
     }
     if (first === undefined || second === undefined || third === undefined || path.length === 0) return notFound();
-    return this.#serveFile(first, second, `/${path.join("/")}`);
+    return this.#serveFile(first, second, third, `/${path.join("/")}`);
   }
 
   #overlay(workspaceId: string): Overlay {
@@ -541,7 +543,7 @@ export class ViewsHub {
     return javascript(lines.join("\n"));
   }
 
-  async #serveFile(scope: string, name: string, requested: string): Promise<Response> {
+  async #serveFile(scope: string, name: string, version: string, requested: string): Promise<Response> {
     const path = resolve("/", requested);
     const { roots, modules } = this.windowScope(scope);
     if (!roots.some((root) => path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`))) {
@@ -549,17 +551,30 @@ export class ViewsHub {
     }
     const file = resolveRelative(path, `./${path.split(sep).at(-1) ?? ""}`);
     if (file === undefined) return notFound();
-    if (!isCompiled(file)) return new Response(Bun.file(file), { headers: { "cache-control": "no-cache" } });
+    const eligible = name !== WINDOW_NAME && (isCompiled(file) || /\.m?js$/.test(file));
+    if (!isCompiled(file) && !eligible)
+      return new Response(Bun.file(file), { headers: { "cache-control": "no-cache" } });
     const display = this.#display(scope);
     const workspace = this.k.workspaces.get(scope);
     const widgets = scope === USER_SCOPE ? this.userWidgets() : workspace === undefined ? [] : this.widgets(workspace);
     const entries =
       name === WINDOW_NAME ? modules : widgets.filter((widget) => widget.name === name).map((widget) => widget.file);
+    const offline =
+      eligible &&
+      entries.some((entry) => {
+        const graph = this.files.graph(entry);
+        return graph.includes(file) && this.files.version(graph) === version;
+      });
+    if (!isCompiled(file)) {
+      return offline
+        ? javascript(Bun.file(file), true)
+        : new Response(Bun.file(file), { headers: { "cache-control": "no-cache" } });
+    }
     // An entry stands for its whole graph: the first file that does not compile replaces it (DMN-973).
     const error = entries.includes(file) ? await this.files.firstError(this.files.graph(file), display) : undefined;
     if (error !== undefined) return javascript(standIn(error));
     const compiled = await this.files.compile(file, display(file));
-    return javascript(compiled.ok ? compiled.module : standIn(compiled.error));
+    return compiled.ok ? javascript(compiled.module, offline) : javascript(standIn(compiled.error));
   }
 
   /** How errors of `scope` name a file: relative to the workspace folder when inside it, else absolute. */
@@ -647,10 +662,10 @@ function safeDecode(segment: string): string | undefined {
   }
 }
 
-function javascript(text: string): Response {
-  return new Response(text, {
-    headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" },
-  });
+function javascript(body: string | Blob, offline = false): Response {
+  const headers = new Headers({ "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" });
+  if (offline) headers.set("x-omfp-offline-module", "1");
+  return new Response(body, { headers });
 }
 
 function notFound(): Response {

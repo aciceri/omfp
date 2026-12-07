@@ -6,17 +6,18 @@
  * WebSocket upgrade at `/api/ws`, refused with 403 when the request carries an `Origin` other than the daemon's own
  * (`http(s)://<Host>`) or one of the allowed origins (exact strings; a client without `Origin` is no browser
  * and may connect); `/theme.css`, empty while there is no user theme; `404` under the secret widget and file bases
- * nobody routes; and the web bundle's static files, with `index.html` (never cached) for every other path so the app
- * can route it. A view's app links its own generated manifest (UI-1008, UI-1021).
+ * nobody routes; and the web bundle's static files, with `index.html` (HTTP `no-store`) for every other path so the app
+ * can route it. A view's app links its own generated manifest (UI-1008, UI-1021); the browser worker separately
+ * precaches a verified generic shell (UI-1600).
  */
 
 import { stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join, sep } from "node:path";
-import { MANIFEST_NAME, webManifest } from "../../../app/index-html.ts";
+import { viewAppPath, webManifest, withViewAppManifest } from "../../../app/index-html.ts";
 
-/** Paths answered `404` rather than with the app: the widget and file bases (`/widgets/<key>`, `/files/<key>`). */
-const RESERVED = ["/widgets/", "/files/"];
+/** Paths answered `404` rather than with the app: unhandled widget/file requests and browser-only offline aliases. */
+const RESERVED = ["/widgets/", "/files/", "/_omfp-offline/"];
 
 /**
  * Whether a request with this `Host` header may be answered: none (no browser sends a request without one), the host
@@ -97,27 +98,7 @@ export async function serveHttp(request: Request, webDir: string | undefined): P
     );
   }
 
-  const href = `${app.path}/${MANIFEST_NAME}${url.search}`.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
-  const html = (await page.text()).replace(
-    `<link rel="manifest" href="/${MANIFEST_NAME}">`,
-    () => `<link rel="manifest" href="${href}">`,
-  );
-  return new Response(html, { headers });
-}
-
-/** An app shell or manifest URL. Like the window's launch parser, accept encoded segments and a shell's trailing slash. */
-function viewAppPath(pathname: string): { path: string; view: string; manifest: boolean } | undefined {
-  const match = /^(\/app\/([^/]+)\/([^/]+))(?:\/([^/]*))?$/.exec(pathname);
-  if (match === null) return undefined;
-  const [, path = "", workspace = "", view = "", tail = ""] = match;
-  if (tail !== "" && tail !== MANIFEST_NAME) return undefined;
-  try {
-    const title = decodeURIComponent(view).trim();
-    if (decodeURIComponent(workspace).trim() === "" || title === "") return undefined;
-    return { path, view: title, manifest: tail === MANIFEST_NAME };
-  } catch {
-    return undefined;
-  }
+  return new Response(withViewAppManifest(await page.text(), app.path, url.search), { headers });
 }
 
 function notFound(): Response {

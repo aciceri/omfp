@@ -11,6 +11,8 @@ The version's section is also the source of the GitHub release notes.
 
 - Both composers have a plus button by the mic to pick local image files. Attachments are removable before sending,
   and unsupported files are reported without discarding the other images.
+- The browser home screen and installed view apps reopen from a local cache without waiting for the daemon. Drafts
+  can be edited while connecting, and each installed view app still opens on its own view.
 
 ### Changed
 

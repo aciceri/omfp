@@ -324,6 +324,7 @@ export {
 } from "../vm/virtual.ts";
 export { type FolderRow, type WorkspaceRow, workspaceRow } from "../vm/workspaces.ts";
 export {
+  canSendPrompt,
   closeThread,
   currentWorkspaceId,
   daemonMessage,
@@ -336,6 +337,7 @@ export {
   type ThreadActions,
   threadActions,
   type UrlActions,
+  useCanSendPrompt,
   useCurrentWorkspaceId,
   useReportError,
   useReportSuccess,

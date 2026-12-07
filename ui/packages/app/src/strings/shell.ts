@@ -97,6 +97,8 @@ export const shell = {
   launch: {
     /** `omfp desktop --workspace` naming no workspace of the daemon (UI-214). */
     unknownWorkspace: (name: string) => `No workspace named “${name}”: give its id, name or folder.`,
+    draftDestinationChanged: (name: string) =>
+      `“${name}” no longer refers to the same workspace. Your unsent draft kept its original destination.`,
   },
   connection: {
     connecting: "Connecting to the daemon…",

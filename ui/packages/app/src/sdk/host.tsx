@@ -16,6 +16,7 @@ import {
 } from "@omfp/protocol";
 import { createContext, type ReactNode, useContext } from "react";
 import { strings } from "../strings/index.ts";
+import { type AppRoute, appPath } from "../vm/launch.ts";
 import { CommandRegistry } from "./commands.ts";
 import { ComposerParts } from "./composer-parts.ts";
 import { ContextMenus } from "./context-menu.ts";
@@ -23,6 +24,7 @@ import { type FilePoll, intervalPoll } from "./file-poll.ts";
 import { FileViewers } from "./file-viewers.ts";
 import { type FrameScheduler, FrameStore, type ModelSource, type Snapshot } from "./frame-store.ts";
 import { InitFiles } from "./init.ts";
+import { LaunchCache } from "./launch-cache.ts";
 import { browserImporter, type Importer, WidgetModules } from "./modules.ts";
 import { type Navigate, Notices, type NoticeTimers } from "./notify.ts";
 import { type ReportTimers, WidgetReporter } from "./reports.ts";
@@ -183,6 +185,8 @@ export class Announcer {
 
 export interface OmfpHost {
   readonly client: SdkClient;
+  readonly browserStartup: boolean;
+  readonly launchCache: LaunchCache | undefined;
   readonly frames: FrameStore;
   readonly topics: TopicRefs;
   readonly window: WindowStore;
@@ -213,6 +217,12 @@ export interface HostOptions {
   readonly schedule?: FrameScheduler;
   /** Where persisted window state lives; default: none (tests), the frame passes `localStorage`. */
   readonly storage?: KeyValueStorage;
+  /** Browser-only startup layout hints and online prompt guard. Apps have their own launch cache. */
+  readonly browserStartup?: {
+    readonly app?: AppRoute;
+    /** Stops an old window from rewriting cached hints after another window changes the login. */
+    readonly storage?: KeyValueStorage;
+  };
   /** How widget modules and init files are imported; default: the browser's `import()` (tests pass a fake). */
   readonly importer?: Importer;
   /** How widget reports are batched; default: the global timers. */
@@ -229,10 +239,27 @@ export interface HostOptions {
 export function createHost(client: SdkClient, options: HostOptions = {}): OmfpHost {
   const frames = new FrameStore(client, options.schedule);
   const topics = new TopicRefs(client, frames);
-  const window = new WindowStore(options.storage);
+  const storage = options.storage;
+  // An installed app's explicitly addressed view must not replace the ordinary window's saved draft view or tabs.
+  const route = options.browserStartup?.app;
+  const scope = (key: string) =>
+    route !== undefined && (key === "omfp.viewChoices" || key === "omfp.tabChoices")
+      ? `${key}:${appPath(route, "")}`
+      : key;
+  const window = new WindowStore(
+    storage !== undefined && route !== undefined
+      ? { getItem: (key) => storage.getItem(scope(key)), setItem: (key, value) => storage.setItem(scope(key), value) }
+      : storage,
+  );
+  const cacheStorage = options.browserStartup?.storage ?? storage;
   const importer = options.importer ?? browserImporter;
   const host: OmfpHost = {
     client,
+    browserStartup: options.browserStartup !== undefined,
+    launchCache:
+      cacheStorage === undefined || options.browserStartup === undefined
+        ? undefined
+        : new LaunchCache(cacheStorage, options.browserStartup.app),
     frames,
     topics,
     window,

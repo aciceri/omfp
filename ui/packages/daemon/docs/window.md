@@ -76,6 +76,19 @@ modules add items (omfp://docs/keys).
 | `:help`, `:describe-key`, `:describe-command <name>`, `:messages`, `:notice`, `:push [on\|off]` | Help and notices. |
 | `:/<name> [args]` | A command pi announces for the selected thread (extensions, prompt templates, `/skill:<name>`): puts `/<name> [args]` at the start of the composer, before what you typed, without sending it. |
 
+## Installed apps and offline startup
+
+On an origin that supports service workers (HTTPS or localhost), open the main app and each view you want to use
+while connected first. After the cache is ready, the browser can open the same screen while it reconnects. You can
+edit a draft before the daemon responds. Sending requires a connection; drafts are not sent automatically.
+When an update is ready, closing the browser tabs and installed app windows using the old version lets the update
+take over without breaking those windows.
+
+The browser keeps a limited cache of layouts and previously loaded widget code, not conversations, files, saved
+widget state from the daemon, or arbitrary data passed to widgets as props. Widgets can keep their own offline data
+in `localStorage` or IndexedDB. A widget that needs live data or whose code is not cached may not work until the
+daemon responds. Clearing the browser's site data removes these local copies.
+
 ## Keys and the composer
 
 The window starts in Threads mode: `j`/`k` switch threads, `v` or `Enter` enter View mode, `i` the composer, `Esc`

@@ -26,6 +26,34 @@ export const APP_ICONS: readonly { source: string; name: string; size: number }[
 /** Where the bundle serves {@link webManifest}. */
 export const MANIFEST_NAME = "manifest.webmanifest";
 
+const MANIFEST_LINK = `<link rel="manifest" href="/${MANIFEST_NAME}">`;
+export const USER_THEME_LINK = '<link rel="stylesheet" href="/theme.css" data-omfp-theme>';
+
+/** The daemon's installed view navigation and manifest paths (UI-1008, UI-1600). */
+export function viewAppPath(pathname: string): { path: string; view: string; manifest: boolean } | undefined {
+  const match = /^(\/app\/([^/]+)\/([^/]+))(?:\/([^/]*))?$/.exec(pathname);
+  if (match === null) return undefined;
+  const [, path = "", workspace = "", view = "", tail = ""] = match;
+  if (tail !== "" && tail !== MANIFEST_NAME) return undefined;
+  try {
+    const title = decodeURIComponent(view).trim();
+    if (decodeURIComponent(workspace).trim() === "" || title === "") return undefined;
+    return { path, view: title, manifest: tail === MANIFEST_NAME };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Points the generic HTML at the view app's manifest. */
+export function withViewAppManifest(html: string, appPath: string, search: string): string {
+  const href = `${appPath}/${MANIFEST_NAME}${search}`
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  return html.replace(MANIFEST_LINK, () => `<link rel="manifest" href="${href}">`);
+}
+
 /** A web app manifest, as far as the bundle writes one. */
 export interface WebManifest {
   readonly id: string;
@@ -78,11 +106,10 @@ export function indexHtml({
     '<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">',
     "<title>omfp</title>",
     ...FAVICONS.map(({ link }) => link),
-    // The daemon points this very tag at a view's app's own manifest (UI-1008): keep it verbatim.
-    `<link rel="manifest" href="/${MANIFEST_NAME}">`,
+    MANIFEST_LINK,
     `<script type="importmap">${JSON.stringify(importMap)}</script>`,
     ...styles.map((href) => `<link rel="stylesheet" href="${href}">`),
-    '<link rel="stylesheet" href="/theme.css" data-omfp-theme>',
+    USER_THEME_LINK,
     "</head>",
     "<body>",
     '<div id="root"></div>',

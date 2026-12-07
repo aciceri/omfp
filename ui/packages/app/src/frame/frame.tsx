@@ -46,6 +46,7 @@ import {
   useWindowState,
 } from "../sdk/index.ts";
 import { APP_VIEW, LAUNCHING } from "../sdk/launch.ts";
+import { indexLive } from "../sdk/launch-cache.ts";
 import { type ShellViews, ShellViewsScope } from "../sdk/shell-controls.ts";
 import { type ShellSlotProps, ShellSlotScope } from "../sdk/shell-slot.tsx";
 import { strings } from "../strings/index.ts";
@@ -54,6 +55,7 @@ import { CardWidgetView, WidgetRegistryScope } from "../view/card.tsx";
 import { liveViewIds } from "../view/edit.ts";
 import { keepViews, NO_KEPT_VIEWS } from "../view/kept.ts";
 import { chatCell, containsWidget, hasMainSlot, widgetsIn } from "../view/layout.ts";
+import { offlineWidgetBase } from "../view/offline-widget.ts";
 import { BUILTIN_WIDGETS, INTERACTION_WIDGETS } from "../view/registry.ts";
 import { ViewRenderer } from "../view/render.tsx";
 import { resolveWidget, type WidgetRegistry } from "../view/resolve.ts";
@@ -151,10 +153,12 @@ export function Frame({
   focusWindow = focusThisWindow,
   checkTimers,
 }: FrameProps): ReactNode {
+  const host = useHost();
   const workspaceId = useCurrentWorkspaceId();
   const state = useViews(workspaceId);
+  const cached = useCachedChrome(workspaceId, state);
   useWindowReports(workspaceId);
-  const manifest = state?.manifest;
+  const manifest = (state ?? cached)?.manifest;
   // The shell's slots (UI-905): the workspace's (`ctx.shell.slot`), else the user's init file's (a flavor's,
   // `Settings.shell`), so they show before any workspace exists; an empty slot leaves its part out.
   const settings = useSettings();
@@ -169,7 +173,7 @@ export function Frame({
   // Before the workspace's views arrive, the user's default view stands in (`Settings.views`, a flavor's): the daemon
   // serves it to a workspace whose host is loading, so the layout is not swapped, nor the chat remounted, on arrival.
   const standIn = settings.views?.default;
-  const arrived = state !== undefined;
+  const arrived = state !== undefined || cached !== undefined;
   const views = useMemo(() => {
     const own = arrived ? resolveViews(manifest) : standInViews(standIn);
     const used = init.views !== undefined && init.views.manifest === manifest ? init.views.views : undefined;
@@ -177,7 +181,8 @@ export function Frame({
   }, [arrived, manifest, standIn, init]);
   // The views live changes made different from what the init files declare (UI-1133).
   const declared = state?.declared;
-  const source = useMemo(() => ({ manifest, declared }), [manifest, declared]);
+  const liveManifest = state?.manifest;
+  const source = useMemo(() => ({ manifest: liveManifest, declared }), [liveManifest, declared]);
   const live = useMemo(() => liveViewIds(source), [source]);
   // The selected thread's (else the draft thread's) view, else the default (UI-367).
   useViewChoicesUpkeep();
@@ -196,7 +201,7 @@ export function Frame({
   // A window opened on a thread or workspace (UI-223) hides its shell until it shows that workspace's views, not the
   // built-in view standing in while the index and those views arrive.
   const [launching, setLaunching] = useWindowState(LAUNCHING);
-  const launched = state !== undefined && workspaceId !== undefined;
+  const launched = arrived && workspaceId !== undefined;
   useLayoutEffect(() => {
     if (launching && launched) {
       setLaunching(false);
@@ -257,7 +262,18 @@ export function Frame({
   // The view's side panel toggle (UI-1001); a phone shows the panel as its side area.
   const sidePanel =
     breakpoint !== "mobile" && view !== undefined && hasSideSlot(view.tree) ? sideKey(workspaceId, view.id) : undefined;
-  const host = useHost();
+  const transcriptRail = slotOf("transcriptRail");
+  const shell = useMemo(
+    () => ({
+      left: leftSlot,
+      main: mainSlot,
+      modeLine: modeLineSlot,
+      phoneBar: phoneBarSlot,
+      transcriptRail,
+    }),
+    [leftSlot, mainSlot, modeLineSlot, phoneBarSlot, transcriptRail],
+  );
+  useRememberLaunch(workspaceId, state, views, shell, selectedThread);
   const modeViews = useMemo(
     (): ShellViews => ({
       views: views.views.map(({ id, title }) =>
@@ -476,9 +492,10 @@ function ShellSlot({
 function WidgetShellSlot({ slot }: ShellSlotProps): ReactNode {
   const workspaceId = useCurrentWorkspaceId();
   const views = useViews(workspaceId);
+  const cached = useCachedChrome(workspaceId, views);
   const settings = useSettings();
   const registry = useContext(WidgetRegistryScope);
-  const reference = shellSlot(views?.manifest, slot) ?? settings.shell?.[slot] ?? undefined;
+  const reference = shellSlot((views ?? cached)?.manifest, slot) ?? settings.shell?.[slot] ?? undefined;
   return reference === undefined ? null : (
     <WidgetSlot
       reference={reference}
@@ -489,6 +506,65 @@ function WidgetShellSlot({ slot }: ShellSlotProps): ReactNode {
       registry={registry}
     />
   );
+}
+
+/** A presentation fallback, not a live `views` snapshot that could authorize rewriting layouts. */
+function useCachedChrome(workspaceId: string | undefined, state: ViewsState | undefined) {
+  const { launchCache } = useHost();
+  const liveIndex = useSnapshot(indexLive);
+  return state === undefined && (workspaceId !== undefined || !liveIndex)
+    ? launchCache?.chrome(workspaceId)
+    : undefined;
+}
+
+/** Copies rendered chrome only after the live topics confirmed it. The widget alias is derived asynchronously. */
+function useRememberLaunch(
+  workspaceId: string | undefined,
+  state: ViewsState | undefined,
+  views: Views,
+  shell: Readonly<Record<string, string | undefined>>,
+  selectedThread: string | undefined,
+): void {
+  const { frames, launchCache } = useHost();
+  const base = useSnapshot((snapshot) =>
+    snapshot.connection.kind === "connected" ? snapshot.connection.hello.widgetBase : undefined,
+  );
+  const [alias, setAlias] = useState<{ base: string; url: string }>();
+  useEffect(() => {
+    if (launchCache === undefined || base === undefined) return;
+    let mounted = true;
+    void offlineWidgetBase(base).then(
+      (url) => {
+        if (mounted && url !== undefined) setAlias({ base, url });
+      },
+      () => {
+        // The shell is still usable if the browser cannot derive the alias.
+      },
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [launchCache, base]);
+  useEffect(() => {
+    if (launchCache === undefined) return;
+    const remember = () => {
+      const snapshot = frames.getSnapshot();
+      // Do not save an older React render while a new views snapshot is on the way to it.
+      if (workspaceId !== undefined && snapshot.views.get(workspaceId) !== state) return;
+      launchCache.remember(
+        snapshot,
+        workspaceId,
+        views,
+        shell,
+        alias?.base === base ? alias?.url : undefined,
+        selectedThread,
+      );
+    };
+    remember();
+    return frames.subscribe(() => {
+      if (frames.getSnapshot().dirty.index) remember();
+    });
+  }, [frames, launchCache, workspaceId, state, views, shell, base, alias, selectedThread]);
 }
 
 /**

@@ -29,7 +29,10 @@ import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
 import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
+import { clearLaunchCache } from "./sdk/launch-cache.ts";
+import { browserImporter } from "./sdk/modules.ts";
 import { followPlace, restorePlace } from "./sdk/place.ts";
+import { OFFLINE_WIDGET_PREFIX } from "./view/offline-widget.ts";
 import { appRoute, takeLaunch } from "./vm/launch.ts";
 import { TOKEN_KEY, takeToken } from "./vm/token.ts";
 
@@ -52,13 +55,19 @@ function socketUrl(): string {
 }
 
 function Root(): ReactNode {
-  const [token, setToken] = useState(() =>
-    takeToken({ location: window.location, history: window.history, storage: pageStorage() }),
-  );
+  const [token, setToken] = useState(() => {
+    const storage = pageStorage();
+    const previous = storage?.getItem(TOKEN_KEY);
+    const token = takeToken({ location: window.location, history: window.history, storage });
+    if (token !== previous) clearLaunchCache(storage);
+    return token;
+  });
   // Bumped on every submitted token, so the same token can be tried again.
   const [attempt, setAttempt] = useState(0);
   const submit = (value: string) => {
-    pageStorage()?.setItem(TOKEN_KEY, value);
+    const storage = pageStorage();
+    if (storage?.getItem(TOKEN_KEY) !== value) clearLaunchCache(storage);
+    storage?.setItem(TOKEN_KEY, value);
     setToken(value);
     setAttempt((count) => count + 1);
   };
@@ -84,6 +93,10 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
     host.frames.subscribe,
     () => host.frames.getSnapshot().connection.kind === "unauthenticated",
   );
+  useEffect(() => {
+    const storage = pageStorage();
+    if (rejected && storage?.getItem(TOKEN_KEY) === token) clearLaunchCache(storage);
+  }, [rejected, token]);
   if (rejected) {
     return <TokenScreen rejected onSubmit={onToken} />;
   }
@@ -97,11 +110,38 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
 function openHost(token: string): { host: OmfpHost; client: Client } {
   const client = connect({ connector: webSocketConnector(socketUrl()), token, client: CLIENT_NAME });
   const storage = pageStorage();
-  const host = createHost(client, storage === undefined ? {} : { storage });
   // `#thread=`, `#workspace=`, `#view=`, `#prompt=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
   // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).
   const launch = takeLaunch({ location: window.location, history: window.history });
   const app = appRoute(window.location.pathname, window.location.search);
+  const cacheStorage =
+    storage === undefined
+      ? undefined
+      : {
+          getItem: (key: string) => (storage.getItem(TOKEN_KEY) === token ? storage.getItem(key) : null),
+          setItem: (key: string, value: string) => {
+            if (storage.getItem(TOKEN_KEY) === token) storage.setItem(key, value);
+          },
+        };
+  const importWidget = worker?.importWidget ?? browserImporter;
+  const host = createHost(client, {
+    ...(storage === undefined ? {} : { storage }),
+    importer: async (url) => {
+      // A stale tab may still have the previous alias in memory after another tab changes the login.
+      if (url.startsWith(OFFLINE_WIDGET_PREFIX) && storage?.getItem(TOKEN_KEY) !== token) {
+        throw new Error("Offline widget is no longer available for this login");
+      }
+      return importWidget(url);
+    },
+    ...(hasNativeWebViews()
+      ? {}
+      : {
+          browserStartup: {
+            ...(app === undefined ? {} : { app }),
+            ...(cacheStorage === undefined ? {} : { storage: cacheStorage }),
+          },
+        }),
+  });
   if (app !== undefined) {
     openApp(host, app);
   } else {

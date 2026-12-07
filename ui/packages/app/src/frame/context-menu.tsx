@@ -81,11 +81,15 @@ function textItems(host: OmfpHost, menu: TextMenu): MenuItems {
   return {
     kind: "text",
     items: menu.actions.map((action) => ({ key: action, title: TEXT_TITLES[action] })),
-    run: (key) => {
+    run: async (key) => {
       const action = menu.actions.find((candidate) => candidate === key);
-      if (action !== undefined && !menu.run(action)) {
-        reportError(host, text.refused(TEXT_TITLES[action]));
+      if (action === undefined) return;
+      try {
+        if (await menu.run(action)) return;
+      } catch {
+        // A disconnected or refusing desktop bridge is reported like a refused editing command.
       }
+      reportError(host, text.refused(TEXT_TITLES[action]));
     },
   };
 }

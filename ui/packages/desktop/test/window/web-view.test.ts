@@ -13,7 +13,7 @@ import { Browser } from "../../../browser/src/browser.ts";
 import { Cdp as BrowserCdp } from "../../../browser/src/cdp.ts";
 import { type Daemon, startDaemon } from "../../../daemon/src/kernel/daemon.ts";
 import { Connection } from "../../src/remote.ts";
-import { type Cdp, cdp, isolated, onVirtualDisplay, shellCommand, temporary, until, WEB } from "./harness.ts";
+import { type Cdp, cdp, isolated, LINUX, onVirtualDisplay, shellCommand, temporary, until, WEB } from "./harness.ts";
 
 onVirtualDisplay();
 
@@ -452,6 +452,82 @@ test("the widget finds text in the page and restyles it", async () => {
   expect(await page.evaluate("getComputedStyle(document.body).borderTopColor")).toBe("rgb(1, 2, 3)");
   page.close();
 }, 60_000);
+
+// spec: UI-1006
+// spec-platform: linux
+// Use the real clipboard only on the test's private X server, not on the user's macOS session.
+test.skipIf(!LINUX)(
+  "the window's text menu copies selected text and pastes into the field of the right click",
+  async () => {
+    await window.send("Page.bringToFront");
+    await window.evaluate(`(() => {
+    const fixture = document.createElement('div');
+    fixture.id = 'text-menu-fixture';
+    fixture.style.cssText = 'position:fixed;left:8px;top:8px;z-index:10000;background:white';
+    fixture.innerHTML = '<p>before selected words after</p><textarea>keep replace end</textarea>';
+    document.body.append(fixture);
+  })()`);
+    const choose = async (selector: string, title: string) => {
+      await window.evaluate(`(() => {
+      const target = document.querySelector('#text-menu-fixture ${selector}');
+      const { left, bottom } = target.getBoundingClientRect();
+      target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left, clientY: bottom }));
+    })()`);
+      // Use CDP's user gesture with the item's virtual click: the system clipboard is real, but this test does
+      // not depend on native pointer routing between the window and the embedded web view.
+      await until(
+        `${title} menu item`,
+        () =>
+          window.evaluate<boolean>(
+            `(() => {
+      const item = [...document.querySelectorAll('[data-target="text"] [role="menuitem"]')]
+        .find(node => node.textContent === ${JSON.stringify(title)});
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`,
+            true,
+          ),
+        5_000,
+      );
+      await until(
+        `${title} closed the menu`,
+        () => window.evaluate<boolean>(`!document.querySelector('[data-target="text"]')`),
+        5_000,
+      );
+    };
+    try {
+      await window.evaluate(`navigator.clipboard.writeText('from clipboard')`, true);
+      await window.evaluate(`(() => {
+      const field = document.querySelector('#text-menu-fixture textarea');
+      field.focus();
+      field.setSelectionRange(5, 12);
+    })()`);
+      await choose("textarea", "Paste");
+      await until(
+        "text pasted over the selection",
+        async () =>
+          (await window.evaluate(`document.querySelector('#text-menu-fixture textarea').value`)) ===
+          "keep from clipboard end",
+        5_000,
+      );
+
+      await window.evaluate(`(() => {
+      const node = document.querySelector('#text-menu-fixture p').firstChild;
+      window.getSelection().setBaseAndExtent(node, 7, node, 21);
+    })()`);
+      await choose("p", "Copy");
+      await until(
+        "selected text copied",
+        async () => (await window.evaluate(`navigator.clipboard.readText()`, true)) === "selected words",
+        5_000,
+      );
+    } finally {
+      await window.evaluate(`document.querySelector('#text-menu-fixture')?.remove()`);
+    }
+  },
+  30_000,
+);
 
 // spec: UI-791
 test("downloads land in Downloads, numbered rather than replaced", async () => {

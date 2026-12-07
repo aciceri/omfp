@@ -508,6 +508,18 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
     if (host === undefined || typeof url !== "string" || event.senderFrame !== event.sender.mainFrame) return;
     if (navigation(url, host.origin) === "external") openExternal(url);
   });
+  // Use Chromium's native editing commands; DOM execCommand cannot reliably reach the system clipboard (UI-1006).
+  ipcMain.handle("omfp:edit", (event, action: unknown) => {
+    const { sender, senderFrame } = event;
+    const host = hosts.get(sender.id);
+    if (host === undefined || senderFrame !== sender.mainFrame || senderFrame?.origin !== host.origin) return false;
+    const allowed = host.desktop.pagePermissions;
+    if (action === "paste" && allowed.includes("clipboard-read")) sender.paste();
+    else if (action === "copy" && allowed.includes("clipboard-sanitized-write")) sender.copy();
+    else if (action === "cut" && allowed.includes("clipboard-sanitized-write")) sender.cut();
+    else return false;
+    return true;
+  });
   ipcMain.on("omfp:zoom", (event, step: unknown) => {
     const host = hosts.get(event.sender.id);
     if (host !== undefined && (step === "in" || step === "out" || step === "reset")) zoom(host.window, step);

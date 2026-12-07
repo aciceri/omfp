@@ -6,7 +6,7 @@
 //   bridge puts a `<webview>` in it, composited into omfp's page so that omfp's UI draws over it. A placeholder adopting
 //   a page's new window (UI-698, `data-popup`) gets the popup's native view instead, placed by the main process over
 //   the part of the placeholder that shows and frozen behind a capture while something covers it;
-// - `window.omfpOwnMenus` (UI-1005) and `window.omfpOpenExternal(url)` (UI-380);
+// - `window.omfpOwnMenus` (UI-1005), `window.omfpEdit(action)` (UI-1006) and `window.omfpOpenExternal(url)` (UI-380);
 // - the system accent as `--omfp-system-accent` (UI-512, macOS);
 // - `window.omfpDesktop` (UI-1232): `{ host, pid, title }` of the native window, which the page reports (PRT-460);
 //   the shell retitles the window after the page's `<title>` (UI-1231), and then `omfp-desktop-changed` on `window`
@@ -26,6 +26,7 @@ if (config) {
       (json) => ipcRenderer.send("omfp:views", json),
       (id, guestId, setup) => ipcRenderer.invoke("omfp:bind", id, guestId, setup),
       (id, token) => ipcRenderer.invoke("omfp:adopt", id, token),
+      (action) => ipcRenderer.invoke("omfp:edit", action),
       (url) => ipcRenderer.send("omfp:open-external", String(url)),
       (listener) => ipcRenderer.on("omfp:desktop", (_event, desktop) => listener(desktop)),
     ],
@@ -62,9 +63,12 @@ function zoomKeys() {
 }
 
 /** Runs in omfp's page (its own world). */
-function bridge(config, send, bind, adopt, openExternal, onDesktop) {
+function bridge(config, send, bind, adopt, edit, openExternal, onDesktop) {
   if (window.top !== window || window.__omfpWebViews) return;
   Object.defineProperty(window, "omfpOwnMenus", { value: true });
+  Object.defineProperty(window, "omfpEdit", {
+    value: (action) => navigator.userActivation.isActive && edit(action),
+  });
   Object.defineProperty(window, "omfpOpenExternal", { value: (url) => openExternal(String(url)) });
   if (config.desktop) {
     let desktop = Object.freeze({ ...config.desktop });

@@ -7,6 +7,7 @@ on:
   push:
     branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   # TST-092: what the `ci/macos` label of a pull request starts (ci-macos-label.yml), the `macos` job included.
   workflow_dispatch:
 
@@ -178,3 +179,16 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"
+      # TST-131: GitHub uses the PR title for squash commits, outside the local commit-msg hook.
+      - name: Check pull request title
+        if: always() && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='build|bump|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+          title_pattern="^($types)(\([^[:space:]()]+\))?!?: [^[:space:]].*$"
+          if [[ "$PR_TITLE" =~ [[:cntrl:]] || ! "$PR_TITLE" =~ $title_pattern ]]; then
+            echo '::error::Use a Conventional Commit pull request title, for example "fix(ci): preserve the build".'
+            exit 1
+          fi

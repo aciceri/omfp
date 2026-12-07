@@ -20,6 +20,8 @@
  * - TST-076: the `dev-shell` job runs no recipe and every other Linux recipe job needs it.
  * - TST-118: one aggregate `required CI` job waits for every job of `just ci`, the mutation gate's shards included, even
  *   after failures or skips.
+ * - TST-131: that aggregate also validates the squash commit's default subject (the pull request title), including on
+ *   pull request edits, without requiring a title on pushes or manual runs.
  * - TST-092: one job on a macOS runner runs `just test-desktop` and `just package` on pushes to master, by hand and on
  *   pull requests labeled `ci/macos` only; `ci.yml` runs by hand, and `ci-macos-label.yml` runs it on the branch of a
  *   pull request that gets that label (and only that one). In a run by hand that job reports itself as the commit
@@ -105,6 +107,9 @@ const SHELL_JOB = "dev-shell";
 const REQUIRED_GATE = "required";
 const REQUIRED_JOBS = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package", "mutants"];
 const REQUIRED_RUN = `jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"`;
+const TITLE_EVENTS = ["opened", "synchronize", "reopened", "edited"];
+const TITLE_CHECK = "Check pull request title";
+const TITLE_CHECK_IF = "always() && github.event_name == 'pull_request'";
 
 /** TST-092: the step of the macOS job reporting a run by hand as a commit status of its commit, the state in `STATE`. */
 const MACOS_STATUS_RUN =
@@ -233,7 +238,7 @@ function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
   if (gate.if !== "always()") {
     problems.push("job required must run with `always()`");
   }
-  const [guard, ...extra] = gate.steps ?? [];
+  const [guard, title, ...extra] = gate.steps ?? [];
   if (
     gate["runs-on"] !== "ubuntu-latest" ||
     !propagates(gate) ||
@@ -248,6 +253,21 @@ function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
     guard.run?.trim() !== REQUIRED_RUN
   ) {
     problems.push("job required must fail unless every blocking job succeeded");
+  }
+  // TST-131: the title must reach Bash as data, and the step must block the aggregate if validation fails.
+  const events = workflow.on?.pull_request?.types ?? [];
+  if (!TITLE_EVENTS.every((event) => events.includes(event))) {
+    problems.push(`${WORKFLOW} must run on opened, synchronized, reopened and edited pull requests`);
+  }
+  if (
+    title?.name !== TITLE_CHECK ||
+    title.if !== TITLE_CHECK_IF ||
+    title.shell !== "bash" ||
+    title.env?.PR_TITLE !== expression("github.event.pull_request.title") ||
+    !title.run?.trim() ||
+    !propagates(title)
+  ) {
+    problems.push("job required must check the pull request title without masking failure");
   }
 }
 

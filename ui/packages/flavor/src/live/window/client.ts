@@ -7,7 +7,7 @@
 
 import { callUser, DRAFT_THREAD, daemonMessage, type OmfpHost, onThreadSignal, SELECTED_THREAD } from "omfp/sdk";
 import type { LiveConnected, LiveThread } from "../types.ts";
-import { type LiveLink, type LiveMedia, LiveOpenError } from "./media.ts";
+import { type LiveLink, type LiveMedia, LiveOpenError, type WarmLiveLink } from "./media.ts";
 import { LIVE_SIGNAL } from "./names.ts";
 import { type Levels, SILENT_SOURCE, type SpectrumSource } from "./spectrum.tsx";
 import { text } from "./strings.ts";
@@ -17,6 +17,14 @@ import { IDLE, type LiveSupport, type LocalLive, NO_LIVE } from "./vm.ts";
 const SPEAKING_LEVEL = 0.015;
 /** … and for this long after (UI-184). */
 const SPEAKING_HOLD_MS = 350;
+
+/** The window's opt-in pilot slot (UI-1606); the server independently bounds the call's lifetime. */
+interface Preparation {
+  threadId: string;
+  preparationId: string;
+  release(): void;
+  link?: WarmLiveLink;
+}
 
 /** This window's call, the errors the user dismissed and the threads' live voice, by thread. */
 export interface LiveSnapshot {
@@ -72,6 +80,7 @@ export class LiveClient {
   readonly #listeners = new Set<() => void>();
   /** What the open call holds, and what it retains while open. */
   #link: LiveLink | undefined;
+  #preparation: Preparation | undefined;
   #release: (() => void)[] = [];
   /** The thread's live voice showed this window's call: from then on its absence means it ended. */
   #seen = false;
@@ -160,6 +169,66 @@ export class LiveClient {
     };
   }
 
+  /** Prepares one peer only for the selected thread, in response to an explicit command (UI-1606). */
+  async prewarm(threadId: string): Promise<boolean> {
+    const store = this.#host.window;
+    if (store.get(SELECTED_THREAD) !== threadId || this.support() !== "webrtc") return false;
+    if (this.#snapshot.local.kind === "starting" || this.#snapshot.local.kind === "running") return false;
+    this.#discardPreparation();
+    const discard = () => this.#discardPreparation(preparation);
+    const unsubscribe = store.subscribe(SELECTED_THREAD, () => {
+      if (store.get(SELECTED_THREAD) !== threadId) discard();
+    });
+    const timer = setTimeout(discard, 120_000);
+    window.addEventListener("pagehide", discard);
+    const preparation: Preparation = {
+      threadId,
+      preparationId: crypto.randomUUID(),
+      release() {
+        clearTimeout(timer);
+        unsubscribe();
+        window.removeEventListener("pagehide", discard);
+      },
+    };
+    this.#preparation = preparation;
+    try {
+      const link = await this.#media.prepare((state) => {
+        if (state === "closed" || state === "failed") discard();
+        if (state !== "connected") this.#peerState(preparation.link, state);
+      });
+      if (this.#preparation !== preparation) {
+        link.close();
+        return false;
+      }
+      preparation.link = link;
+      const { sdpAnswer } = await callUser<Pick<LiveConnected, "sdpAnswer">>(this.#host, "live.prepare", {
+        threadId,
+        preparationId: preparation.preparationId,
+        sdpOffer: link.offer,
+      });
+      if (this.#preparation !== preparation) return false;
+      await link.answer(sdpAnswer);
+      await link.waitUntilReady();
+      return this.#preparation === preparation;
+    } catch (error) {
+      if (this.#preparation !== preparation) return false;
+      discard();
+      throw error;
+    }
+  }
+
+  #discardRemote({ threadId, preparationId }: Preparation): void {
+    void callUser(this.#host, "live.discard", { threadId, preparationId }).catch(() => undefined);
+  }
+
+  #discardPreparation(preparation = this.#preparation): void {
+    if (preparation === undefined || this.#preparation !== preparation) return;
+    this.#preparation = undefined;
+    preparation.release();
+    preparation.link?.close();
+    this.#discardRemote(preparation);
+  }
+
   /**
    * Starts a call on `target`, a thread or one {@link NewLiveThread} makes: microphone, peer and offer,
    * `live.connect`, then the endpoint's answer. Ends this window's other call first. The microphone opens at
@@ -186,6 +255,14 @@ export class LiveClient {
     let link: LiveLink | undefined;
     let threadId: string | undefined;
     try {
+      const preparation = this.#preparation;
+      if (preparation !== undefined && preparation.threadId === target && preparation.link?.readyToActivate()) {
+        this.#preparation = undefined;
+        preparation.release();
+        if (await this.#activateWarm(preparation, preparation.link, starting)) return;
+      } else {
+        this.#discardPreparation();
+      }
       try {
         link = await this.#media.open((state) => this.#peerState(link, state));
       } catch (error) {
@@ -205,6 +282,41 @@ export class LiveClient {
     }
     if (threadId !== undefined) {
       await this.#connect(threadId, link);
+    }
+  }
+
+  /** Returns false only if this start is still wanted and needs to retry cold. */
+  async #activateWarm(preparation: Preparation, link: WarmLiveLink, starting: LocalLive): Promise<boolean> {
+    const { threadId, preparationId } = preparation;
+    this.#link = link;
+    let activated = false;
+    try {
+      await link.attach();
+      if (this.#snapshot.local !== starting) return true;
+      this.#open(threadId, link);
+      const { context } = await callUser<Pick<LiveConnected, "context">>(this.#host, "live.activate", {
+        threadId,
+        preparationId,
+      });
+      activated = true;
+      if (this.#snapshot.local !== starting) return true;
+      link.context(context);
+      this.#connected = true;
+      link.ready();
+      this.#set({ kind: "running", threadId, connected: true, speaking: false, muted: false });
+      this.#check();
+      return true;
+    } catch (error) {
+      if (this.#snapshot.local !== starting) return true;
+      if (this.#link === link) this.#close();
+      if (activated) await callUser(this.#host, "live.stop", { threadId }).catch(() => undefined);
+      if (error instanceof LiveOpenError && error.stage === "microphone") {
+        this.#failed(threadId, text.microphone(daemonMessage(error)));
+        return true;
+      }
+      return this.#snapshot.local !== starting;
+    } finally {
+      if (!activated) this.#discardRemote(preparation);
     }
   }
 
@@ -397,6 +509,7 @@ export class LiveClient {
 
   /** Ends this window's call and stops following threads: the window module goes. */
   dispose(): void {
+    this.#discardPreparation();
     this.end();
     for (const { stop } of this.#followed.values()) {
       stop();

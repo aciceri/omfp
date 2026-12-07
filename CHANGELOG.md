@@ -13,13 +13,13 @@ The version's section is also the source of the GitHub release notes.
   and unsupported files are reported without discarding the other images.
 - The browser home screen and installed view apps reopen from a local cache without waiting for the daemon. Drafts
   can be edited while connecting, and each installed view app still opens on its own view.
+- The opt-in live prewarm pilot can prepare a live voice connection for the selected thread for up to two minutes
+  without opening the microphone. It is off by default; enabling `live.prewarmPilot` exposes the temporary
+  `:prewarm-live` command.
 
 ### Changed
 
 - The `omfp_call` tool description tells agents when to use the tool, how to filter results, and when to use the CLI.
-
-### Changed
-
 - Pull request titles must follow Conventional Commits so GitHub's default squash commit message is compliant.
 
 ### Fixed

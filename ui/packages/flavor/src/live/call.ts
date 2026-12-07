@@ -11,7 +11,7 @@
 
 import { reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import { chunkContext, delegationAppend, type LiveClientMessage, type LiveServerEvent } from "./protocol.ts";
-import { type LiveEndpoint, type LiveTimeouts, LiveTransport, STOPPED_WHILE_CONNECTING } from "./transport.ts";
+import { LiveTransport, type LiveTransportOptions, STOPPED_WHILE_CONNECTING } from "./transport.ts";
 import type { LiveLine, LiveOwner, LivePhase, LiveSession } from "./types.ts";
 
 /** How long a call may go without a word and without a delegation running. */
@@ -32,12 +32,6 @@ export function liveErrorMessage(message: string): string {
 }
 
 export interface LiveCallOptions {
-  sdpOffer: string;
-  voice: string;
-  instructions: string;
-  endpoint: LiveEndpoint | undefined;
-  codexAccess(): Promise<string>;
-  timeouts: LiveTimeouts;
   /** Sends the voice's request to the thread: a prompt, or a steer while the agent works. */
   prompt(text: string, steer: boolean): Promise<unknown>;
   /** The call's session changed. */
@@ -85,33 +79,31 @@ export class LiveCall {
   }
 
   /** Opens the call; resolves with the SDP answer, rejects (the call ended) when it cannot open. */
-  async open(sessionId: string): Promise<string> {
+  async open(options: Omit<LiveTransportOptions, "signal">): Promise<string> {
     try {
-      const transport = await LiveTransport.open({
-        sdpOffer: this.options.sdpOffer,
-        instructions: this.options.instructions,
-        voice: this.options.voice,
-        sessionId,
-        endpoint: this.options.endpoint,
-        codexAccess: this.options.codexAccess,
-        timeouts: this.options.timeouts,
-        signal: this.#opening.signal,
-        onEvent: (event) => this.#liveEvent(event),
-        onFailure: (message) => this.fail(message),
-      });
-      if (this.#ended) {
-        transport.close();
-        throw new Error(STOPPED_WHILE_CONNECTING);
-      }
-      this.#transport = transport;
+      const transport = await LiveTransport.open({ ...options, signal: this.#opening.signal });
+      this.adopt(transport);
+      return transport.sdpAnswer;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.fail(message);
       throw new Error(liveErrorMessage(message));
     }
+  }
+
+  /** Take ownership of an already open sideband and start listening without replaying its earlier events. */
+  adopt(transport: LiveTransport): void {
+    if (this.#ended || !transport.ready) {
+      transport.stop();
+      throw new Error(this.#ended ? STOPPED_WHILE_CONNECTING : "the live sideband closed while connecting");
+    }
+    this.#transport = transport;
+    transport.listen({
+      onEvent: (event) => this.#liveEvent(event),
+      onFailure: (message) => this.fail(message),
+    });
     this.#refreshPhase();
     this.#heard();
-    return this.#transport.sdpAnswer;
   }
 
   /** Mutes or unmutes: the window silences its own track while the phase is `muted`. */
@@ -123,7 +115,7 @@ export class LiveCall {
   /** Closes the call gracefully. */
   stop(): void {
     if (this.#ended) return;
-    this.#send({ type: "session.close" });
+    this.#transport?.stop();
     this.#end(undefined);
   }
 
@@ -225,7 +217,7 @@ export class LiveCall {
     try {
       this.#transport?.send(message);
     } catch (error) {
-      if (message.type !== "session.close") this.fail(error instanceof Error ? error.message : String(error));
+      this.fail(error instanceof Error ? error.message : String(error));
     }
   }
 

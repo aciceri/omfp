@@ -57,7 +57,7 @@ export interface LiveTransportOptions {
   sdpOffer: string;
   instructions: string;
   voice: string;
-  /** Correlates the call with the thread's session (Codex headers). */
+  /** Codex session headers: the thread's session for a cold call, an unrelated ID for a preparation. */
   sessionId: string;
   /** A custom endpoint; without one, Codex with `codexAccess`. */
   endpoint: LiveEndpoint | undefined;
@@ -66,6 +66,9 @@ export interface LiveTransportOptions {
   timeouts: LiveTimeouts;
   /** Aborted when the call stops: opening gives up, its requests cancelled. */
   signal: AbortSignal;
+}
+
+interface LiveTransportListener {
   onEvent(event: LiveServerEvent): void;
   /** The sideband failed or closed while the call was open. */
   onFailure(message: string): void;
@@ -74,21 +77,34 @@ export interface LiveTransportOptions {
 /** An open call: the SDP answer for the window, and the sideband. */
 export class LiveTransport {
   #socket: WebSocket | undefined;
-  #closed = false;
+  #listener: LiveTransportListener | undefined;
 
-  private constructor(
-    readonly sdpAnswer: string,
-    private readonly options: LiveTransportOptions,
-  ) {}
+  private constructor(readonly sdpAnswer: string) {}
 
   /** Signals the offer and opens the sideband; the call is open once this resolves. */
   static async open(options: LiveTransportOptions): Promise<LiveTransport> {
     const signaled =
       options.endpoint === undefined ? await signalCodex(options) : await signalEndpoint(options, options.endpoint);
-    const transport = new LiveTransport(signaled.answer, options);
-    await transport.#openSideband(signaled.sidebandUrl, signaled.headers);
-    if (options.endpoint !== undefined) transport.send(liveSessionUpdate(options.instructions, options.voice));
-    return transport;
+    const transport = new LiveTransport(signaled.answer);
+    try {
+      await transport.#openSideband(signaled.sidebandUrl, signaled.headers, options);
+      if (options.signal.aborted) throw new Error(STOPPED_WHILE_CONNECTING);
+      if (!transport.ready) throw new Error("the live sideband closed while connecting");
+      if (options.endpoint !== undefined) transport.send(liveSessionUpdate(options.instructions, options.voice));
+      return transport;
+    } catch (error) {
+      transport.stop();
+      throw error;
+    }
+  }
+
+  get ready(): boolean {
+    return this.#socket?.readyState === WebSocket.OPEN;
+  }
+
+  /** Give a new owner the live stream. Events are never replayed to it. */
+  listen(listener: LiveTransportListener): void {
+    this.#listener = listener;
   }
 
   /** Sends one message on the sideband; fails when it is not open. */
@@ -98,16 +114,31 @@ export class LiveTransport {
     socket.send(JSON.stringify(message));
   }
 
+  /** Ends the provider session if possible, then closes the sideband. Safe to call again. */
+  stop(): void {
+    if (this.ready) {
+      try {
+        this.send({ type: "session.close" });
+      } catch {
+        // The socket might have closed meanwhile.
+      }
+    }
+    this.close();
+  }
+
   /** Closes the sideband (the call ends with it). Safe to call again. */
   close(): void {
-    this.#closed = true;
+    this.#listener = undefined;
     const socket = this.#socket;
     this.#socket = undefined;
     if (socket !== undefined && socket.readyState <= WebSocket.OPEN) socket.close(1000, "done");
   }
 
-  async #openSideband(url: string, headers: Record<string, string>): Promise<void> {
-    const { signal, timeouts } = this.options;
+  async #openSideband(
+    url: string,
+    headers: Record<string, string>,
+    { signal, timeouts }: LiveTransportOptions,
+  ): Promise<void> {
     if (signal.aborted) throw new Error(STOPPED_WHILE_CONNECTING);
     // Bun's WebSocket takes request headers.
     const socket = new WebSocket(url, { headers } as unknown as string[]);
@@ -132,7 +163,7 @@ export class LiveTransport {
     socket.onmessage = (event: MessageEvent<unknown>) => {
       if (typeof event.data !== "string") return;
       const parsed = parseLiveServerEvent(event.data);
-      if (parsed !== undefined) this.options.onEvent(parsed);
+      if (parsed !== undefined) this.#listener?.onEvent(parsed);
     };
     socket.onclose = (event) => {
       clearTimeout(timeout);
@@ -140,9 +171,8 @@ export class LiveTransport {
         reject(new Error(`the live sideband closed before connecting (${event.code})`));
         return;
       }
-      if (this.#closed) return;
       this.#socket = undefined;
-      this.options.onFailure(`the live sideband closed (${event.code})${event.reason ? `: ${event.reason}` : ""}`);
+      this.#listener?.onFailure(`the live sideband closed (${event.code})${event.reason ? `: ${event.reason}` : ""}`);
     };
     try {
       await promise;

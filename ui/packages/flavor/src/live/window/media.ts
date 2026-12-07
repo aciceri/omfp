@@ -4,7 +4,8 @@
  * analysers the spectrum draws. Once the peer's data channel opens it appends the live instructions the plugin
  * returned as silent context (DMN-118), and keeps the voice silent until it answers the user (UI-533); a cue says when
  * the peer connected and the voice hears the user. While the window holds the microphone it keeps the screen
- * on (UI-531). {@link LiveMedia} is what the client uses; tests replace it.
+ * on (UI-531). A prepared call sends synthetic silence until the user attaches the microphone and the call
+ * is ready (UI-1606). {@link LiveMedia} is what the client uses; tests replace it.
  */
 
 import { errorMessage } from "omfp/sdk";
@@ -39,6 +40,16 @@ export interface LiveLink {
   close(): void;
 }
 
+/** A peer negotiated with a silent track instead of a microphone (UI-1606). */
+export interface WarmLiveLink extends LiveLink {
+  /** Whether the peer is connected and its data channel is open. */
+  readyToActivate(): boolean;
+  /** Waits for both ready states; rejects if the prepared transport fails or closes first. */
+  waitUntilReady(): Promise<void>;
+  /** Call directly in the mic press: requests the microphone and attaches it disabled, until `ready()`. */
+  attach(): Promise<void>;
+}
+
 /** Why opening a call failed: the microphone (permission, no device) or the peer. */
 export class LiveOpenError extends Error {
   readonly stage: "microphone" | "peer";
@@ -56,6 +67,8 @@ export interface LiveMedia {
   support(): LiveSupport;
   /** Opens the microphone and a peer sending it; `onState` gets the peer's `connectionState` changes. */
   open(onState: (state: RTCPeerConnectionState) => void): Promise<LiveLink>;
+  /** Call directly in the prepare command's gesture: opens only the peer, sending synthetic silence. */
+  prepare(onState: (state: RTCPeerConnectionState) => void): Promise<WarmLiveLink>;
   /** The clock of the speaking hold (ms). */
   now(): number;
 }
@@ -69,60 +82,123 @@ export function browserLiveMedia(): LiveMedia {
         webrtc: typeof RTCPeerConnection === "function" && navigator.mediaDevices?.getUserMedia !== undefined,
       }),
     now: () => performance.now(),
-    open: openPeer,
+    open: async (onState) => openPeer(onState, await requestMicrophone()),
+    prepare: (onState) => openPeer(onState),
   };
 }
 
-/** Opens the microphone and a peer sending it (`live.connect`). */
-async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promise<LiveLink> {
-  let microphone: MediaStream;
+async function requestMicrophone(): Promise<MediaStream> {
   try {
-    microphone = await navigator.mediaDevices.getUserMedia({
+    return await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   } catch (error) {
     throw new LiveOpenError("microphone", errorMessage(error));
   }
-  // The screen stays on while the window holds the microphone (UI-531): a phone's screen turning off would stop it.
-  const awake = holdBrowserScreenAwake();
+}
+
+function stopStream(stream: MediaStream): void {
+  for (const track of stream.getTracks()) {
+    track.stop();
+  }
+}
+
+function openPeer(onState: (state: RTCPeerConnectionState) => void, microphone: MediaStream): Promise<LiveLink>;
+function openPeer(onState: (state: RTCPeerConnectionState) => void): Promise<WarmLiveLink>;
+/** Builds the same peer for both starts. Without a microphone, its context and silent source start in the gesture. */
+async function openPeer(
+  onState: (state: RTCPeerConnectionState) => void,
+  initialMicrophone?: MediaStream,
+): Promise<LiveLink | WarmLiveLink> {
   const source = new AnalyserSource();
-  const context = new AudioContext();
-  const peer = new RTCPeerConnection();
-  const audio = new Audio();
+  const releases: (() => void)[] = [];
+  let closed = false;
+  let active = initialMicrophone !== undefined;
+  let microphone = initialMicrophone;
+  let attached = false;
+  let muted = false;
+  const lifetime = new AbortController();
   const close = () => {
-    awake();
-    peer.close();
-    for (const track of microphone.getTracks()) {
-      track.stop();
+    if (!closed) {
+      closed = true;
+      lifetime.abort();
+      for (const release of releases.splice(0).reverse()) {
+        release();
+      }
     }
-    audio.pause();
-    audio.srcObject = null;
-    source.mic?.disconnect();
-    source.remote?.disconnect();
-    void context.close();
   };
   try {
+    if (initialMicrophone !== undefined) {
+      releases.push(() => stopStream(initialMicrophone));
+      releases.push(holdBrowserScreenAwake());
+    }
+    const context = new AudioContext();
+    releases.push(() => void context.close().catch(() => undefined));
     // Not awaited: without a user activation `resume` waits for one; the analysers stay silent until then.
     void context.resume().catch(() => undefined);
+    const peer = new RTCPeerConnection();
+    releases.push(() => peer.close());
+    const audio = new Audio();
+    releases.push(() => {
+      audio.pause();
+      audio.srcObject = null;
+    });
+    releases.push(() => {
+      source.mic?.disconnect();
+      source.remote?.disconnect();
+    });
+    let stream: MediaStream;
+    let stopSilence = () => {};
+    if (initialMicrophone === undefined) {
+      const destination = context.createMediaStreamDestination();
+      stream = destination.stream;
+      let stopOscillator: (() => void) | undefined;
+      let stopped = false;
+      stopSilence = () => {
+        if (!stopped) {
+          stopped = true;
+          stopStream(destination.stream);
+          stopOscillator?.();
+        }
+      };
+      releases.push(stopSilence);
+      // Negotiate mono, like a typical microphone; replacing the track must not renegotiate the peer.
+      destination.channelCount = 1;
+      const silence = context.createGain();
+      silence.gain.value = 0;
+      const oscillator = context.createOscillator();
+      oscillator.connect(silence).connect(destination);
+      oscillator.start();
+      stopOscillator = () => {
+        oscillator.stop();
+        oscillator.disconnect();
+        silence.disconnect();
+      };
+    } else {
+      stream = initialMicrophone;
+      source.mic = new Tap(context, context.createMediaStreamSource(stream));
+    }
+    const [track] = stream.getAudioTracks();
+    if (track === undefined) {
+      throw new Error("the local stream has no audio track");
+    }
+    const { sender } = peer.addTransceiver(track, { direction: "sendrecv", streams: [stream] });
     const output = voiceOutput(context);
     // The element plays the voice itself only while the context waits for a user activation; both stay silent while
-    // the voice is held (UI-533).
+    // the call is prepared or the voice is held (UI-533).
     const hold = new VoiceHold(() => {
-      const playback = voicePlayback(hold.held, context.state === "running");
+      const playback = voicePlayback(!active || hold.held, context.state === "running");
       audio.muted = playback.elementMuted;
       output.gain.value = playback.gate;
     });
     const follow = () => hold.apply();
+    follow();
     context.addEventListener("statechange", follow);
-    source.mic = new Tap(context, context.createMediaStreamSource(microphone));
-    const [track] = microphone.getAudioTracks();
-    if (track === undefined) {
-      throw new Error("the microphone has no audio track");
-    }
-    peer.addTransceiver(track, { direction: "sendrecv", streams: [microphone] });
+    releases.push(() => context.removeEventListener("statechange", follow));
     // The realtime model talks over the `oai-events` channel; the window only appends the live instructions there,
     // which the realtime endpoint ignores at the start (DMN-118).
     const events = peer.createDataChannel("oai-events");
+    releases.push(() => events.close());
     const pending: string[] = [];
     const flush = () => {
       for (const text of pending.splice(0)) {
@@ -138,25 +214,37 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
     events.addEventListener("open", flush);
     events.addEventListener("message", (event) => hold.message(event.data));
     peer.addEventListener("track", (event) => {
-      const stream = event.streams[0] ?? new MediaStream([event.track]);
+      if (closed) {
+        return;
+      }
+      const remoteStream = event.streams[0] ?? new MediaStream([event.track]);
       // Chromium feeds a remote WebRTC stream into Web Audio only while a media element plays it.
       audio.autoplay = true;
-      audio.srcObject = stream;
+      audio.srcObject = remoteStream;
       // Refused without a user activation: Web Audio plays the voice then (see `voiceOutput`).
       void audio.play().catch(() => undefined);
-      const remote = context.createMediaStreamSource(stream);
+      const remote = context.createMediaStreamSource(remoteStream);
       remote.connect(output);
       // After the hold's gate: the spectrum and `speaking` (UI-184) show what the user hears.
       source.remote = new Tap(context, output);
       follow();
     });
-    peer.addEventListener("connectionstatechange", () => onState(peer.connectionState));
+    peer.addEventListener("connectionstatechange", () => {
+      if (!closed) {
+        onState(peer.connectionState);
+      }
+    });
     await peer.setLocalDescription(await peer.createOffer());
     const offer = peer.localDescription?.sdp;
     if (offer === undefined || offer === "") {
       throw new Error("the browser made no SDP offer");
     }
-    return {
+    const syncMic = () => {
+      for (const local of microphone?.getAudioTracks() ?? []) {
+        local.enabled = active && !muted;
+      }
+    };
+    const link: LiveLink = {
       offer,
       source,
       answer: (sdp) => peer.setRemoteDescription({ type: "answer", sdp }),
@@ -169,13 +257,109 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
           flush();
         }
       },
-      ready: () => playReadyCue(context),
-      setMuted(muted) {
-        for (const local of microphone.getAudioTracks()) {
-          local.enabled = !muted;
+      ready() {
+        if (closed || (initialMicrophone === undefined && (!attached || active))) {
+          return;
         }
+        if (!active) {
+          active = true;
+          syncMic();
+          follow();
+        }
+        playReadyCue(context);
+      },
+      setMuted(value) {
+        muted = value;
+        syncMic();
       },
       close,
+    };
+    if (initialMicrophone !== undefined) {
+      return link;
+    }
+    const readyToActivate = () => !closed && peer.connectionState === "connected" && events.readyState === "open";
+    const cancelled = () => new DOMException("the prepared call closed", "AbortError");
+    const attachMicrophone = async () => {
+      try {
+        const local = await requestMicrophone();
+        if (closed) {
+          // getUserMedia cannot be cancelled while the browser is asking permission.
+          stopStream(local);
+          throw cancelled();
+        }
+        microphone = local;
+        releases.push(() => stopStream(local));
+        syncMic();
+        const [micTrack] = local.getAudioTracks();
+        if (micTrack === undefined) {
+          throw new LiveOpenError("microphone", "the microphone has no audio track");
+        }
+        releases.push(holdBrowserScreenAwake());
+        source.mic = new Tap(context, context.createMediaStreamSource(local));
+        await sender.replaceTrack(micTrack);
+        if (closed) {
+          throw cancelled();
+        }
+        stopSilence();
+        attached = true;
+      } catch (error) {
+        if (closed) {
+          throw cancelled();
+        }
+        close();
+        throw error instanceof LiveOpenError ? error : new LiveOpenError("peer", errorMessage(error));
+      }
+    };
+    let attachment: Promise<void> | undefined;
+    return {
+      ...link,
+      readyToActivate,
+      waitUntilReady() {
+        return new Promise<void>((resolve, reject) => {
+          const watch = new AbortController();
+          const check = () => {
+            if (closed) {
+              watch.abort();
+              reject(cancelled());
+            } else if (
+              peer.connectionState === "failed" ||
+              peer.connectionState === "closed" ||
+              events.readyState === "closing" ||
+              events.readyState === "closed"
+            ) {
+              watch.abort();
+              reject(new LiveOpenError("peer", "the prepared transport closed before it connected"));
+            } else if (readyToActivate()) {
+              watch.abort();
+              resolve();
+            }
+          };
+          const options = { signal: watch.signal };
+          peer.addEventListener("connectionstatechange", check, options);
+          events.addEventListener("open", check, options);
+          events.addEventListener("closing", check, options);
+          events.addEventListener("close", check, options);
+          lifetime.signal.addEventListener("abort", check, options);
+          check();
+        });
+      },
+      attach() {
+        if (closed) {
+          return Promise.reject(cancelled());
+        }
+        if (attachment === undefined) {
+          if (!readyToActivate()) {
+            return Promise.reject(new LiveOpenError("peer", "the prepared call is not connected"));
+          }
+          // Retry playback within the mic press too, in case the context or element did not start during prepare.
+          void context.resume().catch(() => undefined);
+          if (audio.srcObject !== null) {
+            void audio.play().catch(() => undefined);
+          }
+          attachment = attachMicrophone();
+        }
+        return attachment;
+      },
     };
   } catch (error) {
     close();

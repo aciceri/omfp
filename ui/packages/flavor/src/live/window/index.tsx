@@ -5,7 +5,7 @@
  * no `live` part none of it exists: no mic, no panel, no error.
  */
 
-import { type InitApi, reportError } from "omfp/sdk";
+import { type InitApi, reportError, reportSuccess, SELECTED_THREAD } from "omfp/sdk";
 import { LiveClient } from "./client.ts";
 import { browserLiveMedia } from "./media.ts";
 import { LIVE_VOICES } from "./names.ts";
@@ -31,6 +31,13 @@ export default function live(omfp: InitApi): () => void {
     enabled: () => client.getSnapshot().local.kind === "running",
     run: () => client.toggleMute(),
   });
+  let disposed = false;
+  void omfp
+    .callUser<{ enabled: boolean }>("live.prewarm.available")
+    .then(({ enabled }) => {
+      if (!disposed && enabled) registerPrewarm(omfp, client);
+    })
+    .catch(() => undefined);
   // `:voice` (UI-999): the voice of the next calls, every window's, until the daemon restarts (the `live` part's
   // `voice` option keeps one).
   omfp.command({
@@ -43,7 +50,37 @@ export default function live(omfp: InitApi): () => void {
     },
   });
   return () => {
+    disposed = true;
     client.dispose();
     style.remove();
   };
+}
+
+function registerPrewarm(omfp: InitApi, client: LiveClient): void {
+  const { host } = omfp;
+  omfp.command({
+    id: "live.prewarm",
+    title: text.prewarmCommand,
+    description: text.prewarmDescription,
+    aliases: ["prewarm-live"],
+    enabled: () => {
+      const kind = client.getSnapshot().local.kind;
+      return (
+        kind !== "starting" &&
+        kind !== "running" &&
+        host.window.get(SELECTED_THREAD) !== undefined &&
+        client.support() === "webrtc"
+      );
+    },
+    run: () => {
+      const threadId = host.window.get(SELECTED_THREAD);
+      if (threadId === undefined) return;
+      void client
+        .prewarm(threadId)
+        .then((prepared) => {
+          if (prepared) reportSuccess(host, text.prewarmed);
+        })
+        .catch((error: unknown) => reportError(host, error));
+    },
+  });
 }

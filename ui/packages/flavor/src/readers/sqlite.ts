@@ -6,7 +6,7 @@
  * never blocks the workspace host. The extensions, the rows of a page, the longest cell and the time are options.
  */
 
-import type { FileReadCall, ReaderAnswer } from "../../../daemon/src/workspace/api.ts";
+import type { FileReadCall, ReaderAnswer } from "@omfp/daemon/workspace";
 import { deadline, reasonOf } from "./common.ts";
 import type { SqliteReply, SqliteRequest } from "./sqlite-worker.ts";
 

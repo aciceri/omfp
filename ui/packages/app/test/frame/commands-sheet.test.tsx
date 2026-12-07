@@ -5,10 +5,10 @@ import type { CallMethod } from "@omfp/client";
 import type { ThreadSummary } from "@omfp/protocol";
 import { act, cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Frame } from "../../src/frame/frame.tsx";
 import { SCOPE_ATTRIBUTE, SELECTED_THREAD, useCommand, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
+import { Frame } from "../support/flavor-frame.tsx";
 import { renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
 

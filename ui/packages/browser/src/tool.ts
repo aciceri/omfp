@@ -3,7 +3,7 @@
  * after the action (`Browser.describe`), so the model can act on what it reads; `screenshot` adds the image.
  */
 
-import type { AgentToolDefinition, ToolResult } from "../../daemon/src/workspace/api.ts";
+import type { AgentToolDefinition, ToolResult } from "@omfp/daemon/workspace";
 import { actionSignal, type Browser, type Tab } from "./browser.ts";
 
 /** The tool's actions. */

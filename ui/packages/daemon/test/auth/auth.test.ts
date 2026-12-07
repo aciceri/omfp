@@ -84,7 +84,7 @@ test("a fresh data dir has no credentials: providers list logins, no model is us
   expect(existsSync(join(process.env.HOME ?? "", ".pi"))).toBe(false);
 });
 
-// spec: DMN-220, DMN-221, DMN-290, DMN-236, PRT-130, PRT-131, DMN-940
+// spec: DMN-220, DMN-221, DMN-223, DMN-290, DMN-236, PRT-130, PRT-131, PRT-133, DMN-940
 test("a login runs its flow in the calling window and stores the credential in omfp's auth.json", async () => {
   const before = (resultOf(await socket.request("auth.status", {})) as { models: number }).models;
   const login = socket.request("auth.login", { providerId: PROVIDER });
@@ -136,7 +136,6 @@ test("a login runs its flow in the calling window and stores the credential in o
     models: expect.arrayContaining([{ id: "fake-1", name: "Fake 1", provider: PROVIDER }]),
   });
 
-  // spec: DMN-223, PRT-133
   expect(resultOf(await socket.request("auth.logout", { providerId: PROVIDER }))).toEqual({
     providerId: PROVIDER,
     removed: 1,

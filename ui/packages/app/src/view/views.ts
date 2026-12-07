@@ -1,7 +1,7 @@
 /**
  * The views a window can show (AGT-010): the built-in default view, or those of a workspace's views manifest, listed
  * and checked in the manifest's order (its key order, AGT-395: the order the init files declare them) with the same
- * rules and messages as the daemon (`fixtures/views/cases.json`).
+ * rules and messages as the daemon.
  */
 
 import { isObject } from "../sdk/json.ts";

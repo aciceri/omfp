@@ -245,19 +245,20 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       ...(fallbackName === "" ? {} : { fallbackName }),
     });
   }
+  // The workspace made for a refused thread goes with it, unless another thread adopted it
+  // while creation waited for a host (including a thread created by that workspace's init files).
+  const rollbackWorkspace = async (workspace: WorkspaceRuntime | undefined) => {
+    if (workspace === undefined || k.threads.list().some((other) => other.row.workspaceId === workspace.id)) return;
+    k.workspaces.remove(workspace.id);
+    await rm(workspace.path, { recursive: true, force: true });
+  };
   const workspaceId = created?.id ?? parent?.row.workspaceId ?? target?.string("id") ?? "";
   let tools: string[] | undefined;
   if (Array.isArray(listed)) {
     try {
       tools = await threadTools(k.workspaces.require(workspaceId), listed, (why) => params.invalid(why), call);
     } catch (error) {
-      // The workspace made for the thread goes with the refused call, unless someone adopted it while the check
-      // waited for its host (another thread there, its own init files' included): it is theirs now, and stays.
-      const adopted = created !== undefined && k.threads.list().some((other) => other.row.workspaceId === created.id);
-      if (created !== undefined && !adopted) {
-        k.workspaces.remove(created.id);
-        await rm(created.path, { recursive: true, force: true });
-      }
+      await rollbackWorkspace(created);
       throw error;
     }
   }
@@ -284,16 +285,11 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     try {
       await thread.start();
     } catch (error) {
-      // The thread's host never ran for it: the call leaves nothing behind (DMN-211), the folder it made included —
-      // unless someone adopted that workspace meanwhile (another thread there): it is theirs now, and stays.
+      // The thread's host never ran for it: the call leaves nothing behind (DMN-211).
       const folder = dirname(thread.sessionDir);
       k.threads.remove(thread.id);
       await rm(folder, { recursive: true, force: true });
-      const adopted = created !== undefined && k.threads.list().some((other) => other.row.workspaceId === created.id);
-      if (created !== undefined && !adopted) {
-        k.workspaces.remove(created.id);
-        await rm(created.path, { recursive: true, force: true });
-      }
+      await rollbackWorkspace(created);
       throw error;
     }
     try {

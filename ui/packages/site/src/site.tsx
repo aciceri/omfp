@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 const REPOSITORY = "https://github.com/aciceri/omfp";
 const RELEASES = `${REPOSITORY}/releases/latest`;
 const DEMO = `${REPOSITORY}/blob/master/README.md#demo`;
-/** The documentation site, built into the website's `docs/` (`ui/packages/docs`). */
+/** The documentation site, built into the website's `docs/` (`ui/packages/site/docs`). */
 const DOCS = "./docs/";
 const INSTALL = "./docs/humans/install/";
 const FIRST_RUN = "./docs/humans/first-run/";

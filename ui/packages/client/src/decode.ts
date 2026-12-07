@@ -535,7 +535,6 @@ const THREAD_STATE_FIELDS: Record<keyof ThreadState, (field: unknown) => boolean
   interactions: Array.isArray,
   presentation: isObject,
   commands: Array.isArray,
-  goal: isNullableObject,
   todo_phases: Array.isArray,
   notices: Array.isArray,
   open_file: isNullableObject,

@@ -1,7 +1,7 @@
 /** L0: the RFC 4180 parser and the cell order of `omfp:file`'s table viewer (UI-566, UI-564). */
 
 import { describe, expect, test } from "bun:test";
-import { compareCells, parseDelimited, sortedRows } from "../../src/widgets/file/csv.ts";
+import { compareCells, parseDelimited, sortedRows } from "../../../flavor/src/file-viewers/window/csv.ts";
 
 describe("parseDelimited", () => {
   // spec: UI-566

@@ -1,9 +1,10 @@
 /** Space v selects a view by fuzzy query, arrows and Enter, or its visible 1–9 hint. */
+
+import type { ShellViews } from "../sdk/shell-controls.ts";
 import { strings } from "../strings/index.ts";
-import type { ModeLineViews } from "./mode-line.tsx";
 import { Picker, usePickerSession } from "./picker.tsx";
 
-export function ViewPicker({ views }: { views: ModeLineViews }) {
+export function ViewPicker({ views }: { views: ShellViews }) {
   const [session, close] = usePickerSession(
     { id: "view.pick", title: strings.shell.commands.pickView, enabled: () => views.views.length > 0 },
     () => ({}),

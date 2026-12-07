@@ -48,6 +48,9 @@ function withSetup(edit: (setup: Action) => void): Inputs {
   return { ...repository, setup };
 }
 
+const nonblocking = (recipe: string) =>
+  `\`just ci\` runs ${recipe}, no job of ${WORKFLOW} runs it as an unconditional, failure-propagating step in the required aggregate (pull requests too)`;
+
 describe("check-workflow", () => {
   // spec: TST-112
   test("the repository's workflows pass", () => {
@@ -61,9 +64,7 @@ describe("check-workflow", () => {
         delete workflow.jobs["test-desktop"];
       }),
     );
-    expect(problems).toContain(
-      "`just ci` runs test-desktop, no job of .github/workflows/ci.yml does on every run (pull requests too)",
-    );
+    expect(problems).toContain(nonblocking("test-desktop"));
   });
 
   // spec: TST-112
@@ -73,9 +74,7 @@ describe("check-workflow", () => {
         delete workflow.jobs.package;
       }),
     );
-    expect(problems).toContain(
-      "`just ci` runs package, no job of .github/workflows/ci.yml does on every run (pull requests too)",
-    );
+    expect(problems).toContain(nonblocking("package"));
   });
 
   // spec: TST-112
@@ -132,6 +131,101 @@ describe("check-workflow", () => {
     expect(problems).toContain(
       "job required must need exactly check, test-ts, test-contract, test-e2e, test-desktop, package, mutants",
     );
+  });
+
+  // spec: TST-070, TST-118
+  test("a required recipe cannot move to a job outside the aggregate", () => {
+    const problems = check(
+      withWorkflow((workflow) => {
+        const original = job(workflow, "test-ts");
+        workflow.jobs.replacement = structuredClone(original);
+        original.steps = original.steps?.filter((step) => step.run === undefined) ?? [];
+      }),
+    );
+    expect(problems).toContain(nonblocking("test-ts"));
+  });
+
+  // spec: TST-070, TST-118
+  test("a blocking job cannot skip its recipe or allow it to fail", () => {
+    for (const edit of [
+      (workflow: Workflow) => {
+        job(workflow, "test-ts")["continue-on-error"] = "${{ true }}";
+      },
+      (workflow: Workflow) => {
+        job(workflow, "test-ts").if = "false";
+      },
+      (workflow: Workflow) => {
+        job(workflow, "test-ts").strategy = { matrix: { include: [] } };
+      },
+      (workflow: Workflow) => {
+        job(workflow, "test-ts")["runs-on"] = "macos-15";
+      },
+      (workflow: Workflow) => {
+        Object.assign(job(workflow, "test-ts").steps?.at(-1) ?? {}, {
+          if: "false",
+        });
+      },
+      (workflow: Workflow) => {
+        Object.assign(job(workflow, "test-ts").steps?.at(-1) ?? {}, {
+          "continue-on-error": true,
+        });
+      },
+      (workflow: Workflow) => {
+        Object.assign(job(workflow, "test-ts").steps?.at(-1) ?? {}, {
+          shell: "echo {0}",
+        });
+      },
+      (workflow: Workflow) => {
+        Object.assign(job(workflow, "test-ts").steps?.at(-2) ?? {}, {
+          if: "false",
+        });
+      },
+    ]) {
+      expect(check(withWorkflow(edit))).toContain(nonblocking("test-ts"));
+    }
+  });
+
+  // spec: TST-118
+  test("the aggregate cannot skip its guard or allow it to fail", () => {
+    for (const change of [{ if: "false" }, { "continue-on-error": true }, { shell: "echo {0}" }]) {
+      const problems = check(
+        withWorkflow((workflow) => {
+          Object.assign(job(workflow, "required").steps?.[0] ?? {}, change);
+        }),
+      );
+      expect(problems).toContain("job required must fail unless every blocking job succeeded");
+    }
+    const problems = check(
+      withWorkflow((workflow) => {
+        job(workflow, "required")["continue-on-error"] = true;
+      }),
+    );
+    expect(problems).toContain("job required must fail unless every blocking job succeeded");
+  });
+
+  // spec: TST-070, TST-121
+  test("the plain mutation gate cannot replace the shard command", () => {
+    const replace = (workflow: Workflow, keepMatrix: boolean) => {
+      const mutants = job(workflow, "mutants");
+      const step = mutants.steps?.find((step) => step.run?.includes("just mutants-gate-shard"));
+      if (step === undefined) throw new Error("no mutants-gate-shard step");
+      step.run = "nix develop -c just mutants-gate";
+      if (!keepMatrix) delete mutants.strategy;
+    };
+    for (const keepMatrix of [false, true]) {
+      const problems = check(withWorkflow((workflow) => replace(workflow, keepMatrix)));
+      expect(problems).toContain(nonblocking("mutants-gate"));
+      expect(problems).toContain(
+        "job mutants must run every shard of mutants-gate to its end: matrix shard 1 to n alone, fail-fast false",
+      );
+    }
+    expect(
+      check(
+        withWorkflow((workflow) => {
+          job(workflow, "mutants").strategy = { "fail-fast": false, matrix: { shard: [1, 2] } };
+        }),
+      ),
+    ).toEqual([]);
   });
 
   // spec: TST-121

@@ -46,6 +46,7 @@ import {
   useWindowState,
 } from "../sdk/index.ts";
 import { APP_VIEW, LAUNCHING } from "../sdk/launch.ts";
+import { type ShellViews, ShellViewsScope } from "../sdk/shell-controls.ts";
 import { type ShellSlotProps, ShellSlotScope } from "../sdk/shell-slot.tsx";
 import { strings } from "../strings/index.ts";
 import { useAppearance, useUserTheme } from "../theme/theme.ts";
@@ -77,7 +78,7 @@ import { InitErrors, InitLoader, useInit } from "./init.tsx";
 import { useAddWidget, widgetReferences } from "./layout.tsx";
 import { Login } from "./login.tsx";
 import { Messages } from "./messages.tsx";
-import { type ModeLineViews, useMode, WindowModeLine } from "./mode-line.tsx";
+import { useMode, WindowModeLine } from "./mode-line.tsx";
 import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
@@ -86,13 +87,13 @@ import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
 import { LEFT_OPEN, MOBILE_AREA } from "./responsive.ts";
 import {
-  Areas,
   DaemonVersion,
   HideThreadsButton,
   LEFT_COLUMN_ID,
   LeftColumnCommands,
   LeftSplitter,
   LeftStrip,
+  PhoneBar,
   ShowThreadsButton,
   SidePanelButton,
   useFrameBreakpoint,
@@ -113,10 +114,6 @@ import { WorkspaceFilePicker } from "./workspace-file-picker.tsx";
 
 /** The threads column's widget, for the `left` slot. */
 const THREADS_REFERENCE = "omfp:threads";
-/** The mode line's view tabs, for the `modeLine` slot. */
-const VIEWS_REFERENCE = "omfp:views";
-/** The phone's bar of areas, for the `phoneBar` slot. */
-const AREAS_REFERENCE = "omfp:areas";
 /** A shell slot's widget takes no props. */
 const NO_PROPS = {};
 
@@ -262,7 +259,7 @@ export function Frame({
     breakpoint !== "mobile" && view !== undefined && hasSideSlot(view.tree) ? sideKey(workspaceId, view.id) : undefined;
   const host = useHost();
   const modeViews = useMemo(
-    (): ModeLineViews => ({
+    (): ShellViews => ({
       views: views.views.map(({ id, title }) =>
         live.includes(id) ? { id, title, live: strings.shell.layout.live(title) } : { id, title },
       ),
@@ -383,9 +380,8 @@ export function Frame({
                   trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
                   phone={breakpoint === "mobile"}
                   app={app}
-                  viewTabs={modeLineSlot === VIEWS_REFERENCE}
                   slot={
-                    modeLineSlot === undefined || modeLineSlot === VIEWS_REFERENCE ? undefined : (
+                    modeLineSlot === undefined ? undefined : (
                       <ShellSlot
                         slot="modeLine"
                         reference={modeLineSlot}
@@ -398,11 +394,8 @@ export function Frame({
                 />
               </div>
             </main>
-            {breakpoint === "mobile" &&
-              phoneBarSlot !== undefined &&
-              (phoneBarSlot === AREAS_REFERENCE ? (
-                <Areas side={side} threads={left} />
-              ) : (
+            {breakpoint === "mobile" && phoneBarSlot !== undefined && (
+              <PhoneBar key={phoneBarSlot} side={side} threads={left}>
                 <ShellSlot
                   slot="phoneBar"
                   reference={phoneBarSlot}
@@ -410,7 +403,8 @@ export function Frame({
                   views={state}
                   registry={registry}
                 />
-              ))}
+              </PhoneBar>
+            )}
             {left && <LeftColumnCommands breakpoint={breakpoint} />}
             {view !== undefined && (
               <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />
@@ -526,8 +520,8 @@ function NoFlavorHint({ settings }: { settings: Settings }): ReactNode {
 
 /**
  * The mode line and the frame's `data-mode`: a mode change (focusing the composer) renders them, not the frame. While
- * the wide column is collapsed the line starts with Show threads (UI-986). The view tabs show when the `modeLine` slot
- * holds `omfp:views`; another widget there (UI-905) takes their place; the command line, which-key and the pickers stay.
+ * the wide column is collapsed the line starts with Show threads (UI-986). The `modeLine` slot receives the
+ * resolved views and may render a switcher; the command line, which-key and the pickers stay in the frame.
  */
 function FrameModeLine({
   appRef,
@@ -538,21 +532,20 @@ function FrameModeLine({
   trail,
   phone,
   app,
-  viewTabs,
   slot,
 }: {
   appRef: RefObject<HTMLDivElement | null>;
   bindings: readonly Binding[];
-  views: ModeLineViews;
+  views: ShellViews;
   whichKey: WhichKeyState;
   threadsCollapsed: boolean;
   trail: ReactNode;
   phone: boolean;
   app: boolean;
-  viewTabs: boolean;
   slot: ReactNode;
 }): ReactNode {
   const mode = useMode();
+  const { commands } = useHost();
   const [editorMode] = useWindowState(EDITOR_MODE);
   // After the frame's ref is set (a child's layout effect runs before it on mount).
   useEffect(() => {
@@ -563,15 +556,21 @@ function FrameModeLine({
       mode={mode}
       vim={mode === "insert" ? editorMode : undefined}
       bindings={bindings}
-      views={app || !viewTabs ? undefined : views}
-      lead={
-        threadsCollapsed || slot !== undefined ? (
-          <>
-            {threadsCollapsed && <ShowThreadsButton />}
+      views={
+        slot === undefined ? undefined : (
+          <ShellViewsScope
+            value={{
+              ...views,
+              visible: !app && mode !== "cmdline",
+              phone,
+              openPicker: () => commands.run("view.pick"),
+            }}
+          >
             {slot}
-          </>
-        ) : undefined
+          </ShellViewsScope>
+        )
       }
+      lead={threadsCollapsed ? <ShowThreadsButton /> : undefined}
       trail={trail}
       phone={phone}
       app={app}

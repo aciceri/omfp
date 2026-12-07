@@ -23,8 +23,8 @@
  */
 
 import { fileURLToPath } from "node:url";
+import { type Context, type FollowedThreadHandle, RpcFailure } from "@omfp/daemon/workspace";
 import type { Empty } from "@omfp/protocol";
-import { type Context, type FollowedThreadHandle, RpcFailure } from "../../../daemon/src/workspace/api.ts";
 import { LiveCall, liveErrorMessage, NO_CODEX_LOGIN } from "./call.ts";
 import { liveIdentity, liveInstructions, windowContext } from "./context.ts";
 import {

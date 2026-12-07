@@ -4,7 +4,6 @@
  * (TST-003). The session runs synchronously; only call results and `done` are promises, settled by {@link flush}.
  */
 
-import { OMP_VERSION } from "@omfp/core";
 import { type HelloResult, METHODS, type MethodName, type ParamsOf } from "@omfp/protocol";
 import {
   type CallError,
@@ -194,7 +193,7 @@ export function hello(): HelloResult {
   return {
     protocol: 1,
     daemon: "0.1.0",
-    omp: OMP_VERSION,
+    omp: "pi 1.7.0",
     warnings: [],
     widgetBase: "/widgets/test",
     fileBase: "/files/test",

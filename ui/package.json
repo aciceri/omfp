@@ -13,7 +13,7 @@
     "test:plain": "bun test packages/protocol packages/core packages/client packages/daemon packages/browser packages/otel packages/devtools packages/flavor/test/plugins packages/desktop/test/unit",
     "test:dom": "bun test --preload ./test/dom.ts packages/kit packages/app packages/site packages/flavor/test/widgets",
     "build": "bun run --cwd packages/app build",
-    "build:site": "bun run --cwd packages/site build && bun run --cwd packages/docs build"
+    "build:site": "bun run --cwd packages/site build"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",

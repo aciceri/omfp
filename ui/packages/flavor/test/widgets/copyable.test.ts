@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { SHELL_WIDGETS, shellWidgetEntry } from "../../src/layout.ts";
 import { WIDGETS, widgetEntry } from "../../src/widgets.ts";
 
 const FOLDERS = join(import.meta.dir, "../../src/widgets");
@@ -26,14 +27,15 @@ function valueImports(folder: string): { file: string; path: string }[] {
 }
 
 describe("copyable flavor widgets", () => {
-  // spec: AGT-021, AGT-012, UI-082, UI-083, UI-273, UI-290, UI-749, DMN-1219
+  // spec: AGT-021, AGT-012, UI-1264, UI-083, UI-273, UI-290, UI-749, DMN-1219
   test("every folder is a declared widget; value imports come only from react, omfp/sdk, omfp/kit and the folder", () => {
     const folders = readdirSync(FOLDERS, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort();
-    expect(Object.keys(WIDGETS).sort()).toEqual(folders);
-    for (const [name, entry] of Object.entries(WIDGETS)) expect(dirname(entry)).toBe(name);
+    const definitions = { ...SHELL_WIDGETS, ...WIDGETS };
+    expect(Object.keys(definitions).sort()).toEqual(folders);
+    for (const [name, entry] of Object.entries(definitions)) expect(dirname(entry)).toBe(name);
     const forbidden = folders
       .flatMap(valueImports)
       .filter(({ path }) => !ALLOWED.has(path) && !(path.startsWith("./") && !path.includes("..")));
@@ -45,6 +47,10 @@ describe("copyable flavor widgets", () => {
     for (const name of Object.keys(WIDGETS)) {
       // Each by the path the daemon loads it from (`widgetEntry`), as a view's `omfp:<name>` does.
       const module = (await import(widgetEntry(name))) as { default?: unknown };
+      expect([name, typeof module.default]).toEqual([name, "function"]);
+    }
+    for (const name of ["views", "areas"] as const) {
+      const module = (await import(shellWidgetEntry(name))) as { default?: unknown };
       expect([name, typeof module.default]).toEqual([name, "function"]);
     }
     expect(() => widgetEntry("nope")).toThrow("@omfp/flavor has no widget nope");

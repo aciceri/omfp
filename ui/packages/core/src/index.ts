@@ -31,9 +31,3 @@ export {
   type Widget,
 } from "./state.ts";
 export type * from "./wire.ts";
-
-/**
- * The omp release the Rust daemon spoke (`omfp_core::OMP_VERSION`); the client's tests still announce it in their
- * fake `system.hello`. Nothing in the reducer depends on it.
- */
-export const OMP_VERSION = "19.4.0";

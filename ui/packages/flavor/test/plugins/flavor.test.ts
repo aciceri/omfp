@@ -5,6 +5,7 @@ import type { Context } from "../../../daemon/src/workspace/api.ts";
 import flavor, {
   BINDINGS,
   DEFAULT_LAYOUT,
+  fileViewersPlugin,
   githubPlugin,
   gitPlugin,
   keysPlugin,
@@ -35,6 +36,7 @@ const APPLIED = new Set([
   "flavor-keys",
   "flavor-settings",
   "flavor-widgets",
+  "flavor-file-viewers",
   "flavor-web",
   "flavor-git",
   "flavor-git-roots",
@@ -55,6 +57,7 @@ function load(options?: Parameters<typeof flavor.apply>[1]) {
     keys: { bindIn: (...args: unknown[]) => declared.push(["key", ...args]) },
     settings: (...args: unknown[]) => declared.push(["settings", ...args]),
     widgets: { define: (...args: unknown[]) => declared.push(["widget", ...args]) },
+    window: { load: (...args: unknown[]) => declared.push(["window", ...args]) },
     agents: { uri: (scheme: string) => declared.push(["uri", scheme]) },
     vcs: { define: (name: string) => declared.push(["vcs", name]) },
     methods: { define: (name: string) => declared.push(["method", name]) },
@@ -74,6 +77,7 @@ describe("the flavor plugin", () => {
       ["flavor-keys", undefined],
       ["flavor-settings", undefined],
       ["flavor-widgets", {}],
+      ["flavor-file-viewers", undefined],
       ["flavor-web", {}],
       ["flavor-git", undefined],
       ["flavor-git-roots", undefined],
@@ -102,7 +106,9 @@ describe("the flavor plugin", () => {
     expect(of("key").length).toBe(BINDINGS.length);
     expect(of("key")[0]).toEqual(["threads", "j", "thread.next"]);
     expect(of("settings")).toEqual([[{ ui: UI, threads: THREADS }]]);
-    expect(of("widget")).toEqual(Object.keys(WIDGETS).map((name) => [name, widgetEntry(name)]));
+    expect(of("widget").slice(2)).toEqual(Object.keys(WIDGETS).map((name) => [name, widgetEntry(name)]));
+    expect("inject" in fileViewersPlugin).toBe(false);
+    expect(of("window")).toEqual([[expect.stringMatching(/file-viewers\/window\/index\.ts$/)]]);
     expect(of("uri")).toEqual([["https"], ["http"], ["pr"], ["issue"]]);
     expect("inject" in gitPlugin).toBe(false);
     expect(of("vcs")).toEqual([["git"]]);
@@ -117,6 +123,7 @@ describe("the flavor plugin", () => {
       git: false,
       github: false,
       readers: false,
+      fileViewers: false,
       activity: false,
       longTasks: false,
       predict: false,
@@ -129,8 +136,9 @@ describe("the flavor plugin", () => {
     expect(plugins.find(([name]) => name === "flavor-web")?.[1]).toEqual({ private: false });
     expect([of("key"), of("settings"), of("vcs"), of("method")]).toEqual([[], [], [], []]);
     expect(of("uri")).toEqual([["https"], ["http"]]);
+    expect(of("window")).toEqual([]);
     expect(of("widget").map(([name]) => name)).not.toContain("terminal");
-    expect(of("widget").length).toBe(Object.keys(WIDGETS).length - 2);
+    expect(of("widget").length).toBe(Object.keys(WIDGETS).length - 1);
     expect(of("view")).toEqual([["default", { title: "Main", layout: DEFAULT_LAYOUT }]]);
     expect(of("slot")).toEqual([
       ["left", "omfp:threads"],
@@ -141,5 +149,19 @@ describe("the flavor plugin", () => {
     // No default view, the slots kept.
     expect(load({ layout: { view: false } }).of("view")).toEqual([]);
     expect(load({ layout: false }).of("slot")).toEqual([]);
+  });
+
+  // spec: UI-1265, DMN-1219
+  test("layout owns the control widgets of its active slots, even with ready widgets disabled", () => {
+    const controls = (options?: Parameters<typeof flavor.apply>[1]) =>
+      load(options)
+        .of("widget")
+        .filter(([name]) => name === "views" || name === "areas");
+    expect(controls({ widgets: false })).toEqual([
+      ["views", expect.stringMatching(/\/widgets\/views\/index\.tsx$/)],
+      ["areas", expect.stringMatching(/\/widgets\/areas\/index\.tsx$/)],
+    ]);
+    expect(controls({ layout: { slots: { modeLine: false, phoneBar: "omfp:custom" } } })).toEqual([]);
+    expect(controls({ layout: false })).toEqual([]);
   });
 });

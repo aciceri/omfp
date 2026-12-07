@@ -121,10 +121,17 @@ function useRunEvents(): void {
   );
 }
 
-/** One banner per init file that failed (UI-263); nothing while they work. */
+/** One banner per failing init file or window module (UI-263, UI-1268). */
 export function InitErrors({ errors }: { readonly errors: readonly InitError[] }): ReactNode {
-  return errors.map(({ file, message }) => (
-    <div key={file} className="omfp-banner" data-tone="error" role="alert" data-testid="init-error" data-file={file}>
+  return errors.map(({ file, module, message }) => (
+    <div
+      key={module === undefined ? file : `${file}:${module}`}
+      className="omfp-banner"
+      data-tone="error"
+      role="alert"
+      data-testid="init-error"
+      data-file={file}
+    >
       {text.banner(text.files[file], message)}
     </div>
   ));

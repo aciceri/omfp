@@ -5,7 +5,7 @@
  * init file, pass `{ settings: false }`). A later `ctx.settings({ ui, threads })` of the user's own wins.
  */
 
-import type { Context } from "../../daemon/src/workspace/api.ts";
+import type { Context } from "@omfp/daemon/workspace";
 
 /** The look `settings` declares by default. */
 export const UI: { readonly skin: "crush"; readonly theme: "synth" } = { skin: "crush", theme: "synth" };

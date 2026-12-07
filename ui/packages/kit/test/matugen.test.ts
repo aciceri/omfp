@@ -27,12 +27,10 @@ describe("contrib/matugen", () => {
   });
 
   // spec: UI-091
-  test("the README maps every token and the config defines the custom status colors", () => {
+  test("the README points to the mapping and the config defines the custom status colors", () => {
     const readme = readFileSync(join(MATUGEN_DIR, "README.md"), "utf8");
-    const unmapped = COLOR_TOKENS.filter(
-      (token) => !readme.includes(`| \`${prop(token)}\` | \`${token.replaceAll("-", "_")}\` |`),
-    );
-    expect(unmapped).toEqual([]);
+    expect(readme).toMatch(/\]\(omfp\.css\)/);
+    expect(readme).toMatch(/\]\(config\.toml\)/);
     const config = readFileSync(join(MATUGEN_DIR, "config.toml"), "utf8");
     expect(config).toContain("[config.custom_colors]");
     expect(config).toMatch(/^success = /m);

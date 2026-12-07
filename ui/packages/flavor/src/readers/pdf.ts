@@ -6,7 +6,7 @@
  */
 
 import { readFile } from "node:fs/promises";
-import type { FileReadCall, ReaderAnswer } from "../../../daemon/src/workspace/api.ts";
+import type { FileReadCall, ReaderAnswer } from "@omfp/daemon/workspace";
 import { aborted, checkSize, deadline, numbersOf, selectorOf } from "./common.ts";
 
 /** What the PDF reader takes. */

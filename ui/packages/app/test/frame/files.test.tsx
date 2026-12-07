@@ -12,7 +12,6 @@ import {
   chooseFile,
   EDITOR_MODE,
   FILE_PICKER,
-  type KeyValueStorage,
   OPEN_FILES,
   openFile,
   SELECTED_THREAD,
@@ -25,6 +24,7 @@ import { chosenTab, decodeTabChoices, NO_TAB_CHOICES } from "../../src/vm/tab-ch
 import { FileWidget } from "../../src/widgets/file/index.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
+import { MemoryStorage } from "../support/storage.ts";
 
 afterEach(() => {
   cleanup();
@@ -69,16 +69,6 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:changes", () => <p>changes</p>],
   ["omfp:file", StubFile],
 ]);
-
-class MemoryStorage implements KeyValueStorage {
-  readonly items = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.items.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.items.set(key, value);
-  }
-}
 
 /** The tab thread `t1` selected in the `main` slot (or the floating file panel) of `viewId`, as kept in `storage`. */
 function storedTab(storage: MemoryStorage, viewId: string): string | undefined {
@@ -334,6 +324,36 @@ describe("file tabs in the main slot", () => {
     act(() => screen.getByTestId("floating-file-move").focus());
     press("Escape");
     expect(screen.queryByTestId("floating-file")).toBeNull();
+  });
+
+  // spec: UI-095, UI-365, UI-366, UI-401
+  test("floating tabs step and focus the file pane; Delete and middle click close the targeted tab", () => {
+    const test = setup({
+      manifest: { default: "plain", views: { plain: { layout: ["row", {}, "omfp:chat"] } } },
+    });
+    act(() => openFile(test.host, "a.rs"));
+    act(() => openFile(test.host, "b.rs"));
+    act(() => openFile(test.host, "c.rs"));
+    const tab = (path: string) => {
+      const found = screen.getAllByTestId("floating-file-tab").find((item) => item.dataset.file === path);
+      if (found === undefined) throw new Error(`Missing tab ${path}`);
+      return found;
+    };
+    act(() => tab("c.rs").focus());
+    press("g");
+    press("t");
+    expect(shownFile()).toMatchObject({ path: "a.rs" });
+    expect(document.activeElement?.classList.contains("omfp-view__item")).toBe(true);
+    expect(document.activeElement?.querySelector('[data-testid="stub-file"]')?.textContent).toContain("a.rs");
+    expect(screen.getAllByTestId("stub-file")).toHaveLength(3);
+
+    act(() => tab("b.rs").focus());
+    press("Delete");
+    expect(test.host.window.get(OPEN_FILES).w1?.tabs.map(({ path }) => path)).toEqual(["a.rs", "c.rs"]);
+    expect(shownFile()).toMatchObject({ path: "a.rs" });
+    expect(fireEvent.mouseDown(tab("a.rs"), { button: 1 })).toBe(false);
+    fireEvent(tab("a.rs"), new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+    expect(shownFile()).toMatchObject({ path: "c.rs" });
   });
 
   // spec: UI-115

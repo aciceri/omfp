@@ -4,6 +4,8 @@
 imports, omfp://docs/widgets), and run its default export, again whenever it changes. Before it runs again or goes
 away, the window removes everything the run registered through the API, so a run never undoes its own `command`,
 `bind`, `contextMenu`, `views.transform`, `panel` or `on`; return a cleanup function only for anything else.
+Window modules run in declaration order within each scope, with the user's scope first. For the user scope, the
+user host's declarations come first, followed by any additional entries declared only in workspace hosts.
 
 ```ts
 import type { InitApi } from "omfp/sdk";
@@ -43,9 +45,11 @@ export default function init(omfp: InitApi) {
 | `callUser(method, params?)` | A daemon-wide method the user's `init.ts` defines in the user's own host (`user.call`); the method learns this window as its `caller`. |
 | `composer(part)` | Adds to the chat composer: `{ id, Panel?, Button?, DraftButton?, holds?(threadId), subscribe?(listener) }`. `Panel` shows above a thread's composer and `Button` among its buttons (both get `{ threadId, state }`), `DraftButton` among the draft composer's (`{ disabled, ready() }`); while `holds(threadId)` is true the thread's composer gives way to the part (`holds(undefined)`: the draft is read-only). `subscribe` tells when `holds` may answer otherwise. The default flavor's live voice is one. |
 | `jobs` | The workspace's declared jobs: `list()`, `get(name)`, `error`, `run(name)`, `kill(name)`, `enable(name, enabled)`. |
+| `fileViewer(viewer)` | Adds a read-only text preview: `{ extensions, name, label, View }`. Extensions omit their dot; `View` gets `{ file, content, onError }` and can call `onError({ message, line })` to show the source at the one-based line. The last matching registration wins; the workspace's take priority over the user's. Returns its removal and removes it when the module goes away. |
 | `onCleanup(fn)` | Called before the file runs again or goes away. |
 | `host` | The window's SDK host, for anything else. |
 
-A layout node is checked like a declared view's: an invalid one throws. Any failure — a compile error, a throw or a
-rejected promise of the run, a cleanup, a transform, a command or a listener — shows in a banner naming the file; the
-window keeps working without it, and the next clean run removes the banner. `windows.state` reports these errors.
+A layout node is checked like a declared view's: an invalid one throws. If a module does not compile or import, or its
+setup throws or rejects, the window names it in a banner and removes any registrations that it made through the API.
+Other modules keep working. Cleanup, transform, command and listener errors also show in a banner; the next clean run
+removes it. `windows.state` reports these errors.

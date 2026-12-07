@@ -113,7 +113,6 @@ describe("omfp:tree", () => {
     expect(test.client.callsTo("threads.fork").map((call) => call.params)).toEqual([
       { threadId: THREAD, entryId: "a1" },
     ]);
-    expect(test.client.callsTo("thread.fork")).toEqual([]);
     await waitFor(() => expect(test.host.window.get(SELECTED_THREAD)).toBe("01F"));
     expect(test.host.window.get(SUCCESSES).map((success) => success.text)).toEqual([
       "Forked into \u201c01T (fork)\u201d",

@@ -6,14 +6,22 @@ import type { FileContent } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Markdown } from "omfp/kit";
+import fileViewers from "../../../flavor/src/file-viewers/window/index.ts";
+import { FileImage } from "../../../flavor/src/file-viewers/window/markdown.tsx";
 import { type FilePoll, OPEN_FILES, SELECTED_THREAD, SUCCESSES } from "../../src/sdk/index.ts";
+import { WidgetBoundary } from "../../src/view/slot.tsx";
 import { FileWidget } from "../../src/widgets/file/index.ts";
-import { FileImage } from "../../src/widgets/file/markdown.tsx";
-import { viewerOf } from "../../src/widgets/file/viewers.tsx";
 import { folder, thread, workspace } from "../support/fixtures.ts";
 import { FakeClient, renderWithHost, testHost } from "../support/host.tsx";
 
-afterEach(cleanup);
+let afterFile: (() => Promise<void>) | undefined;
+async function closeFile(): Promise<void> {
+  const dispose = afterFile;
+  afterFile = undefined;
+  await dispose?.();
+  cleanup();
+}
+afterEach(closeFile);
 
 /** A poll that never runs: these tests read each file once. */
 const NO_POLL: FilePoll = () => () => undefined;
@@ -34,17 +42,30 @@ function text(path: string, content: string, extra: Partial<FileContent> = {}): 
 }
 
 /** `omfp:file` showing `path`, which holds `content` on disk (in the repository `fe`). */
-function setup(path: string, content: string, extra: Partial<FileContent> = {}) {
-  const base = testHost(new FakeClient(), { filePoll: NO_POLL });
+async function setup(path: string, content: string, extra: Partial<FileContent> = {}, loadViewers = true) {
+  const base = testHost(new FakeClient(), {
+    filePoll: NO_POLL,
+    importer: async () => ({ default: fileViewers }),
+  });
+  if (loadViewers) await base.host.init.load("user", "/file-viewers");
   base.host.window.set(SELECTED_THREAD, "t1");
   base.client.answers.set("workspaces.read_file", () => text(path, content, extra));
-  const test = renderWithHost(<FileWidget path={path} />, base);
+  const test = renderWithHost(
+    <WidgetBoundary reference="omfp:file">
+      <FileWidget path={path} />
+    </WidgetBoundary>,
+    base,
+  );
   test.client.connected();
   test.client.index({
     workspaces: [workspace("w1", [folder("w1", "fe")])],
     threads: [thread("t1", "one", "w1")],
   });
   test.flush();
+  afterFile = async () => {
+    test.view.unmount();
+    await test.host.init.load("user", undefined);
+  };
   return { ...test, user: userEvent.setup() };
 }
 
@@ -58,13 +79,79 @@ async function editorText(): Promise<string> {
   return shown;
 }
 
+let brokenPreview = true;
+function FlakyPreview() {
+  if (brokenPreview) throw new Error("preview crashed");
+  return <p>Recovered preview</p>;
+}
+
+function ReplacementPreview() {
+  return <p>Replacement preview</p>;
+}
+
+// spec: UI-1267
+test("a throwing contribution falls back to editable source and can recover in the same file tab", async () => {
+  const { host, user } = await setup("notes.log", "log source", {}, false);
+  brokenPreview = true;
+  const viewer = { extensions: ["log"], name: "log", label: "Preview", View: FlakyPreview };
+  let remove = () => {};
+  act(() => {
+    remove = host.fileViewers.add(viewer, undefined);
+  });
+  expect((await screen.findByTestId("file-viewer-error")).textContent).toContain("preview crashed");
+  expect(await editorText()).toBe("log source");
+  await user.click(screen.getByTestId("file-edit"));
+  expect(screen.getByTestId("file-editor").dataset.mode).toBe("edit");
+  await user.click(screen.getByTestId("file-done"));
+  expect(screen.getByTestId("file-view-toggle").getAttribute("aria-pressed")).toBe("false");
+
+  brokenPreview = false;
+  await user.click(screen.getByTestId("file-view-toggle"));
+  expect((await screen.findByTestId("file-viewer")).textContent).toBe("Recovered preview");
+
+  // A new registration of the same kind gets its own failure state.
+  brokenPreview = true;
+  act(() => {
+    remove();
+    remove = host.fileViewers.add(viewer, undefined);
+  });
+  await screen.findByTestId("file-viewer-error");
+  let removeReplacement = () => {};
+  act(() => {
+    removeReplacement = host.fileViewers.add({ ...viewer, View: ReplacementPreview }, undefined);
+  });
+  expect((await screen.findByTestId("file-viewer")).textContent).toBe("Replacement preview");
+  expect(screen.queryAllByTestId("file-viewer-error")).toHaveLength(0);
+
+  // The earlier viewer also gets a fresh attempt when it becomes active again.
+  brokenPreview = false;
+  act(removeReplacement);
+  expect((await screen.findByTestId("file-viewer")).textContent).toBe("Recovered preview");
+  act(remove);
+});
+
 const README =
   "# Guide\n\nRead [the next part](next.md#L3) and [the root](../README.md).\n\n<script>window.pwned = 1</script>\n";
+
+// spec: UI-1266
+test("without a viewer contribution, known text formats open as editable source and offer no preview toggle", async () => {
+  for (const [path, content] of [
+    ["guide.md", README],
+    ["data.csv", "name,value\na,1"],
+    ["data.yaml", "a: 1"],
+  ] as const) {
+    await setup(path, content, {}, false);
+    expect(await editorText()).toBe(content);
+    expect(screen.queryAllByTestId("file-view-toggle").length).toBe(0);
+    expect(screen.getAllByTestId("file-edit").length).toBe(1);
+    await closeFile();
+  }
+});
 
 describe("Markdown preview", () => {
   // spec: UI-560
   test("Markdown files read-only show the preview; the toggle shows the source and back; other files have none", async () => {
-    const test = setup("fe/docs/guide.md", README);
+    const test = await setup("fe/docs/guide.md", README);
     const preview = await screen.findByTestId("file-viewer");
     expect(preview.dataset.viewer).toBe("markdown");
     expect(preview.querySelector("h1")?.textContent).toBe("Guide");
@@ -79,20 +166,20 @@ describe("Markdown preview", () => {
     expect(screen.getByTestId("file-view-toggle").getAttribute("aria-pressed")).toBe("false");
     await test.user.click(screen.getByTestId("file-view-toggle"));
     expect((await screen.findByTestId("file-viewer")).dataset.viewer).toBe("markdown");
-    cleanup();
+    await closeFile();
     for (const path of ["notes.markdown", "page.mdx", "README.MD"]) {
-      setup(path, "# Title\n");
+      await setup(path, "# Title\n");
       expect([path, (await screen.findByTestId("file-viewer")).dataset.viewer]).toEqual([path, "markdown"]);
-      cleanup();
+      await closeFile();
     }
-    setup("src/lib.rs", "fn one() {}\n");
+    await setup("src/lib.rs", "fn one() {}\n");
     expect(await editorText()).toBe("fn one() {}\n");
     expect(screen.queryAllByTestId("file-view-toggle").length).toBe(0);
   });
 
   // spec: UI-560
   test("editing shows the source and Done the preview again; the diff takes the preview's place while it is on", async () => {
-    const test = setup("fe/docs/guide.md", README);
+    const test = await setup("fe/docs/guide.md", README);
     await screen.findByTestId("file-viewer");
     await test.user.click(screen.getByTestId("file-edit"));
     expect(await editorText()).toBe(README);
@@ -112,7 +199,7 @@ describe("Markdown preview", () => {
 
   // spec: UI-561
   test("relative links open the file they name relative to the Markdown file's folder", async () => {
-    const test = setup("fe/docs/guide.md", README);
+    const test = await setup("fe/docs/guide.md", README);
     await screen.findByTestId("file-viewer");
     const links = screen.getAllByTestId("path-link");
     expect(links.map((link) => link.dataset.omfpPath)).toEqual(["fe/docs/next.md", "fe/README.md"]);
@@ -124,7 +211,7 @@ describe("Markdown preview", () => {
 
   // spec: UI-562
   test("relative images load from the SDK's file URL, resolved against the Markdown file's folder", async () => {
-    setup("fe/docs/guide.md", "![the chart](img/chart.png)\n\n![remote](https://example.com/r.png)\n");
+    await setup("fe/docs/guide.md", "![the chart](img/chart.png)\n\n![remote](https://example.com/r.png)\n");
     const preview = await screen.findByTestId("file-viewer");
     expect(screen.queryAllByTestId("file-image-alt").length).toBe(0);
     const sources = [...preview.querySelectorAll("img")].map((img) => img.getAttribute("src") ?? "");
@@ -154,25 +241,24 @@ describe("Markdown preview", () => {
   });
 
   // spec: UI-560, UI-563, UI-567
-  test("the viewer is chosen by the file's extension, case aside", () => {
-    const paths = ["a.md", "b/c.MARKDOWN", "d.mdx", "e.rs", "md", "f.md.bak", "g.csv", "h.Tsv", "csv"];
-    expect(paths.map((path) => viewerOf(path)?.name)).toEqual([
-      "markdown",
-      "markdown",
-      "markdown",
-      undefined,
-      undefined,
-      undefined,
-      "table",
-      "table",
-      undefined,
-    ]);
-    expect(["a.json", "b.JSONC", "c.yaml", "d.yml"].map((path) => viewerOf(path)?.name)).toEqual([
-      "tree",
-      "tree",
-      "tree",
-      "tree",
-    ]);
+  test("the contributed viewer is chosen by extension, case aside, not by a bare name or an earlier suffix", async () => {
+    for (const [path, content, viewer] of [
+      ["f.md.bak", "# Source", undefined],
+      ["md", "# Source", undefined],
+      [".md", "# Source", undefined],
+      ["g.constructor", "# Source", undefined],
+      ["jsonc", "{}", undefined],
+      ["b.JSONC", "{}", "tree"],
+    ] as const) {
+      await setup(path, content);
+      if (viewer === undefined) {
+        expect(await editorText()).toBe(content);
+        expect(screen.queryAllByTestId("file-view-toggle").length).toBe(0);
+      } else {
+        expect((await screen.findByTestId("file-viewer")).dataset.viewer).toBe(viewer);
+      }
+      await closeFile();
+    }
   });
 });
 
@@ -206,7 +292,7 @@ describe("table viewer", () => {
 
   // spec: UI-563, UI-566
   test("CSV and TSV files show as a table under their first record; the toggle shows the source", async () => {
-    const test = setup("fe/data/sizes.csv", CSV);
+    const test = await setup("fe/data/sizes.csv", CSV);
     const viewer = await screen.findByTestId("file-viewer");
     expect(viewer.dataset.viewer).toBe("table");
     expect([...viewer.querySelectorAll("thead th")].map((cell) => cell.textContent)).toEqual(["name", "size", "note"]);
@@ -220,15 +306,15 @@ describe("table viewer", () => {
     expect([toggle.textContent, toggle.getAttribute("aria-pressed")]).toEqual(["Table", "true"]);
     await test.user.click(toggle);
     expect((await editorText()).split("\n")[0]).toBe("name,size,note");
-    cleanup();
-    setup("fe/data/sizes.TSV", "a\tb\n1\t2\n");
+    await closeFile();
+    await setup("fe/data/sizes.TSV", "a\tb\n1\t2\n");
     await screen.findByTestId("file-viewer");
     expect(bodyRows()).toEqual([["1", "2"]]);
   });
 
   // spec: UI-564
   test("a click on a header sorts by its column, numbers by value, ascending then descending", async () => {
-    const test = setup("fe/data/sizes.csv", CSV);
+    const test = await setup("fe/data/sizes.csv", CSV);
     await screen.findByTestId("file-viewer");
     const header = () => screen.getAllByTestId("file-table-sort")[1] ?? document.body;
     const sorted = () => screen.getByTestId("file-table").querySelectorAll("th")[1]?.getAttribute("aria-sort");
@@ -246,7 +332,7 @@ describe("table viewer", () => {
   // spec: UI-565
   test("only the rows in view are rendered; a file the daemon cut says so and drops its incomplete last row", async () => {
     const rows = Array.from({ length: 5000 }, (_, index) => `row ${index},${index}`);
-    setup("big.csv", `name,n\n${rows.join("\n")}\n`);
+    await setup("big.csv", `name,n\n${rows.join("\n")}\n`);
     await screen.findByTestId("file-viewer");
     expect(screen.getByTestId("file-table-summary").textContent).toBe("5000 rows, 2 columns");
     const rendered = bodyRows().length;
@@ -262,8 +348,8 @@ describe("table viewer", () => {
     await waitFor(() => expect(bodyRows().some((row) => row[0] === "row 3000")).toBe(true));
     expect(bodyRows().some((row) => row[0] === "row 0")).toBe(false);
     expect(bodyRows().length).toBeLessThan(100);
-    cleanup();
-    setup("cut.csv", 'name,n\na,1\nb,"2', { truncated: true, size: 4 * 1024 * 1024 });
+    await closeFile();
+    await setup("cut.csv", 'name,n\na,1\nb,"2', { truncated: true, size: 4 * 1024 * 1024 });
     await screen.findByTestId("file-viewer");
     expect(bodyRows()).toEqual([["a", "1"]]);
     expect(screen.getByTestId("file-table-summary").textContent).toBe(
@@ -304,7 +390,7 @@ const PACKAGE = '{"name": "omfp", "version": 1.10, "private": true, "files": ["a
 describe("tree viewer", () => {
   // spec: UI-567
   test("JSON shows as a tree: the root open, keys with their types and counts, containers opened on click", async () => {
-    const test = setup("fe/package.json", PACKAGE);
+    const test = await setup("fe/package.json", PACKAGE);
     expect((await screen.findByTestId("file-viewer")).dataset.viewer).toBe("tree");
     expect(nodes()).toEqual([
       ". object 6 keys",
@@ -331,7 +417,7 @@ describe("tree viewer", () => {
 
   // spec: UI-568
   test("each node copies its path or its value, with a success toast", async () => {
-    const test = setup("fe/package.json", PACKAGE);
+    const test = await setup("fe/package.json", PACKAGE);
     await screen.findByTestId("file-viewer");
     await test.user.click(control('.["odd key"]', "file-tree-copy-path"));
     expect(await navigator.clipboard.readText()).toBe('.["odd key"]');
@@ -353,20 +439,20 @@ describe("tree viewer", () => {
 
   // spec: UI-567, UI-570
   test("JSONC takes comments and trailing commas; YAML shows its documents", async () => {
-    setup("fe/tsconfig.json", '{\n  // strict\n  "compilerOptions": { "strict": true, },\n}\n');
+    await setup("fe/tsconfig.json", '{\n  // strict\n  "compilerOptions": { "strict": true, },\n}\n');
     await screen.findByTestId("file-viewer");
     expect(nodes()).toEqual([". object 1 key", ".compilerOptions object 1 key"]);
-    cleanup();
-    setup("fe/ci.yml", "on: push\njobs:\n  test:\n    steps: [a, b]\n");
+    await closeFile();
+    await setup("fe/ci.yml", "on: push\njobs:\n  test:\n    steps: [a, b]\n");
     await waitFor(() => expect(nodes()).toEqual([". object 2 keys", ".on string string", ".jobs object 1 key"]));
-    cleanup();
-    setup("fe/k8s.yaml", "kind: A\n---\nkind: B\n");
+    await closeFile();
+    await setup("fe/k8s.yaml", "kind: A\n---\nkind: B\n");
     await waitFor(() => expect(nodes()).toEqual([". array 2 documents", ".[0] object 1 key", ".[1] object 1 key"]));
   });
 
   // spec: UI-569
   test("an invalid file says where it fails and shows its source instead; the toggle tries again", async () => {
-    const test = setup("fe/data.json", '{\n  "a": 1,\n  "b" 2\n}\n');
+    const test = await setup("fe/data.json", '{\n  "a": 1,\n  "b" 2\n}\n');
     const error = await screen.findByTestId("file-viewer-error");
     expect(error.textContent).toBe("Cannot show this file as a tree: Expected `:` (line 3, column 7).");
     expect((await editorText()).split("\n")[2]).toBe('  "b" 2');
@@ -375,8 +461,8 @@ describe("tree viewer", () => {
     // The toggle tries again, and fails again.
     await test.user.click(screen.getByTestId("file-view-toggle"));
     expect((await screen.findByTestId("file-viewer-error")).textContent).toContain("line 3, column 7");
-    cleanup();
-    setup("fe/ci.yaml", "a: [1, 2\nb: 3\n");
+    await closeFile();
+    await setup("fe/ci.yaml", "a: [1, 2\nb: 3\n");
     expect((await screen.findByTestId("file-viewer-error")).textContent).toMatch(/\(line \d+, column \d+\)\.$/);
   });
 });

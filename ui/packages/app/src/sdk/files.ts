@@ -1,15 +1,11 @@
 /**
- * Files in the SDK (AGT-027, UI-110..117): `useFile` reads a workspace file through the daemon and follows its changes,
- * `useFileUrl` gives the URL of its raw bytes (UI-540), `useOpenFile` opens one in a file tab of the view's `main` slot
- * (or the frame's floating panel), `useMissingFile` finds the file a path that does not exist names
- * (`workspaces.find_file`, DMN-1472), and the window keys the file tabs, the floating panel, the file picker and the
- * mode line read.
+ * Window-local opened file tabs, floating panels, and the missing-file picker (AGT-027, UI-115, UI-117).
+ * File data hooks and the poll timer are implemented separately and re-exported here.
  */
 
-import { CallError } from "@omfp/client";
 import type { VimMode } from "@omfp/kit";
-import type { FileCandidate, FileCandidates, FileContent } from "@omfp/protocol";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { FileCandidate } from "@omfp/protocol";
+import { useEffect, useMemo, useState } from "react";
 import { strings } from "../strings/index.ts";
 import { MAIN_SLOT } from "../view/layout.ts";
 import {
@@ -31,15 +27,26 @@ import {
   workspaceTabPath,
 } from "../vm/files.ts";
 import { replaceTab } from "../vm/tab-choices.ts";
-import { currentWorkspaceId, errorMessage, reportError, useCurrentWorkspaceId } from "./actions.ts";
-import { useChangeRuns } from "./change-runs.ts";
-import { useCall, useSnapshot, useWindowState } from "./hooks.ts";
+import { currentWorkspaceId, reportError } from "./actions.ts";
+import { useSnapshot, useWindowState } from "./hooks.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
 import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES } from "./keys.ts";
-import { type ResultCache, resultKey } from "./results.ts";
 import { chosenTabOf, selectTab, useChosenTab } from "./tab-choices.ts";
-import { WidgetScope } from "./widget.ts";
 import { type WindowKey, windowKey } from "./window-store.ts";
+
+export {
+  errorCode,
+  type FileLoadStatus,
+  type FileState,
+  type FoundFiles,
+  fileUrl,
+  type SaveResult,
+  useFile,
+  useFileUrl,
+  useFileViewer,
+  useFindFile,
+} from "./file-data.ts";
+export { FILE_POLL_MS, type FilePoll, intervalPoll } from "./file-poll.ts";
 
 /**
  * The open file tabs of every workspace in this window, with the widget tabs reveals opened in the `main` slot, kept
@@ -78,17 +85,6 @@ export const FILE_PICKER = windowKey<FilePicker | undefined>("filePicker", undef
 
 /** vim's mode while a file editor has the focus, for the mode line (UI-112); `undefined` otherwise. */
 export const EDITOR_MODE = windowKey<VimMode | undefined>("editorMode", undefined);
-
-/** How often an open file is checked for changes (UI-110). */
-export const FILE_POLL_MS = 2000;
-
-/** Runs `check` periodically until the returned function is called; the host's default is every 2 s. */
-export type FilePoll = (check: () => void) => () => void;
-
-export const intervalPoll: FilePoll = (check) => {
-  const timer = setInterval(check, FILE_POLL_MS);
-  return () => clearInterval(timer);
-};
 
 /** Opens `path` in this window's current workspace, or in `options.workspaceId`'s (UI-115); without a workspace it
  * reports why. A path inside the workspace folder opens as its workspace-relative path, so every spelling of a file
@@ -226,60 +222,6 @@ export async function findMissingFile(
   return "choosing";
 }
 
-/** The latest answer of {@link useFindFile}: what `workspaces.find_file` found for `query`, or why it failed. */
-export interface FoundFiles {
-  readonly workspaceId: string;
-  readonly query: string;
-  readonly result: FileCandidates | undefined;
-  readonly error: string | undefined;
-}
-
-/**
- * The files of workspace `workspaceId` that `workspaces.find_file { fuzzy: true }` (DMN-1472, UI-731) finds for `query`,
- * those the tool cards of thread `threadId` name first: the latest answer, which may be for an earlier query or
- * workspace. Nothing is asked without a workspace or a query; `delay` (stable across renders) schedules each request
- * and returns its cancel. An answer arriving after the query, workspace or thread changed is dropped.
- */
-export function useFindFile(
-  workspaceId: string | undefined,
-  threadId: string | undefined,
-  query: string | undefined,
-  delay?: (ask: () => void) => () => void,
-): FoundFiles | undefined {
-  const host = useHost();
-  const [found, setFound] = useState<FoundFiles>();
-  useEffect(() => {
-    if (workspaceId === undefined || query === undefined) {
-      return undefined;
-    }
-    let live = true;
-    const ask = () => {
-      host.client
-        .call("workspaces.find_file", {
-          workspaceId,
-          query,
-          fuzzy: true,
-          ...(threadId === undefined ? {} : { threadId }),
-        })
-        .then(
-          (result) => {
-            if (live) setFound({ workspaceId, query, result, error: undefined });
-          },
-          (error: unknown) => {
-            if (live) setFound({ workspaceId, query, result: undefined, error: errorMessage(error) });
-          },
-        );
-    };
-    const cancel = delay?.(ask);
-    if (delay === undefined) ask();
-    return () => {
-      live = false;
-      cancel?.();
-    };
-  }, [host, delay, workspaceId, threadId, query]);
-  return found;
-}
-
 /**
  * Opens `chosen` in place of the tab of `path` (UI-117), closing the picker: the threads that selected `path`'s tab
  * select `chosen`'s (UI-372), whichever thread is shown when the lookup answers. Without a tab of `path`, `chosen`
@@ -414,211 +356,4 @@ export function useFileTabs(workspaceId: string | undefined): FileTabsState {
     }),
     [host, tabs, active, select, workspaceId],
   );
-}
-
-export type FileLoadStatus = "loading" | "ready" | "missing" | "error";
-
-/** The outcome of {@link FileState.save}. */
-export type SaveResult =
-  | { readonly ok: true; readonly file: FileContent }
-  /** `conflict`: the file no longer has the expected hash (DMN-090); nothing was written. */
-  | { readonly ok: false; readonly conflict: boolean; readonly error: string };
-
-export interface FileState {
-  readonly status: FileLoadStatus;
-  /** The latest version read (`undefined` while loading, missing or failed). */
-  readonly file: FileContent | undefined;
-  readonly error: string | undefined;
-  /** The first read since the widget mounted (or the path changed) is on its way: `file`, when `status` is `ready`,
-   * is the window's last copy, read by an earlier mount (UI-392). */
-  readonly refreshing: boolean;
-  /** Reads the file again now, base text included. */
-  reload(): void;
-  /** Writes `content` if the file still has `expectedHash` (default: the hash of `file`). */
-  save(content: string, expectedHash?: string): Promise<SaveResult>;
-}
-
-/** The daemon's error code of a failed call (`not_found`, `conflict`, …); `undefined` for other failures. */
-export function errorCode(error: unknown): string | undefined {
-  return error instanceof CallError && error.failure.kind === "daemon" ? error.failure.error.code : undefined;
-}
-
-interface Loaded {
-  /** The file's cache key ({@link resultKey}): the workspace, widget and path the state is of. */
-  readonly key: string;
-  readonly status: FileLoadStatus;
-  readonly file: FileContent | undefined;
-  readonly error: string | undefined;
-  readonly refreshing: boolean;
-}
-
-/** What a mount shows before its first read answers: the window's last copy of the file, else `loading`. */
-function startOf(results: ResultCache, key: string): Loaded {
-  const cached = results.get(key)?.value as FileContent | undefined;
-  return cached === undefined
-    ? { key, status: "loading", file: undefined, error: undefined, refreshing: true }
-    : { key, status: "ready", file: cached, error: undefined, refreshing: true };
-}
-
-/**
- * A file of the current workspace (`workspaces.read_file`, DMN-1471), or, by an absolute path, a file outside its folder,
- * read-only (`file.outside`, DMN-310). With `follow` (the default) it is checked again by the host's poll (`knownHash`,
- * so an unchanged file costs no transfer; `knownBaseHash` for a file in a repository, so a commit made anywhere
- * refreshes its base text) and read again whenever an `edit`, `write` or `bash` run of the selected thread ends.
- * Until the first read answers, the window's last copy read by the same widget instance shows, `refreshing` (UI-392).
- */
-export function useFile(path: string, { follow = true }: { readonly follow?: boolean } = {}): FileState {
-  const host = useHost();
-  const call = useCall();
-  const workspaceId = useCurrentWorkspaceId();
-  const key = resultKey(useContext(WidgetScope), "workspaces.read_file", `${workspaceId ?? ""}\u0000${path}`);
-  const [loaded, setLoaded] = useState<Loaded>(() => startOf(host.results, key));
-  const current = useRef<FileContent | undefined>(undefined);
-  /** The key {@link current} belongs to. */
-  const currentKey = useRef<string | undefined>(undefined);
-  // Results of an older path or workspace are dropped.
-  const generation = useRef(0);
-  const read = useCallback(
-    async (check: boolean) => {
-      const asked = generation.current;
-      if (workspaceId === undefined) {
-        setLoaded({
-          key,
-          status: "error",
-          file: undefined,
-          error: strings.shell.files.noWorkspace(path),
-          refreshing: false,
-        });
-        return;
-      }
-      const known = check ? current.current : undefined;
-      try {
-        const file = await call("workspaces.read_file", {
-          workspaceId,
-          path,
-          ...(known === undefined ? {} : { knownHash: known.hash }),
-          ...(known?.root == null ? {} : { knownBaseHash: known.baseHash ?? "" }),
-        });
-        if (asked !== generation.current || file.unchanged === true) {
-          return;
-        }
-        current.current = file;
-        host.results.set(key, file);
-        setLoaded({ key, status: "ready", file, error: undefined, refreshing: false });
-      } catch (error) {
-        if (asked !== generation.current) {
-          return;
-        }
-        if (errorCode(error) === "not_found") {
-          current.current = undefined;
-          host.results.delete(key);
-          setLoaded({ key, status: "missing", file: undefined, error: errorMessage(error), refreshing: false });
-        } else if (!check) {
-          setLoaded({ key, status: "error", file: current.current, error: errorMessage(error), refreshing: false });
-        }
-      }
-    },
-    [call, host, key, workspaceId, path],
-  );
-
-  // On mount, a new path or workspace, and when a hidden view shows again (UI-390): read, showing meanwhile what was
-  // shown (the same file) or the window's last copy (another one).
-  useEffect(() => {
-    generation.current++;
-    if (currentKey.current !== key) {
-      currentKey.current = key;
-      current.current = host.results.get(key)?.value as FileContent | undefined;
-    }
-    setLoaded((previous) =>
-      previous.key !== key
-        ? startOf(host.results, key)
-        : previous.refreshing
-          ? previous
-          : { ...previous, refreshing: true },
-    );
-    void read(false);
-  }, [host, key, read]);
-
-  useEffect(() => (follow ? host.filePoll(() => void read(true)) : undefined), [host, follow, read]);
-
-  // The end of a run that may have changed files (an agent's edit, a commit): read again, base text included.
-  const runs = useChangeRuns(follow);
-  const seenRuns = useRef(runs);
-  useEffect(() => {
-    if (runs !== seenRuns.current) {
-      seenRuns.current = runs;
-      void read(false);
-    }
-  }, [runs, read]);
-
-  const save = useCallback(
-    async (content: string, expectedHash?: string): Promise<SaveResult> => {
-      const file = current.current;
-      if (workspaceId === undefined || file === undefined) {
-        return { ok: false, conflict: false, error: strings.shell.file.loading };
-      }
-      try {
-        const written = await call("workspaces.write_file", {
-          workspaceId,
-          path: file.path,
-          content,
-          expectedHash: expectedHash ?? file.hash,
-        });
-        const saved: FileContent = {
-          ...file,
-          content,
-          hash: written.hash,
-          size: written.size,
-          unchanged: false,
-          truncated: false,
-        };
-        current.current = saved;
-        host.results.set(key, saved);
-        setLoaded({ key, status: "ready", file: saved, error: undefined, refreshing: false });
-        return { ok: true, file: saved };
-      } catch (error) {
-        return { ok: false, conflict: errorCode(error) === "conflict", error: errorMessage(error) };
-      }
-    },
-    [call, host, key, workspaceId],
-  );
-
-  return useMemo(() => {
-    const { status, file, error, refreshing } = loaded;
-    return { status, file, error, refreshing, reload: () => void read(false), save };
-  }, [loaded, read, save]);
-}
-
-/**
- * The URL of the raw bytes of `path` in workspace `workspaceId` (DMN-250): `<fileBase>/<workspaceId>/<path>`, each
- * path segment percent-encoded and the slashes kept, so an absolute path keeps its leading one.
- */
-export function fileUrl(fileBase: string, workspaceId: string, path: string): string {
-  const encoded = path.split("/").map(encodeURIComponent).join("/");
-  return `${fileBase}/${encodeURIComponent(workspaceId)}/${encoded}`;
-}
-
-/** The `fileBase` of the latest `system.hello` (PRT-150), kept while reconnecting. */
-function useFileBase(): string | undefined {
-  const current = useSnapshot((snapshot) =>
-    snapshot.connection.kind === "connected" ? snapshot.connection.hello.fileBase : undefined,
-  );
-  const latest = useRef(current);
-  if (current !== undefined) {
-    latest.current = current;
-  }
-  return latest.current;
-}
-
-/**
- * The URL of the raw bytes of a file of the current workspace (UI-540, DMN-250), for `<video>`, `<audio>`, `<img>` or
- * `fetch`: `path` as `useFile` takes it (an absolute path outside the workspace folder too, DMN-314), served with its
- * type, byte ranges and cache validators. `undefined` without
- * a current workspace or before the first `system.hello`. The URL carries a secret of this daemon's run instead of
- * the token, so it works where no header can be set; keep it inside the window.
- */
-export function useFileUrl(path: string): string | undefined {
-  const workspaceId = useCurrentWorkspaceId();
-  const base = useFileBase();
-  return base === undefined || workspaceId === undefined || path === "" ? undefined : fileUrl(base, workspaceId, path);
 }

@@ -51,25 +51,6 @@
     font-family: var(--omfp-font-code);
   }
 
-  /* styles.css: the tree viewer's disclosure is the kit's plain chevron. */
-  :root[data-skin="boring"] button.omfp-file__key::before {
-    content: "";
-    display: inline-block;
-    box-sizing: border-box;
-    inline-size: calc(var(--omfp-ic-sm) * 0.45);
-    block-size: calc(var(--omfp-ic-sm) * 0.45);
-    margin-inline-end: var(--omfp-s2);
-    border: solid currentColor;
-    border-width: 0 calc(var(--omfp-bw) * 1.5) calc(var(--omfp-bw) * 1.5) 0;
-    vertical-align: middle;
-    transform: rotate(-45deg);
-  }
-
-  :root[data-skin="boring"] button.omfp-file__key[aria-expanded="true"]::before {
-    content: "";
-    transform: rotate(45deg);
-  }
-
   /* widgets/chat/chat.css: the composer's live intent and a live thinking label are plain text, no shimmer. */
   :root[data-skin="boring"]
     :is(.omfp-composer__activity-label, .omfp-reasoning[data-live="true"] .omfp-reasoning__label) {

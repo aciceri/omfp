@@ -425,11 +425,10 @@
   }
 
   /* Code in a section is flat, like the kit's code right in a card's body: the card's border and labelled rules
-     frame it (UI-187); so are an `ast_grep` match's and an `lsp` location's source (UI-916, UI-919). */
+     frame it (UI-187); so is an `ast_grep` match's source (UI-916). */
   .omfp-tool-card__section > .omfp-code--block,
   .omfp-bounded__body > .omfp-code--block,
-  .omfp-tool-card__matches .omfp-code--block,
-  .omfp-tool-card__locations .omfp-code--block {
+  .omfp-tool-card__matches .omfp-code--block {
     padding: var(--omfp-s1) 0;
     border: 0;
     border-radius: 0;
@@ -523,11 +522,7 @@
   .omfp-tool-card__links,
   .omfp-tool-card__agents,
   .omfp-tool-card__nested,
-  .omfp-tool-card__matches,
-  .omfp-tool-card__diagnostics,
-  .omfp-tool-card__locations,
-  .omfp-tool-card__symbols,
-  .omfp-tool-card__actions {
+  .omfp-tool-card__matches {
     display: flex;
     flex-direction: column;
     gap: var(--omfp-s1);
@@ -537,17 +532,13 @@
   }
 
   /* A file: its row (path, count or note), then an `ast_grep`'s matches or an `ast_edit`'s diff (UI-916, UI-917). */
-  .omfp-tool-card__files li,
-  .omfp-tool-card__locations li {
+  .omfp-tool-card__files li {
     display: flex;
     flex-direction: column;
     gap: var(--omfp-s1);
   }
 
-  .omfp-tool-card__file,
-  .omfp-tool-card__diagnostics li,
-  .omfp-tool-card__symbols li,
-  .omfp-tool-card__actions li {
+  .omfp-tool-card__file {
     display: flex;
     flex-wrap: wrap;
     gap: var(--omfp-s2);
@@ -568,12 +559,6 @@
 
   .omfp-tool-card__captures {
     grid-column: 2;
-  }
-
-  .omfp-tool-card__message {
-    min-inline-size: 0;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   .omfp-tool-card__links li {

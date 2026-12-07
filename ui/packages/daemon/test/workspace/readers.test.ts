@@ -180,6 +180,19 @@ describe("the workspace host's reads", () => {
     await expect(read("r2", { selector: "x" })).rejects.toThrow("reading /w/a.memo:x was cancelled");
     expect(started).toBe(1);
   });
+
+  // spec: DMN-1244
+  test("early cancels are consumed by a valid read and the oldest fall out first", async () => {
+    const { reader, read } = host({ name: "memo", description: "", extensions: [".memo"], read: () => "text" });
+    for (let id = 0; id < 256; id++) reader.cancel({ readId: String(id) });
+    reader.cancel({ readId: "0" }); // A duplicate cancel does not refresh its position.
+    reader.cancel({ readId: "256" });
+    expect((await read("0")).text).toBe("text");
+
+    await expect(read("1", { reader: "missing" })).rejects.toThrow("no file reader missing");
+    await expect(read("1")).rejects.toThrow("reading /w/a.memo was cancelled");
+    expect((await read("1")).text).toBe("text");
+  });
 });
 
 describe("the thread host's choice of reader", () => {

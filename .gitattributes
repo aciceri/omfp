@@ -9,7 +9,5 @@ ui/packages/app/src/gallery/matugen-forest.css linguist-generated=true
 
 # `just brand`
 docs/brand/*.svg linguist-generated=true
-# `just gen-states`
-fixtures/states/** linguist-generated=true
 # `OMFP_UPDATE_KEYMAP=1 just test-ts` (the app's keymap-export test writes it)
-crates/omfp-daemon/src/widgets/keymap-defaults.json linguist-generated=true
+ui/packages/daemon/docs/keymap-defaults.json linguist-generated=true

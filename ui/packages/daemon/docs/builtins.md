@@ -28,7 +28,7 @@ in the user's own declarations (the `index` topic's `widgets`). Without the flav
 | `omfp:workspace` | The workspace's top-level folders. | |
 | `omfp:changes` | Changed files and diffs of the Git working trees discovered up to six levels under the workspace, including the workspace itself. | `repo?`: one workspace-relative root, at any depth (`.` for the workspace itself) |
 | `omfp:background` | The selected thread's background commands: state, duration, reported progress and last line; stop one. | |
-| `omfp:todos` | The selected thread's todo list and goal. | |
+| `omfp:todos` | The selected thread's todo list. | |
 | `omfp:debug` | The thread's debug session from its `debug` tool results (read-only). | |
 | `omfp:tree` | The thread's session tree: go to an entry, fork from it, label it. | |
 | `omfp:activity` | What agents did through omfp (`activity.list`). | `threadId?` |

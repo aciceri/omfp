@@ -5,15 +5,7 @@
  * visual viewport's height that keeps the composer above a phone's keyboard.
  */
 
-import {
-  AreaBar,
-  type AreaItem,
-  ModeButton,
-  type StripItem,
-  ThreadStrip,
-  useMediaQuery,
-  useWidthClass,
-} from "@omfp/kit";
+import { ModeButton, type StripItem, ThreadStrip, useMediaQuery, useWidthClass } from "@omfp/kit";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { THREADS_ATTRIBUTE } from "../keymap/handler.ts";
@@ -28,8 +20,8 @@ import {
   useWindowState,
 } from "../sdk/index.ts";
 import { SHOWN_VIEW, type ShownView } from "../sdk/keys.ts";
+import { PhoneAreasScope, type ShellArea } from "../sdk/shell-controls.ts";
 import { strings } from "../strings/index.ts";
-import type { Area } from "../view/layout.ts";
 import { SIDE_COLLAPSED, withSide } from "../view/side.ts";
 import { LEFT_WIDTH, resizeLeft } from "../view/sizes.ts";
 import { Resizer } from "../view/splitter.tsx";
@@ -324,48 +316,45 @@ export function LeftStrip(): ReactNode {
   );
 }
 
-const AREA_ITEMS: readonly AreaItem[] = [
-  { id: "threads", label: text.threads, icon: "panel-left" },
-  { id: "chat", label: text.chat, icon: "message-square" },
-  { id: "side", label: text.side, icon: "panel-right" },
-];
-
 /**
- * The phone's bottom bar (UI-204): Threads · Chat · Side (Side only when the view has a side area), then Commands,
- * which opens the commands sheet (UI-460). A view's app (UI-1009) has no Threads (`threads` false).
+ * The phone's bottom bar controls (UI-204, UI-460). The slot draws the buttons; the frame owns available areas,
+ * drawer state and the commands sheet. A view's standalone app (UI-1009) has no Threads.
  */
-export function Areas({ side, threads = true }: { side: boolean; threads?: boolean }): ReactNode {
+export function PhoneBar({
+  side,
+  threads,
+  children,
+}: {
+  side: boolean;
+  threads: boolean;
+  children: ReactNode;
+}): ReactNode {
   const [open, setOpen] = useWindowState(LEFT_OPEN);
   const [area, setArea] = useWindowState(MOBILE_AREA);
   const [commands, setCommands] = useState(false);
-  const items = AREA_ITEMS.filter((item) => (item.id !== "side" || side) && (item.id !== "threads" || threads));
+  const areas: ShellArea[] = threads ? ["threads", "chat"] : ["chat"];
+  if (side) areas.push("side");
+  const select = (id: ShellArea) => {
+    if (!areas.includes(id)) return;
+    if (id === "threads") {
+      setOpen(true);
+    } else {
+      setOpen(false);
+      setArea(id);
+    }
+  };
   return (
-    <>
-      <AreaBar
-        {...{ [DRAWER_CONTROL]: "" }}
-        label={text.areas}
-        data-testid="area-bar"
-        items={items}
-        actions={[
-          {
-            id: "commands",
-            label: strings.shell.commandsSheet.title,
-            icon: "command",
-            onPress: () => setCommands(true),
-          },
-        ]}
-        selected={open ? "threads" : side ? area : "chat"}
-        onSelect={(id) => {
-          if (id === "threads") {
-            setOpen(true);
-          } else {
-            setOpen(false);
-            setArea(id as Area);
-          }
-        }}
-      />
+    <PhoneAreasScope
+      value={{
+        areas,
+        selected: open && threads ? "threads" : side ? area : "chat",
+        select,
+        openCommands: () => setCommands(true),
+      }}
+    >
+      <div {...{ [DRAWER_CONTROL]: "" }}>{children}</div>
       {commands && <CommandsSheet onClose={() => setCommands(false)} />}
-    </>
+    </PhoneAreasScope>
   );
 }
 

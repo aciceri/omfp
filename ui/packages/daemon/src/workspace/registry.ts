@@ -205,7 +205,7 @@ export class Declarations {
       widgets: this.widgets.sorted().map(([name, { value, origin }]) => ({ name, path: value, origin })),
       keys: this.keys.sorted().map(([, { value, origin }]) => ({ ...value, origin })),
       jobs: this.jobsBeforeReload ?? this.jobRegistry(),
-      windowModules: this.windowModules.sorted().map(([path, { origin }]) => ({ path, origin })),
+      windowModules: this.windowModules.ordered().map(([path, { origin }]) => ({ path, origin })),
       agents: this.agentContext(),
       slots: this.slots.sorted().map(([name, { value, origin }]) => ({ name, ref: value, origin })),
       toolHooks: this.toolHooks.live().map(([, { origin }]) => ({ origin })),

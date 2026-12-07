@@ -46,6 +46,8 @@ omfp://protocol/methods.
 | `useTickingClock(until)` | The window's Unix time in milliseconds, refreshing once a second until `until` (`Infinity` keeps ticking; `undefined` takes no ticks). Use a monotonic clock for measuring elapsed time. |
 | `useWorkspaces()`, `useWorkspace(workspaceId)` | Workspaces by id; `{ workspace }` (`name`, `path`, `folders`), live. |
 | `useViews(workspaceId)` | The workspace's views manifest, keymap and widget folders (the `views/<id>` topic). |
+| `useShellViews()` | In the `modeLine` slot: the resolved `views` (`id`, `title`, optional `live` tooltip), `current` view ID, `onSelect(id)`, `openPicker()`, whether the default switcher is `visible`, and whether the window is a `phone`. Undefined elsewhere. |
+| `usePhoneAreas()` | In the `phoneBar` slot: the available `areas` (`threads`, `chat`, `side`), the `selected` area, `select(area)` and `openCommands()`. Undefined elsewhere. |
 | `useCurrentWorkspaceId()` | The workspace this window works in. |
 | `useActiveView(viewIds)`, `chooseView(host, viewId)` | The view the window shows for the selected thread, and switching it. |
 | `useTopic(topic)` | Follows a topic (`index`, `thread/<id>`, `views/<id>`, `job/<id>`, `terminal/<id>`) while mounted. |

@@ -11,7 +11,7 @@ local or remote) picks it up live while the `matugen` theme is selected.
 2. Merge `config.toml` into `~/.config/matugen/config.toml` (the `[config.custom_colors]` entries are required: the
    template uses `success` and `warning`).
 3. Run matugen, e.g. `matugen image ~/wallpaper.png` or `matugen color hex "#6750a4"`.
-4. Select the `matugen` theme: `:theme matugen` in a window (or `:set theme=matugen`) until the daemon restarts, and
+4. Select the `matugen` theme: `:theme matugen` in a window (or `:set theme=matugen`) until an init reload or daemon restart, and
    `ctx.settings({ ui: { theme: "matugen" } })` in `~/.config/omfp/init.ts` to keep it. With any other theme the
    daemon keeps the generated theme but the windows do not show it; selecting `matugen` again shows the latest one.
    Without a generated theme, `matugen` is Synth.
@@ -52,54 +52,6 @@ root font size in px, default 17; every rem-based token scales with it).
 
 ## Token mapping
 
-Every omfp color token and the matugen color it takes (`{{colors.<matugen>.light.hex}}` in light,
-`.dark.hex` in dark):
-
-| omfp token | matugen color |
-| --- | --- |
-| `--omfp-primary` | `primary` |
-| `--omfp-on-primary` | `on_primary` |
-| `--omfp-primary-container` | `primary_container` |
-| `--omfp-on-primary-container` | `on_primary_container` |
-| `--omfp-secondary` | `secondary` |
-| `--omfp-on-secondary` | `on_secondary` |
-| `--omfp-secondary-container` | `secondary_container` |
-| `--omfp-on-secondary-container` | `on_secondary_container` |
-| `--omfp-tertiary` | `tertiary` |
-| `--omfp-on-tertiary` | `on_tertiary` |
-| `--omfp-tertiary-container` | `tertiary_container` |
-| `--omfp-on-tertiary-container` | `on_tertiary_container` |
-| `--omfp-error` | `error` |
-| `--omfp-on-error` | `on_error` |
-| `--omfp-error-container` | `error_container` |
-| `--omfp-on-error-container` | `on_error_container` |
-| `--omfp-surface` | `surface` |
-| `--omfp-on-surface` | `on_surface` |
-| `--omfp-surface-variant` | `surface_variant` |
-| `--omfp-on-surface-variant` | `on_surface_variant` |
-| `--omfp-surface-container-lowest` | `surface_container_lowest` |
-| `--omfp-surface-container-low` | `surface_container_low` |
-| `--omfp-surface-container` | `surface_container` |
-| `--omfp-surface-container-high` | `surface_container_high` |
-| `--omfp-surface-container-highest` | `surface_container_highest` |
-| `--omfp-surface-dim` | `surface_dim` |
-| `--omfp-surface-bright` | `surface_bright` |
-| `--omfp-inverse-surface` | `inverse_surface` |
-| `--omfp-inverse-on-surface` | `inverse_on_surface` |
-| `--omfp-inverse-primary` | `inverse_primary` |
-| `--omfp-outline` | `outline` |
-| `--omfp-outline-variant` | `outline_variant` |
-| `--omfp-shadow` | `shadow` |
-| `--omfp-scrim` | `scrim` |
-| `--omfp-success` | `success` |
-| `--omfp-on-success` | `on_success` |
-| `--omfp-warning` | `warning` |
-| `--omfp-on-warning` | `on_warning` |
-
-`success`/`on_success` and `warning`/`on_warning` come from `[config.custom_colors]` (matugen generates the `on_*`
-and `*_container` variants of each custom color).
-
-matugen colors without an omfp token (not used yet): `primary_fixed`, `primary_fixed_dim`, `on_primary_fixed`,
-`on_primary_fixed_variant` and the same `*_fixed*` set for `secondary` and `tertiary`; `background` and
-`on_background` (omfp uses `surface`/`on_surface`, as Material 3 does now); `source_color`; the `*_container`
-variants of the custom colors.
+See [the template](omfp.css) for the full mapping. For example, `--omfp-on-primary` uses matugen's `on_primary`
+role in both color schemes. The `success` and `warning` roles and their `on_*` variants come from the custom colors
+in [config.toml](config.toml).

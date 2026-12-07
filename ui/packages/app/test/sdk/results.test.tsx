@@ -147,15 +147,14 @@ const NOTES: FileContent = {
   base: null,
 };
 
-function Notes() {
-  const { status, file, refreshing } = useFile("notes.md", { follow: false });
+function Notes({ follow }: { follow?: boolean }) {
+  const { status, file, refreshing } = useFile("notes.md", follow === undefined ? undefined : { follow });
   return (
     <span data-testid="notes">{[status, file?.content ?? "-", refreshing ? "refreshing" : "done"].join(" ")}</span>
   );
 }
 
-function inWorkspace(): TestHost {
-  const test = testHost();
+function inWorkspace(test = testHost()): TestHost {
   test.client.connected();
   test.client.index({ workspaces: [workspace(WS)], threads: [thread("t1", "one", WS)] });
   test.host.window.set(SELECTED_THREAD, "t1");
@@ -164,30 +163,61 @@ function inWorkspace(): TestHost {
 }
 
 describe("useFile", () => {
+  // spec: AGT-027
+  test("follows by default on the host's poll, until unmounted; a one-off read does not follow", async () => {
+    const checks = new Set<() => void>();
+    const test = inWorkspace(
+      testHost(undefined, {
+        filePoll: (check) => {
+          checks.add(check);
+          return () => checks.delete(check);
+        },
+      }),
+    );
+    const reads = () => test.client.callsTo("workspaces.read_file");
+    const unmount = mount(test, <Notes />);
+    expect(checks.size).toBe(1);
+    await act(async () => last(reads()).resolve(NOTES));
+    await act(async () => {
+      for (const check of checks) check();
+      expect(last(reads()).params).toEqual({ workspaceId: WS, path: "notes.md", knownHash: "h1" });
+      last(reads()).resolve({ ...NOTES, unchanged: true });
+    });
+    expect(text("notes")).toBe("ready first done");
+    unmount();
+    expect(checks.size).toBe(0);
+
+    mount(test, <Notes follow={false} />);
+    expect(checks.size).toBe(0);
+    expect(reads().length).toBe(3);
+    await act(async () => last(reads()).resolve(NOTES));
+  });
+
   // spec: UI-392
   test("a new mount shows the window's last copy of the file at once, refreshing, then what it reads", async () => {
     const test = inWorkspace();
     const reads = () => test.client.callsTo("workspaces.read_file");
-    let unmount = mount(test, <Notes />);
+    const mountNotes = () => mount(test, <Notes follow={false} />);
+    let unmount = mountNotes();
     expect(text("notes")).toBe("loading - refreshing");
     await act(async () => last(reads()).resolve(NOTES));
     expect(text("notes")).toBe("ready first done");
     unmount();
 
-    unmount = mount(test, <Notes />);
+    unmount = mountNotes();
     expect(text("notes")).toBe("ready first refreshing");
     await act(async () => last(reads()).resolve({ ...NOTES, content: "second", hash: "h2" }));
     expect(text("notes")).toBe("ready second done");
     unmount();
     // A file gone is no longer kept.
-    unmount = mount(test, <Notes />);
+    unmount = mountNotes();
     expect(text("notes")).toBe("ready second refreshing");
     await act(async () =>
       last(reads()).reject(new CallError({ kind: "daemon", error: { code: "not_found", message: "gone" } })),
     );
     expect(text("notes")).toBe("missing - done");
     unmount();
-    mount(test, <Notes />);
+    mountNotes();
     expect(text("notes")).toBe("loading - refreshing");
   });
 });

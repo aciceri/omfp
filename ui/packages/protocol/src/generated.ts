@@ -267,14 +267,6 @@ export type BashParams = {
   threadId: string;
 };
 
-/** `thread.btw` params. */
-export type BtwParams = {
-  question: string;
-  /** Continue this side-question topic. */
-  recordId?: string | null;
-  threadId: string;
-};
-
 /**
  * A colour theme of the UI (UI-510): an official palette mapped onto the Material 3 roles in light and dark,
  * one of omfp's calm palettes for the boring skin (UI-794), one derived from the system accent colour where the web
@@ -489,18 +481,6 @@ export type DaemonSettings = {
   terminalHangUpGraceMs?: number | null;
 };
 
-/**
- * `jobs.define` params: always `bad_request`, jobs are declared with `ctx.jobs.define` in an init file or an eval
- * (PRT-352, D-34).
- */
-export type DefineJobParams = {
-  job: unknown;
-  name: string;
-  /** Overwrite an existing job of that name. */
-  replace?: boolean | null;
-  workspaceId: string;
-};
-
 /** Row height and spacing of the UI. */
 export type Density = "compact" | "normal";
 
@@ -704,7 +684,7 @@ export type ForkOrigin = {
   title: string;
 };
 
-/** `thread.fork` and `threads.fork` params. */
+/** `threads.fork` params. */
 export type ForkParams = {
   /**
    * Fork history through this message entry of the source's session (the tool results answering it kept too); the
@@ -712,14 +692,6 @@ export type ForkParams = {
    */
   entryId?: string | null;
   threadId: string;
-};
-
-/** `thread.goal` params. */
-export type GoalParams = {
-  objective?: string | null;
-  op: unknown;
-  threadId: string;
-  tokenBudget?: number | null;
 };
 
 /** `system.hello`: first frame of every connection (PRT-001). */
@@ -966,12 +938,6 @@ export type JobPrompt = {
 /** Params naming one job. */
 export type JobRef = {
   jobId: string;
-};
-
-/** `jobs.remove` params: always `bad_request`, remove the `ctx.jobs.define` declaration instead (PRT-352). */
-export type JobRemoveParams = {
-  name: string;
-  workspaceId: string;
 };
 
 /** How a run ended, or that it still runs (DMN-330). */
@@ -2778,10 +2744,7 @@ export interface Methods {
   "thread.compact": { params: CompactParams; result: unknown };
   "thread.tree": { params: ThreadRef; result: unknown };
   "thread.navigate": { params: NavigateParams; result: unknown };
-  "thread.fork": { params: ForkParams; result: unknown };
   "thread.label": { params: LabelParams; result: Empty };
-  "thread.goal": { params: GoalParams; result: unknown };
-  "thread.btw": { params: BtwParams; result: unknown };
   "thread.bash": { params: BashParams; result: unknown };
   "thread.state": { params: ThreadRef; result: unknown };
   "thread.session": { params: ThreadRef; result: ThreadSession };
@@ -2811,8 +2774,6 @@ export interface Methods {
   "jobs.list": { params: WorkspaceRef; result: JobsState };
   "jobs.runs": { params: JobRunsParams; result: JobRuns };
   "jobs.run": { params: JobNameParams; result: RunInfo };
-  "jobs.define": { params: DefineJobParams; result: JobView };
-  "jobs.remove": { params: JobRemoveParams; result: Empty };
   "jobs.enable": { params: EnableJobParams; result: JobView };
   "views.errors": { params: WorkspaceRef; result: ViewErrors };
   "windows.list": { params: ListWindowsParams; result: WindowList };
@@ -2893,10 +2854,7 @@ export const METHODS: readonly MethodName[] = [
   "thread.compact",
   "thread.tree",
   "thread.navigate",
-  "thread.fork",
   "thread.label",
-  "thread.goal",
-  "thread.btw",
   "thread.bash",
   "thread.state",
   "thread.session",
@@ -2926,8 +2884,6 @@ export const METHODS: readonly MethodName[] = [
   "jobs.list",
   "jobs.runs",
   "jobs.run",
-  "jobs.define",
-  "jobs.remove",
   "jobs.enable",
   "views.errors",
   "windows.list",

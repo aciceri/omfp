@@ -9,7 +9,6 @@ import type { ViewsState } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
-import { Frame } from "../../src/frame/frame.tsx";
 import { runRequested } from "../../src/frame/window-requests.tsx";
 import {
   RESET_VIEWS,
@@ -23,6 +22,7 @@ import { HIDDEN_TABS } from "../../src/sdk/keys.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { hiddenIn } from "../../src/vm/hidden-tabs.ts";
 import { thread, workspace } from "../support/fixtures.ts";
+import { Frame } from "../support/flavor-frame.tsx";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
 

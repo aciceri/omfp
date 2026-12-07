@@ -1,12 +1,9 @@
 /**
  * Init files (UI-260..UI-263, UI-267): the user's `init.ts` (next to `theme.css`,
- * served by the daemon) and the current workspace's `.omfp/init.ts`, ES modules compiled like widgets. Their default
- * export is called with an {@link InitApi} (the user's file first, then the workspace's); what it registers through
- * the API — commands, key bindings, context menu items, the views it uses and their transforms, floating panels, thread
- * event listeners, cleanups — is removed again, and the function it returned is called, before the file runs again (a
- * new version, another current workspace, or a new `views.json` or list of folders it read) or goes away. A
- * failure anywhere (compile error, import, the run, a cleanup, a transform, a command or listener it registered)
- * becomes the file's error, shown in a banner by the frame; the window keeps working.
+ * served by the daemon) and the current workspace's `.omfp/init.ts` list ES modules compiled like widgets. Each
+ * module's default export is called with an {@link InitApi} in declaration order (user scope before workspace).
+ * Registrations and cleanups belong to their scope's run but are also tracked by module: a failed setup removes
+ * that module's effects only (UI-1268). Before a scope reruns or goes away, its cleanups still run newest first.
  */
 
 import type { JobView, RunInfo, ThreadSummary } from "@omfp/protocol";
@@ -25,11 +22,12 @@ import { errorMessage } from "./actions.ts";
 import { type Command, scopesAt } from "./commands.ts";
 import type { ComposerPart } from "./composer-parts.ts";
 import type { ContextMenu } from "./context-menu.ts";
+import type { FileViewer } from "./file-viewers.ts";
 import type { OmfpHost, SdkClient } from "./host.tsx";
 import { type InitFile, InitViews } from "./init-views.ts";
 import { type JobActions, jobActions } from "./jobs.ts";
 import { callUser, callWorkspace } from "./methods.ts";
-import { classifyModule, type Importer } from "./modules.ts";
+import { classifyModule, type Importer, type WidgetLoadError } from "./modules.ts";
 import { type NotifyRequest, sendNotify } from "./notify.ts";
 
 const text = strings.init;
@@ -127,6 +125,11 @@ export interface InitApi {
    * one); returns its removal.
    */
   composer(part: ComposerPart): () => void;
+  /**
+   * Contributes a read-only text preview for the given extensions (UI-1266). Workspace previews take priority;
+   * within each scope the last registration wins. Returns its removal and removes it when this init run ends.
+   */
+  fileViewer(viewer: FileViewer): () => void;
   /** Registers a command for the keymap and the `:` line; returns its removal. */
   command(command: InitCommand): () => void;
   /** Binds keys over the defaults, the daemon's settings and the workspace's `ctx.keys.bind`; returns the removal of these bindings. */
@@ -166,6 +169,7 @@ export interface InitApi {
 /** Why an init file failed. */
 export interface InitError {
   readonly file: InitFile;
+  readonly module?: string;
   readonly message: string;
 }
 
@@ -193,6 +197,7 @@ interface Transform {
 interface Listener {
   readonly event: InitEventKind;
   readonly listener: (value: ThreadSummary | RunInfo) => void;
+  readonly module: ModuleRun;
 }
 
 /** One run of an init file, from its import until it is replaced. */
@@ -202,18 +207,47 @@ interface Run {
   readonly workspaceId: string | undefined;
   /** `false` once replaced: what it still registers is removed at once. */
   live: boolean;
-  /** Removals and cleanups, called newest first. */
-  readonly disposers: Array<() => void>;
+  readonly modules: ModuleRun[];
+  /** Removals and cleanups across modules, called newest first. */
+  readonly disposers: Set<{ module: ModuleRun; dispose: () => void }>;
   bindings: readonly KeymapOverride[];
-  /** The views of its latest `views.use`. */
-  used: InitViews | undefined;
+  readonly used: { views: InitViews; module: ModuleRun }[];
   /** Its `views.transform`s, in registration order. */
   transforms: readonly Transform[];
-  readonly panels: Map<string, ResolvedPanel>;
+  readonly panels: Map<string, ResolvedPanel[]>;
   readonly listeners: Set<Listener>;
-  /** The manifest its `views.load` read, and the folders it read (as JSON): a change runs it again. */
+}
+
+interface ModuleRun {
+  readonly run: Run;
+  readonly name: string | undefined;
+  live: boolean;
+  error?: string;
+  /** The manifest its `views.load` read, and the folders it read (as JSON): a change reruns the scope. */
   readManifest: unknown;
   readFolders: string | typeof UNREAD;
+}
+
+/** One independently importable entry of the daemon's scope module (DMN-1477). */
+interface WindowEntry {
+  readonly file: string;
+  readonly url: string;
+}
+
+function isWindowEntry(value: unknown): value is WindowEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "file" in value &&
+    typeof value.file === "string" &&
+    "url" in value &&
+    typeof value.url === "string"
+  );
+}
+
+function loadError({ file, line, column, message }: WidgetLoadError): string {
+  const at = line === null ? "" : `:${line}${column === null ? "" : `:${column}`}`;
+  return file === undefined ? message : `${file}${at}: ${message}`;
 }
 
 function newRun(file: InitFile, url: string | undefined, workspaceId: string | undefined): Run {
@@ -222,14 +256,13 @@ function newRun(file: InitFile, url: string | undefined, workspaceId: string | u
     url,
     workspaceId,
     live: true,
-    disposers: [],
+    modules: [],
+    disposers: new Set(),
     bindings: [],
-    used: undefined,
+    used: [],
     transforms: [],
     panels: new Map(),
     listeners: new Set(),
-    readManifest: UNREAD,
-    readFolders: UNREAD,
   };
 }
 
@@ -297,9 +330,10 @@ export class InitFiles {
   /** Whether `run` read a manifest or folders the context no longer has. */
   #stale(run: Run): boolean {
     const { manifest, folders } = this.#context;
-    return (
-      (run.readManifest !== UNREAD && run.readManifest !== manifest) ||
-      (run.readFolders !== UNREAD && run.readFolders !== JSON.stringify(folders))
+    return run.modules.some(
+      ({ readManifest, readFolders }) =>
+        (readManifest !== UNREAD && readManifest !== manifest) ||
+        (readFolders !== UNREAD && readFolders !== JSON.stringify(folders)),
     );
   }
 
@@ -324,7 +358,7 @@ export class InitFiles {
       for (const entry of [...run.listeners]) {
         if (entry.event === event) {
           this.#guard(
-            run,
+            entry.module,
             (message) => text.listener(event, message),
             () => entry.listener(value),
           );
@@ -348,6 +382,7 @@ export class InitFiles {
       return;
     }
     this.#errors[file] = undefined;
+    current.live = false;
     this.#dispose(current);
     const run = newRun(file, url, workspaceId);
     this.#runs[file] = run;
@@ -355,36 +390,74 @@ export class InitFiles {
     if (url === undefined) {
       return;
     }
-    let module: unknown;
+    let scope: unknown;
     try {
-      module = await this.#importer(url);
+      scope = await this.#importer(url);
     } catch (error) {
-      this.#fail(run, text.load(errorMessage(error)));
+      this.#errors[file] = text.load(errorMessage(error));
+      this.#changed();
       return;
     }
-    const loaded = classifyModule(module, text.noDefaultExport);
+    const entries =
+      typeof scope === "object" && scope !== null && "windowModules" in scope ? scope.windowModules : undefined;
+    if (!Array.isArray(entries) || !entries.every(isWindowEntry)) {
+      // A single module (or a scope from before the entry list was introduced).
+      this.#execute(this.#module(run, undefined), scope);
+      return;
+    }
+    if (typeof scope === "object" && scope !== null && "compileError" in scope) {
+      const loaded = classifyModule(scope, text.noDefaultExport);
+      if (loaded.kind === "error") this.#errors[file] = loadError(loaded.error);
+      this.#changed();
+    }
+    for (const { file: name, url: entry } of entries) {
+      const module = this.#module(run, name);
+      let imported: unknown;
+      try {
+        imported = await this.#importer(entry);
+      } catch (error) {
+        this.#fail(module, text.load(errorMessage(error)));
+        continue;
+      }
+      this.#execute(module, imported);
+    }
+  }
+
+  #module(run: Run, name: string | undefined): ModuleRun {
+    const module: ModuleRun = { run, name, live: true, readManifest: UNREAD, readFolders: UNREAD };
+    run.modules.push(module);
+    return module;
+  }
+
+  #execute(module: ModuleRun, imported: unknown): void {
+    const loaded = classifyModule(imported, text.noDefaultExport);
     if (loaded.kind === "error") {
-      const { file: name, line, column, message } = loaded.error;
-      const at = line === null ? "" : `:${line}${column === null ? "" : `:${column}`}`;
-      this.#fail(run, name === undefined ? message : `${name}${at}: ${message}`);
+      const { file } = loaded.error;
+      this.#fail(module, loadError(loaded.error), { alreadyNamed: file === module.name });
       return;
     }
     const main = loaded.component as unknown as (api: InitApi) => unknown;
     this.#guard(
-      run,
+      module,
       (message) => message,
-      () => main(this.#api(run)),
-      (cleanup) => {
-        if (typeof cleanup === "function") {
-          this.#own(run, cleanup as () => void);
-        }
+      () => main(this.#api(module)),
+      {
+        rollback: true,
+        done: (cleanup) => {
+          if (typeof cleanup === "function") this.#own(module, cleanup as () => void);
+        },
       },
     );
   }
 
-  /** Runs `work`, turning a throw or a rejected promise into `run`'s error; `done` gets what it returned or resolved. */
-  #guard(run: Run, describe: (message: string) => string, work: () => unknown, done?: (value: unknown) => void): void {
-    const fail = (error: unknown) => this.#fail(run, describe(errorMessage(error)));
+  /** Reports a throw or rejected promise; only failed setup (not a command or listener) rolls back the module. */
+  #guard(
+    module: ModuleRun,
+    describe: (message: string) => string,
+    work: () => unknown,
+    { rollback = false, done }: { rollback?: boolean; done?: (value: unknown) => void } = {},
+  ): void {
+    const fail = (error: unknown) => this.#fail(module, describe(errorMessage(error)), { rollback });
     try {
       const result = work();
       if (result instanceof Promise) {
@@ -397,46 +470,52 @@ export class InitFiles {
     }
   }
 
-  /** Keeps `dispose` for `run`'s cleanup and returns it callable once; called at once when `run` is gone already. */
-  #own(run: Run, dispose: () => void): () => void {
-    if (!run.live) {
-      this.#guard(run, text.cleanup, dispose);
+  /** Runs the removal once, immediately if its owner has already gone away. */
+  #own(module: ModuleRun, dispose: () => void): () => void {
+    const { run } = module;
+    if (!run.live || !module.live) {
+      this.#guard(module, text.cleanup, dispose);
       return () => {};
     }
-    let disposed = false;
-    const once = () => {
-      if (!disposed) {
-        disposed = true;
-        const index = run.disposers.indexOf(once);
-        if (index >= 0) {
-          run.disposers.splice(index, 1);
-        }
-        dispose();
-      }
+    const owned = {
+      module,
+      dispose: () => {
+        if (run.disposers.delete(owned)) dispose();
+      },
     };
-    run.disposers.push(once);
-    return once;
+    run.disposers.add(owned);
+    return owned.dispose;
   }
 
-  #dispose(run: Run): void {
-    run.live = false;
-    for (const dispose of [...run.disposers].reverse()) {
+  #dispose(run: Run, module?: ModuleRun): void {
+    for (const owned of [...run.disposers].reverse()) {
+      if (module !== undefined && owned.module !== module) continue;
       try {
-        dispose();
+        owned.dispose();
       } catch (error) {
-        this.#errors[run.file] = text.cleanup(errorMessage(error));
+        const message = text.cleanup(errorMessage(error));
+        this.#errors[run.file] = owned.module.name === undefined ? message : `${owned.module.name}: ${message}`;
       }
     }
   }
 
-  #fail(run: Run, message: string): void {
-    if (run.live) {
-      this.#errors[run.file] = message;
-      this.#changed();
+  #fail(
+    module: ModuleRun,
+    message: string,
+    { rollback = false, alreadyNamed = false }: { rollback?: boolean; alreadyNamed?: boolean } = {},
+  ): void {
+    const { run, name } = module;
+    if (!run.live || !module.live) return;
+    module.error = name === undefined || alreadyNamed ? message : `${name}: ${message}`;
+    if (rollback) {
+      module.live = false;
+      this.#dispose(run, module);
     }
+    this.#changed();
   }
 
-  #api(run: Run): InitApi {
+  #api(module: ModuleRun): InitApi {
+    const { run } = module;
     const host = this.#host();
     const changedIn = (change: () => void) => () => {
       change();
@@ -455,16 +534,17 @@ export class InitFiles {
       callWorkspace: <R>(method: string, params?: unknown) =>
         callWorkspace<R>(host, run.workspaceId ?? this.#context.workspaceId, method, params),
       callUser: <R>(method: string, params?: unknown) => callUser<R>(host, method, params),
-      composer: (part) => this.#own(run, host.composer.add(part)),
+      composer: (part) => this.#own(module, host.composer.add(part)),
+      fileViewer: (viewer) => this.#own(module, host.fileViewers.add(viewer, run.workspaceId)),
       command: (command) =>
         this.#own(
-          run,
+          module,
           host.commands.register({
             ...command,
             init: run.file,
             run: (args, element) =>
               this.#guard(
-                run,
+                module,
                 (message) => text.command(command.id, message),
                 () => command.run(args, element),
               ),
@@ -482,19 +562,19 @@ export class InitFiles {
         run.bindings = [...run.bindings, ...entries];
         this.#changed();
         return this.#own(
-          run,
+          module,
           changedIn(() => {
             run.bindings = run.bindings.filter((binding) => !entries.includes(binding));
           }),
         );
       },
-      contextMenu: (menu) => this.#own(run, host.contextMenus.register(menu, run.file)),
+      contextMenu: (menu) => this.#own(module, host.contextMenus.register(menu, run.file)),
       notify: (request) => sendNotify(host, request),
       on: (event: InitEventKind, listener: (value: never) => void) => {
         // Each kind's listener gets that kind's value (`emit`'s overloads).
-        const entry: Listener = { event, listener: listener as (value: ThreadSummary | RunInfo) => void };
+        const entry: Listener = { event, listener: listener as (value: ThreadSummary | RunInfo) => void, module };
         run.listeners.add(entry);
-        return this.#own(run, () => run.listeners.delete(entry));
+        return this.#own(module, () => run.listeners.delete(entry));
       },
       views: {
         load: (name) => {
@@ -502,7 +582,7 @@ export class InitFiles {
             throw new Error(text.views.loadOnly(String(name)));
           }
           const { manifest } = this.#context;
-          run.readManifest = manifest;
+          module.readManifest = manifest;
           return InitViews.load(manifest, run.file);
         },
         use: (views) => {
@@ -510,15 +590,13 @@ export class InitFiles {
             throw new Error(text.views.notViews);
           }
           // Later changes to `views` are not shown: the call says when they are done.
-          const used = InitViews.copy(views, run.file);
-          run.used = used;
+          const used = { views: InitViews.copy(views, run.file), module };
+          run.used.push(used);
           this.#changed();
           return this.#own(
-            run,
+            module,
             changedIn(() => {
-              if (run.used === used) {
-                run.used = undefined;
-              }
+              run.used.splice(run.used.indexOf(used), 1);
             }),
           );
         },
@@ -527,7 +605,7 @@ export class InitFiles {
           run.transforms = [...run.transforms, entry];
           this.#changed();
           return this.#own(
-            run,
+            module,
             changedIn(() => {
               run.transforms = run.transforms.filter((candidate) => candidate !== entry);
             }),
@@ -540,7 +618,7 @@ export class InitFiles {
         },
         get folders() {
           const { folders } = context();
-          run.readFolders = JSON.stringify(folders);
+          module.readFolders = JSON.stringify(folders);
           return folders;
         },
       },
@@ -568,20 +646,20 @@ export class InitFiles {
           tree: parsed.value,
           init: run.file,
         };
-        run.panels.set(id, resolved);
+        run.panels.set(id, [...(run.panels.get(id) ?? []), resolved]);
         this.#changed();
         return this.#own(
-          run,
+          module,
           changedIn(() => {
-            if (run.panels.get(id) === resolved) {
-              run.panels.delete(id);
-            }
+            const remaining = run.panels.get(id)?.filter((panel) => panel !== resolved) ?? [];
+            if (remaining.length === 0) run.panels.delete(id);
+            else run.panels.set(id, remaining);
           }),
         );
       },
       run: (name, args = []) => host.commands.run(name, args, scopesAt(document.activeElement)),
       onCleanup: (cleanup) => {
-        this.#own(run, cleanup);
+        this.#own(module, cleanup);
       },
     };
   }
@@ -594,8 +672,7 @@ export class InitFiles {
   #views(): InitSnapshot["views"] {
     const { user, workspace } = this.#runs;
     this.#transformErrors = { user: undefined, workspace: undefined };
-    const owner = workspace.used === undefined ? user : workspace;
-    const used = owner.used;
+    const used = workspace.used.at(-1) ?? user.used.at(-1);
     const transforms = FILES.flatMap((file) =>
       this.#runs[file].transforms.map(({ transform }) => ({ file, transform })),
     );
@@ -604,8 +681,8 @@ export class InitFiles {
     }
     // Views a file used are those of the manifest it read: until it runs again with a new one, the frame shows
     // `views.json`'s own, so the window never mixes views of two manifests.
-    const manifest = used === undefined ? this.#context.manifest : owner.readManifest;
-    let views = used ?? InitViews.load(manifest, "user");
+    const manifest = used === undefined ? this.#context.manifest : used.module.readManifest;
+    let views = used?.views ?? InitViews.load(manifest, "user");
     for (const { file, transform } of transforms) {
       // Each transform changes a copy, so one that throws halfway changes nothing.
       const given = InitViews.copy(views, file);
@@ -632,10 +709,13 @@ export class InitFiles {
     this.#snapshot = {
       bindings: { user: user.bindings, workspace: workspace.bindings },
       views,
-      panels: [...user.panels.values(), ...workspace.panels.values()],
+      panels: [...user.panels.values(), ...workspace.panels.values()].flatMap((stack) => stack.slice(-1)),
       errors: FILES.flatMap((file) => {
-        const message = this.#errors[file] ?? this.#transformErrors[file];
-        return message === undefined ? [] : [{ file, message }];
+        const failures = this.#runs[file].modules.flatMap(({ name, error }) =>
+          error === undefined ? [] : [{ file, ...(name === undefined ? {} : { module: name }), message: error }],
+        );
+        const message = this.#errors[file] ?? (failures.length === 0 ? this.#transformErrors[file] : undefined);
+        return message === undefined ? failures : [{ file, message }, ...failures];
       }),
     };
     for (const listener of [...this.#listeners]) {

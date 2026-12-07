@@ -16,6 +16,7 @@ import {
   removeDir,
   resultOf,
   type TestDaemon,
+  type TestDaemonPaths,
   testDaemon,
   until,
   client as wsClient,
@@ -70,9 +71,9 @@ export async function viewsTest(
   if (options.userInit !== undefined) writeFiles(config, options.userInit);
   const bundle = join(dir, "bundle");
   if (options.bundle !== undefined) writeFiles(bundle, options.bundle);
+  const paths: TestDaemonPaths = { dir, dataDir: join(dir, "data"), workspaces: files === null ? [] : [folder] };
   const options_ = {
     workspaceHost: WORKSPACE_HOST,
-    workspaces: files === null ? [] : [folder],
     ...(options.userInit === undefined ? {} : { userInit: join(config, "init.ts") }),
     ...(options.bundle === undefined ? {} : { webDir: bundle }),
     ...(options.withHome ? { home: join(dir, "home") } : {}),
@@ -85,7 +86,7 @@ export async function viewsTest(
     if (files !== null) client.subscribe(viewsTopic(id));
     return client;
   };
-  const test = await testDaemon(options_, { dir } as TestDaemon);
+  const test = await testDaemon(options_, paths);
   const result: ViewsTest = {
     test,
     dir,
@@ -97,7 +98,7 @@ export async function viewsTest(
     async restart() {
       result.client.close();
       await result.test.stop();
-      result.test = await testDaemon(options_, { dir } as TestDaemon);
+      result.test = await testDaemon(options_, paths);
       result.client = follow(result.test);
       result.origin = `http://127.0.0.1:${result.test.daemon.port}`;
       result.widgetBase = await widgetBaseOf(result.test);

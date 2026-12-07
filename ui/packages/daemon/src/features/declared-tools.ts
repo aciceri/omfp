@@ -6,7 +6,7 @@
  * thread's host; an aborted call is cancelled in the workspace host (`tools.cancel` → `workspace.tool_cancel`), and so
  * is every call of a thread whose host stopped (`thread.stop`, `threads.delete`, an archive, a crash): no tool runs on
  * for a thread nobody waits for. The three methods answer a thread's agent only, for its own thread. A running thread
- * whose workspace's tools changed since it started is restarted once it is idle (`mcp/reload.ts`).
+ * whose workspace's tools changed since it started is restarted once it is idle (`threads/reload.ts`).
  */
 
 import {
@@ -24,7 +24,7 @@ import { Params } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { RpcFailure } from "../rpc.ts";
-import { installReload } from "./mcp/reload.ts";
+import { installReload } from "./threads/reload.ts";
 
 /** Thread host → kernel: the methods of declared tools. */
 export const DeclaredToolMethods = {

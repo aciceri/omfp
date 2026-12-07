@@ -8,16 +8,11 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { openingSlot, topBarsBottom } from "../../src/frame/floating-box.tsx";
 import { Frame } from "../../src/frame/frame.tsx";
-import {
-  chooseView,
-  ERRORS,
-  type KeyValueStorage,
-  SELECTED_THREAD,
-  type WidgetComponent,
-} from "../../src/sdk/index.ts";
+import { chooseView, ERRORS, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
+import { MemoryStorage } from "../support/storage.ts";
 
 afterEach(() => {
   cleanup();
@@ -40,16 +35,6 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:workspace", () => <p data-testid="stub-workspace">workspace</p>],
   ["omfp:counter", Counter],
 ]);
-
-class MemoryStorage implements KeyValueStorage {
-  readonly items = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.items.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.items.set(key, value);
-  }
-}
 
 function folder(source: WidgetInfo["source"], name: string, version: string): WidgetInfo {
   return { source, name, version, entry: "index.tsx" };

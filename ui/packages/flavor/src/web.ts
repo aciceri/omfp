@@ -12,9 +12,9 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
+import type { Context, UriText } from "@omfp/daemon/workspace";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
-import type { Context, UriText } from "../../daemon/src/workspace/api.ts";
 
 /** What `web` takes. */
 export interface WebOptions {

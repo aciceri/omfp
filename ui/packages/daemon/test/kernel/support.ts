@@ -18,28 +18,37 @@ export const WAIT_MS = 5_000;
 const FAKE_THREAD_HOST = new URL("../fixtures/fake-thread-host.ts", import.meta.url);
 const FAKE_WORKSPACE_HOST = new URL("../fixtures/fake-workspace-host.ts", import.meta.url);
 
-/** A daemon of one test with its temporary directory. */
-export interface TestDaemon {
-  daemon: Daemon;
+/** The filesystem fixture for a kernel test. */
+export interface TestDaemonPaths {
   /** The temporary directory holding everything. */
   dir: string;
   dataDir: string;
   /** The workspace folders `alpha` and `beta`, resolved. */
   workspaces: string[];
+}
+
+/** A daemon of one test with its temporary directory. */
+export interface TestDaemon extends TestDaemonPaths {
+  daemon: Daemon;
   stop(): Promise<void>;
 }
 
-/** Starts a daemon with the fake hosts in a new temporary directory, or in `reuse`'s directory and data. */
-export async function testDaemon(overrides: Partial<DaemonOptions> = {}, reuse?: TestDaemon): Promise<TestDaemon> {
-  const dir = reuse?.dir ?? realpathSync(mkdtempSync(join(tmpdir(), "omfp-kernel-")));
+/** Creates the default workspace fixture without launching a daemon. */
+export function testDaemonPaths(): TestDaemonPaths {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "omfp-kernel-")));
   const workspaces = [join(dir, "alpha"), join(dir, "beta")];
-  if (reuse === undefined) {
-    for (const workspace of workspaces) mkdirSync(join(workspace, ".hidden"), { recursive: true });
-    mkdirSync(join(dir, "alpha", "src"));
-    mkdirSync(join(dir, "outside"));
-    symlinkSync(join(dir, "outside"), join(dir, "alpha", "linked"));
-  }
-  const dataDir = join(dir, "data");
+  for (const workspace of workspaces) mkdirSync(join(workspace, ".hidden"), { recursive: true });
+  mkdirSync(join(dir, "alpha", "src"));
+  mkdirSync(join(dir, "outside"));
+  symlinkSync(join(dir, "outside"), join(dir, "alpha", "linked"));
+  return { dir, dataDir: join(dir, "data"), workspaces };
+}
+
+/** Starts a daemon with fake hosts, with fresh paths by default or on an existing fixture. */
+export async function testDaemon(
+  overrides: Partial<DaemonOptions> = {},
+  { dir, dataDir, workspaces }: TestDaemonPaths = testDaemonPaths(),
+): Promise<TestDaemon> {
   const daemon = await startDaemon({
     dataDir,
     workspaces,

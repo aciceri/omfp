@@ -4,7 +4,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { basename } from "node:path";
-import { INDEX_TOPIC, PROTOCOL_VERSION, type ServerFrame } from "@omfp/protocol";
+import { INDEX_TOPIC, METHODS, PROTOCOL_VERSION, type ServerFrame } from "@omfp/protocol";
 import type { DaemonOptions } from "../../src/index.ts";
 import {
   RawSocket,
@@ -181,17 +181,37 @@ test("a resubscription from a kept position replays the missed events, an unknow
   again.close();
 });
 
+// spec: PRT-621
+test("retired thread and job methods are unknown, not advertised or in the protocol table", async () => {
+  const { daemon } = await started();
+  const raw = await RawSocket.ready(daemon);
+  const c = wsClient(daemon);
+  try {
+    await until(c, "hello", (model) => model.connection.kind === "connected");
+    const connection = c.model.connection;
+    if (connection.kind !== "connected") throw new Error("not connected");
+    expect(connection.hello.methods).toContain("threads.fork");
+    expect(connection.hello.methods).toContain("jobs.enable");
+    for (const method of ["thread.btw", "thread.goal", "thread.fork", "jobs.define", "jobs.remove"]) {
+      expect(METHODS.some((known) => known === method)).toBe(false);
+      expect(connection.hello.methods).not.toContain(method);
+      expect(await raw.request(method, {})).toMatchObject({
+        ok: false,
+        error: { code: "bad_request", message: `unknown method \`${method}\`` },
+      });
+    }
+  } finally {
+    c.close();
+    raw.close();
+  }
+});
+
 test("methods this daemon has not answer bad_request, unknown topics and threads fail", async () => {
   const { daemon } = await started();
   const raw = await RawSocket.ready(daemon);
   expect(await raw.request("no.such_method", {})).toMatchObject({
     ok: false,
     error: { code: "bad_request", message: "unknown method `no.such_method`" },
-  });
-  // `thread.btw` is in the protocol's table but omp-only: this daemon never implements it.
-  expect(await raw.request("thread.btw", { threadId: "x" })).toMatchObject({
-    ok: false,
-    error: { code: "bad_request" },
   });
   expect(await raw.request("system.hello", {})).toMatchObject({ ok: false, error: { code: "bad_request" } });
   expect(await raw.request("subscribe", { topic: "nonsense" })).toMatchObject({

@@ -7,8 +7,8 @@
  * reach every window as the daemon's keymap (`Settings.keymap`); a later `ctx.keys.bind` of the same keys wins.
  */
 
+import type { Context } from "@omfp/daemon/workspace";
 import type { KeymapMode } from "@omfp/protocol";
-import type { Context } from "../../daemon/src/workspace/api.ts";
 
 /** One binding: keys in a mode to a command id, with its arguments. */
 export interface FlavorBinding {

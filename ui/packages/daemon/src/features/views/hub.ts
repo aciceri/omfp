@@ -29,11 +29,11 @@
  *
  * Window-side code (`ctx.window.load(path)`) reaches the window through the app's init loader: per scope (`user` for
  * what the user's init file declares, in the `index` topic's `init`; the workspace id for the rest, in `views/<id>`'s
- * `init`) the daemon serves `<widgetBase>/init/<scope>/<version>/init.ts`, a module importing each declared module and
- * calling each default export with the window's init API. When an init file of the scope failed to load, that module
- * is a compile stand-in carrying the error, which the window shows as the file's banner. The `user` scope is what the
- * user host declares (DMN-1272), so it reaches windows without any workspace, plus what the user's init file declares
- * only where it loads in a workspace host (a plugin waiting for `ctx.omfp`).
+ * `init`) the daemon serves `<widgetBase>/init/<scope>/<version>/init.ts`, an ordered list of window module URLs
+ * (DMN-1477, DMN-1478). The app imports them independently so one broken graph does not block the rest. The list
+ * itself may carry an init file diagnostic (DMN-975). The `user` scope lists the user host's declarations first
+ * (DMN-1272), followed by otherwise unseen declarations from workspace hosts (e.g. a plugin waiting for `ctx.omfp`).
+ * The user host's order is authoritative when those hosts' declarations differ.
  *
  * The widgets the user host declares (`ctx.widgets.define` in the user's init file, e.g. the flavor's `omfp:canvas`)
  * are the `index` topic's `widgets` (`source: "user"`, DMN-1290), served under the `user` scope like the workspaces'
@@ -340,11 +340,11 @@ export class ViewsHub {
         const own = workspace.registry.errors.filter((error) => error.file === userInit);
         if (errors.length === 0) errors = own;
       }
-      const sorted = [...modules].sort();
+      const ordered = [...modules];
       // A user widget's whole graph: a workspace widget with the same name, version and entry is served from here
       // too (UI-1121), however far outside the user's folders its relative imports reach.
       const widgets = this.userWidgets().flatMap(({ file }) => this.files.graph(file).map((dep) => dirname(dep)));
-      return { modules: sorted, errors, roots: [...userRoots, ...sorted.map((file) => dirname(file)), ...widgets] };
+      return { modules: ordered, errors, roots: [...userRoots, ...ordered.map((file) => dirname(file)), ...widgets] };
     }
     const workspace = this.k.workspaces.get(scope);
     if (workspace === undefined) return { modules: [], errors: [], roots: [] };
@@ -529,22 +529,15 @@ export class ViewsHub {
     const version = this.scopeVersion(scope);
     if (version === null) return notFound();
     const base = this.k.http.widgetBase;
-    const lines = modules.map(
-      (file, index) =>
-        `import * as m${index} from ${JSON.stringify(fileUrl(base, scope, WINDOW_NAME, version, file))};`,
-    );
-    const error = errors[0] === undefined ? undefined : initCompileError(errors[0], this.#display(scope));
-    lines.push(
-      `const modules = [${modules.map((_, index) => `m${index}`).join(", ")}];`,
-      `export const compileError = modules.map((m) => m.compileError).find((e) => e !== undefined) ?? ${JSON.stringify(error ?? null)} ?? undefined;`,
-      "export default function init(omfp) {",
-      '  const cleanups = modules.map((m) => (typeof m.default === "function" ? m.default(omfp) : undefined));',
-      "  return () => {",
-      '    for (const cleanup of cleanups.reverse()) if (typeof cleanup === "function") cleanup();',
-      "  };",
-      "}",
-      "",
-    );
+    const display = this.#display(scope);
+    const entries = modules.map((file) => ({
+      file: display(file),
+      url: fileUrl(base, scope, WINDOW_NAME, version, file),
+    }));
+    const lines = [`export const windowModules = ${JSON.stringify(entries)};`];
+    if (errors[0] !== undefined) {
+      lines.push(`export const compileError = ${JSON.stringify(initCompileError(errors[0], display))};`);
+    }
     return javascript(lines.join("\n"));
   }
 

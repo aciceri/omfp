@@ -38,6 +38,7 @@ ctx.plugin(flavor, {
 | `layout` | The default view (header over the `main` tabs with the chat, the `side` tabs with `omfp:canvas`) and the shell's slots: the threads column (`left: "omfp:threads"`), the mode line's view tabs (`modeLine: "omfp:views"`), the phone's area bar (`phoneBar: "omfp:areas"`), the chat's dial of your messages (`transcriptRail: "omfp:rail"`). | `view` (a layout, `false`: none), `title`, `slots` (per slot a reference or `false`) |
 | `keys` | Vim-style moves (`j`/`k`, `g g`, `Ctrl-d`…), the `Space` leader and its groups, `] v`/`[ v`, `Alt-…` chords, readline keys in the composer: the "Flavor bindings" of omfp://keymap. | |
 | `settings` | omfp's own look: `ui.skin: "crush"`, `ui.theme: "synth"` (the core's are `boring` and `graphite`); `threads.autoResume: true`: interrupted turns resume by themselves (the core's is `false`, omfp://docs/settings); `threads.prewarm: 1`: one spare thread worker kept loaded (the core's is off). | |
+| `fileViewers` | Read-only previews in opened text files: Markdown, CSV/TSV tables and JSON/JSONC/YAML trees. With `false` these files open as source, with editing and diffs unchanged. | |
 | `widgets` | The ready widgets as `omfp:<name>` (omfp://docs/builtins): activity, background, canvas, changes, debug, jobs, mcp, rail, terminal, todos, tree, web, workspace. | `exclude` (names) |
 | `web` | `https://` and `http://` for agents' `read`: a page as Markdown (omfp://docs/uris). | `private`, `timeoutMs`, `maxBytes`, `maxRedirects`, `cacheSize`, `cacheTtlMs`, `userAgent`, `readability` |
 | `git` | A Git provider for file search, base diffs against HEAD, and path completion, plus the `git.roots` workspace method for `omfp:changes`. | |
@@ -55,15 +56,20 @@ is chosen. So does a slot it fills with a module path (`ctx.shell.slot("left", "
 widget `shell.left`.
 
 Each part is also a plugin of its own, for a fork that picks some: `layoutPlugin`, `keysPlugin`, `settingsPlugin`,
-`widgetsPlugin`, `webPlugin`, `gitPlugin`, `githubPlugin`, `readersPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin` and
+`widgetsPlugin`, `fileViewersPlugin`, `webPlugin`, `gitPlugin`, `githubPlugin`, `readersPlugin`, `activityPlugin`, `predictPlugin`, `livePlugin` and
 `longTasksPlugin` (`ctx.plugin(webPlugin, { private: false })`). `web`, `github`, `readers`, `activity`, `predict` and
 `longTasks` load in workspace hosts only (`inject: ["omfp"]`), `live` in the user's own host only (`inject: ["auth"]`); `activity` and
 `predict` keep their data in their `ctx.dataDir` (`<data>/workspaces/<id>/plugins/flavor-activity|flavor-predict/`). The exports `BINDINGS`,
 `DEFAULT_LAYOUT`, `SLOTS`, `UI` and `WIDGETS` are the parts' data.
 
+The `layout` part provides the `omfp:views` and `omfp:areas` widget modules for their active slots, independently
+of `widgets`. A slot set to `false` draws nothing. An init that uses one of these references without the flavor
+can load `layoutPlugin` or declare its own widget under that name. The core still provides the threads column.
+
 ## Changing a flavor widget
 
-`:widget copy omfp:<name> [<name>]` (`widgets.copy`) copies the widget's folder into the workspace's
-`widgets/<name>`. Declared there under the same name (`ctx.widgets.define("todos", "./widgets/todos/index.ts")` in
-`.omfp/init.ts`), the copy replaces the flavor's in that workspace. The flavor's widgets are written like any agent
-widget (omfp://docs/widgets), so the copy runs as it is.
+`:widget copy omfp:<name> [<new name>]` (`widgets.copy`) copies the widget's folder into
+`<workspace>/.omfp/widgets/<name>/` (or `<new name>/` if given). The copy is live until the next init reload.
+To keep it, declare its entry point relative to `.omfp/init.ts`, for example
+`ctx.widgets.define("todos", "./widgets/todos/index.ts")`. Using the same name replaces the flavor's widget
+in that workspace. The flavor's widgets are written like any agent widget (omfp://docs/widgets), so the copy runs as is.

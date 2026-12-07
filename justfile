@@ -25,14 +25,14 @@ test *args: ui-install
     cd ui && if [ -z "{{ args }}" ]; then bun run test:plain; else bun test {{ args }}; fi
 
 # spec: TST-030, TST-120 — every TypeScript test once, with coverage (L0..L4): `test:plain` with the client's
-# transport suite against the test daemon started here (ui/packages/daemon/examples/test-daemon.ts, fake hosts), then
+# transport suite against the test daemon started here (ui/packages/daemon/test/support/transport-daemon.ts), then
 # `test:dom` (kit, app and site components in happy-dom); their LCOV reports go to target/bun-coverage/{plain,dom}/
 # and `cov` gates them
 test-ts: ui-install
     #!/usr/bin/env bash
     set -euo pipefail
     data=$(mktemp -d)
-    coproc daemon { cd ui && exec bun packages/daemon/examples/test-daemon.ts "$data"; }
+    coproc daemon { cd ui && exec bun packages/daemon/test/support/transport-daemon.ts "$data"; }
     trap 'kill "$daemon_PID" 2>/dev/null; wait "$daemon_PID" 2>/dev/null || true; rm -rf "$data"' EXIT
     read -r url token <&"${daemon[0]}"
     out="$PWD/target/bun-coverage"
@@ -122,7 +122,7 @@ build-web out="": ui-install
     cd ui && OMFP_WEB_OUT={{ quote(out) }} bun run build
 
 # Release bundle of the project website, sharing @omfp/kit with the app, with the documentation site (Astro
-# Starlight, ui/packages/docs; its agents' pages generated from what the daemon serves at omfp://docs) under `docs/`,
+# Starlight, ui/packages/site/docs; its agents' pages generated from what the daemon serves at omfp://docs) under `docs/`,
 # into ui/packages/site/dist or the absolute path `out`
 build-site out="": ui-install
     cd ui && OMFP_SITE_OUT={{ quote(out) }} bun run build:site

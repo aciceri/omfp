@@ -8,7 +8,7 @@ import {
   pathText,
   type TreeValue,
   valueText,
-} from "../../src/widgets/file/structured.ts";
+} from "../../../flavor/src/file-viewers/window/structured.ts";
 
 /** A parsed text's value, or its error as `message @ line:column`. */
 function parsed(text: string, comments = false): TreeValue | string {

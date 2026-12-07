@@ -43,6 +43,10 @@ The version's section is also the source of the GitHub release notes.
 - Short `pr://<n>` and `issue://<n>` reads use the tree containing the thread's working directory instead of guessing
   from top-level folders. In a workspace containing separate projects, add `?path=group/project` or use the explicit
   `<owner>/<repo>/<n>` form.
+- The default flavor provides the view switcher, phone area bar and text file previews. Custom inits that reference
+  `omfp:views` or `omfp:areas` without the default flavor should load `layoutPlugin` or declare widgets with those names.
+  Set `fileViewers: false` to open Markdown, CSV/TSV and JSON/JSONC/YAML as source, without disabling editing, diffs
+  or binary previews. The default flavor keeps the previous appearance and previews.
 
 ### Fixed
 
@@ -53,6 +57,17 @@ The version's section is also the source of the GitHub release notes.
   scope. Agent shell commands are preferred over the daemon by the kernel's OOM killer.
 - Reloading init files no longer restarts unchanged job services or services with description-only edits. Declared
   job runs stopped by omfp record why, and `omfp:jobs` shows the reason.
+- Views installed as apps get separate web manifests. Opening or installing one keeps its workspace and view route.
+- The chat shows a preview again while pi's `edit` tool runs. The preview does not change how edits are applied.
+
+### Removed
+
+- The old MCP sign-in importer is gone. Existing omfp sign-ins are unchanged; if upgrading from an old installation
+  that has never imported its MCP credentials, reconnect those servers in omfp.
+- Old `lsp` results use the generic tool card instead of a dedicated renderer. Their tool output remains visible.
+- Clients should no longer expect `ThreadState.goal` or call `thread.btw`, `thread.goal`, or `thread.fork`.
+  Fork threads with `threads.fork`. Declare or remove jobs in an init file with `ctx.jobs.define` rather than using
+  the retired `jobs.define` and `jobs.remove` RPC stubs.
 
 ## 0.5.0 — 2026-12-04
 

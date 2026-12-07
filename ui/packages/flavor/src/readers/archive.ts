@@ -5,7 +5,7 @@
  * may take are options.
  */
 
-import type { FileReadCall, ReaderAnswer } from "../../../daemon/src/workspace/api.ts";
+import type { FileReadCall, ReaderAnswer } from "@omfp/daemon/workspace";
 import { deadline, formatSize, textOf } from "./common.ts";
 import { type ArchiveMember, memberPath, type TarCompression, tarMember, tarMembers } from "./tar.ts";
 import { zipMember, zipMembers } from "./zip.ts";

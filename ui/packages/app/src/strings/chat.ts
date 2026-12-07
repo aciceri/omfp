@@ -106,10 +106,6 @@ export const chat = {
       file: ["file", "files"],
       match: ["match", "matches"],
       link: ["link", "links"],
-      location: ["location", "locations"],
-      diagnostic: ["diagnostic", "diagnostics"],
-      symbol: ["symbol", "symbols"],
-      action: ["code action", "code actions"],
       question: ["question", "questions"],
       agent: ["subagent", "subagents"],
       task: ["task", "tasks"],
@@ -138,15 +134,6 @@ export const chat = {
     /** A staged `ast_edit` (UI-917). */
     preview: "Preview: not applied until the agent resolves it",
     discarded: "Discarded",
-    /** An `lsp` diagnostics answer without any (UI-918). */
-    noIssues: "No issues",
-    /** Where omp looks for language servers (UI-918). */
-    serverEnvironment:
-      "Language servers start from the omfp daemon's environment (its PATH), not from your shell: install the server where the daemon runs.",
-    commands: "Commands run",
-    notApplied: "Preview: nothing was changed",
-    /** A symbol rename whose call named no old name (UI-919). */
-    renamedTo: "renamed to",
     /** The subject of an `omfp_card` call without a title nor a widget reference (UI-920). */
     card: "card",
     /** The Cancel of a waiting card, outside its widget (UI-922). */

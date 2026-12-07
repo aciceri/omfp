@@ -25,7 +25,7 @@
  */
 
 import { fileURLToPath } from "node:url";
-import type { Context } from "../../daemon/src/workspace/api.ts";
+import type { Context } from "@omfp/daemon/workspace";
 import { Browser } from "./browser.ts";
 import { Cdp } from "./cdp.ts";
 import { endpointOf, findChromium, launch } from "./launch.ts";

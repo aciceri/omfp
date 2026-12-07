@@ -16,7 +16,6 @@ import type {
   CompactionStartEvent,
   DialogRequest,
   ExtensionError,
-  Goal,
   NotifyUiRequest,
   OpenUrlUiRequest,
   TodoPhase,
@@ -45,8 +44,6 @@ export interface ThreadState {
   presentation: Presentation;
   /** Slash commands from the last `commands` event. */
   commands: AvailableSlashCommand[];
-  /** The session's goal (PRT-056): omp's; no event sets one since omp is gone, so it stays `null`. */
-  goal: Goal | null;
   /** The todo list: the phases of the transcript's last `todo` result that committed some (PRT-057). */
   todo_phases: TodoPhase[];
   /** Noteworthy events outside the transcript, shown as inline rows (UI-043). */
@@ -91,7 +88,7 @@ export interface ToolRun {
   status: ToolStatus;
   /** Latest `tool_execution_update` partial result. */
   partial_result: JsonValue | null;
-  /** A projection of the in-flight call (e.g. a diff preview); omp's, no pi event sets one, so it stays `null`. */
+  /** The latest in-flight edit diff or error from a `tool_execution_update` (UI-055), cleared on completion. */
   preview: JsonValue | null;
   /** Final result from `tool_execution_end`. */
   result: JsonValue | null;
@@ -122,8 +119,6 @@ export interface BackgroundJob {
 export interface QueueState {
   steering: string[];
   follow_up: string[];
-  /** Leading `steering` entries the agent already took: omp's; pi does not report it, so it stays `0`. */
-  live_steered: number;
 }
 
 /** State set by presentation requests of pi's extension UI (DMN-053). */
@@ -177,7 +172,7 @@ export function emptyThreadState(): ThreadState {
     transcript: [],
     streaming: null,
     tools: [],
-    queue: { steering: [], follow_up: [], live_steered: 0 },
+    queue: { steering: [], follow_up: [] },
     interactions: [],
     presentation: {
       statuses: {},
@@ -188,7 +183,6 @@ export function emptyThreadState(): ThreadState {
       notifications: [],
     },
     commands: [],
-    goal: null,
     todo_phases: [],
     notices: [],
     open_file: null,

@@ -160,7 +160,6 @@
                 # Recorded agent output (streamed deltas split words at arbitrary points) and the base64 test vectors
                 # of RFC 8291 (Web Push encryption).
                 excludes = [
-                  "^fixtures/"
                   "^ui/test/fixtures/"
                   "^ui/packages/daemon/test/push/webpush\\.test\\.ts$"
                 ];

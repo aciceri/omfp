@@ -9,6 +9,7 @@
 import type { Static, TSchema } from "typebox";
 import type { DeclaredTool, ToolCall, ToolCancel, ToolContent, ToolResult, ToolRun, ToolUpdate } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
+import { CancellableRuns } from "./cancellable-runs.ts";
 import { describeError } from "./errors.ts";
 import type { Declarations } from "./registry.ts";
 
@@ -163,14 +164,9 @@ function isContent(block: unknown): block is ToolContent {
   );
 }
 
-/** How many early cancels are remembered: a cancel that crossed its run's end is never claimed. */
-const EARLY_CANCELS = 256;
-
 /** The runs of declared tools. */
 export class ToolRuns {
-  private readonly running = new Map<string, AbortController>();
-  /** Cancels of runs not started yet: the kernel sends a cancel as soon as the agent's call is aborted. */
-  private readonly early = new Set<string>();
+  private readonly runs = new CancellableRuns("run");
 
   constructor(
     private readonly declarations: Declarations,
@@ -181,52 +177,36 @@ export class ToolRuns {
   async run({ runId, name, threadId, toolCallId, args }: ToolRun): Promise<ToolResult> {
     const tool = this.declarations.tools.get(name)?.value;
     if (tool === undefined) throw new RpcFailure("not_found", `no agent tool ${name}`);
-    if (this.running.has(runId)) throw new RpcFailure("conflict", `run ${runId} is already running`);
-    if (this.early.delete(runId)) throw new RpcFailure("aborted", `${name} was cancelled before it ran`);
-    const controller = new AbortController();
-    const { promise: aborted, reject } = Promise.withResolvers<never>();
-    controller.signal.addEventListener("abort", () => reject(new RpcFailure("aborted", `${name} was cancelled`)), {
-      once: true,
-    });
-    this.running.set(runId, controller);
-    tool.runs.add(controller);
-    const update = (partial: ToolResult) => {
-      if (controller.signal.aborted) return;
-      const checked = toolResult(partial);
-      if (typeof checked === "string") throw new TypeError(`${name}: update(): ${checked}`);
-      this.updated({ runId, partial: checked });
-    };
-    const ran = Promise.resolve()
-      .then(() => tool.run(args as never, { threadId, toolCallId, signal: controller.signal, update }))
-      .then(
-        (value) => {
-          const result = toolResult(value);
-          if (typeof result === "string") throw new RpcFailure("tool_failed", `${name} answered: ${result}`);
-          return result;
-        },
-        (error: unknown) => {
-          throw new RpcFailure("tool_failed", describeError(error));
-        },
-      );
-    try {
-      return await Promise.race([ran, aborted]);
-    } finally {
-      this.running.delete(runId);
-      tool.runs.delete(controller);
-      // An aborted run's own end is ignored.
-      ran.catch(() => {});
-    }
+    return this.runs.run(
+      runId,
+      tool.runs,
+      (early) => (early ? `${name} was cancelled before it ran` : `${name} was cancelled`),
+      (signal) => {
+        const update = (partial: ToolResult) => {
+          if (signal.aborted) return;
+          const checked = toolResult(partial);
+          if (typeof checked === "string") throw new TypeError(`${name}: update(): ${checked}`);
+          this.updated({ runId, partial: checked });
+        };
+        return Promise.resolve()
+          .then(() => tool.run(args as never, { threadId, toolCallId, signal, update }))
+          .then(
+            (value) => {
+              const result = toolResult(value);
+              if (typeof result === "string") throw new RpcFailure("tool_failed", `${name} answered: ${result}`);
+              return result;
+            },
+            (error: unknown) => {
+              throw new RpcFailure("tool_failed", describeError(error));
+            },
+          );
+      },
+    );
   }
 
   /** Aborts run `runId`; a run that has not started yet is aborted when it does. */
   cancel({ runId }: ToolCancel): null {
-    const controller = this.running.get(runId);
-    if (controller !== undefined) {
-      controller.abort();
-      return null;
-    }
-    this.early.add(runId);
-    if (this.early.size > EARLY_CANCELS) this.early.delete(this.early.values().next().value as string);
+    this.runs.cancel(runId);
     return null;
   }
 }

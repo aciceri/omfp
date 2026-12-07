@@ -128,7 +128,7 @@ test("events the reducer shows outside the transcript are forwarded as pi sends 
   expect(events).toHaveLength(8);
   for (const event of events) decodeEvent(event);
   const state = replay(events);
-  expect(state.queue).toEqual({ steering: ["now"], follow_up: ["later"], live_steered: 0 });
+  expect(state.queue).toEqual({ steering: ["now"], follow_up: ["later"] });
   expect(state.notices.map((notice) => notice.frame.type)).toEqual([
     "auto_retry_start",
     "auto_retry_end",

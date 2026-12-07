@@ -5,12 +5,12 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, cleanup, screen } from "@testing-library/react";
-import { Frame } from "../../src/frame/frame.tsx";
 import { ViewAppCommand } from "../../src/frame/view-app.tsx";
 import { SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
 import { applyLaunch, openApp } from "../../src/sdk/launch.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
+import { Frame } from "../support/flavor-frame.tsx";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
 

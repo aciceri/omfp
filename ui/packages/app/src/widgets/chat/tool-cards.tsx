@@ -1,7 +1,7 @@
 /**
  * The bodies of the specialized tool cards (UI-050): what `toolView` read from a call, rendered per tool. Failed calls
  * show omp's error first (UI-052); code is highlighted when its language is known (UI-090); the code-intelligence
- * tools' paths open their files at their lines (UI-916..UI-919). While the model writes a call's arguments the card
+ * tools' paths open their files at their lines (UI-916, UI-917). While the model writes a call's arguments the card
  * shows them as they are, but nothing acts on them: no path opens and no widget mounts (UI-054, UI-056). Long bodies
  * (diffs, code, commands, outputs, pages, JSON) stay bounded (UI-935, `BoundedBody`).
  */
@@ -14,15 +14,12 @@ import {
   Diff,
   type DiffLine,
   languageOfPath,
-  Markdown,
   PathLink,
   type PathLinkProps,
   TodoList,
-  type Tone,
 } from "omfp/kit";
 import {
   AGENT_ITEMS,
-  ANSWER_LINES,
   type AstMatch,
   ansiLines,
   BODY_LINES,
@@ -30,14 +27,11 @@ import {
   type CardImage,
   CardScope,
   CardWidget,
-  type Diagnostic,
   diffCut,
   type EditedFile,
   type EditPreviewFile,
   folderPath,
   LIST_ITEMS,
-  LOCATION_ITEMS,
-  type LspResult,
   liveBody,
   MATCH_ITEMS,
   type OpenFileOptions,
@@ -103,15 +97,7 @@ function FilePath({ path, open }: { path: string; open?: OpenFileOptions | undef
   );
 }
 
-/** A path a call names that is one file: not the workspace (`*`) nor a glob. */
-function oneFile(path: string | undefined): path is string {
-  return path !== undefined && path !== "*" && !/[*?[{]/.test(path);
-}
-
-/**
- * Where a card's path opens (UI-116): `read` at its first line, `edit` and `write` against `HEAD`, an `lsp` call's file
- * at its line; nowhere while the model still writes the arguments, whose path may be cut short (UI-056).
- */
+/** Where a card's path opens (UI-116); nowhere while the model still writes its arguments (UI-056). */
 export function fileTarget(card: ToolCard): { path: string; open: OpenFileOptions } | undefined {
   const { view } = card;
   if (card.status === "composing") {
@@ -124,8 +110,6 @@ export function fileTarget(card: ToolCard): { path: string; open: OpenFileOption
       return { path: view.path, open: { diff: true } };
     case "edit":
       return view.path === undefined ? undefined : { path: view.path, open: { diff: true } };
-    case "lsp":
-      return oneFile(view.file) ? { path: view.file, open: { line: view.line } } : undefined;
     default:
       return undefined;
   }
@@ -154,36 +138,11 @@ export function ToolSubject({ card }: { card: ToolCard }): ReactNode {
       return <Subject>{cardTitle(view)}</Subject>;
     case "mount":
       return <Subject>{view.id}</Subject>;
-    case "lsp":
-      return <LspSubject view={view} target={fileTarget(card)} />;
     case "task":
       return <Subject>{view.agents.map((agent) => agent.name).join(", ")}</Subject>;
     default:
       return null;
   }
-}
-
-/** An `lsp` call's subject: its action, then its file (opening at `target`) or `*`, its line and its symbol. */
-function LspSubject({
-  view,
-  target,
-}: {
-  view: Extract<ToolView, { kind: "lsp" }>;
-  target: { path: string; open: OpenFileOptions } | undefined;
-}): ReactNode {
-  return (
-    <span className="omfp-tool-card__target">
-      <Subject>{view.action}</Subject>
-      {view.file !== undefined && (
-        <>
-          &nbsp;
-          {target === undefined ? <Subject>{view.file}</Subject> : <FilePath path={target.path} open={target.open} />}
-          {view.line !== undefined && <span className="omfp-tool-card__selector">:{view.line}</span>}
-        </>
-      )}
-      {view.symbol !== undefined && <span className="omfp-tool-card__selector">&nbsp;({view.symbol})</span>}
-    </span>
-  );
 }
 
 function Subject({ children }: { children: ReactNode }): ReactNode {
@@ -514,17 +473,6 @@ function ToolSection({
           <ChangedFiles files={view.files} />
         </>
       );
-    case "lsp":
-      return (
-        <>
-          {card.status !== "failed" && view.result !== undefined && <LspAnswer result={view.result} call={view} />}
-          {view.noServer && (
-            <p className="omfp-tool-card__meta" data-testid="lsp-environment">
-              {text.serverEnvironment}
-            </p>
-          )}
-        </>
-      );
     case "todo":
       return <TodoPhases phases={view.phases} />;
     case "web_search":
@@ -772,31 +720,8 @@ function LineLink({
   return <PathLink reference={{ path, line }} onOpen={(ref) => openFile(ref.path, { line: ref.line })} {...link} />;
 }
 
-/** `path:line:col`, opening the file at the line (UI-116). */
-function Location({ path, line, column }: { path: string; line: number; column?: number | undefined }): ReactNode {
-  return (
-    <LineLink path={path} line={line} data-testid="lsp-location">
-      <FilePath path={path} />
-      <span className="omfp-tool-card__selector">
-        :{line}
-        {column !== undefined && `:${column}`}
-      </span>
-    </LineLink>
-  );
-}
-
-/**
- * Files a workspace edit or an applied rewrite changed, each opening against `HEAD` (UI-917, UI-919); with `preview`,
- * the files an edit that was not applied would change, each opening as it is (the call's file at the call's line). A
- * long list shows its first files, expandable to all of them (UI-935).
- */
-function ChangedFiles({
-  files,
-  preview,
-}: {
-  files: readonly EditedFile[];
-  preview?: { readonly file: string | undefined; readonly line: number | undefined } | undefined;
-}): ReactNode {
+/** Files a resolved rewrite changed, opening against the base (UI-917), bounded as in UI-935. */
+function ChangedFiles({ files }: { files: readonly EditedFile[] }): ReactNode {
   const openFile = useOpenFile();
   if (files.length === 0) {
     return null;
@@ -812,17 +737,13 @@ function ChangedFiles({
           {shown.map((file) => (
             <li key={file.path} data-testid="tool-file">
               <div className="omfp-tool-card__file">
-                {file.removed ? (
+                <PathLink
+                  reference={{ path: file.path, line: undefined }}
+                  diff
+                  onOpen={(ref) => openFile(ref.path, { diff: true })}
+                >
                   <FilePath path={file.path} />
-                ) : (
-                  <PathLink
-                    reference={{ path: file.path, line: file.path === preview?.file ? preview.line : undefined }}
-                    diff={preview === undefined}
-                    onOpen={(ref) => openFile(ref.path, preview === undefined ? { diff: true } : { line: ref.line })}
-                  >
-                    <FilePath path={file.path} />
-                  </PathLink>
-                )}
+                </PathLink>
                 <span className="omfp-tool-card__meta">{file.note}</span>
               </div>
             </li>
@@ -831,222 +752,6 @@ function ChangedFiles({
       )}
     />
   );
-}
-
-/** omp's status lines of an `lsp` answer. */
-function Notes({ notes }: { notes: readonly string[] }): ReactNode {
-  return notes.map((note, index) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: an answer's notes never move
-    <p key={index} className="omfp-tool-card__meta" data-testid="lsp-note">
-      {note}
-    </p>
-  ));
-}
-
-/** The badge tone of a diagnostic's severity. */
-const SEVERITY_TONE: Readonly<Record<string, Tone>> = {
-  error: "error",
-  warning: "warning",
-  info: "primary",
-  hint: "default",
-};
-
-function DiagnosticRow({ diagnostic }: { diagnostic: Diagnostic }): ReactNode {
-  const facts = [diagnostic.source, diagnostic.code].filter((fact) => fact !== undefined);
-  return (
-    <li data-testid="lsp-diagnostic" data-severity={diagnostic.severity}>
-      <Badge tone={SEVERITY_TONE[diagnostic.severity] ?? "default"}>{diagnostic.severity}</Badge>
-      <Location path={diagnostic.path} line={diagnostic.line} column={diagnostic.column} />
-      <span className="omfp-tool-card__message">{diagnostic.message}</span>
-      {facts.length > 0 && <span className="omfp-tool-card__meta">{facts.join(" · ")}</span>}
-    </li>
-  );
-}
-
-/**
- * An `lsp` answer (UI-918, UI-919): diagnostics with their severity and location, locations with their source,
- * symbols at their lines, the files an edit changed (a symbol rename's old and new names first), the code actions
- * offered, hover documentation as Markdown, else omp's text.
- */
-function LspAnswer({ result, call }: { result: LspResult; call: Extract<ToolView, { kind: "lsp" }> }): ReactNode {
-  switch (result.type) {
-    case "diagnostics":
-      return (
-        <>
-          {result.diagnostics.length > 0 && (
-            <BoundedList
-              items={result.diagnostics}
-              limit={LIST_ITEMS}
-              noun={text.nouns.diagnostic}
-              live={false}
-              render={(diagnostics) => (
-                <ul className="omfp-tool-card__diagnostics">
-                  {diagnostics.map((diagnostic, index) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: an answer's diagnostics never move
-                    <DiagnosticRow key={index} diagnostic={diagnostic} />
-                  ))}
-                </ul>
-              )}
-            />
-          )}
-          {result.clean && (
-            <p className="omfp-tool-card__meta" data-testid="lsp-clean">
-              {text.noIssues}
-            </p>
-          )}
-          <Notes notes={result.notes} />
-        </>
-      );
-    case "locations":
-      return (
-        <>
-          <p className="omfp-tool-card__meta" data-testid="tool-total">
-            {result.title}
-          </p>
-          <BoundedList
-            items={result.locations}
-            limit={LOCATION_ITEMS}
-            noun={text.nouns.location}
-            live={false}
-            render={(locations) => (
-              <ul className="omfp-tool-card__locations">
-                {locations.map((location) => (
-                  <li key={`${location.path}:${location.line}:${location.column}`} data-testid="lsp-location-item">
-                    <Location path={location.path} line={location.line} column={location.column} />
-                    {location.context.length > 0 && (
-                      <Code
-                        code={location.context.map((line) => line.text).join("\n")}
-                        block
-                        language={languageOfPath(location.path)}
-                        data-testid="lsp-context"
-                      />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          />
-          <Notes notes={result.notes} />
-        </>
-      );
-    case "symbols":
-      return (
-        <>
-          <p className="omfp-tool-card__meta" data-testid="tool-total">
-            {result.title}
-          </p>
-          <BoundedList
-            items={result.symbols}
-            limit={LIST_ITEMS}
-            noun={text.nouns.symbol}
-            live={false}
-            render={(symbols) => (
-              <ul className="omfp-tool-card__symbols">
-                {symbols.map((symbol, index) => (
-                  <li
-                    // biome-ignore lint/suspicious/noArrayIndexKey: an answer's symbols never move
-                    key={index}
-                    data-testid="lsp-symbol"
-                    style={{ paddingInlineStart: `${symbol.depth}rem` }}
-                  >
-                    <span className="omfp-tool-card__symbol">{symbol.name}</span>
-                    {symbol.path !== undefined && (
-                      <LineLink path={symbol.path} line={symbol.line} data-testid="lsp-symbol-line">
-                        {result.workspace && <FilePath path={symbol.path} />}:{symbol.line}
-                      </LineLink>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          />
-        </>
-      );
-    case "edits":
-      return (
-        <>
-          <p className="omfp-tool-card__meta">
-            <span data-testid="tool-total">{result.title}</span>
-            {result.total !== undefined && <span data-testid="lsp-edit-total">{result.total}</span>}
-            {!result.applied && <span>{text.notApplied}</span>}
-          </p>
-          {result.rename !== undefined && (
-            <p className="omfp-tool-card__meta">
-              <span data-testid="lsp-rename">
-                {result.rename.from === undefined ? (
-                  `${text.renamedTo} `
-                ) : (
-                  <>
-                    <Code code={result.rename.from} /> →{" "}
-                  </>
-                )}
-                <Code code={result.rename.to} />
-              </span>
-            </p>
-          )}
-          <ChangedFiles
-            files={result.files}
-            preview={result.applied ? undefined : { file: call.file, line: call.line }}
-          />
-          {result.commands.length > 0 && (
-            <>
-              <h3>{text.commands}</h3>
-              <ul className="omfp-tool-card__files">
-                {result.commands.map((command) => (
-                  <li key={command} data-testid="lsp-command">
-                    <Code code={command} />
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          <Notes notes={result.notes} />
-        </>
-      );
-    case "actions":
-      return (
-        <>
-          <p className="omfp-tool-card__meta" data-testid="tool-total">
-            {result.title}
-          </p>
-          <BoundedList
-            items={result.actions}
-            limit={LIST_ITEMS}
-            noun={text.nouns.action}
-            live={false}
-            render={(actions) => (
-              <ol className="omfp-tool-card__actions">
-                {actions.map((action) => (
-                  <li key={action.index} data-testid="lsp-action">
-                    <span className="omfp-tool-card__meta">{action.index}</span>
-                    <Badge>{action.kind}</Badge>
-                    <span>{action.title}</span>
-                  </li>
-                ))}
-              </ol>
-            )}
-          />
-        </>
-      );
-    case "hover": {
-      const lines = textLines(result.markdown);
-      return (
-        <BoundedBody
-          total={lines.length}
-          live={false}
-          cut={bodyCut(lines.length, ANSWER_LINES)}
-          render={(start, end) => (
-            <Markdown
-              text={end - start === lines.length ? result.markdown : lines.slice(start, end).join("\n")}
-              data-testid="lsp-hover"
-            />
-          )}
-        />
-      );
-    }
-    case "text":
-      return <BoundedCode code={result.text} live={false} limit={ANSWER_LINES} data-testid="tool-result" />;
-  }
 }
 
 /**

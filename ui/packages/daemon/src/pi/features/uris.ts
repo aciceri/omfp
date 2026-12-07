@@ -31,7 +31,6 @@ import { type Dirent, mkdirSync, readdirSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import {
   type AgentToolResult,
-  createEditToolDefinition,
   createFindToolDefinition,
   createGrepToolDefinition,
   createLsToolDefinition,
@@ -51,6 +50,7 @@ import {
 } from "../../features/agents/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { declaredOfWorkspace } from "./declared-tools.ts";
+import { previewingEdit } from "./edit-preview.ts";
 import { FileReaders, type ReaderTarget } from "./readers.ts";
 import { errorText, textResult } from "./tools/common.ts";
 
@@ -268,7 +268,7 @@ export const uris: ThreadFeature = {
       if (schemes.size > 0 || readers.size > 0) registerRead();
     });
     pi.registerTool(withLocal(host, createWriteToolDefinition(cwd), LOCAL_NOTE, declared));
-    pi.registerTool(withLocal(host, createEditToolDefinition(cwd), LOCAL_NOTE, declared));
+    pi.registerTool(withLocal(host, previewingEdit(cwd), LOCAL_NOTE, declared));
     pi.registerTool(withLocal(host, createGrepToolDefinition(cwd), SEARCH_NOTE, declared));
     pi.registerTool(withLocal(host, createFindToolDefinition(cwd), SEARCH_NOTE, declared));
     pi.registerTool(withLocal(host, createLsToolDefinition(cwd), SEARCH_NOTE, declared));

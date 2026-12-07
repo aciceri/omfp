@@ -7,16 +7,15 @@
  * shows or the panel is minimised, so it shows again as it was, unsaved edits included (UI-401).
  */
 
-import { Tab, TabList, TabPanel, Tabs } from "@omfp/kit";
+import { TabList, Tabs } from "@omfp/kit";
 import type { ViewsState } from "@omfp/protocol";
 import { type KeyboardEvent, type ReactNode, useRef } from "react";
-import { FLOATING_FILES, fileName, fileTabId, useFileTabs } from "../sdk/index.ts";
+import { FLOATING_FILES, useFileTabs } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
-import { ClosableTabLabel, closableTabBarHandlers } from "../view/closable-tab.tsx";
-import { FILE_WIDGET, fileProps } from "../view/layout.ts";
+import { closableTabBarHandlers } from "../view/closable-tab.tsx";
+import { openedFileTab, renderOpenedPanel, renderOpenedTab } from "../view/opened-tab.tsx";
 import { useTabSteps } from "../view/render.tsx";
 import type { WidgetRegistry } from "../view/resolve.ts";
-import { WidgetSlot } from "../view/slot.tsx";
 import { floatingControls, useFloatingBox } from "./floating-box.tsx";
 
 const text = strings.shell.files;
@@ -27,25 +26,24 @@ export interface FloatingFileProps {
   readonly registry: WidgetRegistry;
 }
 
-export function FloatingFile({ workspaceId, views, registry }: FloatingFileProps): ReactNode {
-  const files = useFileTabs(workspaceId);
+export function FloatingFile(scope: FloatingFileProps): ReactNode {
+  const files = useFileTabs(scope.workspaceId);
+  const opened = files.tabs.map(openedFileTab);
   const box = useFloatingBox(FLOATING_FILES);
   const { panel, root, style } = box;
   const controls = floatingControls(box, "floating-file", text);
   // `g t` / `g T` from a focused file tab (UI-095): the tab bar sits right in the tabs container.
   const anchor = useRef<HTMLDivElement>(null);
-  const ids = files.tabs.map((tab) => fileTabId(tab.path));
+  const ids = opened.map(({ id }) => id);
   const active = files.active !== undefined && ids.includes(files.active) ? files.active : ids[0];
   useTabSteps(anchor, ids, active, files.select);
-  const first = files.tabs[0];
-  if (first === undefined) {
+  if (active === undefined) {
     return null;
   }
-  const selected = files.tabs.find((tab) => fileTabId(tab.path) === files.active) ?? first;
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape" && !event.defaultPrevented) {
       event.preventDefault();
-      files.close(selected.path);
+      files.closeTab(active);
     }
   };
   const bar = (tabs: ReactNode) => (
@@ -67,7 +65,7 @@ export function FloatingFile({ workspaceId, views, registry }: FloatingFileProps
     >
       <Tabs
         className="omfp-floating-file__tabs"
-        selectedKey={fileTabId(selected.path)}
+        selectedKey={active}
         onSelectionChange={(key) => files.select(String(key))}
       >
         {bar(
@@ -75,47 +73,11 @@ export function FloatingFile({ workspaceId, views, registry }: FloatingFileProps
             {panel.minimised && <span className="omfp-floating-file__title">{text.panel(files.tabs.length)}</span>}
             {/* Minimised, the tab list stays (it holds the tabs the panels belong to), hidden. */}
             <TabList aria-label={text.tabs} className="omfp-floating-file__list" hidden={panel.minimised}>
-              {files.tabs.map((tab) => (
-                <Tab
-                  key={fileTabId(tab.path)}
-                  id={fileTabId(tab.path)}
-                  data-testid="floating-file-tab"
-                  data-file={tab.path}
-                  data-tab={fileTabId(tab.path)}
-                >
-                  <ClosableTabLabel
-                    id={fileTabId(tab.path)}
-                    title={fileName(tab.path)}
-                    tooltip={tab.path}
-                    kind="file"
-                    onClose={files.closeTab}
-                  />
-                </Tab>
-              ))}
+              {opened.map((tab) => renderOpenedTab(tab, files.closeTab, "floating-file-tab"))}
             </TabList>
           </>,
         )}
-        {files.tabs.map((tab) => (
-          <TabPanel
-            key={fileTabId(tab.path)}
-            id={fileTabId(tab.path)}
-            className="omfp-floating-file__body"
-            keepMounted
-            hidden={panel.minimised}
-          >
-            {/* A pane of View mode (UI-095): `Ctrl-w h/j/k/l` reach it and leave it like the view's widgets. */}
-            <div className="omfp-view__item omfp-focus-inset" tabIndex={-1}>
-              <WidgetSlot
-                reference={FILE_WIDGET}
-                props={fileProps(tab)}
-                path={fileTabId(tab.path)}
-                workspaceId={workspaceId}
-                views={views}
-                registry={registry}
-              />
-            </div>
-          </TabPanel>
-        ))}
+        {opened.map((tab) => renderOpenedPanel(tab, scope, "omfp-floating-file__body", panel.minimised))}
       </Tabs>
       {controls.resize}
     </section>

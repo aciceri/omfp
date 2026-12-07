@@ -4,9 +4,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "bin": {
-    "omfp-ts-daemon": "./src/main.ts"
-  },
   "exports": {
     ".": "./src/index.ts",
     "./workspace": "./src/workspace/api.ts"

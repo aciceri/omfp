@@ -4,11 +4,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { CallMethod } from "@omfp/client";
 import type { ThreadSummary } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { Frame } from "../../src/frame/frame.tsx";
 import { initUrl } from "../../src/frame/init.tsx";
 import { type InitApi, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
+import { Frame } from "../support/flavor-frame.tsx";
 import { renderWithHost, type TestHost, testHost } from "../support/host.tsx";
 
 afterEach(() => {

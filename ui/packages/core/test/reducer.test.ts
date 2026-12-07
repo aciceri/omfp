@@ -110,7 +110,7 @@ describe("reducer", () => {
         background: { job_id: "bg_1", state: "completed", output: "ok", exit_code: null },
       },
     ]);
-    expect(state.queue).toEqual({ steering: [], follow_up: [], live_steered: 0 });
+    expect(state.queue).toEqual({ steering: [], follow_up: [] });
     expect(state.notices.map(({ position, frame }) => [position, frame.type])).toEqual([
       [3, "auto_retry_start"],
       [3, "auto_retry_end"],
@@ -426,6 +426,29 @@ describe("reducer", () => {
     expect(state.tools[1]?.result).toBe("nope");
   });
 
+  // spec: UI-055
+  test("the latest edit preview replaces the previous one and only lives until the result", () => {
+    const call = { toolCallId: "edit_1", toolName: "edit" };
+    const update = (editPreview: JsonValue) =>
+      pi({ type: "tool_execution_update", ...call, partialResult: { content: [], details: { editPreview } } });
+    const start = pi({ type: "tool_execution_start", ...call, args: { path: "plan.txt" } });
+    const diff = update({ diff: "+1 a" });
+    const error = update({ error: "does not match" });
+    expect(replay([start, diff]).tools[0]?.preview).toEqual({
+      files: [{ path: "plan.txt", diff: "+1 a", format: "pi" }],
+    });
+    expect(replay([start, diff, error]).tools[0]?.preview).toEqual({
+      files: [{ path: "plan.txt", error: "does not match" }],
+    });
+    const end = pi({ type: "tool_execution_end", ...call, result: { details: { diff: "+1 b" } }, isError: false });
+    expect(replay([start, diff, error, end, diff]).tools[0]).toMatchObject({
+      status: "succeeded",
+      preview: null,
+      partial_result: null,
+      result: { details: { diff: "+1 b" } },
+    });
+  });
+
   // spec: TST-010
   test("tool events for unknown runs create them", () => {
     const state = replay([
@@ -444,7 +467,7 @@ describe("reducer", () => {
       pi({ type: "queue_update", steering: ["s1"], followUp: ["f1", "f2"] }),
       pi({ type: "queue_update", steering: [], followUp: ["f2"] }),
     ]);
-    expect(state.queue).toEqual({ steering: [], follow_up: ["f2"], live_steered: 0 });
+    expect(state.queue).toEqual({ steering: [], follow_up: ["f2"] });
   });
 
   // spec: TST-010, DMN-050

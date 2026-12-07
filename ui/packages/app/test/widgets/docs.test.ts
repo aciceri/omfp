@@ -128,7 +128,9 @@ describe("views and init files for agents", () => {
         "| `command(command)` |",
         "applied after the defaults, the user's daemon-wide bindings and the init files' `ctx.keys`",
         '`on(event, listener)` | `"attention"`',
-        "shows in a banner naming the file",
+        "the window names it in a banner",
+        "removes any registrations that it made",
+        "Other modules keep working.",
       ]),
     ).toEqual([]);
     expect(holds(doc("keys"), ["`:describe-key`", "`:describe-command <name>`"])).toEqual([]);

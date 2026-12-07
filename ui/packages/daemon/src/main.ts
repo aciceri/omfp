@@ -18,9 +18,8 @@
  * `<data>/token` (made on the first start), so the UI's URL stays the same across restarts.
  *
  * It sets `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR=<data>/pi-agent` before any host starts (pi reads them where no
- * `agentDir` is passed; every host gets them, DMN-1274), imports once the MCP credentials older versions' threads wrote
- * to pi's default agent directory (DMN-1276, `features/mcp/legacy-auth.ts`), starts the daemon, prints `ws://<host>:<port>/api/ws <token>` on one line of stdout (as the Rust `test_daemon`
- * example does, so the client transport suite can run against it) and the UI's URL with `#token=` on stderr, and
+ * `agentDir` is passed; every host gets them, DMN-1274), starts the daemon, prints `ws://<host>:<port>/api/ws <token>`
+ * on one line of stdout and the UI's URL with `#token=` on stderr, and
  * serves until SIGINT or SIGTERM. Without `--model` or `--faux`, new threads use `anthropic/claude-opus-5-5`.
  * `--allowed-origin` lets pages of that exact origin open a WebSocket besides the daemon's own; `--thread-host` and
  * `--workspace-host` replace the hosts' modules (tests run fakes); `--idle-timeout` is how long a thread's host that
@@ -34,7 +33,6 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { ModelChoice } from "./contracts.ts";
-import { piDefaultAgentDir } from "./features/mcp/legacy-auth.ts";
 import { startDaemon } from "./kernel/daemon.ts";
 import { secret } from "./kernel/ids.ts";
 import { writeStarterInit } from "./kernel/starter.ts";
@@ -117,7 +115,6 @@ function token(): string {
   return made;
 }
 
-const legacyAgentDir = piDefaultAgentDir(process.env.PI_CODING_AGENT_DIR);
 process.env.PI_OFFLINE = "1";
 process.env.PI_CODING_AGENT_DIR = resolve(dataDir, "pi-agent");
 
@@ -128,7 +125,6 @@ if (values["user-init"] === undefined && writeStarterInit(userInit)) {
 
 const daemon = await startDaemon({
   dataDir,
-  legacyAgentDir,
   home: resolve(values.home),
   configDir: resolve(values.config),
   hostname,

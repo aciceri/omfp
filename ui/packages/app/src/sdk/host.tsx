@@ -19,7 +19,8 @@ import { strings } from "../strings/index.ts";
 import { CommandRegistry } from "./commands.ts";
 import { ComposerParts } from "./composer-parts.ts";
 import { ContextMenus } from "./context-menu.ts";
-import { type FilePoll, intervalPoll } from "./files.ts";
+import { type FilePoll, intervalPoll } from "./file-poll.ts";
+import { FileViewers } from "./file-viewers.ts";
 import { type FrameScheduler, FrameStore, type ModelSource, type Snapshot } from "./frame-store.ts";
 import { InitFiles } from "./init.ts";
 import { browserImporter, type Importer, WidgetModules } from "./modules.ts";
@@ -195,6 +196,8 @@ export interface OmfpHost {
   readonly reports: WidgetReporter;
   /** How open files are checked for changes (`useFile`, UI-110). */
   readonly filePoll: FilePoll;
+  /** Renderers window modules contribute to read-only text files. */
+  readonly fileViewers: FileViewers;
   /** What window modules add to the chat composer (`omfp.composer`): panels, buttons (the flavor's live voice). */
   readonly composer: ComposerParts;
   /** Notices to the user: the mode line or a system notification (UI-192, UI-194). */
@@ -239,6 +242,7 @@ export function createHost(client: SdkClient, options: HostOptions = {}): OmfpHo
     modules: new WidgetModules(importer, strings.widgets.noDefaultExport),
     reports: new WidgetReporter({ report: (params) => client.call("widgets.report", params) }, options.reportTimers),
     filePoll: options.filePoll ?? intervalPoll,
+    fileViewers: new FileViewers(),
     composer: new ComposerParts(),
     notices: new Notices(window, options.noticeTimers, options.navigate),
     init: new InitFiles(() => host, importer),

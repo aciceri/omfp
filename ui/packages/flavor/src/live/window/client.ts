@@ -72,6 +72,7 @@ export class LiveClient {
   readonly #listeners = new Set<() => void>();
   /** What the open call holds, and what it retains while open. */
   #link: LiveLink | undefined;
+  #openingMedia: AbortController | undefined;
   #release: (() => void)[] = [];
   /** The thread's live voice showed this window's call: from then on its absence means it ended. */
   #seen = false;
@@ -185,15 +186,19 @@ export class LiveClient {
     const watch = this.#watchShown(starting, target);
     let link: LiveLink | undefined;
     let threadId: string | undefined;
+    const opening = new AbortController();
+    this.#openingMedia = opening;
     try {
       try {
-        link = await this.#media.open((state) => this.#peerState(link, state));
+        link = await this.#media.open((state) => this.#peerState(link, state), opening.signal);
       } catch (error) {
         if (this.#snapshot.local === starting) {
           const stage = error instanceof LiveOpenError ? error.stage : "peer";
           this.#failed(target, text[stage](daemonMessage(error)));
         }
         return;
+      } finally {
+        if (this.#openingMedia === opening) this.#openingMedia = undefined;
       }
       if (this.#snapshot.local !== starting) {
         link.close();
@@ -423,6 +428,9 @@ export class LiveClient {
   }
 
   #close(): void {
+    const opening = this.#openingMedia;
+    this.#openingMedia = undefined;
+    opening?.abort();
     const link = this.#link;
     this.#link = undefined;
     for (const release of this.#release) {

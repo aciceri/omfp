@@ -4,11 +4,13 @@
  * analysers the spectrum draws. Once the peer's data channel opens it appends the live instructions the plugin
  * returned as silent context (DMN-118), and keeps the voice silent until it answers the user (UI-533); a cue says when
  * the peer connected and the voice hears the user. While the window holds the microphone it keeps the screen
- * on (UI-531). {@link LiveMedia} is what the client uses; tests replace it.
+ * on (UI-531). Its startup buffer keeps the first speech local until the peer connects (UI-1605).
+ * {@link LiveMedia} is what the client uses; tests replace it.
  */
 
 import { errorMessage } from "omfp/sdk";
 import { AnalyserSource, type SpectrumSource, Tap } from "./spectrum.tsx";
+import { loadStartupAudio, startupAudioNode } from "./startup-audio.ts";
 import { type LiveSupport, liveSupport } from "./vm.ts";
 import { holdBrowserScreenAwake } from "./wake-lock.ts";
 
@@ -55,7 +57,7 @@ export interface LiveMedia {
   /** How this window holds a call (UI-188). */
   support(): LiveSupport;
   /** Opens the microphone and a peer sending it; `onState` gets the peer's `connectionState` changes. */
-  open(onState: (state: RTCPeerConnectionState) => void): Promise<LiveLink>;
+  open(onState: (state: RTCPeerConnectionState) => void, signal: AbortSignal): Promise<LiveLink>;
   /** The clock of the speaking hold (ms). */
   now(): number;
 }
@@ -74,55 +76,100 @@ export function browserLiveMedia(): LiveMedia {
 }
 
 /** Opens the microphone and a peer sending it (`live.connect`). */
-async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promise<LiveLink> {
+async function openPeer(onState: (state: RTCPeerConnectionState) => void, signal: AbortSignal): Promise<LiveLink> {
+  const context = new AudioContext();
   let microphone: MediaStream;
+  let module: Promise<boolean>;
   try {
-    microphone = await navigator.mediaDevices.getUserMedia({
+    const permission = navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    // Ask to resume during the press, without waiting for microphone permission. It may still need a user gesture.
+    void context.resume().catch(() => undefined);
+    module = loadStartupAudio(context);
+    microphone = await permission;
   } catch (error) {
+    void context.close();
     throw new LiveOpenError("microphone", errorMessage(error));
   }
   // The screen stays on while the window holds the microphone (UI-531): a phone's screen turning off would stop it.
   const awake = holdBrowserScreenAwake();
   const source = new AnalyserSource();
-  const context = new AudioContext();
-  const peer = new RTCPeerConnection();
-  const audio = new Audio();
+  let peer: RTCPeerConnection | undefined;
+  let audio: HTMLAudioElement | undefined;
+  let startup: AudioWorkletNode | undefined;
+  let buffered: MediaStreamTrack | undefined;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener("abort", close);
     awake();
-    peer.close();
+    peer?.close();
+    buffered?.stop();
+    startup?.port.close();
     for (const track of microphone.getTracks()) {
       track.stop();
     }
-    audio.pause();
-    audio.srcObject = null;
+    if (audio !== undefined) {
+      audio.pause();
+      audio.srcObject = null;
+    }
     source.mic?.disconnect();
     source.remote?.disconnect();
     void context.close();
   };
+  signal.addEventListener("abort", close, { once: true });
   try {
-    // Not awaited: without a user activation `resume` waits for one; the analysers stay silent until then.
-    void context.resume().catch(() => undefined);
+    signal.throwIfAborted();
+    const connection = new RTCPeerConnection();
+    peer = connection;
+    const player = new Audio();
+    audio = player;
     const output = voiceOutput(context);
     // The element plays the voice itself only while the context waits for a user activation; both stay silent while
     // the voice is held (UI-533).
     const hold = new VoiceHold(() => {
       const playback = voicePlayback(hold.held, context.state === "running");
-      audio.muted = playback.elementMuted;
+      player.muted = playback.elementMuted;
       output.gain.value = playback.gate;
     });
     const follow = () => hold.apply();
     context.addEventListener("statechange", follow);
-    source.mic = new Tap(context, context.createMediaStreamSource(microphone));
+    const mic = context.createMediaStreamSource(microphone);
+    source.mic = new Tap(context, mic);
     const [track] = microphone.getAudioTracks();
     if (track === undefined) {
       throw new Error("the microphone has no audio track");
     }
-    peer.addTransceiver(track, { direction: "sendrecv", streams: [microphone] });
+    let stream = microphone;
+    if ((await module) && context.state === "running") {
+      signal.throwIfAborted();
+      try {
+        const node = startupAudioNode(context);
+        const destination = context.createMediaStreamDestination();
+        destination.channelCount = 1;
+        node.connect(destination);
+        mic.connect(node);
+        startup = node;
+        [buffered] = destination.stream.getAudioTracks();
+        if (buffered !== undefined) stream = destination.stream;
+      } catch {
+        // If Web Audio cannot make the buffer, a normal live call is still useful.
+      }
+    }
+    signal.throwIfAborted();
+    const sender = connection.addTransceiver(buffered ?? track, { direction: "sendrecv", streams: [stream] }).sender;
+    startup?.addEventListener(
+      "processorerror",
+      () => {
+        if (!closed) void sender.replaceTrack(track).catch(() => undefined);
+      },
+      { once: true },
+    );
     // The realtime model talks over the `oai-events` channel; the window only appends the live instructions there,
     // which the realtime endpoint ignores at the start (DMN-118).
-    const events = peer.createDataChannel("oai-events");
+    const events = connection.createDataChannel("oai-events");
     const pending: string[] = [];
     const flush = () => {
       for (const text of pending.splice(0)) {
@@ -137,29 +184,29 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
     };
     events.addEventListener("open", flush);
     events.addEventListener("message", (event) => hold.message(event.data));
-    peer.addEventListener("track", (event) => {
+    connection.addEventListener("track", (event) => {
       const stream = event.streams[0] ?? new MediaStream([event.track]);
       // Chromium feeds a remote WebRTC stream into Web Audio only while a media element plays it.
-      audio.autoplay = true;
-      audio.srcObject = stream;
+      player.autoplay = true;
+      player.srcObject = stream;
       // Refused without a user activation: Web Audio plays the voice then (see `voiceOutput`).
-      void audio.play().catch(() => undefined);
+      void player.play().catch(() => undefined);
       const remote = context.createMediaStreamSource(stream);
       remote.connect(output);
       // After the hold's gate: the spectrum and `speaking` (UI-184) show what the user hears.
       source.remote = new Tap(context, output);
       follow();
     });
-    peer.addEventListener("connectionstatechange", () => onState(peer.connectionState));
-    await peer.setLocalDescription(await peer.createOffer());
-    const offer = peer.localDescription?.sdp;
+    connection.addEventListener("connectionstatechange", () => onState(connection.connectionState));
+    await connection.setLocalDescription(await connection.createOffer());
+    const offer = connection.localDescription?.sdp;
     if (offer === undefined || offer === "") {
       throw new Error("the browser made no SDP offer");
     }
     return {
       offer,
       source,
-      answer: (sdp) => peer.setRemoteDescription({ type: "answer", sdp }),
+      answer: (sdp) => connection.setRemoteDescription({ type: "answer", sdp }),
       context(chunks) {
         if (chunks.length > 0) {
           hold.start();
@@ -169,8 +216,13 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
           flush();
         }
       },
-      ready: () => playReadyCue(context),
+      ready() {
+        startup?.port.postMessage("ready");
+        playReadyCue(context);
+      },
       setMuted(muted) {
+        startup?.port.postMessage(muted);
+        if (buffered !== undefined) buffered.enabled = !muted;
         for (const local of microphone.getAudioTracks()) {
           local.enabled = !muted;
         }

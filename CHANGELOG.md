@@ -17,15 +17,14 @@ The version's section is also the source of the GitHub release notes.
 ### Changed
 
 - The `omfp_call` tool description tells agents when to use the tool, how to filter results, and when to use the CLI.
-
-### Changed
-
 - Pull request titles must follow Conventional Commits so GitHub's default squash commit message is compliant.
 
 ### Fixed
 
 - On narrow phones the composer keeps all actions on one row with touch-sized controls. Short prompts leave more
   room for typing, and activity previews that do not fit are hidden rather than wrapped or cut off.
+- Live voice preserves the first words spoken while connecting on browsers with AudioWorklet. The temporary audio
+  stays in memory until the connection is ready and is discarded if the call is muted or ends before it is sent.
 - Resuming an old omp session no longer blocks new turns on blob-backed images. Requests restore images from the
   former omfp profile when available, or note that they are unavailable, without rewriting the transcript.
 - Cut, Copy and Paste in the desktop text context menu use the same editing commands as keyboard shortcuts.

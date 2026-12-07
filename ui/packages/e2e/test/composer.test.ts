@@ -200,111 +200,119 @@ async function expectLongActivityHidden(journey: Journey, marker: string): Promi
   ).toEqual({ duration: true, abort: true, hiddenWhole: true });
 }
 
-for (const width of [320, 360]) {
-  // spec: UI-1270, UI-1271, UI-1272
-  test(
-    `${width} CSS px: phone composers fit their previews, attachments, and one touch-sized action row`,
-    async () => {
-      const journey = await start(`composer-${width}`, { folders: ["alpha"] });
-      const cdp = await phone(journey, width);
-      try {
-        const { id } = await journey.call<{ id: string }>("threads.create", {
-          workspace: { id: await journey.workspaceId("alpha") },
-          prompt: "hello phone",
-        });
-        await journey.click("[data-testid=area-button][data-area=threads]");
-        await journey.click(`[data-testid=thread-row][data-thread-id="${id}"]`);
-        await journey.element("[data-testid=message]", "you said hello phone");
-        await journey.element(`${COMPOSER}[data-busy=false]`);
-        await expectEmptyPreviewFits(journey);
-        await expectLayout(journey, width);
-        await pickFile(journey);
-        await expectLayout(journey, width);
-        await journey.click(REMOVE);
-        await journey.gone(ATTACHMENT);
+/** Both composers at a phone width: previews, attachments and one touch-sized action row. */
+async function phoneComposers(width: number): Promise<void> {
+  const journey = await start(`composer-${width}`, { folders: ["alpha"] });
+  const cdp = await phone(journey, width);
+  try {
+    const { id } = await journey.call<{ id: string }>("threads.create", {
+      workspace: { id: await journey.workspaceId("alpha") },
+      prompt: "hello phone",
+    });
+    await journey.click("[data-testid=area-button][data-area=threads]");
+    await journey.click(`[data-testid=thread-row][data-thread-id="${id}"]`);
+    await journey.element("[data-testid=message]", "you said hello phone");
+    await journey.element(`${COMPOSER}[data-busy=false]`);
+    await expectEmptyPreviewFits(journey);
+    await expectLayout(journey, width);
+    await pickFile(journey);
+    await expectLayout(journey, width);
+    await journey.click(REMOVE);
+    await journey.gone(ATTACHMENT);
 
-        // The !command preview is deliberately much longer than the entire phone, before any file is attached.
-        const marker = "long-activity-preview-";
-        await journey.type(FIELD, `!echo ${marker.repeat(12)}`);
-        const releaseShell = await holdRequest(journey, "thread.prompt");
-        await journey.click(SEND);
-        await journey.element(ACTIVITY);
-        await expectLongActivityHidden(journey, marker);
-        await pickFile(journey);
-        await expectLongActivityHidden(journey, marker);
-        await expectLayout(journey, width);
-        await journey.click(REMOVE);
-        await journey.gone(ATTACHMENT);
-        await releaseShell();
-        await journey.gone(ACTIVITY);
+    // The !command preview is deliberately much longer than the entire phone, before any file is attached.
+    const marker = "long-activity-preview-";
+    await journey.type(FIELD, `!echo ${marker.repeat(12)}`);
+    const releaseShell = await holdRequest(journey, "thread.prompt");
+    await journey.click(SEND);
+    await journey.element(ACTIVITY);
+    await expectLongActivityHidden(journey, marker);
+    await pickFile(journey);
+    await expectLongActivityHidden(journey, marker);
+    await expectLayout(journey, width);
+    await journey.click(REMOVE);
+    await journey.gone(ATTACHMENT);
+    await releaseShell();
+    await journey.gone(ACTIVITY);
 
-        const gate = join(journey.dir, "composer-turn-gate");
-        try {
-          await journey.call("thread.prompt", { threadId: id, text: `slow ${gate}` });
-          await journey.element(`${COMPOSER}[data-busy=true]`);
-          await journey.element(`${ACTIVITY} [data-testid=activity-label]`, "Working…");
-          expect(
-            await journey.session.execute(
-              `
-              const label = document.querySelector(arguments[0]);
-              const text = label.getBoundingClientRect();
-              const preview = label.parentElement.getBoundingClientRect();
-              return text.width > 0 && text.height > 0 && label.scrollWidth <= label.clientWidth &&
-                text.left >= preview.left - 1 && text.right <= preview.right + 1 &&
-                text.top >= preview.top - 1 && text.bottom <= preview.bottom + 1;
-              `,
-              [`${ACTIVITY} [data-testid=activity-label]`],
-            ),
-          ).toBe(true);
-          await expectEmptyPreviewFits(journey);
-          await expectLayout(journey, width, true);
-          await pickFile(journey);
-          await journey.type(FIELD, MULTILINE);
-          expect(await journey.session.execute("return document.querySelector(arguments[0]).value;", [FIELD])).toBe(
-            MULTILINE_VALUE,
-          );
-          await expectLayout(journey, width, true);
-          await journey.click(REMOVE);
-          await journey.gone(ATTACHMENT);
-        } finally {
-          writeFileSync(gate, "");
-        }
-        await journey.element("[data-testid=message]", "slow done composer-turn-gate");
+    const gate = join(journey.dir, "composer-turn-gate");
+    try {
+      await journey.call("thread.prompt", { threadId: id, text: `slow ${gate}` });
+      await journey.element(`${COMPOSER}[data-busy=true]`);
+      await journey.element(`${ACTIVITY} [data-testid=activity-label]`, "Working…");
+      expect(
+        await journey.session.execute(
+          `
+          const label = document.querySelector(arguments[0]);
+          const text = label.getBoundingClientRect();
+          const preview = label.parentElement.getBoundingClientRect();
+          return text.width > 0 && text.height > 0 && label.scrollWidth <= label.clientWidth &&
+            text.left >= preview.left - 1 && text.right <= preview.right + 1 &&
+            text.top >= preview.top - 1 && text.bottom <= preview.bottom + 1;
+          `,
+          [`${ACTIVITY} [data-testid=activity-label]`],
+        ),
+      ).toBe(true);
+      await expectEmptyPreviewFits(journey);
+      await expectLayout(journey, width, true);
+      await pickFile(journey);
+      await journey.type(FIELD, MULTILINE);
+      expect(await journey.session.execute("return document.querySelector(arguments[0]).value;", [FIELD])).toBe(
+        MULTILINE_VALUE,
+      );
+      await expectLayout(journey, width, true);
+      await journey.click(REMOVE);
+      await journey.gone(ATTACHMENT);
+    } finally {
+      writeFileSync(gate, "");
+    }
+    await journey.element("[data-testid=message]", "slow done composer-turn-gate");
 
-        await journey.click("[data-testid=area-button][data-area=threads]");
-        await journey.click("[data-testid=add-thread]");
-        await journey.element(`${COMPOSER}[data-draft=true]`);
-        await expectEmptyPreviewFits(journey);
-        await expectLayout(journey, width);
-        await pickFile(journey);
-        await expectLayout(journey, width);
-        await journey.click(REMOVE);
-        await journey.gone(ATTACHMENT);
-        await pickFile(journey);
-        await journey.type(FIELD, MULTILINE);
-        expect(await journey.session.execute("return document.querySelector(arguments[0]).value;", [FIELD])).toBe(
-          MULTILINE_VALUE,
-        );
+    await journey.click("[data-testid=area-button][data-area=threads]");
+    await journey.click("[data-testid=add-thread]");
+    await journey.element(`${COMPOSER}[data-draft=true]`);
+    await expectEmptyPreviewFits(journey);
+    await expectLayout(journey, width);
+    await pickFile(journey);
+    await expectLayout(journey, width);
+    await journey.click(REMOVE);
+    await journey.gone(ATTACHMENT);
+    await pickFile(journey);
+    await journey.type(FIELD, MULTILINE);
+    expect(await journey.session.execute("return document.querySelector(arguments[0]).value;", [FIELD])).toBe(
+      MULTILINE_VALUE,
+    );
 
-        const releaseCreate = await holdRequest(journey, "threads.create");
-        await journey.click(SEND);
-        await journey.element("html[data-held-composer-request='threads.create']");
-        await journey.element(`${COMPOSER}[data-draft=true] textarea[readonly]`);
-        await journey.element(ATTACHMENT);
-        await journey.element(`${REMOVE}[aria-label]:disabled`);
-        await journey.element(`${COMPOSER} [data-testid=attach-files]:disabled`);
-        await journey.element(`${SEND}:disabled`);
-        expect(await journey.session.execute("return document.querySelector(arguments[0])?.disabled;", [PICKER])).toBe(
-          true,
-        );
-        await journey.gone(ACTIVITY);
-        await expectLayout(journey, width);
-        await releaseCreate();
-        await journey.gone(`${COMPOSER}[data-draft=true]`);
-      } finally {
-        cdp.close();
-      }
-    },
-    JOURNEY_MS,
-  );
+    const releaseCreate = await holdRequest(journey, "threads.create");
+    await journey.click(SEND);
+    await journey.element("html[data-held-composer-request='threads.create']");
+    await journey.element(`${COMPOSER}[data-draft=true] textarea[readonly]`);
+    await journey.element(ATTACHMENT);
+    await journey.element(`${REMOVE}[aria-label]:disabled`);
+    await journey.element(`${COMPOSER} [data-testid=attach-files]:disabled`);
+    await journey.element(`${SEND}:disabled`);
+    expect(await journey.session.execute("return document.querySelector(arguments[0])?.disabled;", [PICKER])).toBe(
+      true,
+    );
+    await journey.gone(ACTIVITY);
+    await expectLayout(journey, width);
+    await releaseCreate();
+    await journey.gone(`${COMPOSER}[data-draft=true]`);
+  } finally {
+    cdp.close();
+  }
 }
+
+// spec: UI-1270, UI-1271, UI-1272
+test(
+  "320 CSS px: phone composers fit their previews, attachments, and one touch-sized action row",
+  () => phoneComposers(320),
+  JOURNEY_MS,
+);
+
+// spec: UI-1270, UI-1271, UI-1272
+test(
+  "360 CSS px: phone composers fit their previews, attachments, and one touch-sized action row",
+  () => phoneComposers(360),
+  JOURNEY_MS,
+);

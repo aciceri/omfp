@@ -18,3 +18,4 @@ rows in the other specs, each cited by a running test (TST-040). Earlier milesto
 | --- | --- | --- |
 | S-17 | Can Tauri child webviews show pages that refuse framing? | [The archived prototype](https://github.com/aciceri/omfp/tree/305e295890ebd027586894fbd7144a6599792602/spikes/tauri-child-webview) showed sign-in working and used a GTK overlay to position the child view. The desktop now uses Electron (D-25). |
 | S-18 | Can a TypeScript daemon on the pi SDK replace the Rust daemon and omp? | Yes: the shipped daemon isolates agent code in supervised workers and restarts a stuck worker without blocking the kernel (D-23, D-24). |
+| S-19 | Can live voice prepare a WebRTC call without opening a microphone? | [Loopback probe](../../contrib/spikes/live-prewarm/README.md): yes, and synthetic silence sped up the first audio without requiring a second negotiation. The real provider and idle lifetime remain untested. |

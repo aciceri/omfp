@@ -1,0 +1,195 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Live voice prewarm loopback probe</title>
+<script type="module">
+const context = new AudioContext();
+const peers = new Set();
+let counter = 0;
+let captures = 0;
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+function syntheticTrack(silent = false) {
+  if (!silent) captures++;
+  const output = context.createMediaStreamDestination();
+  const oscillator = context.createOscillator();
+  const gain = context.createGain();
+  gain.gain.value = silent ? 0 : 1;
+  oscillator.frequency.value = 440;
+  oscillator.connect(gain).connect(output);
+  oscillator.start();
+  return {
+    track: output.stream.getAudioTracks()[0],
+    stop() { oscillator.stop(); this.track.stop(); },
+  };
+}
+function event(target, name, ready) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { target.removeEventListener(name, changed); reject(new Error(`${name} timeout`)); }, 5000);
+    function changed() {
+      if (!ready()) return;
+      clearTimeout(timeout);
+      target.removeEventListener(name, changed);
+      resolve();
+    }
+    target.addEventListener(name, changed);
+    changed();
+  });
+}
+async function request(path, id, body) {
+  const response = await fetch(`${path}?id=${id}`, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+  check(response.ok, `${path}: ${response.status} ${response.statusText}`);
+  return response.text();
+}
+async function establish(track) {
+  const id = `probe-${++counter}`;
+  const peer = new RTCPeerConnection(), remote = new RTCPeerConnection();
+  const call = {
+    peer, remote, id, expired: false, monitor: undefined, player: undefined, negotiations: 0,
+    async stop() {
+      this.player?.pause();
+      this.monitor?.disconnect();
+      peer.close();
+      remote.close();
+      peers.delete(this);
+      await request('/close', id);
+    },
+  };
+  peers.add(call);
+  peer.addEventListener('negotiationneeded', () => call.negotiations++);
+  call.sender = peer.addTransceiver(track ?? 'audio', { direction: 'sendrecv' }).sender;
+  call.data = peer.createDataChannel('oai-events');
+  remote.addEventListener('track', ({ track }) => {
+    const stream = new MediaStream([track]);
+    const source = context.createMediaStreamSource(stream);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    call.monitor = analyser;
+    const player = new Audio();
+    player.srcObject = stream;
+    call.player = player;
+    void player.play();
+  });
+  await peer.setLocalDescription(await peer.createOffer());
+  await remote.setRemoteDescription(peer.localDescription);
+  await remote.setLocalDescription(await remote.createAnswer());
+  await event(remote, 'icegatheringstatechange', () => remote.iceGatheringState === 'complete');
+  const answer = await request('/open', id, { offer: peer.localDescription.sdp, answer: remote.localDescription.sdp });
+  await peer.setRemoteDescription({ type: 'answer', sdp: answer });
+  await Promise.all([
+    event(peer, 'connectionstatechange', () => peer.connectionState === 'connected'),
+    event(call.data, 'open', () => call.data.readyState === 'open'),
+  ]);
+  return call;
+}
+function listen(call, hearing) {
+  const samples = new Float32Array(1024);
+  return new Promise((resolve, reject) => {
+    let frames = 0;
+    const start = performance.now();
+    function checkFrame() {
+      if (call.monitor !== undefined) {
+        call.monitor.getFloatTimeDomainData(samples);
+        const signal = samples.some((sample) => Math.abs(sample) > 0.02);
+        frames = signal === hearing ? frames + 1 : 0;
+        if (frames >= (hearing ? 1 : 6)) return resolve(performance.now());
+      }
+      if (performance.now() - start > 4000) return reject(new Error(hearing ? 'no tone arrived' : 'peer is not silent'));
+      requestAnimationFrame(checkFrame);
+    }
+    checkFrame();
+  });
+}
+async function activate(warm) {
+  const start = performance.now();
+  const mic = syntheticTrack();
+  let call = warm;
+  const previousTrack = warm?.sender.track ?? null;
+  try {
+    const reusable = call !== undefined && !call.expired && call.peer.connectionState === 'connected' && call.data.readyState === 'open';
+    if (reusable) await call.sender.replaceTrack(mic.track);
+    else {
+      await call?.stop();
+      call = await establish(mic.track);
+    }
+    const heard = await listen(call, true);
+    return { reused: reusable, ms: heard - start, call };
+  } finally {
+    if (call?.sender.track === mic.track) await call.sender.replaceTrack(previousTrack);
+    mic.stop();
+  }
+}
+
+try {
+  await context.resume();
+  const warm = await establish();
+  check(warm.sender.track === null && captures === 0, 'warming must not open the microphone');
+  await listen(warm, false);
+  const priorNegotiations = warm.negotiations;
+  const first = await activate(warm);
+  check(first.reused, 'first click did not reuse the prepared connection');
+  await listen(warm, false);
+  const second = await activate(warm);
+  check(second.reused && warm.negotiations === priorNegotiations, 'reattaching the track renegotiated the connection');
+  await listen(warm, false);
+
+  const placeholder = syntheticTrack(true);
+  const silenceWarm = await establish(placeholder.track);
+  await listen(silenceWarm, false);
+  const silenceNegotiations = silenceWarm.negotiations;
+  const cold = [], hot = [], silent = [];
+  const coldTrial = async () => {
+    const { call, ms } = await activate();
+    cold.push(ms);
+    await call.stop();
+  };
+  const hotTrial = async () => {
+    hot.push((await activate(warm)).ms);
+    await listen(warm, false);
+  };
+  const silentTrial = async () => {
+    silent.push((await activate(silenceWarm)).ms);
+    await listen(silenceWarm, false);
+  };
+  const trials = [coldTrial, hotTrial, silentTrial];
+  for (let trial = 0; trial < 7; trial++) {
+    for (let step = 0; step < trials.length; step++) {
+      await trials[(trial + step) % trials.length]();
+    }
+  }
+  check(warm.negotiations === priorNegotiations && silenceWarm.negotiations === silenceNegotiations,
+    'warm starts must not cause another SDP exchange');
+  await silenceWarm.stop();
+  placeholder.stop();
+
+  // Simulate refreshing the idle slot. No microphone is attached to either call during rotation.
+  const previousCaptures = captures;
+  const replacement = await establish();
+  check(replacement.sender.track === null && captures === previousCaptures, 'rotation captured audio');
+  await warm.stop();
+  check((await activate(replacement)).reused, 'the refreshed slot did not activate');
+
+  // A real sideband close, reported by LiveTransport, invalidates the slot even if WebRTC is still connected.
+  await request('/expire', replacement.id);
+  replacement.expired = true;
+  const fallback = await activate(replacement);
+  check(!fallback.reused && fallback.call !== replacement, 'expired connection incorrectly reused');
+  await fallback.call.stop();
+
+  const median = (rows) => +[...rows].sort((a, b) => a - b)[Math.floor(rows.length / 2)].toFixed(1);
+  await request('/result', '', {
+    startsPerVariant: hot.length,
+    coldMs: median(cold), tracklessWarmMs: median(hot), silentTrackWarmMs: median(silent),
+    firstTracklessMs: +first.ms.toFixed(1), secondTracklessMs: +second.ms.toFixed(1), expiredFallbackMs: +fallback.ms.toFixed(1),
+    warmExtraNegotiations: warm.negotiations - priorNegotiations,
+    reattached: true, rotated: true, fellBackAfterSidebandClose: true,
+  });
+} catch (error) {
+  await request('/result', '', { error: error.stack ?? String(error) });
+} finally {
+  await Promise.allSettled([...peers].map((call) => call.stop()));
+  await context.close();
+}
+</script>

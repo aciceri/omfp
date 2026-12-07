@@ -26,8 +26,9 @@ const CALL_DESCRIPTION =
   "Use this tool for protocol calls from a thread. Returns the result as JSON. " +
   "To filter or combine results, call it through `codemode` when available. " +
   "Use the `omfp call` CLI for shell scripts or to connect to another daemon.\n\n" +
-  "Common methods: agents.notify, agents.open_file, agents.set_title; views.mount, views.mount_update, views.unmount; " +
-  "windows.list, windows.state, windows.run, windows.check_widget, workspaces.check. " +
+  "Common methods: agents.notify { title, body }, agents.open_file, agents.set_title; " +
+  "views.mount, views.mount_update, views.unmount; windows.list, windows.state, windows.run, " +
+  "windows.check_widget, workspaces.check. " +
   "For workspace-scoped view and window calls and workspace checks, `workspaceId` defaults to this thread's workspace. " +
   `See ${METHODS_URL} for the catalogue and ${METHODS_URL}/<name> for params and result types. Guides: omfp://docs.`;
 

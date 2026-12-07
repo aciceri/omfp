@@ -206,10 +206,10 @@ export const chat = {
     stopReadOnly: "Stop",
     placeholderIdle: "Message (/ for commands)",
     placeholderBusy: "Steer the agent (ctrl+enter queues, ctrl+c interrupts)",
-    /** A touch screen has none of those keys (UI-423). */
+    /** A touch screen has none of those keys (UI-1273). */
     placeholderBusyTouch: "Steer the agent, or queue a follow-up",
     send: { prompt: "Send", "follow-up": "Queue follow-up", steer: "Steer now" },
-    /** The send buttons' short labels on a touch screen (UI-423) and in a tight composer (UI-481), all on one row. */
+    /** The send buttons' short labels on a touch screen (UI-1273) and in a tight composer (UI-481), all on one row. */
     sendShort: { prompt: "Send", "follow-up": "Queue", steer: "Steer" },
     abort: "Abort",
     activity: {
@@ -222,6 +222,10 @@ export const chat = {
     },
     /** Composer bar hints after their key chips (UI-148, UI-172). */
     hint: { newline: "newline", leave: "view", interrupt: "interrupt", restore: "restore Ctrl-C draft" },
+    attachFiles: "Attach files",
+    attachTypes: "Image files only.",
+    unsupportedAttachment: (name: string) => `Cannot attach “${name}”: only image files are supported.`,
+    unreadableAttachment: (name: string) => `Could not read “${name}”.`,
     attachments: "Attached images",
     attachment: (index: number) => `Attached image ${index}`,
     removeAttachment: (index: number) => `Remove image ${index}`,

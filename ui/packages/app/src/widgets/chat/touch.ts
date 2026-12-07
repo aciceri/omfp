@@ -1,4 +1,4 @@
-/** Whether the window's primary pointer is a finger (UI-421, UI-423): followed live, as a tablet docks a keyboard. */
+/** Whether the window's primary pointer is a finger (UI-421, UI-1273): followed live, as a tablet docks a keyboard. */
 
 import { useSyncExternalStore } from "react";
 

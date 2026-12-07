@@ -1,4 +1,4 @@
-/** A `window.matchMedia` stub for the primary pointer (UI-421, UI-423). */
+/** A `window.matchMedia` stub for the primary pointer (UI-421, UI-1273). */
 
 const COARSE = "(pointer: coarse)";
 

@@ -7,6 +7,16 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- Both composers have a plus button by the mic to pick local image files. Attachments are removable before sending,
+  and unsupported files are reported without discarding the other images.
+
+### Fixed
+
+- On narrow phones the composer keeps all actions on one row with touch-sized controls. Short prompts leave more
+  room for typing, and activity previews that do not fit are hidden rather than wrapped or cut off.
+
 ## 0.5.1 — 2026-12-06
 
 ### Added

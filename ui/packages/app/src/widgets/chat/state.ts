@@ -32,7 +32,7 @@ export const DISMISSED = windowKey<readonly string[]>("chat/dismissed", []);
 
 /** When each `<threadId>/<interactionId>` was first shown, for its countdown (UI-073). */
 export const SHOWN_AT = windowKey<Readonly<Record<string, number>>>("chat/shownAt", {});
-/** When live tools and composer activities were first observed in this window (UI-693, UI-695). */
+/** When live tools and composer activities were first observed in this window (UI-1274, UI-695). */
 const OBSERVED_AT = windowKey<Readonly<Record<string, number>>>("chat/observedAt", {});
 
 /** `ask` forms being filled, by `<threadId>/<interactionId>` (UI-071). */
@@ -118,7 +118,7 @@ export function useExpandCards(): (keys: readonly string[]) => void {
 
 /**
  * Milliseconds since `key` was first observed active in this window. A settled item never observed live has no
- * elapsed time; an observed item keeps its last elapsed value when it settles (UI-693, UI-695).
+ * elapsed time; an observed item keeps its last elapsed value when it settles (UI-1274, UI-695).
  */
 export function useObservedElapsed(key: string, active: boolean): number | undefined {
   const clock = useClock();

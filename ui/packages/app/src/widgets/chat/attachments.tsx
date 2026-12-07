@@ -1,8 +1,46 @@
-/** The composer's attached images (UI-060). */
-import { IconButton } from "omfp/kit";
+/** The composer's native image picker and removable thumbnails (UI-060, UI-1270). */
+import { Icon, IconButton } from "omfp/kit";
 import { type Draft, strings } from "omfp/sdk";
+import { useRef } from "react";
 
 const text = strings.chat.composer;
+
+/** Activate the browser's picker within the press. Reset after a choice so the same file can be picked again. */
+export function AttachmentPicker({
+  disabled = false,
+  onFiles,
+}: {
+  disabled?: boolean;
+  onFiles: (files: readonly File[]) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <IconButton
+        type="button"
+        label={text.attachFiles}
+        aria-description={text.attachTypes}
+        icon={<Icon name="plus" />}
+        data-testid="attach-files"
+        isDisabled={disabled}
+        onPress={() => inputRef.current?.click()}
+      />
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        disabled={disabled}
+        onChange={({ currentTarget: input }) => {
+          const files = Array.from(input.files ?? []);
+          input.value = "";
+          if (files.length > 0) onFiles(files);
+        }}
+      />
+    </>
+  );
+}
 
 /** Thumbnails of the attached images, each removable unless `locked` (the message on its way). */
 export function Attachments({

@@ -1,14 +1,15 @@
 /**
  * `omfp:composer`: queue chips (UI-062) and the composer (UI-060..064) of the selected thread. Multi-line input with
- * image paste/drop, large pastes as chips (UI-357..UI-360), `/` command and `@` file completion (React Aria
- * `Autocomplete` + `TextArea` + `Menu` in a non-modal `Popover`, S-11, UI-732), omp's word completion as ghost text
+ * image picker, paste and drop (UI-1270), a compact phone layout (UI-1271, UI-1272), large pastes as chips
+ * (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` + `TextArea` + `Menu` in a non-modal
+ * `Popover`, S-11, UI-732), omp's word completion as ghost text
  * (UI-175..UI-179), the send mode on the send button, Esc leaving the composer (never aborting), `Ctrl-C` clearing the
  * draft (restored by `u`) then aborting without restoring the queue (UI-063), `thread.abort` restoring it (the Abort
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
  * thread (UI-023): its first message creates the thread.
  */
 
-import type { AvailableSlashCommand, ImageContent } from "@omfp/core";
+import type { AvailableSlashCommand } from "@omfp/core";
 import {
   Autocomplete,
   Button,
@@ -97,7 +98,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Attachments } from "./attachments.tsx";
+import { AttachmentPicker, Attachments } from "./attachments.tsx";
 import { useCompletions } from "./completion.tsx";
 import { usePromptHistory } from "./history.ts";
 import { useLineKeys } from "./line-keys.ts";
@@ -246,6 +247,7 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
   const actions = useThreadActions();
   const [message, setMessage] = useWindowState(DRAFT_MESSAGE);
   const [sending, setSending] = useState(false);
+  const reportError = useReportError();
   const host = useHost();
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, undefined);
@@ -256,7 +258,7 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const reads = draftReads(host);
   const touch = useCoarsePointer();
-  // A phone's composer shows no keys, even with a keyboard (UI-423); Enter still follows the pointer (UI-421).
+  // A phone's composer shows no keys, even with a keyboard (UI-1273); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
   const labels = strings.shell.draft;
@@ -301,34 +303,32 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
     touch,
     locked,
   });
-  const images = imageInput(
-    (files) => {
-      // While the thread is created (sent or by the mic) the message is read-only: images pasted or dropped then are
-      // ignored.
-      if (locked) {
-        return;
-      }
-      // A read belongs to the draft it started in: once that draft is gone (sent, discarded, its workspace removed),
-      // its images join no other draft, even one opened before the read ends (a sent draft waited for them).
-      const watch = watchDraft(host);
-      const read = attachImages(files, (update) => {
-        if (!watch.gone()) {
-          setMessage(update);
-        }
-      });
-      reads.add(read);
-      void read.then(() => {
-        watch.stop();
-        reads.delete(read);
-      });
-    },
-    (event) => {
-      // A read-only field takes no paste, a large one included (it would become a chip).
-      if (!locked) {
-        pastes.onPaste(event);
-      }
-    },
-  );
+  const attach = (files: readonly File[]) => {
+    if (locked) return;
+    // A read belongs to the draft it started in: once that draft is gone (sent, discarded, its workspace removed),
+    // its images join no other draft, even one opened before the read ends (a sent draft waited for them).
+    const watch = watchDraft(host);
+    const read = attachImages(
+      files,
+      (update) => {
+        if (!watch.gone()) setMessage(update);
+      },
+      (error) => {
+        if (!watch.gone()) reportError(error);
+      },
+    );
+    reads.add(read);
+    void read.then(() => {
+      watch.stop();
+      reads.delete(read);
+    });
+  };
+  const images = imageInput(attach, (event) => {
+    // A read-only field takes no paste, a large one included (it would become a chip).
+    if (!locked) {
+      pastes.onPaste(event);
+    }
+  });
   return (
     <form
       className="omfp-composer"
@@ -354,6 +354,7 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
           onPaste: images.onPaste,
         })}
         <ComposerBar hints={keyless ? undefined : <KeyHints abortable={false} interruptHint={false} />}>
+          <AttachmentPicker disabled={locked} onFiles={attach} />
           {parts.map((part) =>
             part.DraftButton === undefined ? null : (
               <part.DraftButton key={part.id} disabled={sending || creating} ready={() => Promise.all(reads)} />
@@ -381,7 +382,7 @@ function sendKey(mode: SendMode): string {
   return keyLabel(mode === "follow-up" ? queueKeys() : "Enter");
 }
 
-/** The key hints of the composer's bar (UI-148, UI-172); a touch screen has no such keys and shows none (UI-423). The
+/** The key hints of the composer's bar (UI-148, UI-172); a touch screen has no such keys and shows none (UI-1273). The
  * `ctrl+c` hint comes first: when the row is short, the hints at its end give way (UI-480). */
 function KeyHints({
   abortable,
@@ -585,21 +586,30 @@ function watchDraft(host: OmfpHost): { gone: () => boolean; stop: () => void } {
 }
 
 /**
- * Reads the image files among `files` and appends them to the draft (UI-060), each fitted by {@link fitImage}
- * (UI-1081); resolves once they are in (never rejects: an unreadable file attaches nothing).
+ * Read and fit each image (UI-1081), keeping file order. A bad file is reported separately so the rest of the
+ * selection can still be attached (UI-1270).
  */
 async function attachImages(
   files: readonly File[],
   setDraft: (update: (previous: Draft) => Draft) => void,
+  reportError: (message: string) => void,
 ): Promise<void> {
-  const images = await Promise.all(
+  const read = await Promise.all(
     files.map(async (file) => {
-      const { mime, bytes } = await fitImage(file);
-      return imageAttachment(mime, bytes);
+      if (!file.type.startsWith("image/")) {
+        reportError(text.unsupportedAttachment(file.name));
+        return undefined;
+      }
+      try {
+        const { mime, bytes } = await fitImage(file);
+        return imageAttachment(mime, bytes);
+      } catch {
+        reportError(text.unreadableAttachment(file.name));
+        return undefined;
+      }
     }),
-  )
-    .then((read) => read.filter((image) => image !== undefined))
-    .catch((): ImageContent[] => []);
+  );
+  const images = read.filter((image) => image !== undefined);
   if (images.length > 0) {
     setDraft((previous) => ({ ...previous, images: [...previous.images, ...images] }));
   }
@@ -623,7 +633,7 @@ function base64Length(bytes: number): number {
  */
 async function fitImage(file: File): Promise<{ mime: string; bytes: Uint8Array }> {
   const original = async () => ({ mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
-  if (!file.type.startsWith("image/") || base64Length(file.size) <= IMAGE_MAX_BASE64) {
+  if (base64Length(file.size) <= IMAGE_MAX_BASE64) {
     return original();
   }
   const bitmap = await createImageBitmap(file).catch(() => undefined);
@@ -654,8 +664,8 @@ function imageInput(
 ) {
   return {
     onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => {
-      const files = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
-      if (files.length > 0) {
+      const files = [...event.clipboardData.files];
+      if (files.some((file) => file.type.startsWith("image/"))) {
         event.preventDefault();
         attach(files);
         return;
@@ -942,7 +952,7 @@ export const Composer = memo(function Composer({
   const box = useRef<HTMLFormElement>(null);
   const tight = useWidthClass(box, (width, rem) => width > 0 && width < TIGHT_BELOW_REM * rem);
   const touch = useCoarsePointer();
-  // A phone's composer shows no keys, even with a keyboard (UI-423); Enter still follows the pointer (UI-421).
+  // A phone's composer shows no keys, even with a keyboard (UI-1273); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
   // The user's `!command` this composer sent, until `thread.prompt` answers when it ended: no run of the agent shows
@@ -992,6 +1002,15 @@ export const Composer = memo(function Composer({
 
   const actions = useThreadActions();
   const reportError = useReportError();
+  const [imageReads, setImageReads] = useState(0);
+  const attach = useCallback(
+    (files: readonly File[]) => {
+      if (files.length === 0) return;
+      setImageReads((count) => count + 1);
+      void attachImages(files, setDraft, reportError).then(() => setImageReads((count) => count - 1));
+    },
+    [setDraft, reportError],
+  );
   /** Runs the omfp equivalent of omp's `/name` (UI-976). */
   const routeSlash = (name: string, route: SlashRoute) => {
     switch (route.type) {
@@ -1007,7 +1026,7 @@ export const Composer = memo(function Composer({
   };
 
   const send = (chosen: SendMode) => {
-    if (isBlank(draft) || host.window.get(MODEL_CHANGING).includes(threadId)) {
+    if (imageReads > 0 || isBlank(draft) || host.window.get(MODEL_CHANGING).includes(threadId)) {
       return;
     }
     const message = expandPastes(draft.text, draft.pastes).trim();
@@ -1121,7 +1140,15 @@ export const Composer = memo(function Composer({
     },
   });
 
-  const { onPaste, onDrop } = imageInput((files) => void attachImages(files, setDraft), pastes.onPaste);
+  const { onPaste, onDrop } = imageInput(attach, pastes.onPaste);
+  const placeholder =
+    layout === "mobile"
+      ? text.label
+      : busy
+        ? keyless
+          ? text.placeholderBusyTouch
+          : text.placeholderBusy
+        : text.placeholderIdle;
 
   return (
     <form
@@ -1149,14 +1176,14 @@ export const Composer = memo(function Composer({
           activityKey={row.key}
           kind={row.kind}
           label={row.label}
-          short={touch || tight}
+          short={keyless || tight}
           onAbort={abort}
         />
       )}
       <KitComposer mode={insert ? "insert" : "normal"}>
         {field({
           keys: "Enter Control+Enter Meta+Enter Shift+Enter Control+Q Alt+Enter Escape Tab ArrowRight",
-          placeholder: busy ? (keyless ? text.placeholderBusyTouch : text.placeholderBusy) : text.placeholderIdle,
+          placeholder,
           onPaste,
           onBlur: () => setQueueHeld(false),
         })}
@@ -1172,13 +1199,15 @@ export const Composer = memo(function Composer({
           other={other}
           onAbort={abort}
           onSend={sendLatest}
+          onAttach={attach}
+          readingImages={imageReads > 0}
         />
       </KitComposer>
     </form>
   );
 });
 
-/** The current turn's compact, non-announcing status immediately over the text box (UI-693). */
+/** The current turn's compact, non-announcing status immediately over the text box (UI-1274). */
 function ActivityRow({
   threadId,
   activityKey,
@@ -1208,15 +1237,17 @@ function ActivityRow({
       <span className="omfp-composer__activity-separator" aria-hidden="true">
         ·
       </span>
-      <span className="omfp-composer__activity-label" data-testid="activity-label">
-        {label}
-      </span>
+      <div className="omfp-composer__activity-preview">
+        <span className="omfp-composer__activity-label" data-testid="activity-label">
+          {label}
+        </span>
+      </div>
       <AbortButton short={short} className="omfp-composer__activity-abort" onPress={onAbort} />
     </div>
   );
 }
 
-/** Abort (UI-063): an icon in a short composer (UI-423, UI-481), else a labelled button. */
+/** Abort (UI-063): an icon in a short composer (UI-1273, UI-481), else a labelled button. */
 function AbortButton({ short, ...props }: { short: boolean; className?: string; onPress: () => void }) {
   return short ? (
     <IconButton {...props} variant="danger" label={text.abort} icon={<Icon name="square" />} data-testid="abort" />
@@ -1233,9 +1264,9 @@ const TIGHT_BELOW_REM = 34;
 
 /**
  * The hints and buttons under the input; memoized with stable callbacks, so typing does not render them. The
- * actions in one order at the bar's end, the primary last (UI-480): the mic, Abort, the other send mode, then the
- * send button. Without keys (a touch screen, a phone: UI-423) and in a tight composer (UI-481) the mic and Abort are
- * icons and the send buttons have short labels; only without keys does it drop the key hints and chips.
+ * actions in one order at the bar's end, the primary last (UI-480): attach, mic, Abort, the other send mode,
+ * then the send button. Without keys (a touch screen, a phone: UI-1273) and in a tight composer (UI-481) the mic and
+ * Abort are icons and the send buttons have short labels; only without keys does it drop the key hints and chips.
  */
 const ComposerActions = memo(function ComposerActions({
   threadId,
@@ -1249,6 +1280,8 @@ const ComposerActions = memo(function ComposerActions({
   other,
   onAbort,
   onSend,
+  onAttach,
+  readingImages,
 }: {
   threadId: string;
   abortable: boolean;
@@ -1261,9 +1294,11 @@ const ComposerActions = memo(function ComposerActions({
   other: SendMode | undefined;
   onAbort: () => void;
   onSend: (mode: SendMode) => void;
+  onAttach: (files: readonly File[]) => void;
+  readingImages: boolean;
 }) {
   const [changing] = useWindowState(MODEL_CHANGING);
-  const modelPending = changing.includes(threadId);
+  const sendDisabled = readingImages || changing.includes(threadId);
   const short = keyless || tight;
   const labels = short ? text.sendShort : text.send;
   return (
@@ -1272,6 +1307,7 @@ const ComposerActions = memo(function ComposerActions({
         keyless ? undefined : <KeyHints abortable={abortable} interruptHint={interruptHint} canRestore={canRestore} />
       }
     >
+      <AttachmentPicker onFiles={onAttach} />
       <PartButtons threadId={threadId} />
       {showAbort && abortable && <AbortButton short={short} onPress={onAbort} />}
       {other !== undefined && (
@@ -1280,7 +1316,7 @@ const ComposerActions = memo(function ComposerActions({
           kbd={keyless ? undefined : sendKey(other)}
           data-testid="send-alternative"
           data-mode={other}
-          isDisabled={modelPending}
+          isDisabled={sendDisabled}
           onPress={() => onSend(other)}
         >
           {labels[other]}
@@ -1294,7 +1330,7 @@ const ComposerActions = memo(function ComposerActions({
         kbd={keyless ? undefined : sendKey(mode)}
         data-testid="send"
         data-mode={mode}
-        isDisabled={modelPending}
+        isDisabled={sendDisabled}
       >
         {labels[mode]}
       </Button>

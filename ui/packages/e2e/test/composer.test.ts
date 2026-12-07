@@ -1,0 +1,318 @@
+/** Narrow-phone journeys for the thread and draft composers (UI-1270, UI-1271, UI-1272). */
+
+import { afterEach, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Cdp } from "../../browser/src/cdp.ts";
+import type { Journey } from "../src/journey.ts";
+import { Keys } from "../src/webdriver.ts";
+import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
+
+const COMPOSER = "[data-testid=composer]";
+const FIELD = `${COMPOSER} [data-testid=composer-input]`;
+const PICKER = `${COMPOSER} input[type=file][accept]`;
+const ATTACHMENT = `${COMPOSER} [data-testid=attachment]`;
+const REMOVE = `${COMPOSER} [data-testid=attachment-remove]`;
+const SEND = `${COMPOSER} [data-testid=send]`;
+const ACTIVITY = `${COMPOSER} [data-testid=composer-activity]`;
+
+const MULTILINE = `first line${Keys.enter}second line`;
+const MULTILINE_VALUE = "first line\nsecond line";
+
+afterEach(stopJourneys);
+
+/** Emulate a touch pointer at the exact CSS width; an outer window resize can hit Chromium's minimum width. */
+async function phone(journey: Journey, width: number): Promise<Cdp> {
+  const [port, path] = readFileSync(join(journey.dir, "profile", "DevToolsActivePort"), "utf8").split("\n");
+  if (!port || !path) throw new Error("Chromium did not publish its DevTools endpoint");
+  const cdp = await Cdp.connect(`ws://127.0.0.1:${port}${path}`);
+  try {
+    const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string }[] }>(
+      "Target.getTargets",
+    );
+    const target = targetInfos.find(({ type, url }) => type === "page" && url.startsWith(`${journey.origin}/`));
+    if (!target) throw new Error("No Chromium target is showing the journey");
+    const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", {
+      targetId: target.targetId,
+      flatten: true,
+    });
+    await cdp.send(
+      "Emulation.setDeviceMetricsOverride",
+      { width, height: 800, deviceScaleFactor: 1, mobile: false },
+      sessionId,
+    );
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true }, sessionId);
+    await journey.element("[data-testid=app][data-layout=mobile]");
+    expect(await journey.session.execute("return [innerWidth, matchMedia('(pointer: coarse)').matches];")).toEqual([
+      width,
+      true,
+    ]);
+    return cdp;
+  } catch (error) {
+    cdp.close();
+    throw error;
+  }
+}
+
+/** Check the real button boxes and hit areas, not just whether the page itself has a scrollbar. */
+async function expectLayout(journey: Journey, width: number, busy = false): Promise<void> {
+  const issues = await journey.session.execute(
+    `
+    const [selector, width, busy] = arguments;
+    const form = document.querySelector(selector);
+    const box = form.getBoundingClientRect();
+    const issues = [];
+    const check = (ok, message) => { if (!ok) issues.push(message); };
+    const ids = ['attach-files', 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
+    const field = form.querySelector('textarea');
+    const fieldBox = field.getBoundingClientRect();
+    const fits = (rect, container) => rect.left >= container.left - 1 && rect.right <= container.right + 1;
+    check(innerWidth === width && document.documentElement.scrollWidth <= width, 'page overflows');
+    check(box.left >= 0 && box.right <= width && form.scrollWidth <= form.clientWidth + 1,
+      'composer overflows (left=' + box.left + ', right=' + box.right +
+      ', scrollWidth=' + form.scrollWidth + ', clientWidth=' + form.clientWidth + ')');
+    check(fieldBox.width > 0 && fits(fieldBox, box) && field.scrollWidth <= field.clientWidth + 1, 'field overflows');
+    let last;
+    for (const id of ids) {
+      const button = form.querySelector('[data-testid=' + id + ']');
+      if (!button) { issues.push(id + ' missing'); continue; }
+      const r = button.getBoundingClientRect();
+      check(fits(r, box) && r.top >= box.top && r.bottom <= Math.min(innerHeight, box.bottom), id + ' is clipped');
+      check(r.width >= 44 && r.height >= 44, id + ' tap target is ' + r.width + ' × ' + r.height);
+      if (last) {
+        check(r.left >= last.right - 1, id + ' is out of order or overlaps');
+        check(Math.abs(r.top + r.bottom - last.top - last.bottom) <= 2, id + ' wraps to a different row');
+      }
+      if (!button.matches(':disabled,[aria-disabled=true]')) {
+        check(button.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)),
+          id + ' is not hittable');
+      }
+      last = r;
+    }
+    const thumbnail = form.querySelector('[data-testid=attachment]');
+    if (thumbnail) {
+      const r = thumbnail.getBoundingClientRect();
+      check(fits(r, box) && r.bottom <= fieldBox.top + 1, 'attachment does not fit above the field');
+    }
+    return issues;
+    `,
+    [COMPOSER, width, busy],
+  );
+  expect(issues).toEqual([]);
+}
+
+async function expectEmptyPreviewFits(journey: Journey): Promise<void> {
+  const issues = await journey.session.execute(
+    `
+    const field = document.querySelector(arguments[0]);
+    if (field.value !== '') return ['expected an empty composer'];
+    if (field.placeholder === '') return [];
+    const placeholder = getComputedStyle(field, '::placeholder');
+    if (placeholder.visibility === 'hidden' || Number(placeholder.opacity) === 0 ||
+      placeholder.color === 'rgba(0, 0, 0, 0)' || placeholder.color === 'transparent') return [];
+    const style = getComputedStyle(field);
+    const context = document.createElement('canvas').getContext('2d');
+    const { fontStyle, fontWeight, fontSize, fontFamily } = placeholder;
+    context.font = [fontStyle, fontWeight, fontSize, fontFamily].join(' ');
+    context.letterSpacing = placeholder.letterSpacing === 'normal' ? '0px' : placeholder.letterSpacing;
+    const available = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const width = context.measureText(field.placeholder).width;
+    return !field.placeholder.includes('\\n') && width <= available + 1 ? [] :
+      ['placeholder does not fit whole: ' + JSON.stringify(field.placeholder) + ' (' + width + ' > ' + available + ')'];
+    `,
+    [FIELD],
+  );
+  expect(issues).toEqual([]);
+}
+
+/** Pick a real PNG via the input's change event without opening an OS dialog in headless Chromium. */
+async function pickFile(journey: Journey): Promise<void> {
+  expect(
+    await journey.session.execute(
+      `
+      const input = document.querySelector(arguments[0]);
+      if (!input || input.disabled) return false;
+      const png = document.createElement('canvas').toDataURL('image/png').split(',')[1];
+      const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+      const selection = new DataTransfer();
+      selection.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+      input.files = selection.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+      `,
+      [PICKER],
+    ),
+  ).toBe(true);
+  await journey.element(`${ATTACHMENT} img`);
+  await journey.element(`${REMOVE}[aria-label]:not(:disabled)`);
+}
+
+/** Hold precisely one real outgoing RPC until its pending UI has been inspected. */
+async function holdRequest(journey: Journey, method: string): Promise<() => Promise<void>> {
+  await journey.session.execute(
+    `
+    const method = arguments[0];
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      const frame = typeof data === 'string' ? JSON.parse(data) : null;
+      if (frame?.type === 'request' && frame.method === method) {
+        WebSocket.prototype.send = send;
+        window.releaseComposerRequest = () => send.call(this, data);
+        document.documentElement.dataset.heldComposerRequest = method;
+      } else {
+        send.call(this, data);
+      }
+    };
+    `,
+    [method],
+  );
+  return async () => {
+    await journey.session.execute("window.releaseComposerRequest(); delete window.releaseComposerRequest;");
+  };
+}
+
+async function expectLongActivityHidden(journey: Journey, marker: string): Promise<void> {
+  await journey.element(`${ACTIVITY} [data-testid=activity-duration]`);
+  await journey.element(`${ACTIVITY} [data-testid=abort]`);
+  expect(
+    await journey.session.execute(
+      `
+      const row = document.querySelector(arguments[0]);
+      const label = row.querySelector('[data-testid=activity-label]');
+      const duration = row.querySelector('[data-testid=activity-duration]');
+      const abort = row.querySelector('[data-testid=abort]');
+      const preview = row.querySelector('.omfp-composer__activity-preview');
+      const bounds = row.getBoundingClientRect();
+      const fits = (r) => r.width > 0 && r.height > 0 && r.left >= bounds.left - 1 && r.right <= bounds.right + 1;
+      const target = abort.getBoundingClientRect();
+      return {
+        duration: duration.textContent.trim() !== '' && fits(duration.getBoundingClientRect()),
+        abort: fits(target) && target.width >= 44 && target.height >= 44,
+        hiddenWhole: label?.textContent.includes(arguments[1]) && (
+          label.getClientRects().length === 0 || getComputedStyle(label).visibility === 'hidden' ||
+          (preview && ['hidden', 'clip'].includes(getComputedStyle(preview).overflowY) &&
+            label.getBoundingClientRect().top >= preview.getBoundingClientRect().bottom - 0.5)
+        ),
+      };
+      `,
+      [ACTIVITY, marker],
+    ),
+  ).toEqual({ duration: true, abort: true, hiddenWhole: true });
+}
+
+/** Both composers at a phone width: previews, attachments and one touch-sized action row. */
+async function phoneComposers(width: number): Promise<void> {
+  const journey = await start(`composer-${width}`, { folders: ["alpha"] });
+  const cdp = await phone(journey, width);
+  try {
+    const { id } = await journey.call<{ id: string }>("threads.create", {
+      workspace: { id: await journey.workspaceId("alpha") },
+      prompt: "hello phone",
+    });
+    await journey.click("[data-testid=area-button][data-area=threads]");
+    await journey.click(`[data-testid=thread-row][data-thread-id="${id}"]`);
+    await journey.element("[data-testid=message]", "you said hello phone");
+    await journey.element(`${COMPOSER}[data-busy=false]`);
+    await expectEmptyPreviewFits(journey);
+    await expectLayout(journey, width);
+    await pickFile(journey);
+    await expectLayout(journey, width);
+    await journey.click(REMOVE);
+    await journey.gone(ATTACHMENT);
+
+    // The !command preview is deliberately much longer than the entire phone, before any file is attached.
+    const marker = "long-activity-preview-";
+    await journey.type(FIELD, `!echo ${marker.repeat(12)}`);
+    const releaseShell = await holdRequest(journey, "thread.prompt");
+    await journey.click(SEND);
+    await journey.element(ACTIVITY);
+    await expectLongActivityHidden(journey, marker);
+    await pickFile(journey);
+    await expectLongActivityHidden(journey, marker);
+    await expectLayout(journey, width);
+    await journey.click(REMOVE);
+    await journey.gone(ATTACHMENT);
+    await releaseShell();
+    await journey.gone(ACTIVITY);
+
+    const gate = join(journey.dir, "composer-turn-gate");
+    try {
+      await journey.call("thread.prompt", { threadId: id, text: `slow ${gate}` });
+      await journey.element(`${COMPOSER}[data-busy=true]`);
+      await journey.element(`${ACTIVITY} [data-testid=activity-label]`, "Working…");
+      expect(
+        await journey.session.execute(
+          `
+          const label = document.querySelector(arguments[0]);
+          const text = label.getBoundingClientRect();
+          const preview = label.parentElement.getBoundingClientRect();
+          return text.width > 0 && text.height > 0 && label.scrollWidth <= label.clientWidth &&
+            text.left >= preview.left - 1 && text.right <= preview.right + 1 &&
+            text.top >= preview.top - 1 && text.bottom <= preview.bottom + 1;
+          `,
+          [`${ACTIVITY} [data-testid=activity-label]`],
+        ),
+      ).toBe(true);
+      await expectEmptyPreviewFits(journey);
+      await expectLayout(journey, width, true);
+      await pickFile(journey);
+      await journey.type(FIELD, MULTILINE);
+      expect(await journey.session.execute("return document.querySelector(arguments[0]).value;", [FIELD])).toBe(
+        MULTILINE_VALUE,
+      );
+      await expectLayout(journey, width, true);
+      await journey.click(REMOVE);
+      await journey.gone(ATTACHMENT);
+    } finally {
+      writeFileSync(gate, "");
+    }
+    await journey.element("[data-testid=message]", "slow done composer-turn-gate");
+
+    await journey.click("[data-testid=area-button][data-area=threads]");
+    await journey.click("[data-testid=add-thread]");
+    await journey.element(`${COMPOSER}[data-draft=true]`);
+    await expectEmptyPreviewFits(journey);
+    await expectLayout(journey, width);
+    await pickFile(journey);
+    await expectLayout(journey, width);
+    await journey.click(REMOVE);
+    await journey.gone(ATTACHMENT);
+    await pickFile(journey);
+    await journey.type(FIELD, MULTILINE);
+    expect(await journey.session.execute("return document.querySelector(arguments[0]).value;", [FIELD])).toBe(
+      MULTILINE_VALUE,
+    );
+
+    const releaseCreate = await holdRequest(journey, "threads.create");
+    await journey.click(SEND);
+    await journey.element("html[data-held-composer-request='threads.create']");
+    await journey.element(`${COMPOSER}[data-draft=true] textarea[readonly]`);
+    await journey.element(ATTACHMENT);
+    await journey.element(`${REMOVE}[aria-label]:disabled`);
+    await journey.element(`${COMPOSER} [data-testid=attach-files]:disabled`);
+    await journey.element(`${SEND}:disabled`);
+    expect(await journey.session.execute("return document.querySelector(arguments[0])?.disabled;", [PICKER])).toBe(
+      true,
+    );
+    await journey.gone(ACTIVITY);
+    await expectLayout(journey, width);
+    await releaseCreate();
+    await journey.gone(`${COMPOSER}[data-draft=true]`);
+  } finally {
+    cdp.close();
+  }
+}
+
+// spec: UI-1270, UI-1271, UI-1272
+test(
+  "320 CSS px: phone composers fit their previews, attachments, and one touch-sized action row",
+  () => phoneComposers(320),
+  JOURNEY_MS,
+);
+
+// spec: UI-1270, UI-1271, UI-1272
+test(
+  "360 CSS px: phone composers fit their previews, attachments, and one touch-sized action row",
+  () => phoneComposers(360),
+  JOURNEY_MS,
+);

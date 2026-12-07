@@ -1,6 +1,6 @@
 /**
- * The agent tools that act through the kernel: `omfp_call` (AGT-041, AGT-409), the one way to every protocol
- * method (notices, opened files, titles, mounts, windows and checks included), and `omfp_thread_wait` (AGT-345), a
+ * The agent tools that act through the kernel: `omfp_call` (AGT-041, AGT-409, AGT-526), the thread's tool for protocol
+ * calls (notices, opened files, titles, mounts, windows and checks included), and `omfp_thread_wait` (AGT-345), a
  * tool of its own because it blocks long and must end when its call is aborted. Each answers in text the model reads;
  * a failed call is the tool's error with the protocol's code.
  */
@@ -22,17 +22,15 @@ import { callKernel, errorText, textResult } from "./common.ts";
 /** The longest `timeoutSeconds` of `omfp_thread_wait` (AGT-345). */
 const MAX_WAIT_SECONDS = 3600;
 
-/** What `omfp_call` tells the model: the methods agents use most, by name (AGT-409). */
 const CALL_DESCRIPTION =
-  "Calls an omfp protocol method as the user's windows do and answers its JSON result. Most used: " +
-  "agents.notify { title, body } (tell the user a long task finished or you need them), agents.open_file " +
-  "{ path, line? } (open a file in their window), agents.set_title { title } (rename this thread), views.mount " +
-  "{ id, widget | code, props?, view?, place?, panel? } / views.mount_update { id, props?, code? } / views.unmount " +
-  "{ id } (show, drive, remove a widget), windows.list then windows.state { windowId } (what the windows show), " +
-  "windows.run { command, args? } (run a window command, e.g. view.switch), windows.check_widget { widget } and " +
-  "workspaces.check (check widgets and init files). `workspaceId` defaults to this thread's workspace. " +
-  `${METHODS_URL} lists every method; ${METHODS_URL}/<name> gives its params and result types. How-tos by topic ` +
-  "(views, checking, jobs, …): omfp://docs.";
+  "Use this tool for protocol calls from a thread. Returns the result as JSON. " +
+  "To filter or combine results, call it through `codemode` when available. " +
+  "Use the `omfp call` CLI for shell scripts or to connect to another daemon.\n\n" +
+  "Common methods: agents.notify { title, body }, agents.open_file, agents.set_title; " +
+  "views.mount, views.mount_update, views.unmount; windows.list, windows.state, windows.run, " +
+  "windows.check_widget, workspaces.check. " +
+  "For workspace-scoped view and window calls and workspace checks, `workspaceId` defaults to this thread's workspace. " +
+  `See ${METHODS_URL} for the catalogue and ${METHODS_URL}/<name> for params and result types. Guides: omfp://docs.`;
 
 /** Registers the tools on the thread's inline extension. */
 export function registerOmfpTools(pi: ExtensionAPI, host: ThreadHostContext): void {

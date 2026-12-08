@@ -19,8 +19,8 @@ test("only accepts short, explicit tool text for speech", () => {
   expect(claudeSpeechText({ text: "not a string" })).toBeUndefined();
 });
 
-// spec: DMN-1606
-test("sends the final dictated request once, and only explicit tool speech reaches TTS", async () => {
+// spec: DMN-1606, DMN-1607
+test("local silence finishes a nonempty dictation without a provider endpoint, and only explicit speech reaches TTS", async () => {
   const requests: ClaudeWireRequest[] = [];
   const prompts: string[] = [];
   const changed: string[] = [];
@@ -71,10 +71,26 @@ test("sends the final dictated request once, and only explicit tool speech reach
     await tick();
   }
   await call.open();
-  await poll({ type: "open" }, { type: "transcript", text: "Look at the" });
+  await poll({ type: "open" });
+  const silence = Buffer.alloc(2730).toString("base64");
+  const sound = Buffer.alloc(2730, 0x10).toString("base64");
+  const feed = async (count: number, packet = silence) => {
+    for (let i = 0; i < count; i++) await call.audio(packet);
+  };
+  const finishCount = () => requests.filter((request) => request.op === "stt-finish").length;
+  await feed(20);
+  expect(finishCount()).toBe(0);
+  await feed(1, sound);
+  await poll({ type: "transcript", text: "Look at the" });
   expect(call.session.transcript.at(-1)).toMatchObject({ text: "Look at the", final: false });
   expect(changed.length).toBeGreaterThan(0);
-  call.finish();
+  await feed(12);
+  await feed(1, sound);
+  await feed(17);
+  expect(finishCount()).toBe(0);
+  await feed(2);
+  expect(finishCount()).toBe(1);
+  expect(prompts).toEqual([]);
   await poll({ type: "transcript", text: "Look at the tests." }, { type: "end", outcome: "ok" });
   await ready.promise;
   expect(prompts).toEqual(["Look at the tests."]);

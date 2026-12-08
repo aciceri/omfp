@@ -1,4 +1,4 @@
-/** One opt-in Claude speech session: turn coordination, thread prompts and explicit speech (DMN-1603, DMN-1606). */
+/** One opt-in Claude speech session: turn coordination, thread prompts and explicit speech (DMN-1603, DMN-1606, DMN-1607). */
 import { type ClaudeBrowser, ClaudeLoginRequired } from "./claude-browser.ts";
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import { type ClaudeWireEvent, type ClaudeWireRequest, claudeWireSource } from "./claude-wire.ts";
@@ -9,6 +9,18 @@ const MAX_QUEUE = 4;
 const MAX_PLAYBACK = 512;
 const POLL_MS = 80;
 const STREAM_MS = 45_000;
+const QUIET_SAMPLES = 16_000 * 1.5;
+const QUIET_RMS = 400; // Around -38 dBFS, after the window's microphone processing.
+
+/** Measure quiet input in PCM samples so slow transport, dropped frames and a disconnected mic aren't silence. */
+function quietSamples(audio: string): number {
+  const pcm = Buffer.from(audio, "base64");
+  const samples = pcm.length >> 1;
+  if (samples === 0 || pcm.length % 2 !== 0) return 0;
+  let energy = 0;
+  for (let offset = 0; offset < pcm.length; offset += 2) energy += pcm.readInt16LE(offset) ** 2;
+  return energy < samples * QUIET_RMS ** 2 ? samples : 0;
+}
 
 export function spokenPrompt(text: string): string | undefined {
   const trimmed = text.trim();
@@ -63,6 +75,8 @@ type Dictation = {
   id: string;
   turn: ReturnType<typeof createClaudeTurn>;
   line?: number;
+  quiet: number;
+  hasText: boolean;
   opensBy?: number;
   deadline?: number;
 };
@@ -113,6 +127,10 @@ export class ClaudeCall {
     if (!stt || stt.deadline !== undefined || this.#phase !== "listening") return;
     try {
       await this.#request({ op: "stt-audio", id: stt.id, audio });
+      if (this.#dictation !== stt || stt.deadline !== undefined) return;
+      const samples = quietSamples(audio);
+      stt.quiet = samples === 0 ? 0 : stt.quiet + samples;
+      if (stt.hasText && stt.quiet >= QUIET_SAMPLES) stt.turn.finish();
     } catch (error) {
       if (this.#dictation === stt && stt.deadline === undefined) this.fail(error);
     }
@@ -224,7 +242,7 @@ export class ClaudeCall {
       },
       onOutcome: (outcome) => this.#outcome(id, outcome),
     });
-    this.#dictation = { id, turn, opensBy: Date.now() + STREAM_MS };
+    this.#dictation = { id, turn, opensBy: Date.now() + STREAM_MS, quiet: 0, hasText: false };
     this.#setPhase("connecting");
     await this.#request({ op: "stt-open", id, orgId: this.#options.orgId, chatId: this.#options.chatId });
   }
@@ -304,6 +322,8 @@ export class ClaudeCall {
             if (previous) this.#lines[stt.line] = { ...previous, text: event.text };
           }
           this.#options.changed();
+          stt.hasText ||= event.text.trim().length > 0;
+          if (stt.hasText && stt.quiet >= QUIET_SAMPLES) stt.turn.finish();
         } else if (event.type === "endpoint") stt.turn.transcriptEndpoint();
         else if (event.type === "end" && "outcome" in event) {
           stt.turn.end(event.outcome);

@@ -90,7 +90,8 @@ of the requesting thread.
 Run `:claude-login` and sign in normally in the separate Chrome window, then start voice from the usual mic button.
 The browser, not the daemon or thread, keeps the login in the flavor's private local profile; no account cookies or
 model-provider credentials are exported. Use a dedicated scratch conversation that belongs to the configured
-organization. `:live-finish` ends the current dictation without ending the session. Dictated requests and written
+organization. Dictation also finishes after roughly 1.5 seconds of quiet audio once text has appeared, even if
+Claude does not signal a turn boundary. `:live-finish` ends the current dictation without ending the session. Dictated requests and written
 answers remain in the thread. Claude receives the microphone audio and the short lines explicitly sent to
 `speak_live`, not the complete agent response. This spike currently uses Italian recognition and synthesis.
 

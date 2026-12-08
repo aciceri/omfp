@@ -396,7 +396,10 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
 
   ctx.methods.define("live.voice", (raw): { voice: LiveVoice } => {
     const requested = typeof raw === "object" && raw !== null && "voice" in raw ? raw.voice : undefined;
-    if (requested !== undefined && requested !== null) voice = voiceOf(requested, "live.voice");
+    if (requested !== undefined && requested !== null) {
+      voice = voiceOf(requested, "live.voice");
+      if (prepared !== undefined && prepared.voice !== voice) discard(prepared);
+    }
     return { voice };
   });
 

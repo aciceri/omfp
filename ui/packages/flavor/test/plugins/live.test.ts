@@ -546,7 +546,11 @@ test("a signaling that never answers gives up after the part's signaling timeout
 // spec: UI-999
 test("`live.voice` answers the voice of the next calls and sets it; an unknown voice is refused", async () => {
   expect(resultOf(await userCall("live.voice", {}))).toEqual({ voice: "sol" });
+  const preparation = { threadId, preparationId: "old-voice" };
+  resultOf(await userCall("live.prepare", { ...preparation, sdpOffer: "warm" }));
   expect(resultOf(await userCall("live.voice", { voice: "maple" }))).toEqual({ voice: "maple" });
+  await within("the old voice's sideband to close", realtime.closed.promise);
+  expect(await userCall("live.activate", preparation)).toMatchObject({ ok: false, error: { code: "conflict" } });
   expect(await userCall("live.voice", { voice: "alloy" })).toMatchObject({ ok: false, error: { code: "bad_request" } });
   const connected = resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer" })) as { voice: string };
   expect(connected.voice).toBe("maple");

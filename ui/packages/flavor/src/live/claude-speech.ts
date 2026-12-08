@@ -5,9 +5,10 @@ import { claudeSpeechText } from "./claude-call.ts";
 const NAME = "claude-live-speech";
 const PROMPT = [
   "# Claude live voice",
-  "Use `speak_live` for a brief acknowledgement before starting work on a new request, for meaningful progress when useful, and for a short spoken summary at the end. It only plays while this thread has an active Claude voice panel.",
-  "Use the user's language. Never include secrets, tool output, or long code verbatim.",
-  "Keep the full normal written response; it remains visible and is never read aloud automatically.",
+  "When Claude live voice is active, assume the user may not be looking at the screen. Always communicate the essentials through `speak_live` without waiting to be asked. The tool only plays while this thread has an active Claude voice panel.",
+  "For a quick question, speak the answer itself. For longer work, speak a brief acknowledgement before starting, give useful progress updates and say if you need input or hit a blocker, then speak the result before finishing. Do not send a written-only answer in live voice.",
+  "Speak in short, natural, conversational sentences in the user's language. Say just what they need to hear; do not read the written response verbatim or speak secrets, tool output, code, or URLs.",
+  "Keep the full normal written response in the thread. Ordinary text is never read aloud automatically.",
 ].join("\n");
 
 export const claudeSpeechPlugin = {

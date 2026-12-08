@@ -15,10 +15,21 @@ test("the workspace tool emits speech text in its successful result", async () =
       id: string;
     };
     resultOf(await socket.request("subscribe", { topic: `thread/${id}` }));
+    resultOf(await socket.request("thread.prompt", { threadId: id, text: "call agents.context {}" }));
+    const guidance = await socket.next(
+      "voice guidance in agent context",
+      (frame) => frame.type === "event" && JSON.stringify(frame).includes("may not be looking at the screen"),
+    );
+    expect(JSON.stringify(guidance)).toContain("short, natural, conversational sentences");
+    await socket.next("agent settled", (frame) => JSON.stringify(frame).includes('"type":"agent_settled"'));
     const tool = { toolCallId: "call_speech", name: "speak_live", args: { text: "Checking the tests." } };
     resultOf(await socket.request("thread.prompt", { threadId: id, text: `call tools.run ${JSON.stringify(tool)}` }));
-    await socket.next("agent settled", (frame) => JSON.stringify(frame).includes('"type":"agent_settled"'));
-    expect(JSON.stringify(socket.frames)).toContain("Speech requested for this thread's active voice panel.");
+    await socket.next(
+      "speech requested",
+      (frame) =>
+        frame.type === "event" &&
+        JSON.stringify(frame).includes("Speech requested for this thread's active voice panel."),
+    );
     expect(JSON.stringify(socket.frames)).toContain("claudeLiveSpeech");
   } finally {
     await daemon.stop();

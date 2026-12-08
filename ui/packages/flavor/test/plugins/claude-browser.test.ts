@@ -6,11 +6,21 @@ import { mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { runInNewContext } from "node:vm";
-import { ClaudeLoginRequired, createClaudeBrowser } from "../../src/live/claude-browser.ts";
+import { createClaudeBrowser } from "../../src/live/claude-browser.ts";
 
 type Call = { id: number; method: string; params: Record<string, unknown>; sessionId?: string };
 const origin = "https://claude.ai";
+const expires = 4_102_444_800; // Seconds, 2100-01-01.
+const fakeCookie = {
+  name: "sessionKey",
+  value: "fake-token.v1%_=-",
+  domain: "claude.ai",
+  path: "/",
+  secure: true,
+  httpOnly: true,
+  session: false,
+  expires,
+};
 
 async function setup(use: (fake: ReturnType<typeof makeFake>, dataDir: string) => Promise<void>, timeoutMs = 1000) {
   const dataDir = await mkdtemp(join(tmpdir(), "omfp-claude-test-"));
@@ -32,17 +42,13 @@ function makeFake(dataDir: string, timeoutMs: number) {
   const signals: string[] = [];
   const state = {
     targets: [] as { type: string; url: string; targetId: string }[],
-    frameUrl: origin,
-    evaluationOrigin: origin,
-    evaluationPath: "/new",
-    childFrame: false,
-    noContext: false,
+    cookies: [] as unknown[],
     silence: "",
     fail: "",
     stopOnClose: true,
   };
-  function send(...messages: unknown[]) {
-    const bytes = Buffer.from(messages.map((message) => `${JSON.stringify(message)}\0`).join(""));
+  function send(message: unknown) {
+    const bytes = Buffer.from(`${JSON.stringify(message)}\0`);
     const split = Math.max(1, bytes.indexOf(Buffer.from("ü")) + 1);
     toHost.write(bytes.subarray(0, split));
     toHost.write(bytes.subarray(split));
@@ -71,42 +77,9 @@ function makeFake(dataDir: string, timeoutMs: number) {
       case "Target.attachToTarget":
         result = { sessionId: "page-session" };
         break;
-      case "Page.getFrameTree":
-        result = {
-          frameTree: { frame: { id: "root", url: state.frameUrl, securityOrigin: new URL(state.frameUrl).origin } },
-        };
+      case "Network.getCookies":
+        result = { cookies: state.cookies };
         break;
-      case "Runtime.enable":
-        send(
-          {
-            sessionId,
-            method: "Runtime.executionContextCreated",
-            params: { context: { uniqueId: "child-context", auxData: { isDefault: true, frameId: "child" } } },
-          },
-          ...(state.noContext
-            ? []
-            : [
-                {
-                  sessionId,
-                  method: "Runtime.executionContextCreated",
-                  params: {
-                    context: { uniqueId: "root-context", origin, auxData: { isDefault: true, frameId: "root" } },
-                  },
-                },
-              ]),
-          { id, sessionId, result },
-        );
-        return;
-      case "Runtime.evaluate": {
-        const window: { top?: object } = {};
-        window.top = state.childFrame ? {} : window;
-        const value = runInNewContext(String(params.expression), {
-          window,
-          location: { origin: state.evaluationOrigin, pathname: state.evaluationPath },
-        });
-        void Promise.resolve(value).then((value) => send({ id, sessionId, result: { result: { value } } }));
-        return;
-      }
       case "Browser.close":
         if (state.stopOnClose) queueMicrotask(() => child.emit("exit", 0, null));
         break;
@@ -132,10 +105,13 @@ function makeFake(dataDir: string, timeoutMs: number) {
   return { browser, calls, child, launches, signals, state, toHost };
 }
 
-// spec: DMN-1605
-test("launches only the configured headed browser with a private persistent profile and pipe", async () => {
+// spec: DMN-1610
+test("launches only on explicit login, using the configured headed browser and private persistent profile", async () => {
   await setup(async ({ browser, calls, launches }, dataDir) => {
-    await Promise.all([browser.open(), browser.ensure()]);
+    expect(await browser.readSession()).toBeUndefined();
+    expect(launches).toEqual([]);
+    expect(calls).toEqual([]);
+    await Promise.all([browser.login(), browser.login()]);
     const profile = join(dataDir, "claude-browser");
     expect(launches).toEqual([
       {
@@ -156,25 +132,26 @@ test("launches only the configured headed browser with a private persistent prof
     await browser.close();
     expect(calls.filter(({ method }) => method === "Browser.close")).toHaveLength(1);
     expect((await stat(profile)).isDirectory()).toBe(true);
-    await expect(browser.ensure()).rejects.toThrow("closed");
+    expect(await browser.readSession()).toBeUndefined();
+    await expect(browser.login()).rejects.toThrow("closed");
   });
 });
 
-// spec: DMN-1605
+// spec: DMN-1610
 test("rejects a symlink profile without touching the destination or launching Chrome", async () => {
   await setup(async ({ browser, launches }, dataDir) => {
     const shared = join(dataDir, "shared");
     await mkdir(shared, { mode: 0o755 });
     await symlink(shared, join(dataDir, "claude-browser"));
-    await expect(browser.open()).rejects.toThrow("profile");
+    await expect(browser.login()).rejects.toThrow("profile");
     expect((await stat(shared)).mode & 0o777).toBe(0o755);
     expect(launches).toEqual([]);
   });
 });
 
-// spec: DMN-1605
-test("selects an exact-origin top-level page and evaluates via its unique main context", async () => {
-  await setup(async ({ browser, calls, state }) => {
+// spec: DMN-1610
+test("reads only cookies for fixed Claude speech URLs through the already-open Claude tab", async () => {
+  await setup(async ({ browser, calls, state, child, launches }) => {
     state.targets = [
       { type: "page", url: "https://claude.ai.example.org/", targetId: "unrelated" },
       { type: "page", url: "http://claude.ai/", targetId: "insecure" },
@@ -182,58 +159,91 @@ test("selects an exact-origin top-level page and evaluates via its unique main c
       { type: "iframe", url: origin, targetId: "iframe" },
       { type: "page", url: "https://claude.ai/new", targetId: "trusted" },
     ];
-    expect(await browser.eval<string>("Promise.resolve('Grün')")).toBe("Grün");
-    expect(calls.find(({ method }) => method === "Target.attachToTarget")?.params).toEqual({
-      targetId: "trusted",
-      flatten: true,
+    state.cookies = [fakeCookie, { ...fakeCookie, name: "cf_clearance", value: "ünrelated" }];
+    await browser.login();
+    expect(calls.splice(0).map(({ method }) => method)).toEqual(["Target.getTargets", "Target.activateTarget"]);
+    expect(await browser.readSession()).toEqual({
+      cookie: `sessionKey=${fakeCookie.value}`,
+      expiresAt: expires * 1000,
     });
-    expect(calls.find(({ method }) => method === "Runtime.evaluate")?.params.uniqueContextId).toBe("root-context");
-    expect(calls.some(({ method }) => method === "Target.detachFromTarget")).toBe(true);
-
-    state.noContext = true;
-    await expect(browser.eval("1")).rejects.toThrow("Claude page");
-    state.noContext = false;
-    state.frameUrl = "https://unrelated.example/";
-    await expect(browser.eval("1")).rejects.toThrow("Claude page");
-    expect(calls.filter(({ method }) => method === "Runtime.evaluate")).toHaveLength(1);
-
-    state.frameUrl = origin;
-    state.evaluationOrigin = "https://unrelated.example";
-    await expect(browser.eval("(() => { throw Error('guard did not run') })()")).rejects.toThrow("Claude page");
-    state.evaluationOrigin = origin;
-    state.childFrame = true;
-    await expect(browser.eval("(() => { throw Error('guard did not run') })()")).rejects.toThrow("Claude page");
+    expect(calls.map(({ method, params, sessionId }) => [method, params, sessionId])).toEqual([
+      ["Target.getTargets", {}, undefined],
+      ["Target.attachToTarget", { targetId: "trusted", flatten: true }, undefined],
+      [
+        "Network.getCookies",
+        { urls: [`${origin}/api/ws/speech_to_text/voice_stream`, `${origin}/api/ws/text_to_speech/text_stream`] },
+        "page-session",
+      ],
+      ["Target.detachFromTarget", { sessionId: "page-session" }, undefined],
+    ]);
+    child.emit("exit", 0, null);
+    expect(await browser.readSession()).toBeUndefined();
+    expect(launches).toHaveLength(1);
+    expect(calls).toHaveLength(4);
   });
 });
 
-// spec: DMN-1605
-test("signals login only on the confirmed top-level Claude login route", async () => {
-  await setup(async ({ browser, calls, state }) => {
-    state.frameUrl = `${origin}/login?private-query`;
-    await expect(browser.eval("1")).rejects.toBeInstanceOf(ClaudeLoginRequired);
-    expect(calls.some(({ method }) => method === "Runtime.evaluate")).toBe(false);
-
-    state.frameUrl = `${origin}/new`;
-    state.evaluationPath = "/login";
-    await expect(browser.eval("(() => { throw Error('guard did not run') })()")).rejects.toBeInstanceOf(
-      ClaudeLoginRequired,
-    );
-
-    state.evaluationPath = "/login-help";
-    expect(await browser.eval("403")).toBe(403);
-    state.frameUrl = "https://unrelated.example/login";
-    await expect(browser.eval("1")).rejects.not.toBeInstanceOf(ClaudeLoginRequired);
+// spec: DMN-1610
+test("ignores cookies not suitable for both endpoints and takes the shortest expiry", async () => {
+  await setup(async ({ browser, state }) => {
+    await browser.login();
+    state.cookies = [
+      ...[
+        { name: "cf_clearance" },
+        { name: "other-auth" },
+        { domain: ".claude.ai.example.com" },
+        { domain: "app.claude.ai" },
+        { path: "/api/ws/speech_to_text" },
+        { path: "/api/w" },
+        { secure: false },
+        { httpOnly: false },
+        { partitionKey: { topLevelSite: origin, hasCrossSiteAncestor: false } },
+        { partitionKeyOpaque: true },
+        { value: "fake; injected=1" },
+        { value: "fake\n" },
+        { value: '"fake"' },
+        { value: "" },
+        { expires: 1 },
+        { expires: "4102444800" },
+      ].map((variant) => ({ ...fakeCookie, ...variant })),
+      null,
+    ];
+    expect(await browser.readSession()).toBeUndefined();
+    state.cookies = [
+      {
+        ...fakeCookie,
+        name: "sessionKeyLC",
+        value: "fake-lc",
+        domain: ".claude.ai",
+        path: "/api/ws/",
+        expires: expires - 1,
+      },
+      fakeCookie,
+    ];
+    expect(await browser.readSession()).toEqual({
+      cookie: `sessionKey=${fakeCookie.value}; sessionKeyLC=fake-lc`,
+      expiresAt: (expires - 1) * 1000,
+    });
+    state.cookies.push({ ...fakeCookie, name: "sessionKeyV3", value: "fake-v3", session: true, expires: -1 });
+    state.cookies.push({ ...fakeCookie, name: "sessionKeyV3LC", value: "fake-v3-lc", session: true, expires: -1 });
+    expect(await browser.readSession()).toEqual({
+      cookie: `sessionKey=${fakeCookie.value}; sessionKeyLC=fake-lc; sessionKeyV3=fake-v3; sessionKeyV3LC=fake-v3-lc`,
+      expiresAt: 0,
+    });
+    state.cookies.push({ ...fakeCookie, path: "/api", value: "fake-ambiguous" });
+    expect(await browser.readSession()).toBeUndefined();
   });
 });
 
-// spec: DMN-1605
+// spec: DMN-1610
 test("explicit login surfaces the same tab without disrupting an ongoing sign-in", async () => {
   await setup(async ({ browser, calls, state }) => {
     await browser.login();
     const tab = state.targets[0];
     if (!tab) throw new Error("Expected a tab");
     tab.url = "https://login.example/?private-query";
-    await expect(browser.eval("1")).rejects.toThrow("Claude page");
+    expect(await browser.readSession()).toBeUndefined();
+    expect(calls.some(({ method }) => method === "Network.getCookies")).toBe(false);
     await browser.login();
     expect(calls.filter(({ method }) => method === "Target.activateTarget").map(({ params }) => params)).toEqual([
       { targetId: "claude-tab" },
@@ -244,39 +254,42 @@ test("explicit login surfaces the same tab without disrupting an ongoing sign-in
   });
 });
 
-// spec: DMN-1605
+// spec: DMN-1610
 test("fails a silent command within its deadline and stops when the browser ignores close", async () => {
   await setup(async ({ browser, signals, state }) => {
     state.silence = "Target.getTargets";
-    await expect(browser.ensure()).rejects.toThrow("timed out");
+    await expect(browser.login()).rejects.toThrow("timed out");
     state.stopOnClose = false;
     await browser.close();
     expect(signals).toEqual(["SIGTERM"]);
   }, 30);
 });
 
-// spec: DMN-1605
+// spec: DMN-1610
 test("redacts protocol errors and cancels in-flight calls on disposal", async () => {
   await setup(async ({ browser, child, state }) => {
     state.fail = "Target.getTargets";
-    await expect(browser.ensure()).rejects.toThrow(/^Claude browser command failed$/);
+    await expect(browser.login()).rejects.toThrow(/^Claude browser command failed$/);
     state.fail = "";
-    state.silence = "Target.getTargets";
-    const arrived = new Promise<void>((resolve) => child.once("call:Target.getTargets", resolve));
-    const opening = browser.open();
-    void opening.catch(() => {});
+    await browser.login();
+    state.fail = "Network.getCookies";
+    expect(await browser.readSession()).toBeUndefined();
+    state.fail = "";
+    state.silence = "Network.getCookies";
+    const arrived = new Promise<void>((resolve) => child.once("call:Network.getCookies", resolve));
+    const reading = browser.readSession();
     await arrived;
     await browser.close();
-    await expect(opening).rejects.toThrow("closed");
+    expect(await reading).toBeUndefined();
   });
 });
 
-// spec: DMN-1605
+// spec: DMN-1610
 test("bounds CDP framing and rejects malformed traffic without exposing it", async () => {
   await setup(async ({ browser, child, state, toHost }) => {
     state.silence = "Target.getTargets";
     const arrived = new Promise<void>((resolve) => child.once("call:Target.getTargets", resolve));
-    const opening = browser.open();
+    const opening = browser.login();
     void opening.catch(() => {});
     await arrived;
     toHost.write(Buffer.alloc(9 * 1024 * 1024, 97));

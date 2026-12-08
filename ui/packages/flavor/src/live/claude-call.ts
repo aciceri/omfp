@@ -1,7 +1,6 @@
 /** One opt-in Claude speech session: turn coordination, thread prompts and explicit speech (DMN-1603, DMN-1606, DMN-1607). */
-import { type ClaudeBrowser, ClaudeLoginRequired } from "./claude-browser.ts";
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
-import { type ClaudeWireEvent, type ClaudeWireRequest, claudeWireSource } from "./claude-wire.ts";
+import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
 import type { LiveLine, LiveOwner, LiveSession } from "./types.ts";
 
 const MAX_SPEECH = 600;
@@ -59,7 +58,7 @@ export function claudeSpeechEvent(event: unknown): string | undefined {
 export type ClaudePlayback = { type: "audio"; audio: string } | { type: "end" };
 
 type Options = {
-  browser: ClaudeBrowser;
+  wire: { request(request: ClaudeWireRequest): ClaudeWireResult };
   orgId: string;
   chatId: string;
   owner: LiveOwner;
@@ -116,7 +115,6 @@ export class ClaudeCall {
   }
 
   async open(): Promise<void> {
-    await this.#options.browser.ensure();
     if (this.#stopped) return;
     await this.#advance();
     this.#schedule();
@@ -177,11 +175,6 @@ export class ClaudeCall {
 
   fail(error: unknown): void {
     if (this.#stopped) return;
-    if (error instanceof ClaudeLoginRequired) {
-      void this.#options.browser.login().catch(() => undefined);
-      this.stop("Sign in to Claude in the browser, then start voice again.");
-      return;
-    }
     this.stop(error instanceof Error ? error.message : "Claude voice stopped unexpectedly.");
   }
 
@@ -199,7 +192,7 @@ export class ClaudeCall {
   }
 
   async #request(request: ClaudeWireRequest): Promise<ClaudeWireEvent[]> {
-    const { events } = await this.#options.browser.eval<{ events: ClaudeWireEvent[] }>(claudeWireSource(request));
+    const { events } = this.#options.wire.request(request);
     for (const event of events) if (event.type === "error") throw new Error(event.message);
     return events;
   }

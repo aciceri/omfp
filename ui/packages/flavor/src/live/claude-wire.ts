@@ -1,4 +1,4 @@
-/** In-tab Claude speech sockets; only frames and sanitized events cross the bridge (DMN-1604). */
+/** Daemon-owned Claude speech sockets with bounded frames and sanitized events (DMN-1609). */
 
 type OpenRequest = { op: "stt-open" | "tts-open"; orgId: string; chatId: string };
 export type ClaudeWireRequest = { id: string } & (
@@ -18,9 +18,25 @@ export type ClaudeWireEvent =
 
 export type ClaudeWireResult = { events: ClaudeWireEvent[] };
 
+type ClaudeSocket = Pick<WebSocket, "binaryType" | "readyState" | "bufferedAmount" | "close"> &
+  Pick<EventTarget, "addEventListener"> & {
+    send(frame: string | Uint8Array<ArrayBuffer>): void;
+  };
+
+export type ClaudeSocketFactory = (
+  url: string,
+  options: { headers: { Cookie: string; Origin: string } },
+) => ClaudeSocket;
+
+// The DOM constructor type omits Bun's options overload. Bun rejects redirects during upgrades.
+const BunWebSocket = WebSocket as typeof WebSocket & {
+  new (url: string, options: Bun.WebSocketOptions): WebSocket;
+};
+const bunSocket: ClaudeSocketFactory = (url, options) => new BunWebSocket(url, options);
+
 type Stream = {
   kind: "stt" | "tts";
-  socket: WebSocket;
+  socket: ClaudeSocket;
   events: { event: ClaudeWireEvent; size: number }[];
   eventBytes: number;
   pending: (string | Uint8Array<ArrayBuffer>)[];
@@ -32,18 +48,17 @@ type Stream = {
   lease?: ReturnType<typeof setTimeout>;
 };
 
-// Serialized via toString: all runtime dependencies must be local or browser globals.
-function runInClaudeTab(request: ClaudeWireRequest): ClaudeWireResult {
+const eventBatchBytes = 256 * 1024;
+const sendBufferBytes = 256 * 1024;
+const encoder = new TextEncoder();
+
+function runRequest(
+  request: ClaudeWireRequest,
+  streams: Map<string, Stream>,
+  cookie: () => string,
+  socketFactory: ClaudeSocketFactory,
+): ClaudeWireResult {
   const problem = (message: string): ClaudeWireResult => ({ events: [{ type: "error", message }] });
-  if (window.location.origin !== "https://claude.ai" || window.top !== window) {
-    return problem("Claude voice requires a top-level https://claude.ai tab");
-  }
-  const eventBatchBytes = 256 * 1024;
-  const sendBufferBytes = 256 * 1024;
-  const encoder = new TextEncoder();
-  const tab = window as Window & { __omfpClaudeVoiceWireV1?: Map<string, Stream> };
-  tab.__omfpClaudeVoiceWireV1 ??= new Map<string, Stream>();
-  const streams = tab.__omfpClaudeVoiceWireV1;
   const { id, op } = request;
   if (typeof id !== "string" || id.length < 1 || id.length > 128) return problem("Invalid Claude voice stream id");
 
@@ -137,7 +152,7 @@ function runInClaudeTab(request: ClaudeWireRequest): ClaudeWireResult {
     if (message?.type === "Error") {
       fail(stream);
     } else if (stream.kind === "stt") {
-      // Acknowledgments and unrecognized notifications do not cross the bridge.
+      // Acknowledgments and unrecognized notifications are not exposed.
       if (message?.type === "TranscriptText" && typeof message.data === "string") {
         if (message.data.length <= 16 * 1024) queue(stream, { type: "transcript", text: message.data });
         else fail(stream, "Claude voice transcript is too large");
@@ -182,9 +197,13 @@ function runInClaudeTab(request: ClaudeWireRequest): ClaudeWireResult {
           }
         : { ...common, output_format: "opus_48000_32", voice: "it-dolce", tts_speed: "1.20" },
     );
-    let socket: WebSocket;
+    // A login-required error from the credential source belongs to the caller, not the event queue.
+    const cookieHeader = cookie();
+    let socket: ClaudeSocket;
     try {
-      socket = new WebSocket(`wss://claude.ai/api/ws/${path}?${params}`);
+      socket = socketFactory(`wss://claude.ai/api/ws/${path}?${params}`, {
+        headers: { Cookie: cookieHeader, Origin: "https://claude.ai" },
+      });
     } catch {
       return problem("Claude voice WebSocket failed");
     }
@@ -214,7 +233,9 @@ function runInClaudeTab(request: ClaudeWireRequest): ClaudeWireResult {
         stream.heartbeat = setInterval(() => send(stream, '{"type":"KeepAlive"}'), 5_000);
       }
     });
-    socket.addEventListener("message", (event) => onMessage(stream, event.data));
+    socket.addEventListener("message", (event) =>
+      onMessage(stream, event instanceof MessageEvent ? event.data : undefined),
+    );
     socket.addEventListener("error", () => fail(stream));
     socket.addEventListener("close", () => fail(stream, "Claude voice WebSocket closed before completion"));
     return { events: [] };
@@ -287,12 +308,14 @@ function runInClaudeTab(request: ClaudeWireRequest): ClaudeWireResult {
 }
 
 /**
- * A self-contained expression to evaluate in the same authenticated Claude tab on each call.
- * Each id owns one socket; use separate ids for speech recognition and synthesis. Send commands
- * return immediate validation errors; poll drains at most 48 events and 256 KiB per result, in order,
- * including asynchronous failures. In TTS, each audio event is exactly one base64 Opus packet.
- * Continue polling after finish until end or error. Cancel drops the stream and queued events.
+ * One wire owns its speech sockets. Each id owns one socket; use separate ids for recognition and
+ * synthesis. Send commands return immediate validation errors; poll drains at most 48 events and
+ * 256 KiB per result, in order, including asynchronous failures. Each TTS audio event is exactly one
+ * base64 Opus packet. Continue polling after finish until end or error; cancel drops queued events.
  */
-export function claudeWireSource(request: ClaudeWireRequest): string {
-  return `(${runInClaudeTab.toString()})(${JSON.stringify(request).replaceAll("<", "\\u003c")})`;
+export function createClaudeWire(cookie: () => string, socketFactory: ClaudeSocketFactory = bunSocket) {
+  const streams = new Map<string, Stream>();
+  return {
+    request: (request: ClaudeWireRequest): ClaudeWireResult => runRequest(request, streams, cookie, socketFactory),
+  };
 }

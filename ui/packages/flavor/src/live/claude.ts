@@ -1,8 +1,10 @@
-/** Experimental Claude Dictate and Read Aloud backend for the existing live voice panel (DMN-1605, DMN-1606). */
+/** Experimental Claude Dictate and Read Aloud backend for the existing live voice panel (DMN-1606, DMN-1608..DMN-1610). */
 import { fileURLToPath } from "node:url";
 import { type Context, RpcFailure } from "@omfp/daemon/workspace";
 import { createClaudeBrowser } from "./claude-browser.ts";
 import { ClaudeCall, claudeSpeechEvent } from "./claude-call.ts";
+import { type ClaudeSession, createClaudeSessionStore } from "./claude-session.ts";
+import { createClaudeWire } from "./claude-wire.ts";
 import type { LiveThread } from "./types.ts";
 import { LIVE_SIGNAL } from "./window/names.ts";
 
@@ -16,6 +18,9 @@ export interface ClaudeLiveOptions {
 
 const WINDOW_MODULE = fileURLToPath(new URL("./window/claude.tsx", import.meta.url));
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const LOGIN_WINDOW_MS = 5 * 60_000;
+const LOGIN_POLL_MS = 700;
+const LOGIN_REQUIRED = "Claude voice needs a session. Run :claude-login and finish signing in, then try the mic again.";
 
 function params(raw: unknown): { threadId: string; [key: string]: unknown } {
   if (typeof raw !== "object" || raw === null || !("threadId" in raw) || typeof raw.threadId !== "string") {
@@ -28,6 +33,39 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   if (!UUID.test(options.orgId) || !UUID.test(options.chatId))
     throw new Error("Claude voice requires valid orgId and chatId UUIDs.");
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
+  const sessions = createClaudeSessionStore(ctx.dataDir);
+  let loginPoll: ReturnType<typeof setTimeout> | undefined;
+  let loginWatch: object | undefined;
+  let latest: ClaudeSession | undefined;
+  let save = Promise.resolve();
+  function stopLoginWatch(): void {
+    loginWatch = undefined;
+    clearTimeout(loginPoll);
+  }
+  async function importSession(watch: object): Promise<void> {
+    const found = await browser.readSession();
+    if (!found || loginWatch !== watch) return;
+    save = save
+      .catch(() => undefined)
+      .then(async () => {
+        if (loginWatch !== watch || (latest?.cookie === found.cookie && latest.expiresAt === found.expiresAt)) return;
+        await sessions.save(found);
+        latest = found;
+      });
+    await save;
+  }
+  function watchLogin(watch: object, until: number): void {
+    if (loginWatch !== watch) return;
+    if (Date.now() >= until) {
+      stopLoginWatch();
+      return;
+    }
+    loginPoll = setTimeout(() => {
+      void importSession(watch)
+        .catch(() => undefined)
+        .finally(() => watchLogin(watch, until));
+    }, LOGIN_POLL_MS);
+  }
   const calls = new Map<string, ClaudeCall>();
   const opening = new Map<string, { windowId: number }>();
   const errors = new Map<string, string>();
@@ -79,8 +117,17 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
       if (opening.get(threadId) !== start) throw new Error("Claude voice start cancelled.");
       if (follow.summary.readOnly)
         throw new RpcFailure("unauthorized", "Claude voice cannot send to a read-only thread.");
+      // Starting speech needs only the cached session, never the browser process.
+      await save.catch(() => undefined);
+      const session = await sessions.read();
+      if (opening.get(threadId) !== start) throw new Error("Claude voice start cancelled.");
+      if (!session) throw new RpcFailure("omp_error", LOGIN_REQUIRED);
+      const wire = createClaudeWire(() => {
+        if (session.expiresAt !== 0 && session.expiresAt <= Date.now()) throw new Error(LOGIN_REQUIRED);
+        return session.cookie;
+      });
       call = new ClaudeCall({
-        browser,
+        wire,
         orgId: options.orgId,
         chatId: options.chatId,
         owner: { client: caller.client, window: windowId },
@@ -143,7 +190,15 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   });
   ctx.methods.define("live.claude.login", async (_raw, caller) => {
     if (caller.window === null) throw new RpcFailure("bad_request", "Claude login is opened by a window.");
+    stopLoginWatch();
+    const watch = {};
+    loginWatch = watch;
     await browser.login();
+    try {
+      await importSession(watch);
+    } finally {
+      watchLogin(watch, Date.now() + LOGIN_WINDOW_MS);
+    }
     return {};
   });
 
@@ -153,11 +208,13 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   });
   ctx.on("thread/stopped", stop);
   ctx.on("daemon/stopping", () => {
+    stopLoginWatch();
     stopAll();
     void browser.close();
   });
   ctx.effect(
     () => () => {
+      stopLoginWatch();
       stopAll();
       void browser.close();
     },

@@ -1,5 +1,5 @@
-// Local-only, dedicated Chromium profile and private DevTools pipe for Claude (DMN-1605).
-// Never expose this interface to windows, tools, or method calls with caller-supplied JavaScript.
+// Dedicated Chromium profile and private DevTools pipe for opt-in Claude login (DMN-1610).
+// Keep the session header on the daemon side; never expose it to windows, tools or method results.
 
 import { spawn } from "node:child_process";
 import type { EventEmitter } from "node:events";
@@ -8,30 +8,19 @@ import { isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
 const origin = "https://claude.ai";
-const loginRoute = /^\/login\/?$/;
+const speechPaths = ["/api/ws/speech_to_text/voice_stream", "/api/ws/text_to_speech/text_stream"];
+const cookieUrls = speechPaths.map((path) => `${origin}${path}`);
+const sessionNames = ["sessionKey", "sessionKeyLC", "sessionKeyV3", "sessionKeyV3LC"];
 const maxFrameBytes = 8 * 1024 * 1024;
 const maxPending = 32;
-const maxEvaluations = 4;
 const closed = () => new Error("Claude browser closed");
 const invalid = () => new Error("Invalid Claude browser response");
-const unavailable = () => new Error("Claude page is not ready; finish signing in in the dedicated browser");
-
-/** The browser confirmed that the top-level Claude page is on its login route. */
-export class ClaudeLoginRequired extends Error {
-  override name = "ClaudeLoginRequired";
-
-  constructor() {
-    super("Sign in to Claude in the dedicated browser");
-  }
-}
 
 export interface ClaudeBrowser {
-  open(): Promise<void>;
-  ensure(): Promise<void>;
-  /** Evaluate a trusted, possibly asynchronous expression and return its by-value result. */
-  eval<T = unknown>(source: string): Promise<T>;
   /** Bring up the dedicated tab; the user signs in normally, with no automated credential entry. */
   login(): Promise<void>;
+  /** Read an existing login without launching Chrome; expiry is Unix milliseconds or zero for memory only. */
+  readSession(): Promise<{ cookie: string; expiresAt: number } | undefined>;
   close(): Promise<void>;
 }
 
@@ -87,7 +76,6 @@ function connect(child: ChromeChild, timeoutMs: number) {
   let failure: Error | undefined;
   let disposing: Promise<void> | undefined;
   const pending = new Map<number, (error?: Error, value?: RecordValue) => void>();
-  const events = new Map<string, (message: RecordValue) => void>();
   const exit = Promise.withResolvers<void>();
   let exited = false;
   let size = 0;
@@ -97,7 +85,6 @@ function connect(child: ChromeChild, timeoutMs: number) {
     if (failure) return;
     failure = error;
     for (const settle of pending.values()) settle(error);
-    events.clear();
     chunks = [];
     size = 0;
     write.destroy();
@@ -132,9 +119,7 @@ function connect(child: ChromeChild, timeoutMs: number) {
           message.error ? new Error("Claude browser command failed") : undefined,
           record(message.result),
         );
-      } else if (typeof message.method === "string") {
-        events.get(string(message.sessionId))?.(message);
-      } else {
+      } else if (typeof message.method !== "string") {
         fail(invalid());
       }
     }
@@ -173,7 +158,6 @@ function connect(child: ChromeChild, timeoutMs: number) {
   function stop(): Promise<void> {
     disposing ??= (async () => {
       for (const settle of pending.values()) settle(closed());
-      events.clear();
       const grace = Math.min(750, timeoutMs);
       if (!exited && !failure) {
         // Chrome may close its pipe without returning a Browser.close response.
@@ -187,12 +171,55 @@ function connect(child: ChromeChild, timeoutMs: number) {
     return disposing;
   }
 
-  return { call, stop, events, alive: () => !failure && !disposing };
+  return { call, stop, alive: () => !failure && !disposing };
 }
 
 function targets(reply: RecordValue): RecordValue[] {
   if (!Array.isArray(reply.targetInfos)) throw invalid();
   return reply.targetInfos.map(record).filter((entry) => entry.type === "page" && string(entry.targetId));
+}
+
+function pathMatches(cookiePath: string, requestPath: string): boolean {
+  return (
+    cookiePath.startsWith("/") &&
+    (requestPath === cookiePath || requestPath.startsWith(cookiePath.endsWith("/") ? cookiePath : `${cookiePath}/`))
+  );
+}
+
+/** CDP returns a union for the two URLs. Only project eligible auth cookies into the outgoing header. */
+function sessionHeader(reply: RecordValue) {
+  if (!Array.isArray(reply.cookies)) return undefined;
+  const pairs = new Map<string, string>();
+  const now = Date.now();
+  let expiresAt = Infinity;
+  for (const entry of reply.cookies) {
+    const cookie = record(entry);
+    const name = string(cookie.name);
+    if (!sessionNames.includes(name)) continue;
+    if (cookie.domain !== "claude.ai" && cookie.domain !== ".claude.ai") continue;
+    if (!speechPaths.every((path) => pathMatches(string(cookie.path), path))) continue;
+    if (
+      cookie.secure !== true ||
+      cookie.httpOnly !== true ||
+      cookie.partitionKey !== undefined ||
+      cookie.partitionKeyOpaque === true
+    )
+      continue;
+    let expiry = 0;
+    if (cookie.session !== true) {
+      if (cookie.session !== false || typeof cookie.expires !== "number") continue;
+      expiry = Math.floor(cookie.expires * 1000);
+      if (!Number.isSafeInteger(expiry) || expiry <= now) continue;
+    }
+    const value = string(cookie.value);
+    // RFC 6265 cookie-octet; notably excludes semicolon, whitespace, and header injection characters.
+    if (!value || /[^\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]/.test(value)) continue;
+    if (pairs.has(name)) return undefined; // Do not guess which value an ambiguous same-name cookie represents.
+    pairs.set(name, `${name}=${value}`);
+    expiresAt = Math.min(expiresAt, expiry);
+  }
+  if (!pairs.size) return undefined;
+  return { cookie: sessionNames.flatMap((name) => pairs.get(name) ?? []).join("; "), expiresAt };
 }
 
 export function createClaudeBrowser(
@@ -208,12 +235,12 @@ export function createClaudeBrowser(
   }
   const profile = join(dataDir, "claude-browser");
   let connection: ReturnType<typeof connect> | undefined;
-  let selection: Promise<{ targetId: string; url: string; wire: ReturnType<typeof connect> }> | undefined;
+  let selection: ReturnType<typeof selectLoginTab> | undefined;
+  let reading: ReturnType<typeof readExistingSession> | undefined;
   let chosen = "";
   let disposed: Promise<void> | undefined;
-  let evaluations = 0;
 
-  async function select() {
+  async function selectLoginTab() {
     if (!connection?.alive()) {
       await connection?.stop();
       try {
@@ -255,102 +282,52 @@ export function createClaudeBrowser(
       pages.find((candidate) => candidate.targetId === chosen) ?? pages.find((candidate) => isClaudeUrl(candidate.url));
     if (page) {
       chosen = string(page.targetId);
-      return { wire, targetId: chosen, url: string(page.url) };
+      return { wire, targetId: chosen };
     }
     // Creating a fresh tab is safe for a persistent authenticated profile; Claude handles login if needed.
     const created = await wire.call("Target.createTarget", { url: `${origin}/` });
     chosen = string(created.targetId);
     if (!chosen) throw invalid();
-    return { wire, targetId: chosen, url: origin };
+    return { wire, targetId: chosen };
   }
 
-  function tab() {
-    if (disposed) return Promise.reject(closed());
-    selection ??= select().finally(() => {
-      selection = undefined;
-    });
-    return selection;
-  }
-
-  async function ensure() {
-    await tab();
+  async function readExistingSession() {
+    const wire = connection;
+    const targetId = chosen;
+    if (disposed || !wire?.alive() || !targetId) return undefined;
+    try {
+      const pages = targets(await wire.call("Target.getTargets"));
+      if (disposed || !pages.some((page) => page.targetId === targetId && isClaudeUrl(page.url))) return undefined;
+      const attached = await wire.call("Target.attachToTarget", { targetId, flatten: true });
+      const sessionId = string(attached.sessionId);
+      if (!sessionId) return undefined;
+      let session: ReturnType<typeof sessionHeader>;
+      try {
+        session = sessionHeader(await wire.call("Network.getCookies", { urls: cookieUrls }, sessionId));
+      } finally {
+        await wire.call("Target.detachFromTarget", { sessionId }).catch(() => {});
+      }
+      return !disposed && wire.alive() ? session : undefined;
+    } catch {
+      // Closing Chrome or failing to read the cookie jar never launches a browser or surfaces CDP data.
+      return undefined;
+    }
   }
 
   return {
-    open: ensure,
-    ensure,
-    async eval<T>(source: string): Promise<T> {
-      if (!source.trim() || Buffer.byteLength(source) > 1024 * 1024)
-        throw new Error("Invalid Claude browser expression");
-      if (evaluations >= maxEvaluations) throw new Error("Claude browser is busy");
-      evaluations++;
-      try {
-        const { targetId, url, wire } = await tab();
-        if (!isClaudeUrl(url)) throw unavailable();
-        const attached = await wire.call("Target.attachToTarget", { targetId, flatten: true });
-        const sessionId = string(attached.sessionId);
-        if (!sessionId) throw invalid();
-        try {
-          const contexts = new Map<string, { uniqueId: string; origin: string }>();
-          wire.events.set(sessionId, ({ method, params }) => {
-            const event = record(params);
-            if (method === "Runtime.executionContextsCleared") contexts.clear();
-            if (method === "Runtime.executionContextDestroyed") {
-              for (const [frameId, context] of contexts) {
-                if (context.uniqueId === event.executionContextUniqueId) contexts.delete(frameId);
-              }
-            }
-            if (method === "Runtime.executionContextCreated") {
-              const context = record(event.context);
-              const aux = record(context.auxData);
-              if (aux.isDefault === true && typeof aux.frameId === "string" && typeof context.uniqueId === "string") {
-                if (contexts.size < 256 || contexts.has(aux.frameId)) {
-                  contexts.set(aux.frameId, { uniqueId: context.uniqueId, origin: string(context.origin) });
-                }
-              }
-            }
-          });
-          await wire.call("Runtime.enable", {}, sessionId);
-          const frameTree = await wire.call("Page.getFrameTree", {}, sessionId);
-          const frame = record(record(frameTree.frameTree).frame);
-          const context = contexts.get(string(frame.id));
-          if (!isClaudeUrl(frame.url) || frame.securityOrigin !== origin || context?.origin !== origin)
-            throw unavailable();
-          if (loginRoute.test(URL.parse(string(frame.url))?.pathname ?? "")) throw new ClaudeLoginRequired();
-          // Pin the unique context (unlike the numeric id it cannot be reused after a cross-process navigation).
-          // Even if the target changes between CDP calls, supplied code only runs in an exact-origin top-level page.
-          const expression = `(async () => {
-            if (window !== window.top || location.origin !== ${JSON.stringify(origin)}) return { allowed: false };
-            if (${loginRoute}.test(location.pathname)) return { login: true };
-            return { allowed: true, value: await (\n${source}\n) };
-          })()`;
-          const result = await wire.call(
-            "Runtime.evaluate",
-            {
-              expression,
-              uniqueContextId: context.uniqueId,
-              awaitPromise: true,
-              returnByValue: true,
-              timeout: timeoutMs,
-            },
-            sessionId,
-          );
-          if (result.exceptionDetails) throw new Error("Claude browser expression failed");
-          const envelope = record(record(result.result).value);
-          if (envelope.login === true) throw new ClaudeLoginRequired();
-          if (envelope.allowed !== true) throw unavailable();
-          return envelope.value as T;
-        } finally {
-          wire.events.delete(sessionId);
-          await wire.call("Target.detachFromTarget", { sessionId }).catch(() => {});
-        }
-      } finally {
-        evaluations--;
-      }
-    },
     async login() {
-      const { targetId, wire } = await tab();
+      if (disposed) throw closed();
+      selection ??= selectLoginTab().finally(() => {
+        selection = undefined;
+      });
+      const { targetId, wire } = await selection;
       await wire.call("Target.activateTarget", { targetId });
+    },
+    readSession() {
+      reading ??= readExistingSession().finally(() => {
+        reading = undefined;
+      });
+      return reading;
     },
     close() {
       disposed ??= connection?.stop() ?? Promise.resolve();

@@ -29,16 +29,11 @@ test("local silence finishes a nonempty dictation without a provider endpoint, a
   let tick: (() => Promise<void>) | undefined;
   let next: ClaudeWireEvent[] = [];
   const options = {
-    browser: {
-      open: async () => {},
-      ensure: async () => {},
-      login: async () => {},
-      close: async () => {},
-      async eval<T>(source: string): Promise<T> {
-        const request = JSON.parse(source.slice(source.lastIndexOf(")({") + 2, -1)) as ClaudeWireRequest;
+    wire: {
+      request(request: ClaudeWireRequest) {
         requests.push(request);
         if (request.op === "tts-finish") spoken.resolve();
-        return { events: request.op === "poll" ? next.splice(0) : [] } as T;
+        return { events: request.op === "poll" ? next.splice(0) : [] };
       },
     },
     orgId: "org",

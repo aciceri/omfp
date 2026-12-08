@@ -8,6 +8,8 @@ const OPUS_CONFIG: AudioDecoderConfig = { codec: "opus", sampleRate: 48_000, num
 const PLAYBACK_LEAD = 0.03;
 // Match the Codex speech boost for handheld browsers that may play at call instead of media volume.
 const VOICE_GAIN = 6;
+// About +8 dB after compression for quiet phone call output; peaks still pass through the limiter.
+const VOICE_MAKEUP_GAIN = 2.5;
 // Speech can deliver faster than realtime. Allow a full reply ahead, but bound both pending decode and playout.
 const MAX_DECODE_QUEUE = 1_500;
 const MAX_PLAYBACK_SECONDS = 30;
@@ -160,6 +162,7 @@ export async function openClaudeMedia(
   let silent: GainNode | undefined;
   let output: GainNode | undefined;
   let leveler: DynamicsCompressorNode | undefined;
+  let makeup: GainNode | undefined;
   let limiter: DynamicsCompressorNode | undefined;
   let releaseAudioSession: (() => void) | undefined;
   let releaseAwake: (() => void) | undefined;
@@ -201,6 +204,7 @@ export async function openClaudeMedia(
     silent?.disconnect();
     output?.disconnect();
     leveler?.disconnect();
+    makeup?.disconnect();
     limiter?.disconnect();
     void context.close().catch(() => undefined);
     releaseAudioSession?.();
@@ -256,7 +260,9 @@ export async function openClaudeMedia(
       limiter.ratio.value = 20;
       limiter.attack.value = 0;
       limiter.release.value = 0.05;
-      output.connect(leveler).connect(limiter).connect(context.destination);
+      makeup = context.createGain();
+      makeup.gain.value = VOICE_MAKEUP_GAIN;
+      output.connect(leveler).connect(makeup).connect(limiter).connect(context.destination);
     } else {
       output.connect(context.destination);
     }

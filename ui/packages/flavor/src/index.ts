@@ -42,6 +42,7 @@ import { gitPlugin } from "./git.ts";
 import { type GithubOptions, github } from "./github.ts";
 import { keys } from "./keys.ts";
 import { type LayoutOptions, layout } from "./layout.ts";
+import { claudeSpeechPlugin } from "./live/claude-speech.ts";
 import { type LiveOptions, live } from "./live/index.ts";
 import { longTasksPlugin } from "./long-tasks.ts";
 import { type PredictOptions, predict } from "./predict.ts";
@@ -122,7 +123,7 @@ export const readersPlugin = { name: "flavor-readers", inject: ["omfp"], apply: 
 export const activityPlugin = { name: "flavor-activity", inject: ["omfp"], apply: activity };
 /** The word completion part; workspace hosts only. */
 export const predictPlugin = { name: "flavor-predict", inject: ["omfp"], apply: predict };
-export { claudeSpeechPlugin } from "./live/claude-speech.ts";
+export { claudeSpeechPlugin };
 
 /** The live voice part; the user host only. */
 export const livePlugin = { name: "flavor-live", inject: ["auth"], apply: live };
@@ -149,6 +150,8 @@ function apply(ctx: Context, options: FlavorOptions = {}): void {
   if (predictOptions !== undefined) ctx.plugin(predictPlugin, predictOptions);
   const liveOptions = optionsOf(options.live);
   if (liveOptions !== undefined) ctx.plugin(livePlugin, liveOptions);
+  // The user init also runs in every workspace host, where pi gets its plugin tools (DMN-1611).
+  if (liveOptions?.claude !== undefined) ctx.plugin(claudeSpeechPlugin);
 }
 
 /** The flavor: `ctx.plugin(flavor, options)`. */

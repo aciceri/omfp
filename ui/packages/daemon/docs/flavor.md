@@ -83,9 +83,8 @@ ctx.plugin(flavor, {
 });
 ```
 
-In each workspace where the agent should speak, add `import { claudeSpeechPlugin } from "@omfp/flavor"` and
-`ctx.plugin(claudeSpeechPlugin)` to the workspace init. Its speech tool can only queue audio for the active call
-of the requesting thread.
+The user's Claude voice config adds `speak_live` and its guidance in every workspace; no workspace init is
+needed. The tool can only queue audio for the active call of the requesting thread.
 
 Run `:claude-login` and sign in normally in the separate Chrome window. Once signed in, start voice from the
 usual mic button. Chrome opens only for login; Dictate and Read Aloud connect directly from the daemon. The login

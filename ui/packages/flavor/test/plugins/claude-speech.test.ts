@@ -4,13 +4,26 @@ import { resultOf } from "../../../daemon/test/kernel/support.ts";
 import { claudeSpeechEvent } from "../../src/live/claude-call.ts";
 import { FlavorDaemon } from "./daemon.ts";
 
-// spec: DMN-1606
-test("the workspace tool emits speech text in its successful result", async () => {
+// spec: DMN-1606, DMN-1611
+test("one user-level Claude voice config installs the speech tool and prompt in every workspace", async () => {
   const daemon = await FlavorDaemon.start(`
-    import { claudeSpeechPlugin } from "@omfp/flavor";
-    export default (ctx) => ctx.plugin(claudeSpeechPlugin);`);
+    import flavor from "@omfp/flavor";
+    export default (ctx) => ctx.plugin(flavor, {
+      layout: false, keys: false, settings: false, widgets: false, fileViewers: false,
+      web: false, git: false, github: false, readers: false, activity: false, longTasks: false, predict: false,
+      live: { claude: { binary: "/no-browser-in-this-test", orgId: "00000000-0000-0000-0000-000000000001", chatId: "00000000-0000-0000-0000-000000000002" } }
+    });`);
   try {
     const { socket } = daemon;
+    const { workspaces } = resultOf(await socket.request("workspaces.list", {})) as { workspaces: { id: string }[] };
+    expect(workspaces).toHaveLength(2);
+    for (const workspace of workspaces) {
+      const testThread = await socket.request("threads.create", {
+        workspace: { id: workspace.id },
+        tools: ["speak_live"],
+      });
+      expect(resultOf(testThread)).toMatchObject({ tools: ["speak_live"] });
+    }
     const { id } = resultOf(await socket.request("threads.create", { workspace: { id: daemon.workspaceId } })) as {
       id: string;
     };

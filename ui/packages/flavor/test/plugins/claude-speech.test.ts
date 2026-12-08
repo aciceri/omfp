@@ -21,6 +21,8 @@ test("the workspace tool emits speech text in its successful result", async () =
       (frame) => frame.type === "event" && JSON.stringify(frame).includes("may not be looking at the screen"),
     );
     expect(JSON.stringify(guidance)).toContain("short, natural, conversational sentences");
+    expect(JSON.stringify(guidance)).toContain("Speak at meaningful milestones");
+    expect(JSON.stringify(guidance)).toContain("give a brief status update rather than going silent");
     await socket.next("agent settled", (frame) => JSON.stringify(frame).includes('"type":"agent_settled"'));
     const tool = { toolCallId: "call_speech", name: "speak_live", args: { text: "Checking the tests." } };
     resultOf(await socket.request("thread.prompt", { threadId: id, text: `call tools.run ${JSON.stringify(tool)}` }));

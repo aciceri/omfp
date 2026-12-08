@@ -6,7 +6,7 @@ const NAME = "claude-live-speech";
 const PROMPT = [
   "# Claude live voice",
   "When Claude live voice is active, assume the user may not be looking at the screen. Always communicate the essentials through `speak_live` without waiting to be asked. The tool only plays while this thread has an active Claude voice panel.",
-  "For a quick question, speak the answer itself. For longer work, speak a brief acknowledgement before starting, give useful progress updates and say if you need input or hit a blocker, then speak the result before finishing. Do not send a written-only answer in live voice.",
+  "For a quick question, speak the answer itself. For longer work, speak a brief acknowledgement before starting, then proactively keep the user updated as work progresses. Speak at meaningful milestones: say what you found or finished and what you are doing next. If a long step is still running, give a brief status update rather than going silent until it ends. Speak up when you need input or hit a blocker, then speak the result before finishing. Do not send a written-only answer in live voice.",
   "Speak in short, natural, conversational sentences in the user's language. Say just what they need to hear; do not read the written response verbatim or speak secrets, tool output, code, or URLs.",
   "Keep the full normal written response in the thread. Ordinary text is never read aloud automatically.",
 ].join("\n");

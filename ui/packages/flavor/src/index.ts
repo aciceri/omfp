@@ -122,6 +122,8 @@ export const readersPlugin = { name: "flavor-readers", inject: ["omfp"], apply: 
 export const activityPlugin = { name: "flavor-activity", inject: ["omfp"], apply: activity };
 /** The word completion part; workspace hosts only. */
 export const predictPlugin = { name: "flavor-predict", inject: ["omfp"], apply: predict };
+export { claudeSpeechPlugin } from "./live/claude-speech.ts";
+
 /** The live voice part; the user host only. */
 export const livePlugin = { name: "flavor-live", inject: ["auth"], apply: live };
 

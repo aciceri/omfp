@@ -66,6 +66,34 @@ The `layout` part provides the `omfp:views` and `omfp:areas` widget modules for 
 of `widgets`. A slot set to `false` draws nothing. An init that uses one of these references without the flavor
 can load `layoutPlugin` or declare its own widget under that name. The core still provides the threads column.
 
+## Experimental Claude live voice
+
+In the **user** init, pass the `claude` options to the flavor to use Claude Dictate and Read Aloud instead of Codex
+Realtime. This is a local spike against undocumented endpoints; the normal live backend stays the default.
+
+```ts
+ctx.plugin(flavor, {
+  live: {
+    claude: {
+      binary: "/path/to/google-chrome",
+      orgId: "<Claude organization UUID>",
+      chatId: "<Claude scratch conversation UUID>",
+    },
+  },
+});
+```
+
+In each workspace where the agent should speak, add `import { claudeSpeechPlugin } from "@omfp/flavor"` and
+`ctx.plugin(claudeSpeechPlugin)` to the workspace init. Its speech tool can only queue audio for the active call
+of the requesting thread.
+
+Run `:claude-login` and sign in normally in the separate Chrome window, then start voice from the usual mic button.
+The browser, not the daemon or thread, keeps the login in the flavor's private local profile; no account cookies or
+model-provider credentials are exported. Use a dedicated scratch conversation that belongs to the configured
+organization. `:live-finish` ends the current dictation without ending the session. Dictated requests and written
+answers remain in the thread. Claude receives the microphone audio and the short lines explicitly sent to
+`speak_live`, not the complete agent response. This spike currently uses Italian recognition and synthesis.
+
 ## Changing a flavor widget
 
 `:widget copy omfp:<name> [<new name>]` (`widgets.copy`) copies the widget's folder into

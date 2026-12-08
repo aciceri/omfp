@@ -1,17 +1,17 @@
 /**
- * Live voice in the window (UI-180..UI-188): {@link LiveClient} holds this window's one call — the browser half of the
- * plugin's `live.connect` (`media.ts`) — and the live voice of the threads the window shows, as the plugin reports it
+ * Live voice in the window (UI-180..UI-188, UI-1300): {@link LiveClient} holds this window's one call over a media
+ * adapter and the live voice of the threads the window shows, as the plugin reports it
  * (`live.state`, then the `live` signal of each change). The window sends `live.stop` when its peer fails or closes,
  * on the end key, on a thread switch and on unload. The plugin's methods are user-host methods (`user.call`).
  */
 
 import { callUser, DRAFT_THREAD, daemonMessage, type OmfpHost, onThreadSignal, SELECTED_THREAD } from "omfp/sdk";
-import type { LiveConnected, LiveThread } from "../types.ts";
+import type { LiveSession, LiveThread } from "../types.ts";
 import { type LiveLink, type LiveMedia, LiveOpenError } from "./media.ts";
 import { LIVE_SIGNAL } from "./names.ts";
 import { type Levels, SILENT_SOURCE, type SpectrumSource } from "./spectrum.tsx";
 import { text } from "./strings.ts";
-import { IDLE, type LiveSupport, type LocalLive, NO_LIVE } from "./vm.ts";
+import { IDLE, type LiveSupport, type LocalLive, liveAvailable, NO_LIVE } from "./vm.ts";
 
 /** The remote voice counts as speaking above this RMS … */
 const SPEAKING_LEVEL = 0.015;
@@ -72,6 +72,7 @@ export class LiveClient {
   readonly #listeners = new Set<() => void>();
   /** What the open call holds, and what it retains while open. */
   #link: LiveLink | undefined;
+  #abort: AbortController | undefined;
   #release: (() => void)[] = [];
   /** The thread's live voice showed this window's call: from then on its absence means it ended. */
   #seen = false;
@@ -161,19 +162,21 @@ export class LiveClient {
   }
 
   /**
-   * Starts a call on `target`, a thread or one {@link NewLiveThread} makes: microphone, peer and offer,
-   * `live.connect`, then the endpoint's answer. Ends this window's other call first. The microphone opens at
+   * Starts a call on `target`, a thread or one {@link NewLiveThread} makes: microphone, then the adapter's connect.
+   * Ends this window's other call first. The microphone opens at
    * once, before anything is awaited: browsers grant it reliably only within the press (Safari); a new thread is made
    * after it (UI-023). A failure shows in the thread's panel (UI-186), or through the new thread's `fail` before the
    * thread exists.
    */
   async start(target: LiveTarget): Promise<void> {
     const support = this.#media.support();
-    if (support !== "webrtc") {
+    if (!liveAvailable(support)) {
       this.#failed(target, text[support]);
       return;
     }
     this.end();
+    const abort = new AbortController();
+    this.#abort = abort;
     const starting: LocalLive = { kind: "starting", threadId: typeof target === "string" ? target : undefined };
     this.#set(starting);
     this.#seen = false;
@@ -187,9 +190,14 @@ export class LiveClient {
     let threadId: string | undefined;
     try {
       try {
-        link = await this.#media.open((state) => this.#peerState(link, state));
+        link = await this.#media.open({
+          signal: abort.signal,
+          onReady: () => this.#ready(link),
+          onError: (error) => this.#mediaError(link, error),
+        });
       } catch (error) {
         if (this.#snapshot.local === starting) {
+          this.#close();
           const stage = error instanceof LiveOpenError ? error.stage : "peer";
           this.#failed(target, text[stage](daemonMessage(error)));
         }
@@ -278,30 +286,24 @@ export class LiveClient {
     };
   }
 
-  /** The peer's call on `threadId`: `live.connect` with `link`'s offer, then the endpoint's answer. */
+  /** Connects the opened local media to its backend on `threadId`. */
   async #connect(threadId: string, link: LiveLink): Promise<void> {
     this.#open(threadId, link);
-    let connected: LiveConnected;
     try {
-      connected = await callUser<LiveConnected>(this.#host, "live.connect", { threadId, sdpOffer: link.offer });
+      await link.connect(this.#host, threadId);
     } catch (error) {
       if (this.#link === link) {
+        // Unlike a connect refusal, a local setup error after the backend accepted requires a stop.
+        if (error instanceof LiveOpenError) {
+          this.#stop(threadId);
+        }
         this.#close();
-        this.#set({ kind: "failed", threadId, message: daemonMessage(error) });
-      }
-      return;
-    }
-    if (this.#link !== link) {
-      return;
-    }
-    try {
-      await link.answer(connected.sdpAnswer);
-      link.context(connected.context);
-    } catch (error) {
-      if (this.#link === link) {
-        this.#stop(threadId);
-        this.#close();
-        this.#set({ kind: "failed", threadId, message: text.peer(daemonMessage(error)) });
+        const message = daemonMessage(error);
+        this.#set({
+          kind: "failed",
+          threadId,
+          message: error instanceof LiveOpenError ? text[error.stage](message) : message,
+        });
       }
       return;
     }
@@ -365,6 +367,22 @@ export class LiveClient {
     });
   }
 
+  get canFinish(): boolean {
+    const local = this.#snapshot.local;
+    return (
+      this.#link?.finish !== undefined &&
+      local.kind === "running" &&
+      local.connected &&
+      !local.muted &&
+      this.#ownSession(local.threadId)?.phase === "listening"
+    );
+  }
+
+  /** Finishes the current utterance, not the call. */
+  finish(): Promise<void> | undefined {
+    return this.canFinish ? this.#link?.finish?.() : undefined;
+  }
+
   /**
    * The levels the spectrum read (every frame, or four times a second below motion `full`): `speaking` while the
    * remote voice is audible (UI-184; the voice reports no `speaking` phase).
@@ -425,6 +443,8 @@ export class LiveClient {
   #close(): void {
     const link = this.#link;
     this.#link = undefined;
+    this.#abort?.abort();
+    this.#abort = undefined;
     for (const release of this.#release) {
       release();
     }
@@ -441,39 +461,55 @@ export class LiveClient {
     });
   }
 
+  #ownSession(threadId: string): LiveSession | undefined {
+    const session = this.thread(threadId).session;
+    const connection = this.#host.frames.getSnapshot().connection;
+    return session !== null && connection.kind === "connected" && session.owner.window === connection.hello.connection
+      ? session
+      : undefined;
+  }
+
   /** Closes the call once the thread's live voice shows it ended (its end, another owner). */
   #check(): void {
     const local = this.#snapshot.local;
     if (local.kind !== "running") {
       return;
     }
-    const session = this.thread(local.threadId).session;
-    const connection = this.#host.frames.getSnapshot().connection;
-    const own = connection.kind === "connected" ? connection.hello.connection : undefined;
-    if (session !== null && session.owner.window === own) {
+    const session = this.#ownSession(local.threadId);
+    if (session !== undefined) {
       this.#seen = true;
+      this.#link?.setPhase?.(session.phase);
     } else if (this.#seen) {
       this.#close();
       this.#set(IDLE);
+    } else {
+      this.#link?.setPhase?.(null);
     }
   }
 
-  #peerState(link: LiveLink | undefined, state: RTCPeerConnectionState): void {
+  #ready(link: LiveLink | undefined): void {
     if (link === undefined || this.#link !== link) {
       return;
     }
-    if (state === "failed" || state === "closed") {
-      // The plugin cannot see the peer: tell it the call is gone.
-      this.end();
-    } else if (state === "connected") {
-      if (!this.#connected) {
-        link.ready();
-      }
-      this.#connected = true;
-      const local = this.#snapshot.local;
-      if (local.kind === "running" && !local.connected) {
-        this.#set({ ...local, connected: true });
-      }
+    this.#connected = true;
+    const local = this.#snapshot.local;
+    if (local.kind === "running" && !local.connected) {
+      this.#set({ ...local, connected: true });
+    }
+  }
+
+  #mediaError(link: LiveLink | undefined, error?: Error): void {
+    if (link === undefined || this.#link !== link) {
+      return;
+    }
+    const local = this.#snapshot.local;
+    this.end();
+    if (
+      error !== undefined &&
+      (local.kind === "starting" || local.kind === "running") &&
+      local.threadId !== undefined
+    ) {
+      this.#set({ kind: "failed", threadId: local.threadId, message: daemonMessage(error) });
     }
   }
 

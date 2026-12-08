@@ -2,12 +2,12 @@
  * Live voice in the chat (UI-180..UI-186), as a composer part (`omfp.composer`): the composer's mic button and the live
  * panel above the composer — the spectrum, the latest transcript line per role and the status line
  * (`● listening · spc mute · esc end`), whose keys work only while the panel has the focus, and its Mute and End
- * buttons for touch screens without keys. While this window talks on a thread the panel replaces its composer
- * (UI-1078); the draft thread's mic makes the thread and starts its call at once (UI-023). This window's call lives in
+ * buttons for touch screens without keys. During Codex calls the panel replaces its composer (UI-1078); during Claude
+ * calls the composer stays beneath the panel (UI-1300). The draft thread's mic makes the thread and starts its call
+ * at once (UI-023). This window's call lives in
  * the {@link LiveClient}.
  */
 
-import type { ThreadState } from "@omfp/core";
 import { Button, Icon, IconButton } from "omfp/kit";
 import {
   type ComposerPart,
@@ -46,7 +46,17 @@ function useFollow(live: LiveClient, threadId: string): void {
 }
 
 /** The live panel of thread `threadId`; nothing while no call runs and no failure shows. */
-function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId: string; state: ThreadState }) {
+function LiveVoicePanel({
+  live,
+  threadId,
+  state,
+  backend,
+  host,
+}: ComposerPartProps & {
+  live: LiveClient;
+  backend: "claude" | "codex";
+  host: OmfpHost;
+}) {
   useFollow(live, threadId);
   const snapshot = useLive(live);
   const view = livePanelView(
@@ -143,8 +153,8 @@ function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId:
   ];
   return (
     <>
-      {/* `:live` while the panel replaces the composer and its mic (UI-1078): it ends this window's call. */}
-      <ToggleCommand run={() => live.endThread(threadId)} />
+      {/* In Claude the mic still registers `:live`; only Codex replaces it with the panel (UI-1078). */}
+      {backend === "codex" && <ToggleCommand run={() => live.endThread(threadId)} />}
       <LivePanel
         {...common}
         status={view.status}
@@ -167,6 +177,15 @@ function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId:
               data-testid="live-mute"
               onPress={() => live.toggleMute()}
             />
+            {backend === "claude" && (
+              <IconButton
+                label={text.finish}
+                icon={<Icon name="arrow-up" />}
+                isDisabled={!live.canFinish}
+                data-testid="live-finish"
+                onPress={() => void live.finish()?.catch((error: unknown) => reportError(host, error))}
+              />
+            )}
             <Button
               variant="danger"
               size="sm"
@@ -298,21 +317,25 @@ function MicIconButton({
 }
 
 /** The live voice's composer part over `live`: the panel, the mics, and the composer it holds while talking. */
-export function livePart(live: LiveClient, host: OmfpHost): ComposerPart {
+export function livePart(live: LiveClient, host: OmfpHost, backend: "claude" | "codex"): ComposerPart {
   return {
     id: "live",
     // Made once per window module load: the components stay the same for the window's life.
     // biome-ignore lint/correctness/noComponentHookFactories: one call per window, over its one client
-    Panel: ({ threadId, state }: ComposerPartProps) => <LiveVoicePanel live={live} threadId={threadId} state={state} />,
+    Panel: (props: ComposerPartProps) => <LiveVoicePanel {...props} live={live} backend={backend} host={host} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above
     Button: ({ threadId }: ComposerPartProps) => <MicButton live={live} threadId={threadId} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above
     DraftButton: (props: DraftPartProps) => <DraftMicButton live={live} host={host} {...props} />,
-    // While this window talks on the thread the panel replaces the composer (UI-1078); while its mic makes the draft's
-    // thread, the draft is read-only.
+    // Both backends keep the draft read-only while the mic makes its thread. Once the thread exists, only Codex
+    // replaces the composer (UI-1078, UI-1300).
     holds: (threadId) => {
       const local = live.getSnapshot().local;
-      return (local.kind === "starting" || local.kind === "running") && local.threadId === threadId;
+      return (
+        (threadId === undefined || backend === "codex") &&
+        (local.kind === "starting" || local.kind === "running") &&
+        local.threadId === threadId
+      );
     },
     subscribe: live.subscribe,
   };

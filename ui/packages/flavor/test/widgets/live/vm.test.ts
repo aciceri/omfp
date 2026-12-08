@@ -44,6 +44,13 @@ describe("the voice behind the chat", () => {
     expect(liveBehind(NO_LIVE, [])).toBe(false);
   });
 
+  // spec: UI-1300
+  test("ordinary prompts, spoken or typed, don't leave Claude behind the chat", () => {
+    if (live.session === null) throw new Error("missing test session");
+    const claude: LiveThread = { ...live, session: { ...live.session, backend: "claude" } };
+    expect(liveBehind(claude, transcript([{ role: "user", content: "dictated request" }]))).toBe(false);
+  });
+
   // spec: UI-199
   test("another window's session shows it too", () => {
     const view = livePanelView(

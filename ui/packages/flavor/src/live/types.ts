@@ -30,6 +30,8 @@ export interface LiveLine {
 /** A thread's running call. */
 export interface LiveSession {
   owner: LiveOwner;
+  /** Unlike the realtime relay, this backend does not keep its own copy of conversation context. */
+  backend?: "claude";
   /** The voice's phase; `null` until it reports one. */
   phase: LivePhase | null;
   /** One line per role and turn, in order of first appearance. */

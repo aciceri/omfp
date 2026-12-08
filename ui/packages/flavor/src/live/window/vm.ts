@@ -8,11 +8,12 @@ import type { ThreadState } from "@omfp/core";
 import type { LiveLine, LivePhase, LiveThread } from "../types.ts";
 import type { LiveLineView, LiveStatus } from "./spectrum.tsx";
 
-/**
- * How this window can hold a call (UI-180, UI-188): `webrtc` — its own microphone and a WebRTC peer (a secure context,
- * WebRTC and a microphone API); otherwise why it cannot.
- */
-export type LiveSupport = "webrtc" | "insecure" | "unsupported";
+/** How the window can hold a call (UI-180, UI-188, UI-1300), or why it cannot. */
+export type LiveSupport = "webrtc" | "audio" | "insecure" | "unsupported" | "audioUnsupported";
+
+export function liveAvailable(support: LiveSupport): support is "webrtc" | "audio" {
+  return support === "webrtc" || support === "audio";
+}
 
 /** What {@link liveSupport} looks at. */
 export interface LiveEnvironment {
@@ -83,7 +84,7 @@ export type MicButton =
   /** A call runs on the thread (this window's or another's): pressing ends it. */
   | { readonly kind: "end" }
   /** This browser cannot hold a call: pressing only says why. */
-  | { readonly kind: "unavailable"; readonly reason: "insecure" | "unsupported" };
+  | { readonly kind: "unavailable"; readonly reason: Exclude<LiveSupport, "webrtc" | "audio"> };
 
 /**
  * The latest line of each role, in the order they first appeared, from the user's first line on (UI-534): what the
@@ -118,12 +119,12 @@ export function ownStatus(phase: LivePhase | null, connected: boolean, speaking:
 }
 
 /**
- * Whether a prompt was typed in the chat since the call started (UI-199): the voice got the thread's conversation
- * when it started (DMN-105) and nothing later but its own delegations' results.
+ * Whether a prompt was typed in the chat since the Codex call started (UI-199): the voice got the thread's
+ * conversation then (DMN-105) and nothing later but its own delegations' results. Claude has no separate context.
  */
 export function liveBehind(live: LiveThread, transcript: ThreadState["transcript"]): boolean {
   const session = live.session;
-  if (session === null) {
+  if (session === null || session.backend === "claude") {
     return false;
   }
   for (let index = session.context_end; index < transcript.length; index++) {
@@ -190,5 +191,5 @@ export function draftMicButton(local: LocalLive, support: LiveSupport): MicButto
 
 /** A mic button with no call to end: it starts one, or says why it cannot (UI-180, UI-188). */
 function availableMic(support: LiveSupport): MicButton {
-  return support === "webrtc" ? { kind: "start" } : { kind: "unavailable", reason: support };
+  return liveAvailable(support) ? { kind: "start" } : { kind: "unavailable", reason: support };
 }

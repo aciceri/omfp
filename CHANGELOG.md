@@ -9,6 +9,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- An opt-in Claude speech spike keeps the live voice panel and uses Dictate for thread prompts and Read Aloud for
+  short `speak_live` tool messages. Login stays in a separate local browser profile.
 - Both composers have a plus button by the mic to pick local image files. Attachments are removable before sending,
   and unsupported files are reported without discarding the other images.
 - The browser home screen and installed view apps reopen from a local cache without waiting for the daemon. Drafts
@@ -17,9 +19,6 @@ The version's section is also the source of the GitHub release notes.
 ### Changed
 
 - The `omfp_call` tool description tells agents when to use the tool, how to filter results, and when to use the CLI.
-
-### Changed
-
 - Pull request titles must follow Conventional Commits so GitHub's default squash commit message is compliant.
 
 ### Fixed

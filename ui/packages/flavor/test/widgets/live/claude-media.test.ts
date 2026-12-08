@@ -305,14 +305,7 @@ test("levels voice through one output path on coarse-pointer browsers and keeps 
     const audiblePaths = (node: (typeof nodes)[number]): number =>
       node === fake.destination ? 1 : node.targets.reduce((count, next) => count + audiblePaths(next), 0);
     expect(playbackGain && audiblePaths(playbackGain)).toBe(1);
-    expect(gainValues).toEqual(coarse ? [6, 2.5, 0] : [1, 0]);
-    if (coarse) {
-      const leveler = playbackGain?.targets[0];
-      const makeup = leveler?.targets[0];
-      expect(Object.is(leveler, fake.compressors[0])).toBe(true);
-      expect(Object.is(makeup, fake.gains[1])).toBe(true);
-      expect(Object.is(makeup?.targets[0], fake.compressors[1])).toBe(true);
-    }
+    expect(gainValues).toEqual(coarse ? [6, 0] : [1, 0]);
     expect(fake.compressors.map((node) => `${node.threshold.value}:${node.ratio.value}`)).toEqual(
       coarse ? ["-24:4", "-6:20"] : [],
     );

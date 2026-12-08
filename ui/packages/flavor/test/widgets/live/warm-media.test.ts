@@ -55,10 +55,16 @@ class Node {
   disconnect() {}
 }
 
-function browser(state = "running") {
+function browser(state = "running", withWorklet = false) {
   const mic = Promise.withResolvers<Stream>();
   const synthetic = new Stream();
   const gains: Node[] = [];
+  const compressors: Node[] = [];
+  const messages: unknown[] = [];
+  class Worklet extends Node {
+    readonly port = { postMessage: (value: unknown) => messages.push(value), close() {} };
+  }
+  stub("AudioWorkletNode", withWorklet ? Worklet : undefined);
   const oscillators: { started: boolean; stopped: boolean }[] = [];
   const calls = { microphone: 0, wake: 0, release: 0, context: 0, resume: 0, closeContext: 0 };
   const audio = {
@@ -113,6 +119,7 @@ function browser(state = "running") {
     class extends EventTarget {
       readonly state = state;
       readonly destination = new Node();
+      readonly audioWorklet = { async addModule() {} };
       constructor() {
         super();
         calls.context++;
@@ -130,13 +137,15 @@ function browser(state = "running") {
       }
       createDynamicsCompressor() {
         const param = () => ({ value: 0 });
-        return Object.assign(new Node(), {
+        const node = Object.assign(new Node(), {
           threshold: param(),
           knee: param(),
           ratio: param(),
           attack: param(),
           release: param(),
         });
+        compressors.push(node);
+        return node;
       }
       createOscillator() {
         const node = Object.assign(new Node(), {
@@ -184,8 +193,39 @@ function browser(state = "running") {
     },
   });
   stub("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
-  return { mic, synthetic, gains, oscillators, destination, calls, audio, peer, events };
+  return { mic, synthetic, gains, compressors, messages, oscillators, destination, calls, audio, peer, events };
 }
+
+// spec: UI-1605, UI-1609
+test("cold startup feeds a buffered track and releases it after context and the data channel are ready", async () => {
+  const { mic, synthetic, gains, compressors, calls, messages, peer, events } = browser("running", true);
+  const opening = browserLiveMedia().open(() => {});
+  expect(calls.microphone).toBe(1);
+  const microphone = new Stream();
+  mic.resolve(microphone);
+  const link = await opening;
+  try {
+    expect(peer.offeredTrack === synthetic.track).toBe(true);
+    expect(microphone.track.enabled).toBe(true);
+    const makeup = gains.find((node) => node.gain.value > 1 && node.gain.value < 2);
+    expect(makeup?.gain.value).toBeCloseTo(1.4125);
+    expect(makeup?.inputs[0] === compressors[0]).toBe(true);
+    expect(compressors[1]?.inputs[0] === makeup).toBe(true);
+    link.ready();
+    link.context([]);
+    expect(messages).toEqual([]);
+    events.readyState = "open";
+    events.dispatchEvent(new Event("open"));
+    expect(messages).toEqual(["ready"]);
+    link.setMuted(true);
+    expect(messages).toEqual(["ready", true]);
+    expect(synthetic.track.enabled).toBe(false);
+  } finally {
+    link.close();
+  }
+  expect(microphone.track.stopped).toBe(true);
+  expect(synthetic.track.stopped).toBe(true);
+});
 
 // spec: UI-1607
 test("a suspended audio clock aborts prewarm without asking for a microphone", async () => {

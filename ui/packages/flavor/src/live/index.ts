@@ -53,7 +53,7 @@ export interface LiveOptions {
   endpoint?: LiveEndpoint;
   /** How long opening a call may take, in ms; signaling 30 s and sideband 15 s by default. */
   timeouts?: Partial<LiveTimeouts>;
-  /** Allows windows to prepare live calls; on by default. */
+  /** Allows windows to prepare live calls; off by default. */
   prewarm?: boolean;
   /** @deprecated Use `prewarm`, which takes precedence. */
   prewarmPilot?: boolean;
@@ -120,7 +120,7 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
   let voice = options.voice === undefined ? DEFAULT_VOICE : voiceOf(options.voice, "live");
   const endpoint = options.endpoint ?? environmentEndpoint();
   const timeouts: LiveTimeouts = { ...DEFAULT_LIVE_TIMEOUTS, ...options.timeouts };
-  const prewarm = options.prewarm ?? options.prewarmPilot ?? true;
+  const prewarm = options.prewarm ?? options.prewarmPilot ?? false;
   const calls = new Map<string, LiveCall>();
   /**
    * Threads whose `live.connect` or `live.activate` is on its way: the slot is taken before anything is awaited,

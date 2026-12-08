@@ -90,7 +90,9 @@ async function createThread(socket: RawSocket): Promise<string> {
 
 beforeEach(async () => {
   realtime = new FakeRealtime();
-  daemon = await FlavorDaemon.start(init(`{ endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`));
+  daemon = await FlavorDaemon.start(
+    init(`{ prewarm: true, endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`),
+  );
   threadId = await createThread(daemon.socket);
 });
 
@@ -383,7 +385,7 @@ test("discard cancels a pending preparation without signals and a same-thread co
 // spec: DMN-1602
 test("an idle preparation closes with its window or when its original two-minute timer fires", async () => {
   await daemon.stop();
-  const options = `{ endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`;
+  const options = `{ prewarm: true, endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`;
   // Drive the preparation's timer in the test user host without sleeping or changing the production deadline.
   daemon = await FlavorDaemon.start(`import { livePlugin } from "@omfp/flavor";
 export default (ctx) => {
@@ -553,12 +555,13 @@ test("`live.voice` answers the voice of the next calls and sets it; an unknown v
 
 // spec: DMN-1602
 test.each([
-  { flags: "prewarm: false, prewarmPilot: true", enabled: false },
-  { flags: "prewarmPilot: false", enabled: false },
-  { flags: "prewarm: true, prewarmPilot: false", enabled: true },
+  { flags: "", enabled: false },
+  { flags: "prewarm: false, prewarmPilot: true,", enabled: false },
+  { flags: "prewarmPilot: false,", enabled: false },
+  { flags: "prewarm: true, prewarmPilot: false,", enabled: true },
 ])("preparation follows $flags without signaling when disabled", async ({ flags, enabled }) => {
   await daemon.stop();
-  daemon = await FlavorDaemon.start(init(`{ ${flags}, endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`));
+  daemon = await FlavorDaemon.start(init(`{ ${flags} endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`));
   expect(resultOf(await userCall("live.prewarm.available", {}))).toEqual({ enabled });
   const prepare = await userCall("live.prepare", { threadId: null, sdpOffer: "offer", preparationId: "configured" });
   if (enabled) {

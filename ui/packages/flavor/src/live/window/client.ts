@@ -18,12 +18,18 @@ const SPEAKING_LEVEL = 0.015;
 /** … and for this long after (UI-184). */
 const SPEAKING_HOLD_MS = 350;
 
-/** The window's preparation (UI-1607); null stands for a draft that has no thread yet. */
+/** The window's preparation (UI-1607, UI-1608); null stands for a draft that has no thread yet. */
 interface Preparation {
   threadId: string | null;
   preparationId: string;
   deadline: number;
-  release(): void;
+  timer: ReturnType<typeof setTimeout>;
+  releasePlace(): void;
+  ready: Promise<boolean>;
+  cancelled: Promise<false>;
+  cancel(): void;
+  claimed: boolean;
+  activating: boolean;
   link?: WarmLiveLink;
 }
 
@@ -200,7 +206,7 @@ export class LiveClient {
           attempted = false;
         }
         if (!foreground()) {
-          this.#discardPreparation();
+          this.#discardUnclaimedPreparation();
           return;
         }
         if (attempted || place === undefined || !audioAllowed()) return;
@@ -226,7 +232,7 @@ export class LiveClient {
       window.removeEventListener("pointerup", reconcile);
       window.removeEventListener("keydown", reconcile);
       document.removeEventListener("visibilitychange", reconcile);
-      this.#discardPreparation();
+      this.#discardUnclaimedPreparation();
     };
   }
 
@@ -235,63 +241,94 @@ export class LiveClient {
     const place = this.#preparationPlace();
     if (place?.threadId !== threadId || this.support() !== "webrtc") return false;
     if (this.#snapshot.local.kind === "starting" || this.#snapshot.local.kind === "running") return false;
-    this.#discardPreparation();
+    this.#discardUnclaimedPreparation();
     const discard = () => this.#discardPreparation(preparation);
     const changed = () => {
       if (this.#preparationPlace()?.key !== place.key) discard();
     };
     const unsubscribeThread = store.subscribe(SELECTED_THREAD, changed);
     const unsubscribeDraft = store.subscribe(DRAFT_THREAD, changed);
-    const timer = setTimeout(discard, 120_000);
     window.addEventListener("pagehide", discard);
+    let released = false;
+    const ready = Promise.withResolvers<boolean>();
+    const cancelled = Promise.withResolvers<false>();
     const preparation: Preparation = {
       threadId,
       preparationId: crypto.randomUUID(),
       deadline: performance.now() + 120_000,
-      release() {
-        clearTimeout(timer);
+      timer: setTimeout(discard, 120_000),
+      releasePlace() {
+        if (released) return;
+        released = true;
         unsubscribeThread();
         unsubscribeDraft();
         window.removeEventListener("pagehide", discard);
       },
+      ready: ready.promise,
+      cancelled: cancelled.promise,
+      cancel() {
+        ready.resolve(false);
+        cancelled.resolve(false);
+      },
+      claimed: false,
+      activating: false,
     };
     this.#preparation = preparation;
-    try {
-      const link = await this.#media.prepare((state) => {
-        if (state === "closed" || state === "failed") discard();
-        if (state !== "connected") this.#peerState(preparation.link, state);
-      });
-      if (this.#preparation !== preparation) {
-        link.close();
-        return false;
-      }
-      preparation.link = link;
-      const { sdpAnswer } = await callUser<Pick<LiveConnected, "sdpAnswer">>(this.#host, "live.prepare", {
-        threadId,
-        preparationId: preparation.preparationId,
-        sdpOffer: link.offer,
-      });
-      if (this.#preparation !== preparation) return false;
-      await link.answer(sdpAnswer);
-      await link.waitUntilReady();
-      return this.#preparation === preparation;
-    } catch (error) {
-      if (this.#preparation !== preparation) return false;
+    void this.#prepare(preparation).then(ready.resolve, (error: unknown) => {
+      ready.reject(error);
       discard();
-      throw error;
-    }
+    });
+    return preparation.ready;
   }
 
-  #discardRemote({ threadId, preparationId }: Preparation): void {
+  async #prepare(preparation: Preparation): Promise<boolean> {
+    const link = await this.#media.prepare((state) => {
+      // A warm peer's connected event never opens its audio gate. Failures before activation fall back;
+      // after the activation request starts they end the call, which may already exist on the server.
+      if (state !== "closed" && state !== "failed") return;
+      if (this.#preparation === preparation && !preparation.activating) this.#discardPreparation(preparation);
+      else this.#peerState(preparation.link, state);
+    });
+    if (this.#preparation !== preparation) {
+      link.close();
+      return false;
+    }
+    preparation.link = link;
+    const { sdpAnswer } = await callUser<Pick<LiveConnected, "sdpAnswer">>(this.#host, "live.prepare", {
+      threadId: preparation.threadId,
+      preparationId: preparation.preparationId,
+      sdpOffer: link.offer,
+    });
+    if (this.#preparation !== preparation) return false;
+    await link.answer(sdpAnswer);
+    if (this.#preparation !== preparation) return false;
+    await link.waitUntilReady();
+    return this.#preparation === preparation;
+  }
+
+  #releasePreparation(preparation: Preparation): void {
+    this.#preparation = undefined;
+    clearTimeout(preparation.timer);
+    preparation.releasePlace();
+  }
+
+  #discardUnclaimedPreparation(): void {
+    const preparation = this.#preparation;
+    if (preparation !== undefined && !preparation.claimed) this.#discardPreparation(preparation);
+  }
+
+  #discardPreparation(preparation: Preparation): void {
+    if (this.#preparation !== preparation) return;
+    this.#releasePreparation(preparation);
+    preparation.cancel();
+    const { threadId, preparationId, link } = preparation;
+    if (link !== undefined && this.#link === link) this.#close();
+    else link?.close();
     void callUser(this.#host, "live.discard", { threadId, preparationId }).catch(() => undefined);
   }
 
-  #discardPreparation(preparation = this.#preparation): void {
-    if (preparation === undefined || this.#preparation !== preparation) return;
-    this.#preparation = undefined;
-    preparation.release();
-    preparation.link?.close();
-    this.#discardRemote(preparation);
+  #canActivate(preparation: Preparation, link: WarmLiveLink): boolean {
+    return this.#preparation === preparation && performance.now() < preparation.deadline && link.readyToActivate();
   }
 
   /**
@@ -316,7 +353,14 @@ export class LiveClient {
     // Until the call opens on its thread, showing another thread (a new thread's start: anything but the draft, then
     // the new thread), dropping the draft pressed or leaving the page ends the start at once, the microphone
     // with it.
-    const watch = this.#watchShown(starting, target);
+    const watch = this.#watchShown(() => this.#snapshot.local === starting, target);
+    const create = async (draft: NewLiveThread, peer: LiveLink): Promise<string | undefined> => {
+      const created = await this.#create(draft, starting, peer, watch.show);
+      if (created === undefined || this.#snapshot.local !== starting) return undefined;
+      starting = { kind: "starting", threadId: created };
+      this.#set(starting);
+      return this.#snapshot.local === starting ? created : undefined;
+    };
     let link: LiveLink | undefined;
     let threadId: string | undefined;
     try {
@@ -325,26 +369,34 @@ export class LiveClient {
         preparation !== undefined &&
         preparation.threadId === (typeof target === "string" ? target : null) &&
         performance.now() < preparation.deadline &&
-        preparation.link?.readyToActivate()
+        preparation.link !== undefined
       ) {
-        this.#preparation = undefined;
-        preparation.release();
+        // Transfer place watching to the start, but keep the same preparation and its expiry while it connects.
+        preparation.claimed = true;
+        preparation.releasePlace();
         const warm = preparation.link;
         this.#link = warm;
         let activated = false;
         try {
-          await warm.attach();
+          // Attach within the press, even if the answer or the peer's ready event has not arrived.
+          const attached = Promise.all([warm.attach(), preparation.ready]).then(([, ready]) => ready);
+          const ready = await Promise.race([attached, preparation.cancelled]);
           if (this.#snapshot.local !== starting) return;
-          threadId = typeof target === "string" ? target : await this.#create(target, starting, warm, watch.show);
-          if (threadId === undefined) return;
-          starting = this.#snapshot.local;
+          if (!ready || !this.#canActivate(preparation, warm)) throw new Error("preparation not ready");
+          threadId = typeof target === "string" ? target : await create(target, warm);
+          if (threadId === undefined || this.#snapshot.local !== starting) return;
+          if (!this.#canActivate(preparation, warm)) throw new Error("preparation expired during start");
+          // Once activation is sent, the daemon checks expiry and owns the transfer to a normal call.
+          clearTimeout(preparation.timer);
+          preparation.activating = true;
           this.#open(threadId, warm);
           const { context } = await callUser<Pick<LiveConnected, "context">>(this.#host, "live.activate", {
             threadId,
             preparationId: preparation.preparationId,
           });
-          activated = true;
           if (this.#snapshot.local !== starting) return;
+          this.#releasePreparation(preparation);
+          activated = true;
           warm.context(context);
           this.#connected = true;
           warm.ready();
@@ -361,10 +413,10 @@ export class LiveClient {
             return;
           }
         } finally {
-          if (!activated) this.#discardRemote(preparation);
+          this.#discardPreparation(preparation);
         }
       } else {
-        this.#discardPreparation();
+        this.#discardUnclaimedPreparation();
       }
       try {
         link = await this.#media.open((state) => this.#peerState(link, state));
@@ -379,11 +431,11 @@ export class LiveClient {
         link.close();
         return;
       }
-      threadId ??= typeof target === "string" ? target : await this.#create(target, starting, link, watch.show);
+      threadId ??= typeof target === "string" ? target : await create(target, link);
     } finally {
       watch.stop();
     }
-    if (threadId !== undefined) {
+    if (threadId !== undefined && this.#snapshot.local === starting) {
       await this.#connect(threadId, link);
     }
   }
@@ -404,10 +456,7 @@ export class LiveClient {
       running: () => this.#snapshot.local === starting,
       created: show,
     });
-    if (this.#snapshot.local === starting && threadId !== undefined) {
-      this.#set({ kind: "starting", threadId });
-      return threadId;
-    }
+    if (this.#snapshot.local === starting && threadId !== undefined) return threadId;
     if (this.#link === link) {
       this.#close();
     }
@@ -418,15 +467,15 @@ export class LiveClient {
   }
 
   /**
-   * Ends the start `starting` when the window leaves the page or shows another thread than now (the draft: none) or
+   * Ends the pending start when the window leaves the page or shows another thread than now (the draft: none) or
    * than the one `show` names; for a new thread, also once `target.shown()` is false when the draft changes (the draft
    * pressed replaced or dismissed), until `show` (the thread exists, its draft is done). Until `stop`.
    */
-  #watchShown(starting: LocalLive, target: LiveTarget): { show(threadId: string): void; stop(): void } {
+  #watchShown(stillStarting: () => boolean, target: LiveTarget): { show(threadId: string): void; stop(): void } {
     const store = this.#host.window;
     let shown = store.get(SELECTED_THREAD);
     const end = () => {
-      if (this.#snapshot.local === starting) {
+      if (stillStarting()) {
         this.end();
       }
     };
@@ -513,10 +562,12 @@ export class LiveClient {
     if (local.kind !== "starting" && local.kind !== "running") {
       return;
     }
-    // A call still starting may reach the endpoint yet: stop it either way.
+    // A call still starting may reach the endpoint yet. Before warm activation only the exact preparation exists.
+    const preparation = this.#preparation;
+    const waiting = preparation?.claimed && !preparation.activating;
     this.#close();
     this.#set(IDLE);
-    if (local.threadId !== undefined) {
+    if (!waiting && local.threadId !== undefined) {
       this.#stop(local.threadId);
     }
   }
@@ -577,7 +628,7 @@ export class LiveClient {
 
   /** Ends this window's call and stops following threads: the window module goes. */
   dispose(): void {
-    this.#discardPreparation();
+    this.#discardUnclaimedPreparation();
     this.end();
     for (const { stop } of this.#followed.values()) {
       stop();
@@ -610,7 +661,9 @@ export class LiveClient {
       release();
     }
     this.#release = [];
-    link?.close();
+    const preparation = this.#preparation;
+    if (preparation?.claimed && preparation.link === link) this.#discardPreparation(preparation);
+    else link?.close();
   }
 
   #stop(threadId: string): void {

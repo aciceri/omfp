@@ -13,9 +13,10 @@ The version's section is also the source of the GitHub release notes.
   and unsupported files are reported without discarding the other images.
 - The browser home screen and installed view apps reopen from a local cache without waiting for the daemon. Drafts
   can be edited while connecting, and each installed view app still opens on its own view.
-- Live voice now prepares a connection for the foreground thread or draft for up to two minutes, without opening
-  the microphone or creating a thread. Start with the normal mic button; no command is needed. The preparation
-  does not renew, and `live: { prewarm: false }` in flavor options disables it.
+- Live voice keeps up to three seconds of early speech in memory while connecting, so the first words spoken
+  after pressing the mic aren't lost. The optional flavor setting `live: { prewarm: true }` can prepare one
+  foreground thread or draft for up to two minutes, without opening the microphone or creating a thread.
+- Quiet live voice playback gets extra make-up gain before the peak limiter.
 
 ### Changed
 

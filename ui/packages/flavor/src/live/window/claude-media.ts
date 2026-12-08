@@ -1,4 +1,4 @@
-/** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300, UI-182–UI-184, UI-531). */
+/** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300, UI-1301, UI-182–UI-184, UI-531). */
 import { AnalyserSource, type SpectrumSource, Tap } from "./spectrum.tsx";
 import { holdBrowserScreenAwake } from "./wake-lock.ts";
 
@@ -6,6 +6,8 @@ const PCM_RATE = 16_000;
 const PCM_FRAMES = 1_360; // 85 ms
 const OPUS_CONFIG: AudioDecoderConfig = { codec: "opus", sampleRate: 48_000, numberOfChannels: 1 };
 const PLAYBACK_LEAD = 0.03;
+// Match the Codex speech boost for handheld browsers that may play at call instead of media volume.
+const VOICE_GAIN = 6;
 // Speech can deliver faster than realtime. Allow a full reply ahead, but bound both pending decode and playout.
 const MAX_DECODE_QUEUE = 1_500;
 const MAX_PLAYBACK_SECONDS = 30;
@@ -29,6 +31,8 @@ export interface ClaudeMedia {
 export interface ClaudeMediaBrowser {
   microphone(): Promise<MediaStream>;
   context(): AudioContext;
+  readonly coarsePointer?: boolean;
+  audioSession?(): { type: string } | undefined;
   holdAwake(): () => void;
   createDecoder(
     init: AudioDecoderInit,
@@ -53,10 +57,34 @@ function browserMedia(): ClaudeMediaBrowser {
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       }),
     context: () => new AudioContext(),
+    // Use the primary input as a handheld hint, not OS/browser identity or the presence of a touch screen alone.
+    coarsePointer: globalThis.matchMedia?.("(pointer: coarse)").matches ?? false,
+    audioSession: () => (navigator as Navigator & { audioSession?: { type: string } }).audioSession,
     holdAwake: holdBrowserScreenAwake,
     createDecoder: (init) => new AudioDecoder(init),
     audioChunk: (init) => new EncodedAudioChunk(init),
   };
+}
+
+/** Declare capture + playback intent where supported, without choosing a device or assuming a speaker route. */
+function holdSpeechAudioSession(browser: ClaudeMediaBrowser): (() => void) | undefined {
+  try {
+    const session = browser.audioSession?.();
+    if (!session) return undefined;
+    const previous = session.type;
+    if (previous === "play-and-record") return undefined;
+    session.type = "play-and-record";
+    return () => {
+      try {
+        if (session.type === "play-and-record") session.type = previous;
+      } catch {
+        // The browser may refuse this hint; never prevent release of media resources.
+      }
+    };
+  } catch {
+    // Optional on both start and stop. Keep the default route if unavailable or refused.
+    return undefined;
+  }
 }
 
 /** The overlap of each input sample with each output sample is averaged (integer phase, no block-boundary drift). */
@@ -131,6 +159,9 @@ export async function openClaudeMedia(
   let script: ScriptProcessorNode | undefined;
   let silent: GainNode | undefined;
   let output: GainNode | undefined;
+  let leveler: DynamicsCompressorNode | undefined;
+  let limiter: DynamicsCompressorNode | undefined;
+  let releaseAudioSession: (() => void) | undefined;
   let releaseAwake: (() => void) | undefined;
   let sink: PcmSink | undefined;
   let captureEnabled = false;
@@ -169,7 +200,10 @@ export async function openClaudeMedia(
     script?.disconnect();
     silent?.disconnect();
     output?.disconnect();
+    leveler?.disconnect();
+    limiter?.disconnect();
     void context.close().catch(() => undefined);
+    releaseAudioSession?.();
   }
 
   function report(error: unknown) {
@@ -203,11 +237,30 @@ export async function openClaudeMedia(
 
   signal?.addEventListener("abort", close, { once: true });
   try {
+    releaseAudioSession = holdSpeechAudioSession(browser);
     // Start the context in the window's original click; don't wait for resume, which may await activation.
     void context.resume().catch(report);
     output = context.createGain();
-    output.connect(context.destination);
-    source.remote = new Tap(context, output);
+    if (browser.coarsePointer) {
+      // Same stages as the Codex leveler: boost quiet speech, compress, then limit peaks before the default sink.
+      output.gain.value = VOICE_GAIN;
+      leveler = context.createDynamicsCompressor();
+      leveler.threshold.value = -24;
+      leveler.knee.value = 10;
+      leveler.ratio.value = 4;
+      leveler.attack.value = 0.005;
+      leveler.release.value = 0.2;
+      limiter = context.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0;
+      limiter.release.value = 0.05;
+      output.connect(leveler).connect(limiter).connect(context.destination);
+    } else {
+      output.connect(context.destination);
+    }
+    source.remote = new Tap(context, limiter ?? output);
     decoder = browser.createDecoder({
       output(frame) {
         try {

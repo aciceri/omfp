@@ -44,17 +44,39 @@ function mediaFake(sampleRate = 48_000) {
   const script = Object.assign(new Node(), { onaudioprocess: null as ScriptProcessorNode["onaudioprocess"] });
   const playbacks: Playback[] = [];
   let released = 0;
+  const steps: string[] = [];
+  const compressors: DynamicsCompressorNode[] = [];
+  const gains: GainNode[] = [];
+  const destination = new Node();
   const context = {
     sampleRate,
     currentTime: 2,
-    destination: new Node(),
-    resume: async () => {},
+    destination,
+    resume: async () => {
+      steps.push("resume");
+    },
     close: async () => {
       released++;
     },
     createMediaStreamSource: () => mic,
     createScriptProcessor: () => script,
-    createGain: () => Object.assign(new Node(), { gain: { value: 1 } }),
+    createGain() {
+      const gain = Object.assign(new Node(), { gain: { value: 1 } });
+      gains.push(gain as unknown as GainNode);
+      return gain;
+    },
+    createDynamicsCompressor() {
+      const param = () => ({ value: Number.NaN });
+      const node = Object.assign(new Node(), {
+        threshold: param(),
+        knee: param(),
+        ratio: param(),
+        attack: param(),
+        release: param(),
+      });
+      compressors.push(node as unknown as DynamicsCompressorNode);
+      return node;
+    },
     createAnalyser: () =>
       Object.assign(new Node(), {
         frequencyBinCount: 512,
@@ -77,7 +99,10 @@ function mediaFake(sampleRate = 48_000) {
   let flushes = 0;
   const packets: EncodedAudioChunkInit[] = [];
   const browser: ClaudeMediaBrowser = {
-    microphone: async () => microphone,
+    microphone: async () => {
+      steps.push("microphone");
+      return microphone;
+    },
     context: () => context as unknown as AudioContext,
     holdAwake: () => {
       awake = true;
@@ -115,6 +140,10 @@ function mediaFake(sampleRate = 48_000) {
     browser,
     track,
     nodes,
+    compressors,
+    gains,
+    destination,
+    steps,
     playbacks,
     packets,
     get microphone() {
@@ -264,13 +293,77 @@ test("decodes 48kHz Opus, schedules consecutive buffers, drains on ended, and re
   expect(fake.playbacks).toHaveLength(3);
 });
 
-// spec: UI-186, UI-531
+// spec: UI-1301
+test("levels voice through one output path on coarse-pointer browsers and keeps other playback at unity", async () => {
+  for (const coarse of [false, true]) {
+    const fake = mediaFake();
+    const media = await openClaudeMedia({}, { ...fake.browser, coarsePointer: coarse });
+    fake.output();
+    const nodes = fake.nodes;
+    const gainValues = fake.gains.map((gain) => gain.gain.value);
+    const [playbackGain] = fake.playbacks[0]?.targets ?? [];
+    const audiblePaths = (node: (typeof nodes)[number]): number =>
+      node === fake.destination ? 1 : node.targets.reduce((count, next) => count + audiblePaths(next), 0);
+    expect(playbackGain && audiblePaths(playbackGain)).toBe(1);
+    expect(gainValues).toEqual(coarse ? [6, 0] : [1, 0]);
+    expect(fake.compressors.map((node) => `${node.threshold.value}:${node.ratio.value}`)).toEqual(
+      coarse ? ["-24:4", "-6:20"] : [],
+    );
+    media.close();
+    expect(nodes.every((node) => node.targets.length === 0)).toBe(true);
+  }
+});
+
+// spec: UI-1301
+test("declares call audio intent before resume and capture and restores the previous type on close", async () => {
+  const fake = mediaFake();
+  let type = "ambient";
+  const session = {
+    get type() {
+      return type;
+    },
+    set type(next: string) {
+      type = next;
+      fake.steps.push(next);
+    },
+  };
+  const media = await openClaudeMedia({}, { ...fake.browser, audioSession: () => session });
+  expect(fake.steps).toEqual(["play-and-record", "resume", "microphone"]);
+  fake.output();
+  media.close();
+  media.close();
+  expect(fake.steps).toEqual(["play-and-record", "resume", "microphone", "ambient"]);
+});
+
+// spec: UI-1301
+test("continues playback if audio session control is refused", async () => {
+  const fake = mediaFake();
+  const session = {
+    get type() {
+      return "auto";
+    },
+    set type(_next: string) {
+      throw new Error("Audio session control unavailable");
+    },
+  };
+  const media = await openClaudeMedia({}, { ...fake.browser, audioSession: () => session });
+  expect(fake.steps).toEqual(["resume", "microphone"]);
+  fake.output();
+  expect(fake.playbacks).toHaveLength(1);
+  media.close();
+});
+
+// spec: UI-186, UI-531, UI-1301
 test("stops a late microphone grant after abort and releases its audio context", async () => {
   const fake = mediaFake();
   const grant = Promise.withResolvers<MediaStream>();
   const abort = new AbortController();
-  const open = openClaudeMedia({ signal: abort.signal }, { ...fake.browser, microphone: () => grant.promise });
+  const audioSession = { type: "auto" };
+  const browser = { ...fake.browser, microphone: () => grant.promise, audioSession: () => audioSession };
+  const open = openClaudeMedia({ signal: abort.signal }, browser);
+  expect(audioSession.type).toBe("play-and-record");
   abort.abort();
+  expect(audioSession.type).toBe("auto");
   grant.resolve(fake.microphone);
   await expect(open).rejects.toHaveProperty("name", "AbortError");
   expect(fake.track.stopped).toBe(true);

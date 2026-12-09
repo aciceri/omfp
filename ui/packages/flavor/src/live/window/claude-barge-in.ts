@@ -1,18 +1,22 @@
-/** Local Claude barge-in: look for changing, voiced sound after browser echo cancellation (UI-1310). */
+/** Local Claude barge-in: look for changing, voiced sound after browser echo cancellation (UI-1310, UI-1314). */
 
 const DETECTOR_RATE = 4_000;
 const FRAME_MS = 30;
 const FRAME_SAMPLES = (DETECTOR_RATE * FRAME_MS) / 1_000;
+const HOP_MS = FRAME_MS / 2;
+const HOP_SAMPLES = FRAME_SAMPLES / 2;
 const MIN_LAG = 9; // about 440 Hz
 const MAX_LAG = 57; // about 70 Hz, with two periods in each frame
-const HISTORY = 9; // 270 ms, independent of Web Audio callback size
-const MIN_VOICED = 4;
+const LANES = 2;
+const HISTORY = 9 * LANES; // 270 ms per lane, independent of Web Audio callback size.
 
 /**
  * A conservative heuristic, not speech recognition or a second echo canceller. First guard against
  * background and speaker leakage by level; only then look for several periodic, non-sinusoidal frames.
- * Require some pitch or envelope movement so a stable hum doesn't count. Short gaps may be unvoiced
- * consonants. Whispered speech can be missed; other voices and some music can still sound like speech.
+ * Stagger the windows by half a frame to reduce onset alignment delay, but count evidence only within
+ * one lane of non-overlapping frames. Three consecutive moving, non-fading frames can interrupt early;
+ * otherwise keep the four-frame path across short gaps such as unvoiced consonants. Whispered speech can
+ * be missed; other voices and some music can still sound like speech.
  */
 export class ClaudeBargeIn {
   readonly #highPass: number;
@@ -22,6 +26,7 @@ export class ClaudeBargeIn {
   readonly #correlation = new Float32Array(MAX_LAG + 2);
   readonly #periods = new Float32Array(HISTORY);
   readonly #levels = new Float32Array(HISTORY);
+  readonly #filled = new Uint8Array(HISTORY);
   #historyIndex = 0;
   #position = 0;
   #phase = 0;
@@ -50,22 +55,33 @@ export class ClaudeBargeIn {
       this.#phase -= this.#rate;
       this.#samples[this.#position++] = this.#band;
       if (this.#position < FRAME_SAMPLES) continue;
-      this.#position = 0;
-      if (this.#evaluateFrame(speakerRms)) return true;
+      const voiced = this.#evaluateFrame(speakerRms);
+      this.#samples.copyWithin(0, HOP_SAMPLES);
+      this.#position = HOP_SAMPLES;
+      if (voiced) return true;
     }
     return false;
   }
 
   #evaluateFrame(speakerRms: number): boolean {
-    this.#speaker = Math.max(speakerRms, this.#speaker * Math.exp(-FRAME_MS / 100));
-    let energy = 0;
-    for (const x of this.#samples) energy += x * x;
-    const rms = Math.sqrt(energy / FRAME_SAMPLES);
+    this.#speaker = Math.max(speakerRms, this.#speaker * Math.exp(-HOP_MS / 100));
+    let first = 0;
+    let last = 0;
+    for (let i = 0; i < HOP_SAMPLES; i++) {
+      first += (this.#samples[i] ?? 0) ** 2;
+      last += (this.#samples[i + HOP_SAMPLES] ?? 0) ** 2;
+    }
+    const rms = Math.sqrt((first + last) / FRAME_SAMPLES);
     const threshold = Math.max(0.009, this.#noise * 2.7, this.#speaker * 0.075);
     const period = rms > threshold ? this.#pitchPeriod() : 0;
-    if (!period && rms < this.#noise * 2) this.#noise += (rms - this.#noise) * (1 - Math.exp(-FRAME_MS / 350));
+    if (!period && rms < this.#noise * 2) this.#noise += (rms - this.#noise) * (1 - Math.exp(-HOP_MS / 350));
     this.#periods[this.#historyIndex] = period;
     this.#levels[this.#historyIndex] = rms;
+    // Normalized pitch can score a partially silent frame highly. For the early path, require
+    // level above the floor in both halves, with no more than a twofold RMS difference.
+    this.#filled[this.#historyIndex] = Number(
+      Math.min(first, last) > Math.max(threshold ** 2 * HOP_SAMPLES, Math.max(first, last) * 0.25),
+    );
     this.#historyIndex = (this.#historyIndex + 1) % HISTORY;
     if (!period) return false;
 
@@ -75,7 +91,8 @@ export class ClaudeBargeIn {
     let longest = period;
     let loudest = rms;
     let risingEnvelope = false;
-    for (let i = 0; i < HISTORY; i++) {
+    let filled = true;
+    for (let i = 0; i < HISTORY; i += LANES) {
       const slot = (this.#historyIndex + HISTORY - 1 - i) % HISTORY;
       const lag = this.#periods[slot] ?? 0;
       if (!lag) {
@@ -84,14 +101,19 @@ export class ClaudeBargeIn {
       }
       gap = 0;
       voiced++;
+      filled &&= this.#filled[slot] === 1;
       shortest = Math.min(shortest, lag);
       longest = Math.max(longest, lag);
       const level = this.#levels[slot] ?? 0;
       // Walking backward: a later frame must be louder, not simply a struck object ringing down.
       risingEnvelope ||= loudest > level * 1.6;
       loudest = Math.max(loudest, level);
+      const moving = longest > shortest * 1.07 || risingEnvelope;
+      // Do not accelerate a sharply fading onset, even if its pitch is changing.
+      const early = i === 2 * LANES && voiced === 3 && filled && rms >= level * 0.75;
+      if (moving && (early || voiced >= 4)) return true;
     }
-    return voiced >= MIN_VOICED && (longest > shortest * 1.07 || risingEnvelope);
+    return false;
   }
 
   #pitchPeriod(): number {

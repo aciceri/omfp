@@ -115,9 +115,13 @@ New input takes priority over that summary. The router also remembers the outcom
 things stand while work is running, or give a correction to steer that work. If the thread is already idle
 when the correction arrives, it is rejected instead of starting a new turn. Talking during playback cuts the spoken
 reply without stopping already admitted work. The window can carry a short buffered prefix into the next dictation so
-the first syllables are not lost. Detection relies on browser echo cancellation; real-device behavior varies. The window looks for several voiced frames, not just loud input; other voices and music can
-still trigger it. For diagnosis, set `globalThis.__omfpClaudeVoiceDiagnostics = true` in the window’s developer
-console. It logs only interruption stages, not microphone audio or transcripts.
+the first syllables are not lost. Detection relies on browser echo cancellation; real-device behavior varies. The
+window can interrupt on a brief, clear voiced onset, but still requires several independent voiced frames rather
+than an isolated loud peak. Other voices and music can still trigger it. For diagnosis, set
+`globalThis.__omfpClaudeVoiceDiagnostics = true` in the window’s developer console. It logs only interruption
+stages, not microphone audio or transcripts. To check a microphone and speaker combination, try a single clap
+and a short word separately during playback. Check that the clap leaves playback running, the word cuts it promptly,
+its beginning appears in dictation, and any already delegated work keeps running.
 
 The Claude voice panel opens maximized within the chat pane and hides the text composer without
 clearing its draft. The scrollable voice transcript distinguishes user and assistant turns and puts the spectrum

@@ -7,6 +7,10 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+
+- Claude live playback can stop sooner on a brief voiced onset while still ignoring isolated loud transients.
+
 ## 0.5.2 — 2026-12-09
 
 ### Added

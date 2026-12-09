@@ -555,6 +555,7 @@ test.each([
   "swept sine",
   "harmonic hum",
   "ringing impact",
+  "short harmonic transient",
 ])("does not interrupt or upload microphone audio for %s", async (kind) => {
   const fake = mediaFake();
   const media = await openClaudeMedia({}, fake.browser);
@@ -584,6 +585,13 @@ test.each([
           return 0.25 * Math.sin(phase);
         case "swept sine":
           return 0.25 * Math.sin(phase + 2.5 * Math.sin(2 * Math.PI * 3 * t));
+        case "short harmonic transient": {
+          const age = t - 0.017;
+          const chirp = 2 * Math.PI * (135 * age + 600 * age ** 2);
+          return age >= 0 && age < 0.044
+            ? 0.55 * Math.exp(-age / 0.045) * (Math.sin(chirp) + 0.45 * Math.sin(chirp * 2))
+            : 0;
+        }
         case "ringing impact":
           return 0.6 * Math.exp(-t / 0.11) * (Math.sin(phase) + 0.5 * Math.sin(phase * 3));
         default:
@@ -594,6 +602,39 @@ test.each([
   expect(interrupt).not.toHaveBeenCalled();
   expect(sink).not.toHaveBeenCalled();
   media.close();
+});
+
+// spec: UI-1314
+test.each([44_100, 48_000])("stops playback on a brief voiced onset at %d Hz", async (rate) => {
+  for (const offsetMs of [0, 7, 14, 21, 28]) {
+    const fake = mediaFake(rate);
+    const media = await openClaudeMedia({}, fake.browser);
+    try {
+      const speech = voicedSpeech(rate);
+      const onset = Math.round(((120 + offsetMs) * rate) / 1_000);
+      const end = onset + Math.round(0.105 * rate);
+      let delivered = 0;
+      let stoppedAt: number | undefined;
+      fake.output();
+      fake.setRemoteRms(0.14);
+      media.setBargeIn(() => {
+        stoppedAt = delivered;
+        media.stopPlayback();
+      });
+      while (delivered < end + 2_048) {
+        const start = delivered;
+        delivered += 1_024;
+        fake.input(1_024, (i) => (start + i >= onset && start + i < end ? speech() : 0));
+      }
+      expect(stoppedAt).toBeDefined();
+      const elapsedMs = (((stoppedAt ?? 0) - onset) * 1_000) / rate;
+      expect(elapsedMs).toBeGreaterThanOrEqual(70); // Multiple frames, not an onset peak.
+      expect(elapsedMs).toBeLessThanOrEqual(105 + 1_024_000 / rate); // Plus one callback of delivery delay.
+      expect(fake.playbacks.map((playback) => playback.stopped)).toEqual([true]);
+    } finally {
+      media.close();
+    }
+  }
 });
 
 // spec: UI-1302, UI-1306, UI-1310
@@ -614,10 +655,10 @@ test.each([44_100, 48_000])(
     expect(interruptions).toBe(0);
     fake.setRemoteRms(0.14);
     const speech = voicedSpeech(rate, 0.048);
-    fake.input(Math.round(rate * 0.075), speech);
-    fake.input(Math.round(rate * 0.033), 0);
+    fake.input(Math.round(rate * 0.06), speech);
+    fake.input(Math.round(rate * 0.045), 0);
     expect(interruptions).toBe(0);
-    for (let i = 0; i < 5; i++) fake.input(1_024, speech); // Neither voiced segment is long enough on its own.
+    fake.input(Math.round(rate * 0.065), speech); // Neither voiced segment is long enough on its own.
     expect(interruptions).toBe(1);
     for (let i = 0; i < 10; i++) fake.input(1_024, speech);
     expect(interruptions).toBe(1);

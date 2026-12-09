@@ -7,9 +7,6 @@ import type { LiveVoice } from "./window/names.ts";
 
 export type { LiveVoice };
 
-/** Maximum scheduled audio ahead of the browser clock; the host allows for it before requiring playback ack. */
-export const CLAUDE_PLAYBACK_AHEAD_MS = 90_000;
-
 /** Who opened a call: the window's `system.hello` client name and connection number (its `caller.window`). */
 export interface LiveOwner {
   client: string;

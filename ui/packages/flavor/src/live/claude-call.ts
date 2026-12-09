@@ -2,13 +2,7 @@
 import type { AssistantMessage } from "@omfp/core";
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
-import {
-  CLAUDE_PLAYBACK_AHEAD_MS,
-  type LiveActivity,
-  type LiveLine,
-  type LiveOwner,
-  type LiveSession,
-} from "./types.ts";
+import type { LiveActivity, LiveLine, LiveOwner, LiveSession } from "./types.ts";
 import { clipVoiceText, MAX_VOICE_ENTRIES, MAX_VOICE_LINES, type VoiceMemory } from "./voice-memory.ts";
 import {
   MAX_WORK_RESULT_INPUT,
@@ -21,6 +15,7 @@ import {
   type VoiceWorkResult,
 } from "./voice-router.ts";
 import { voiceDebug } from "./voice-router-debug.ts";
+import { CLAUDE_PLAYBACK_AHEAD_MS } from "./window/claude-playback-limit.ts";
 
 const MAX_QUEUE = 4;
 const MAX_PLAYBACK = 512;

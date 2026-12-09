@@ -1,6 +1,6 @@
 /** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300–UI-1302, UI-1306–UI-1307, UI-1312, UI-182–UI-184, UI-531). */
-import { CLAUDE_PLAYBACK_AHEAD_MS } from "../types.ts";
 import { ClaudeBargeIn } from "./claude-barge-in.ts";
+import { CLAUDE_PLAYBACK_AHEAD_MS } from "./claude-playback-limit.ts";
 import { AnalyserSource, type SpectrumSource, Tap } from "./spectrum.tsx";
 import { holdBrowserScreenAwake } from "./wake-lock.ts";
 

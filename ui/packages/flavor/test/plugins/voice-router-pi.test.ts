@@ -3,7 +3,11 @@
 import { expect, test } from "bun:test";
 import type { ThreadEvent } from "@omfp/core";
 import type { Context } from "@omfp/daemon/workspace";
-import type { VoiceRouterEvent, VoiceRouterRequest } from "../../src/live/voice-router.ts";
+import {
+  VoiceCompletionRejected,
+  type VoiceRouterEvent,
+  type VoiceRouterRequest,
+} from "../../src/live/voice-router.ts";
 import { createVoiceRouterPi, voiceRouterPi } from "../../src/live/voice-router-pi.ts";
 
 const request = { utterance: "Hello", allowSearch: false };
@@ -403,7 +407,7 @@ test("presents completed work as evidence for status follow-ups, not a new task"
   expect(await result).toEqual([{ type: "text", delta: "Tutti e dodici i test sono passati." }]);
 });
 
-// spec: DMN-1639
+// spec: DMN-1639, DMN-1648
 test.each([
   ["SPEAK\nSono passati tutti i test.", "Sono passati tutti i test."],
   ["DELEGATE\nDo it again.", undefined],
@@ -427,7 +431,7 @@ test.each([
     expect(calls[0]?.[1]).toMatchObject({ model, tools: [], ephemeral: true });
     delta(output);
     settle();
-    if (expected === undefined) await expect(result).rejects.toThrow("Voice router model request failed");
+    if (expected === undefined) await expect(result).rejects.toBeInstanceOf(VoiceCompletionRejected);
     else expect(await result).toBe(expected);
   } finally {
     await router.dispose();

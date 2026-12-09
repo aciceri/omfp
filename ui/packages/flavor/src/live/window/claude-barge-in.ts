@@ -7,6 +7,7 @@ const HOP_MS = FRAME_MS / 2;
 const HOP_SAMPLES = FRAME_SAMPLES / 2;
 const MIN_LAG = 9; // about 440 Hz
 const MAX_LAG = 57; // about 70 Hz, with two periods in each frame
+const SPEAKER_LEAK = 0.075;
 const LANES = 2;
 const HISTORY = 9 * LANES; // 270 ms per lane, independent of Web Audio callback size.
 
@@ -14,9 +15,10 @@ const HISTORY = 9 * LANES; // 270 ms per lane, independent of Web Audio callback
  * A conservative heuristic, not speech recognition or a second echo canceller. First guard against
  * background and speaker leakage by level; only then look for several periodic, non-sinusoidal frames.
  * Stagger the windows by half a frame to reduce onset alignment delay, but count evidence only within
- * one lane of non-overlapping frames. Three consecutive moving, non-fading frames can interrupt early;
- * otherwise keep the four-frame path across short gaps such as unvoiced consonants. Whispered speech can
- * be missed; other voices and some music can still sound like speech.
+ * one lane of non-overlapping frames. Three consecutive frames with energy in both halves can interrupt
+ * early if they show movement without a fade and clear a higher playback leakage floor. A frame need
+ * not be completely voiced. Otherwise use four frames across short gaps such as unvoiced consonants.
+ * Whispered speech can be missed; other voices and some music can still sound like speech.
  */
 export class ClaudeBargeIn {
   readonly #highPass: number;
@@ -72,15 +74,18 @@ export class ClaudeBargeIn {
       last += (this.#samples[i + HOP_SAMPLES] ?? 0) ** 2;
     }
     const rms = Math.sqrt((first + last) / FRAME_SAMPLES);
-    const threshold = Math.max(0.009, this.#noise * 2.7, this.#speaker * 0.075);
+    const speakerFloor = this.#speaker * SPEAKER_LEAK;
+    const threshold = Math.max(0.009, this.#noise * 2.7, speakerFloor);
     const period = rms > threshold ? this.#pitchPeriod() : 0;
     if (!period && rms < this.#noise * 2) this.#noise += (rms - this.#noise) * (1 - Math.exp(-HOP_MS / 350));
     this.#periods[this.#historyIndex] = period;
     this.#levels[this.#historyIndex] = rms;
     // Normalized pitch can score a partially silent frame highly. For the early path, require
-    // level above the floor in both halves, with no more than a twofold RMS difference.
+    // level above the floor in both halves, with extra headroom for residual playback and no more
+    // than a twofold RMS difference between the halves.
+    const earlyFloor = Math.max(threshold, speakerFloor * 1.5);
     this.#filled[this.#historyIndex] = Number(
-      Math.min(first, last) > Math.max(threshold ** 2 * HOP_SAMPLES, Math.max(first, last) * 0.25),
+      Math.min(first, last) > Math.max(earlyFloor ** 2 * HOP_SAMPLES, Math.max(first, last) * 0.25),
     );
     this.#historyIndex = (this.#historyIndex + 1) % HISTORY;
     if (!period) return false;
@@ -90,6 +95,7 @@ export class ClaudeBargeIn {
     let shortest = period;
     let longest = period;
     let loudest = rms;
+    let recentPeak = rms;
     let risingEnvelope = false;
     let filled = true;
     for (let i = 0; i < HISTORY; i += LANES) {
@@ -108,10 +114,14 @@ export class ClaudeBargeIn {
       // Walking backward: a later frame must be louder, not simply a struck object ringing down.
       risingEnvelope ||= loudest > level * 1.6;
       loudest = Math.max(loudest, level);
+      const contiguous = i === (voiced - 1) * LANES;
+      if (contiguous) recentPeak = loudest;
       const moving = longest > shortest * 1.07 || risingEnvelope;
-      // Do not accelerate a sharply fading onset, even if its pitch is changing.
-      const early = i === 2 * LANES && voiced === 3 && filled && rms >= level * 0.75;
-      if (moving && (early || voiced >= 4)) return true;
+      // Compare against the current run's peak, not its first frame. Even the slower path should
+      // ignore a run in deep decay; a gap starts a fresh peak so a new onset can still interrupt.
+      const early = i === 2 * LANES && voiced === 3 && filled && rms >= recentPeak * 0.75;
+      const sustained = voiced >= 4 && rms >= recentPeak * 0.25;
+      if (moving && (early || sustained)) return true;
     }
     return false;
   }

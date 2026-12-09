@@ -588,7 +588,7 @@ test.each([
         case "short harmonic transient": {
           const age = t - 0.017;
           const chirp = 2 * Math.PI * (135 * age + 600 * age ** 2);
-          return age >= 0 && age < 0.044
+          return age >= 0 && age < 0.08
             ? 0.55 * Math.exp(-age / 0.045) * (Math.sin(chirp) + 0.45 * Math.sin(chirp * 2))
             : 0;
         }
@@ -602,6 +602,34 @@ test.each([
   expect(interrupt).not.toHaveBeenCalled();
   expect(sink).not.toHaveBeenCalled();
   media.close();
+});
+
+// spec: UI-1310
+test.each([44_100, 48_000])("does not stop playback on one fading harmonic impact at %d Hz", async (rate) => {
+  const fake = mediaFake(rate);
+  const media = await openClaudeMedia({}, fake.browser);
+  const interrupt = spyOn({ interrupt() {} }, "interrupt");
+  const sink = spyOn({ send() {} }, "send");
+  try {
+    media.setSink(sink);
+    fake.output();
+    fake.setRemoteRms(0.04);
+    media.setBargeIn(interrupt);
+    for (let block = 0; block < 16; block++) {
+      fake.input(1_024, (i) => {
+        const age = (block * 1_024 + i) / rate - 0.021;
+        if (age < 0 || age >= 0.083) return 0;
+        const peak = 0.025;
+        const envelope = age < peak ? (age / peak) ** 2 : Math.exp(-(age - peak) / 0.019);
+        const phase = 2 * Math.PI * 135 * age;
+        return 0.6 * envelope * (Math.sin(phase) + 0.5 * Math.sin(phase * 3));
+      });
+    }
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(sink).not.toHaveBeenCalled();
+  } finally {
+    media.close();
+  }
 });
 
 // spec: UI-1314
@@ -631,6 +659,34 @@ test.each([44_100, 48_000])("stops playback on a brief voiced onset at %d Hz", a
       expect(elapsedMs).toBeGreaterThanOrEqual(70); // Multiple frames, not an onset peak.
       expect(elapsedMs).toBeLessThanOrEqual(105 + 1_024_000 / rate); // Plus one callback of delivery delay.
       expect(fake.playbacks.map((playback) => playback.stopped)).toEqual([true]);
+    } finally {
+      media.close();
+    }
+  }
+});
+
+// spec: UI-1310, UI-1314
+test.each([44_100, 48_000])("reserves early interruption for clear near-end speech at %d Hz", async (rate) => {
+  const cases = [
+    { onsetMs: 127, peak: 0.02, voicedMs: 300 }, // Speech-like bleed just above the normal playback floor.
+    { onsetMs: 141, peak: 0.02, voicedMs: 300 },
+    { onsetMs: 120, peak: 0.03, voicedMs: 70 }, // Too short to fill all three early analysis windows.
+  ];
+  for (const { onsetMs, peak, voicedMs } of cases) {
+    const fake = mediaFake(rate);
+    const media = await openClaudeMedia({}, fake.browser);
+    const interrupt = spyOn({ interrupt() {} }, "interrupt");
+    try {
+      fake.output();
+      fake.setRemoteRms(0.14);
+      media.setBargeIn(interrupt);
+      const onset = Math.round((onsetMs * rate) / 1_000);
+      const end = onset + Math.round((voicedMs * rate) / 1_000);
+      const speech = voicedSpeech(rate, peak);
+      for (let start = 0; start < onset + 0.3 * rate; start += 1_024) {
+        fake.input(1_024, (i) => (start + i >= onset && start + i < end ? speech() : 0));
+      }
+      expect(interrupt).not.toHaveBeenCalled();
     } finally {
       media.close();
     }

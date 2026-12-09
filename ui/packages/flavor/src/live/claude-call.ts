@@ -1,4 +1,4 @@
-/** One Claude speech session: Dictate, routing, matched work, and interruptible playback (DMN-1603, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627, DMN-1630, DMN-1634, DMN-1635, DMN-1637, DMN-1639, DMN-1640, DMN-1641, UI-1308). */
+/** One Claude speech session: Dictate, routing, matched work, and interruptible playback (DMN-1603, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627, DMN-1630, DMN-1634, DMN-1635, DMN-1637, DMN-1639, DMN-1640, DMN-1641, DMN-1645, DMN-1646, DMN-1647, DMN-1648, DMN-1649, UI-1308). */
 import type { AssistantMessage } from "@omfp/core";
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
@@ -21,6 +21,7 @@ const MAX_QUEUE = 4;
 const MAX_PLAYBACK = 512;
 const POLL_MS = 80;
 const STREAM_MS = 45_000;
+const COMPLETION_MS = 45_000;
 const PLAYBACK_GRACE_MS = 10_000; // Decoder flush, audio startup, and the window's acknowledgement.
 const PCM_SAMPLES_PER_MS = 16; // Dictate wire: 16 kHz.
 const DEFAULT_SILENCE_MS = 1_000;
@@ -98,6 +99,7 @@ type Synthesis = {
   speech: Speech;
   sending: boolean;
   sentFirst: boolean;
+  receivedAudio: boolean;
   deliveredAudio: boolean;
   finished: boolean;
   startedAt?: number;
@@ -122,6 +124,12 @@ type Delegation = {
   result?: VoiceWorkResult;
   revisions: { text: string }[];
 };
+
+type Completion = { expiresAt: number } & (
+  | { result: VoiceWorkResult }
+  | { controller: AbortController }
+  | { spoken: string }
+);
 
 export class ClaudeCall {
   readonly owner: LiveOwner;
@@ -152,8 +160,7 @@ export class ClaudeCall {
   #routing: AbortController | undefined;
   #lookup: AbortSignal | undefined;
   #reportedActivity: LiveActivity | undefined;
-  #completion: AbortController | undefined;
-  #pendingCompletion: VoiceWorkResult | undefined;
+  #completion: Completion | undefined;
   #wakeSpeech: (() => void) | undefined;
   #threadSpeech: Delegation | undefined;
 
@@ -225,13 +232,7 @@ export class ClaudeCall {
     if (!stt || !this.#dictationReady) return;
     const samples = quietSamples(audio);
     stt.quiet = samples === 0 ? 0 : stt.quiet + samples;
-    if (samples === 0) {
-      stt.hasSound = true;
-      this.#cancelCompletion();
-    } else if (stt.quiet >= this.#silenceSamples) {
-      // A transient noise without a transcript should not suppress a later work completion.
-      stt.hasSound = false;
-    }
+    if (samples === 0) stt.hasSound = true;
     try {
       await this.#request({ op: "stt-audio", id: stt.id, audio });
       if (this.#dictation !== stt || stt.deadline !== undefined) return;
@@ -260,10 +261,10 @@ export class ClaudeCall {
     const turn = this.#threadSpeech;
     this.#busy = !settled;
     if (settled) {
-      if (!aborted && turn?.result) {
-        turn.settled = true;
-        this.#rememberResult(turn);
-      } else this.#threadSpeech = undefined;
+      // A route that captured this exact turn may report settlement even without an answer.
+      if (!aborted && turn?.matched) turn.settled = true;
+      if (!aborted && turn?.result) this.#rememberResult(turn);
+      else this.#threadSpeech = undefined;
     } else {
       this.#cancelCompletion();
       if (turn?.settled) this.#threadSpeech = undefined;
@@ -281,19 +282,16 @@ export class ClaudeCall {
     if (turn.ignoreResult) return;
     this.#conversation.push(turn.result);
     this.#saveMemory();
-    const complete = this.#options.router.complete;
-    if (!complete) return;
-    if (this.#idleForCompletion()) void this.#speakCompletion(turn.result, complete);
-    else if (!this.#muted && !this.#dictation?.hasSound && !this.#dictation?.hasText) {
-      // A quick result can settle before the initial acknowledgement finishes playing.
-      this.#pendingCompletion = turn.result;
-    }
+    if (!this.#options.router.complete || this.#muted || this.#dictation?.hasText) return;
+    // A quick result can settle before the initial acknowledgement or a burst of microphone noise ends.
+    this.#completion = { result: turn.result, expiresAt: performance.now() + COMPLETION_MS };
+    this.#advanceCompletion();
   }
 
   #cancelCompletion(): void {
-    this.#pendingCompletion = undefined;
-    this.#completion?.abort();
+    const completion = this.#completion;
     this.#completion = undefined;
+    if (completion && "controller" in completion) completion.controller.abort();
   }
 
   #idleForCompletion(): boolean {
@@ -313,20 +311,38 @@ export class ClaudeCall {
     );
   }
 
-  async #speakCompletion(result: VoiceWorkResult, complete: NonNullable<VoiceRouterDeps["complete"]>): Promise<void> {
-    // Do not change listening state or start synthesis while the helper prepares the answer.
-    if (this.#completion || !this.#idleForCompletion()) return;
-    const controller = new AbortController();
-    this.#completion = controller;
+  #advanceCompletion(): void {
+    const completion = this.#completion;
+    if (!completion) return;
+    if (performance.now() >= completion.expiresAt) {
+      this.#cancelCompletion();
+      return;
+    }
+    if (!this.#idleForCompletion()) return;
+    if ("spoken" in completion) this.#enqueueSpeech({ chunks: [completion.spoken], complete: true });
+    else if ("result" in completion && this.#options.router.complete) {
+      void this.#prepareCompletion(completion, this.#options.router.complete);
+    }
+  }
+
+  async #prepareCompletion(
+    { result, expiresAt }: { result: VoiceWorkResult; expiresAt: number },
+    complete: NonNullable<VoiceRouterDeps["complete"]>,
+  ): Promise<void> {
+    // Keep listening while the helper runs. Noise defers playback without throwing away its one summary attempt.
+    const preparation = { controller: new AbortController(), expiresAt };
+    this.#completion = preparation;
     try {
-      const spoken = await summarizeVoiceWork(result, complete, controller.signal);
-      if (!spoken || controller.signal.aborted || !this.#idleForCompletion()) return;
-      this.#completion = undefined;
-      this.#enqueueSpeech({ chunks: [spoken], complete: true });
+      const spoken = await summarizeVoiceWork(result, complete, preparation.controller.signal);
+      if (this.#completion !== preparation) return;
+      if (!spoken) voiceDebug("completion-summary", { reason: "invalid" });
+      // Only a matched written answer reaches this path, even if its summary was rejected.
+      this.#completion = { spoken: spoken ?? "La risposta è nel thread.", expiresAt };
+      this.#advanceCompletion();
     } catch {
-      // A best-effort update must not interrupt the call or fall back to reading the report.
+      if (this.#completion === preparation) voiceDebug("completion-summary", { reason: "failed" });
     } finally {
-      if (this.#completion === controller) this.#completion = undefined;
+      if (this.#completion === preparation) this.#completion = undefined;
     }
   }
 
@@ -526,7 +542,7 @@ export class ClaudeCall {
     this.#options.changed();
   }
 
-  async #advance(): Promise<void> {
+  async #advance(forceRefresh = false): Promise<void> {
     if (this.#stopped) return;
     const hasSpeech = this.#tts !== undefined || this.#waitingForPlayback !== 0 || this.#speech.length > 0;
     const idle = !this.#busy && !this.#awaitingPrompt && !this.#routing;
@@ -534,13 +550,8 @@ export class ClaudeCall {
     if (!canListen && (this.#muted || this.#busy || hasSpeech)) this.#cancelDictation();
     const speech = this.#startSpeech();
     const dictate = canListen && !this.#dictation ? this.#openDictation() : undefined;
-    this.#refresh();
-    const pending = this.#pendingCompletion;
-    const complete = this.#options.router.complete;
-    if (pending && complete && this.#idleForCompletion()) {
-      this.#pendingCompletion = undefined;
-      void this.#speakCompletion(pending, complete);
-    }
+    this.#refresh(forceRefresh);
+    this.#advanceCompletion();
     await Promise.all([speech, dictate]);
   }
 
@@ -561,6 +572,7 @@ export class ClaudeCall {
         speech,
         sending: false,
         sentFirst: false,
+        receivedAudio: false,
         deliveredAudio: false,
         finished: false,
         turn: this.#turns,
@@ -782,7 +794,15 @@ export class ClaudeCall {
             reply.chunks.push(sentence);
             return this.#advance().catch((error: unknown) => this.fail(error));
           },
-          canReportStatus: () => working !== undefined && this.#matchedWork() === working,
+          statusText: (pending) => {
+            if (working && this.#matchedWork() === working) return pending;
+            if (working?.settled && working.admitted && !working.ignoreResult && this.#threadActivity === activity) {
+              if (this.#muted || this.#dictation?.hasText || this.#dictation?.deadline !== undefined) return undefined;
+              // Don't repeat a stale "still working" or claim success. This reply replaces the unsolicited update.
+              return working.result ? "La risposta è nel thread." : "Il lavoro non è più in corso.";
+            }
+            throw new Error("No matching voice work is active.");
+          },
           ...(revise === undefined
             ? {}
             : {
@@ -946,6 +966,8 @@ export class ClaudeCall {
           stt.turn.end(event.outcome);
         }
       }
+      // Do not lift the noise gate until the recovery poll has had a chance to see recognized text.
+      if (this.#dictation === stt && stt.quiet >= this.#silenceSamples) stt.hasSound = false;
     }
     if (tts && this.#tts === tts) {
       if (Date.now() > tts.deadline) throw new Error("Claude did not finish speaking.");
@@ -967,11 +989,19 @@ export class ClaudeCall {
             });
             delete tts.startedAt;
           }
+          tts.receivedAudio = true;
           this.#audio.push({ ...event, turn: tts.turn });
         } else if (event.type === "end" && "audioSentMs" in event) {
           if (!tts.finished) throw new Error("Claude finished speaking before the reply ended.");
-          this.#audio.push({ type: "end", turn: tts.turn, audioSentMs: event.audioSentMs });
           this.#tts = undefined;
+          if (!tts.receivedAudio) {
+            // No audio means nothing to acknowledge or retain. Advance without retrying already sent text.
+            voiceDebug("synthesis-skipped", { reason: "no-audio" });
+            this.#removeLine(tts.line);
+            await this.#advance(true);
+            break;
+          }
+          this.#audio.push({ type: "end", turn: tts.turn, audioSentMs: event.audioSentMs });
           this.#waitingForPlayback = -(Date.now() + STREAM_MS);
           const line = this.#lines[tts.line];
           if (line) {
@@ -987,5 +1017,6 @@ export class ClaudeCall {
     if (this.#waitingForPlayback !== 0 && Date.now() > Math.abs(this.#waitingForPlayback)) {
       throw new Error("Claude audio playback did not finish.");
     }
+    this.#advanceCompletion();
   }
 }

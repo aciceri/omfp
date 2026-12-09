@@ -10,6 +10,8 @@ The version's section is also the source of the GitHub release notes.
 ### Fixed
 
 - Claude live playback can stop sooner on a brief voiced onset while still ignoring isolated loud transients.
+- Claude voice can resume a work summary after brief unrecognized microphone noise, and status replies no longer
+  report stale work when the delegation just ended. Empty synthesis is no longer treated as played audio.
 
 ## 0.5.2 — 2026-12-09
 

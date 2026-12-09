@@ -1,4 +1,4 @@
-// Route final Dictate text and summarize matched voice work (DMN-1616, DMN-1620, DMN-1630, DMN-1636, DMN-1639, DMN-1641).
+// Route final Dictate text and summarize matched voice work (DMN-1616, DMN-1620, DMN-1630, DMN-1636, DMN-1639, DMN-1641, DMN-1647, DMN-1648).
 
 import { voiceDebug } from "./voice-router-debug.ts";
 
@@ -16,6 +16,13 @@ export const MAX_WORK_RESULT_INPUT = 512;
 export interface VoiceRouterCompletionRequest {
   workResult: VoiceWorkResult;
 }
+/** The helper returned an answer, but it did not pass the completion-only protocol. */
+export class VoiceCompletionRejected extends Error {
+  constructor() {
+    super("Voice router model request failed");
+  }
+}
+
 export type VoiceConversationEntry = { role: "user" | "assistant"; text: string } | VoiceLookup | VoiceWorkResult;
 
 /** Keep the newest complete entries within 8 KiB of serialized JSON, separate from the current input and reply. */
@@ -106,8 +113,8 @@ export interface VoiceRouterDeps {
   delegate(utterance: string, signal: AbortSignal): void | Promise<void>;
   /** Recheck admission before acknowledging: the thread may have started while the router was classifying. */
   canDelegate?(): boolean;
-  /** Recheck the matched delegation before speaking a pending status. */
-  canReportStatus?(): boolean;
+  /** Recheck the matched delegation; replace stale pending text or return nothing to yield to newer input. */
+  statusText?(pending: string | undefined): string | undefined;
   revise?(utterance: string, signal: AbortSignal): void | Promise<void>;
   search?(query: string, signal: AbortSignal, onSources?: () => void): Promise<string>;
   /** First-party hosted adapter already produces a short grounded answer, not raw snippets. */
@@ -188,6 +195,9 @@ export async function summarizeVoiceWork(
   try {
     const text = await untilAborted(signal, () => complete({ workResult: result }, signal));
     return voiceCompletionText(text, result);
+  } catch (error) {
+    if (error instanceof VoiceCompletionRejected) return undefined;
+    throw error;
   } finally {
     stop();
   }
@@ -346,9 +356,9 @@ export async function routeVoiceTurn(
         break;
       }
       case "status": {
-        if (!work.working || work.busy || deps.canReportStatus?.() === false)
-          throw new Error("No matching voice work is active.");
-        if (decision.spoken) await speak(decision.spoken);
+        if (!work.working || work.busy) throw new Error("No matching voice work is active.");
+        const text = deps.statusText ? deps.statusText(decision.spoken) : decision.spoken;
+        if (text) await speak(text);
         break;
       }
       case "revise": {

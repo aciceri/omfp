@@ -6,6 +6,7 @@ import {
   MAX_WORK_RESULT_INPUT,
   MAX_WORK_RESULT_TEXT,
   recentVoiceConversation,
+  VoiceCompletionRejected,
   type VoiceRouterCompletionRequest,
   type VoiceRouterDeps,
   type VoiceRouterEvent,
@@ -389,7 +390,7 @@ function streamPi(ctx: PiContext, selection: Selection, pool?: Pool) {
     const wake = () => notify.resolve();
     const events: VoiceRouterEvent[] = [];
     let complete = false;
-    let invalid = false;
+    let invalid: Error | undefined;
     let admitted = false;
     let seenUser = false;
     let seenFinal = false;
@@ -460,18 +461,18 @@ function streamPi(ctx: PiContext, selection: Selection, pool?: Pool) {
           if (pi.aborted || !seenFinal) throw failed();
           const header = output.startsWith(SPEAK) || output.startsWith("SPEAK\r\n");
           if (completion) {
-            if (!header) throw failed();
+            if (!header) throw new VoiceCompletionRejected();
             const [, body, ...extra] = output.trimEnd().split(/\r?\n/u);
             const sentence = body === undefined ? undefined : voiceCompletionText(body, request.workResult);
-            if (extra.length > 0 || !sentence) throw failed();
+            if (extra.length > 0 || !sentence) throw new VoiceCompletionRejected();
             events.push({ type: "text", delta: sentence });
           } else if (header) {
             if (!output.slice(output.indexOf("\n") + 1).trim()) throw failed();
           } else events.push(decision(output, commands));
           complete = true;
         }
-      } catch {
-        invalid = true;
+      } catch (error) {
+        invalid = error instanceof VoiceCompletionRejected ? error : failed();
       } finally {
         wake();
       }
@@ -517,18 +518,18 @@ function streamPi(ctx: PiContext, selection: Selection, pool?: Pool) {
             if (!admitted || signal.aborted) return;
             accepted = result.agentInvoked;
             timing("pi-prompt", promptedAt, { accepted });
-            if (!accepted) invalid = true;
+            if (!accepted) invalid = failed();
             else pool?.replenish(admittedModel);
             wake();
           },
           () => {
-            invalid = true;
+            invalid = failed();
             wake();
           },
         );
         for (;;) {
           check(signal);
-          if (invalid) throw failed();
+          if (invalid) throw invalid;
           if (accepted) {
             const event = events.shift();
             if (event) {
@@ -540,9 +541,9 @@ function streamPi(ctx: PiContext, selection: Selection, pool?: Pool) {
           await notify.promise;
           notify = Promise.withResolvers<void>();
         }
-      } catch {
+      } catch (error) {
         check(signal);
-        throw failed();
+        throw error instanceof VoiceCompletionRejected ? error : failed();
       }
     } catch (error) {
       check(signal);

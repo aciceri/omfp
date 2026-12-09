@@ -3,7 +3,7 @@ import { expect, spyOn, test } from "bun:test";
 import { ClaudeCall, spokenPrompt } from "../../src/live/claude-call.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest } from "../../src/live/claude-wire.ts";
 import { MAX_VOICE_LINES, type VoiceMemory } from "../../src/live/voice-memory.ts";
-import type { VoiceRouterDeps } from "../../src/live/voice-router.ts";
+import { VoiceCompletionRejected, type VoiceRouterDeps } from "../../src/live/voice-router.ts";
 
 // spec: DMN-1617
 test("keeps ordinary dictated text intact and refuses CLI commands", () => {
@@ -398,8 +398,8 @@ test("recalls finalized speech and lookup outcomes across turns, separate from a
     yield { type: "text", delta: "What should I try?" };
   });
   async function completeSpeech() {
-    await rig.poll({ type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toMatchObject([{ type: "end" }]);
+    await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toMatchObject([{ type: "audio" }, { type: "end" }]);
     await rig.call.played();
   }
   try {
@@ -459,8 +459,8 @@ test("reopens a finalized transcript and lookup outcomes without replay, partial
   try {
     await old.dictate("How did Milan do?");
     await old.firstSpeech;
-    await old.poll({ type: "end", audioSentMs: 20 });
-    expect(old.call.playback()).toMatchObject([{ type: "end" }]);
+    await old.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
+    expect(old.call.playback()).toMatchObject([{ type: "audio" }, { type: "end" }]);
     await old.call.played();
     const finalized = old.call.session.transcript;
     await old.poll({ type: "open" }, { type: "transcript", text: "Unfinished speech" });
@@ -685,8 +685,8 @@ test("delegates the original text once and plays the router's acknowledgement", 
     rig.admitReply.resolve({ agentInvoked: true });
     rig.call.settled(true);
     await rig.firstSpeech;
-    await rig.poll({ type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toMatchObject([{ type: "end" }]);
+    await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toMatchObject([{ type: "audio" }, { type: "end" }]);
     await rig.call.played();
     expect(rig.spoken()).toEqual(["I’ll check the notes."]);
     expect(rig.prompts).toEqual([utterance]);
@@ -696,7 +696,7 @@ test("delegates the original text once and plays the router's acknowledgement", 
   }
 });
 
-// spec: DMN-1637
+// spec: DMN-1637, DMN-1621
 test.each([
   "matched",
   "reported failure",
@@ -756,6 +756,7 @@ test.each([
         ],
       });
     }
+    // The thread RPC is still pending. Cancellation must not retroactively grant ownership of its result.
     if (kind === "superseded") rig.call.interrupt();
     if (kind !== "settles before admission") rig.admitReply.resolve({ agentInvoked: kind !== "not admitted" });
     if (kind === "matched" || kind === "reported failure") await admissionFinished.promise;
@@ -792,12 +793,17 @@ test.each([
   }
 });
 
-// spec: DMN-1639
+// spec: DMN-1639, DMN-1645
 test.each([
   "speak",
   "acknowledging",
   "active dictation",
-  "quiet after noise",
+  "quiet before settlement",
+  "noise before settlement",
+  "noise after settlement",
+  "recognized after noise",
+  "ready completion yields to recognition",
+  "interrupt after noise",
   "new dictation",
   "interrupt",
   "stop",
@@ -837,11 +843,18 @@ test.each([
     if (kind === "acknowledging") await rig.firstSpeech;
     else await routed.promise;
     await rig.poll({ type: "open" });
-    if (kind === "active dictation" || kind === "quiet after noise") {
-      await rig.call.audio(Buffer.alloc(320, 64).toString("base64"));
-      const quietFrame = Buffer.alloc(640).toString("base64");
-      // A loud packet still suppresses completion during recent sound, but not after one second of captured quiet.
-      for (let frame = 0; frame < (kind === "active dictation" ? 49 : 50); frame++) await rig.call.audio(quietFrame);
+    const sound = Buffer.alloc(16 * 85 * 2, 64).toString("base64");
+    const quietFrame = Buffer.alloc(640).toString("base64");
+    const quietFrames = async (count: number) => {
+      for (let frame = 0; frame < count; frame++) await rig.call.audio(quietFrame);
+    };
+    if (kind === "active dictation") await rig.poll({ type: "transcript", text: "Sto parlando" });
+    if (kind === "quiet before settlement" || kind === "noise before settlement" || kind === "recognized after noise") {
+      await rig.call.audio(sound);
+      if (kind === "quiet before settlement") {
+        await quietFrames(50);
+        await rig.poll();
+      }
     }
     if (kind !== "no report") {
       rig.call.threadAssistantEnd({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: report }] });
@@ -849,39 +862,200 @@ test.each([
     rig.call.settled(true);
     if (kind === "acknowledging") {
       expect(completions).toBe(0);
-      await rig.poll({ type: "end", audioSentMs: 20 });
+      await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
       rig.call.playback();
       await rig.call.played();
       await rig.poll({ type: "open" });
     }
-    if (["active dictation", "no report", "unrelated"].includes(kind)) {
+    const deferred = kind === "noise before settlement" || kind === "recognized after noise";
+    const shouldSpeak = [
+      "speak",
+      "acknowledging",
+      "quiet before settlement",
+      "noise before settlement",
+      "noise after settlement",
+    ].includes(kind);
+    if (deferred) {
+      expect(completions).toBe(0);
+      await quietFrames(49);
+      await rig.poll();
+      expect(completions).toBe(0);
+      await quietFrames(1);
+      if (kind === "recognized after noise") await rig.poll({ type: "transcript", text: "Sto parlando" });
+      else await rig.poll();
+    }
+    if (["active dictation", "recognized after noise", "no report", "unrelated"].includes(kind)) {
       summary.resolve(sentence);
       await rig.poll();
       expect(completions).toBe(0);
     } else {
-      if (kind === "quiet after noise") expect(completions).toBe(1);
+      expect(completions).toBe(1);
       const [request, signal] = await requested.promise;
       expect(request).toEqual({ workResult: { role: "work_result", utterance: task, text: report } });
       expect(rig.call.session.dictationReady).toBe(true);
+      const readyAtRecognition = kind === "ready completion yields to recognition";
+      const becameNoisy = kind === "noise after settlement" || kind === "interrupt after noise" || readyAtRecognition;
+      if (becameNoisy) await rig.call.audio(sound);
       if (kind === "interrupt") rig.call.interrupt();
       if (kind === "stop") rig.call.stop();
       if (kind === "new dictation") await rig.poll({ type: "transcript", text: "Sto parlando" });
-      const shouldSpeak = kind === "speak" || kind === "acknowledging" || kind === "quiet after noise";
-      expect(signal.aborted).toBe(!shouldSpeak);
       summary.resolve(sentence);
-      if (shouldSpeak) await rig.waitForSpeech(sentence);
-      else if (kind !== "stop") await rig.poll();
+      if (becameNoisy) {
+        await rig.poll(); // Let the helper finish while the microphone is still noisy.
+        expect(rig.spoken()).toEqual([]);
+        await quietFrames(49);
+        await rig.poll();
+        expect(rig.spoken()).toEqual([]);
+        if (kind === "interrupt after noise") rig.call.interrupt();
+        await quietFrames(1);
+        if (readyAtRecognition) {
+          // Even another state change after enough quiet must wait for the recovery recognition poll.
+          await rig.call.mute(false);
+          expect(rig.spoken()).toEqual([]);
+          await rig.poll({ type: "transcript", text: "Sto parlando" });
+        } else await rig.poll();
+        expect(completions).toBe(1);
+      }
+      if (kind !== "interrupt after noise" && !readyAtRecognition) expect(signal.aborted).toBe(!shouldSpeak);
+      if (shouldSpeak) {
+        await rig.poll();
+        expect(rig.spoken().at(-1)).toBe(sentence);
+      } else if (kind !== "stop") await rig.poll();
       if (kind === "new dictation") expect(rig.call.session.dictationReady).toBe(true);
     }
     expect(rig.spoken()).toEqual(
-      kind === "acknowledging"
-        ? [acknowledgement, sentence]
-        : kind === "speak" || kind === "quiet after noise"
-          ? [sentence]
-          : [],
+      kind === "acknowledging" ? [acknowledgement, sentence] : shouldSpeak ? [sentence] : [],
     );
     expect(rig.prompts).toEqual([task]);
   } finally {
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1648
+test.each(["invalid", "rejected", "failed", "cancelled"] as const)(
+  "completion diagnostics omit private content (%s)",
+  async (kind) => {
+    const priorDebug = process.env.OMFP_VOICE_ROUTER_DEBUG;
+    process.env.OMFP_VOICE_ROUTER_DEBUG = "1";
+    const logged = spyOn(console, "info").mockImplementation(() => {});
+    const routed = Promise.withResolvers<void>();
+    const result = Promise.withResolvers<string>();
+    const report = "Private work report.";
+    const task = "Run private checks.";
+    const rig = routedCall(
+      async function* () {
+        yield { type: "delegate" };
+      },
+      undefined,
+      undefined,
+      ({ op }) => {
+        if (op === "tts-cancel") routed.resolve();
+        return undefined;
+      },
+      () => result.promise,
+    );
+    try {
+      await rig.dictate(task);
+      await rig.admitted;
+      rig.call.settled(false);
+      rig.call.threadInput(task);
+      rig.admitReply.resolve({ agentInvoked: true });
+      await routed.promise;
+      await rig.poll({ type: "open" });
+      rig.call.threadAssistantEnd({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: report }] });
+      rig.call.settled(true);
+      const rejected = kind === "invalid" || kind === "rejected";
+      if (rejected) await rig.call.audio(Buffer.alloc(640, 64).toString("base64"));
+      if (kind === "cancelled") rig.call.interrupt();
+      if (kind === "invalid") result.resolve(report);
+      else if (kind === "rejected") result.reject(new VoiceCompletionRejected());
+      else result.reject(new Error("Private provider failure"));
+      await rig.poll();
+      expect(rig.spoken()).toEqual([]);
+      expect(rig.call.session.dictationReady).toBe(true);
+      const completionLogs = logged.mock.calls.filter(
+        ([line]) => typeof line === "string" && line.startsWith("[voice-router] completion-summary "),
+      );
+      expect(completionLogs).toEqual(
+        kind === "cancelled"
+          ? []
+          : [[`[voice-router] completion-summary {"reason":"${rejected ? "invalid" : "failed"}"}`]],
+      );
+      if (rejected) {
+        const quiet = Buffer.alloc(640).toString("base64");
+        for (let i = 0; i < 50; i++) await rig.call.audio(quiet);
+        await rig.poll();
+        await rig.firstSpeech;
+        expect(rig.spoken()).toEqual(["La risposta è nel thread."]);
+      }
+      expect(rig.ended).toEqual([]);
+    } finally {
+      logged.mockRestore();
+      if (priorDebug === undefined) delete process.env.OMFP_VOICE_ROUTER_DEBUG;
+      else process.env.OMFP_VOICE_ROUTER_DEBUG = priorDebug;
+      rig.call.stop();
+    }
+  },
+);
+
+// spec: DMN-1649
+test.each(["unprepared", "prepared"] as const)("expires a %s completion during persistent noise", async (state) => {
+  let now = performance.now();
+  const clock = spyOn(performance, "now").mockImplementation(() => now);
+  const task = "Esegui i test.";
+  const report = "The tests ran to completion.";
+  const routed = Promise.withResolvers<void>();
+  let summaries = 0;
+  let memory: VoiceMemory | undefined;
+  const rig = routedCall(
+    async function* () {
+      yield { type: "delegate" };
+    },
+    undefined,
+    undefined,
+    ({ op }) => {
+      if (op === "tts-cancel") routed.resolve();
+      return undefined;
+    },
+    async () => {
+      summaries++;
+      return "I test sono terminati.";
+    },
+    {
+      remember: (snapshot) => {
+        memory = snapshot;
+      },
+    },
+  );
+  try {
+    await rig.dictate(task);
+    await rig.admitted;
+    rig.call.settled(false);
+    rig.call.threadInput(task);
+    rig.admitReply.resolve({ agentInvoked: true });
+    await routed.promise;
+    await rig.poll({ type: "open" });
+    const sound = Buffer.alloc(640, 64).toString("base64");
+    if (state === "unprepared") await rig.call.audio(sound);
+    rig.call.threadAssistantEnd({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: report }] });
+    rig.call.settled(true);
+    // For the prepared case the helper starts synchronously at settlement; noise arrives before it returns.
+    for (let i = 0; i < 9; i++) {
+      await rig.call.audio(sound);
+      now += 5_000;
+      await rig.poll();
+      expect(rig.spoken()).toEqual([]);
+    }
+    const quiet = Buffer.alloc(640).toString("base64");
+    for (let i = 0; i < 50; i++) await rig.call.audio(quiet);
+    await rig.poll();
+    expect(rig.spoken()).toEqual([]);
+    expect(summaries).toBe(state === "prepared" ? 1 : 0);
+    expect(rig.call.session.dictationReady).toBe(true);
+    expect(memory?.conversation.at(-1)).toEqual({ role: "work_result", utterance: task, text: report });
+  } finally {
+    clock.mockRestore();
     rig.call.stop();
   }
 });
@@ -900,7 +1074,7 @@ test("does not delegate if the thread becomes busy while the router is deciding"
     rig.call.threadInput("An independent prompt");
     decide.resolve();
     await rig.firstSpeech;
-    await rig.poll({ type: "end", audioSentMs: 20 });
+    await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
     rig.call.playback();
     await rig.call.played();
     expect(rig.spoken().at(-1)).toBe("Non sono riuscito a gestire la richiesta.");
@@ -986,6 +1160,100 @@ test("status answers from a matching pending delegation without prompting the th
   }
 });
 
+// spec: DMN-1647
+test.each([
+  "settled",
+  "no report",
+  "unrelated input after settlement",
+  "aborted",
+  "newer dictation",
+  "interrupt",
+] as const)("a delayed status uses only the same delegation's settlement (%s)", async (ending) => {
+  const task = "Please update the notes.";
+  const started = Promise.withResolvers<void>();
+  const decide = Promise.withResolvers<void>();
+  const statusClosed = Promise.withResolvers<void>();
+  let statusStream: string | undefined;
+  let summaries = 0;
+  const rig = routedCall(
+    async function* (request) {
+      if (!request.working) yield { type: "delegate" };
+      else {
+        started.resolve();
+        await decide.promise;
+        yield { type: "status", spoken: "I’m still working on it." };
+      }
+    },
+    undefined,
+    undefined,
+    (request) => {
+      if (request.op === "tts-cancel" && request.id === statusStream) statusClosed.resolve();
+      return undefined;
+    },
+    async () => {
+      summaries++;
+      return "Ho aggiornato le note.";
+    },
+  );
+  try {
+    await rig.dictate(task);
+    await rig.admitted;
+    rig.call.settled(false);
+    rig.call.threadInput(task);
+    rig.admitReply.resolve({ agentInvoked: true });
+    await rig.listeningAgain;
+    await rig.dictate("How’s it going?");
+    await started.promise;
+    statusStream = rig.requests.findLast(({ op }) => op === "tts-open")?.id;
+    if (ending !== "no report") {
+      rig.call.threadAssistantEnd({
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "The notes have been updated." }],
+      });
+    }
+    rig.call.settled(true, ending === "aborted");
+    if (ending === "unrelated input after settlement") {
+      rig.call.threadInput("An independent request");
+      rig.call.settled(false);
+    }
+    const silent = ending === "newer dictation" || ending === "interrupt";
+    if (ending === "newer dictation") {
+      await rig.thirdDictation;
+      await rig.poll({ type: "open" }, { type: "transcript", text: "One more thing" });
+    }
+    if (ending === "interrupt") rig.call.interrupt();
+    decide.resolve();
+    if (silent) {
+      await statusClosed.promise;
+      await rig.poll();
+      expect(rig.spoken()).toEqual([]);
+    } else {
+      await rig.firstSpeech;
+      await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
+      rig.call.playback();
+      await rig.call.played();
+      expect(rig.spoken()).toEqual([
+        ending === "settled"
+          ? "La risposta è nel thread."
+          : ending === "no report"
+            ? "Il lavoro non è più in corso."
+            : "Non sono riuscito a gestire la richiesta.",
+      ]);
+    }
+    if (ending === "newer dictation") {
+      expect(rig.call.session.transcript.at(-1)).toMatchObject({ text: "One more thing", final: false });
+      expect(rig.call.session.dictationReady).toBe(true);
+    }
+    expect(summaries).toBe(0);
+    expect(rig.prompts).toEqual([task]);
+  } finally {
+    decide.resolve();
+    rig.admitReply.resolve({ agentInvoked: true });
+    rig.call.stop();
+  }
+});
+
 // spec: DMN-1620
 test("canceling partial Dictate during a routed acknowledgement keeps the assistant transcript finalizable", async () => {
   const task = "Please update the notes.";
@@ -1003,7 +1271,7 @@ test("canceling partial Dictate during a routed acknowledgement keeps the assist
     await rig.listeningAgain;
     await rig.poll({ type: "open" }, { type: "transcript", text: "A partial follow-up" });
     await rig.call.mute(true);
-    await rig.poll({ type: "end", audioSentMs: 20 });
+    await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
     expect(rig.call.session.transcript.map(({ text, final }) => ({ text, final }))).toEqual([
       { text: task, final: true },
       { text: acknowledgement, final: true },
@@ -1100,6 +1368,55 @@ test("interrupting a routed reply keeps the visible row but cancels its synthesi
   }
 });
 
+// spec: DMN-1646, DMN-1648
+test("an end-only synthesis leaves no assistant reply or playback wait and accepts the next utterance", async () => {
+  const priorDebug = process.env.OMFP_VOICE_ROUTER_DEBUG;
+  process.env.OMFP_VOICE_ROUTER_DEBUG = "1";
+  const logged = spyOn(console, "info").mockImplementation(() => {});
+  const snapshots: VoiceMemory[] = [];
+  const rig = routedCall(
+    async function* () {
+      yield { type: "text", delta: "Here’s a quick answer." };
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { remember: (snapshot) => snapshots.push(snapshot) },
+  );
+  try {
+    await rig.dictate("First question?");
+    await rig.firstSpeech;
+    await rig.poll({ type: "end", audioSentMs: 0 });
+    expect(rig.call.playback()).toEqual([]);
+    expect(rig.call.session.transcript).toMatchObject([{ role: "user", text: "First question?", final: true }]);
+    expect(snapshots.at(-1)?.conversation).toEqual([{ role: "user", text: "First question?" }]);
+    expect(rig.spoken()).toEqual(["Here’s a quick answer."]); // No retry.
+    expect(
+      logged.mock.calls.filter(
+        ([line]) => typeof line === "string" && line.startsWith("[voice-router] synthesis-skipped "),
+      ),
+    ).toEqual([['[voice-router] synthesis-skipped {"reason":"no-audio"}']]);
+    await rig.poll({ type: "open" });
+    expect(rig.call.session.phase).toBe("listening"); // No stale playback acknowledgement was needed.
+    await rig.dictate("Second question?");
+    await rig.secondSpeech;
+    await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toMatchObject([{ type: "audio" }, { type: "end" }]);
+    expect(rig.call.session.transcript.at(-1)).toMatchObject({ role: "assistant", final: true });
+    expect(rig.call.session.phase).toBe("speaking");
+    await rig.call.played();
+    await rig.poll({ type: "open" });
+    expect(rig.call.session.phase).toBe("listening");
+    expect(rig.ended).toEqual([]);
+  } finally {
+    logged.mockRestore();
+    if (priorDebug === undefined) delete process.env.OMFP_VOICE_ROUTER_DEBUG;
+    else process.env.OMFP_VOICE_ROUTER_DEBUG = priorDebug;
+    rig.call.stop();
+  }
+});
+
 // spec: DMN-1627, UI-1312
 test.each([
   { audioSentMs: 200, waitMs: 10_200 },
@@ -1116,10 +1433,10 @@ test.each([
     try {
       await rig.dictate("A quick question?");
       await rig.firstSpeech;
-      await rig.poll({ type: "end", audioSentMs });
+      await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs });
       now += 5_000;
       await rig.poll();
-      expect(rig.call.playback()).toMatchObject([{ type: "end", audioSentMs }]);
+      expect(rig.call.playback()).toMatchObject([{ type: "audio" }, { type: "end", audioSentMs }]);
       now += waitMs;
       await rig.poll();
       expect(rig.ended).toEqual([]);
@@ -1163,7 +1480,7 @@ test("interrupted transcript rows age out without removing the current synthesis
       expect(rig.call.session.transcript.length).toBeLessThanOrEqual(MAX_VOICE_LINES);
       const row = rig.call.session.transcript.at(-1);
       expect(row).toMatchObject({ text: "Here’s a quick answer.", final: false });
-      await rig.poll({ type: "end", audioSentMs: 20 });
+      await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
       expect(rig.call.session.transcript.at(-1)).toMatchObject({ turn: row?.turn, final: true });
       rig.call.playback();
       await rig.call.played();
@@ -1217,7 +1534,7 @@ test("a router failure speaks a fixed error without falling back to the thread",
     expect(rig.prompts).toEqual([]);
     await rig.firstSpeech;
     expect(rig.spoken()).toEqual(["Here’s the first sentence."]);
-    await rig.poll({ type: "end", audioSentMs: 20 });
+    await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
     rig.call.playback();
     await rig.call.played();
     expect(rig.spoken()).toEqual(["Here’s the first sentence.", "Non sono riuscito a gestire la richiesta."]);

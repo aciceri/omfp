@@ -51,6 +51,7 @@ export class UserHostRuntime implements UserHost {
     if (file === undefined) return;
     const init: UserInit = {
       userInit: file,
+      agentDir: join(dataDir, "pi-agent"),
       cacheDir: join(dataDir, "cache", "user"),
       pluginsDir: join(dataDir, "plugins"),
     };

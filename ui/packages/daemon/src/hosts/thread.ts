@@ -26,7 +26,7 @@ import {
 import { extensionErrorEvent, historyEvent, piEvent, promptFailureEvent } from "../pi/adapter.ts";
 import type { ThreadHostContext } from "../pi/feature.ts";
 import { THREAD_FEATURES } from "../pi/features/index.ts";
-import { noteQueued } from "../pi/features/session-ops.ts";
+import { noteQueued, queueLiteralSteer } from "../pi/features/session-ops.ts";
 import { bindThreadSession, createThreadSession } from "../pi/session.ts";
 import { RpcFailure } from "../rpc.ts";
 import { onDrain, serveHost } from "../supervisor.ts";
@@ -91,6 +91,11 @@ function prompt(
   telemetry: AgentTelemetry,
 ) {
   const accepted: PromptAccepted = { promptId: crypto.randomUUID() };
+  if (params.onlyWhileRunning === true) {
+    // The kernel's view may lag. Check pi and enqueue without yielding, so this cannot start a turn after settlement.
+    if (!session.isStreaming) throw new RpcFailure("conflict", "thread is not running");
+    return queueLiteralSteer(session, params.text, params.images).then(() => accepted);
+  }
   const answer = Promise.withResolvers<PromptAccepted>();
   let started = false;
   telemetry

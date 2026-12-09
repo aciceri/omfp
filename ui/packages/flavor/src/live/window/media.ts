@@ -7,7 +7,8 @@
  * on (UI-531). {@link LiveMedia} is what the client uses; tests replace it.
  */
 
-import { errorMessage } from "omfp/sdk";
+import { callUser, daemonMessage, errorMessage, type OmfpHost } from "omfp/sdk";
+import type { LiveConnected, LiveSession } from "../types.ts";
 import { AnalyserSource, type SpectrumSource, Tap } from "./spectrum.tsx";
 import { type LiveSupport, liveSupport } from "./vm.ts";
 import { holdBrowserScreenAwake } from "./wake-lock.ts";
@@ -18,25 +19,31 @@ import { holdBrowserScreenAwake } from "./wake-lock.ts";
  */
 const VOICE_GAIN = 6;
 
-/** The browser half of one call, open: the microphone and a peer that sends it, with its offer. */
+/** The opened local microphone and playback; only its adapter knows how to connect to the backend. */
 export interface LiveLink {
-  /** The peer's SDP offer (one sendrecv Opus audio track and the `oai-events` data channel). */
-  readonly offer: string;
-  /** The analysers of the microphone and (once it arrives) the remote voice. */
   readonly source: SpectrumSource;
-  /** Applies the endpoint's SDP answer. */
-  answer(sdp: string): Promise<void>;
-  /**
-   * Appends `chunks` to the realtime session as silent context, in order, once the data channel is open (DMN-118):
-   * the realtime endpoint ignores the instructions passed at the start.
-   */
-  context(chunks: readonly string[]): void;
-  /** The peer connected, so the voice hears the microphone from now on: the ready cue. */
-  ready(): void;
-  /** Enables or disables the local track (UI-183). */
+  connect(host: OmfpHost, threadId: string): Promise<void>;
   setMuted(muted: boolean): void;
-  /** Closes the peer, the microphone, the remote audio and the analysers. */
+  /** The owner's authoritative state, or no live session yet. */
+  setSession?(session: LiveSession | null): void;
+  /** Finishes just the utterance on a half-duplex call (UI-1300). */
+  finish?(): Promise<void>;
   close(): void;
+}
+
+/** Approximate local playout times for an assistant turn, not word timings (UI-1312). */
+export interface LivePlaybackProgress {
+  readonly state: "playing" | "completed" | "interrupted";
+  readonly elapsedMs: number;
+  readonly totalMs?: number;
+}
+
+/** Lifecycle callbacks of the local media. Abort also covers a start waiting for microphone permission. */
+export interface LiveMediaOptions {
+  signal: AbortSignal;
+  onReady(): void;
+  onError(error?: Error): void;
+  onPlayback(turn: number, progress: LivePlaybackProgress): void;
 }
 
 /** Why opening a call failed: the microphone (permission, no device) or the peer. */
@@ -54,8 +61,8 @@ export class LiveOpenError extends Error {
 export interface LiveMedia {
   /** How this window holds a call (UI-188). */
   support(): LiveSupport;
-  /** Opens the microphone and a peer sending it; `onState` gets the peer's `connectionState` changes. */
-  open(onState: (state: RTCPeerConnectionState) => void): Promise<LiveLink>;
+  /** Opens the local media before making the backend call (or creating a draft thread). */
+  open(options: LiveMediaOptions): Promise<LiveLink>;
   /** The clock of the speaking hold (ms). */
   now(): number;
 }
@@ -74,7 +81,7 @@ export function browserLiveMedia(): LiveMedia {
 }
 
 /** Opens the microphone and a peer sending it (`live.connect`). */
-async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promise<LiveLink> {
+async function openPeer({ signal, onReady, onError }: LiveMediaOptions): Promise<LiveLink> {
   let microphone: MediaStream;
   try {
     microphone = await navigator.mediaDevices.getUserMedia({
@@ -150,26 +157,45 @@ async function openPeer(onState: (state: RTCPeerConnectionState) => void): Promi
       source.remote = new Tap(context, output);
       follow();
     });
-    peer.addEventListener("connectionstatechange", () => onState(peer.connectionState));
+    let ready = false;
+    peer.addEventListener("connectionstatechange", () => {
+      if (peer.connectionState === "failed" || peer.connectionState === "closed") {
+        onError();
+      } else if (peer.connectionState === "connected" && !ready) {
+        ready = true;
+        playReadyCue(context);
+        onReady();
+      }
+    });
     await peer.setLocalDescription(await peer.createOffer());
     const offer = peer.localDescription?.sdp;
     if (offer === undefined || offer === "") {
       throw new Error("the browser made no SDP offer");
     }
     return {
-      offer,
       source,
-      answer: (sdp) => peer.setRemoteDescription({ type: "answer", sdp }),
-      context(chunks) {
-        if (chunks.length > 0) {
-          hold.start();
+      async connect(host, threadId) {
+        const connected = await callUser<LiveConnected>(host, "live.connect", { threadId, sdpOffer: offer });
+        if (signal.aborted) {
+          return;
         }
-        pending.push(...chunks);
-        if (events.readyState === "open") {
-          flush();
+        try {
+          await peer.setRemoteDescription({ type: "answer", sdp: connected.sdpAnswer });
+          if (signal.aborted) {
+            return;
+          }
+          if (connected.context.length > 0) {
+            hold.start();
+          }
+          pending.push(...connected.context);
+          if (events.readyState === "open") {
+            flush();
+          }
+        } catch (error) {
+          // The plugin already accepted the call; this failure must stop it, not just close the window's peer.
+          throw new LiveOpenError("peer", daemonMessage(error));
         }
       },
-      ready: () => playReadyCue(context),
       setMuted(muted) {
         for (const local of microphone.getAudioTracks()) {
           local.enabled = !muted;

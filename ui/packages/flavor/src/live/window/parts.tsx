@@ -1,13 +1,15 @@
 /**
  * Live voice in the chat (UI-180..UI-186), as a composer part (`omfp.composer`): the composer's mic button and the live
- * panel above the composer — the spectrum, the latest transcript line per role and the status line
+ * panel above the composer — the spectrum, the voice transcript and the status line
  * (`● listening · spc mute · esc end`), whose keys work only while the panel has the focus, and its Mute and End
- * buttons for touch screens without keys. While this window talks on a thread the panel replaces its composer
- * (UI-1078); the draft thread's mic makes the thread and starts its call at once (UI-023). This window's call lives in
+ * buttons for touch screens without keys. The owner window's panel replaces its composer (UI-1078, UI-1309).
+ * Claude's panel can fill the chat or share it with the thread, shows its full retained transcript (UI-1311),
+ * shades its local playback estimate (UI-1312), and marks its active lookup or delegation (UI-1308).
+ * The draft thread's mic makes the thread and starts its call
+ * at once (UI-023). This window's call lives in
  * the {@link LiveClient}.
  */
 
-import type { ThreadState } from "@omfp/core";
 import { Button, Icon, IconButton } from "omfp/kit";
 import {
   type ComposerPart,
@@ -21,9 +23,9 @@ import {
   useSnapshot,
   useThreadActions,
 } from "omfp/sdk";
-import { type KeyboardEvent, useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import type { LiveClient, LiveSnapshot } from "./client.ts";
-import { type LiveHint, LivePanel, Spectrum } from "./spectrum.tsx";
+import { type LiveHint, LivePanel, type LivePanelProps, Spectrum } from "./spectrum.tsx";
 import { text } from "./strings.ts";
 import { draftMicButton, livePanelView, type MicButton as MicButtonView, micButton } from "./vm.ts";
 
@@ -46,7 +48,17 @@ function useFollow(live: LiveClient, threadId: string): void {
 }
 
 /** The live panel of thread `threadId`; nothing while no call runs and no failure shows. */
-function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId: string; state: ThreadState }) {
+function LiveVoicePanel({
+  live,
+  threadId,
+  state,
+  backend,
+  host,
+}: ComposerPartProps & {
+  live: LiveClient;
+  backend: "claude" | "codex";
+  host: OmfpHost;
+}) {
   useFollow(live, threadId);
   const snapshot = useLive(live);
   const view = livePanelView(
@@ -121,7 +133,9 @@ function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId:
         {...common}
         status={view.status}
         statusLabel={text.status[view.status]}
+        activity={backend === "claude" && <VoiceActivity kind={view.activity} />}
         lines={view.lines}
+        scrollTranscript={backend === "claude"}
         note={view.behind ? `${text.elsewhere(view.client)} · ${text.behind}` : text.elsewhere(view.client)}
         actions={
           <Button
@@ -141,18 +155,21 @@ function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId:
     { keys: keyLabel("Space"), label: view.muted ? text.hint.unmute : text.hint.mute },
     { keys: keyLabel("Escape"), label: text.hint.end },
   ];
+  const Panel = backend === "claude" ? ClaudeCallPanel : LivePanel;
   return (
     <>
-      {/* `:live` while the panel replaces the composer and its mic (UI-1078): it ends this window's call. */}
       <ToggleCommand run={() => live.endThread(threadId)} />
-      <LivePanel
+      <Panel
+        key={threadId}
         {...common}
         status={view.status}
         statusLabel={text.status[view.status]}
+        activity={backend === "claude" && <VoiceActivity kind={view.activity} />}
         spectrum={
           <Spectrum source={live.source()} status={view.status} label={text.level} onLevels={live.noteLevels} />
         }
         lines={view.lines}
+        playback={backend === "claude" ? snapshot.playback : undefined}
         note={view.behind ? text.behind : undefined}
         hints={hints}
         data-muted={view.muted}
@@ -167,6 +184,15 @@ function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId:
               data-testid="live-mute"
               onPress={() => live.toggleMute()}
             />
+            {backend === "claude" && (
+              <IconButton
+                label={text.finish}
+                icon={<Icon name="arrow-up" />}
+                isDisabled={!live.canFinish}
+                data-testid="live-finish"
+                onPress={() => void live.finish()?.catch((error: unknown) => reportError(host, error))}
+              />
+            )}
             <Button
               variant="danger"
               size="sm"
@@ -180,6 +206,42 @@ function LiveVoicePanel({ live, threadId, state }: { live: LiveClient; threadId:
         }
       />
     </>
+  );
+}
+
+/** This state belongs to the mounted own-call panel, not the session or the media adapter. */
+function ClaudeCallPanel({ actions, ...props }: LivePanelProps) {
+  const [split, setSplit] = useState(false);
+  return (
+    <LivePanel
+      {...props}
+      data-size={split ? "split" : "maximized"}
+      scrollTranscript
+      actions={
+        <>
+          <IconButton
+            label={split ? text.maximizePanel : text.splitPanel}
+            icon={<Icon name={split ? "arrow-up" : "fold-vertical"} />}
+            onPress={() => setSplit((previous) => !previous)}
+          />
+          {actions}
+        </>
+      }
+    />
+  );
+}
+
+/** Claude's activity is independent of audio phase: do not replace the status that drives the spectrum. */
+function VoiceActivity({ kind }: { kind: "search" | "delegation" | undefined }) {
+  return (
+    <span className="omfp-live__activity" data-activity={kind} role="status" aria-label={text.activityLabel}>
+      {kind !== undefined && (
+        <>
+          <Icon name={kind === "search" ? "search" : "git-fork"} />
+          {text.activity[kind]}
+        </>
+      )}
+    </span>
   );
 }
 
@@ -298,18 +360,17 @@ function MicIconButton({
 }
 
 /** The live voice's composer part over `live`: the panel, the mics, and the composer it holds while talking. */
-export function livePart(live: LiveClient, host: OmfpHost): ComposerPart {
+export function livePart(live: LiveClient, host: OmfpHost, backend: "claude" | "codex"): ComposerPart {
   return {
     id: "live",
     // Made once per window module load: the components stay the same for the window's life.
     // biome-ignore lint/correctness/noComponentHookFactories: one call per window, over its one client
-    Panel: ({ threadId, state }: ComposerPartProps) => <LiveVoicePanel live={live} threadId={threadId} state={state} />,
+    Panel: (props: ComposerPartProps) => <LiveVoicePanel {...props} live={live} backend={backend} host={host} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above
     Button: ({ threadId }: ComposerPartProps) => <MicButton live={live} threadId={threadId} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above
     DraftButton: (props: DraftPartProps) => <DraftMicButton live={live} host={host} {...props} />,
-    // While this window talks on the thread the panel replaces the composer (UI-1078); while its mic makes the draft's
-    // thread, the draft is read-only.
+    // The host keeps the draft while the local panel replaces its composer (UI-1078, UI-1309).
     holds: (threadId) => {
       const local = live.getSnapshot().local;
       return (local.kind === "starting" || local.kind === "running") && local.threadId === threadId;

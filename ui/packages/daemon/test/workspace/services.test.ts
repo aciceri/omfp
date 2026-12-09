@@ -49,7 +49,7 @@ async function host({ user = false, kernel = (() => Promise.resolve(null)) as Ke
         calls.push([method, params]);
         return kernel(method, params);
       },
-      auth: user,
+      auth: user && { agentDir: join(path, "pi-agent") },
       daemonWide: (origin) => origin === userInit,
       pluginsDir: join(path, "plugins"),
     },

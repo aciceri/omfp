@@ -34,7 +34,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Forks a thread into a new thread of the same workspace, with its conversation up to an entry (DMN-1072); the source is untouched.",
   "threads.search": "Threads whose conversation text contains a query (DMN-076).",
   "thread.prompt": "Sends a prompt.",
-  "thread.steer": "Steers the running turn.",
+  "thread.steer":
+    "Steers the running turn, or starts one when idle. With onlyWhileRunning, queues literal text and refuses an idle thread (PRT-622).",
   "thread.follow_up": "Queues a follow-up.",
   "thread.abort": "Aborts and returns the queued messages.",
   "thread.queue.remove": "Removes a queued message.",

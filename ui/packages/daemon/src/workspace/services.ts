@@ -691,6 +691,7 @@ export class AuthService extends Service {
   constructor(
     ctx: Context,
     private readonly kernel: HostKernel,
+    private readonly agentDir: string,
   ) {
     super(ctx, "auth");
   }
@@ -703,6 +704,20 @@ export class AuthService extends Service {
     if (typeof providerId !== "string" || providerId === "") throw new TypeError("auth.token: expected a provider id");
     const token = await this.kernel(KernelMethodsForHosts.authToken, { providerId });
     return typeof token === "string" ? token : undefined;
+  }
+
+  /** A cancellable hosted lookup using daemon auth, without opening or consulting a thread (DMN-1624). */
+  async voiceSearch(query: string, signal: AbortSignal, onSources?: () => void): Promise<string> {
+    const { voiceSearch } = await import("../pi/features/web-search.ts");
+    return voiceSearch(
+      query,
+      signal,
+      async () => {
+        const { createModelRuntime } = await import("../pi/models.ts");
+        return createModelRuntime(this.agentDir);
+      },
+      onSources,
+    );
   }
 }
 
@@ -726,8 +741,8 @@ export function provideServices(
     workspace?: { workspaceId: string; path: string };
     /** The host's calls to the kernel. */
     kernel: HostKernel;
-    /** Whether plugins get `ctx.auth` (the user host). */
-    auth: boolean;
+    /** Only the user host provides auth, with the daemon's pi credentials. */
+    auth: false | { agentDir: string };
     daemonWide: (origin: string) => boolean;
     /** The folder of the plugins' `ctx.dataDir`s. */
     pluginsDir: string;
@@ -751,7 +766,7 @@ export function provideServices(
   new SettingsService(root, registrar, daemonWide);
   new CallService(root, (method, params) => kernel(KernelMethodsForHosts.call, { method, params }));
   if (workspace !== undefined) new OmfpService(root, workspace.workspaceId, workspace.path);
-  if (auth) new AuthService(root, kernel);
+  if (auth) new AuthService(root, kernel, auth.agentDir);
   let hooks = 0;
   root.on("internal/listener", function (name, listener) {
     if (name !== "tool/before") return;

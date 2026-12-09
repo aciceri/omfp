@@ -1268,6 +1268,12 @@ export type MessageParams = {
   threadId: string;
 };
 
+/** `thread.steer` params (PRT-622). */
+export type SteerParams = MessageParams & {
+  /** Queue the text literally, only if an agent turn is already running. */
+  onlyWhileRunning?: boolean;
+};
+
 /** What a schedule does with times the daemon missed (DMN-325). */
 export type MissedPolicy =
   | "skip"
@@ -2731,7 +2737,7 @@ export interface Methods {
   "threads.fork": { params: ForkParams; result: ThreadSummary };
   "threads.search": { params: SearchThreadsParams; result: ThreadSearchResults };
   "thread.prompt": { params: PromptParams; result: PromptResult };
-  "thread.steer": { params: MessageParams; result: Empty };
+  "thread.steer": { params: SteerParams; result: Empty };
   "thread.follow_up": { params: MessageParams; result: Empty };
   "thread.abort": { params: ThreadRef; result: unknown };
   "thread.queue.remove": { params: QueueMessageParams; result: unknown };

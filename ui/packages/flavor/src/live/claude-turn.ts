@@ -1,9 +1,10 @@
 // One Claude Dictate turn: wait out endpoint hints, then drain the final transcript (DMN-1603).
 
+export type ClaudeFinishReason = "endpoint" | "manual" | "silence";
 export type ClaudeTurnOutcome = { kind: "transcript"; text: string } | { kind: "empty" } | { kind: "cancelled" };
 
 interface ClaudeTurnOptions {
-  closeStream: () => void;
+  closeStream: (reason: ClaudeFinishReason) => void;
   onOutcome: (outcome: ClaudeTurnOutcome) => void;
   /** Schedule a deferred callback and return its cancellation function. */
   schedule?: (callback: () => void, delayMs: number) => () => void;
@@ -29,11 +30,11 @@ export function createClaudeTurn({ closeStream, onOutcome, schedule = scheduleTi
     pending?.cancel?.();
   }
 
-  function finish() {
+  function finish(reason: ClaudeFinishReason = "manual") {
     if (phase !== "listening") return;
     phase = "draining";
     clearGrace();
-    closeStream();
+    closeStream(reason);
   }
 
   function settle(outcome: ClaudeTurnOutcome) {
@@ -58,7 +59,7 @@ export function createClaudeTurn({ closeStream, onOutcome, schedule = scheduleTi
       pending.cancel = schedule(() => {
         if (deadline !== pending) return;
         deadline = undefined;
-        finish();
+        finish("endpoint");
       }, ENDPOINT_GRACE_MS);
     },
     finish,

@@ -1,4 +1,4 @@
-/** Route Claude dictation through a fresh no-tools pi thread on the selected model (DMN-1619, DMN-1630). */
+/** Route Claude dictation through pristine no-tools pi helpers on the selected model (DMN-1619, DMN-1630, DMN-1633). */
 
 import type { ThreadEvent } from "@omfp/core";
 import type { Context } from "@omfp/daemon/workspace";
@@ -8,6 +8,7 @@ import {
   type VoiceRouterEvent,
   type VoiceRouterRequest,
 } from "./voice-router.ts";
+import { voiceDebug } from "./voice-router-debug.ts";
 
 interface Selection {
   workspaceId: string;
@@ -127,23 +128,217 @@ function decision(output: string, commands: Map<string, Decision["type"]>): Deci
   return { type, spoken };
 }
 
-/** Each pass gets a fresh helper and bounded call context, never history, project context or tools from the originating thread. */
-export function voiceRouterPi(ctx: Pick<Context, "call" | "threads">, selection: Selection): VoiceRouterDeps["stream"] {
-  return async function* (request, signal) {
+type PiContext = Pick<Context, "call" | "threads">;
+
+function timing(stage: string, from: number, facts: Record<string, boolean> = {}): void {
+  voiceDebug(stage, { ...facts, elapsedMs: Math.round(performance.now() - from) });
+}
+
+async function selectedModel(selection: Selection): Promise<string> {
+  try {
+    const model = await selection.model();
+    if (model && /^[^/\s]+\/\S+$/u.test(model)) return model;
+  } catch {
+    // Never log provider errors or model-selection diagnostics here.
+  }
+  throw unavailable();
+}
+
+function createHelper(ctx: PiContext, workspaceId: string, model: string) {
+  let disposed = false;
+  let stale = false;
+  let prepared = false;
+  let listener: ((event: ThreadEvent) => void) | undefined;
+  let follow: Promise<Awaited<ReturnType<Context["threads"]["follow"]>>> | undefined;
+  let cleanup: Promise<void> | undefined;
+  const start = performance.now();
+  // No prompt, project context or tools; a fixed title avoids deriving one from dictation.
+  const created = ctx
+    .call("threads.create", {
+      workspace: { id: workspaceId },
+      model,
+      tools: [],
+      thinkingLevel: "off",
+      ephemeral: true,
+      title: "Voice router",
+    })
+    .then(
+      ({ id }) => {
+        timing("pi-create", start);
+        return id;
+      },
+      () => {
+        throw unavailable();
+      },
+    );
+
+  function dispose() {
+    disposed = true;
+    listener = undefined;
+    // Stop listening and remove the thread independently. If either RPC is still on its way, arrange cleanup
+    // when it returns. A cancelled provider run never has to settle before we can remove its thread.
+    cleanup ??= Promise.allSettled([
+      follow?.then((handle) => handle.stop()),
+      created.then((threadId) => ctx.call("threads.delete", { threadId })),
+    ]).then(() => undefined);
+    return cleanup;
+  }
+
+  async function verify(threadId: string): Promise<void> {
+    // An unusable stored model may start on the default. Do not send text before checking the live model.
+    try {
+      const state = (await ctx.call("thread.state", { threadId })) as {
+        model?: { provider: string; id: string } | null;
+        settled?: boolean;
+        transcript?: unknown[];
+      };
+      if (!state.model || `${state.model.provider}/${state.model.id}` !== model) throw unavailable();
+      if (state.settled === false || state.transcript?.length) throw unavailable();
+    } catch {
+      throw unavailable();
+    }
+  }
+
+  const ready = created.then(async (threadId) => {
+    if (disposed) throw failed();
+    const opening = performance.now();
+    try {
+      follow = ctx.threads.follow(threadId, (event) => {
+        if (listener) listener(event);
+        else if (
+          (event.kind === "process" && (event.state.state === "stopped" || event.state.state === "failed")) ||
+          (event.kind === "pi" && event.event.type === "agent_start")
+        )
+          stale = true;
+      });
+      await follow;
+    } catch {
+      throw failed();
+    }
+    if (disposed) throw failed();
+    await verify(threadId);
+    timing("pi-start", opening);
+    prepared = true;
+    return threadId;
+  });
+
+  return {
+    model,
+    ready,
+    dispose,
+    get prepared() {
+      return prepared;
+    },
+    async take() {
+      const recheck = prepared;
+      const id = await ready;
+      if (disposed || stale) throw failed();
+      if (recheck) await verify(id);
+      if (disposed || stale) throw failed();
+      return id;
+    },
+    listen(receive: (event: ThreadEvent) => void) {
+      if (disposed || stale || listener) throw failed();
+      listener = receive;
+    },
+  };
+}
+
+type Helper = ReturnType<typeof createHelper>;
+
+interface Pool {
+  signal: AbortSignal;
+  claim(model: string): { helper: Helper; warm: boolean };
+  cold(model: string): Helper;
+  replenish(model: string): void;
+  retire(helper: Helper): Promise<void>;
+}
+
+/** A call owns one hot spare. A worker is only ever prompted once: ephemeral threads are removed on settlement,
+ * and no previous pass's dynamic instructions or private text can leak into the next pass's prompt. */
+export function createVoiceRouterPi(ctx: PiContext, selection: Selection) {
+  const lifetime = new AbortController();
+  const helpers = new Set<Helper>();
+  let spare: Helper | undefined;
+  let warming: object | undefined;
+  let cleanup: Promise<void> | undefined;
+
+  const cold = (model: string) => {
+    const helper = createHelper(ctx, selection.workspaceId, model);
+    helpers.add(helper);
+    return helper;
+  };
+  const retire = (helper: Helper) => {
+    if (spare === helper) spare = undefined;
+    const closed = helper.dispose();
+    void closed.then(() => helpers.delete(helper));
+    return closed;
+  };
+  const replenish = (model: string) => {
+    if (lifetime.signal.aborted || spare) return;
+    spare = cold(model);
+    const candidate = spare;
+    void candidate.ready.catch(() => retire(candidate));
+  };
+  const pool: Pool = {
+    signal: lifetime.signal,
+    claim(model) {
+      check(lifetime.signal);
+      warming = undefined;
+      if (spare) {
+        const candidate = spare;
+        spare = undefined;
+        if (candidate.model === model) return { helper: candidate, warm: true };
+        void retire(candidate);
+      }
+      return { helper: cold(model), warm: false };
+    },
+    cold,
+    replenish,
+    retire,
+  };
+  return {
+    stream: streamPi(ctx, selection, pool),
+    warm() {
+      if (lifetime.signal.aborted || warming || spare) return;
+      const pending = {};
+      warming = pending;
+      void selectedModel(selection)
+        .then(
+          (model) => {
+            if (warming === pending) replenish(model);
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          if (warming === pending) warming = undefined;
+        });
+    },
+    dispose() {
+      if (cleanup) return cleanup;
+      lifetime.abort();
+      warming = undefined;
+      cleanup = Promise.all([...helpers].map(retire)).then(() => undefined);
+      return cleanup;
+    },
+  };
+}
+
+/** One-shot adapter for callers without a call lifetime. */
+export function voiceRouterPi(ctx: PiContext, selection: Selection): VoiceRouterDeps["stream"] {
+  return streamPi(ctx, selection);
+}
+
+function streamPi(ctx: PiContext, selection: Selection, pool?: Pool): VoiceRouterDeps["stream"] {
+  return async function* (request, turnSignal) {
+    const signal = pool === undefined ? turnSignal : AbortSignal.any([turnSignal, pool.signal]);
     check(signal);
     if (!request.utterance.trim() || request.utterance.length > MAX_DICTATION) throw failed();
     const { commands, text } = protocol(request);
-    let model: string | undefined;
-    try {
-      model = await selection.model();
-    } catch {
-      check(signal);
-      throw unavailable();
-    }
-    check(signal);
-    if (!model || !/^[^/\s]+\/\S+$/u.test(model)) throw unavailable();
-    let threadId: string | undefined;
-    let follow: Awaited<ReturnType<Context["threads"]["follow"]>> | undefined;
+    const waiting = performance.now();
+    const cancelled = Promise.withResolvers<undefined>();
+    let helper: Helper | undefined;
+    const retire = (worker: Helper) => (pool === undefined ? worker.dispose() : pool.retire(worker));
     let notify = Promise.withResolvers<void>();
     const wake = () => notify.resolve();
     const events: VoiceRouterEvent[] = [];
@@ -154,16 +349,31 @@ export function voiceRouterPi(ctx: Pick<Context, "call" | "threads">, selection:
     let seenFinal = false;
     let output = "";
     let parts = 0;
+    let promptedAt = 0;
+    let spoken = false;
+    let model: string | undefined;
+    const abort = () => {
+      cancelled.resolve(undefined);
+      wake();
+      if (helper) void retire(helper);
+    };
 
     function append(delta: string) {
       if (++parts > MAX_PARTS || output.length + delta.length > MAX_TEXT + SPEAK.length + 1) throw failed();
+      if (parts === 1) timing("pi-first-delta", promptedAt);
       const previous = output.length;
       output += delta;
       const header = output.startsWith(SPEAK) ? SPEAK.length : output.startsWith("SPEAK\r\n") ? SPEAK.length + 1 : 0;
       if (header) {
         if (output.length - header > MAX_TEXT) throw failed();
         const body = output.slice(Math.max(previous, header));
-        if (body) events.push({ type: "text", delta: body });
+        if (body) {
+          if (!spoken) {
+            spoken = true;
+            timing("pi-first-text", promptedAt);
+          }
+          events.push({ type: "text", delta: body });
+        }
       }
     }
 
@@ -214,53 +424,48 @@ export function voiceRouterPi(ctx: Pick<Context, "call" | "threads">, selection:
       }
     }
 
-    signal.addEventListener("abort", wake, { once: true });
+    signal.addEventListener("abort", abort, { once: true });
     try {
-      try {
-        // A fixed title avoids deriving a session title from dictation. Explicit deletion also covers a cancelled
-        // run or a helper whose prompt was never admitted. The daemon handles ordinary settled runs too.
-        const helper = await ctx.call("threads.create", {
-          workspace: { id: selection.workspaceId },
-          model,
-          tools: [],
-          thinkingLevel: "off",
-          ephemeral: true,
-          title: "Voice router",
-        });
-        threadId = helper.id;
-      } catch {
-        check(signal);
-        throw unavailable();
-      }
+      model = await Promise.race([selectedModel(selection), cancelled.promise]);
       check(signal);
+      if (!model) throw unavailable();
+      const choice = pool?.claim(model);
+      helper = choice?.helper ?? createHelper(ctx, selection.workspaceId, model);
+      let warm = choice?.warm === true;
+      const alreadyReady = warm && helper.prepared;
+      const ready = (worker: Helper) => Promise.race([worker.take(), cancelled.promise]);
+      let threadId: string | undefined;
       try {
-        follow = await ctx.threads.follow(threadId, receive);
-      } catch {
+        threadId = await ready(helper);
         check(signal);
-        throw failed();
-      }
-      check(signal);
-      // Starting a thread with an unusable stored model can leave it on the daemon default. Start the helper
-      // without text and verify its live choice before allowing dictation to leave this host.
-      try {
-        const state = (await ctx.call("thread.state", { threadId })) as {
-          model?: { provider: string; id: string } | null;
-        };
-        if (!state.model || `${state.model.provider}/${state.model.id}` !== model) throw unavailable();
-      } catch {
+        helper.listen(receive);
+      } catch (error) {
         check(signal);
-        throw unavailable();
+        // An idle helper may have stopped, become busy or been changed. Retry only before sending text.
+        if (!warm || pool === undefined) throw error;
+        void retire(helper);
+        helper = pool.cold(model);
+        warm = false;
+        threadId = await ready(helper);
+        check(signal);
+        helper.listen(receive);
       }
-      check(signal);
+      if (!threadId) throw failed();
+      timing("pi-wait", waiting, { warm, alreadyReady: warm && alreadyReady });
       try {
         admitted = true;
         // Prompt admission and events can cross. A complete decision requires both the admitted prompt and a
         // successful settled event; a cancellation can clean up even while admission is still on its way.
         let accepted = false;
+        promptedAt = performance.now();
+        const admittedModel = model;
         void ctx.call("thread.prompt", { threadId, text }).then(
           (result) => {
+            if (!admitted || signal.aborted) return;
             accepted = result.agentInvoked;
+            timing("pi-prompt", promptedAt, { accepted });
             if (!accepted) invalid = true;
+            else pool?.replenish(admittedModel);
             wake();
           },
           () => {
@@ -286,12 +491,17 @@ export function voiceRouterPi(ctx: Pick<Context, "call" | "threads">, selection:
         check(signal);
         throw failed();
       }
+    } catch (error) {
+      check(signal);
+      throw error;
     } finally {
-      signal.removeEventListener("abort", wake);
+      signal.removeEventListener("abort", abort);
       admitted = false;
-      const stop = follow?.stop();
-      const remove = threadId === undefined ? undefined : ctx.call("threads.delete", { threadId });
-      await Promise.allSettled([stop, remove]);
+      if (helper) {
+        const closed = retire(helper);
+        // A call can start its next turn immediately; only the one-shot adapter promises synchronous cleanup.
+        if (pool === undefined) await closed;
+      }
     }
   };
 }

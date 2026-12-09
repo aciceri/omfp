@@ -1,10 +1,10 @@
-// The Claude voice router's isolated same-model no-tools helper (DMN-1619).
+// The Claude voice router's isolated same-model no-tools helper (DMN-1619, DMN-1633).
 
 import { expect, test } from "bun:test";
 import type { ThreadEvent } from "@omfp/core";
 import type { Context } from "@omfp/daemon/workspace";
 import type { VoiceRouterEvent, VoiceRouterRequest } from "../../src/live/voice-router.ts";
-import { voiceRouterPi } from "../../src/live/voice-router-pi.ts";
+import { createVoiceRouterPi, voiceRouterPi } from "../../src/live/voice-router-pi.ts";
 
 const request = { utterance: "Hello", allowSearch: false };
 const model = "anthropic/test";
@@ -82,6 +82,200 @@ function rig(choose: () => string | undefined | Promise<string | undefined> = ()
     },
   };
 }
+
+function warmRig() {
+  const creations: string[] = [];
+  const creating = Promise.withResolvers<void>();
+  const effective = new Map<string, string>();
+  const pending = new Map<number, ReturnType<typeof Promise.withResolvers<string>>>();
+  const follows = new Map<string, (event: ThreadEvent) => void>();
+  const prompts = new Map<string, ReturnType<typeof Promise.withResolvers<string>>>();
+  const issued = new Map<string, ReturnType<typeof Promise.withResolvers<{ agentInvoked: boolean }>>>();
+  const retired = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+  const ready = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+  const removals: string[] = [];
+  const stopped: string[] = [];
+  let selected = model;
+  const ctx = {
+    async call(
+      method: string,
+      params: { threadId?: string; text?: string; model?: string; tools?: unknown; ephemeral?: boolean },
+    ) {
+      const id = params.threadId ?? "";
+      if (method === "threads.create") {
+        expect(params).toMatchObject({ tools: [], ephemeral: true });
+        const index = creations.push(params.model ?? "");
+        creating.resolve();
+        return { id: await cell(pending, index).promise };
+      }
+      if (method === "thread.state") {
+        cell(ready, id).resolve();
+        const [provider, modelId] = (effective.get(id) ?? creations[Number(id) - 1] ?? "").split("/");
+        return { model: { provider, id: modelId }, settled: true, transcript: [] };
+      }
+      if (method === "thread.prompt") {
+        expect(follows.has(id)).toBe(true);
+        pi(id, { type: "agent_start" });
+        pi(id, {
+          type: "message_start",
+          message: { role: "user", content: [{ type: "text", text: params.text ?? "" }] },
+        });
+        cell(prompts, id).resolve(params.text ?? "");
+        return cell(issued, id).promise;
+      }
+      if (method === "threads.delete") {
+        removals.push(id);
+        cell(retired, id).resolve();
+        return {};
+      }
+      throw new Error("unexpected call");
+    },
+    threads: {
+      async follow(id: string, receive: (event: ThreadEvent) => void) {
+        follows.set(id, receive);
+        return { stop: async () => void stopped.push(id) };
+      },
+    },
+  } as Pick<Context, "call" | "threads">;
+  function cell<K, V>(map: Map<K, ReturnType<typeof Promise.withResolvers<V>>>, key: K) {
+    const value = map.get(key) ?? Promise.withResolvers<V>();
+    map.set(key, value);
+    return value;
+  }
+  function pi(id: string, event: PiEvent) {
+    // Deliberately deliver to the old listener even after unfollowing, to simulate a notice already on its way.
+    follows.get(id)?.({ kind: "pi", event });
+  }
+  return {
+    router: createVoiceRouterPi(ctx, { workspaceId: "workspace", model: () => selected }),
+    creations,
+    creating: creating.promise,
+    effective,
+    choose: (next: string) => {
+      selected = next;
+    },
+    ready: (id: string) => cell(ready, id).promise,
+    create: (id: number) => cell(pending, id).resolve(String(id)),
+    prompted: (id: string) => cell(prompts, id).promise,
+    removed: (id: string) => cell(retired, id).promise,
+    admit: (id: string) => cell(issued, id).resolve({ agentInvoked: true }),
+    stopped,
+    removals,
+    reply(id: string, text: string) {
+      const [provider, modelId] = (creations[Number(id) - 1] ?? "").split("/");
+      const output = `SPEAK\n${text}`;
+      pi(id, { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: output } });
+      pi(id, {
+        type: "message_end",
+        message: {
+          role: "assistant",
+          provider: provider ?? "",
+          model: modelId ?? "",
+          stopReason: "stop",
+          content: [{ type: "text", text: output }],
+        },
+      });
+      pi(id, { type: "agent_settled", aborted: false });
+    },
+  };
+}
+
+// spec: DMN-1633
+test("prepares one exact-model spare without prompting and replenishes it after admission", async () => {
+  const rig = warmRig();
+  rig.router.warm();
+  rig.router.warm();
+  rig.create(1);
+  await rig.ready("1");
+  expect(rig.creations).toEqual([model]);
+  const first = collect(rig.router.stream({ ...request, allowSearch: true }, new AbortController().signal));
+  expect(await rig.prompted("1")).toContain("SEARCH:");
+  expect(rig.creations).toEqual([model]);
+  rig.admit("1");
+  rig.create(2);
+  await rig.ready("2");
+  rig.reply("1", "First reply.");
+  expect(await first).toEqual([{ type: "text", delta: "First reply." }]);
+  const second = collect(
+    rig.router.stream({ ...request, utterance: "New", searchResult: "evidence" }, new AbortController().signal),
+  );
+  const prompt = await rig.prompted("2");
+  expect(prompt).not.toContain("SEARCH:");
+  expect(prompt).not.toContain("First reply.");
+  expect(prompt).toContain(JSON.stringify({ utterance: "New", searchResult: "evidence" }));
+  rig.admit("2");
+  rig.create(3);
+  await rig.ready("3");
+  rig.reply("2", "New reply.");
+  expect(await second).toEqual([{ type: "text", delta: "New reply." }]);
+  await rig.router.dispose();
+  expect(rig.removals.toSorted()).toEqual(["1", "2", "3"]);
+  expect(rig.stopped.toSorted()).toEqual(["1", "2", "3"]);
+});
+
+// spec: DMN-1633
+test("replaces a stale-model spare and ignores old events even if the cancelled prompt admission hangs", async () => {
+  const rig = warmRig();
+  rig.router.warm();
+  rig.create(1);
+  await rig.ready("1");
+  rig.choose("openai/new");
+  const cancel = new AbortController();
+  const first = collect(rig.router.stream(request, cancel.signal)).catch((error: unknown) => error);
+  rig.create(2);
+  await rig.prompted("2");
+  await rig.removed("1");
+  cancel.abort();
+  expect(await first).toEqual(new Error("Voice router model request cancelled"));
+  await rig.removed("2");
+  const second = collect(rig.router.stream(request, new AbortController().signal));
+  rig.create(3);
+  await rig.prompted("3");
+  rig.admit("3");
+  rig.create(4);
+  await rig.ready("4");
+  rig.reply("2", "Old reply.");
+  rig.admit("2");
+  rig.reply("3", "New reply.");
+  expect(await second).toEqual([{ type: "text", delta: "New reply." }]);
+  await rig.router.dispose();
+  expect(rig.creations).toEqual([model, "openai/new", "openai/new", "openai/new"]);
+  expect(rig.removals.toSorted()).toEqual(["1", "2", "3", "4"]);
+});
+
+// spec: DMN-1633
+test("rechecks the live model of a warm helper and replaces it before revealing dictation", async () => {
+  const rig = warmRig();
+  rig.router.warm();
+  rig.create(1);
+  await rig.ready("1");
+  rig.effective.set("1", "other/default");
+  const turn = collect(rig.router.stream(request, new AbortController().signal));
+  rig.create(2);
+  await rig.prompted("2");
+  await rig.removed("1");
+  rig.admit("2");
+  rig.create(3);
+  rig.reply("2", "New reply.");
+  expect(await turn).toEqual([{ type: "text", delta: "New reply." }]);
+  await rig.router.dispose();
+  expect(rig.creations).toEqual([model, model, model]);
+  expect(rig.removals.toSorted()).toEqual(["1", "2", "3"]);
+});
+
+// spec: DMN-1633
+test("disposing blocks prompts and deletes a spare even when creation finishes after the call ends", async () => {
+  const rig = warmRig();
+  rig.router.warm();
+  await rig.creating;
+  expect(rig.creations).toEqual([model]);
+  const stopped = rig.router.dispose();
+  await expect(collect(rig.router.stream(request, new AbortController().signal))).rejects.toThrow(/cancelled/);
+  rig.create(1);
+  await stopped;
+  expect(rig.removals).toEqual(["1"]);
+  expect(rig.stopped).toEqual([]);
+});
 
 async function collect<T>(stream: AsyncIterable<T>) {
   const events: T[] = [];

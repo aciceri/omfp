@@ -104,7 +104,8 @@ Set `router: true` under `live.claude` in the user init. This creates a disposab
 routing request, using the selected thread's model and omfp login. No separate text provider key is needed, and
 an unavailable model fails instead of sending dictation to a different provider. The
 helper receives final dictation and context from the current voice call, not partial audio or the main thread's
-history. The call keeps its own conversation and lookup outcomes in memory and discards them when it ends. Direct
+history. The call keeps its own conversation and lookup outcomes in memory and discards them when it ends. It can
+prepare one unused helper in advance; each helper still receives at most one prompt and is removed after use. Direct
 answers can start speaking sentence by sentence on one Read Aloud stream, without starting a turn in the main thread.
 
 The router composes brief acknowledgements in the listener's language. The main thread keeps its normal tools and

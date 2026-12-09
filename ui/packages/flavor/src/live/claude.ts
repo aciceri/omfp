@@ -1,4 +1,4 @@
-/** Experimental Claude Dictate and Read Aloud backend for the existing live voice panel (DMN-1606, DMN-1608..DMN-1610). */
+/** Experimental Claude Dictate and Read Aloud backend for the live voice panel (DMN-1606, DMN-1608..DMN-1610, DMN-1633). */
 import { fileURLToPath } from "node:url";
 import { type Context, RpcFailure } from "@omfp/daemon/workspace";
 import { createClaudeBrowser } from "./claude-browser.ts";
@@ -7,7 +7,7 @@ import { type ClaudeSession, createClaudeSessionStore } from "./claude-session.t
 import { createClaudeWire } from "./claude-wire.ts";
 import type { LiveThread } from "./types.ts";
 import type { VoiceRouterDeps } from "./voice-router.ts";
-import { voiceRouterPi } from "./voice-router-pi.ts";
+import { createVoiceRouterPi } from "./voice-router-pi.ts";
 import { LIVE_SIGNAL } from "./window/names.ts";
 
 export interface ClaudeLiveOptions {
@@ -39,12 +39,9 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
   const sessions = createClaudeSessionStore(ctx.dataDir);
   const routerOptions = options.router;
-  function routerFor(
-    threadId: string,
-    workspaceId: string,
-  ): Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer"> | undefined {
+  function routerFor(threadId: string, workspaceId: string) {
     if (routerOptions === undefined) return undefined;
-    const stream = voiceRouterPi(ctx, {
+    const pi = createVoiceRouterPi(ctx, {
       workspaceId,
       model: async () => {
         let { model } = await ctx.call("thread.session", { threadId });
@@ -57,14 +54,10 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         return model;
       },
     });
-    const search = typeof routerOptions === "object" ? routerOptions.search : undefined;
-    return search === undefined
-      ? {
-          stream,
-          search: (query, signal, onSources) => ctx.auth.voiceSearch(query, signal, onSources),
-          searchProvidesAnswer: true,
-        }
-      : { stream, search };
+    const override = typeof routerOptions === "object" ? routerOptions.search : undefined;
+    const search: VoiceRouterDeps["search"] =
+      override ?? ((query, signal, onSources) => ctx.auth.voiceSearch(query, signal, onSources));
+    return { pi, stream: pi.stream, search, searchProvidesAnswer: override === undefined };
   }
   let loginPoll: ReturnType<typeof setTimeout> | undefined;
   let loginWatch: object | undefined;
@@ -132,6 +125,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     const start = { windowId };
     opening.set(threadId, start);
     let call: ClaudeCall | undefined;
+    let router: ReturnType<typeof routerFor>;
     let follow: Awaited<ReturnType<typeof ctx.threads.follow>> | undefined;
     let latestSettled: boolean | undefined;
     const revisionOpen = () => call !== undefined && calls.get(threadId) === call && latestSettled !== true;
@@ -169,7 +163,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         if (session.expiresAt !== 0 && session.expiresAt <= Date.now()) throw new Error(LOGIN_REQUIRED);
         return session.cookie;
       });
-      const router = routerFor(threadId, follow.summary.workspaceId);
+      router = routerFor(threadId, follow.summary.workspaceId);
       call = new ClaudeCall({
         wire,
         orgId: options.orgId,
@@ -188,6 +182,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         },
         changed: () => signal(threadId),
         ended: (error) => {
+          void router?.pi.dispose();
           if (calls.get(threadId) !== call) return;
           calls.delete(threadId);
           if (error !== undefined) errors.set(threadId, error);
@@ -196,6 +191,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         },
       });
       calls.set(threadId, call);
+      router?.pi.warm();
       errors.delete(threadId);
       signal(threadId);
       await call.open();
@@ -203,7 +199,10 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
       return {};
     } catch (error) {
       if (call) call.fail(error);
-      else await follow?.stop();
+      else {
+        void router?.pi.dispose();
+        await follow?.stop();
+      }
       if (error instanceof RpcFailure) throw error;
       throw new RpcFailure("omp_error", error instanceof Error ? error.message : "Could not open Claude voice.");
     } finally {

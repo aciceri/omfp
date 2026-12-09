@@ -86,7 +86,17 @@ type Dictation = {
   hasText: boolean;
   opensBy?: number;
   deadline?: number;
+  startedAt: number;
+  finishedAt?: number;
 };
+
+// Capture-clock quiet excludes transport gaps; elapsed time includes the wire poll delay.
+function dictationTiming(stt: Dictation, now = performance.now()) {
+  return {
+    ms: Math.round(now - stt.startedAt),
+    quietMs: Math.round((stt.quiet * 1000) / QUIET_SAMPLES),
+  };
+}
 
 // Router chunks are bounded by its answer budget. Standalone speech always has one chunk.
 type Speech = { chunks: string[]; complete: boolean };
@@ -166,7 +176,7 @@ export class ClaudeCall {
       if (this.#dictation !== stt || stt.deadline !== undefined) return;
       const samples = quietSamples(audio);
       stt.quiet = samples === 0 ? 0 : stt.quiet + samples;
-      if (stt.hasText && stt.quiet >= QUIET_SAMPLES) stt.turn.finish();
+      if (stt.hasText && stt.quiet >= QUIET_SAMPLES) stt.turn.finish("silence");
     } catch (error) {
       if (this.#dictation === stt && stt.deadline === undefined) this.fail(error);
     }
@@ -387,9 +397,12 @@ export class ClaudeCall {
   async #openDictation(): Promise<void> {
     const id = crypto.randomUUID();
     const turn = createClaudeTurn({
-      closeStream: () => {
-        if (this.#dictation?.id !== id) return;
-        this.#dictation.deadline = Date.now() + STREAM_MS;
+      closeStream: (reason) => {
+        const stt = this.#dictation;
+        if (stt?.id !== id) return;
+        stt.finishedAt = performance.now();
+        stt.deadline = Date.now() + STREAM_MS;
+        voiceDebug("stt-finish", { ...dictationTiming(stt, stt.finishedAt), reason });
         this.#refresh();
         void this.#request({ op: "stt-finish", id }).catch((error: unknown) => {
           if (this.#dictation?.id === id) this.fail(error);
@@ -397,7 +410,14 @@ export class ClaudeCall {
       },
       onOutcome: (outcome) => this.#outcome(id, outcome),
     });
-    this.#dictation = { id, turn, opensBy: Date.now() + STREAM_MS, quiet: 0, hasText: false };
+    this.#dictation = {
+      id,
+      turn,
+      opensBy: Date.now() + STREAM_MS,
+      quiet: 0,
+      hasText: false,
+      startedAt: performance.now(),
+    };
     try {
       await this.#request({ op: "stt-open", id, orgId: this.#options.orgId, chatId: crypto.randomUUID() });
     } catch (error) {
@@ -607,9 +627,17 @@ export class ClaudeCall {
           }
           this.#options.changed();
           stt.hasText ||= event.text.trim().length > 0;
-          if (stt.hasText && stt.quiet >= QUIET_SAMPLES) stt.turn.finish();
-        } else if (event.type === "endpoint") stt.turn.transcriptEndpoint();
-        else if (event.type === "end" && "outcome" in event) {
+          if (stt.hasText && stt.quiet >= QUIET_SAMPLES) stt.turn.finish("silence");
+        } else if (event.type === "endpoint") {
+          voiceDebug("stt-endpoint", { ...dictationTiming(stt), draining: stt.finishedAt !== undefined });
+          stt.turn.transcriptEndpoint();
+        } else if (event.type === "end" && "outcome" in event) {
+          const now = performance.now();
+          voiceDebug("stt-final", {
+            ...dictationTiming(stt, now),
+            outcome: event.outcome,
+            ...(stt.finishedAt === undefined ? {} : { drainMs: Math.round(now - stt.finishedAt) }),
+          });
           stt.turn.end(event.outcome);
         }
       }

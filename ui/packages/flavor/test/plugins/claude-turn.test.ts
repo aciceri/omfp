@@ -1,14 +1,14 @@
 // Deterministic Claude Dictate turns: control endpoint grace without a live transport or real timers.
 
 import { expect, test } from "bun:test";
-import { type ClaudeTurnOutcome, createClaudeTurn } from "../../src/live/claude-turn.ts";
+import { type ClaudeFinishReason, type ClaudeTurnOutcome, createClaudeTurn } from "../../src/live/claude-turn.ts";
 
 function setup() {
   const timers: { callback: () => void; delayMs: number; cancelled: boolean }[] = [];
   const outcomes: ClaudeTurnOutcome[] = [];
-  let closes = 0;
+  const finishes: ClaudeFinishReason[] = [];
   const turn = createClaudeTurn({
-    closeStream: () => closes++,
+    closeStream: (reason) => finishes.push(reason),
     onOutcome: (outcome) => outcomes.push(outcome),
     schedule: (callback, delayMs) => {
       const timer = { callback, delayMs, cancelled: false };
@@ -18,12 +18,12 @@ function setup() {
       };
     },
   });
-  return { turn, timers, outcomes, closes: () => closes };
+  return { turn, timers, outcomes, finishes, closes: () => finishes.length };
 }
 
 // spec: DMN-1603
 test("endpoint waits for grace, then closes once and keeps final transcript corrections", () => {
-  const { turn, timers, outcomes, closes } = setup();
+  const { turn, timers, outcomes, closes, finishes } = setup();
   turn.transcriptText("The first");
   turn.transcriptEndpoint();
   turn.transcriptEndpoint();
@@ -36,6 +36,7 @@ test("endpoint waits for grace, then closes once and keeps final transcript corr
   turn.transcriptEndpoint();
   expect(timers).toHaveLength(1);
   expect(closes()).toBe(1);
+  expect(finishes).toEqual(["endpoint"]);
   turn.transcriptText("The final, uncorrected draft.");
   turn.transcriptText("The final version.");
   turn.transcriptText("   ");
@@ -74,7 +75,7 @@ test("transcript activity invalidates the current grace deadline, including an a
 
 // spec: DMN-1603
 test("manual finish preempts grace but does not deliver until transcript end", () => {
-  const { turn, timers, outcomes, closes } = setup();
+  const { turn, timers, outcomes, closes, finishes } = setup();
   turn.transcriptText("The draft");
   turn.transcriptEndpoint();
   turn.finish();
@@ -84,10 +85,23 @@ test("manual finish preempts grace but does not deliver until transcript end", (
 
   timers[0]?.callback();
   turn.finish();
+  expect(finishes).toEqual(["manual"]);
   turn.transcriptText("The revised draft");
   turn.end();
   expect(closes()).toBe(1);
   expect(outcomes).toEqual([{ kind: "transcript", text: "The revised draft" }]);
+});
+
+// spec: DMN-1612
+test("a silence finish reports the fallback rather than pretending an endpoint arrived", () => {
+  const { turn, timers, outcomes, finishes } = setup();
+  turn.transcriptText("The draft");
+  turn.finish("silence");
+  expect(timers).toEqual([]);
+  expect(finishes).toEqual(["silence"]);
+  expect(outcomes).toEqual([]);
+  turn.end();
+  expect(outcomes).toEqual([{ kind: "transcript", text: "The draft" }]);
 });
 
 // spec: DMN-1603

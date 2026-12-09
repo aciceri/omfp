@@ -106,8 +106,8 @@ sentence by sentence without starting a turn in the main thread.
 
 The main thread keeps its normal tools and approvals. Its explicit `speak_live` reports provide short updates during
 voiced work; the complete reply stays written. Ask where things stand while work is running, or give a correction to
-steer that work. The flavor checks the thread is still running just before sending a correction; the normal steer
-method can start a new turn if the thread settles in that interval. Talking during playback cuts the spoken reply
+steer that work. If the thread is already idle when the correction arrives, it is rejected instead of starting a
+new turn. Talking during playback cuts the spoken reply
 without stopping already admitted thread work. This relies on browser echo cancellation; real-device behavior varies.
 
 To allow quick search, set `router: { search }` instead, with `search(query, signal): Promise<string>`. The

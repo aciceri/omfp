@@ -244,6 +244,85 @@ test("follow-ups and steers are queued while a run works, edited, and given back
   await until(user, "the settled thread", (model) => model.thread(thread.id)?.state.settled === true);
 });
 
+// spec: PRT-622
+test("steer onlyWhileRunning refuses an idle agent without starting a turn", async () => {
+  const { user, workspaceId } = await setup();
+  const thread = await answered(user, workspaceId, "hello");
+  const params = { threadId: thread.id };
+  const before = await user.call("thread.session", params);
+  await expect(
+    user.call("thread.steer", { ...params, text: "not a new turn", onlyWhileRunning: true }),
+  ).rejects.toMatchObject({ failure: { error: { code: "conflict", message: "thread is not running" } } });
+  expect(await user.call("thread.session", params)).toMatchObject({ settled: true, messageCount: before.messageCount });
+  expect(transcript(user, thread.id)).toEqual(["user: hello", "assistant: you said hello"]);
+
+  await user.call("thread.steer", { ...params, text: "ordinary steer", onlyWhileRunning: false });
+  await until(user, "the ordinary steer's answer", (model) => {
+    const state = model.thread(thread.id)?.state;
+    return state?.settled === true && state.transcript.length === 4;
+  });
+  expect(transcript(user, thread.id).slice(2)).toEqual(["user: ordinary steer", "assistant: you said ordinary steer"]);
+
+  await user.call("thread.stop", params);
+  await expect(
+    user.call("thread.steer", { ...params, text: "still no turn", onlyWhileRunning: true }),
+  ).rejects.toMatchObject({
+    failure: { error: { code: "conflict" } },
+  });
+  expect(await user.call("thread.session", params)).toMatchObject({ process: { state: "stopped" } });
+});
+
+// spec: PRT-622
+test("steer onlyWhileRunning queues unexpanded text in the running agent's steering queue", async () => {
+  const { daemon, user, workspaceId } = await setup();
+  const agentDir = join(daemon.dataDir, "pi-agent");
+  const prompts = join(agentDir, "prompts");
+  mkdirSync(prompts, { recursive: true });
+  writeFileSync(join(prompts, "rewrite.md"), "Expanded template.");
+  const extensions = join(agentDir, "extensions");
+  mkdirSync(extensions, { recursive: true });
+  writeFileSync(
+    join(extensions, "queue-extra.ts"),
+    `export default (pi) => {
+      pi.registerCommand("queue-extra", {
+        handler: () => pi.sendUserMessage("From extension.", { deliverAs: "steer" }),
+      });
+    };`,
+  );
+  const go = join(daemon.dir, "go");
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: `hold ${go}` });
+  const params = { threadId: thread.id };
+  user.subscribe(threadTopic(thread.id));
+  const literal = ["  ordinary text \n", "/rewrite", "/queue-extra", "!echo not a shell command"];
+  try {
+    await until(user, "the run", (model) => model.thread(thread.id)?.state.settled === false);
+    expect(await user.call("thread.commands", params)).toMatchObject({
+      commands: expect.arrayContaining([expect.objectContaining({ name: "rewrite", source: "prompt" })]),
+    });
+    for (const text of literal) {
+      await user.call("thread.steer", { ...params, text, onlyWhileRunning: true });
+    }
+    await user.call("thread.steer", { ...params, text: "/rewrite" });
+    await user.call("thread.steer", { ...params, text: "/queue-extra" });
+    const queue = () => user.model.thread(thread.id)?.state.queue;
+    await until(user, "the steers", () => queue()?.steering.length === literal.length + 2);
+    expect(queue()?.steering).toEqual([...literal, "Expanded template.", "From extension."]);
+    // An unrelated queue edit must not re-interpret literal messages it puts back.
+    for (const message of ["Expanded template.", "From extension."]) {
+      await user.call("thread.queue.remove", { ...params, queue: "steering", message });
+    }
+    await until(user, "the edited queue", () => queue()?.steering.length === literal.length);
+    expect(queue()?.steering).toEqual(literal);
+  } finally {
+    writeFileSync(go, "");
+  }
+  await until(user, "the steered answer", (model) => model.thread(thread.id)?.state.settled === true);
+  expect(transcript(user, thread.id).slice(2)).toEqual([
+    ...literal.map((text) => `user: ${text}`),
+    "assistant: you said !echo not a shell command",
+  ]);
+});
+
 /**
  * The transcript of a thread held on `hold <go>` while `steers` and `followUps` are queued, then released, once it
  * settled with every queued message answered.

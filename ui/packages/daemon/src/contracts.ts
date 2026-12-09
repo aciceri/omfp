@@ -112,6 +112,8 @@ export interface PromptParams {
   images?: ImageContent[];
   /** While the agent runs: steer the current run, or queue a follow-up (pi's `streamingBehavior`). */
   behavior?: "steer" | "followUp";
+  /** PRT-622: queue a literal steer while the agent runs; refuse instead of starting another turn. */
+  onlyWhileRunning?: true;
 }
 
 /** Result of `thread.prompt`. */

@@ -40,12 +40,11 @@ export const sessionOps: ThreadFeature = {
   name: "session-ops",
   attach(host) {
     const endpoint = host.endpoint;
-    // The queue delivers from its front: the images noted for it are the last ones.
     host.session().subscribe((event) => {
-      const noted = QUEUED_IMAGES.get(host.session());
+      const noted = QUEUE_NOTES.get(host.session());
       if (event.type !== "queue_update" || noted === undefined) return;
-      noted.steering = noted.steering.slice(Math.max(0, noted.steering.length - event.steering.length));
-      noted.followUp = noted.followUp.slice(Math.max(0, noted.followUp.length - event.followUp.length));
+      resizeNotes(noted.steering, event.steering.length);
+      resizeNotes(noted.followUp, event.followUp.length);
     });
     endpoint.handle(SessionOps.abort, async (): Promise<RestoredQueue> => {
       const session = host.session();
@@ -115,32 +114,72 @@ export const sessionOps: ThreadFeature = {
 interface Queued {
   text: string;
   images: ImageContent[] | undefined;
+  literal: boolean;
+}
+
+type QueueNote = Omit<Queued, "text">;
+
+/**
+ * The images and literal-steering flag of each queued message, oldest first: pi's queue gives back texts only
+ * (`clearQueue`). Undefined slots account for messages not queued through the daemon.
+ */
+const QUEUE_NOTES = new WeakMap<AgentSession, Record<QueueEdit["queue"], (QueueNote | undefined)[]>>();
+
+/** pi delivers from the front and adds new messages at the end. */
+function resizeNotes(notes: (QueueNote | undefined)[], length: number): void {
+  if (notes.length > length) notes.splice(0, notes.length - length);
+  while (notes.length < length) notes.push(undefined);
+}
+
+/** Notes the fields pi's queue does not give back for the message just queued in `queue`. */
+export function noteQueued(
+  session: AgentSession,
+  queue: QueueEdit["queue"],
+  images: ImageContent[] | undefined,
+  literal = false,
+): void {
+  let noted = QUEUE_NOTES.get(session);
+  if (noted === undefined) {
+    noted = { steering: [], followUp: [] };
+    QUEUE_NOTES.set(session, noted);
+  }
+  const notes = noted[queue];
+  const messages = queue === "steering" ? session.getSteeringMessages() : session.getFollowUpMessages();
+  resizeNotes(notes, messages.length);
+  const at = notes.lastIndexOf(undefined);
+  if (at >= 0) notes[at] = { images, literal };
 }
 
 /**
- * The images of each session's queued messages, one entry per message queued (`undefined`: none), oldest first: pi's
- * queue gives back texts only (`clearQueue`). Trimmed to the queue's length at each `queue_update`.
+ * PRT-622: enqueue without input hooks or command/template expansion. In pinned pi 1.7.0, public `steer` runs
+ * those hooks and expands templates; the private `_queueSteer` appends to both queues synchronously before its
+ * promise resolves. Keep this dependency in one place and fail closed if the primitive goes away.
  */
-const QUEUED_IMAGES = new WeakMap<AgentSession, Record<QueueEdit["queue"], (ImageContent[] | undefined)[]>>();
-
-/** Notes the images of the message `session` just queued in `queue` (pi answered `queued`). */
-export function noteQueued(session: AgentSession, queue: QueueEdit["queue"], images: ImageContent[] | undefined): void {
-  let noted = QUEUED_IMAGES.get(session);
-  if (noted === undefined) {
-    noted = { steering: [], followUp: [] };
-    QUEUED_IMAGES.set(session, noted);
-  }
-  noted[queue].push(images);
+export async function queueLiteralSteer(
+  session: AgentSession,
+  text: string,
+  images: ImageContent[] | undefined,
+): Promise<void> {
+  const literalQueue = session as unknown as { _queueSteer?: (text: string, images?: ImageContent[]) => Promise<void> };
+  if (typeof literalQueue._queueSteer !== "function")
+    throw new RpcFailure("internal", "literal steering unavailable in pi");
+  const length = session.getSteeringMessages().length;
+  const queued = literalQueue._queueSteer(text, images);
+  // Pin the literal note to its slot before another message can be added.
+  if (session.getSteeringMessages().length > length) noteQueued(session, "steering", images, true);
+  await queued;
 }
 
-/** Clears `session`'s queue and answers its messages with their images, in order. */
+/** Clears `session`'s queue and answers its messages with their notes, in order. */
 function takeQueue(session: AgentSession): Record<QueueEdit["queue"], Queued[]> {
-  const noted = QUEUED_IMAGES.get(session) ?? { steering: [], followUp: [] };
-  QUEUED_IMAGES.delete(session);
+  const noted = QUEUE_NOTES.get(session) ?? { steering: [], followUp: [] };
+  QUEUE_NOTES.delete(session);
   const texts = session.clearQueue();
-  // A message queued some other way (an extension) noted nothing: the notes are the queue's last messages.
   const paired = (queue: QueueEdit["queue"]) =>
-    texts[queue].map((text, at) => ({ text, images: noted[queue][at - (texts[queue].length - noted[queue].length)] }));
+    texts[queue].map((text, at) => {
+      const note = noted[queue][at];
+      return { text, images: note?.images, literal: note?.literal ?? false };
+    });
   return { steering: paired("steering"), followUp: paired("followUp") };
 }
 
@@ -159,9 +198,12 @@ async function editQueue(
   const at = queued[queue].findIndex(({ text }) => text === message);
   const [taken] = at >= 0 ? queued[queue].splice(at, 1) : [];
   if (taken !== undefined) change(queued, taken);
-  for (const { text, images } of queued.steering) {
-    await session.steer(text, images);
-    noteQueued(session, "steering", images);
+  for (const { text, images, literal } of queued.steering) {
+    if (literal) await queueLiteralSteer(session, text, images);
+    else {
+      await session.steer(text, images);
+      noteQueued(session, "steering", images);
+    }
   }
   for (const { text, images } of queued.followUp) {
     await session.followUp(text, images);

@@ -175,13 +175,8 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
           if (!revisionOpen()) {
             throw new Error("This voice request is no longer running.");
           }
-          // Flavor does not own the thread's queue. Recheck the latest session before submitting a normal steer.
-          const current = await ctx.call("thread.session", { threadId });
-          abort.throwIfAborted();
-          if (!revisionOpen() || current.settled) {
-            throw new Error("This voice request is no longer running.");
-          }
-          await ctx.call("thread.steer", { threadId, text });
+          // The thread worker refuses an idle steer, even if the run ended after our last event.
+          await ctx.call("thread.steer", { threadId, text, onlyWhileRunning: true });
         },
         changed: () => signal(threadId),
         ended: (error) => {

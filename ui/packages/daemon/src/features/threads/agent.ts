@@ -1,6 +1,6 @@
 /**
  * The methods acting on a thread's agent beyond prompting (`../threads.ts`): `thread.steer` / `thread.follow_up` (a
- * message for the running turn or after it; a plain prompt when the agent is idle), `thread.queue.remove` /
+ * message for the running turn or after it; a plain prompt when the agent is idle, except PRT-622), `thread.queue.remove` /
  * `thread.queue.promote` (a queued message taken out, a follow-up made a steer), `thread.abort` (answers the queued
  * messages it took back, UI-063), `thread.compact`, `thread.tree`, `thread.navigate`, `thread.label`, `thread.bash`,
  * `thread.commands`, `thread.session`, `thread.restart` and `thread.resume`, answered by the thread host's session
@@ -29,7 +29,14 @@ export function installAgentMethods(k: KernelContext): void {
     checkSender(k, thread, call);
     const text = params.string("text");
     const images = promptImages(params);
-    await thread.prompt({ text, ...(images === undefined ? {} : { images }), behavior });
+    const onlyWhileRunning = behavior === "steer" && params.optionalBoolean("onlyWhileRunning") === true;
+    if (onlyWhileRunning && thread.hostState !== "running") throw new RpcFailure("conflict", "thread is not running");
+    await thread.prompt({
+      text,
+      ...(images === undefined ? {} : { images }),
+      behavior,
+      ...(onlyWhileRunning ? { onlyWhileRunning } : {}),
+    });
     admitMessage(k, thread, text, call);
     return {};
   };

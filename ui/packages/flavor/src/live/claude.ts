@@ -6,6 +6,8 @@ import { ClaudeCall, claudeSpeechEvent } from "./claude-call.ts";
 import { type ClaudeSession, createClaudeSessionStore } from "./claude-session.ts";
 import { createClaudeWire } from "./claude-wire.ts";
 import type { LiveThread } from "./types.ts";
+import type { VoiceRouterDeps } from "./voice-router.ts";
+import { type VoiceRouterProviderOptions, voiceRouterProvider } from "./voice-router-provider.ts";
 import { LIVE_SIGNAL } from "./window/names.ts";
 
 export interface ClaudeLiveOptions {
@@ -14,6 +16,8 @@ export interface ClaudeLiveOptions {
   /** Identifiers of a Claude organization and a dedicated scratch conversation in it. */
   orgId: string;
   chatId: string;
+  /** Optional fast text backend; the user's init may supply a single bounded search adapter. */
+  router?: VoiceRouterProviderOptions & { search?: VoiceRouterDeps["search"] };
 }
 
 const WINDOW_MODULE = fileURLToPath(new URL("./window/claude.tsx", import.meta.url));
@@ -34,6 +38,13 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     throw new Error("Claude voice requires valid orgId and chatId UUIDs.");
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
   const sessions = createClaudeSessionStore(ctx.dataDir);
+  const router =
+    options.router === undefined
+      ? undefined
+      : {
+          stream: voiceRouterProvider(options.router),
+          ...(options.router.search === undefined ? {} : { search: options.router.search }),
+        };
   let loginPoll: ReturnType<typeof setTimeout> | undefined;
   let loginWatch: object | undefined;
   let latest: ClaudeSession | undefined;
@@ -115,9 +126,18 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         if (event.event.type === "agent_start" || event.event.type === "agent_settled") {
           latestSettled = event.event.type === "agent_settled";
           call?.settled(latestSettled);
+        } else if (call && event.event.type === "message_start" && event.event.message.role === "user") {
+          const { content, synthetic } = event.event.message;
+          const text =
+            typeof content === "string"
+              ? content
+              : content?.length === 1 && content[0]?.type === "text"
+                ? content[0].text
+                : undefined;
+          call.threadInput(synthetic === true ? undefined : text);
         } else if (call) {
           const speech = claudeSpeechEvent(event.event);
-          if (speech !== undefined) call.speak(speech);
+          if (speech !== undefined) call.speakFromThread(speech);
         }
       });
       if (opening.get(threadId) !== start) throw new Error("Claude voice start cancelled.");
@@ -134,6 +154,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         owner: { client: caller.client, window: windowId },
         contextEnd: follow.state.transcript.length,
         settled: latestSettled ?? follow.state.settled,
+        ...(router === undefined ? {} : { router }),
         prompt: (text) => ctx.call("thread.prompt", { threadId, text }),
         changed: () => signal(threadId),
         ended: (error) => {

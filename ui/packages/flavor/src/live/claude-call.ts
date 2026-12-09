@@ -1,7 +1,8 @@
-/** One opt-in Claude speech session: turn coordination, thread prompts and explicit speech (DMN-1603, DMN-1606, DMN-1612). */
+/** One Claude speech session: turn coordination, optional routing, thread prompts and speech (DMN-1603, DMN-1606, DMN-1612, DMN-1617). */
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
 import type { LiveLine, LiveOwner, LiveSession } from "./types.ts";
+import { routeVoiceTurn, type VoiceRouterDeps } from "./voice-router.ts";
 
 const MAX_SPEECH = 600;
 const MAX_QUEUE = 4;
@@ -64,6 +65,7 @@ type Options = {
   owner: LiveOwner;
   contextEnd: number;
   settled: boolean;
+  router?: Pick<VoiceRouterDeps, "stream" | "search">;
   prompt(text: string): Promise<{ agentInvoked: boolean }>;
   changed(): void;
   ended(error?: string): void;
@@ -97,6 +99,9 @@ export class ClaudeCall {
   #turns = 0;
   #sawAgentRun = false;
   #awaitingPrompt = false;
+  #routing: AbortController | undefined;
+  #wakeSpeech: (() => void) | undefined;
+  #threadSpeech: { utterance: string; matched: boolean } | undefined;
 
   constructor(options: Options) {
     this.#options = options;
@@ -147,10 +152,26 @@ export class ClaudeCall {
   /** `agent_settled` can follow a tool that queued speech; mic stays paused until the playback ack. */
   settled(settled: boolean): void {
     if (!settled) this.#sawAgentRun = true;
-    else if (this.#awaitingPrompt && !this.#sawAgentRun) return;
+    else {
+      this.#threadSpeech = undefined;
+      if (this.#awaitingPrompt && !this.#sawAgentRun) return;
+    }
     this.#busy = !settled;
     if (!settled) this.#cancelDictation();
     void this.#advance().catch((error: unknown) => this.fail(error));
+  }
+
+  /** Only the first input after a delegation can bind explicit progress to this call. */
+  threadInput(text: string | undefined): void {
+    const turn = this.#threadSpeech;
+    if (!turn) return;
+    if (!turn.matched && text === turn.utterance) turn.matched = true;
+    else this.#threadSpeech = undefined;
+  }
+
+  speakFromThread(text: string): boolean {
+    if (this.#options.router && (!this.#threadSpeech?.matched || !this.#sawAgentRun)) return false;
+    return this.speak(text);
   }
 
   speak(text: string): boolean {
@@ -181,6 +202,8 @@ export class ClaudeCall {
   stop(error?: string): void {
     if (this.#stopped) return;
     this.#stopped = true;
+    this.#routing?.abort();
+    this.#threadSpeech = undefined;
     this.#cancelPoll?.();
     this.#cancelDictation();
     const tts = this.#tts;
@@ -207,6 +230,7 @@ export class ClaudeCall {
     if (this.#stopped || this.#tts || this.#waitingForPlayback !== 0) return;
     const text = this.#speech.shift();
     if (text !== undefined) {
+      this.#wakeSpeech?.();
       this.#cancelDictation();
       const id = crypto.randomUUID();
       const line = this.#lines.push({ role: "assistant", text, final: false, turn: ++this.#turns }) - 1;
@@ -218,7 +242,7 @@ export class ClaudeCall {
       if (this.#tts?.id === id) await this.#request({ op: "tts-finish", id });
       return;
     }
-    if (this.#muted || this.#busy) {
+    if (this.#muted || this.#busy || this.#routing) {
       this.#setPhase(this.#muted ? "muted" : "working");
       return;
     }
@@ -260,18 +284,72 @@ export class ClaudeCall {
     }
     if (this.#stopped || outcome.kind === "cancelled") return;
     if (text !== undefined) {
-      this.#busy = true;
-      this.#sawAgentRun = false;
-      this.#awaitingPrompt = true;
-      void this.#options.prompt(text).then(
-        ({ agentInvoked }) => {
-          this.#awaitingPrompt = false;
-          if (!agentInvoked) this.settled(true);
-        },
-        (error: unknown) => this.fail(error),
-      );
+      const router = this.#options.router;
+      if (router) void this.#route(text, router).catch((error: unknown) => this.fail(error));
+      else void this.#prompt(text).catch((error: unknown) => this.fail(error));
     }
     void this.#advance().catch((error: unknown) => this.fail(error));
+  }
+
+  async #prompt(text: string): Promise<void> {
+    this.#busy = true;
+    this.#sawAgentRun = false;
+    this.#awaitingPrompt = true;
+    const { agentInvoked } = await this.#options.prompt(text);
+    this.#awaitingPrompt = false;
+    if (!agentInvoked) this.settled(true);
+  }
+
+  async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search">): Promise<void> {
+    const controller = new AbortController();
+    this.#routing = controller;
+    try {
+      await routeVoiceTurn(
+        text,
+        {
+          stream: (request, signal) => router.stream(request, signal),
+          ...(router.search ? { search: router.search.bind(router) } : {}),
+          speak: (sentence, signal) => this.#queueSpeech(sentence, signal),
+          delegate: async (_utterance, signal) => {
+            signal.throwIfAborted();
+            if (this.#busy || this.#awaitingPrompt) throw new Error("The thread is already working.");
+            // Prompt admission is not owned by the call. A matching input event can arrive before the RPC reply.
+            this.#threadSpeech = { utterance: text, matched: false };
+            try {
+              await this.#prompt(text);
+            } catch (error) {
+              this.#threadSpeech = undefined;
+              this.#awaitingPrompt = false;
+              if (!this.#sawAgentRun) this.#busy = false;
+              throw error;
+            }
+          },
+        },
+        controller.signal,
+      );
+    } catch {
+      if (!controller.signal.aborted) await this.#queueSpeech("I couldn't route that request.", controller.signal);
+    } finally {
+      this.#routing = undefined;
+      await this.#advance();
+    }
+  }
+
+  async #queueSpeech(text: string, signal: AbortSignal): Promise<void> {
+    for (;;) {
+      signal.throwIfAborted();
+      if (this.speak(text)) return;
+      // A router has one producer at a time; wait for space instead of dropping a sentence or a failure notice.
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          this.#wakeSpeech = undefined;
+          signal.removeEventListener("abort", wake);
+          resolve();
+        };
+        this.#wakeSpeech = wake;
+        signal.addEventListener("abort", wake, { once: true });
+      });
+    }
   }
 
   #schedule(): void {

@@ -96,6 +96,28 @@ Claude does not signal a turn boundary. `:live-finish` ends the current dictatio
 answers remain in the thread. Claude receives the microphone audio and the short lines explicitly sent to
 `speak_live`, not the complete agent response. This spike currently uses Italian recognition and synthesis.
 
+### Optional fast voice router
+
+To compare a fast text model with the usual thread agent, add this under `live.claude` in the user init:
+
+```ts
+router: {
+  baseUrl: "https://your-provider.example/v1",
+  model: "fast-chat-model",
+  apiKey: async () => process.env.VOICE_ROUTER_API_KEY ?? "",
+},
+```
+
+This is opt-in. The configured provider receives final dictation, not partial audio or thread history. Short direct
+answers can start speaking sentence by sentence without starting the thread's agent. The router can delegate the
+original request to the selected idle thread. The thread retains its normal model and approvals; its explicit
+`speak_live` reports supply short voice updates during the delegated turn. The full response remains in the thread.
+Ending voice drops late audio but does not stop work the thread already accepted.
+
+To allow quick search, also provide `search(query, signal): Promise<string>` in the same `router` config. The
+callback should use a configured search provider, respect cancellation and return a brief source excerpt. The router
+may use that result to answer, but it may not delegate after seeing search data. No search provider is implicit.
+
 ## Changing a flavor widget
 
 `:widget copy omfp:<name> [<new name>]` (`widgets.copy`) copies the widget's folder into

@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { ClaudeCall, claudeSpeechText, spokenPrompt } from "../../src/live/claude-call.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest } from "../../src/live/claude-wire.ts";
+import type { VoiceRouterDeps } from "../../src/live/voice-router.ts";
 
 // spec: DMN-1606
 test("keeps ordinary dictated text intact and refuses CLI commands", () => {
@@ -99,4 +100,213 @@ test("local silence finishes a nonempty dictation without a provider endpoint, a
   await call.played();
   call.stop();
   expect(call.speak("After stop")).toBe(false);
+});
+
+function routedCall(stream: VoiceRouterDeps["stream"]) {
+  const requests: ClaudeWireRequest[] = [];
+  const prompts: string[] = [];
+  const ended: Array<string | undefined> = [];
+  const firstSpeech = Promise.withResolvers<void>();
+  const listeningAgain = Promise.withResolvers<void>();
+  const admitted = Promise.withResolvers<void>();
+  const admitReply = Promise.withResolvers<{ agentInvoked: boolean }>();
+  let tick: (() => Promise<void>) | undefined;
+  let next: ClaudeWireEvent[] = [];
+  const call = new ClaudeCall({
+    router: { stream },
+    wire: {
+      request(request) {
+        requests.push(request);
+        if (request.op === "tts-finish") firstSpeech.resolve();
+        if (request.op === "stt-open" && requests.filter((item) => item.op === "stt-open").length > 1)
+          listeningAgain.resolve();
+        return { events: request.op === "poll" ? next.splice(0) : [] };
+      },
+    },
+    orgId: "org",
+    chatId: "chat",
+    owner: { client: "window", window: 12 },
+    contextEnd: 0,
+    settled: true,
+    prompt(text) {
+      prompts.push(text);
+      admitted.resolve();
+      return admitReply.promise;
+    },
+    changed() {},
+    ended(error) {
+      ended.push(error);
+    },
+    schedulePoll(poll) {
+      tick = poll;
+      return () => {
+        tick = undefined;
+      };
+    },
+  });
+  async function poll(...events: ClaudeWireEvent[]) {
+    next = events;
+    if (!tick) throw new Error("poll not scheduled");
+    await tick();
+  }
+  async function dictate(text: string) {
+    await call.open();
+    await poll({ type: "open" }, { type: "transcript", text: "Partial" });
+    call.finish();
+    await poll({ type: "transcript", text }, { type: "end", outcome: "ok" });
+  }
+  return {
+    call,
+    dictate,
+    poll,
+    prompts,
+    ended,
+    firstSpeech: firstSpeech.promise,
+    listeningAgain: listeningAgain.promise,
+    admitted: admitted.promise,
+    admitReply,
+    opens: () => requests.filter((request) => request.op === "stt-open").length,
+    spoken: () => requests.flatMap((request) => (request.op === "tts-text" ? [request.text] : [])),
+  };
+}
+
+// spec: DMN-1617
+test("routes the final text, starts audio before EOF, and waits for routing and playback before reopening", async () => {
+  const finishRoute = Promise.withResolvers<void>();
+  const received: string[] = [];
+  const rig = routedCall(async function* (request) {
+    received.push(request.utterance);
+    yield { type: "text", delta: "Here’s a quick answer." };
+    await finishRoute.promise;
+  });
+  try {
+    await rig.dictate("A quick question?");
+    expect(rig.prompts).toEqual([]);
+    await rig.firstSpeech;
+    expect(received).toEqual(["A quick question?"]);
+    expect(rig.spoken()).toEqual(["Here’s a quick answer."]);
+    await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toEqual([{ type: "audio", audio: "AQI=" }, { type: "end" }]);
+    await rig.call.played();
+    expect(rig.opens()).toBe(1);
+    finishRoute.resolve();
+    await rig.listeningAgain;
+    expect(rig.opens()).toBe(2);
+  } finally {
+    finishRoute.resolve();
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1617
+test("delegates the original text once and only speaks explicit progress from the matching input", async () => {
+  const utterance = "  Please update the notes.  ";
+  const rig = routedCall(async function* () {
+    yield { type: "delegate" };
+  });
+  try {
+    await rig.dictate(utterance);
+    await rig.admitted;
+    expect(rig.prompts).toEqual([utterance]);
+    rig.call.settled(false);
+    expect(rig.call.speakFromThread("Not matched yet")).toBe(false);
+    rig.call.threadInput(utterance);
+    expect(rig.call.speakFromThread("I’m checking the notes.")).toBe(true);
+    rig.call.threadInput("An unrelated prompt");
+    expect(rig.call.speakFromThread("Do not read this out")).toBe(false);
+    rig.call.threadInput(utterance);
+    expect(rig.call.speakFromThread("Do not bind a second run")).toBe(false);
+    rig.admitReply.resolve({ agentInvoked: true });
+    rig.call.settled(true);
+    await rig.firstSpeech;
+    await rig.poll({ type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    await rig.call.played();
+    expect(rig.opens()).toBe(1);
+    await rig.poll({ type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    expect(rig.opens()).toBe(1);
+    await rig.call.played();
+    await rig.listeningAgain;
+    expect(rig.spoken().slice(1)).toEqual(["I’m checking the notes."]);
+    expect(rig.prompts).toEqual([utterance]);
+  } finally {
+    rig.admitReply.resolve({ agentInvoked: true });
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1617
+test("does not delegate if the thread becomes busy while the router is deciding", async () => {
+  const decide = Promise.withResolvers<void>();
+  const rig = routedCall(async function* () {
+    await decide.promise;
+    yield { type: "delegate" };
+  });
+  try {
+    await rig.dictate("A dictated turn.");
+    expect(rig.prompts).toEqual([]);
+    rig.call.settled(false);
+    rig.call.threadInput("An independent prompt");
+    decide.resolve();
+    await rig.firstSpeech;
+    await rig.poll({ type: "end", audioSentMs: 20 });
+    rig.call.playback();
+    await rig.call.played();
+    expect(rig.spoken().at(-1)).toBe("I couldn't route that request.");
+    expect(rig.prompts).toEqual([]);
+    expect(rig.call.speakFromThread("Unrelated speech")).toBe(false);
+    expect(rig.opens()).toBe(1);
+  } finally {
+    decide.resolve();
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1617
+test("stopping aborts the router and discards late output", async () => {
+  const started = Promise.withResolvers<AbortSignal>();
+  const release = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  const rig = routedCall(async function* (_request, signal) {
+    try {
+      started.resolve(signal);
+      await release.promise;
+      yield { type: "delegate" };
+    } finally {
+      closed.resolve();
+    }
+  });
+  try {
+    await rig.dictate("A dictated turn.");
+    expect(rig.prompts).toEqual([]);
+    const signal = await started.promise;
+    rig.call.stop();
+    expect(signal.aborted).toBe(true);
+    release.resolve();
+    await closed.promise;
+    expect(rig.prompts).toEqual([]);
+    expect(rig.spoken()).toEqual([]);
+    expect(rig.call.playback()).toEqual([]);
+    expect(rig.opens()).toBe(1);
+  } finally {
+    release.resolve();
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1617
+test("a router failure speaks a fixed error without falling back to the thread", async () => {
+  const rig = routedCall(() => {
+    throw new Error("Private provider failure details");
+  });
+  try {
+    await rig.dictate("A dictated turn.");
+    expect(rig.prompts).toEqual([]);
+    await rig.firstSpeech;
+    expect(rig.spoken()).toEqual(["I couldn't route that request."]);
+    expect(rig.ended).toEqual([]);
+  } finally {
+    rig.call.stop();
+  }
 });

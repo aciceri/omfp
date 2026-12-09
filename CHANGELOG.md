@@ -11,7 +11,8 @@ The version's section is also the source of the GitHub release notes.
 
 - An opt-in Claude speech spike keeps the live voice panel and uses Dictate for thread prompts and Read Aloud for
   short `speak_live` tool messages in every workspace. Playback is levelled for call volume on touch devices.
-  A separate local browser handles login; the speech connections do not open it.
+  A separate local browser handles login; the speech connections do not open it. An optional fast text router
+  answers simple turns directly and delegates work to the selected thread.
 - Both composers have a plus button by the mic to pick local image files. Attachments are removable before sending,
   and unsupported files are reported without discarding the other images.
 - The browser home screen and installed view apps reopen from a local cache without waiting for the daemon. Drafts

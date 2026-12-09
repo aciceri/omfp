@@ -1,4 +1,4 @@
-/** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300–UI-1302, UI-1306–UI-1307, UI-1312, UI-182–UI-184, UI-531). */
+/** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300–UI-1302, UI-1306–UI-1307, UI-1312–UI-1313, UI-182–UI-184, UI-531). */
 import { ClaudeBargeIn } from "./claude-barge-in.ts";
 import { CLAUDE_PLAYBACK_AHEAD_MS } from "./claude-playback-limit.ts";
 import { AnalyserSource, type SpectrumSource, Tap } from "./spectrum.tsx";
@@ -7,6 +7,7 @@ import { holdBrowserScreenAwake } from "./wake-lock.ts";
 const PCM_RATE = 16_000;
 const PCM_FRAMES = 1_360; // 85 ms
 const CAPTURE_MAX_PACKETS = 6; // 510 ms waiting, plus the single upload in flight.
+const CAPTURE_FINISH_MS = 2_500; // Bound the entire drain, including any upload already in flight.
 const BARGE_PREROLL_PACKETS = 7; // 595 ms for softer onsets and delayed voiced evidence.
 const BARGE_MAX_PACKETS = 28; // 2.38 s of queued audio, including the bridge to Dictate readiness.
 const BARGE_EXPIRY_MS = 2_400; // Even with a stalled handshake or upload, keep no prefix after this deadline.
@@ -35,6 +36,8 @@ export interface ClaudeMedia {
   setSink(sink: PcmSink | undefined): void;
   /** Capture starts disabled. Disable uploads for mute and throughout TTS. */
   setCaptureEnabled(enabled: boolean): void;
+  /** Stop recording and drain buffered audio. False if capture was revoked before the drain completed. */
+  finishCapture(): Promise<boolean>;
   /** One-shot, local detection. Only a trigger can hand the short microphone prefix to the next capture. */
   setBargeIn(listener: (() => void) | undefined): void;
   /** Cancel any armed detector or pending handoff, e.g. on mute or a different reply. */
@@ -127,6 +130,19 @@ class PcmCapture {
     this.#sum = 0;
   }
 
+  #sample(value: number): void {
+    const clamped = Math.max(-1, Math.min(1, value));
+    this.#view.setInt16(this.#frames++ * 2, Math.round(clamped * (clamped < 0 ? 32768 : 32767)), true);
+  }
+
+  takeTail(): Uint8Array {
+    // Average only recorded input for the last sample, including at a fractional resampling boundary.
+    if (this.#weight > 0) this.#sample(this.#sum / this.#weight);
+    const tail = this.#bytes.slice(0, this.#frames * 2);
+    this.reset();
+    return tail;
+  }
+
   push(input: Float32Array, rate: number, send: (packet: Uint8Array) => boolean): void {
     for (const sample of input) {
       let left = PCM_RATE;
@@ -136,8 +152,7 @@ class PcmCapture {
         this.#weight += overlap;
         left -= overlap;
         if (this.#weight === rate) {
-          const value = Math.max(-1, Math.min(1, this.#sum / rate));
-          this.#view.setInt16(this.#frames++ * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
+          this.#sample(this.#sum / rate);
           this.#weight = 0;
           this.#sum = 0;
           if (this.#frames === PCM_FRAMES) {
@@ -208,6 +223,7 @@ export async function openClaudeMedia(
   const captured: Uint8Array[] = [];
   let captureGeneration = 0;
   let sending = false;
+  let finishDrain: ((drained: boolean, error?: Error) => void) | undefined;
   let closed = false;
   let nextTime = 0;
   let timestamp = 0;
@@ -310,7 +326,7 @@ export async function openClaudeMedia(
   }
 
   function updateTrack() {
-    const enabled = captureEnabled || bargeIn !== undefined || handoffUntil !== undefined;
+    const enabled = !finishDrain && (captureEnabled || bargeIn !== undefined || handoffUntil !== undefined);
     for (const track of microphone?.getAudioTracks() ?? []) {
       if (track.enabled !== enabled) track.enabled = enabled;
     }
@@ -329,6 +345,7 @@ export async function openClaudeMedia(
     gate?.clear();
     gate = undefined;
     clearHandoff();
+    if (finishDrain) clearCaptured(); // An expired or revoked prefix cannot be used to finish the turn.
     capture.reset();
     updateTrack();
   }
@@ -345,16 +362,21 @@ export async function openClaudeMedia(
     captureGeneration++;
     for (const packet of captured) packet.fill(0);
     captured.length = 0;
+    finishDrain?.(false);
   }
 
   function drainCapture() {
-    while (!closed && captureEnabled && sink && !sending) {
+    while (!closed && (captureEnabled || finishDrain) && sink && !sending) {
       if (handoffUntil !== undefined && performance.now() >= handoffUntil) discardBargeInAudio();
-      // A triggered prefix always goes first. A partial packet stays in the resampler and is completed by live
-      // input after handoff. Keep the expiry until the final prefix send settles so it also bounds that remainder.
+      if (!captureEnabled && !finishDrain) return;
+      // A triggered prefix always goes first. Keep its expiry until the last prefix send settles, even when
+      // finishing; the final short packet is in the normal queue and follows the prefix.
       const packet = handoffUntil === undefined ? captured.shift() : prefix.shift();
       if (!packet) {
-        if (handoffUntil === undefined) return;
+        if (handoffUntil === undefined) {
+          finishDrain?.(true);
+          return;
+        }
         clearHandoff();
         continue;
       }
@@ -516,7 +538,7 @@ export async function openClaudeMedia(
     silent.gain.value = 0;
     mic.connect(script).connect(silent).connect(context.destination);
     script.onaudioprocess = ({ inputBuffer }) => {
-      if (closed) return;
+      if (closed || finishDrain) return;
       if (handoffUntil !== undefined && performance.now() >= handoffUntil) discardBargeInAudio();
       if (bargeIn) {
         const input = inputBuffer.getChannelData(0);
@@ -556,7 +578,7 @@ export async function openClaudeMedia(
         capture.reset();
       },
       setCaptureEnabled(enabled) {
-        if (closed || captureEnabled === enabled) return;
+        if (closed || (captureEnabled === enabled && !finishDrain)) return;
         captureEnabled = enabled;
         if (!enabled) {
           readyCueUntil = undefined;
@@ -566,6 +588,28 @@ export async function openClaudeMedia(
         if (!bargeIn && handoffUntil === undefined) capture.reset();
         updateTrack();
         if (enabled) drainCapture();
+      },
+      finishCapture() {
+        if (closed || !captureEnabled || !sink) return Promise.resolve(false);
+        captureEnabled = false;
+        readyCueUntil = undefined;
+        const tail = capture.takeTail();
+        if (tail.length > 0) captured.push(tail);
+        return new Promise<boolean>((resolve, reject) => {
+          const deadline = setTimeout(() => {
+            finishDrain?.(false, new Error("Timed out sending the last Claude voice audio"));
+            clearCaptured();
+            discardBargeInAudio();
+          }, CAPTURE_FINISH_MS);
+          finishDrain = (drained, error) => {
+            finishDrain = undefined;
+            clearTimeout(deadline);
+            if (error) reject(error);
+            else resolve(drained);
+          };
+          updateTrack();
+          drainCapture();
+        });
       },
       setBargeIn(listener) {
         if (closed || listener === bargeIn) return;

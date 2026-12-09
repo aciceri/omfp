@@ -56,6 +56,7 @@ test("retains an interrupted turn's last media sample and gives completion only 
     source: SILENT_SOURCE,
     setSink() {},
     setCaptureEnabled() {},
+    finishCapture: async () => true,
     setBargeIn(listener) {
       barge = listener;
     },

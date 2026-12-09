@@ -66,6 +66,10 @@ function setup() {
     setCaptureEnabled: (enabled) => {
       capture = enabled;
     },
+    finishCapture: async () => {
+      capture = false;
+      return true;
+    },
     setBargeIn: (next) => {
       bargeIn = next;
     },
@@ -389,7 +393,7 @@ test("the existing mic and panel show partial speech, gate capture and finish on
     await ui.send();
     expect(ui.params("live.claude.audio")).toHaveLength(1);
     ui.phase("listening", [partial]);
-    fireEvent.click(screen.getByTestId("live-finish"));
+    await act(async () => fireEvent.click(screen.getByTestId("live-finish")));
     expect(ui.params("live.claude.finish")).toEqual([{ threadId: "t1" }]);
     expect(ui.capture()).toBe(false);
     expect(ui.params("live.stop")).toEqual([]);

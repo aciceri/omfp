@@ -1,5 +1,8 @@
 // Deterministic Web Audio / WebCodecs fakes for the Claude voice spike.
 import { expect, spyOn, test } from "bun:test";
+import { FakeClient, testHost } from "../../../../app/test/support/host.tsx";
+import type { LiveSession } from "../../../src/live/types.ts";
+import { claudeClientMedia } from "../../../src/live/window/claude-client-media.ts";
 import { type ClaudeMediaBrowser, openClaudeMedia } from "../../../src/live/window/claude-media.ts";
 
 function mediaFake(sampleRate = 48_000) {
@@ -374,6 +377,125 @@ test("resamples through delayed writes, sends in FIFO order and drops only whole
       ...Array.from({ length: 5 }, (_, i) => Array(1360).fill(-(i + 1) * 4096)),
       [...Array(40).fill(-32768), 5461, ...Array(1319).fill(24575)],
     ]);
+  } finally {
+    media.close();
+  }
+});
+
+// spec: UI-1313
+test.each(["finish", "mute", "silence", "close"])("Claude manual finish with pending audio: %s", async (outcome) => {
+  const fake = mediaFake();
+  const client = new FakeClient();
+  const base = testHost(client);
+  client.connected();
+  const writes = Array.from({ length: 3 }, () => ({
+    started: Promise.withResolvers<void>(),
+    ack: Promise.withResolvers<void>(),
+  }));
+  const chunks: number[][] = [];
+  let finishes = 0;
+  client.answers.set("user.call", (raw) => {
+    const { method, params } = raw as { method: string; params: { audio: string } };
+    if (method === "live.claude.audio") {
+      const write = writes[chunks.length];
+      chunks.push(pcm(params.audio));
+      write?.started.resolve();
+      return write?.ack.promise;
+    }
+    if (method === "live.claude.finish") finishes++;
+    if (method === "live.claude.playback") return new Promise(() => {});
+    return {};
+  });
+  const errors: (Error | undefined)[] = [];
+  const adapter = await claudeClientMedia((options) => openClaudeMedia(options, fake.browser)).open({
+    signal: new AbortController().signal,
+    onReady: () => {},
+    onError: (error) => errors.push(error),
+    onPlayback: () => {},
+  });
+  const listening: LiveSession = {
+    owner: { client: "test", window: 1 },
+    backend: "claude",
+    phase: "listening",
+    context_end: 0,
+    transcript: [],
+    dictationReady: true,
+  };
+  try {
+    await adapter.connect(base.host, "t1");
+    adapter.setSession?.(listening);
+    fake.input(4_080, 0.5);
+    fake.input(4_080, -0.5);
+    fake.input(301, 0.25); // 100 complete samples and one partly accumulated sample at 16 kHz.
+    await writes[0]?.started.promise;
+    expect(chunks).toHaveLength(1);
+    const finish = adapter.finish?.();
+    expect(fake.track.enabled).toBe(false);
+    expect(fake.track.stopped).toBe(false);
+    fake.input(96_000, 0); // Even two seconds of new silence cannot reach the Dictate silence fallback.
+    await adapter.finish?.(); // Repeated clicks cannot finish or cut off the drain.
+    expect(finishes).toBe(0);
+    if (outcome === "finish") {
+      writes[0]?.ack.resolve();
+      await writes[1]?.started.promise;
+      expect(chunks[1]).toEqual(Array(1360).fill(-16384));
+      writes[1]?.ack.resolve();
+      await writes[2]?.started.promise;
+      expect(chunks[2]).toEqual(Array(101).fill(8192)); // No padding, exactly the captured tail.
+      expect(finishes).toBe(0);
+      writes[2]?.ack.resolve();
+      await finish;
+      expect(finishes).toBe(1);
+      expect(chunks).toHaveLength(3);
+      expect(fake.track.enabled).toBe(false);
+    } else {
+      if (outcome === "mute") adapter.setMuted(true);
+      else if (outcome === "silence") adapter.setSession?.({ ...listening, phase: "working", dictationReady: false });
+      else adapter.close();
+      await finish; // Revocation does not wait for acknowledgement of audio that already left.
+      expect(finishes).toBe(0);
+      writes[0]?.ack.resolve();
+      if (outcome !== "close") {
+        adapter.setMuted(false);
+        adapter.setSession?.(listening);
+        fake.input(4_080, 0.75);
+        await writes[1]?.started.promise;
+        expect(chunks[1]).toEqual(Array(1360).fill(24575)); // Nothing from the revoked turn leaks into the next.
+        writes[1]?.ack.resolve();
+      }
+      expect(finishes).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    adapter.close();
+  }
+});
+
+// spec: UI-1313
+test("manual finish times out and drops its queue if the outstanding upload never settles", async () => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  const pending = Promise.withResolvers<void>();
+  const chunks: string[] = [];
+  media.setSink((chunk) => {
+    chunks.push(chunk);
+    return chunks.length === 1 ? pending.promise : undefined;
+  });
+  try {
+    media.setCaptureEnabled(true);
+    fake.input(4_080, 0.5);
+    fake.input(6_120, -1);
+    const timer = spyOn(globalThis, "setTimeout");
+    const finish = media.finishCapture();
+    const expire = timer.mock.calls[0]?.[0];
+    timer.mockRestore();
+    expect(typeof expire).toBe("function");
+    expire?.();
+    await expect(finish).rejects.toThrow("Timed out sending the last Claude voice audio");
+    expect(fake.track.enabled).toBe(false);
+    pending.resolve();
+    await pending.promise;
+    expect(chunks).toHaveLength(1);
   } finally {
     media.close();
   }

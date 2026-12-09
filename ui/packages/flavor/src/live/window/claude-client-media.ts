@@ -1,4 +1,4 @@
-/** Claude media adapter for the live window (UI-1300, UI-1302, UI-1306, UI-1307, UI-1312): owner-scoped Dictate, playback, barge-in and cues. */
+/** Claude media adapter for the live window (UI-1300, UI-1302, UI-1306, UI-1307, UI-1312–UI-1313): owner-scoped Dictate, playback, barge-in and cues. */
 
 import { callUser, daemonMessage, type OmfpHost } from "omfp/sdk";
 import type { LivePhase } from "../types.ts";
@@ -39,7 +39,7 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
       let capture = false;
       let playbackGeneration = 0;
       let muted = false;
-      let finishing = false;
+      let finishing: { revoked: boolean } | undefined;
       let playing = false;
       let acknowledging = false;
       let interrupting = false;
@@ -54,10 +54,16 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
       let interrupt: (() => void) | undefined;
       const active = () => !closed && !signal.aborted;
       const canCue = () => active() && phase !== null && phase !== "muted" && phase !== "error" && !muted;
+      const canCapture = () =>
+        canCue() && !interrupting && dictationReady && phase !== "speaking" && !playing && !acknowledging;
       const updateCapture = () => {
-        const input = canCue() && !finishing && !interrupting;
-        const enabled = input && dictationReady && phase !== "speaking" && !playing && !acknowledging;
-        media.setBargeIn(input && playing ? interrupt : undefined);
+        const eligible = canCapture();
+        if (finishing && !finishing.revoked && !eligible) {
+          finishing.revoked = true;
+          media.setCaptureEnabled(false);
+        }
+        const enabled = eligible && !finishing;
+        media.setBargeIn(canCue() && !finishing && !interrupting && playing ? interrupt : undefined);
         if (enabled !== capture) {
           capture = enabled;
           if (enabled && awaitingDictation) {
@@ -105,7 +111,7 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
             return;
           }
           media.setSink(async (audio) => {
-            if (active() && capture) {
+            if (active() && (capture || (finishing && !finishing.revoked && canCapture()))) {
               try {
                 await callUser(host, "live.claude.audio", { ...target, audio });
               } catch (error) {
@@ -116,16 +122,19 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
             }
           });
           finish = async () => {
-            if (!active() || !capture) {
-              return;
-            }
-            finishing = true;
-            dictationReady = false;
-            updateCapture();
+            if (!active() || !capture || finishing) return;
+            const pending = { revoked: false };
+            finishing = pending;
+            capture = false;
             try {
+              // Unlike mute or phase loss, stop recording without dropping audio already captured for this turn.
+              const drained = await media.finishCapture();
+              if (!drained || pending.revoked || !canCapture()) return;
+              // Resume recording only once the daemon reports Dictate readiness again.
+              dictationReady = false;
               await callUser(host, "live.claude.finish", target);
             } finally {
-              finishing = false;
+              finishing = undefined;
               updateCapture();
             }
           };

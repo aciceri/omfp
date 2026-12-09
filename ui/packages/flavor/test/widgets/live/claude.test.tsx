@@ -32,16 +32,20 @@ function setup() {
   const params = (name: string) => rpc(name).map((call) => (call.params as { params: unknown }).params);
   const playback = Promise.withResolvers<{ events: object[] }>();
   const nextPlayback = Promise.withResolvers<{ events: object[] }>();
-  let firstPoll = true;
+  const laterPoll = Promise.withResolvers<{ events: object[] }>();
+  const interrupt = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const polls = [playback, nextPlayback, laterPoll];
   client.answers.set("user.call", (raw) => {
     switch ((raw as { method: string }).method) {
       case "live.state":
         return { session: null, error: null };
-      case "live.claude.playback": {
-        const answer = firstPoll ? playback.promise : nextPlayback.promise;
-        firstPoll = false;
-        return answer;
-      }
+      case "live.claude.playback":
+        return polls.shift()?.promise ?? new Promise(() => {});
+      case "live.claude.interrupt":
+        return interrupt.promise;
+      case "live.claude.finish":
+        return finish.promise;
       default:
         return {};
     }
@@ -49,6 +53,7 @@ function setup() {
   const ops: string[] = [];
   const drained = Promise.withResolvers<void>();
   let capture = false;
+  let bargeIn: (() => void) | undefined;
   let sink: Parameters<ClaudeMedia["setSink"]>[0] | undefined;
   const microphone: ClaudeMedia = {
     source: SILENT_SOURCE,
@@ -57,6 +62,12 @@ function setup() {
     },
     setCaptureEnabled: (enabled) => {
       capture = enabled;
+    },
+    setBargeIn: (next) => {
+      bargeIn = next;
+    },
+    stopPlayback: () => {
+      ops.push("interrupt");
     },
     playOpus: (packet) => {
       ops.push(packet);
@@ -86,9 +97,16 @@ function setup() {
   );
   document.documentElement.dataset.motion = "reduced";
   renderWithHost(<ComposerWidget />, base);
-  const phase = (value: LivePhase, transcript: LiveLine[] = [], window = 1) => {
+  const phase = (value: LivePhase, transcript: LiveLine[] = [], window = 1, dictationReady = value === "listening") => {
     const data: LiveThread = {
-      session: { owner: { client: "test", window }, backend: "claude", phase: value, context_end: 0, transcript },
+      session: {
+        owner: { client: "test", window },
+        backend: "claude",
+        phase: value,
+        context_end: 0,
+        transcript,
+        dictationReady,
+      },
       error: null,
     };
     act(() =>
@@ -100,10 +118,15 @@ function setup() {
     phase,
     params,
     capture: () => capture,
+    detector: () => bargeIn,
+    interrupt,
+    finish,
     send: () => sink?.("AA=="),
     ops,
     drained,
     playback,
+    nextPlayback,
+    laterPoll,
     commands,
     client,
   };
@@ -166,6 +189,7 @@ test("the existing mic and panel show partial speech, gate capture and finish on
     ui.phase("listening", [partial]);
     fireEvent.click(screen.getByTestId("live-finish"));
     expect(ui.params("live.claude.finish")).toEqual([{ threadId: "t1" }]);
+    expect(ui.capture()).toBe(false);
     expect(ui.params("live.stop")).toEqual([]);
     expect(ui.commands.get("live.claude.finish")?.aliases).toEqual(["live-finish"]);
     expect(ui.commands.has("live.voice")).toBe(false);
@@ -202,6 +226,102 @@ test("the microphone stays idle during speech and playback is acknowledged only 
     expect(ui.capture()).toBe(false);
     ui.phase("listening");
     expect(ui.capture()).toBe(true);
+  } finally {
+    ui.dispose();
+  }
+});
+
+// spec: UI-1302
+test("busy capture requires authoritative readiness and stays paused for mute and finalization", async () => {
+  const ui = setup();
+  try {
+    await act(async () => fireEvent.click(screen.getByTestId("live-mic")));
+    ui.phase("working", [], 1, true);
+    expect(ui.capture()).toBe(true);
+    await ui.send();
+    expect(ui.params("live.claude.audio")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("live-mute"));
+    ui.phase("working", [], 1, false);
+    await ui.send();
+    expect(ui.capture()).toBe(false);
+    fireEvent.click(screen.getByTestId("live-mute"));
+    expect(ui.capture()).toBe(false);
+    ui.phase("listening");
+    expect(ui.capture()).toBe(true);
+    fireEvent.click(screen.getByTestId("live-finish"));
+    expect(ui.capture()).toBe(false);
+    ui.phase("working", [], 1, false);
+    await act(async () => ui.finish.resolve());
+    expect(ui.capture()).toBe(false);
+    await ui.send();
+    expect(ui.params("live.claude.audio")).toHaveLength(1);
+    ui.phase("working", [], 1, true);
+    expect(ui.capture()).toBe(true);
+  } finally {
+    ui.dispose();
+  }
+});
+
+// spec: UI-1302
+test("barge-in disarms on mute and never acknowledges the abandoned playback drain", async () => {
+  const ui = setup();
+  try {
+    await act(async () => fireEvent.click(screen.getByTestId("live-mic")));
+    ui.phase("speaking", [], 1, true);
+    expect(ui.capture()).toBe(false);
+    await act(async () => ui.playback.resolve({ events: [{ type: "audio", audio: "packet" }, { type: "end" }] }));
+    expect(ui.ops).toEqual(["packet", "drain"]);
+    expect(ui.capture()).toBe(false);
+    await ui.send();
+    expect(ui.params("live.claude.audio")).toEqual([]);
+    expect(typeof ui.detector()).toBe("function");
+    fireEvent.click(screen.getByTestId("live-mute"));
+    expect(ui.detector()).toBeUndefined();
+    fireEvent.click(screen.getByTestId("live-mute"));
+    ui.phase("speaking", [], 1, true);
+    const trigger = ui.detector();
+    expect(typeof trigger).toBe("function");
+    trigger?.();
+    trigger?.();
+    expect(ui.ops).toEqual(["packet", "drain", "interrupt"]);
+    expect(ui.params("live.claude.interrupt")).toEqual([{ threadId: "t1" }]);
+
+    ui.phase("working", [], 1, true);
+    expect(ui.capture()).toBe(false);
+    await act(async () => ui.drained.resolve());
+    expect(ui.params("live.claude.played")).toEqual([]);
+    expect(ui.params("live.claude.playback")).toHaveLength(1);
+    await act(async () => ui.interrupt.resolve());
+    expect(ui.capture()).toBe(true);
+    expect(ui.params("live.claude.playback")).toHaveLength(2);
+  } finally {
+    ui.dispose();
+  }
+});
+
+// spec: UI-1302
+test("barge-in retires an in-flight playback poll before requesting more audio", async () => {
+  const ui = setup();
+  try {
+    await act(async () => fireEvent.click(screen.getByTestId("live-mic")));
+    ui.phase("speaking");
+    await act(async () => ui.playback.resolve({ events: [{ type: "audio", audio: "first" }] }));
+    await waitFor(() => expect(ui.params("live.claude.playback")).toHaveLength(2));
+    ui.detector()?.();
+    expect(ui.ops).toEqual(["first", "interrupt"]);
+    expect(ui.params("live.claude.interrupt")).toEqual([]);
+    await act(async () => ui.nextPlayback.resolve({ events: [{ type: "audio", audio: "stale" }, { type: "end" }] }));
+    expect(ui.params("live.claude.interrupt")).toEqual([{ threadId: "t1" }]);
+    expect(ui.ops).toEqual(["first", "interrupt"]);
+    expect(ui.params("live.claude.playback")).toHaveLength(2);
+    expect(ui.params("live.claude.played")).toEqual([]);
+    await act(async () => ui.interrupt.resolve());
+    expect(ui.params("live.claude.playback")).toHaveLength(3);
+    await act(async () => ui.laterPoll.resolve({ events: [{ type: "audio", audio: "new" }, { type: "end" }] }));
+    expect(ui.ops).toEqual(["first", "interrupt", "new", "drain"]);
+    expect(ui.params("live.claude.played")).toEqual([]);
+    await act(async () => ui.drained.resolve());
+    expect(ui.params("live.claude.played")).toEqual([{ threadId: "t1" }]);
   } finally {
     ui.dispose();
   }

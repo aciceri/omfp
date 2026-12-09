@@ -7,7 +7,7 @@ import { type ClaudeSession, createClaudeSessionStore } from "./claude-session.t
 import { createClaudeWire } from "./claude-wire.ts";
 import type { LiveThread } from "./types.ts";
 import type { VoiceRouterDeps } from "./voice-router.ts";
-import { type VoiceRouterProviderOptions, voiceRouterProvider } from "./voice-router-provider.ts";
+import { voiceRouterPi } from "./voice-router-pi.ts";
 import { LIVE_SIGNAL } from "./window/names.ts";
 
 export interface ClaudeLiveOptions {
@@ -16,8 +16,8 @@ export interface ClaudeLiveOptions {
   /** Identifiers of a Claude organization and a dedicated scratch conversation in it. */
   orgId: string;
   chatId: string;
-  /** Optional fast text backend; the user's init may supply a single bounded search adapter. */
-  router?: VoiceRouterProviderOptions & { search?: VoiceRouterDeps["search"] };
+  /** Opt-in voice conversation; `true` uses the selected thread's pi model and login. */
+  router?: true | { search?: VoiceRouterDeps["search"] };
 }
 
 const WINDOW_MODULE = fileURLToPath(new URL("./window/claude.tsx", import.meta.url));
@@ -38,13 +38,25 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     throw new Error("Claude voice requires valid orgId and chatId UUIDs.");
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
   const sessions = createClaudeSessionStore(ctx.dataDir);
-  const router =
-    options.router === undefined
-      ? undefined
-      : {
-          stream: voiceRouterProvider(options.router),
-          ...(options.router.search === undefined ? {} : { search: options.router.search }),
-        };
+  const routerOptions = options.router;
+  function routerFor(threadId: string, workspaceId: string): Pick<VoiceRouterDeps, "stream" | "search"> | undefined {
+    if (routerOptions === undefined) return undefined;
+    const stream = voiceRouterPi(ctx, {
+      workspaceId,
+      model: async () => {
+        let { model } = await ctx.call("thread.session", { threadId });
+        if (!model) {
+          await ctx.call("thread.state", { threadId });
+          ({ model } = await ctx.call("thread.session", { threadId }));
+        }
+        const at = model?.indexOf("/") ?? -1;
+        if (!model || at <= 0 || at === model.length - 1) throw new Error("This thread has no available voice model.");
+        return model;
+      },
+    });
+    const search = typeof routerOptions === "object" ? routerOptions.search : undefined;
+    return { stream, ...(search === undefined ? {} : { search }) };
+  }
   let loginPoll: ReturnType<typeof setTimeout> | undefined;
   let loginWatch: object | undefined;
   let latest: ClaudeSession | undefined;
@@ -113,6 +125,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     let call: ClaudeCall | undefined;
     let follow: Awaited<ReturnType<typeof ctx.threads.follow>> | undefined;
     let latestSettled: boolean | undefined;
+    const revisionOpen = () => call !== undefined && calls.get(threadId) === call && latestSettled !== true;
     try {
       // Resolve the cache before taking the thread snapshot; no I/O between following and constructing the call.
       await save.catch(() => undefined);
@@ -147,6 +160,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         if (session.expiresAt !== 0 && session.expiresAt <= Date.now()) throw new Error(LOGIN_REQUIRED);
         return session.cookie;
       });
+      const router = routerFor(threadId, follow.summary.workspaceId);
       call = new ClaudeCall({
         wire,
         orgId: options.orgId,
@@ -156,6 +170,19 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         settled: latestSettled ?? follow.state.settled,
         ...(router === undefined ? {} : { router }),
         prompt: (text) => ctx.call("thread.prompt", { threadId, text }),
+        revise: async (text, abort) => {
+          abort.throwIfAborted();
+          if (!revisionOpen()) {
+            throw new Error("This voice request is no longer running.");
+          }
+          // Flavor does not own the thread's queue. Recheck the latest session before submitting a normal steer.
+          const current = await ctx.call("thread.session", { threadId });
+          abort.throwIfAborted();
+          if (!revisionOpen() || current.settled) {
+            throw new Error("This voice request is no longer running.");
+          }
+          await ctx.call("thread.steer", { threadId, text });
+        },
         changed: () => signal(threadId),
         ended: (error) => {
           if (calls.get(threadId) !== call) return;
@@ -201,6 +228,10 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   });
   ctx.methods.define("live.claude.finish", (raw, caller) => {
     owned(params(raw).threadId, caller.window).finish();
+    return {};
+  });
+  ctx.methods.define("live.claude.interrupt", (raw, caller) => {
+    owned(params(raw).threadId, caller.window).interrupt();
     return {};
   });
   ctx.methods.define("live.claude.playback", (raw, caller) => ({

@@ -8,7 +8,7 @@
  */
 
 import { callUser, daemonMessage, errorMessage, type OmfpHost } from "omfp/sdk";
-import type { LiveConnected, LivePhase } from "../types.ts";
+import type { LiveConnected, LiveSession } from "../types.ts";
 import { AnalyserSource, type SpectrumSource, Tap } from "./spectrum.tsx";
 import { type LiveSupport, liveSupport } from "./vm.ts";
 import { holdBrowserScreenAwake } from "./wake-lock.ts";
@@ -24,8 +24,8 @@ export interface LiveLink {
   readonly source: SpectrumSource;
   connect(host: OmfpHost, threadId: string): Promise<void>;
   setMuted(muted: boolean): void;
-  /** The owner's authoritative phase, or no live session yet. */
-  setPhase?(phase: LivePhase | null): void;
+  /** The owner's authoritative state, or no live session yet. */
+  setSession?(session: LiveSession | null): void;
   /** Finishes just the utterance on a half-duplex call (UI-1300). */
   finish?(): Promise<void>;
   close(): void;

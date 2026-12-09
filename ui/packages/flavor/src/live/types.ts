@@ -34,6 +34,8 @@ export interface LiveSession {
   backend?: "claude";
   /** The voice's phase; `null` until it reports one. */
   phase: LivePhase | null;
+  /** Claude Dictate is open for samples, independently of the thread's work phase. */
+  dictationReady?: boolean;
   /** One line per role and turn, in order of first appearance. */
   transcript: LiveLine[];
   /**

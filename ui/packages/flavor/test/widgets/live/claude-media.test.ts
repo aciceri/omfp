@@ -93,10 +93,12 @@ function mediaFake(sampleRate = 48_000) {
     },
   };
   let awake = false;
-  let decoderInit: AudioDecoderInit | undefined;
+  const decoders: AudioDecoderInit[] = [];
   let configured: AudioDecoderConfig | undefined;
   let state: CodecState = "unconfigured";
   let flushes = 0;
+  const flush = Promise.withResolvers<void>();
+  let deferFlush = false;
   const packets: EncodedAudioChunkInit[] = [];
   const browser: ClaudeMediaBrowser = {
     microphone: async () => {
@@ -111,7 +113,7 @@ function mediaFake(sampleRate = 48_000) {
       };
     },
     createDecoder(init) {
-      decoderInit = init;
+      decoders.push(init);
       return {
         get state() {
           return state;
@@ -128,6 +130,7 @@ function mediaFake(sampleRate = 48_000) {
         },
         flush: async () => {
           flushes++;
+          if (deferFlush) await flush.promise;
         },
         close() {
           state = "closed";
@@ -174,9 +177,13 @@ function mediaFake(sampleRate = 48_000) {
         { inputBuffer: buffer } as unknown as AudioProcessingEvent,
       );
     },
-    output(frames = 960) {
+    deferFlush() {
+      deferFlush = true;
+      return flush;
+    },
+    output(frames = 960, generation = -1) {
       let closed = false;
-      decoderInit?.output({
+      decoders.at(generation)?.output({
         numberOfChannels: 1,
         numberOfFrames: frames,
         sampleRate: 48_000,
@@ -244,6 +251,67 @@ test("discards partial, paused and backpressured audio, without starting a secon
   await pending.promise;
   fake.input(4_080, 0.25);
   expect(chunks.map(pcm)).toEqual([Array(1360).fill(16384), Array(1360).fill(8192)]);
+  media.close();
+});
+
+// spec: UI-1302
+test("only sustained mic energy triggers barge-in, and detector samples are never sent", async () => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  const chunks: string[] = [];
+  let interruptions = 0;
+  media.setSink((chunk) => {
+    chunks.push(chunk);
+  });
+  const interrupt = () => {
+    interruptions++;
+  };
+  media.setBargeIn(interrupt);
+  expect(fake.track.enabled).toBe(true);
+  for (let i = 0; i < 10; i++) fake.input(1_024, 0.015);
+  expect(interruptions).toBe(0);
+  for (let i = 0; i < 5; i++) fake.input(1_024, 0.1);
+  fake.input(1_024, 0);
+  for (let i = 0; i < 5; i++) fake.input(1_024, 0.1);
+  expect(interruptions).toBe(0);
+  for (let i = 0; i < 4; i++) fake.input(1_024, 0.1);
+  expect(interruptions).toBe(1);
+  for (let i = 0; i < 10; i++) fake.input(1_024, 0.1);
+  expect(interruptions).toBe(1);
+  expect(chunks).toHaveLength(0);
+  media.setCaptureEnabled(true);
+  fake.input(4_080, -0.5);
+  expect(chunks.map(pcm)).toEqual([Array(1_360).fill(-16_384)]);
+  media.close();
+});
+
+// spec: UI-1302
+test("interrupt resets queued playback and decoder while keeping the mic and context alive", async () => {
+  const fake = mediaFake();
+  const errors: Error[] = [];
+  const media = await openClaudeMedia({ onError: (error) => errors.push(error) }, fake.browser);
+  const packet = btoa("\xf8\xff\xfe");
+  media.playOpus(packet);
+  fake.output();
+  fake.output();
+  const staleFlush = fake.deferFlush();
+  const drain = media.finishPlayback();
+  expect(fake.flushes).toBe(1);
+  media.stopPlayback();
+  expect(fake.playbacks.map((playback) => playback.stopped)).toEqual([true, true]);
+  expect(fake.decoderState).toBe("closed");
+  expect(fake.track.stopped).toBe(false);
+  expect(fake.contextCloses).toBe(0);
+
+  media.playOpus(packet);
+  expect(fake.packets.map(({ timestamp }) => timestamp)).toEqual([0, 0]);
+  expect(fake.output(960, 0)).toBe(true);
+  expect(fake.playbacks).toHaveLength(2);
+  expect(fake.output()).toBe(true);
+  expect(fake.playbacks.at(-1)?.startedAt).toBe(2.03);
+  staleFlush.reject(new DOMException("Decoder closed", "AbortError"));
+  await drain;
+  expect(errors).toEqual([]);
   media.close();
 });
 

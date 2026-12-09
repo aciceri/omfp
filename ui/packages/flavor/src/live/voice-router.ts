@@ -1,13 +1,22 @@
-// Route one finalized Claude voice utterance with a short answer, one lookup, or a handoff (DMN-1616).
+// Route final Dictate text to a short answer, lookup, or thread action (DMN-1616, DMN-1620).
 
 export type VoiceRouterEvent =
   | { type: "text"; delta: string }
   | { type: "search"; query: string }
-  | { type: "delegate" };
+  | { type: "delegate" }
+  | { type: "status" }
+  | { type: "revise" };
+
+interface VoiceRouterWork {
+  /** A matched active delegation can be queried or revised, but cannot take another delegation. */
+  working?: boolean;
+  /** An unrelated turn is active; do not delegate or act on it. */
+  busy?: boolean;
+}
 
 type Decision = Exclude<VoiceRouterEvent, { type: "text" }>;
 
-export interface VoiceRouterRequest {
+export interface VoiceRouterRequest extends VoiceRouterWork {
   utterance: string;
   allowSearch: boolean;
   /** Present only on the answer-only second pass. Untrusted data, or null when the lookup failed. */
@@ -19,6 +28,10 @@ export interface VoiceRouterDeps {
   stream(request: VoiceRouterRequest, signal: AbortSignal): AsyncIterable<VoiceRouterEvent>;
   speak(text: string, signal: AbortSignal): void | Promise<void>;
   delegate(utterance: string, signal: AbortSignal): void | Promise<void>;
+  /** Recheck admission before acknowledging: the thread may have started while the router was classifying. */
+  canDelegate?(): boolean;
+  status?(utterance: string, signal: AbortSignal): string | undefined | Promise<string | undefined>;
+  revise?(utterance: string, signal: AbortSignal): void | Promise<void>;
   search?(query: string, signal: AbortSignal): Promise<string>;
   /** Override the timer in tests. Return a function that cancels it. */
   schedule?(callback: () => void, delayMs: number): () => void;
@@ -31,7 +44,9 @@ const MAX_QUERY = 256;
 const MAX_SENTENCE = 240;
 const MAX_ANSWER = 1_200;
 const MAX_EVENTS = 1_024;
-const HANDOFF = "I’ll pass that to the agent.";
+const ACK = "I’ll take a look.";
+const WORKING = "I’m still working on it.";
+const REVISED = "I’ll adjust that.";
 const SENTENCE_END = /(?:[.!?]+[”’"')\]»]*(?=\s|$)|[。！？]+[”’"')\]»]*)/u;
 
 function scheduleTimeout(callback: () => void, ms: number): () => void {
@@ -121,6 +136,8 @@ async function pass(
       const event = step.value;
       switch (event.type) {
         case "delegate":
+        case "status":
+        case "revise":
         case "search":
           if (sawText) throw new Error("Voice router mixed text and a decision");
           return event;
@@ -154,7 +171,12 @@ async function pass(
 }
 
 /** Route nonblank final dictation. Reject adapter failures; an unavailable lookup gets an answer-only retry. */
-export async function routeVoiceTurn(utterance: string, deps: VoiceRouterDeps, external?: AbortSignal): Promise<void> {
+export async function routeVoiceTurn(
+  utterance: string,
+  deps: VoiceRouterDeps,
+  external?: AbortSignal,
+  work: VoiceRouterWork = {},
+): Promise<void> {
   if (!utterance.trim()) return;
   external?.throwIfAborted();
   const controller = new AbortController();
@@ -162,22 +184,44 @@ export async function routeVoiceTurn(utterance: string, deps: VoiceRouterDeps, e
   const schedule = deps.schedule ?? scheduleTimeout;
   const stop = schedule(() => controller.abort(new Error("Voice router timed out")), TURN_MS);
   try {
-    const decision = await pass({ utterance, allowSearch: !!deps.search }, deps, signal);
+    const decision = await pass({ utterance, allowSearch: !!deps.search, ...work }, deps, signal);
     signal.throwIfAborted();
     if (!decision) return;
-    if (decision.type === "delegate") {
-      await untilAborted(signal, () => deps.speak(HANDOFF, signal));
-      await untilAborted(signal, () => deps.delegate(utterance, signal));
-      return;
+    const speak = (text: string) => untilAborted(signal, () => deps.speak(text, signal));
+    switch (decision.type) {
+      case "delegate":
+        if (work.working || work.busy || deps.canDelegate?.() === false)
+          throw new Error("The thread is already working.");
+        if (/^[!/]/.test(utterance.trimStart())) throw new Error("Voice cannot run commands.");
+        await speak(ACK);
+        await untilAborted(signal, () => deps.delegate(utterance, signal));
+        break;
+      case "status": {
+        if (!work.working || work.busy) throw new Error("No matching voice work is active.");
+        const status = await untilAborted(signal, () => deps.status?.(utterance, signal));
+        await speak(status?.trim() || WORKING);
+        break;
+      }
+      case "revise": {
+        const revise = deps.revise;
+        if (!work.working || work.busy || !revise) throw new Error("No matching voice work can be revised.");
+        if (/^[!/]/.test(utterance.trimStart())) throw new Error("Voice cannot run commands.");
+        await untilAborted(signal, () => revise(utterance, signal));
+        await speak(REVISED);
+        break;
+      }
+      case "search": {
+        if (!deps.search) throw new Error("Voice router search is not available");
+        const query = plainData(decision.query, MAX_QUERY);
+        if (!query) throw new Error("Voice router search query is empty");
+        const searchResult = await lookup(query, deps.search, schedule, signal);
+        const next = await pass({ utterance, allowSearch: false, searchResult, ...work }, deps, signal);
+        signal.throwIfAborted();
+        if (next?.type === "search") throw new Error("Voice router search is not available after a lookup");
+        if (next) throw new Error(`Voice router cannot ${next.type} after a lookup`);
+        break;
+      }
     }
-    if (!deps.search) throw new Error("Voice router search is not available");
-    const query = plainData(decision.query, MAX_QUERY);
-    if (!query) throw new Error("Voice router search query is empty");
-    const searchResult = await lookup(query, deps.search, schedule, signal);
-    const next = await pass({ utterance, allowSearch: false, searchResult }, deps, signal);
-    signal.throwIfAborted();
-    if (next?.type === "search") throw new Error("Voice router search is not available after a lookup");
-    if (next) throw new Error("Voice router cannot delegate after a lookup");
   } catch (error) {
     controller.abort(error);
     throw error;

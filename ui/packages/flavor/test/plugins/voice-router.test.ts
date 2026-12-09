@@ -61,7 +61,7 @@ test("acknowledges a delegation before forwarding exactly the final utterance", 
       accepted.resolve(signal);
     },
     delegate(text) {
-      expect(spoken).toEqual(["I’ll pass that to the agent."]);
+      expect(spoken).toEqual(["I’ll take a look."]);
       forwarded.push(text);
     },
   });
@@ -195,6 +195,54 @@ test("drops incomplete text on model failure and does not flush it on cancellati
     await pending.promise;
     expect(spoken).toEqual([]);
     expect(forwarded).toEqual([]);
+  }
+});
+
+// spec: DMN-1620
+test("uses a first-person status or steers with just the original utterance during matched work", async () => {
+  const revised: string[] = [];
+  const status = rig({
+    stream(request) {
+      expect(request).toEqual({ utterance: "How’s it going?", allowSearch: false, working: true });
+      return stream({ type: "status" });
+    },
+    status: () => "I’m checking the notes.",
+  });
+  await routeVoiceTurn("How’s it going?", status.deps, undefined, { working: true });
+  expect(status.spoken).toEqual(["I’m checking the notes."]);
+  expect(status.forwarded).toEqual([]);
+
+  const edit = rig({
+    stream: () => stream({ type: "revise" }),
+    revise: (text) => void revised.push(text),
+  });
+  await routeVoiceTurn("  Check the other file instead.  ", edit.deps, undefined, { working: true });
+  expect(edit.spoken).toEqual(["I’ll adjust that."]);
+  expect(edit.forwarded).toEqual([]);
+  expect(revised).toEqual(["  Check the other file instead.  "]);
+});
+
+// spec: DMN-1620
+test("does not acknowledge or delegate unrelated busy work or steer commands", async () => {
+  const unrelated = rig({
+    stream(request) {
+      expect(request.busy).toBe(true);
+      expect(request.working).toBeUndefined();
+      return stream({ type: "delegate" });
+    },
+  });
+  await expect(routeVoiceTurn("Do work", unrelated.deps, undefined, { busy: true })).rejects.toThrow();
+  expect(unrelated.spoken).toEqual([]);
+  expect(unrelated.forwarded).toEqual([]);
+  for (const command of [" /model", "!pwd"]) {
+    const edit = rig({
+      stream: () => stream({ type: "revise" }),
+      revise: () => {
+        throw new Error("must not run");
+      },
+    });
+    await expect(routeVoiceTurn(command, edit.deps, undefined, { working: true })).rejects.toThrow("command");
+    expect(edit.spoken).toEqual([]);
   }
 });
 

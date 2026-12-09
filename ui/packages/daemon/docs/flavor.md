@@ -98,23 +98,19 @@ answers remain in the thread. Claude receives the microphone audio and the short
 
 ### Optional fast voice router
 
-To compare a fast text model with the usual thread agent, add this under `live.claude` in the user init:
+Set `router: true` under `live.claude` in the user init. This creates a disposable pi thread with no tools for each
+routing request, using the selected thread's model and omfp login. No separate text provider key is needed, and
+an unavailable model fails instead of sending dictation to a different provider. The
+helper receives final dictation, not partial audio or the main thread's history. Direct answers can start speaking
+sentence by sentence without starting a turn in the main thread.
 
-```ts
-router: {
-  baseUrl: "https://your-provider.example/v1",
-  model: "fast-chat-model",
-  apiKey: async () => process.env.VOICE_ROUTER_API_KEY ?? "",
-},
-```
+The main thread keeps its normal tools and approvals. Its explicit `speak_live` reports provide short updates during
+voiced work; the complete reply stays written. Ask where things stand while work is running, or give a correction to
+steer that work. The flavor checks the thread is still running just before sending a correction; the normal steer
+method can start a new turn if the thread settles in that interval. Talking during playback cuts the spoken reply
+without stopping already admitted thread work. This relies on browser echo cancellation; real-device behavior varies.
 
-This is opt-in. The configured provider receives final dictation, not partial audio or thread history. Short direct
-answers can start speaking sentence by sentence without starting the thread's agent. The router can delegate the
-original request to the selected idle thread. The thread retains its normal model and approvals; its explicit
-`speak_live` reports supply short voice updates during the delegated turn. The full response remains in the thread.
-Ending voice drops late audio but does not stop work the thread already accepted.
-
-To allow quick search, also provide `search(query, signal): Promise<string>` in the same `router` config. The
+To allow quick search, set `router: { search }` instead, with `search(query, signal): Promise<string>`. The
 callback should use a configured search provider, respect cancellation and return a brief source excerpt. The router
 may use that result to answer, but it may not delegate after seeing search data. No search provider is implicit.
 

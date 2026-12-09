@@ -1,9 +1,12 @@
-/** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300, UI-1301, UI-182–UI-184, UI-531). */
+/** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300–UI-1302, UI-182–UI-184, UI-531). */
 import { AnalyserSource, type SpectrumSource, Tap } from "./spectrum.tsx";
 import { holdBrowserScreenAwake } from "./wake-lock.ts";
 
 const PCM_RATE = 16_000;
 const PCM_FRAMES = 1_360; // 85 ms
+// Post-echo-cancellation input: sustained energy above roughly -28 dBFS, not a click or a brief echo.
+const BARGE_IN_RMS = 0.04;
+const BARGE_IN_SECONDS = 0.18;
 const OPUS_CONFIG: AudioDecoderConfig = { codec: "opus", sampleRate: 48_000, numberOfChannels: 1 };
 const PLAYBACK_LEAD = 0.03;
 // Match the Codex speech boost for handheld browsers that may play at call instead of media volume.
@@ -19,11 +22,15 @@ export interface ClaudeMedia {
   readonly source: SpectrumSource;
   /** One send outstanding at most; while it settles, discard rather than buffering microphone audio. */
   setSink(sink: PcmSink | undefined): void;
-  /** Capture starts disabled. Disable it for mute and throughout TTS to prevent audio feedback. */
+  /** Capture starts disabled. Disable uploads for mute and throughout TTS. */
   setCaptureEnabled(enabled: boolean): void;
+  /** One-shot local-only microphone detection; samples are discarded even on the triggering callback. */
+  setBargeIn(listener: (() => void) | undefined): void;
   playOpus(packetBase64: string): void;
-  /** After the last packet of a reply: flush decode and wait for audible playback to end (or for close). */
+  /** After the last packet of a reply: flush decode and wait for audible playback to end (or be stopped). */
   finishPlayback(): Promise<void>;
+  /** Clears only playback, leaving microphone and AudioContext open for the next turn. */
+  stopPlayback(): void;
   close(): void;
 }
 
@@ -165,6 +172,9 @@ export async function openClaudeMedia(
   let releaseAwake: (() => void) | undefined;
   let sink: PcmSink | undefined;
   let captureEnabled = false;
+  let bargeIn: (() => void) | undefined;
+  let loudFrames = 0;
+  let playbackGeneration = 0;
   let sending = false;
   let closed = false;
   let nextTime = 0;
@@ -175,16 +185,13 @@ export async function openClaudeMedia(
     drainWaiters.clear();
   }
 
-  function close() {
-    if (closed) return;
-    closed = true;
-    sink = undefined;
-    signal?.removeEventListener("abort", close);
-    capture.reset();
-    if (script) script.onaudioprocess = null;
-    for (const track of microphone?.getTracks() ?? []) track.stop();
-    releaseAwake?.();
-    if (decoder && decoder.state !== "closed") decoder.close();
+  function stopPlayback() {
+    playbackGeneration++;
+    const obsolete = decoder;
+    decoder = undefined;
+    nextTime = 0;
+    timestamp = 0;
+    if (obsolete && obsolete.state !== "closed") obsolete.close();
     for (const playback of playing) {
       playback.onended = null;
       playback.stop();
@@ -192,6 +199,23 @@ export async function openClaudeMedia(
     }
     playing.clear();
     resolveDrains();
+  }
+
+  function updateTrack() {
+    for (const track of microphone?.getAudioTracks() ?? []) track.enabled = captureEnabled || bargeIn !== undefined;
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    sink = undefined;
+    bargeIn = undefined;
+    signal?.removeEventListener("abort", close);
+    capture.reset();
+    if (script) script.onaudioprocess = null;
+    for (const track of microphone?.getTracks() ?? []) track.stop();
+    releaseAwake?.();
+    stopPlayback();
     source.mic?.disconnect();
     source.mic = undefined;
     source.remote?.disconnect();
@@ -261,39 +285,52 @@ export async function openClaudeMedia(
       output.connect(context.destination);
     }
     source.remote = new Tap(context, limiter ?? output);
-    decoder = browser.createDecoder({
-      output(frame) {
-        try {
-          if (closed || !output) return;
-          const at = Math.max(nextTime, context.currentTime + PLAYBACK_LEAD);
-          if (at + frame.numberOfFrames / frame.sampleRate > context.currentTime + MAX_PLAYBACK_SECONDS) {
-            throw new Error("Claude voice playback queue is full");
+    function createDecoder() {
+      const generation = playbackGeneration;
+      const opus = browser.createDecoder({
+        output(frame) {
+          try {
+            if (closed || generation !== playbackGeneration || !output) return;
+            const at = Math.max(nextTime, context.currentTime + PLAYBACK_LEAD);
+            if (at + frame.numberOfFrames / frame.sampleRate > context.currentTime + MAX_PLAYBACK_SECONDS) {
+              throw new Error("Claude voice playback queue is full");
+            }
+            const audio = context.createBuffer(frame.numberOfChannels, frame.numberOfFrames, frame.sampleRate);
+            for (let channel = 0; channel < frame.numberOfChannels; channel++) {
+              frame.copyTo(audio.getChannelData(channel), { planeIndex: channel, format: "f32-planar" });
+            }
+            const playback = context.createBufferSource();
+            playback.buffer = audio;
+            playback.connect(output);
+            playback.onended = () => {
+              if (generation !== playbackGeneration) return;
+              playing.delete(playback);
+              playback.disconnect();
+              if (playing.size === 0) resolveDrains();
+            };
+            playback.start(at);
+            playing.add(playback);
+            nextTime = at + audio.duration;
+          } catch (error) {
+            report(error);
+          } finally {
+            frame.close();
           }
-          const audio = context.createBuffer(frame.numberOfChannels, frame.numberOfFrames, frame.sampleRate);
-          for (let channel = 0; channel < frame.numberOfChannels; channel++) {
-            frame.copyTo(audio.getChannelData(channel), { planeIndex: channel, format: "f32-planar" });
-          }
-          const playback = context.createBufferSource();
-          playback.buffer = audio;
-          playback.connect(output);
-          playback.onended = () => {
-            playing.delete(playback);
-            playback.disconnect();
-            if (playing.size === 0) resolveDrains();
-          };
-          playback.start(at);
-          playing.add(playback);
-          nextTime = at + audio.duration;
-        } catch (error) {
-          report(error);
-        } finally {
-          frame.close();
-        }
-      },
-      error: report,
-    });
-    // No OpusHead description: this stream is raw Opus packets, not Ogg.
-    decoder.configure(OPUS_CONFIG);
+        },
+        error(error) {
+          if (generation === playbackGeneration) report(error);
+        },
+      });
+      // No OpusHead description: this stream is raw Opus packets, not Ogg.
+      try {
+        opus.configure(OPUS_CONFIG);
+      } catch (error) {
+        if (opus.state !== "closed") opus.close();
+        throw error;
+      }
+      return opus;
+    }
+    decoder = createDecoder();
     const stream = await browser.microphone();
     if (closed) {
       for (const track of stream.getTracks()) track.stop();
@@ -310,13 +347,25 @@ export async function openClaudeMedia(
     silent.gain.value = 0;
     mic.connect(script).connect(silent).connect(context.destination);
     script.onaudioprocess = ({ inputBuffer }) => {
-      if (!closed && captureEnabled && sink && !sending) {
+      if (closed) return;
+      if (bargeIn) {
+        const input = inputBuffer.getChannelData(0);
+        let energy = 0;
+        for (const sample of input) energy += sample * sample;
+        loudFrames = energy > input.length * BARGE_IN_RMS ** 2 ? loudFrames + input.length : 0;
+        if (loudFrames >= context.sampleRate * BARGE_IN_SECONDS) {
+          const interrupt = bargeIn;
+          bargeIn = undefined;
+          loudFrames = 0;
+          updateTrack();
+          interrupt();
+        }
+      } else if (captureEnabled && sink && !sending) {
         capture.push(inputBuffer.getChannelData(0), context.sampleRate, send);
       } else {
         capture.reset();
       }
     };
-    const opus = decoder;
     return {
       source,
       setSink(next) {
@@ -328,10 +377,19 @@ export async function openClaudeMedia(
         if (closed || captureEnabled === enabled) return;
         captureEnabled = enabled;
         capture.reset();
-        for (const track of stream.getAudioTracks()) track.enabled = enabled;
+        updateTrack();
+      },
+      setBargeIn(listener) {
+        if (closed || listener === bargeIn) return;
+        bargeIn = listener;
+        loudFrames = 0;
+        capture.reset();
+        updateTrack();
       },
       playOpus(packetBase64) {
         if (closed) return;
+        const opus = decoder ?? createDecoder();
+        decoder = opus;
         if (opus.decodeQueueSize >= MAX_DECODE_QUEUE) throw new Error("Claude voice decode queue is full");
         if (packetBase64.length > Math.ceil(MAX_OPUS_BYTES / 3) * 4) throw new Error("Claude Opus packet is too large");
         const bytes = Uint8Array.from(atob(packetBase64), (char) => char.charCodeAt(0));
@@ -340,15 +398,19 @@ export async function openClaudeMedia(
         timestamp += duration;
       },
       async finishPlayback() {
-        if (closed) return;
+        if (closed || !decoder) return;
+        const generation = playbackGeneration;
         try {
-          await opus.flush();
+          await decoder.flush();
         } catch (error) {
-          if (!closed) throw error;
+          if (!closed && generation === playbackGeneration) throw error;
           return;
         }
-        if (playing.size > 0) await new Promise<void>((resolve) => drainWaiters.add(resolve));
+        if (generation === playbackGeneration && playing.size > 0) {
+          await new Promise<void>((resolve) => drainWaiters.add(resolve));
+        }
       },
+      stopPlayback,
       close,
     };
   } catch (error) {

@@ -478,12 +478,12 @@ export class LiveClient {
     const session = this.#ownSession(local.threadId);
     if (session !== undefined) {
       this.#seen = true;
-      this.#link?.setPhase?.(session.phase);
+      this.#link?.setSession?.(session);
     } else if (this.#seen) {
       this.#close();
       this.#set(IDLE);
     } else {
-      this.#link?.setPhase?.(null);
+      this.#link?.setSession?.(null);
     }
   }
 

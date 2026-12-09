@@ -1,4 +1,4 @@
-/** Claude's half-duplex media adapter for the existing live window (UI-1300); it never negotiates a peer. */
+/** Claude media adapter for the live window (UI-1300, UI-1302): owner-scoped Dictate, playback and barge-in. */
 
 import { callUser, daemonMessage, type OmfpHost } from "omfp/sdk";
 import type { LivePhase } from "../types.ts";
@@ -30,19 +30,28 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
       const media = await open({ signal, onError });
       let closed = false;
       let capture = false;
+      let captureGeneration = 0;
+      let playbackGeneration = 0;
       let muted = false;
       let finishing = false;
       let playing = false;
+      let acknowledging = false;
+      let interrupting = false;
+      let dictationReady = false;
       let phase: LivePhase | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let finish: (() => Promise<void>) | undefined;
+      let interrupt: (() => void) | undefined;
       const active = () => !closed && !signal.aborted;
       const updateCapture = () => {
-        const enabled = active() && phase === "listening" && !muted && !finishing && !playing;
+        const input = active() && phase !== null && phase !== "muted" && !muted && !finishing && !interrupting;
+        const enabled = input && dictationReady && phase !== "speaking" && !playing && !acknowledging;
         if (enabled !== capture) {
           capture = enabled;
+          captureGeneration++;
           media.setCaptureEnabled(enabled);
         }
+        media.setBargeIn(input && playing ? interrupt : undefined);
       };
       const fail = (error: unknown) => {
         if (active()) {
@@ -60,11 +69,12 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
           }
           media.setSink(async (audio) => {
             if (active() && capture) {
+              const generation = captureGeneration;
               try {
                 await callUser(host, "live.claude.audio", { ...target, audio });
               } catch (error) {
                 // A phase change or stop can discard an already in-flight frame.
-                if (capture) {
+                if (capture && generation === captureGeneration) {
                   fail(error);
                 }
               }
@@ -75,6 +85,7 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
               return;
             }
             finishing = true;
+            dictationReady = false;
             updateCapture();
             try {
               await callUser(host, "live.claude.finish", target);
@@ -83,44 +94,73 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
               updateCapture();
             }
           };
+          let pendingPoll: Promise<{ events: PlaybackEvent[] }> | undefined;
           const poll = async () => {
+            const generation = playbackGeneration;
+            const current = () => active() && generation === playbackGeneration;
             try {
-              const { events } = await callUser<{ events: PlaybackEvent[] }>(host, "live.claude.playback", target);
+              pendingPoll = callUser<{ events: PlaybackEvent[] }>(host, "live.claude.playback", target);
+              const { events } = await pendingPoll.finally(() => {
+                pendingPoll = undefined;
+              });
               for (const event of events) {
-                if (!active()) {
-                  return;
-                }
-                playing = true;
-                updateCapture();
+                if (!current()) return;
                 if (event.type === "audio") {
-                  await media.playOpus(event.audio);
+                  playing = true;
+                  updateCapture();
+                  media.playOpus(event.audio);
                 } else {
                   await media.finishPlayback();
-                  if (!active()) {
-                    return;
-                  }
-                  await callUser(host, "live.claude.played", target);
+                  if (!current()) return;
+                  // Disarm before acknowledging: the daemon can start a different reply as soon as it sees the ack.
                   playing = false;
+                  acknowledging = true;
+                  updateCapture();
+                  await callUser(host, "live.claude.played", target);
+                  acknowledging = false;
                   updateCapture();
                 }
               }
-              if (active()) {
+              if (current()) {
                 timer = setTimeout(() => void poll(), events.length === 0 ? PLAYBACK_POLL_MS : 0);
               }
             } catch (error) {
-              fail(error);
+              if (current()) fail(error);
             }
+          };
+          interrupt = () => {
+            if (!active() || muted || !playing || interrupting) return;
+            playbackGeneration++;
+            interrupting = true;
+            playing = false;
+            dictationReady = false;
+            clearTimeout(timer);
+            updateCapture();
+            media.stopPlayback();
+            void (async () => {
+              // A poll consumes packets on the daemon. Retire it before cancelling speech, so it cannot consume
+              // the next reply; local sound and decoding have already stopped. Never wait for the old audio drain.
+              if (pendingPoll) await pendingPoll.catch(() => undefined);
+              if (!active()) return;
+              await callUser(host, "live.claude.interrupt", target);
+              if (!active()) return;
+              interrupting = false;
+              updateCapture();
+              void poll();
+            })().catch(fail);
           };
           onReady();
           void poll();
         },
         setMuted(next) {
-          if (muted !== next) phase = null;
+          // Resume uploads only after the daemon reports readiness again. The local-only detector may resume earlier.
+          if (muted !== next) dictationReady = false;
           muted = next;
           updateCapture();
         },
-        setPhase(next) {
-          phase = next;
+        setSession(session) {
+          phase = session?.phase ?? null;
+          dictationReady = session?.dictationReady === true;
           updateCapture();
         },
         async finish() {

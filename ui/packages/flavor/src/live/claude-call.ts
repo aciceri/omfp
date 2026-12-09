@@ -1,4 +1,4 @@
-/** One Claude speech session: turn coordination, optional routing, thread prompts and speech (DMN-1603, DMN-1606, DMN-1612, DMN-1617). */
+/** One Claude speech session: Dictate, routing, bound progress, and interruptible playback (DMN-1603, DMN-1606, DMN-1612, DMN-1617, DMN-1620, DMN-1621). */
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
 import type { LiveLine, LiveOwner, LiveSession } from "./types.ts";
@@ -67,6 +67,7 @@ type Options = {
   settled: boolean;
   router?: Pick<VoiceRouterDeps, "stream" | "search">;
   prompt(text: string): Promise<{ agentInvoked: boolean }>;
+  revise?: NonNullable<VoiceRouterDeps["revise"]>;
   changed(): void;
   ended(error?: string): void;
   schedulePoll?(poll: () => Promise<void>): () => void;
@@ -82,6 +83,13 @@ type Dictation = {
   deadline?: number;
 };
 
+type Delegation = {
+  utterance: string;
+  matched: boolean;
+  latest?: string;
+  revisions: { text: string }[];
+};
+
 export class ClaudeCall {
   readonly owner: LiveOwner;
   readonly #options: Options;
@@ -89,6 +97,8 @@ export class ClaudeCall {
   readonly #speech: string[] = [];
   readonly #audio: ClaudePlayback[] = [];
   #phase: LiveSession["phase"] = "connecting";
+  #dictationReady = false;
+  #threadActivity = 0;
   #muted = false;
   #stopped = false;
   #busy: boolean;
@@ -101,7 +111,7 @@ export class ClaudeCall {
   #awaitingPrompt = false;
   #routing: AbortController | undefined;
   #wakeSpeech: (() => void) | undefined;
-  #threadSpeech: { utterance: string; matched: boolean } | undefined;
+  #threadSpeech: Delegation | undefined;
 
   constructor(options: Options) {
     this.#options = options;
@@ -114,6 +124,7 @@ export class ClaudeCall {
       owner: this.owner,
       backend: "claude",
       phase: this.#phase,
+      dictationReady: this.#dictationReady,
       transcript: this.#lines.slice(),
       context_end: this.#options.contextEnd,
     };
@@ -127,7 +138,7 @@ export class ClaudeCall {
 
   async audio(audio: string): Promise<void> {
     const stt = this.#dictation;
-    if (!stt || stt.deadline !== undefined || this.#phase !== "listening") return;
+    if (!stt || !this.#dictationReady) return;
     try {
       await this.#request({ op: "stt-audio", id: stt.id, audio });
       if (this.#dictation !== stt || stt.deadline !== undefined) return;
@@ -149,37 +160,57 @@ export class ClaudeCall {
     await this.#advance();
   }
 
-  /** `agent_settled` can follow a tool that queued speech; mic stays paused until the playback ack. */
   settled(settled: boolean): void {
-    if (!settled) this.#sawAgentRun = true;
+    if (settled && this.#awaitingPrompt && !this.#sawAgentRun) return;
+    if (settled) this.#threadSpeech = undefined;
     else {
-      this.#threadSpeech = undefined;
-      if (this.#awaitingPrompt && !this.#sawAgentRun) return;
+      this.#sawAgentRun = true;
+      this.#threadActivity++;
     }
     this.#busy = !settled;
-    if (!settled) this.#cancelDictation();
     void this.#advance().catch((error: unknown) => this.fail(error));
   }
 
-  /** Only the first input after a delegation can bind explicit progress to this call. */
+  #matchedWork(): Delegation | undefined {
+    return this.#busy && this.#sawAgentRun && this.#threadSpeech?.matched ? this.#threadSpeech : undefined;
+  }
+
+  /** Only the delegated input and its own subsequent steer messages belong to the call. */
   threadInput(text: string | undefined): void {
+    this.#threadActivity++;
     const turn = this.#threadSpeech;
     if (!turn) return;
     if (!turn.matched && text === turn.utterance) turn.matched = true;
+    else if (turn.matched && turn.revisions[0]?.text === text && text !== undefined) turn.revisions.shift();
     else this.#threadSpeech = undefined;
+    void this.#advance().catch((error: unknown) => this.fail(error));
   }
 
   speakFromThread(text: string): boolean {
-    if (this.#options.router && (!this.#threadSpeech?.matched || !this.#sawAgentRun)) return false;
-    return this.speak(text);
+    const speech = claudeSpeechText(text);
+    if (speech === undefined) return false;
+    if (this.#options.router) {
+      const turn = this.#matchedWork();
+      if (!turn) return false;
+      turn.latest = speech;
+    }
+    return this.speak(speech);
   }
 
   speak(text: string): boolean {
     if (this.#stopped || this.#speech.length >= MAX_QUEUE) return false;
     this.#speech.push(text);
-    this.#cancelDictation();
     void this.#advance().catch((error: unknown) => this.fail(error));
     return true;
+  }
+
+  /** Drop audio and an in-flight voice reply; never cancel work already admitted to the thread. */
+  interrupt(): void {
+    if (this.#stopped) return;
+    this.#routing?.abort();
+    this.#routing = undefined;
+    this.#clearPlayback();
+    void this.#advance().catch((error: unknown) => this.fail(error));
   }
 
   playback(): ClaudePlayback[] {
@@ -206,12 +237,28 @@ export class ClaudeCall {
     this.#threadSpeech = undefined;
     this.#cancelPoll?.();
     this.#cancelDictation();
+    this.#clearPlayback();
+    this.#options.ended(error);
+  }
+
+  #clearPlayback(): void {
     const tts = this.#tts;
     this.#tts = undefined;
-    if (tts) void this.#request({ op: "tts-cancel", id: tts.id }).catch(() => undefined);
+    this.#waitingForPlayback = 0;
     this.#speech.length = 0;
     this.#audio.length = 0;
-    this.#options.ended(error);
+    if (tts) {
+      this.#removeLine(tts.line);
+      void this.#request({ op: "tts-cancel", id: tts.id }).catch(() => undefined);
+      if (!this.#stopped) this.#options.changed();
+    }
+  }
+
+  // Dictate and synthesis may coexist: dropping a provisional line must preserve the other's index.
+  #removeLine(index: number): void {
+    this.#lines.splice(index, 1);
+    if (this.#dictation?.line !== undefined && this.#dictation.line > index) this.#dictation.line--;
+    if (this.#tts && this.#tts.line > index) this.#tts.line--;
   }
 
   async #request(request: ClaudeWireRequest): Promise<ClaudeWireEvent[]> {
@@ -220,39 +267,63 @@ export class ClaudeCall {
     return events;
   }
 
-  #setPhase(phase: LiveSession["phase"]): void {
-    if (this.#phase === phase) return;
+  #refresh(): void {
+    const stt = this.#dictation;
+    const ready =
+      !this.#stopped && !this.#muted && stt !== undefined && stt.opensBy === undefined && stt.deadline === undefined;
+    const phase =
+      this.#tts || this.#waitingForPlayback !== 0
+        ? "speaking"
+        : this.#muted
+          ? "muted"
+          : ready
+            ? "listening"
+            : stt?.opensBy !== undefined
+              ? "connecting"
+              : "working";
+    if (phase === this.#phase && ready === this.#dictationReady) return;
     this.#phase = phase;
+    this.#dictationReady = ready;
     this.#options.changed();
   }
 
   async #advance(): Promise<void> {
-    if (this.#stopped || this.#tts || this.#waitingForPlayback !== 0) return;
+    if (this.#stopped) return;
+    const hasSpeech = this.#tts !== undefined || this.#waitingForPlayback !== 0 || this.#speech.length > 0;
+    const canListen = !this.#muted && (this.#matchedWork() || (!this.#busy && !this.#routing && !hasSpeech));
+    if (!canListen && (this.#muted || this.#busy || hasSpeech)) this.#cancelDictation();
+    const speech = this.#startSpeech();
+    const dictate = canListen && !this.#dictation ? this.#openDictation() : undefined;
+    this.#refresh();
+    await Promise.all([speech, dictate]);
+  }
+
+  async #startSpeech(): Promise<void> {
+    if (this.#tts || this.#waitingForPlayback !== 0) return;
     const text = this.#speech.shift();
-    if (text !== undefined) {
-      this.#wakeSpeech?.();
-      this.#cancelDictation();
-      const id = crypto.randomUUID();
-      const line = this.#lines.push({ role: "assistant", text, final: false, turn: ++this.#turns }) - 1;
-      this.#tts = { id, deadline: Date.now() + STREAM_MS, line };
-      this.#setPhase("speaking");
+    if (text === undefined) return;
+    this.#wakeSpeech?.();
+    const id = crypto.randomUUID();
+    const line = this.#lines.push({ role: "assistant", text, final: false, turn: ++this.#turns }) - 1;
+    this.#tts = { id, deadline: Date.now() + STREAM_MS, line };
+    this.#options.changed();
+    try {
       await this.#request({ op: "tts-open", id, orgId: this.#options.orgId, chatId: this.#options.chatId });
       if (this.#tts?.id !== id) return;
       await this.#request({ op: "tts-text", id, text });
       if (this.#tts?.id === id) await this.#request({ op: "tts-finish", id });
-      return;
+    } catch (error) {
+      if (this.#tts?.id === id) throw error;
     }
-    if (this.#muted || this.#busy || this.#routing) {
-      this.#setPhase(this.#muted ? "muted" : "working");
-      return;
-    }
-    if (this.#dictation) return;
+  }
+
+  async #openDictation(): Promise<void> {
     const id = crypto.randomUUID();
     const turn = createClaudeTurn({
       closeStream: () => {
         if (this.#dictation?.id !== id) return;
         this.#dictation.deadline = Date.now() + STREAM_MS;
-        this.#setPhase("working");
+        this.#refresh();
         void this.#request({ op: "stt-finish", id }).catch((error: unknown) => {
           if (this.#dictation?.id === id) this.fail(error);
         });
@@ -260,8 +331,11 @@ export class ClaudeCall {
       onOutcome: (outcome) => this.#outcome(id, outcome),
     });
     this.#dictation = { id, turn, opensBy: Date.now() + STREAM_MS, quiet: 0, hasText: false };
-    this.#setPhase("connecting");
-    await this.#request({ op: "stt-open", id, orgId: this.#options.orgId, chatId: this.#options.chatId });
+    try {
+      await this.#request({ op: "stt-open", id, orgId: this.#options.orgId, chatId: this.#options.chatId });
+    } catch (error) {
+      if (this.#dictation?.id === id) throw error;
+    }
   }
 
   #cancelDictation(): void {
@@ -275,11 +349,12 @@ export class ClaudeCall {
     const stt = this.#dictation;
     if (!stt || stt.id !== id) return;
     this.#dictation = undefined;
+    if (!this.#stopped) this.#refresh();
     const text = outcome.kind === "transcript" ? spokenPrompt(outcome.text) : undefined;
     if (stt.line !== undefined) {
       const line = this.#lines[stt.line];
       if (line && text !== undefined) this.#lines[stt.line] = { ...line, text, final: true };
-      else this.#lines.splice(stt.line, 1);
+      else this.#removeLine(stt.line);
       this.#options.changed();
     }
     if (this.#stopped || outcome.kind === "cancelled") return;
@@ -301,8 +376,17 @@ export class ClaudeCall {
   }
 
   async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search">): Promise<void> {
+    this.#routing?.abort();
     const controller = new AbortController();
     this.#routing = controller;
+    const working = this.#matchedWork();
+    const activity = this.#threadActivity;
+    const canDelegate = () => !this.#busy && !this.#awaitingPrompt && this.#threadActivity === activity;
+    const requireWork = () => {
+      if (!working || this.#matchedWork() !== working) throw new Error("No matching voice work is active.");
+      return working;
+    };
+    const revise = this.#options.revise;
     try {
       await routeVoiceTurn(
         text,
@@ -310,28 +394,52 @@ export class ClaudeCall {
           stream: (request, signal) => router.stream(request, signal),
           ...(router.search ? { search: router.search.bind(router) } : {}),
           speak: (sentence, signal) => this.#queueSpeech(sentence, signal),
-          delegate: async (_utterance, signal) => {
+          status: () => requireWork().latest,
+          ...(revise === undefined
+            ? {}
+            : {
+                revise: async (utterance, signal) => {
+                  signal.throwIfAborted();
+                  const turn = requireWork();
+                  if (turn.revisions.length >= MAX_QUEUE) throw new Error("Too many revisions are pending.");
+                  const revision = { text: utterance };
+                  turn.revisions.push(revision);
+                  try {
+                    await revise(utterance, signal);
+                  } catch (error) {
+                    const index = turn.revisions.indexOf(revision);
+                    if (index >= 0) turn.revisions.splice(index, 1);
+                    throw error;
+                  }
+                },
+              }),
+          canDelegate,
+          delegate: async (utterance, signal) => {
             signal.throwIfAborted();
-            if (this.#busy || this.#awaitingPrompt) throw new Error("The thread is already working.");
-            // Prompt admission is not owned by the call. A matching input event can arrive before the RPC reply.
-            this.#threadSpeech = { utterance: text, matched: false };
+            if (!canDelegate()) throw new Error("The thread is already working.");
+            // A matching input can arrive before admission returns; the admitted prompt outlives the voice router.
+            this.#threadSpeech = { utterance, matched: false, revisions: [] };
             try {
-              await this.#prompt(text);
+              await this.#prompt(utterance);
             } catch (error) {
               this.#threadSpeech = undefined;
               this.#awaitingPrompt = false;
               if (!this.#sawAgentRun) this.#busy = false;
+              void this.#advance().catch((failure: unknown) => this.fail(failure));
               throw error;
             }
           },
         },
         controller.signal,
+        working ? { working: true } : this.#busy ? { busy: true } : {},
       );
     } catch {
       if (!controller.signal.aborted) await this.#queueSpeech("I couldn't route that request.", controller.signal);
     } finally {
-      this.#routing = undefined;
-      await this.#advance();
+      if (this.#routing === controller) {
+        this.#routing = undefined;
+        await this.#advance();
+      }
     }
   }
 
@@ -383,7 +491,7 @@ export class ClaudeCall {
         if (this.#dictation !== stt) break;
         if (event.type === "open") {
           delete stt.opensBy;
-          if (stt.deadline === undefined) this.#setPhase("listening");
+          this.#refresh();
         } else if (event.type === "transcript") {
           stt.turn.transcriptText(event.text);
           if (stt.line === undefined) {
@@ -403,7 +511,10 @@ export class ClaudeCall {
     }
     if (tts && this.#tts === tts) {
       if (Date.now() > tts.deadline) throw new Error("Claude did not finish speaking.");
-      const events = await this.#request({ op: "poll", id: tts.id });
+      const events = await this.#request({ op: "poll", id: tts.id }).catch((error: unknown) => {
+        if (this.#tts === tts) throw error;
+        return [];
+      });
       if (this.#tts !== tts) return;
       for (const event of events) {
         if (event.type === "audio") this.#audio.push(event);

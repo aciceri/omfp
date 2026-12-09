@@ -2,8 +2,7 @@
 export const text = {
   start: "Start live voice",
   end: "End live voice",
-  /** `:live`. */
-  toggle: "Start or end live voice (:live)",
+  cancelStart: "Cancel live voice setup",
   panel: "Live voice",
   level: "Voice level",
   transcript: "Voice transcript",

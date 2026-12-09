@@ -66,6 +66,9 @@ The `layout` part provides the `omfp:views` and `omfp:areas` widget modules for 
 of `widgets`. A slot set to `false` draws nothing. An init that uses one of these references without the flavor
 can load `layoutPlugin` or declare its own widget under that name. The core still provides the threads column.
 
+While your live call is running, the mic button, `:live`, and `:mute` mute or unmute the microphone without closing
+the call. Use **End** or Escape with the live panel focused to hang up.
+
 ## Experimental Claude live voice
 
 In the **user** init, pass the `claude` options to the flavor to use Claude Dictate and Read Aloud instead of Codex

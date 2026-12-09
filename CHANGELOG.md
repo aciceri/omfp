@@ -26,6 +26,7 @@ The version's section is also the source of the GitHub release notes.
 - When browser sign-in finishes before a pasted code is needed, the paste prompt closes without cancelling sign-in.
 - Generated thread titles now count toward the thread's model usage, including after reopening the session. Forking
   at a tool call keeps its results even if a title's usage was recorded while the tool was running.
+- During a live call, the microphone toggle (`:live`) mutes or resumes the existing call instead of ending it.
 
 - Claude live playback can stop sooner on a brief voiced onset while still ignoring isolated loud transients.
 - Claude voice can resume a work summary after brief unrecognized microphone noise, and status replies no longer

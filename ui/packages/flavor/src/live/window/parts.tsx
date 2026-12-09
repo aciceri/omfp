@@ -5,6 +5,7 @@
  * buttons for touch screens without keys. The owner window's panel replaces its composer (UI-1078, UI-1309).
  * Claude's panel can fill the chat or share it with the thread, shows its full retained transcript (UI-1311),
  * shades its local playback estimate (UI-1312), and marks its active lookup or delegation (UI-1308).
+ * During a running call, the :live command toggles the microphone just like the panel's mic (UI-1315).
  * The draft thread's mic makes the thread and starts its call
  * at once (UI-023). This window's call lives in
  * the {@link LiveClient}.
@@ -158,7 +159,15 @@ function LiveVoicePanel({
   const Panel = backend === "claude" ? ClaudeCallPanel : LivePanel;
   return (
     <>
-      <ToggleCommand run={() => live.endThread(threadId)} />
+      <ToggleCommand
+        starting={snapshot.local.kind === "starting"}
+        run={() => {
+          // Read the current state: the command may run again before the panel re-renders.
+          const local = live.getSnapshot().local;
+          if (local.kind === "running" && local.threadId === threadId) live.toggleMute();
+          else if (local.kind === "starting" && local.threadId === threadId) live.end();
+        }}
+      />
       <Panel
         key={threadId}
         {...common}
@@ -246,14 +255,14 @@ function VoiceActivity({ kind }: { kind: "search" | "delegation" | undefined }) 
 }
 
 /** `:live` (`live.toggle`). */
-function ToggleCommand({ run }: { run: () => void }) {
-  useCommand({ id: "live.toggle", title: text.toggle, aliases: ["live"], run });
+function ToggleCommand({ run, starting }: { run: () => void; starting: boolean }) {
+  useCommand({ id: "live.toggle", title: starting ? text.cancelStart : text.muteCommand, aliases: ["live"], run });
   return null;
 }
 
 /**
- * The composer's mic button (UI-180): starts a call, ends the running one, or says why it cannot start. It registers
- * `:live` (`live.toggle`), which does the same from the keyboard, the Commands sheet and `/live`.
+ * The composer's mic button (UI-180): starts a call, ends a call in another window, or says why it cannot start.
+ * While the owner panel replaces this composer, the panel provides `:live` itself.
  */
 function MicButton({ live, threadId }: { live: LiveClient; threadId: string }) {
   useFollow(live, threadId);
@@ -324,7 +333,12 @@ function MicIconButton({
       onStart();
     }
   };
-  useCommand({ id: "live.toggle", title: text.toggle, aliases: ["live"], run: toggle });
+  useCommand({
+    id: "live.toggle",
+    title: button.kind === "end" ? text.end : text.start,
+    aliases: ["live"],
+    run: toggle,
+  });
   if (button.kind === "end") {
     return (
       <IconButton

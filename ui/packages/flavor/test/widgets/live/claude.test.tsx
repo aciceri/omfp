@@ -162,6 +162,7 @@ function setup() {
     laterPoll,
     commands,
     searchChat: () => act(() => void base.host.commands.run("nav.search")),
+    toggleLive: () => act(async () => void (await base.host.commands.run("live.toggle"))),
     client,
   };
 }
@@ -356,6 +357,46 @@ test("the Claude activity label distinguishes searches and delegation, then clea
     ui.state({ session, error: null });
     expect(screen.getByRole("status", { name: "Voice activity" }).textContent).toBe("");
     expect(screen.getByTestId("live-panel").getAttribute("data-status")).toBe("working");
+  } finally {
+    ui.dispose();
+  }
+});
+
+// spec: UI-1315
+test.each(["live command", "microphone button"])("%s mutes and resumes the same live voice call", async (control) => {
+  const ui = setup();
+  const toggle = () =>
+    control === "live command" ? ui.toggleLive() : act(async () => fireEvent.click(screen.getByTestId("live-mute")));
+  try {
+    if (control === "live command") await ui.toggleLive();
+    else await act(async () => fireEvent.click(screen.getByTestId("live-mic")));
+    const line = { role: "user", turn: 1, text: "Keep this voice conversation", final: true } as const;
+    ui.phase("listening", [line]);
+    expect(ui.capture()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Split voice panel" }));
+    await toggle();
+    ui.phase("muted", [line]);
+    expect(screen.getByTestId("live-panel").getAttribute("data-status")).toBe("muted");
+    expect(screen.getByTestId("live-panel").getAttribute("data-size")).toBe("split");
+    expect(screen.getByTestId("live-panel").textContent).toContain(line.text);
+    expect(ui.capture()).toBe(false);
+    expect(screen.getByRole("button", { name: "Mute", pressed: true })).toBeTruthy();
+
+    await toggle();
+    expect(ui.capture()).toBe(false);
+    ui.phase("listening", [line]);
+    expect(ui.capture()).toBe(true);
+    expect(ui.params("live.mute")).toEqual([
+      { threadId: "t1", muted: true },
+      { threadId: "t1", muted: false },
+    ]);
+    expect(ui.params("live.claude.connect")).toEqual([{ threadId: "t1" }]);
+    expect(ui.params("live.stop")).toEqual([]);
+    expect(ui.ops).not.toContain("close");
+
+    await act(async () => fireEvent.click(screen.getByTestId("live-end")));
+    expect(ui.params("live.stop")).toEqual([{ threadId: "t1" }]);
+    expect(ui.ops).toContain("close");
   } finally {
     ui.dispose();
   }

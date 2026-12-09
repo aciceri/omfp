@@ -1,4 +1,4 @@
-/** One Claude speech session: Dictate, routing, bound progress, and interruptible playback (DMN-1603, DMN-1606, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627, DMN-1630). */
+/** One Claude speech session: Dictate, routing, bound progress, and interruptible playback (DMN-1603, DMN-1606, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627, DMN-1630, DMN-1634). */
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
 import type { LiveLine, LiveOwner, LiveSession } from "./types.ts";
@@ -99,7 +99,9 @@ function dictationTiming(stt: Dictation, now = performance.now()) {
 }
 
 // Router chunks are bounded by its answer budget. Standalone speech always has one chunk.
-type Speech = { chunks: string[]; complete: boolean };
+type Speech = { chunks: string[]; complete: boolean; route?: AbortController };
+
+type WarmSynthesis = { id: string; route: AbortController; startedAt: number; ready: boolean };
 
 type Synthesis = {
   id: string;
@@ -110,6 +112,8 @@ type Synthesis = {
   sentFirst: boolean;
   finished: boolean;
   startedAt?: number;
+  firstTextAt?: number;
+  warmReady?: boolean;
 };
 
 type Delegation = {
@@ -136,6 +140,7 @@ export class ClaudeCall {
   #busy: boolean;
   #dictation?: Dictation | undefined;
   #tts?: Synthesis | undefined;
+  #warm?: WarmSynthesis | undefined;
   #waitingForPlayback = 0;
   #cancelPoll?: (() => void) | undefined;
   #turns = 0;
@@ -281,6 +286,7 @@ export class ClaudeCall {
   }
 
   #clearPlayback(): void {
+    this.#cancelWarm();
     const tts = this.#tts;
     this.#tts = undefined;
     this.#waitingForPlayback = 0;
@@ -301,9 +307,47 @@ export class ClaudeCall {
   }
 
   async #request(request: ClaudeWireRequest): Promise<ClaudeWireEvent[]> {
+    return this.#wireRequest(request);
+  }
+
+  #wireRequest(request: ClaudeWireRequest): ClaudeWireEvent[] {
     const { events } = this.#options.wire.request(request);
     for (const event of events) if (event.type === "error") throw new Error(event.message);
     return events;
+  }
+
+  #openWarm(route: AbortController): void {
+    const warm = { id: crypto.randomUUID(), route, startedAt: performance.now(), ready: false };
+    this.#warm = warm;
+    try {
+      // This only starts the handshake. Track the ID before issuing open so stop can cancel it while connecting.
+      this.#wireRequest({ op: "tts-open", id: warm.id, orgId: this.#options.orgId });
+    } catch {
+      this.#cancelWarm(route);
+    }
+  }
+
+  #cancelWarm(route?: AbortController): void {
+    const warm = this.#warm;
+    if (!warm || (route && warm.route !== route)) return;
+    this.#warm = undefined;
+    void this.#request({ op: "tts-cancel", id: warm.id }).catch(() => undefined);
+  }
+
+  #pollWarm(): void {
+    const warm = this.#warm;
+    if (!warm) return;
+    try {
+      for (const event of this.#wireRequest({ op: "poll", id: warm.id })) {
+        if (event.type !== "open") {
+          this.#cancelWarm(warm.route);
+          return;
+        }
+        warm.ready = true;
+      }
+    } catch {
+      this.#cancelWarm(warm.route);
+    }
   }
 
   #refresh(): void {
@@ -360,14 +404,29 @@ export class ClaudeCall {
     }
     if (tts.sending || tts.finished) return;
     tts.sending = true;
-    const { id, speech } = tts;
+    const { speech } = tts;
     try {
       if (opening) {
         this.#options.changed();
         if (this.#tts !== tts) return;
-        tts.startedAt = performance.now();
-        await this.#request({ op: "tts-open", id, orgId: this.#options.orgId });
+        if (this.#warm && this.#warm.route === speech.route) {
+          // Check for a known failure immediately before the first text. An in-progress handshake is fine:
+          // the wire buffers frames. There is no await between this check and the first text request.
+          this.#pollWarm();
+          const warm = this.#warm;
+          if (warm && warm.route === speech.route) {
+            this.#warm = undefined;
+            tts.id = warm.id;
+            tts.startedAt = warm.startedAt;
+            tts.warmReady = warm.ready;
+          }
+        }
+        if (tts.startedAt === undefined) {
+          tts.startedAt = performance.now();
+          await this.#request({ op: "tts-open", id: tts.id, orgId: this.#options.orgId });
+        }
       }
+      const { id } = tts;
       while (this.#tts === tts) {
         const chunk = speech.chunks.shift();
         if (chunk === undefined) {
@@ -384,8 +443,11 @@ export class ClaudeCall {
           if (line) this.#lines[tts.line] = { ...line, text: line.text + text };
           this.#options.changed();
         }
+        if (this.#tts !== tts) break;
+        tts.firstTextAt ??= performance.now();
         tts.sentFirst = true;
-        if (this.#tts === tts) await this.#request({ op: "tts-text", id, text });
+        // Never retry after a text request: a failure does not prove that the provider received nothing.
+        await this.#request({ op: "tts-text", id, text });
       }
     } catch (error) {
       if (this.#tts === tts) throw error;
@@ -467,6 +529,7 @@ export class ClaudeCall {
     router: Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer">,
   ): Promise<void> {
     this.#routing?.abort();
+    this.#cancelWarm();
     const controller = new AbortController();
     this.#routing = controller;
     const conversation = recentVoiceConversation(this.#conversation);
@@ -481,6 +544,7 @@ export class ClaudeCall {
     const revise = this.#options.revise;
     let reply: Speech | undefined;
     try {
+      this.#openWarm(controller);
       const routed = await routeVoiceTurn(
         text,
         {
@@ -492,10 +556,12 @@ export class ClaudeCall {
           },
           rememberLookup: (lookup) => this.#conversation.push(lookup),
           speak: (sentence, signal, kind) => {
-            if (kind === "standalone") return this.#queueSpeech({ chunks: [sentence], complete: true }, signal);
+            if (kind === "standalone") {
+              return this.#queueSpeech({ chunks: [sentence], complete: true, route: controller }, signal);
+            }
             signal.throwIfAborted();
             if (!reply) {
-              reply = { chunks: [sentence], complete: false };
+              reply = { chunks: [sentence], complete: false, route: controller };
               return this.#queueSpeech(reply, signal);
             }
             reply.chunks.push(sentence);
@@ -548,6 +614,7 @@ export class ClaudeCall {
         () => true,
         () => false,
       );
+      if (!routed) this.#cancelWarm(controller);
       if (reply) {
         reply.complete = true;
         void this.#advance().catch((error: unknown) => this.fail(error));
@@ -561,6 +628,7 @@ export class ClaudeCall {
         });
       }
     } finally {
+      this.#cancelWarm(controller);
       if (this.#routing === controller) {
         this.#routing = undefined;
         await this.#advance();
@@ -603,6 +671,7 @@ export class ClaudeCall {
   }
 
   async #poll(): Promise<void> {
+    this.#pollWarm();
     const stt = this.#dictation;
     const tts = this.#tts;
     if (stt) {
@@ -651,9 +720,13 @@ export class ClaudeCall {
       if (this.#tts !== tts) return;
       for (const event of events) {
         if (event.type === "audio") {
-          if (tts.startedAt !== undefined) {
+          if (tts.startedAt !== undefined && tts.firstTextAt !== undefined) {
+            const now = performance.now();
             voiceDebug("tts-first-audio", {
-              ms: Math.round(performance.now() - tts.startedAt),
+              ms: Math.round(now - tts.startedAt),
+              firstTextToAudioMs: Math.round(now - tts.firstTextAt),
+              warm: tts.warmReady !== undefined,
+              ...(tts.warmReady === undefined ? {} : { readyBeforeText: tts.warmReady }),
               streamStillOpen: !tts.finished,
             });
             delete tts.startedAt;

@@ -105,10 +105,12 @@ function routedCall(
   stream: VoiceRouterDeps["stream"],
   revise?: VoiceRouterDeps["revise"],
   search?: VoiceRouterDeps["search"],
+  wireEvents?: (request: ClaudeWireRequest) => ClaudeWireEvent[] | undefined,
 ) {
   const requests: ClaudeWireRequest[] = [];
   const prompts: string[] = [];
   const ended: Array<string | undefined> = [];
+  const stopped = Promise.withResolvers<void>();
   const firstSpeech = Promise.withResolvers<void>();
   const secondSpeech = Promise.withResolvers<void>();
   let completedSpeech = 0;
@@ -116,7 +118,7 @@ function routedCall(
   const admitted = Promise.withResolvers<void>();
   const admitReply = Promise.withResolvers<{ agentInvoked: boolean }>();
   let tick: (() => Promise<void>) | undefined;
-  const streams = new Map<string, "stt" | "tts">();
+  const streams = new Map<string, "stt" | "tts" | "warm">();
   const namedSpeech = new Map<string, () => void>();
   let next: ClaudeWireEvent[] = [];
   const call = new ClaudeCall({
@@ -129,13 +131,18 @@ function routedCall(
           if (++completedSpeech === 1) firstSpeech.resolve();
           else secondSpeech.resolve();
         }
-        if (request.op === "tts-text") namedSpeech.get(request.text)?.();
-        if (request.op === "tts-open") streams.set(request.id, "tts");
+        if (request.op === "tts-text") {
+          streams.set(request.id, "tts");
+          namedSpeech.get(request.text)?.();
+        }
+        if (request.op === "tts-open") streams.set(request.id, "warm");
         if (request.op === "stt-open") {
           streams.set(request.id, "stt");
           if (requests.filter((item) => item.op === "stt-open").length > 1) listeningAgain.resolve();
         }
-        if (request.op !== "poll") return { events: [] };
+        const injected = wireEvents?.(request);
+        if (injected !== undefined) return { events: injected };
+        if (request.op !== "poll" || streams.get(request.id) === "warm") return { events: [] };
         const tts = streams.get(request.id) === "tts";
         const isSpeech = (event: ClaudeWireEvent) =>
           event.type === "audio" || (event.type === "end" && "audioSentMs" in event);
@@ -156,6 +163,7 @@ function routedCall(
     changed() {},
     ended(error) {
       ended.push(error);
+      stopped.resolve();
     },
     schedulePoll(poll) {
       tick = poll;
@@ -189,6 +197,7 @@ function routedCall(
     requests,
     prompts,
     ended,
+    stopped: stopped.promise,
     firstSpeech: firstSpeech.promise,
     secondSpeech: secondSpeech.promise,
     listeningAgain: listeningAgain.promise,
@@ -199,12 +208,14 @@ function routedCall(
   };
 }
 
-// spec: DMN-1627, DMN-1617, DMN-1626
-test("streams a direct reply through one synthesis socket and waits for playback before reopening Dictate", async () => {
+// spec: DMN-1627, DMN-1617, DMN-1626, DMN-1634
+test("preopens without sending text, then streams one reply on the same socket", async () => {
+  const startReply = Promise.withResolvers<void>();
   const finishRoute = Promise.withResolvers<void>();
   const received: string[] = [];
   const rig = routedCall(async function* (request) {
     received.push(request.utterance);
+    await startReply.promise;
     yield { type: "text", delta: "Here’s a quick answer." };
     yield { type: "text", delta: " Another sentence." };
     await finishRoute.promise;
@@ -213,11 +224,16 @@ test("streams a direct reply through one synthesis socket and waits for playback
   try {
     await rig.dictate("A quick question?");
     expect(rig.prompts).toEqual([]);
-    await rig.waitForSpeech(" Another sentence.");
     expect(received).toEqual(["A quick question?"]);
     const synthesis = () => rig.requests.filter((request) => request.op.startsWith("tts-"));
+    expect(synthesis().map(({ op }) => op)).toEqual(["tts-open"]);
+    expect(rig.call.session.phase).toBe("working");
+    expect(rig.call.session.dictationReady).toBe(false);
     const id = synthesis()[0]?.id;
     if (!id) throw new Error("synthesis did not start");
+    // No open event: the first text may already be buffered by the wire during the handshake.
+    startReply.resolve();
+    await rig.waitForSpeech(" Another sentence.");
     const beforeEof: ClaudeWireRequest[] = [
       { op: "tts-open", id, orgId: "org" },
       { op: "tts-text", id, text: "Here’s a quick answer." },
@@ -248,10 +264,106 @@ test("streams a direct reply through one synthesis socket and waits for playback
     for (const id of ids) expect(id).toMatch(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
     expect(rig.requests.find((request) => request.op === "tts-open")).not.toHaveProperty("chatId");
   } finally {
+    startReply.resolve();
     finishRoute.resolve();
     rig.call.stop();
   }
 });
+
+// spec: DMN-1634
+test("standalone speech does not wait for or consume a routing turn's unopened socket", async () => {
+  const release = Promise.withResolvers<void>();
+  const rig = routedCall(async function* () {
+    await release.promise;
+    yield { type: "text", delta: "Routed reply." };
+  });
+  try {
+    await rig.dictate("A dictated turn.");
+    const warm = rig.requests.find(({ op }) => op === "tts-open")?.id;
+    if (!warm) throw new Error("synthesis did not preopen");
+    expect(rig.call.speak("Independent progress report.")).toBe(true);
+    await rig.firstSpeech;
+    const report = rig.requests.find(({ op }) => op === "tts-text")?.id;
+    if (!report) throw new Error("standalone speech did not start");
+    expect(report).not.toBe(warm);
+    await rig.poll({ type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    await rig.call.played();
+    release.resolve();
+    await rig.secondSpeech;
+    expect(rig.requests.filter(({ op }) => op === "tts-text")).toEqual([
+      { op: "tts-text", id: report, text: "Independent progress report." },
+      { op: "tts-text", id: warm, text: "Routed reply." },
+    ]);
+  } finally {
+    release.resolve();
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1634
+test.each(["interrupt", "stop", "end", "fail"] as const)("cancels unused preopening on %s", async (exit) => {
+  const release = Promise.withResolvers<void>();
+  const rig = routedCall(async function* () {
+    await release.promise;
+    if (exit === "fail") throw new Error("Private provider failure details");
+    if (exit !== "end") yield { type: "text", delta: "Late reply." };
+  });
+  try {
+    await rig.dictate("A dictated turn.");
+    const id = rig.requests.find(({ op }) => op === "tts-open")?.id;
+    if (!id) throw new Error("synthesis did not preopen");
+    if (exit === "stop") rig.call.stop();
+    if (exit === "interrupt") rig.call.interrupt();
+    release.resolve();
+    if (exit === "fail") await rig.firstSpeech;
+    if (exit === "end" || exit === "interrupt") await rig.listeningAgain;
+    expect(rig.requests.filter((request) => request.id === id && request.op.startsWith("tts-"))).toEqual([
+      { op: "tts-open", id, orgId: "org" },
+      { op: "tts-cancel", id },
+    ]);
+    expect(rig.spoken()).toEqual(exit === "fail" ? ["I couldn't route that request."] : []);
+  } finally {
+    release.resolve();
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1634
+test.each(["tts-open", "poll", "tts-text"] as const)(
+  "preopening handles failure on %s without duplicate text",
+  async (failure) => {
+    let firstId: string | undefined;
+    const rig = routedCall(
+      async function* () {
+        yield { type: "text", delta: "Reply." };
+      },
+      undefined,
+      undefined,
+      (request) => {
+        if (request.op === "tts-open") firstId ??= request.id;
+        if (request.id === firstId && request.op === failure) return [{ type: "error", message: "Wire failed" }];
+        return undefined;
+      },
+    );
+    try {
+      await rig.dictate("A dictated turn.");
+      if (failure === "tts-text") {
+        await rig.stopped;
+        expect(rig.ended).toEqual(["Wire failed"]);
+      } else await rig.firstSpeech;
+      const opens = rig.requests.filter(({ op }) => op === "tts-open");
+      const writes = rig.requests.filter(({ op }) => op === "tts-text");
+      expect(opens).toHaveLength(failure === "tts-text" ? 1 : 2);
+      const replyId = opens.at(-1)?.id;
+      if (!replyId || !firstId) throw new Error("synthesis did not start");
+      expect(writes).toEqual([{ op: "tts-text", id: replyId, text: "Reply." }]);
+      expect(rig.requests).toContainEqual({ op: "tts-cancel", id: firstId });
+    } finally {
+      rig.call.stop();
+    }
+  },
+);
 
 // spec: DMN-1630
 test("recalls finalized call speech and lookup outcomes across turns, but not across calls", async () => {

@@ -107,6 +107,7 @@ helper receives final dictation and context from the current voice call, not par
 history. The call keeps its own conversation and lookup outcomes in memory and discards them when it ends. It can
 prepare one unused helper in advance; each helper still receives at most one prompt and is removed after use. Direct
 answers can start speaking sentence by sentence on one Read Aloud stream, without starting a turn in the main thread.
+The router can open that stream while it is thinking; it sends no text until a reply is ready to speak.
 
 The router composes brief acknowledgements in the listener's language. The main thread keeps its normal tools and
 approvals. Its explicit `speak_live` reports provide short updates during

@@ -14,7 +14,8 @@ The version's section is also the source of the GitHub release notes.
   the voice conversation across calls in the same thread. The voice panel stays inside the chat with a split view,
   a scrollable transcript, activity indicators, and approximate playback progress. Playback can begin before
   generation finishes, and the next dictation can retain the first syllables when interrupted. A separate local
-  browser handles login; speech connects directly from the daemon.
+  browser handles login; speech connects directly from the daemon. The router is automatic and Dictate generates
+  its own conversation IDs; omit the experimental `router: true` and `chatId` settings.
 - Both composers have a plus button by the mic to pick local image files. Attachments are removable before sending,
   and unsupported files are reported without discarding the other images.
 - The browser home screen and installed view apps reopen from a local cache without waiting for the daemon. Drafts

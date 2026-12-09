@@ -56,7 +56,7 @@ test("keeps finalized voice memory across process stops but forgets it on thread
 });
 
 // spec: DMN-1617, DMN-1619, DMN-1633
-test.each([undefined, true, { search: async () => "Some public evidence." }] satisfies ClaudeLiveOptions["router"][])(
+test.each([undefined, { search: async () => "Some public evidence." }] satisfies ClaudeLiveOptions["router"][])(
   "prepares the selected thread's router with config %p",
   async (router) => {
     const dataDir = await mkdtemp(join(tmpdir(), "omfp-claude-router-"));

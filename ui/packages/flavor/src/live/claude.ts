@@ -16,12 +16,10 @@ export interface ClaudeLiveOptions {
   binary: string;
   /** Identifier of the Claude organization. */
   orgId: string;
-  /** Deprecated; each Dictate stream generates its own conversation identifier. */
-  chatId?: string;
   /** Quiet PCM required by the Dictate fallback, in ms. Finite values clamp to 400–2000; otherwise 1000. */
   silenceMs?: number;
-  /** Optional search override. The router always uses the selected thread's pi model and login; legacy `true` is accepted. */
-  router?: true | { search?: VoiceRouterDeps["search"] };
+  /** Optional search override. The router always uses the selected thread's pi model and login. */
+  router?: { search?: VoiceRouterDeps["search"] };
 }
 
 const WINDOW_MODULE = fileURLToPath(new URL("./window/claude.tsx", import.meta.url));
@@ -42,7 +40,6 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
   const sessions = createClaudeSessionStore(ctx.dataDir);
   const memory = createVoiceMemoryStore(ctx.dataDir);
-  const routerOptions = options.router;
   function routerFor(threadId: string, workspaceId: string) {
     const pi = createVoiceRouterPi(ctx, {
       workspaceId,
@@ -57,7 +54,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         return model;
       },
     });
-    const override = typeof routerOptions === "object" ? routerOptions.search : undefined;
+    const override = options.router?.search;
     const search: VoiceRouterDeps["search"] =
       override ?? ((query, signal, onSources) => ctx.auth.voiceSearch(query, signal, onSources));
     return { pi, stream: pi.stream, complete: pi.complete, search, searchProvidesAnswer: override === undefined };

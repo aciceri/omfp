@@ -1,11 +1,12 @@
-/** Experimental Claude Dictate and Read Aloud backend for the live voice panel (DMN-1606, DMN-1608..DMN-1610, DMN-1633). */
+/** Claude Dictate and Read Aloud with a pi voice router (DMN-1608..DMN-1610, DMN-1617, DMN-1633, DMN-1635, DMN-1637, DMN-1640). */
 import { fileURLToPath } from "node:url";
 import { type Context, RpcFailure } from "@omfp/daemon/workspace";
 import { createClaudeBrowser } from "./claude-browser.ts";
-import { ClaudeCall, claudeSpeechEvent } from "./claude-call.ts";
+import { ClaudeCall } from "./claude-call.ts";
 import { type ClaudeSession, createClaudeSessionStore } from "./claude-session.ts";
 import { createClaudeWire } from "./claude-wire.ts";
 import type { LiveThread } from "./types.ts";
+import { createVoiceMemoryStore } from "./voice-memory.ts";
 import type { VoiceRouterDeps } from "./voice-router.ts";
 import { createVoiceRouterPi } from "./voice-router-pi.ts";
 import { LIVE_SIGNAL } from "./window/names.ts";
@@ -17,7 +18,9 @@ export interface ClaudeLiveOptions {
   orgId: string;
   /** Deprecated; each Dictate stream generates its own conversation identifier. */
   chatId?: string;
-  /** Opt-in voice conversation; `true` uses the selected thread's pi model and login. */
+  /** Quiet PCM required by the Dictate fallback, in ms. Finite values clamp to 400–2000; otherwise 1000. */
+  silenceMs?: number;
+  /** Optional search override. The router always uses the selected thread's pi model and login; legacy `true` is accepted. */
   router?: true | { search?: VoiceRouterDeps["search"] };
 }
 
@@ -38,9 +41,9 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   if (!UUID.test(options.orgId)) throw new Error("Claude voice requires a valid orgId UUID.");
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
   const sessions = createClaudeSessionStore(ctx.dataDir);
+  const memory = createVoiceMemoryStore(ctx.dataDir);
   const routerOptions = options.router;
   function routerFor(threadId: string, workspaceId: string) {
-    if (routerOptions === undefined) return undefined;
     const pi = createVoiceRouterPi(ctx, {
       workspaceId,
       model: async () => {
@@ -57,7 +60,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     const override = typeof routerOptions === "object" ? routerOptions.search : undefined;
     const search: VoiceRouterDeps["search"] =
       override ?? ((query, signal, onSources) => ctx.auth.voiceSearch(query, signal, onSources));
-    return { pi, stream: pi.stream, search, searchProvidesAnswer: override === undefined };
+    return { pi, stream: pi.stream, complete: pi.complete, search, searchProvidesAnswer: override === undefined };
   }
   let loginPoll: ReturnType<typeof setTimeout> | undefined;
   let loginWatch: object | undefined;
@@ -125,23 +128,24 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     const start = { windowId };
     opening.set(threadId, start);
     let call: ClaudeCall | undefined;
-    let router: ReturnType<typeof routerFor>;
+    let disposeRouter: (() => Promise<void>) | undefined;
     let follow: Awaited<ReturnType<typeof ctx.threads.follow>> | undefined;
     let latestSettled: boolean | undefined;
     const revisionOpen = () => call !== undefined && calls.get(threadId) === call && latestSettled !== true;
     try {
       // Resolve the cache before taking the thread snapshot; no I/O between following and constructing the call.
       await save.catch(() => undefined);
-      const session = await sessions.read();
+      const [session, restored] = await Promise.all([sessions.read(), memory.read(threadId)]);
       if (opening.get(threadId) !== start) throw new Error("Claude voice start cancelled.");
       if (!session) throw new RpcFailure("omp_error", LOGIN_REQUIRED);
       follow = await ctx.threads.follow(threadId, (event) => {
         if (event.kind === "process" && (event.state.state === "stopped" || event.state.state === "failed"))
           stop(threadId);
+        if (event.kind === "history") call?.threadInput(undefined); // A replaced session invalidates a live binding.
         if (event.kind !== "pi") return;
         if (event.event.type === "agent_start" || event.event.type === "agent_settled") {
           latestSettled = event.event.type === "agent_settled";
-          call?.settled(latestSettled);
+          call?.settled(latestSettled, event.event.type === "agent_settled" && event.event.aborted);
         } else if (call && event.event.type === "message_start" && event.event.message.role === "user") {
           const { content, synthetic } = event.event.message;
           const text =
@@ -151,9 +155,8 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
                 ? content[0].text
                 : undefined;
           call.threadInput(synthetic === true ? undefined : text);
-        } else if (call) {
-          const speech = claudeSpeechEvent(event.event);
-          if (speech !== undefined) call.speakFromThread(speech);
+        } else if (call && event.event.type === "message_end" && event.event.message.role === "assistant") {
+          call.threadAssistantEnd(event.event.message);
         }
       });
       if (opening.get(threadId) !== start) throw new Error("Claude voice start cancelled.");
@@ -163,14 +166,20 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         if (session.expiresAt !== 0 && session.expiresAt <= Date.now()) throw new Error(LOGIN_REQUIRED);
         return session.cookie;
       });
-      router = routerFor(threadId, follow.summary.workspaceId);
+      const router = routerFor(threadId, follow.summary.workspaceId);
+      disposeRouter = router.pi.dispose;
       call = new ClaudeCall({
         wire,
         orgId: options.orgId,
         owner: { client: caller.client, window: windowId },
         contextEnd: follow.state.transcript.length,
         settled: latestSettled ?? follow.state.settled,
-        ...(router === undefined ? {} : { router }),
+        memory: {
+          ...(restored === undefined ? {} : { restore: restored }),
+          remember: (snapshot) => void memory.remember(threadId, snapshot),
+        },
+        ...(options.silenceMs === undefined ? {} : { silenceMs: options.silenceMs }),
+        router,
         prompt: (text) => ctx.call("thread.prompt", { threadId, text }),
         revise: async (text, abort) => {
           abort.throwIfAborted();
@@ -182,7 +191,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         },
         changed: () => signal(threadId),
         ended: (error) => {
-          void router?.pi.dispose();
+          void router.pi.dispose();
           if (calls.get(threadId) !== call) return;
           calls.delete(threadId);
           if (error !== undefined) errors.set(threadId, error);
@@ -191,7 +200,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         },
       });
       calls.set(threadId, call);
-      router?.pi.warm();
+      router.pi.warm();
       errors.delete(threadId);
       signal(threadId);
       await call.open();
@@ -200,7 +209,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     } catch (error) {
       if (call) call.fail(error);
       else {
-        void router?.pi.dispose();
+        void disposeRouter?.();
         await follow?.stop();
       }
       if (error instanceof RpcFailure) throw error;
@@ -261,11 +270,24 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     for (const [threadId, start] of opening) if (start.windowId === windowId) stop(threadId);
     for (const [threadId, call] of calls) if (call.owner.window === windowId) stop(threadId);
   });
-  ctx.on("thread/stopped", stop);
+  // Deletion while this plugin is unloaded sends no notice here; disk pruning bounds such snapshots.
+  ctx.on("thread/stopped", async (threadId) => {
+    stop(threadId);
+    // Stop, archive and deletion deliver the same notice. Deletion removes the thread before this notice,
+    // and thread.session reads without starting a stopped host. Keep memory on any inconclusive error.
+    try {
+      await ctx.call("thread.session", { threadId });
+    } catch (error) {
+      if (!(error instanceof RpcFailure) || error.code !== "not_found") return;
+      errors.delete(threadId);
+      await memory.forget(threadId);
+    }
+  });
   ctx.on("daemon/stopping", () => {
     stopLoginWatch();
     stopAll();
     void browser.close();
+    return memory.flush();
   });
   ctx.effect(
     () => () => {

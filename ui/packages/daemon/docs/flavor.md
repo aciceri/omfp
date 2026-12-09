@@ -82,42 +82,48 @@ ctx.plugin(flavor, {
 });
 ```
 
-The user's Claude voice config adds `speak_live` in every workspace; no workspace init is needed. The tool can only
-queue audio for the active call of the requesting thread. It is not prompted on ordinary text turns. Delegated
-utterances are unchanged; ask for spoken updates explicitly if you want the thread agent to speak.
-
 Run `:claude-login` and sign in normally in the separate Chrome window. Once signed in, start voice from the
 usual mic button. Chrome opens only for login; Dictate and Read Aloud connect directly from the daemon. The login
 helper imports only the Claude session cookies for these endpoints, never challenge cookies or model-provider
 credentials. Durable cookies are cached in a private local file in the flavor's data directory; session-only cookies
 are kept in memory. If the cache expires, run `:claude-login` again. A rejected or challenged connection is reported
 as an error, not retried through Chrome. Each Dictate stream generates a new conversation UUID without making a
-separate conversation creation request. Dictation also finishes after roughly one second of quiet audio once text
-has appeared, even if
-Claude does not signal a turn boundary. `:live-finish` ends the current dictation without ending the session. Dictated requests and written
-answers remain in the thread. Claude receives the microphone audio and the short lines explicitly sent to
-`speak_live`, not the complete agent response. This spike currently uses Italian recognition and synthesis.
+separate conversation creation request. Dictate can signal a possible segment end, but a quiet-audio fallback can
+close the stream without that hint once text has appeared.
+It defaults to 1,000 ms of quiet audio; `live.claude.silenceMs` can override it within 400–2,000 ms. Shorter waits can
+split speech at natural pauses. `:live-finish` ends the current dictation without ending the session. Read Aloud
+receives short spoken replies, not the complete written agent response. This spike uses Italian recognition and synthesis.
 
-### Optional fast voice router
+### Claude voice routing
 
-Set `router: true` under `live.claude` in the user init. This creates a disposable pi thread with no tools for each
+Claude voice always uses the fast router. It creates a disposable pi thread with no tools for each
 routing request, using the selected thread's model and omfp login. No separate text provider key is needed, and
 an unavailable model fails instead of sending dictation to a different provider. The
-helper receives final dictation and context from the current voice call, not partial audio or the main thread's
-history. The call keeps its own conversation and lookup outcomes in memory and discards them when it ends. It can
-prepare one unused helper in advance; each helper still receives at most one prompt and is removed after use. Direct
+helper receives final dictation and context from the thread's voice conversation, not partial audio or the main
+thread's written history. Reopening the microphone in the same thread restores the finalized voice transcript
+and recent context without replaying it. Stopping or archiving the thread keeps that history; a deletion observed
+while Claude voice is loaded removes it. A delegation sends the current request and its recent voice context in
+one prompt, with the past conversation marked as reference data. The call can prepare one unused helper in advance;
+each helper still receives at most one prompt and is removed after use. Direct
 answers can start speaking sentence by sentence on one Read Aloud stream, without starting a turn in the main thread.
 The router can open that stream while it is thinking; it sends no text until a reply is ready to speak.
 
 The router composes brief acknowledgements in the listener's language. The main thread keeps its normal tools and
-approvals. Its explicit `speak_live` reports provide short updates during
-voiced work; the complete reply stays written. Ask where things stand while work is running, or give a correction to
-steer that work. If the thread is already idle when the correction arrives, it is rejected instead of starting a
-new turn. Talking during playback cuts the spoken reply
-without stopping already admitted thread work. The window can carry a short buffered prefix into the next dictation
-once it is ready, so the first syllables are not lost. Detection relies on browser echo cancellation; real-device
-behavior varies. For diagnosis, set `globalThis.__omfpClaudeVoiceDiagnostics = true` in the window’s developer console.
-It logs only interruption stages, not microphone audio or transcripts.
+approvals. For a request delegated during the call the complete reply stays written, and the router can give a brief
+spoken summary when an outcome is available.
+New input takes priority over that summary. The router also remembers the outcome for follow-up questions. Ask where
+things stand while work is running, or give a correction to steer that work. If the thread is already idle
+when the correction arrives, it is rejected instead of starting a new turn. Talking during playback cuts the spoken
+reply without stopping already admitted work. The window can carry a short buffered prefix into the next dictation so
+the first syllables are not lost. Detection relies on browser echo cancellation; real-device behavior varies. The window looks for several voiced frames, not just loud input; other voices and music can
+still trigger it. For diagnosis, set `globalThis.__omfpClaudeVoiceDiagnostics = true` in the window’s developer
+console. It logs only interruption stages, not microphone audio or transcripts.
+
+The Claude voice panel opens maximized within the chat pane and hides the text composer without
+clearing its draft. The scrollable voice transcript distinguishes user and assistant turns and puts the spectrum
+below the text. The played portion is estimated from browser audio timing and freezes if interrupted. Use the split
+toggle to see the written thread. The panel distinguishes an active lookup from work delegated to the thread.
+The owner window plays quiet local cues when dictation becomes ready and when a lookup starts or a request is accepted.
 
 For current public facts, the voice router prefers a quick hosted web search using an available Anthropic login.
 A short grounded answer from that provider is spoken without invoking the router model again. The main thread's

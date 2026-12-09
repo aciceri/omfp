@@ -7,7 +7,7 @@
  * other transports can implement HostedSearch once their tool capabilities and result events can be supported.
  */
 
-import { type Api, type Model, ModelsError } from "@earendil-works/pi-ai";
+import { type Api, type Model, ModelsError, type StopReason } from "@earendil-works/pi-ai";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
 import { Type } from "typebox";
@@ -106,8 +106,19 @@ type VoiceSearchStage =
   | "aborted"
   | "success";
 
+type VoiceSearchRequestPhase =
+  | "catalog-load"
+  | "model-selection"
+  | "registry-setup"
+  | "provider-setup"
+  | "payload"
+  | "transport"
+  | "response";
+
 interface VoiceSearchDebug {
   stage: VoiceSearchStage;
+  requestPhase: VoiceSearchRequestPhase;
+  completion?: StopReason | "not-returned" | "other";
   status?: number | undefined;
   stream?: {
     toolChoice: "forced" | "auto" | "not-sent";
@@ -154,11 +165,14 @@ export async function voiceSearch(
   onSources?: () => void,
 ): Promise<string> {
   const debug: VoiceSearchDebug | undefined =
-    process.env.OMFP_VOICE_ROUTER_DEBUG === "1" ? { stage: "catalog-unavailable" } : undefined;
+    process.env.OMFP_VOICE_ROUTER_DEBUG === "1"
+      ? { stage: "catalog-unavailable", requestPhase: "catalog-load" }
+      : undefined;
   try {
     signal.throwIfAborted();
     const registry = await loadRegistry();
     signal.throwIfAborted();
+    if (debug) debug.requestPhase = "model-selection";
     const model = await smallHostedModel(registry, ANTHROPIC, signal);
     if (model === undefined) {
       // A filtered-out catalog and an absent credential both yield no model from pi.
@@ -213,7 +227,7 @@ export async function voiceSearch(
     if (signal.aborted) throw new DOMException("Voice search cancelled.", "AbortError");
     throw new Error("Voice search unavailable.");
   } finally {
-    // Only fixed stage names, allowlisted modes, validated status, and numeric counts may reach the log.
+    // Only fixed stage/phase names, allowlisted reasons, validated status, and numeric counts may reach the log.
     if (debug) {
       const { stream, ...outcome } = debug;
       if (stream)
@@ -314,7 +328,7 @@ export async function webSearch(
   let hostedToolError = false;
   let sawVoiceResultSource = false;
   let voiceText: { index: number; text: string; grounded: boolean } | undefined;
-  const groundedBlocks: string[] = [];
+  let groundedText = "";
   const emitVoiceSentence = compact ? onVoiceSentence : undefined;
   let notifiedSources = false;
   const notifyVoiceSources = () => {
@@ -344,12 +358,14 @@ export async function webSearch(
     if (voiceText === undefined || voiceText.index !== index) return;
     voiceText.text += delta;
     const { text, grounded } = voiceText;
+    // Citations can split the first sentence across text blocks. Don't speak a later fragment by itself.
+    const combined = groundedText + text;
     if (blockEnded) {
       voiceText = undefined;
-      if (grounded) groundedBlocks.push(text);
+      if (grounded) groundedText = combined;
     }
     if (!grounded || emitVoiceSentence === undefined) return;
-    const sentence = groundedVoiceSentence(text, blockEnded);
+    const sentence = groundedVoiceSentence(combined, blockEnded);
     if (sentence !== undefined) {
       if (debug) voiceSearchMilestone("first-usable-sentence", startedAt);
       emitVoiceSentence(sentence);
@@ -463,6 +479,10 @@ export async function webSearch(
   };
 
   const tool = compact ? { ...SEARCH_TOOL, max_uses: 1 } : SEARCH_TOOL;
+  if (debug) {
+    debug.requestPhase = "registry-setup";
+    debug.completion = "not-returned";
+  }
   const reply = await registry.complete(
     model,
     {
@@ -471,9 +491,12 @@ export async function webSearch(
     },
     {
       maxTokens: compact ? VOICE_MAX_TOKENS : MAX_TOKENS,
-      ...(compact ? { maxRetries: 0 } : {}),
+      // Managed-effort Claude models can enable adaptive thinking even with no reasoning option. Let pi
+      // disable it on models that support off and omit incompatible effort markers, only for voice.
+      ...(compact ? { maxRetries: 0, thinkingEnabled: false } : {}),
       ...(signal === undefined ? {} : { signal }),
       onPayload: (payload) => {
+        if (debug) debug.requestPhase = "payload";
         if (!isObject(payload)) return undefined;
         if (!compact) return { ...payload, tools: [...(Array.isArray(payload.tools) ? payload.tools : []), tool] };
         const manualThinking = isObject(payload.thinking) && payload.thinking.type === "enabled";
@@ -487,21 +510,51 @@ export async function webSearch(
       },
       onProviderStreamEvent: onEvent,
       ...(debug && {
+        // In pi 1.7.0 this runs after request-time auth and before the provider builds its payload.
+        transformHeaders: (headers) => {
+          debug.requestPhase = "provider-setup";
+          return headers;
+        },
+        fetch: Object.assign(
+          (...args: Parameters<typeof fetch>) => {
+            debug.requestPhase = "transport";
+            return globalThis.fetch(...args);
+          },
+          { preconnect: globalThis.fetch.preconnect },
+        ),
         onResponse: ({ status }) => {
+          debug.requestPhase = "response";
           debug.status = httpErrorStatus(status);
         },
       }),
     },
   );
+  if (debug) {
+    // Pi's lazy stream flattens setup errors, including OAuth refresh errors, into AssistantMessage.errorMessage.
+    // The setup phase and stop reason are useful, but the free-form error text is neither typed nor safe to log.
+    const reason = reply.stopReason;
+    debug.completion =
+      reason === "pending" ||
+      reason === "stop" ||
+      reason === "length" ||
+      reason === "toolUse" ||
+      reason === "error" ||
+      reason === "aborted" ||
+      reason === "deferred"
+        ? reason
+        : "other";
+  }
   // An intentional early stop may leave an aborted completion behind; it is not a voice search failure.
   if (emitVoiceSentence !== undefined) signal?.throwIfAborted();
   if (reply.stopReason === "aborted") {
     if (debug) debug.stage = "aborted";
     throw new Error("search aborted");
   }
-  if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the search model failed");
+  if (reply.stopReason === "error") {
+    throw new Error(compact ? "Voice search model failed." : (reply.errorMessage ?? "the search model failed"));
+  }
   const answer = compact
-    ? [...groundedBlocks, ...(voiceText?.grounded ? [voiceText.text] : [])].join("")
+    ? groundedText + (voiceText?.grounded ? voiceText.text : "")
     : reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
   if (!searched && !(compact && sources.size > 0)) {
     if (debug) debug.stage = hostedToolError ? "hosted-tool-error" : "no-hosted-result";

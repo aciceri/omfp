@@ -1,10 +1,11 @@
-/** Claude speech commands are opt-in and audio belongs to the originating live session (DMN-1606). */
-import { expect, test } from "bun:test";
-import { ClaudeCall, claudeSpeechText, spokenPrompt } from "../../src/live/claude-call.ts";
+/** Routed Claude voice calls: final dictation, delegation, and playback. */
+import { expect, spyOn, test } from "bun:test";
+import { ClaudeCall, spokenPrompt } from "../../src/live/claude-call.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest } from "../../src/live/claude-wire.ts";
+import { MAX_VOICE_LINES, type VoiceMemory } from "../../src/live/voice-memory.ts";
 import type { VoiceRouterDeps } from "../../src/live/voice-router.ts";
 
-// spec: DMN-1606
+// spec: DMN-1617
 test("keeps ordinary dictated text intact and refuses CLI commands", () => {
   expect(spokenPrompt("Please inspect the output.")).toBe("Please inspect the output.");
   expect(spokenPrompt(" /reload")).toBeUndefined();
@@ -12,24 +13,24 @@ test("keeps ordinary dictated text intact and refuses CLI commands", () => {
   expect(spokenPrompt("    ")).toBeUndefined();
 });
 
-// spec: DMN-1606
-test("only accepts short, explicit tool text for speech", () => {
-  expect(claudeSpeechText("  I'll check it.  ")).toBe("I'll check it.");
-  expect(claudeSpeechText(" ")).toBeUndefined();
-  expect(claudeSpeechText("a".repeat(601))).toBeUndefined();
-  expect(claudeSpeechText({ text: "not a string" })).toBeUndefined();
-});
-
-// spec: DMN-1606, DMN-1612
-test("local silence finishes a nonempty dictation without a provider endpoint, and only explicit speech reaches TTS", async () => {
+// spec: DMN-1612, DMN-1635
+test.each([
+  { mode: "default", silenceMs: undefined, samples: 16_000 },
+  { mode: "700 ms", silenceMs: 700, samples: 11_200 },
+  { mode: "700 ms, late transcript", silenceMs: 700, samples: 11_200, lateText: true },
+  { mode: "lower bound", silenceMs: 399, samples: 6_400 },
+  { mode: "upper bound", silenceMs: 2_001, samples: 32_000 },
+  { mode: "non-finite fallback", silenceMs: Number.NaN, samples: 16_000 },
+])("local silence ($mode) finishes at $samples samples", async ({ silenceMs, samples, lateText }) => {
   const requests: ClaudeWireRequest[] = [];
   const prompts: string[] = [];
+  const routed: string[] = [];
   const changed: string[] = [];
-  const ready = Promise.withResolvers<void>();
   const spoken = Promise.withResolvers<void>();
   let tick: (() => Promise<void>) | undefined;
   let next: ClaudeWireEvent[] = [];
   const options = {
+    ...(silenceMs === undefined ? {} : { silenceMs }),
     wire: {
       request(request: ClaudeWireRequest) {
         requests.push(request);
@@ -41,9 +42,14 @@ test("local silence finishes a nonempty dictation without a provider endpoint, a
     owner: { client: "window", window: 12 },
     contextEnd: 0,
     settled: true,
+    router: {
+      async *stream(request: Parameters<VoiceRouterDeps["stream"]>[0]) {
+        routed.push(request.utterance);
+        yield { type: "text" as const, delta: "I'll check the tests." };
+      },
+    },
     async prompt(text: string) {
       prompts.push(text);
-      ready.resolve();
       return { agentInvoked: true };
     },
     changed() {
@@ -67,38 +73,47 @@ test("local silence finishes a nonempty dictation without a provider endpoint, a
   }
   await call.open();
   await poll({ type: "open" });
-  const silence = Buffer.alloc(2730).toString("base64");
-  const sound = Buffer.alloc(2730, 0x10).toString("base64");
-  const feed = async (count: number, packet = silence) => {
-    for (let i = 0; i < count; i++) await call.audio(packet);
+  const sound = Buffer.alloc(2, 0x10).toString("base64");
+  const feed = async (count: number) => {
+    for (let remaining = count; remaining > 0; remaining -= 1_365) {
+      await call.audio(Buffer.alloc(2 * Math.min(1_365, remaining)).toString("base64"));
+    }
   };
   const finishCount = () => requests.filter((request) => request.op === "stt-finish").length;
-  await feed(20);
+  await feed(samples);
   expect(finishCount()).toBe(0);
-  await feed(1, sound);
-  await poll({ type: "transcript", text: "Look at the" });
-  expect(call.session.transcript.at(-1)).toMatchObject({ text: "Look at the", final: false });
-  expect(changed.length).toBeGreaterThan(0);
-  await feed(8);
-  await feed(1, sound);
-  await feed(11);
+  await call.audio(sound);
+  const partial = { type: "transcript", text: "Look at the" } as const;
+  if (!lateText) await poll(partial);
+  await feed(samples - 1);
+  await call.audio(sound);
+  await feed(samples - 1);
   expect(finishCount()).toBe(0);
   await feed(1);
+  if (lateText) {
+    expect(finishCount()).toBe(0);
+    await poll(partial);
+  }
   expect(finishCount()).toBe(1);
-  expect(prompts).toEqual([]);
-  await poll({ type: "transcript", text: "Look at the tests." }, { type: "end", outcome: "ok" });
-  await ready.promise;
-  expect(prompts).toEqual(["Look at the tests."]);
-  expect(call.session.transcript.at(-1)).toMatchObject({ text: "Look at the tests.", final: true });
+  expect(call.session.transcript.at(-1)).toMatchObject({ text: "Look at the", final: false });
+  expect(changed.length).toBeGreaterThan(0);
+  expect(routed).toEqual([]);
   expect(requests.some((request) => request.op === "tts-text")).toBe(false);
-  expect(call.speak("I'll check the tests.")).toBe(true);
+  await poll({ type: "transcript", text: "Look at the tests." }, { type: "end", outcome: "ok" });
   await spoken.promise;
+  expect(routed).toEqual(["Look at the tests."]);
+  expect(prompts).toEqual([]);
+  expect(call.session.transcript[0]).toMatchObject({ text: "Look at the tests.", final: true });
   expect(requests.filter((request) => request.op === "tts-text")).toMatchObject([{ text: "I'll check the tests." }]);
   await poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
-  expect(call.playback()).toEqual([{ type: "audio", audio: "AQI=" }, { type: "end" }]);
+  const turn = call.session.transcript.at(-1)?.turn;
+  if (turn === undefined) throw new Error("Missing assistant transcript row");
+  expect(call.playback()).toEqual([
+    { type: "audio", audio: "AQI=", turn },
+    { type: "end", turn, audioSentMs: 20 },
+  ]);
   await call.played();
   call.stop();
-  expect(call.speak("After stop")).toBe(false);
 });
 
 function routedCall(
@@ -106,15 +121,20 @@ function routedCall(
   revise?: VoiceRouterDeps["revise"],
   search?: VoiceRouterDeps["search"],
   wireEvents?: (request: ClaudeWireRequest) => ClaudeWireEvent[] | undefined,
+  complete?: VoiceRouterDeps["complete"],
+  memory?: { restore?: VoiceMemory; remember(snapshot: VoiceMemory): void },
+  schedule?: VoiceRouterDeps["schedule"],
 ) {
   const requests: ClaudeWireRequest[] = [];
   const prompts: string[] = [];
   const ended: Array<string | undefined> = [];
+  const activities: Array<ClaudeCall["session"]["activity"]> = [];
   const stopped = Promise.withResolvers<void>();
   const firstSpeech = Promise.withResolvers<void>();
   const secondSpeech = Promise.withResolvers<void>();
   let completedSpeech = 0;
   const listeningAgain = Promise.withResolvers<void>();
+  const thirdDictation = Promise.withResolvers<void>();
   const admitted = Promise.withResolvers<void>();
   const admitReply = Promise.withResolvers<{ agentInvoked: boolean }>();
   let tick: (() => Promise<void>) | undefined;
@@ -122,8 +142,14 @@ function routedCall(
   const namedSpeech = new Map<string, () => void>();
   let next: ClaudeWireEvent[] = [];
   const call = new ClaudeCall({
-    router: { stream, ...(search ? { search } : {}) },
+    router: {
+      stream,
+      ...(search ? { search } : {}),
+      ...(complete ? { complete } : {}),
+      ...(schedule ? { schedule } : {}),
+    },
     ...(revise === undefined ? {} : { revise }),
+    ...(memory === undefined ? {} : { memory }),
     wire: {
       request(request) {
         requests.push(request);
@@ -138,7 +164,9 @@ function routedCall(
         if (request.op === "tts-open") streams.set(request.id, "warm");
         if (request.op === "stt-open") {
           streams.set(request.id, "stt");
-          if (requests.filter((item) => item.op === "stt-open").length > 1) listeningAgain.resolve();
+          const count = requests.filter((item) => item.op === "stt-open").length;
+          if (count === 2) listeningAgain.resolve();
+          if (count === 3) thirdDictation.resolve();
         }
         const injected = wireEvents?.(request);
         if (injected !== undefined) return { events: injected };
@@ -160,7 +188,9 @@ function routedCall(
       admitted.resolve();
       return admitReply.promise;
     },
-    changed() {},
+    changed() {
+      activities.push(call.session.activity);
+    },
     ended(error) {
       ended.push(error);
       stopped.resolve();
@@ -197,10 +227,12 @@ function routedCall(
     requests,
     prompts,
     ended,
+    activities,
     stopped: stopped.promise,
     firstSpeech: firstSpeech.promise,
     secondSpeech: secondSpeech.promise,
     listeningAgain: listeningAgain.promise,
+    thirdDictation: thirdDictation.promise,
     admitted: admitted.promise,
     admitReply,
     opens: () => requests.filter((request) => request.op === "stt-open").length,
@@ -241,7 +273,7 @@ test("preopens without sending text, then streams one reply on the same socket",
     ];
     expect(synthesis()).toEqual(beforeEof);
     await rig.poll({ type: "audio", audio: "AQI=" });
-    expect(rig.call.playback()).toEqual([{ type: "audio", audio: "AQI=" }]);
+    expect(rig.call.playback()).toMatchObject([{ type: "audio", audio: "AQI=" }]);
     expect(rig.opens()).toBe(1);
     finishRoute.resolve();
     await rig.firstSpeech;
@@ -251,7 +283,7 @@ test("preopens without sending text, then streams one reply on the same socket",
       { op: "tts-finish", id },
     ]);
     await rig.poll({ type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    expect(rig.call.playback()).toMatchObject([{ type: "end" }]);
     expect(rig.call.session.transcript.at(-1)).toMatchObject({
       text: "Here’s a quick answer. Another sentence. And a final phrase",
       final: true,
@@ -266,37 +298,6 @@ test("preopens without sending text, then streams one reply on the same socket",
   } finally {
     startReply.resolve();
     finishRoute.resolve();
-    rig.call.stop();
-  }
-});
-
-// spec: DMN-1634
-test("standalone speech does not wait for or consume a routing turn's unopened socket", async () => {
-  const release = Promise.withResolvers<void>();
-  const rig = routedCall(async function* () {
-    await release.promise;
-    yield { type: "text", delta: "Routed reply." };
-  });
-  try {
-    await rig.dictate("A dictated turn.");
-    const warm = rig.requests.find(({ op }) => op === "tts-open")?.id;
-    if (!warm) throw new Error("synthesis did not preopen");
-    expect(rig.call.speak("Independent progress report.")).toBe(true);
-    await rig.firstSpeech;
-    const report = rig.requests.find(({ op }) => op === "tts-text")?.id;
-    if (!report) throw new Error("standalone speech did not start");
-    expect(report).not.toBe(warm);
-    await rig.poll({ type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toEqual([{ type: "end" }]);
-    await rig.call.played();
-    release.resolve();
-    await rig.secondSpeech;
-    expect(rig.requests.filter(({ op }) => op === "tts-text")).toEqual([
-      { op: "tts-text", id: report, text: "Independent progress report." },
-      { op: "tts-text", id: warm, text: "Routed reply." },
-    ]);
-  } finally {
-    release.resolve();
     rig.call.stop();
   }
 });
@@ -322,7 +323,7 @@ test.each(["interrupt", "stop", "end", "fail"] as const)("cancels unused preopen
       { op: "tts-open", id, orgId: "org" },
       { op: "tts-cancel", id },
     ]);
-    expect(rig.spoken()).toEqual(exit === "fail" ? ["I couldn't route that request."] : []);
+    expect(rig.spoken()).toEqual(exit === "fail" ? ["Non sono riuscito a gestire la richiesta."] : []);
   } finally {
     release.resolve();
     rig.call.stop();
@@ -366,7 +367,7 @@ test.each(["tts-open", "poll", "tts-text"] as const)(
 );
 
 // spec: DMN-1630
-test("recalls finalized call speech and lookup outcomes across turns, but not across calls", async () => {
+test("recalls finalized speech and lookup outcomes across turns, separate from a fresh thread", async () => {
   const followup = Promise.withResolvers<Parameters<VoiceRouterDeps["stream"]>[0]>();
   const fresh = Promise.withResolvers<Parameters<VoiceRouterDeps["stream"]>[0]>();
   const queries: string[] = [];
@@ -398,7 +399,7 @@ test("recalls finalized call speech and lookup outcomes across turns, but not ac
   });
   async function completeSpeech() {
     await rig.poll({ type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    expect(rig.call.playback()).toMatchObject([{ type: "end" }]);
     await rig.call.played();
   }
   try {
@@ -416,7 +417,7 @@ test("recalls finalized call speech and lookup outcomes across turns, but not ac
       recentSearch: "Today's result",
       conversation: [
         { role: "user", text: "What was yesterday's result?" },
-        { role: "lookup", query: "Yesterday's result", result: "Score: 2–1" },
+        { role: "lookup", query: "Yesterday's result", result: "A public lookup returned evidence." },
         { role: "assistant", text: "They won." },
         { role: "user", text: "What about today's match?" },
         { role: "lookup", query: "Today's result", result: null },
@@ -424,6 +425,7 @@ test("recalls finalized call speech and lookup outcomes across turns, but not ac
       ],
     });
     expect(queries).toEqual(["Yesterday's result", "Today's result"]);
+    expect(rig.call.session.voiceAction).toBe(2);
     expect(rig.prompts).toEqual([]);
     rig.call.stop();
     expect(rig.call.session.transcript).toEqual([]);
@@ -435,8 +437,241 @@ test("recalls finalized call speech and lookup outcomes across turns, but not ac
   }
 });
 
+// spec: DMN-1640
+test("reopens a finalized transcript and lookup outcomes without replay, partial text, or reused turn IDs", async () => {
+  let snapshot: VoiceMemory | undefined;
+  const old = routedCall(
+    async function* (request) {
+      if (request.allowSearch) yield { type: "search", query: "Milan result" };
+      else yield { type: "text", delta: "Milan won." };
+    },
+    undefined,
+    async () => "provider payload not to persist",
+    undefined,
+    undefined,
+    {
+      remember(value) {
+        snapshot = value;
+      },
+    },
+  );
+  let reopened: ReturnType<typeof routedCall> | undefined;
+  try {
+    await old.dictate("How did Milan do?");
+    await old.firstSpeech;
+    await old.poll({ type: "end", audioSentMs: 20 });
+    expect(old.call.playback()).toMatchObject([{ type: "end" }]);
+    await old.call.played();
+    const finalized = old.call.session.transcript;
+    await old.poll({ type: "open" }, { type: "transcript", text: "Unfinished speech" });
+    expect(old.call.session.transcript.at(-1)?.final).toBe(false);
+    old.call.stop();
+    if (!snapshot) throw new Error("No finalized snapshot");
+    expect(JSON.stringify(snapshot)).not.toContain("Unfinished speech");
+    expect(JSON.stringify(snapshot)).not.toContain("provider payload not to persist");
+    const classified = Promise.withResolvers<Parameters<VoiceRouterDeps["stream"]>[0]>();
+    reopened = routedCall(
+      async function* (request) {
+        classified.resolve(request);
+        yield { type: "text", delta: "I remember the team." };
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { restore: snapshot, remember() {} },
+    );
+    await reopened.call.open();
+    expect(reopened.call.session.transcript).toEqual(finalized);
+    expect(reopened.call.playback()).toEqual([]);
+    expect(reopened.spoken()).toEqual([]);
+    expect(reopened.prompts).toEqual([]);
+    await reopened.dictate("And what about them tomorrow?");
+    expect(await classified.promise).toMatchObject({
+      recentSearch: "Milan result",
+      conversation: [
+        { role: "user", text: "How did Milan do?" },
+        { role: "lookup", query: "Milan result", result: "A public lookup returned evidence." },
+        { role: "assistant", text: "Milan won." },
+      ],
+    });
+    expect(reopened.call.session.transcript.at(-1)?.turn).toBeGreaterThan(finalized.at(-1)?.turn ?? 0);
+  } finally {
+    old.call.stop();
+    reopened?.call.stop();
+  }
+});
+
+// spec: DMN-1641
+test("delegates one contextual prompt and binds work to the exact sent text, not the utterance alone", async () => {
+  const prior = [{ role: "assistant" as const, turn: 1, text: "Let's use the oak plan.", final: true }];
+  const utterance = "Please implement that plan.";
+  const run = () =>
+    routedCall(
+      async function* () {
+        yield { type: "delegate" };
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        restore: { lines: prior, turns: 1, conversation: [{ role: "assistant", text: prior[0]?.text ?? "" }] },
+        remember() {},
+      },
+    );
+  const match = run();
+  const unrelated = run();
+  try {
+    for (const rig of [match, unrelated]) {
+      await rig.dictate(utterance);
+      await rig.admitted;
+      expect(rig.prompts).toHaveLength(1);
+      expect(rig.prompts[0]?.startsWith(`${utterance}\n\n`)).toBe(true);
+      expect(rig.prompts[0]).toContain("Let's use the oak plan.");
+      expect(rig.call.session.voiceAction).toBe(0);
+      rig.call.settled(false);
+    }
+    match.call.threadInput(match.prompts[0]);
+    unrelated.call.threadInput(utterance);
+    expect(match.opens()).toBe(2);
+    expect(unrelated.opens()).toBe(1);
+    match.admitReply.resolve({ agentInvoked: true });
+    unrelated.admitReply.resolve({ agentInvoked: false });
+    await Promise.all([match.admitReply.promise, unrelated.admitReply.promise]);
+    expect(match.call.session.voiceAction).toBe(1);
+    expect(unrelated.call.session.voiceAction).toBe(0);
+  } finally {
+    for (const rig of [match, unrelated]) {
+      rig.admitReply.resolve({ agentInvoked: false });
+      rig.call.stop();
+    }
+  }
+});
+
+// spec: UI-1308
+test.each(["resolve", "reject", "timeout", "interrupt", "stop"] as const)(
+  "reports an actual voice lookup only until %s",
+  async (ending) => {
+    const classify = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<AbortSignal>();
+    const response = Promise.withResolvers<string>();
+    const followup = Promise.withResolvers<void>();
+    const timeouts: (() => void)[] = [];
+    const rig = routedCall(
+      async function* (request) {
+        if (request.allowSearch) {
+          await classify.promise;
+          yield { type: "search", query: "oak" };
+        } else {
+          followup.resolve();
+          yield { type: "text", delta: "The lookup is done." };
+        }
+      },
+      undefined,
+      (_query, signal) => {
+        started.resolve(signal);
+        return response.promise;
+      },
+      undefined,
+      undefined,
+      undefined,
+      (expire) => {
+        timeouts.push(expire);
+        return () => {};
+      },
+    );
+    try {
+      await rig.dictate("Look up oak.");
+      expect(rig.call.session.activity).toBeUndefined();
+      expect(rig.call.session.voiceAction).toBe(0);
+      classify.resolve();
+      const signal = await started.promise;
+      expect(rig.call.session.activity).toBe("search");
+      expect(rig.activities.at(-1)).toBe("search");
+      expect(rig.call.session.voiceAction).toBe(1);
+      if (ending === "interrupt" || ending === "stop") {
+        if (ending === "interrupt") rig.call.interrupt();
+        else rig.call.stop();
+        expect(signal.aborted).toBe(true);
+      } else {
+        if (ending === "resolve") response.resolve("Oak evidence");
+        if (ending === "reject") response.reject(new Error("Unavailable"));
+        if (ending === "timeout") {
+          expect(timeouts).toHaveLength(2); // Router deadline, then lookup deadline.
+          timeouts[1]?.();
+          expect(signal.aborted).toBe(true);
+        }
+        await followup.promise;
+      }
+      expect(rig.call.session.activity).toBeUndefined();
+      if (ending !== "stop") expect(rig.activities.at(-1)).toBeUndefined();
+      expect(rig.call.session.voiceAction).toBe(1);
+    } finally {
+      response.resolve("");
+      rig.call.stop();
+    }
+  },
+);
+
+// spec: UI-1308
+test.each(["settled", "early settle", "aborted", "not admitted", "rejected", "unrelated input"] as const)(
+  "voice delegation activity is cleared when %s",
+  async (ending) => {
+    const rig = routedCall(async function* () {
+      yield { type: "delegate" };
+    });
+    try {
+      await rig.dictate("Update the notes.");
+      await rig.admitted;
+      expect(rig.call.session.activity).toBe("delegation");
+      expect(rig.activities.at(-1)).toBe("delegation");
+      if (ending === "rejected") {
+        rig.admitReply.reject(new Error("Cannot prompt"));
+        await rig.waitForSpeech("Non sono riuscito a gestire la richiesta.");
+      } else if (ending === "not admitted") {
+        rig.admitReply.resolve({ agentInvoked: false });
+        await rig.admitReply.promise;
+      } else {
+        rig.call.settled(false);
+        rig.call.threadInput(rig.prompts[0]);
+        if (ending !== "early settle") {
+          rig.admitReply.resolve({ agentInvoked: true });
+          await rig.admitReply.promise;
+        }
+        expect(rig.call.session.activity).toBe("delegation");
+        rig.call.interrupt();
+        expect(rig.call.session.activity).toBe("delegation");
+        if (ending === "unrelated input") rig.call.threadInput("A typed prompt");
+        else {
+          if (ending === "early settle") {
+            rig.call.threadAssistantEnd({
+              role: "assistant",
+              stopReason: "stop",
+              content: [{ type: "text", text: "Done." }],
+            });
+          }
+          rig.call.settled(true, ending === "aborted");
+        }
+      }
+      expect(rig.call.session.activity).toBeUndefined();
+      expect(rig.activities.at(-1)).toBeUndefined();
+      if (ending === "early settle") {
+        rig.admitReply.resolve({ agentInvoked: true });
+        await rig.admitReply.promise;
+        expect(rig.call.session.activity).toBeUndefined();
+      }
+      rig.call.settled(false);
+      expect(rig.call.session.activity).toBeUndefined();
+    } finally {
+      rig.admitReply.resolve({ agentInvoked: true });
+      rig.call.stop();
+    }
+  },
+);
+
 // spec: DMN-1617
-test("delegates the original text once and only speaks explicit progress from the matching input", async () => {
+test("delegates the original text once and plays the router's acknowledgement", async () => {
   const utterance = "  Please update the notes.  ";
   const rig = routedCall(async function* () {
     yield { type: "delegate", spoken: "I’ll check the notes." };
@@ -446,31 +681,207 @@ test("delegates the original text once and only speaks explicit progress from th
     await rig.admitted;
     expect(rig.prompts).toEqual([utterance]);
     rig.call.settled(false);
-    expect(rig.call.speakFromThread("Not matched yet")).toBe(false);
     rig.call.threadInput(utterance);
-    expect(rig.call.speakFromThread("I’m checking the notes.")).toBe(true);
-    rig.call.threadInput("An unrelated prompt");
-    expect(rig.call.speakFromThread("Do not read this out")).toBe(false);
-    rig.call.threadInput(utterance);
-    expect(rig.call.speakFromThread("Do not bind a second run")).toBe(false);
     rig.admitReply.resolve({ agentInvoked: true });
     rig.call.settled(true);
     await rig.firstSpeech;
     await rig.poll({ type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    expect(rig.call.playback()).toMatchObject([{ type: "end" }]);
     await rig.call.played();
-    expect(rig.opens()).toBe(2);
-    await rig.poll({ type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toEqual([{ type: "end" }]);
-    expect(rig.opens()).toBe(2);
-    await rig.call.played();
-    expect(rig.opens()).toBe(3);
-    expect(rig.spoken()).toEqual(["I’ll check the notes.", "I’m checking the notes."]);
-    const writes = rig.requests.filter((request) => request.op === "tts-text");
-    expect(new Set(writes.map(({ id }) => id)).size).toBe(2);
+    expect(rig.spoken()).toEqual(["I’ll check the notes."]);
     expect(rig.prompts).toEqual([utterance]);
   } finally {
     rig.admitReply.resolve({ agentInvoked: true });
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1637
+test.each([
+  "matched",
+  "reported failure",
+  "settles before admission",
+  "unrelated input",
+  "aborted",
+  "superseded",
+  "not admitted",
+  "no terminal answer",
+])("only carries a bound final answer into the next utterance (%s)", async (kind) => {
+  const task = "Invent a word.";
+  const followup = "È andato? Quale parola ha scritto?";
+  const seen = Promise.withResolvers<Parameters<VoiceRouterDeps["stream"]>[0]>();
+  const admissionFinished = Promise.withResolvers<void>();
+  const result = kind === "reported failure" ? "Non ha scritto una parola: l'operazione non è riuscita." : "Fiorlume.";
+  const rig = routedCall(
+    async function* (request) {
+      if (request.utterance === task) yield { type: "delegate" };
+      else {
+        seen.resolve(request);
+        const evidence = request.conversation?.find((entry) => entry.role === "work_result");
+        const text = evidence?.text.startsWith("Fiorlume.")
+          ? "Ha scritto Fiorlume."
+          : evidence?.text.startsWith("Non ha scritto")
+            ? "Non è riuscito a scriverla."
+            : "Non posso verificare l'esito.";
+        yield { type: "text", delta: text };
+      }
+    },
+    undefined,
+    undefined,
+    ({ op }) => {
+      if (op === "tts-cancel") admissionFinished.resolve();
+      return undefined;
+    },
+  );
+  const finish = (text: string, stopReason: "stop" | "toolUse" = "stop") =>
+    rig.call.threadAssistantEnd({ role: "assistant", stopReason, content: [{ type: "text", text }] });
+  try {
+    await rig.dictate(task);
+    await rig.admitted;
+    rig.call.settled(false);
+    finish("Assistant text before the matching input");
+    rig.call.threadInput(task);
+    finish("Intermediate narration", "toolUse");
+    if (kind === "unrelated input") {
+      rig.call.threadInput("Unrelated prompt");
+      rig.call.threadInput(task); // Matching text later in the same run must not regain the binding.
+    }
+    if (kind !== "no terminal answer") {
+      rig.call.threadAssistantEnd({
+        role: "assistant",
+        stopReason: "stop",
+        content: [
+          { type: "thinking", thinking: "Private thinking" },
+          { type: "text", text: `${result} ${"x".repeat(10_000)}` },
+        ],
+      });
+    }
+    if (kind === "superseded") rig.call.interrupt();
+    if (kind !== "settles before admission") rig.admitReply.resolve({ agentInvoked: kind !== "not admitted" });
+    if (kind === "matched" || kind === "reported failure") await admissionFinished.promise;
+    rig.call.settled(true, kind === "aborted");
+    rig.admitReply.resolve({ agentInvoked: true });
+    // Unrelated input cancels the recording that was open during matched work.
+    await (kind === "unrelated input" ? rig.thirdDictation : rig.listeningAgain);
+    await rig.dictate(followup);
+    const { conversation } = await seen.promise;
+    const results = conversation?.filter((entry) => entry.role === "work_result");
+    const retained = kind === "matched" || kind === "settles before admission" || kind === "reported failure";
+    expect(results).toEqual(
+      retained
+        ? [
+            {
+              role: "work_result",
+              utterance: task,
+              text: `${result} ${"x".repeat(1199 - result.length)}`,
+              truncated: true,
+            },
+          ]
+        : [],
+    );
+    expect(rig.prompts).toEqual([task]);
+    const speech = !retained
+      ? "Non posso verificare l'esito."
+      : kind === "reported failure"
+        ? "Non è riuscito a scriverla."
+        : "Ha scritto Fiorlume.";
+    await rig.waitForSpeech(speech);
+    expect(rig.spoken()).toEqual([speech]);
+  } finally {
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1639
+test.each([
+  "speak",
+  "acknowledging",
+  "active dictation",
+  "quiet after noise",
+  "new dictation",
+  "interrupt",
+  "stop",
+  "no report",
+  "unrelated",
+])("only speaks a fresh completion from matching work without blocking dictation (%s)", async (kind) => {
+  const task = "Esegui i test.";
+  const report = "All 12 tests passed. Raw output and full details follow.";
+  const sentence = "Sono passati tutti e dodici i test.";
+  const acknowledgement = "Faccio partire i test.";
+  const routed = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<Parameters<NonNullable<VoiceRouterDeps["complete"]>>>();
+  const summary = Promise.withResolvers<string>();
+  let completions = 0;
+  const rig = routedCall(
+    async function* () {
+      yield kind === "acknowledging" ? { type: "delegate", spoken: acknowledgement } : { type: "delegate" };
+    },
+    undefined,
+    undefined,
+    ({ op }) => {
+      if (op === "tts-cancel") routed.resolve();
+      return undefined;
+    },
+    (request, signal) => {
+      completions++;
+      requested.resolve([request, signal]);
+      return summary.promise;
+    },
+  );
+  try {
+    await rig.dictate(task);
+    await rig.admitted;
+    rig.call.settled(false);
+    rig.call.threadInput(kind === "unrelated" ? "Typed request" : task);
+    rig.admitReply.resolve({ agentInvoked: true });
+    if (kind === "acknowledging") await rig.firstSpeech;
+    else await routed.promise;
+    await rig.poll({ type: "open" });
+    if (kind === "active dictation" || kind === "quiet after noise") {
+      await rig.call.audio(Buffer.alloc(320, 64).toString("base64"));
+      const quietFrame = Buffer.alloc(640).toString("base64");
+      // A loud packet still suppresses completion during recent sound, but not after one second of captured quiet.
+      for (let frame = 0; frame < (kind === "active dictation" ? 49 : 50); frame++) await rig.call.audio(quietFrame);
+    }
+    if (kind !== "no report") {
+      rig.call.threadAssistantEnd({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: report }] });
+    }
+    rig.call.settled(true);
+    if (kind === "acknowledging") {
+      expect(completions).toBe(0);
+      await rig.poll({ type: "end", audioSentMs: 20 });
+      rig.call.playback();
+      await rig.call.played();
+      await rig.poll({ type: "open" });
+    }
+    if (["active dictation", "no report", "unrelated"].includes(kind)) {
+      summary.resolve(sentence);
+      await rig.poll();
+      expect(completions).toBe(0);
+    } else {
+      if (kind === "quiet after noise") expect(completions).toBe(1);
+      const [request, signal] = await requested.promise;
+      expect(request).toEqual({ workResult: { role: "work_result", utterance: task, text: report } });
+      expect(rig.call.session.dictationReady).toBe(true);
+      if (kind === "interrupt") rig.call.interrupt();
+      if (kind === "stop") rig.call.stop();
+      if (kind === "new dictation") await rig.poll({ type: "transcript", text: "Sto parlando" });
+      const shouldSpeak = kind === "speak" || kind === "acknowledging" || kind === "quiet after noise";
+      expect(signal.aborted).toBe(!shouldSpeak);
+      summary.resolve(sentence);
+      if (shouldSpeak) await rig.waitForSpeech(sentence);
+      else if (kind !== "stop") await rig.poll();
+      if (kind === "new dictation") expect(rig.call.session.dictationReady).toBe(true);
+    }
+    expect(rig.spoken()).toEqual(
+      kind === "acknowledging"
+        ? [acknowledgement, sentence]
+        : kind === "speak" || kind === "quiet after noise"
+          ? [sentence]
+          : [],
+    );
+    expect(rig.prompts).toEqual([task]);
+  } finally {
     rig.call.stop();
   }
 });
@@ -492,9 +903,8 @@ test("does not delegate if the thread becomes busy while the router is deciding"
     await rig.poll({ type: "end", audioSentMs: 20 });
     rig.call.playback();
     await rig.call.played();
-    expect(rig.spoken().at(-1)).toBe("I couldn't route that request.");
+    expect(rig.spoken().at(-1)).toBe("Non sono riuscito a gestire la richiesta.");
     expect(rig.prompts).toEqual([]);
-    expect(rig.call.speakFromThread("Unrelated speech")).toBe(false);
     expect(rig.opens()).toBe(1);
   } finally {
     decide.resolve();
@@ -507,7 +917,9 @@ test("keeps Dictate writable during bound speech, interrupts queued audio, and s
   const revised = Promise.withResolvers<string>();
   const rig = routedCall(
     async function* (request) {
-      yield { type: request.working ? "revise" : "delegate", spoken: "I’ll check the file." };
+      yield request.working
+        ? { type: "revise", spoken: "I’m checking the other file." }
+        : { type: "delegate", spoken: "I’ll check the file." };
     },
     (text) => revised.resolve(text),
   );
@@ -523,7 +935,6 @@ test("keeps Dictate writable during bound speech, interrupts queued audio, and s
     await rig.poll({ type: "open" });
     expect(rig.call.session.phase).toBe("speaking");
     expect(rig.call.session.dictationReady).toBe(true);
-    expect(rig.call.speakFromThread("I’m reading the notes.")).toBe(true);
     await rig.call.audio("AQI=");
     expect(rig.requests.at(-1)?.op).toBe("stt-audio");
     await rig.poll({ type: "audio", audio: "AQI=" });
@@ -540,9 +951,9 @@ test("keeps Dictate writable during bound speech, interrupts queued audio, and s
     const revision = await revised.promise;
     expect(revision).toBe("  Check the other file instead.  ");
     rig.call.threadInput(revision);
-    expect(rig.call.speakFromThread("I’m checking the other file.")).toBe(true);
+    await rig.waitForSpeech("I’m checking the other file.");
     expect(rig.prompts).toEqual([task]);
-    expect(rig.spoken()).not.toContain("I’m reading the notes.");
+    expect(rig.spoken()).toEqual(["I’ll check the file.", "I’m checking the other file."]);
   } finally {
     rig.admitReply.resolve({ agentInvoked: true });
     rig.call.stop();
@@ -550,11 +961,11 @@ test("keeps Dictate writable during bound speech, interrupts queued audio, and s
 });
 
 // spec: DMN-1620
-test("status uses a truthful default or the latest explicit report without touching the thread", async () => {
+test("status answers from a matching pending delegation without prompting the thread again", async () => {
   const task = "Please update the notes.";
-  const report = "I’m checking the notes.";
+  const pending = "I’m still working on it.";
   const rig = routedCall(async function* (request) {
-    yield { type: request.working ? "status" : "delegate", spoken: "Sto ancora controllando le note." };
+    yield request.working ? { type: "status", spoken: pending } : { type: "delegate", spoken: "I’ll check." };
   });
   try {
     await rig.dictate(task);
@@ -566,16 +977,8 @@ test("status uses a truthful default or the latest explicit report without touch
     await rig.listeningAgain;
     rig.call.interrupt();
     await rig.dictate("How’s it going?");
-    await rig.waitForSpeech("Sto ancora controllando le note.");
-    await rig.call.mute(true);
-    expect(rig.call.session.dictationReady).toBe(false);
-    await rig.call.mute(false);
-    expect(rig.call.speakFromThread(report)).toBe(true);
-    const before = rig.spoken().length;
-    rig.call.interrupt();
-    await rig.dictate("What’s the update?");
-    await rig.waitForSpeech(report);
-    expect(rig.spoken().slice(before)).toEqual([report]);
+    await rig.waitForSpeech(pending);
+    expect(rig.spoken()).toEqual(["I’ll check.", pending]);
     expect(rig.prompts).toEqual([task]);
   } finally {
     rig.admitReply.resolve({ agentInvoked: true });
@@ -584,11 +987,11 @@ test("status uses a truthful default or the latest explicit report without touch
 });
 
 // spec: DMN-1620
-test("canceling partial Dictate during progress speech keeps the assistant transcript finalizable", async () => {
+test("canceling partial Dictate during a routed acknowledgement keeps the assistant transcript finalizable", async () => {
   const task = "Please update the notes.";
-  const report = "I’m checking the notes.";
+  const acknowledgement = "I’ll check the notes.";
   const rig = routedCall(async function* () {
-    yield { type: "delegate", spoken: "I’ll check the notes." };
+    yield { type: "delegate", spoken: acknowledgement };
   });
   try {
     await rig.dictate(task);
@@ -598,15 +1001,12 @@ test("canceling partial Dictate during progress speech keeps the assistant trans
     rig.call.threadInput(task);
     rig.admitReply.resolve({ agentInvoked: true });
     await rig.listeningAgain;
-    rig.call.interrupt();
     await rig.poll({ type: "open" }, { type: "transcript", text: "A partial follow-up" });
-    expect(rig.call.speakFromThread(report)).toBe(true);
-    await rig.waitForSpeech(report);
     await rig.call.mute(true);
     await rig.poll({ type: "end", audioSentMs: 20 });
     expect(rig.call.session.transcript.map(({ text, final }) => ({ text, final }))).toEqual([
       { text: task, final: true },
-      { text: report, final: true },
+      { text: acknowledgement, final: true },
     ]);
   } finally {
     rig.admitReply.resolve({ agentInvoked: true });
@@ -615,7 +1015,7 @@ test("canceling partial Dictate during progress speech keeps the assistant trans
 });
 
 // spec: DMN-1620
-test("does not steer a turn that stopped matching while the router was deciding", async () => {
+test.each(["status", "revise"] as const)("refuses %s after the work stops matching", async (type) => {
   const started = Promise.withResolvers<void>();
   const decide = Promise.withResolvers<void>();
   const revisions: string[] = [];
@@ -626,7 +1026,7 @@ test("does not steer a turn that stopped matching while the router was deciding"
       else {
         started.resolve();
         await decide.promise;
-        yield { type: "revise" };
+        yield { type, spoken: "The original task is still running." };
       }
     },
     (text) => void revisions.push(text),
@@ -640,12 +1040,13 @@ test("does not steer a turn that stopped matching while the router was deciding"
     rig.admitReply.resolve({ agentInvoked: true });
     await rig.listeningAgain;
     rig.call.interrupt();
-    await rig.dictate("Check the other file instead.");
+    await rig.dictate(type === "status" ? "How’s it going?" : "Check the other file instead.");
     await started.promise;
     rig.call.threadInput("An independent message");
     decide.resolve();
-    await rig.waitForSpeech("I couldn't route that request.");
+    await rig.waitForSpeech("Non sono riuscito a gestire la richiesta.");
     expect(revisions).toEqual([]);
+    expect(rig.spoken()).not.toContain("The original task is still running.");
     expect(rig.prompts).toEqual([task]);
     expect(rig.call.session.dictationReady).toBe(false);
   } finally {
@@ -655,8 +1056,8 @@ test("does not steer a turn that stopped matching while the router was deciding"
   }
 });
 
-// spec: DMN-1621
-test("interrupting a direct reply cancels its pending model and synthesis, discarding buffered audio", async () => {
+// spec: DMN-1621, UI-1312
+test("interrupting a routed reply keeps the visible row but cancels its synthesis and discards buffered audio", async () => {
   const started = Promise.withResolvers<AbortSignal>();
   const release = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
@@ -674,9 +1075,13 @@ test("interrupting a direct reply cancels its pending model and synthesis, disca
     await rig.dictate("A quick question?");
     const signal = await started.promise;
     await rig.poll({ type: "audio", audio: "AQI=" });
+    const turn = rig.call.session.transcript.at(-1)?.turn;
+    expect(rig.call.playback()).toMatchObject([{ type: "audio", turn }]);
+    await rig.poll({ type: "audio", audio: "AwQ=" });
     rig.call.interrupt();
     expect(signal.aborted).toBe(true);
     expect(rig.call.playback()).toEqual([]);
+    expect(rig.call.session.transcript.at(-1)).toMatchObject({ turn, text: "Here’s a quick answer.", final: false });
     release.resolve();
     await closed.promise;
     expect(rig.requests.filter((request) => request.op.startsWith("tts-")).map(({ op }) => op)).toEqual([
@@ -691,6 +1096,80 @@ test("interrupting a direct reply cancels its pending model and synthesis, disca
     expect(rig.spoken()).toEqual(["Here’s a quick answer."]);
   } finally {
     release.resolve();
+    rig.call.stop();
+  }
+});
+
+// spec: DMN-1627, UI-1312
+test.each([
+  { audioSentMs: 200, waitMs: 10_200 },
+  { audioSentMs: 60_000, waitMs: 70_000 },
+  { audioSentMs: 600_000, waitMs: 100_000 },
+])(
+  "allows $waitMs for browser drain after delivering the end ($audioSentMs ms of audio)",
+  async ({ audioSentMs, waitMs }) => {
+    let now = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const rig = routedCall(async function* () {
+      yield { type: "text", delta: "Here’s a quick answer." };
+    });
+    try {
+      await rig.dictate("A quick question?");
+      await rig.firstSpeech;
+      await rig.poll({ type: "end", audioSentMs });
+      now += 5_000;
+      await rig.poll();
+      expect(rig.call.playback()).toMatchObject([{ type: "end", audioSentMs }]);
+      now += waitMs;
+      await rig.poll();
+      expect(rig.ended).toEqual([]);
+      expect(rig.call.session.phase).toBe("speaking");
+      now++;
+      await rig.poll();
+      expect(rig.ended).toEqual(["Claude audio playback did not finish."]);
+    } finally {
+      clock.mockRestore();
+      rig.call.stop();
+    }
+  },
+);
+
+// spec: DMN-1640, UI-1312
+test("interrupted transcript rows age out without removing the current synthesis row", async () => {
+  let finished = Promise.withResolvers<void>();
+  const rig = routedCall(
+    async function* () {
+      yield { type: "text", delta: "Here’s a quick answer." };
+    },
+    undefined,
+    undefined,
+    ({ op }) => {
+      if (op === "tts-finish") finished.resolve();
+      return undefined;
+    },
+  );
+  try {
+    await rig.dictate("First question?");
+    await rig.firstSpeech;
+    await rig.poll({ type: "audio", audio: "AQI=" });
+    rig.call.playback();
+    rig.call.interrupt();
+    expect(rig.call.session.transcript[1]).toMatchObject({ final: false });
+
+    for (let i = 1; i <= MAX_VOICE_LINES / 2; i++) {
+      finished = Promise.withResolvers<void>();
+      await rig.dictate(`Question ${i}?`);
+      await finished.promise;
+      expect(rig.call.session.transcript.length).toBeLessThanOrEqual(MAX_VOICE_LINES);
+      const row = rig.call.session.transcript.at(-1);
+      expect(row).toMatchObject({ text: "Here’s a quick answer.", final: false });
+      await rig.poll({ type: "end", audioSentMs: 20 });
+      expect(rig.call.session.transcript.at(-1)).toMatchObject({ turn: row?.turn, final: true });
+      rig.call.playback();
+      await rig.call.played();
+    }
+    expect(rig.call.session.transcript[0]).toMatchObject({ text: "Question 1?", final: true });
+  } finally {
     rig.call.stop();
   }
 });
@@ -741,7 +1220,7 @@ test("a router failure speaks a fixed error without falling back to the thread",
     await rig.poll({ type: "end", audioSentMs: 20 });
     rig.call.playback();
     await rig.call.played();
-    expect(rig.spoken()).toEqual(["Here’s the first sentence.", "I couldn't route that request."]);
+    expect(rig.spoken()).toEqual(["Here’s the first sentence.", "Non sono riuscito a gestire la richiesta."]);
     const writes = rig.requests.filter((request) => request.op === "tts-text");
     expect(new Set(writes.map(({ id }) => id)).size).toBe(2);
     expect(rig.ended).toEqual([]);

@@ -49,9 +49,13 @@ function mediaFake(sampleRate = 48_000) {
   const compressors: DynamicsCompressorNode[] = [];
   const gains: GainNode[] = [];
   const destination = new Node();
+  const contextEvents = new EventTarget();
   const context = {
+    addEventListener: contextEvents.addEventListener.bind(contextEvents),
+    removeEventListener: contextEvents.removeEventListener.bind(contextEvents),
     sampleRate,
     currentTime: 2,
+    state: "running" as AudioContextState,
     destination,
     resume: async () => {
       steps.push("resume");
@@ -129,9 +133,9 @@ function mediaFake(sampleRate = 48_000) {
         decode(chunk) {
           packets.push(chunk as unknown as EncodedAudioChunkInit);
         },
-        flush: async () => {
+        flush: () => {
           flushes++;
-          if (deferFlush) await flush.promise;
+          return deferFlush ? flush.promise : Promise.resolve();
         },
         close() {
           state = "closed";
@@ -171,6 +175,13 @@ function mediaFake(sampleRate = 48_000) {
     get hasCaptureListener() {
       return script.onaudioprocess !== null;
     },
+    setAudioState(value: AudioContextState) {
+      context.state = value;
+      contextEvents.dispatchEvent(new Event("statechange"));
+    },
+    setAudioTime(seconds: number) {
+      context.currentTime = seconds;
+    },
     setRemoteRms(value: number) {
       remoteRms = value;
     },
@@ -202,11 +213,107 @@ function mediaFake(sampleRate = 48_000) {
   };
 }
 
+// A synthetic voiced syllable with a moving fundamental, changing harmonics and a soft/loud envelope.
+function voicedSpeech(rate = 48_000, peak = 0.06) {
+  let phase = 0;
+  let index = 0;
+  return () => {
+    const t = index++ / rate;
+    phase += (2 * Math.PI * (135 + 21 * Math.sin(2 * Math.PI * 3 * t))) / rate;
+    const envelope = 0.76 + 0.24 * Math.sin(2 * Math.PI * 5 * t);
+    return peak * envelope * (Math.sin(phase) + 0.38 * Math.sin(phase * 2) + 0.24 * Math.cos(phase * 4));
+  };
+}
+
 function pcm(chunk: string) {
   const bytes = Uint8Array.from(atob(chunk), (char) => char.charCodeAt(0));
   const pcm = new DataView(bytes.buffer);
   return Array.from({ length: pcm.byteLength / 2 }, (_, index) => pcm.getInt16(index * 2, true));
 }
+
+// spec: UI-1307
+test("cues are brief, quiet, playback-only, cancellable, and skipped while autoplay is blocked", async () => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  const chunks: string[] = [];
+  media.setSink((chunk) => {
+    chunks.push(chunk);
+  });
+  media.setCaptureEnabled(true);
+  fake.setAudioState("suspended");
+  media.playCue("action");
+  expect(fake.playbacks).toHaveLength(0);
+  expect(fake.steps).toEqual(["resume", "microphone"]); // No attempt to resume outside the click.
+  fake.setAudioState("running");
+  media.playCue("ready");
+  media.playCue("action");
+  expect(fake.playbacks).toHaveLength(2);
+  expect(fake.track.enabled).toBe(true);
+  expect(chunks).toHaveLength(0); // Nothing synthesized is delivered to the microphone sink.
+  expect(fake.playbacks[0]?.startedAt).toBe(2);
+  expect(fake.playbacks[1]?.startedAt).toBeCloseTo(2.045);
+  for (const playback of fake.playbacks) {
+    expect(playback.targets.map((target) => target === fake.destination)).toEqual([true]);
+    expect(playback.buffer?.duration).toBeLessThan(0.06);
+    const samples = playback.buffer?.getChannelData(0) ?? [];
+    expect(Math.max(...Array.from(samples, Math.abs))).toBeLessThan(0.03);
+  }
+  expect(Array.from(fake.playbacks[0]?.buffer?.getChannelData(0) ?? [])).not.toEqual(
+    Array.from(fake.playbacks[1]?.buffer?.getChannelData(0) ?? []),
+  );
+  fake.input(4_080, 0.25);
+  expect(chunks.map(pcm)).toEqual([Array(1360).fill(8192)]); // Speech isn't gated or delayed by the cue.
+  media.stopCues();
+  expect(fake.playbacks.map((playback) => [playback.stopped, playback.targets.length])).toEqual([
+    [true, 0],
+    [true, 0],
+  ]);
+  expect(fake.track.enabled).toBe(true);
+  media.playCue("action");
+  media.close();
+  expect(fake.playbacks.at(-1)?.stopped).toBe(true);
+});
+
+// spec: UI-1307
+test("holds at most one ready cue through a brief context suspension and discards stale or cancelled cues", async () => {
+  const fake = mediaFake();
+  const now = spyOn(performance, "now").mockReturnValue(0);
+  fake.setAudioState("suspended");
+  const media = await openClaudeMedia({}, fake.browser);
+  try {
+    media.setCaptureEnabled(true);
+    media.playCue("ready");
+    media.playCue("ready");
+    media.playCue("action");
+    expect(fake.playbacks).toHaveLength(0);
+    now.mockReturnValue(250);
+    fake.setAudioState("running");
+    fake.setAudioState("running");
+    expect(fake.playbacks).toHaveLength(1);
+
+    fake.setAudioState("suspended");
+    media.playCue("ready");
+    now.mockReturnValue(1_251);
+    fake.setAudioState("running");
+    expect(fake.playbacks).toHaveLength(1);
+
+    fake.setAudioState("suspended");
+    media.playCue("ready");
+    media.stopCues(); // Muting the adapter clears pending readiness.
+    fake.setAudioState("running");
+    expect(fake.playbacks).toHaveLength(1);
+
+    fake.setAudioState("suspended");
+    media.playCue("ready");
+    media.close();
+    fake.setAudioState("running");
+    expect(fake.playbacks).toHaveLength(1);
+    expect(fake.steps).toEqual(["resume", "microphone"]);
+  } finally {
+    now.mockRestore();
+    media.close();
+  }
+});
 
 // spec: UI-182, UI-183, UI-531
 test("captures exact 85ms little-endian 16kHz mono chunks across 44.1kHz callback boundaries", async () => {
@@ -234,144 +341,324 @@ test("captures exact 85ms little-endian 16kHz mono chunks across 44.1kHz callbac
 });
 
 // spec: UI-1300, UI-183
-test("discards partial, paused and backpressured audio, without starting a second send", async () => {
+test("resamples through delayed writes, sends in FIFO order and drops only whole overflow packets", async () => {
   const fake = mediaFake();
   const media = await openClaudeMedia({}, fake.browser);
   const chunks: string[] = [];
-  const pending = Promise.withResolvers<void>();
+  const writes: ReturnType<typeof Promise.withResolvers<void>>[] = [];
   media.setSink((chunk) => {
     chunks.push(chunk);
-    return chunks.length === 1 ? pending.promise : undefined;
+    const write = Promise.withResolvers<void>();
+    writes.push(write);
+    return write.promise;
   });
-  media.setCaptureEnabled(true);
-  fake.input(4_000, -1);
-  media.setCaptureEnabled(false);
-  expect(fake.track.enabled).toBe(false);
-  fake.input(8_000, -1);
-  media.setCaptureEnabled(true);
-  fake.input(4_080, 0.5);
-  fake.input(40_001, -1);
-  expect(chunks).toHaveLength(1);
-  pending.resolve();
-  await pending.promise;
-  fake.input(4_080, 0.25);
-  expect(chunks.map(pcm)).toEqual([Array(1360).fill(16384), Array(1360).fill(8192)]);
-  media.close();
+  try {
+    media.setCaptureEnabled(true);
+    fake.input(4_200, 0.5); // One packet and 40 samples of the next packet in the same callback.
+    fake.input(3_960, 0.25);
+    for (let i = 1; i <= 5; i++) fake.input(4_080, -i / 8);
+    fake.input(2 * 4_080 + 121, -1); // Drop two full packets but keep the packet/phase remainder.
+    expect(chunks).toHaveLength(1);
+    writes[0]?.resolve();
+    await writes[0]?.promise;
+    expect(chunks).toHaveLength(2);
+    fake.input(3_959, 0.75); // A free slot accepts this packet; one sample straddles the callback boundary.
+    for (let i = 1; i <= 7; i++) {
+      expect(chunks).toHaveLength(i + 1);
+      writes[i]?.resolve();
+      await writes[i]?.promise;
+    }
+    expect(chunks.map(pcm)).toEqual([
+      Array(1360).fill(16384),
+      [...Array(40).fill(16384), ...Array(1320).fill(8192)],
+      ...Array.from({ length: 5 }, (_, i) => Array(1360).fill(-(i + 1) * 4096)),
+      [...Array(40).fill(-32768), 5461, ...Array(1319).fill(24575)],
+    ]);
+  } finally {
+    media.close();
+  }
 });
+
+// spec: UI-1300, UI-183
+test.each(["mute", "new sink", "close"])(
+  "%s discards queued and partial capture during a pending send",
+  async (reason) => {
+    const fake = mediaFake();
+    const errors: Error[] = [];
+    const media = await openClaudeMedia({ onError: (error) => errors.push(error) }, fake.browser);
+    const chunks: string[] = [];
+    const pending = Promise.withResolvers<void>();
+    const record = (chunk: string) => {
+      chunks.push(chunk);
+    };
+    media.setSink((chunk) => {
+      record(chunk);
+      return chunks.length === 1 ? pending.promise : undefined;
+    });
+    try {
+      media.setCaptureEnabled(true);
+      fake.input(4_080, 0.5);
+      fake.input(6_120, -1); // A complete packet and a half packet to discard.
+      if (reason === "mute") {
+        media.setCaptureEnabled(false);
+        expect(fake.track.enabled).toBe(false);
+        fake.input(8_000, -1);
+        media.setCaptureEnabled(true);
+      } else if (reason === "new sink") {
+        media.setSink(record);
+      } else {
+        media.close();
+      }
+      fake.input(4_080, 0.25);
+      expect(chunks).toHaveLength(1);
+      pending.reject(new Error("Old capture is no longer ready"));
+      await pending.promise.catch(() => undefined);
+      expect(errors).toEqual([]);
+      expect(chunks.map(pcm)).toEqual(
+        reason === "close" ? [Array(1360).fill(16384)] : [Array(1360).fill(16384), Array(1360).fill(8192)],
+      );
+    } finally {
+      media.close();
+    }
+  },
+);
 
 // spec: UI-1302, UI-1306
-test("rejects steady noise, clicks and playback bleed, and detects softer speech across brief pauses", async () => {
+// spec: UI-1310
+test.each([
+  "claps",
+  "broadband burst",
+  "steady colored noise",
+  "single sine",
+  "swept sine",
+  "harmonic hum",
+  "ringing impact",
+])("does not interrupt or upload microphone audio for %s", async (kind) => {
   const fake = mediaFake();
   const media = await openClaudeMedia({}, fake.browser);
-  let interruptions = 0;
-  let noise = 42;
+  const interrupt = spyOn({ interrupt() {} }, "interrupt");
+  const sink = spyOn({ send() {} }, "send");
+  media.setSink(sink);
   fake.output();
-  fake.setRemoteRms(0.25);
-  media.setBargeIn(() => {
-    interruptions++;
-  });
-  expect(fake.track.enabled).toBe(true);
-  const tone = (peak: number) => (i: number) => peak * Math.sin((i * 2 * Math.PI) / 120);
-  for (let i = 0; i < 20; i++) fake.input(1_024, tone(0.021)); // Below speaker-bleed guard, above bare energy floor.
-  fake.setRemoteRms(0);
-  for (let i = 0; i < 16; i++) {
-    fake.input(1_024, () => {
-      noise = (Math.imul(noise, 1_664_525) + 1_013_904_223) >>> 0;
-      return (noise / 2 ** 31 - 1) * 0.04;
+  fake.setRemoteRms(0.04);
+  media.setBargeIn(interrupt);
+  let seed = 42;
+  let colored = 0;
+  for (let block = 0; block < 40; block++) {
+    fake.input(1_024, (i) => {
+      const t = (block * 1_024 + i) / 48_000;
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      const noise = seed / 2 ** 31 - 1;
+      colored = 0.88 * colored + 0.12 * noise;
+      const phase = 2 * Math.PI * 135 * t;
+      switch (kind) {
+        case "claps":
+          return block % 6 === 0 ? noise * Math.exp(-i / 260) : 0;
+        case "broadband burst":
+          return block < 12 ? noise : 0;
+        case "steady colored noise":
+          return colored;
+        case "single sine":
+          return 0.25 * Math.sin(phase);
+        case "swept sine":
+          return 0.25 * Math.sin(phase + 2.5 * Math.sin(2 * Math.PI * 3 * t));
+        case "ringing impact":
+          return 0.6 * Math.exp(-t / 0.11) * (Math.sin(phase) + 0.5 * Math.sin(phase * 3));
+        default:
+          return 0.2 * (Math.sin(phase) + 0.5 * Math.sin(phase * 3));
+      }
     });
   }
-  fake.input(1_024, (i) => (i === 0 ? 1 : 0));
-  for (let i = 0; i < 4; i++) fake.input(1_024, 0);
-  expect(interruptions).toBe(0);
-  fake.setRemoteRms(0.22);
-  for (let i = 0; i < 3; i++) fake.input(1_024, tone(0.03));
-  fake.input(1_024, 0);
-  expect(interruptions).toBe(0);
-  for (let i = 0; i < 4; i++) fake.input(1_024, tone(0.028));
-  expect(interruptions).toBe(1);
-  for (let i = 0; i < 10; i++) fake.input(1_024, tone(0.04));
-  expect(interruptions).toBe(1);
+  expect(interrupt).not.toHaveBeenCalled();
+  expect(sink).not.toHaveBeenCalled();
   media.close();
 });
 
+// spec: UI-1302, UI-1306, UI-1310
+test.each([44_100, 48_000])(
+  "detects near-end speech across a short gap at %d Hz, but not quiet playback bleed",
+  async (rate) => {
+    const fake = mediaFake(rate);
+    const media = await openClaudeMedia({}, fake.browser);
+    let interruptions = 0;
+    fake.output();
+    fake.setRemoteRms(0.25);
+    media.setBargeIn(() => {
+      interruptions++;
+    });
+    expect(fake.track.enabled).toBe(true);
+    const quiet = voicedSpeech(rate, 0.02); // Below speaker-bleed guard, above bare energy floor.
+    for (let i = 0; i < 20; i++) fake.input(1_024, quiet);
+    expect(interruptions).toBe(0);
+    fake.setRemoteRms(0.14);
+    const speech = voicedSpeech(rate, 0.048);
+    fake.input(Math.round(rate * 0.075), speech);
+    fake.input(Math.round(rate * 0.033), 0);
+    expect(interruptions).toBe(0);
+    for (let i = 0; i < 5; i++) fake.input(1_024, speech); // Neither voiced segment is long enough on its own.
+    expect(interruptions).toBe(1);
+    for (let i = 0; i < 10; i++) fake.input(1_024, speech);
+    expect(interruptions).toBe(1);
+    media.close();
+  },
+);
+
 // spec: UI-1306
-test("hands a bounded prefix to ready dictation in order, even while the first upload is pending", async () => {
+test("preserves early voiced frames through delayed detection and readiness, then drains consecutive frames in order", async () => {
   const fake = mediaFake();
   const media = await openClaudeMedia({}, fake.browser);
   const chunks: string[] = [];
-  const firstSend = Promise.withResolvers<void>();
-  media.setSink((chunk) => {
-    chunks.push(chunk);
-    return chunks.length === 1 ? firstSend.promise : undefined;
-  });
-  let interrupted = false;
-  media.setBargeIn(() => {
-    interrupted = true;
-    media.setBargeIn(undefined);
-    media.stopPlayback();
-  });
-  for (let i = 0; i < 24; i++) fake.input(1_024, 0);
-  fake.input(1_024, 0.002); // Quiet onset before the detector can make a decision.
-  for (let i = 0; i < 7; i++) fake.input(1_024, (j) => 0.05 * Math.sin((j * 2 * Math.PI) / 121));
-  expect(interrupted).toBe(true);
-  expect(fake.track.enabled).toBe(true);
-  for (let i = 0; i < 35; i++) fake.input(1_024, -0.25);
-  expect(chunks).toHaveLength(0);
-  media.setCaptureEnabled(true);
-  expect(chunks).toHaveLength(1);
-  firstSend.resolve();
-  await firstSend.promise;
-  expect(chunks.length).toBeGreaterThan(2);
-  expect(chunks.length).toBeLessThanOrEqual(6);
-  expect(chunks.flatMap(pcm)).toContain(66);
-  expect(chunks.flatMap(pcm)).toContain(-8192);
-  chunks.length = 0;
-  media.setCaptureEnabled(false);
-  media.setCaptureEnabled(true);
-  fake.input(4_080, 0.5);
-  expect(chunks.map(pcm)).toEqual([Array(1_360).fill(16384)]);
-  media.close();
-});
-
-// spec: UI-1306
-test("discarding barge-in audio disarms the mic and leaves nothing for a later dictation", async () => {
-  const fake = mediaFake();
-  const media = await openClaudeMedia({}, fake.browser);
-  const chunks: string[] = [];
-  media.setSink((chunk) => {
-    chunks.push(chunk);
-  });
-  let interrupted = false;
-  media.setBargeIn(() => {
-    interrupted = true;
-  });
-  for (let i = 0; i < 7; i++) fake.input(1_024, (j) => 0.09 * Math.sin((j * 2 * Math.PI) / 121));
-  expect(interrupted).toBe(true);
-  media.discardBargeInAudio();
-  expect(fake.track.enabled).toBe(false);
-  media.setCaptureEnabled(true);
-  fake.input(4_080, 0.5);
-  expect(chunks.map(pcm)).toEqual([Array(1_360).fill(16384)]);
-  media.close();
-});
-
-// spec: UI-1306
-test("expired barge-in audio cannot leak into late dictation even before the expiry timer runs", async () => {
-  const fake = mediaFake();
-  const media = await openClaudeMedia({}, fake.browser);
   const now = spyOn(performance, "now").mockReturnValue(0);
-  const chunks: string[] = [];
+  const sends: ReturnType<typeof Promise.withResolvers<void>>[] = [];
   try {
     media.setSink((chunk) => {
       chunks.push(chunk);
+      const send = Promise.withResolvers<void>();
+      sends.push(send);
+      return send.promise;
+    });
+    let interrupted = false;
+    media.setBargeIn(() => {
+      interrupted = true;
+      media.setBargeIn(undefined);
+      media.stopPlayback();
+    });
+    const quiet = voicedSpeech(48_000, 0.006);
+    fake.input(4_080, (i) => (i < 6 ? 0.002 : quiet()));
+    for (let i = 0; i < 3; i++) fake.input(4_080, quiet);
+    expect(interrupted).toBe(false); // The first voiced packet is already 340 ms old.
+    const speech = voicedSpeech();
+    let triggerPackets = 4;
+    while (!interrupted && triggerPackets < 7) {
+      triggerPackets++;
+      fake.input(4_080, speech);
+    }
+    expect(interrupted).toBe(true);
+    expect(fake.track.enabled).toBe(true);
+    const marker = (id: number) => fake.input(4_080, -id / 128);
+    for (let i = 1; i <= 10; i++) {
+      now.mockReturnValue(i * 85); // Reopening Dictate takes 850 ms, beyond the old entire prefix budget.
+      marker(i);
+    }
+    expect(chunks).toHaveLength(0);
+    media.setCaptureEnabled(true);
+    expect(chunks).toHaveLength(1);
+    const onset = pcm(chunks[0] ?? "");
+    expect(onset.slice(0, 2)).toEqual([66, 66]);
+    expect(onset.some((value) => value < 0)).toBe(true);
+    for (let i = 11; i <= 15; i++) {
+      now.mockReturnValue(i * 85);
+      marker(i);
+      expect(chunks).toHaveLength(i - 10); // Input cannot start a second concurrent upload.
+      const pending = sends[i - 11];
+      pending?.resolve();
+      await pending?.promise;
+    }
+    const expected = triggerPackets + 15;
+    for (let i = 5; i < expected; i++) {
+      expect(chunks).toHaveLength(i + 1);
+      const pending = sends[i];
+      pending?.resolve();
+      await pending?.promise;
+    }
+    expect(chunks.slice(triggerPackets).map((chunk) => pcm(chunk)[0])).toEqual(
+      Array.from({ length: 15 }, (_, i) => -(i + 1) * 256),
+    );
+    expect(chunks).toHaveLength(expected);
+  } finally {
+    now.mockRestore();
+    media.close();
+  }
+});
+
+// spec: UI-1306
+test("keeps the onset when the handoff queue fills and captures again as soon as a slot opens", async () => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  try {
+    const chunks: string[] = [];
+    const first = Promise.withResolvers<void>();
+    media.setSink((chunk) => {
+      chunks.push(chunk);
+      return chunks.length === 1 ? first.promise : undefined;
     });
     let interrupted = false;
     media.setBargeIn(() => {
       interrupted = true;
     });
-    for (let i = 0; i < 7; i++) fake.input(1_024, (j) => 0.09 * Math.sin((j * 2 * Math.PI) / 121));
+    const speech = voicedSpeech();
+    for (let i = 0; i < 4 && !interrupted; i++) fake.input(4_080, speech);
     expect(interrupted).toBe(true);
-    now.mockReturnValue(1_500);
+    for (let i = 1; i <= 30; i++) fake.input(4_080, -i / 128);
+    expect(chunks).toHaveLength(0);
+    media.setCaptureEnabled(true);
+    expect(chunks).toHaveLength(1);
+    fake.input(4_080, 0.5); // The first upload freed a slot even though its RPC is still pending.
+    first.resolve();
+    await first.promise;
+    expect(chunks.length).toBeGreaterThanOrEqual(24);
+    expect(chunks.length).toBeLessThanOrEqual(30);
+    const markers = chunks.map((chunk) => pcm(chunk)[0]).filter((sample) => sample !== undefined);
+    expect(markers).toContain(-256);
+    expect(markers).not.toContain(-30 * 256);
+    expect(markers.at(-1)).toBe(16384);
+  } finally {
+    media.close();
+  }
+});
+
+// spec: UI-1306
+test.each(["discard", "new playback"])("%s clears the prefix before later dictation", async (reason) => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  const chunks: string[] = [];
+  media.setSink((chunk) => {
+    chunks.push(chunk);
+  });
+  let interrupted = false;
+  media.setBargeIn(() => {
+    interrupted = true;
+  });
+  const speech = voicedSpeech();
+  for (let i = 0; i < 10; i++) fake.input(1_024, speech);
+  expect(interrupted).toBe(true);
+  if (reason === "new playback") media.playOpus(btoa("\xf8\xff\xfe"));
+  else media.discardBargeInAudio();
+  expect(fake.track.enabled).toBe(false);
+  media.setCaptureEnabled(true);
+  fake.input(4_080, 0.5);
+  expect(chunks.map(pcm)).toEqual([Array(1_360).fill(16384)]);
+  media.close();
+});
+
+// spec: UI-1306
+test.each(["opening", "draining"])("barge-in audio expires while %s even before the timer runs", async (stage) => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  const now = spyOn(performance, "now").mockReturnValue(0);
+  const chunks: string[] = [];
+  try {
+    const pending = Promise.withResolvers<void>();
+    media.setSink((chunk) => {
+      chunks.push(chunk);
+      return stage === "draining" && chunks.length === 1 ? pending.promise : undefined;
+    });
+    let interrupted = false;
+    media.setBargeIn(() => {
+      interrupted = true;
+    });
+    const speech = voicedSpeech();
+    for (let i = 0; i < 10; i++) fake.input(1_024, speech);
+    expect(interrupted).toBe(true);
+    if (stage === "draining") {
+      media.setCaptureEnabled(true);
+      expect(chunks).toHaveLength(1);
+    }
+    now.mockReturnValue(2_500);
+    pending.resolve();
+    await pending.promise;
+    expect(chunks).toHaveLength(stage === "draining" ? 1 : 0);
+    chunks.length = 0;
     media.setCaptureEnabled(true);
     fake.input(4_080, 0.5);
     expect(chunks.map(pcm)).toEqual([Array(1_360).fill(16384)]);
@@ -409,6 +696,45 @@ test("interrupt resets queued playback and decoder while keeping the mic and con
   await drain;
   expect(errors).toEqual([]);
   media.close();
+});
+
+// spec: UI-1312
+test("spoken progress counts only scheduled PCM, exposes duration after decode flush and resets between replies", async () => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  const packet = btoa("\xf8\xff\xfe");
+  try {
+    media.playOpus(packet);
+    expect(media.playbackProgress()).toBeUndefined();
+    fake.output(); // 20 ms, starting at 2.03 seconds.
+    expect(media.playbackProgress()).toEqual({ elapsedMs: 0 });
+    fake.setAudioTime(2.04);
+    expect(media.playbackProgress()).toEqual({ elapsedMs: 10 });
+    fake.playbacks[0]?.end();
+    fake.setAudioTime(3); // More than 900 ms of network starvation.
+    media.playOpus(packet);
+    fake.output(1_920); // 40 ms of PCM (authoritative over the packet's Opus header).
+    expect(media.playbackProgress()).toEqual({ elapsedMs: 20 });
+    const flush = fake.deferFlush();
+    const drain = media.finishPlayback();
+    fake.setAudioTime(3.045);
+    expect(media.playbackProgress()).toEqual({ elapsedMs: 35 });
+    flush.resolve();
+    await flush.promise;
+    expect(media.playbackProgress()).toEqual({ elapsedMs: 35, totalMs: 60 });
+    fake.playbacks[1]?.end();
+    await drain;
+    expect(media.playbackProgress()).toEqual({ elapsedMs: 60, totalMs: 60 });
+
+    media.playOpus(packet);
+    expect(media.playbackProgress()).toBeUndefined();
+    fake.output();
+    expect(media.playbackProgress()).toEqual({ elapsedMs: 0 });
+    media.stopPlayback();
+    expect(media.playbackProgress()).toBeUndefined();
+  } finally {
+    media.close();
+  }
 });
 
 // spec: UI-1300, UI-182, UI-184, UI-531
@@ -456,6 +782,35 @@ test("decodes 48kHz Opus, schedules consecutive buffers, drains on ended, and re
   expect(fake.nodes.every((node) => node.targets.length === 0)).toBe(true);
   expect(fake.output()).toBe(true);
   expect(fake.playbacks).toHaveLength(3);
+});
+
+// spec: UI-1300
+test("drains a fast-delivered long reply while bounding how far ahead audio can be scheduled", async () => {
+  const fake = mediaFake();
+  const errors: string[] = [];
+  const media = await openClaudeMedia({ onError: (error) => errors.push(error.message) }, fake.browser);
+  const packet = btoa("\x19\x00\x00"); // Two 60 ms Opus frames; output is supplied by the decoder fake.
+  try {
+    for (let i = 0; i < 749; i++) {
+      media.playOpus(packet);
+      expect(fake.output(5_760)).toBe(true);
+    }
+    expect(errors).toEqual([]);
+    expect(fake.playbacks).toHaveLength(749);
+    expect(fake.playbacks.at(-1)?.startedAt).toBeCloseTo(91.79);
+    media.playOpus(packet);
+    expect(fake.output(5_760)).toBe(true);
+    expect(errors).toEqual(["Claude voice playback queue is full"]);
+    expect(fake.playbacks).toHaveLength(749);
+
+    const drain = media.finishPlayback();
+    fake.setAudioTime(91.91);
+    for (const playback of fake.playbacks) playback.end();
+    await drain;
+    expect(media.playbackProgress()).toEqual({ elapsedMs: 89_880, totalMs: 89_880 });
+  } finally {
+    media.close();
+  }
 });
 
 // spec: UI-1301

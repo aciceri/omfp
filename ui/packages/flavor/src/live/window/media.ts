@@ -31,11 +31,19 @@ export interface LiveLink {
   close(): void;
 }
 
+/** Approximate local playout times for an assistant turn, not word timings (UI-1312). */
+export interface LivePlaybackProgress {
+  readonly state: "playing" | "completed" | "interrupted";
+  readonly elapsedMs: number;
+  readonly totalMs?: number;
+}
+
 /** Lifecycle callbacks of the local media. Abort also covers a start waiting for microphone permission. */
 export interface LiveMediaOptions {
   signal: AbortSignal;
   onReady(): void;
   onError(error?: Error): void;
+  onPlayback(turn: number, progress: LivePlaybackProgress): void;
 }
 
 /** Why opening a call failed: the microphone (permission, no device) or the peer. */

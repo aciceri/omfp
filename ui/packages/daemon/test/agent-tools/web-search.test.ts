@@ -120,6 +120,7 @@ async function loopbackRuntime(
   reply: (model: string) => string | Response = searchReply,
   provider = "loop",
   modelId = provider === "anthropic" ? "claude-haiku-5-5" : "loop-claude",
+  reasoning = false,
 ) {
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
@@ -147,7 +148,8 @@ async function loopbackRuntime(
   const modelDefinition = {
     id: modelId,
     name: "Loop Claude",
-    reasoning: false,
+    reasoning,
+    ...(reasoning ? { compat: { supportsMidConvoEffort: true } } : {}),
     input: ["text" as const],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 200_000,
@@ -341,6 +343,18 @@ test("voice lookup uses one small configured Anthropic model, one forced search,
   });
 });
 
+// spec: DMN-1624
+test("voice disables supported adaptive thinking without changing the regular search request", async () => {
+  const { runtime, model, requests } = await loopbackRuntime(searchReply, "anthropic", "claude-haiku-5-5", true);
+  await expect(voiceSearch("query", new AbortController().signal, async () => runtime)).resolves.toBe(
+    "Bun 1.4 is out.",
+  );
+  await webSearch(runtime, model, "query");
+  expect(requests[0]?.thinking).toEqual({ type: "disabled" });
+  expect(requests[0]?.output_config).toBeUndefined();
+  expect(requests[1]?.thinking).toMatchObject({ type: "adaptive" });
+});
+
 // spec: DMN-1631
 test("voice requests but does not force search on a model that rejects forced tool choice", async () => {
   const { runtime, requests } = await loopbackRuntime(searchReply, "anthropic", "claude-opus-5-5");
@@ -390,7 +404,11 @@ test("voice lookup waits for sources and a new complete sentence, then cancels t
   await text(2, " More text from a block started without sources.");
   await textStart(4);
   await text(4, "Bun 1."); // The period could be part of a version number.
-  await text(4, "4 is out.");
+  await text(4, "4 is");
+  // The provider can split a sentence across citations and text blocks.
+  await event?.({ type: "content_block_stop", index: 4 }, model);
+  await textStart(5);
+  await text(5, " out.");
 
   await expect(pending).resolves.toBe("Bun 1.4 is out.");
   await providerStopped.promise;
@@ -481,8 +499,8 @@ function captureVoiceSearchLogs(enabled: string | undefined) {
 }
 
 const privateFailure = "private query, result, token and https://private.test/";
-const diagnostic = (stage: string, status?: number) => [
-  `[voice-router] daemon-search ${JSON.stringify({ stage, status })}`,
+const diagnostic = (stage: string, requestPhase: string, completion?: string, status?: number) => [
+  `[voice-router] daemon-search ${JSON.stringify({ stage, requestPhase, completion, status })}`,
 ];
 
 const milestone = (stage: string) => [
@@ -540,7 +558,7 @@ test.each([
         webCitations: 1,
         webSearchRequests: 0,
       }),
-      diagnostic("success"),
+      diagnostic("success", "response", "not-returned"),
     ]);
   },
 );
@@ -569,7 +587,7 @@ test("neither tool starts, reported search usage, nor non-web citations ground a
       webSearchRequests: 1,
       stopReason: "end_turn",
     }),
-    diagnostic("no-hosted-result"),
+    diagnostic("no-hosted-result", "response", "stop"),
   ]);
 });
 
@@ -580,10 +598,11 @@ function rejectSearch(error: unknown): never {
 }
 
 // spec: DMN-1624
-test.each<[string, LoadRegistry]>([
-  ["catalog-unavailable", async () => rejectSearch(new Error(privateFailure))],
+test.each<[string, string, LoadRegistry]>([
+  ["catalog-unavailable", "catalog-load", async () => rejectSearch(new Error(privateFailure))],
   [
     "auth-unavailable",
+    "model-selection",
     async () => ({
       getAvailableOfType: async () => rejectSearch(new ModelsError("auth", privateFailure)),
       complete: async () => rejectSearch(new Error("unexpected completion")),
@@ -591,6 +610,7 @@ test.each<[string, LoadRegistry]>([
   ],
   [
     "catalog-unavailable",
+    "model-selection",
     async () => ({
       getAvailableOfType: async () => rejectSearch(new ModelsError("model_source", privateFailure)),
       complete: async () => rejectSearch(new Error("unexpected completion")),
@@ -598,18 +618,59 @@ test.each<[string, LoadRegistry]>([
   ],
   [
     "model-unavailable",
+    "model-selection",
     async () => ({
       getAvailableOfType: async () => [],
       complete: async () => rejectSearch(new Error("unexpected completion")),
     }),
   ],
-])("voice lookup logs only the %s stage for selection failures", async (stage, loadRegistry) => {
+])("voice lookup logs only the %s stage for selection failures", async (stage, requestPhase, loadRegistry) => {
   const log = captureVoiceSearchLogs("1");
   await expect(voiceSearch(privateFailure, new AbortController().signal, loadRegistry)).rejects.toThrow(
     /^Voice search unavailable\.$/,
   );
-  expect(log.mock.calls).toEqual([diagnostic(stage)]);
+  expect(log.mock.calls).toEqual([diagnostic(stage, requestPhase)]);
 });
+
+// spec: DMN-1631
+test.each([
+  ["registry-setup", "not-sent"],
+  ["provider-setup", "not-sent"],
+  ["transport", "forced"],
+] as const)(
+  "voice lookup identifies a pi completion failure in %s without exposing its contents",
+  async (phase, toolChoice) => {
+    const log = captureVoiceSearchLogs("1");
+    const { runtime, requests } = await loopbackRuntime(searchReply, "anthropic");
+    if (phase === "registry-setup") {
+      const auth = spyOn(runtime, "getAuth").mockRejectedValue(new ModelsError("oauth", privateFailure));
+      cleanups.push(() => auth.mockRestore());
+    } else if (phase === "provider-setup") {
+      // Registry resolved auth, but Anthropic will reject this credential shape before its payload hook.
+      const auth = spyOn(runtime, "getAuth").mockResolvedValue({ auth: {}, source: "test" });
+      cleanups.push(() => auth.mockRestore());
+    } else {
+      const fetch = spyOn(globalThis, "fetch").mockRejectedValue(new TypeError(privateFailure));
+      cleanups.push(() => fetch.mockRestore());
+    }
+    await expect(voiceSearch(privateFailure, new AbortController().signal, async () => runtime)).rejects.toThrow(
+      /^Voice search unavailable\.$/,
+    );
+    expect(requests).toHaveLength(0);
+    expect(log.mock.calls).toEqual([
+      streamSummary({
+        toolChoice,
+        rawEvents: 0,
+        searchStarts: 0,
+        resultBlocks: 0,
+        resultErrors: 0,
+        webCitations: 0,
+        webSearchRequests: 0,
+      }),
+      diagnostic("provider-or-transport-error", phase, "error"),
+    ]);
+  },
+);
 
 // spec: DMN-1624
 test.each([
@@ -639,7 +700,7 @@ test.each([
       webCitations: 0,
       webSearchRequests: 0,
     }),
-    diagnostic(stage, status),
+    diagnostic(stage, "response", "error", status),
   ]);
 });
 
@@ -673,7 +734,7 @@ test.each([
   expect(log.mock.calls).toEqual([
     ...(stage === "no-sources" || stage === "empty-answer" ? [milestone("first-hosted-result")] : []),
     expect.arrayContaining([expect.stringContaining('"stage":"stream-summary"')]),
-    diagnostic(stage),
+    diagnostic(stage, "response", stage === "provider-or-transport-error" ? "error" : "stop"),
   ]);
   expect(log.mock.calls.flat().join("\n")).not.toContain(privateFailure);
 });
@@ -685,7 +746,7 @@ test("voice lookup reports aborts without exposing the reason", async () => {
   await expect(
     voiceSearch(privateFailure, signal, async () => rejectSearch(new Error("unexpected load"))),
   ).rejects.toMatchObject({ name: "AbortError", message: "Voice search cancelled." });
-  expect(log.mock.calls).toEqual([diagnostic("aborted")]);
+  expect(log.mock.calls).toEqual([diagnostic("aborted", "catalog-load")]);
 });
 
 // spec: DMN-1624, AGT-404
@@ -712,7 +773,7 @@ test("voice lookup logs only on exact opt-in, and main agent search never logs v
       webCitations: 0,
       webSearchRequests: 0,
     }),
-    diagnostic("success"),
+    diagnostic("success", "response", "not-returned"),
   ]);
 });
 

@@ -9,13 +9,12 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
-- An opt-in Claude speech spike keeps the live voice panel and uses Dictate for thread prompts and Read Aloud for
-  short `speak_live` tool messages in every workspace. Playback is levelled for call volume on touch devices.
-  A separate local browser handles login; the speech connections do not open it. An optional voice router uses the
-  selected thread's model, answers simple turns directly, prefers a quick web lookup for current public facts, and
-  accepts status questions, corrections, and playback interruption while delegated work is running. It remembers the
-  current call for follow-ups. Replies can begin playing before generation ends, and interruption can carry the first
-  syllables into the next dictation. Voice lookups can use a direct Brave Search adapter instead of hosted search.
+- Opt-in Claude voice uses Dictate and Read Aloud. Its router uses the selected thread's model, answers simple turns,
+  can perform a quick web lookup for current public facts, and can delegate with context to the thread. It remembers
+  the voice conversation across calls in the same thread. The voice panel stays inside the chat with a split view,
+  a scrollable transcript, activity indicators, and approximate playback progress. Playback can begin before
+  generation finishes, and the next dictation can retain the first syllables when interrupted. A separate local
+  browser handles login; speech connects directly from the daemon.
 - Both composers have a plus button by the mic to pick local image files. Attachments are removable before sending,
   and unsupported files are reported without discarding the other images.
 - The browser home screen and installed view apps reopen from a local cache without waiting for the daemon. Drafts

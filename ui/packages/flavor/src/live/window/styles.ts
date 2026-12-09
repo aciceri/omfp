@@ -1,4 +1,4 @@
-/** The live voice styles (UI-182, UI-187), injected by the window module: the panel, the spectrum (a canvas whose colors
+/** The live voice styles (UI-182, UI-187, UI-1308, UI-1309, UI-1311, UI-1312), injected by the window module: the panel, the spectrum (a canvas whose colors
  * script reads from the role tokens) and its static meter below motion `full`, in the kit's layer, with tokens only. The
  * user's voice leads with `tertiary`, the assistant's with `primary`. */
 export const LIVE_CSS = `@layer omfp-kit {
@@ -133,6 +133,25 @@ export const LIVE_CSS = `@layer omfp-kit {
     color: var(--omfp-on-surface);
   }
 
+  .omfp-live__activity[data-activity] {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--omfp-s1);
+    padding: var(--omfp-s1) var(--omfp-s2);
+    border-radius: var(--omfp-r-card);
+    font-weight: var(--omfp-fw-strong);
+    color: var(--omfp-on-surface);
+    background: color-mix(in oklab, var(--activity-color) 20%, var(--omfp-surface-container-low));
+  }
+
+  .omfp-live__activity[data-activity="search"] {
+    --activity-color: var(--omfp-tertiary);
+  }
+
+  .omfp-live__activity[data-activity="delegation"] {
+    --activity-color: var(--omfp-secondary);
+  }
+
   .omfp-live__hint {
     display: inline-flex;
     align-items: baseline;
@@ -163,6 +182,111 @@ export const LIVE_CSS = `@layer omfp-kit {
   /* The boring skin: the user's meter in solid tertiary. */
   :root[data-skin="boring"] .omfp-voice-meter[data-voice="user"] .omfp-voice-meter__fill {
     background: var(--omfp-tertiary);
+  }
+}
+
+/* Both sizes stay inside the chat pane. Split exposes the written thread above the call. */
+@layer omfp-widgets {
+  .omfp-composer-area:has(> .omfp-live[data-size]) {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    block-size: min(100%, 100dvh);
+    min-block-size: 0;
+    padding-bottom: max(var(--omfp-s3), env(safe-area-inset-bottom, 0px));
+    padding-left: max(var(--omfp-gutter), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--omfp-gutter), env(safe-area-inset-right, 0px));
+    scrollbar-gutter: auto;
+  }
+
+  .omfp-composer-area:has(> .omfp-live[data-size="split"]) {
+    block-size: min(50%, 50dvh);
+  }
+
+  /* Hide the frame, including its rail and jump button, and the sibling search bar.
+     Removing them from layout also keeps their controls out of the tab order. */
+  .omfp-chat:has(> .omfp-composer-area > .omfp-live[data-size="maximized"])
+    > :is(.omfp-transcript-frame, .omfp-transcript__search) {
+    display: none;
+  }
+
+  .omfp-composer-area > .omfp-live[data-size] {
+    flex: 1 1 auto;
+    inline-size: 100%;
+    max-inline-size: none;
+    min-block-size: 0;
+    margin-block-end: 0;
+  }
+
+  .omfp-composer-area:has(> .omfp-live[data-size]) > .omfp-queue {
+    max-block-size: 25%;
+    overflow: auto;
+  }
+
+  .omfp-live[data-size] > .omfp-live__body {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow: auto;
+  }
+
+  .omfp-live[data-size] :is(.omfp-spectrum, .omfp-voice-meter) {
+    flex: none;
+    block-size: clamp(2rem, 24dvh, 12rem);
+  }
+
+  .omfp-live[data-size="split"] :is(.omfp-spectrum, .omfp-voice-meter) {
+    block-size: clamp(2rem, 10dvh, 5rem);
+  }
+
+  .omfp-live__lines--scroll {
+    align-content: start;
+    gap: var(--omfp-s3);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .omfp-live__turn {
+    min-inline-size: 0;
+    max-inline-size: min(86%, 66ch);
+    margin-inline-end: auto;
+    text-align: start;
+  }
+
+  .omfp-live__turn[data-role="user"] {
+    margin-inline-start: auto;
+    margin-inline-end: 0;
+    text-align: end;
+  }
+
+  .omfp-live__unread {
+    color: color-mix(in oklab, var(--omfp-on-surface) 82%, var(--omfp-surface));
+  }
+
+  .omfp-live[data-size] .omfp-live__lines--scroll {
+    flex: 1 1 0;
+    min-block-size: min(4rem, 12dvh);
+  }
+
+  .omfp-live[data-view="elsewhere"] .omfp-live__lines--scroll {
+    max-block-size: min(16rem, 35dvh);
+  }
+
+  .omfp-live__lines--scroll .omfp-live__line[data-role] {
+    color: var(--omfp-on-surface);
+    display: block;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    max-block-size: none;
+  }
+
+  .omfp-live[data-size] .omfp-live__status {
+    flex: none;
+    margin-block-start: auto;
+  }
+
+  .omfp-live[data-size] .omfp-live__actions {
+    flex-wrap: wrap;
   }
 }
 `;

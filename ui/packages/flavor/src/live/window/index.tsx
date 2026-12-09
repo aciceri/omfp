@@ -28,7 +28,7 @@ export default function live(omfp: InitApi): () => void {
   });
 }
 
-/** Install the same composer and common commands over the selected media adapter. */
+/** Install the live composer part and common commands for this window's media adapter and panel layout. */
 export function installLive(
   omfp: InitApi,
   media: LiveMedia,

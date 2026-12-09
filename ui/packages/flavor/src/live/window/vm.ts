@@ -1,11 +1,11 @@
 /**
- * Live voice view model (UI-180..UI-186): what the live panel and the mic button show for one thread, from the
+ * Live voice view model (UI-180..UI-186, UI-1308, UI-1311): what the live panel and the mic button show for one thread, from the
  * thread's live voice as the plugin reports it (`live.state` and the `live` signal: {@link LiveThread}), the
  * thread's transcript, this window's own call ({@link LocalLive}) and this window's connection number. Pure.
  */
 
 import type { ThreadState } from "@omfp/core";
-import type { LiveLine, LivePhase, LiveThread } from "../types.ts";
+import type { LiveActivity, LiveLine, LivePhase, LiveSession, LiveThread } from "../types.ts";
 import type { LiveLineView, LiveStatus } from "./spectrum.tsx";
 
 /** How the window can hold a call (UI-180, UI-188, UI-1300), or why it cannot. */
@@ -62,6 +62,7 @@ export type LivePanelView =
   | {
       readonly kind: "own";
       readonly status: LiveStatus;
+      readonly activity?: LiveActivity;
       readonly lines: readonly LiveLineView[];
       readonly muted: boolean;
       /** A prompt typed in the chat since the call started, which the voice does not know (UI-199). */
@@ -71,6 +72,7 @@ export type LivePanelView =
   | {
       readonly kind: "elsewhere";
       readonly status: LiveStatus;
+      readonly activity?: LiveActivity;
       readonly lines: readonly LiveLineView[];
       readonly client: string;
       readonly behind: boolean;
@@ -104,6 +106,11 @@ export function liveLines(transcript: readonly LiveLine[]): LiveLineView[] {
       const line = transcript[index];
       return line === undefined ? [] : [{ role: line.role, text: line.text }];
     });
+}
+
+/** Claude has no silenced preamble; keep every retained turn, including an assistant-first restored excerpt. */
+function sessionLines(session: LiveSession): readonly LiveLineView[] {
+  return session.backend === "claude" ? session.transcript : liveLines(session.transcript);
 }
 
 /**
@@ -148,17 +155,25 @@ export function livePanelView(
 ): LivePanelView {
   const session = live.session;
   const mine = session !== null && session.owner.window === connection;
+  const activity = session?.backend === "claude" ? session.activity : undefined;
   if (local.kind !== "idle" && local.threadId === threadId) {
     if (local.kind === "failed") {
       return { kind: "error", message: local.message };
     }
-    const lines = mine ? liveLines(session.transcript) : [];
+    const lines = mine ? sessionLines(session) : [];
     const behind = mine && liveBehind(live, transcript);
     if (local.kind === "starting") {
       return { kind: "own", status: "connecting", lines, muted: false, behind };
     }
     const status = ownStatus(mine ? session.phase : null, local.connected, local.speaking);
-    return { kind: "own", status, lines, muted: local.muted, behind };
+    return {
+      kind: "own",
+      status,
+      ...(mine && local.connected && activity !== undefined ? { activity } : {}),
+      lines,
+      muted: local.muted,
+      behind,
+    };
   }
   if (session !== null) {
     // This window's call it no longer holds is ending (its end is on the way).
@@ -167,7 +182,8 @@ export function livePanelView(
       : {
           kind: "elsewhere",
           status: session.phase ?? "connecting",
-          lines: liveLines(session.transcript),
+          ...(activity === undefined ? {} : { activity }),
+          lines: sessionLines(session),
           client: session.owner.client,
           behind: liveBehind(live, transcript),
         };

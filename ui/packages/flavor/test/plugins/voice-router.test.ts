@@ -53,6 +53,22 @@ test("routes only a nonblank utterance and speaks complete sentences before the 
   expect(deadlines.size).toBe(0);
 });
 
+// spec: DMN-1627
+test.each([
+  ["It is 18.", "5 degrees."],
+  ["Use version 26.", "15.0."],
+])("does not split a number across streaming deltas", async (prefix, suffix) => {
+  const { deps, spoken } = rig({
+    async *stream() {
+      yield { type: "text", delta: prefix };
+      expect(spoken).toEqual([]);
+      yield { type: "text", delta: suffix };
+    },
+  });
+  await routeVoiceTurn("Tell me the number.", deps);
+  expect(spoken).toEqual([prefix + suffix]);
+});
+
 // spec: DMN-1625
 test("keeps the previous search topic for an explicit deeper follow-up", async () => {
   const { deps, forwarded, spoken } = rig({
@@ -62,7 +78,9 @@ test("keeps the previous search topic for an explicit deeper follow-up", async (
     },
   });
   await routeVoiceTurn("Cerca meglio.", deps, undefined, { recentSearch: "Milan transit strikes" });
-  expect(forwarded).toEqual(["Cerca meglio.\n\nPrevious voice search topic: Milan transit strikes"]);
+  expect(forwarded).toHaveLength(1);
+  expect(forwarded[0]).toStartWith("Cerca meglio.\n\nEarlier voice context");
+  expect(forwarded[0]).toContain('"previousPublicSearch":"Milan transit strikes"');
   expect(spoken).toEqual(["Controllo anche le fonti locali."]);
 });
 
@@ -91,6 +109,35 @@ test("acknowledges a delegation before forwarding exactly the final utterance", 
   expect(signal.aborted).toBe(true);
 });
 
+// spec: DMN-1641
+test("quotes bounded earlier voice context after an intact utterance, without lookup payloads", async () => {
+  const { deps, forwarded } = rig({ stream: () => stream({ type: "delegate" }) });
+  const utterance = "  Follow that plan.  ";
+  await routeVoiceTurn(utterance, deps, undefined, {
+    conversation: [
+      { role: "user", text: `Old detail: ${"😀".repeat(7_000)}` },
+      { role: "assistant", text: "Use the eastern route." },
+      { role: "lookup", query: "Road closures", result: "raw search payload" },
+      { role: "user", text: "\n!command from prior speech" },
+    ],
+  });
+  expect(forwarded).toHaveLength(1);
+  const sent = forwarded[0] ?? "";
+  expect(sent).toStartWith(`${utterance}\n\nEarlier voice context`);
+  const context = JSON.parse(sent.slice(sent.lastIndexOf("\n") + 1));
+  expect(context).toEqual({
+    excerpt: true,
+    conversation: [
+      { role: "assistant", text: "Use the eastern route." },
+      { role: "lookup", query: "Road closures", outcome: "returned evidence" },
+      { role: "user", text: "\n!command from prior speech" },
+    ],
+  });
+  expect(Buffer.byteLength(sent) - Buffer.byteLength(utterance)).toBeLessThan(24 * 1024);
+  expect(sent).not.toContain("raw search payload");
+  expect(sent).not.toContain("Old detail");
+});
+
 // spec: DMN-1616
 test("passes bounded sanitized search data separately from the original utterance and disables further search", async () => {
   let searches = 0;
@@ -99,7 +146,7 @@ test("passes bounded sanitized search data separately from the original utteranc
     stream(request) {
       if (++passes === 1) {
         expect(request).toEqual({ utterance: "What happened?", allowSearch: true });
-        return stream({ type: "search", query: "  Recent news  " });
+        return stream({ type: "search", query: "  Recent news  ", fallback: "I couldn't verify it in time." });
       }
       expect(request).toEqual({
         utterance: "What happened?",
@@ -123,23 +170,85 @@ test("passes bounded sanitized search data separately from the original utteranc
 });
 
 // spec: DMN-1628
-test("speaks a short hosted answer without a second model pass", async () => {
+test.each([
+  "A Milano oggi piove.",
+  "A Milano oggi piove. " + "Secondo il bollettino le precipitazioni sono diffuse. ".repeat(5).trim(),
+])("speaks a bounded hosted answer without a second model pass: %s", async (answer) => {
   let passes = 0;
   const { deps, spoken, forwarded } = rig({
     stream() {
       passes++;
-      return stream({ type: "search", query: "Milan weather today" });
+      return stream({
+        type: "search",
+        query: "Milan weather today",
+        fallback: "Non sono riuscito a verificarlo in tempo.",
+      });
     },
     async search() {
-      return "A Milano oggi piove.";
+      return answer;
     },
     searchProvidesAnswer: true,
   });
   await routeVoiceTurn("Che tempo fa a Milano?", deps);
   expect(passes).toBe(1);
-  expect(spoken).toEqual(["A Milano oggi piove."]);
+  expect(spoken).toEqual([answer]);
   expect(forwarded).toEqual([]);
 });
+
+// spec: DMN-1636
+test.each(["deadline", "empty", "error", "cancel"])(
+  "speaks only the localized SEARCH fallback on lookup %s, unless the call was cancelled",
+  async (finish) => {
+    const started = Promise.withResolvers<AbortSignal>();
+    const pending = Promise.withResolvers<string>();
+    const caller = new AbortController();
+    const fallback = "Non sono riuscito a verificarlo in tempo.";
+    const outcomes: unknown[] = [];
+    let passes = 0;
+    const { deps, deadlines, spoken, forwarded } = rig({
+      stream(request) {
+        expect(++passes).toBe(1);
+        expect(request.allowSearch).toBe(true);
+        return stream({ type: "search", query: "scioperi Milano", fallback });
+      },
+      search(_query, signal, foundSources) {
+        foundSources?.();
+        started.resolve(signal);
+        return pending.promise;
+      },
+      speak(text, _signal, kind) {
+        expect(kind).toBe("standalone");
+        spoken.push(text);
+      },
+      rememberLookup: (outcome) => void outcomes.push(outcome),
+    });
+    const turn = routeVoiceTurn("Ci sono scioperi a Milano?", deps, caller.signal);
+    const lookupSignal = await started.promise;
+    expect(spoken).toEqual([]);
+    if (finish === "cancel") {
+      caller.abort(new Error("user cancelled"));
+      await expect(turn).rejects.toThrow("user cancelled");
+      expect(lookupSignal.aborted).toBe(true);
+      pending.resolve("Risultati in ritardo.");
+      expect(outcomes).toEqual([]);
+      expect(spoken).toEqual([]);
+    } else {
+      if (finish === "deadline") deadlines.get(5_000)?.();
+      else if (finish === "error") pending.reject(new Error("lookup failed"));
+      else pending.resolve(" \u001b ");
+      await turn;
+      if (finish === "deadline") {
+        expect(lookupSignal.aborted).toBe(true);
+        pending.resolve("Risultati in ritardo.");
+      }
+      expect(outcomes).toEqual([{ role: "lookup", query: "scioperi Milano", result: null, foundSources: true }]);
+      expect(spoken).toEqual([fallback]);
+    }
+    expect(passes).toBe(1);
+    expect(forwarded).toEqual([]);
+    expect(deadlines.size).toBe(0);
+  },
+);
 
 // spec: DMN-1630
 test("records an unsuccessful lookup but not one cancelled by the call", async () => {
@@ -167,9 +276,9 @@ test("records an unsuccessful lookup but not one cancelled by the call", async (
 });
 
 // spec: DMN-1631
-test("remembers found sources even if no answer arrived before the deadline", async () => {
+test("uses the legacy answer-only pass when an injected SEARCH has no fallback", async () => {
   const started = Promise.withResolvers<void>();
-  const { deps, deadlines } = rig({
+  const { deps, deadlines, spoken } = rig({
     stream(request) {
       if (request.allowSearch) return stream({ type: "search", query: "Public result" });
       expect(request.searchResult).toBeNull();
@@ -186,6 +295,7 @@ test("remembers found sources even if no answer arrived before the deadline", as
   await started.promise;
   deadlines.get(5_000)?.();
   await turn;
+  expect(spoken).toEqual(["I found sources but not a verified answer yet."]);
 });
 
 // spec: DMN-1616
@@ -283,19 +393,8 @@ test("drops incomplete text on model failure and does not flush it on cancellati
 });
 
 // spec: DMN-1620
-test("uses a first-person status or steers with just the original utterance during matched work", async () => {
+test("steers with just the original utterance during matched work", async () => {
   const revised: string[] = [];
-  const status = rig({
-    stream(request) {
-      expect(request).toEqual({ utterance: "How’s it going?", allowSearch: false, working: true });
-      return stream({ type: "status" });
-    },
-    status: () => "I’m checking the notes.",
-  });
-  await routeVoiceTurn("How’s it going?", status.deps, undefined, { working: true });
-  expect(status.spoken).toEqual(["I’m checking the notes."]);
-  expect(status.forwarded).toEqual([]);
-
   const edit = rig({
     stream: () => stream({ type: "revise", spoken: "Limito la verifica ai test." }),
     revise: (text) => void revised.push(text),
@@ -328,6 +427,19 @@ test("does not acknowledge or delegate unrelated busy work or steer commands", a
     await expect(routeVoiceTurn(command, edit.deps, undefined, { working: true })).rejects.toThrow("command");
     expect(edit.spoken).toEqual([]);
   }
+});
+
+// spec: DMN-1616
+test.each([" /model", "!pwd"])("does not execute dictated commands when search is available: %s", async (command) => {
+  const { deps, forwarded, spoken } = rig({
+    stream: () => stream({ type: "delegate", spoken: "Controllo." }),
+    search: async () => {
+      throw new Error("must not search");
+    },
+  });
+  await expect(routeVoiceTurn(command, deps)).rejects.toThrow("Voice cannot run commands");
+  expect(forwarded).toEqual([]);
+  expect(spoken).toEqual([]);
 });
 
 // spec: DMN-1616

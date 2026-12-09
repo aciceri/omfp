@@ -1,21 +1,36 @@
-/** One Claude speech session: Dictate, routing, bound progress, and interruptible playback (DMN-1603, DMN-1606, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627, DMN-1630, DMN-1634). */
+/** One Claude speech session: Dictate, routing, matched work, and interruptible playback (DMN-1603, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627, DMN-1630, DMN-1634, DMN-1635, DMN-1637, DMN-1639, DMN-1640, DMN-1641, UI-1308). */
+import type { AssistantMessage } from "@omfp/core";
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
-import type { LiveLine, LiveOwner, LiveSession } from "./types.ts";
 import {
+  CLAUDE_PLAYBACK_AHEAD_MS,
+  type LiveActivity,
+  type LiveLine,
+  type LiveOwner,
+  type LiveSession,
+} from "./types.ts";
+import { clipVoiceText, MAX_VOICE_ENTRIES, MAX_VOICE_LINES, type VoiceMemory } from "./voice-memory.ts";
+import {
+  MAX_WORK_RESULT_INPUT,
+  MAX_WORK_RESULT_TEXT,
   recentVoiceConversation,
   routeVoiceTurn,
+  summarizeVoiceWork,
   type VoiceConversationEntry,
   type VoiceRouterDeps,
+  type VoiceWorkResult,
 } from "./voice-router.ts";
 import { voiceDebug } from "./voice-router-debug.ts";
 
-const MAX_SPEECH = 600;
 const MAX_QUEUE = 4;
 const MAX_PLAYBACK = 512;
 const POLL_MS = 80;
 const STREAM_MS = 45_000;
-const QUIET_SAMPLES = 16_000; // One second at the Dictate wire's sample rate.
+const PLAYBACK_GRACE_MS = 10_000; // Decoder flush, audio startup, and the window's acknowledgement.
+const PCM_SAMPLES_PER_MS = 16; // Dictate wire: 16 kHz.
+const DEFAULT_SILENCE_MS = 1_000;
+const MIN_SILENCE_MS = 400;
+const MAX_SILENCE_MS = 2_000;
 const QUIET_RMS = 400; // Around -38 dBFS, after the window's microphone processing.
 
 /** Measure quiet input in PCM samples so slow transport, dropped frames and a disconnected mic aren't silence. */
@@ -34,35 +49,9 @@ export function spokenPrompt(text: string): string | undefined {
   return trimmed && !/^[!/]/.test(trimmed) ? text : undefined;
 }
 
-export function claudeSpeechText(input: unknown): string | undefined {
-  if (typeof input !== "string") return undefined;
-  const text = input.trim();
-  return text && text.length <= MAX_SPEECH ? text : undefined;
-}
-
-export function claudeSpeechEvent(event: unknown): string | undefined {
-  if (
-    typeof event !== "object" ||
-    event === null ||
-    !("type" in event) ||
-    event.type !== "tool_execution_end" ||
-    !("toolName" in event) ||
-    event.toolName !== "speak_live" ||
-    !("isError" in event) ||
-    event.isError !== false ||
-    !("result" in event) ||
-    typeof event.result !== "object" ||
-    event.result === null ||
-    !("details" in event.result)
-  )
-    return undefined;
-  const { details } = event.result;
-  return typeof details === "object" && details !== null && "claudeLiveSpeech" in details
-    ? claudeSpeechText(details.claudeLiveSpeech)
-    : undefined;
-}
-
-export type ClaudePlayback = { type: "audio"; audio: string } | { type: "end" };
+export type ClaudePlayback =
+  | { type: "audio"; audio: string; turn: number }
+  | { type: "end"; turn: number; audioSentMs: number };
 
 type Options = {
   wire: { request(request: ClaudeWireRequest): ClaudeWireResult };
@@ -70,7 +59,9 @@ type Options = {
   owner: LiveOwner;
   contextEnd: number;
   settled: boolean;
-  router?: Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer">;
+  silenceMs?: number;
+  router: Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer" | "complete" | "schedule">;
+  memory?: { restore?: VoiceMemory; remember(snapshot: VoiceMemory): void };
   prompt(text: string): Promise<{ agentInvoked: boolean }>;
   revise?: NonNullable<VoiceRouterDeps["revise"]>;
   changed(): void;
@@ -83,6 +74,7 @@ type Dictation = {
   turn: ReturnType<typeof createClaudeTurn>;
   line?: number;
   quiet: number;
+  hasSound: boolean;
   hasText: boolean;
   opensBy?: number;
   deadline?: number;
@@ -94,7 +86,7 @@ type Dictation = {
 function dictationTiming(stt: Dictation, now = performance.now()) {
   return {
     ms: Math.round(now - stt.startedAt),
-    quietMs: Math.round((stt.quiet * 1000) / QUIET_SAMPLES),
+    quietMs: Math.round(stt.quiet / PCM_SAMPLES_PER_MS),
   };
 }
 
@@ -107,27 +99,41 @@ type Synthesis = {
   id: string;
   deadline: number;
   line: number;
+  turn: number;
   speech: Speech;
   sending: boolean;
   sentFirst: boolean;
+  deliveredAudio: boolean;
   finished: boolean;
   startedAt?: number;
   firstTextAt?: number;
   warmReady?: boolean;
 };
 
+function boundedEvidence(text: string): string {
+  return text
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\p{Cs}$/u, "")
+    .trim();
+}
+
 type Delegation = {
   utterance: string;
+  payload: string;
   matched: boolean;
-  latest?: string;
+  admitted?: true;
+  settled?: true;
+  ignoreResult?: true;
+  result?: VoiceWorkResult;
   revisions: { text: string }[];
 };
 
 export class ClaudeCall {
   readonly owner: LiveOwner;
   readonly #options: Options;
+  readonly #silenceSamples: number;
   readonly #lines: LiveLine[] = [];
-  // The full finalized call conversation lives only here. Helpers receive a bounded snapshot, never thread history.
+  // Only finalized voice data. Helpers receive a bounded snapshot, never thread history.
   readonly #conversation: VoiceConversationEntry[] = [];
   readonly #speech: Speech[] = [];
   readonly #audio: ClaudePlayback[] = [];
@@ -135,6 +141,8 @@ export class ClaudeCall {
   #dictationReady = false;
   #recentSearch?: string | undefined;
   #threadActivity = 0;
+  #voiceAction = 0;
+  #contextExcerpt = false;
   #muted = false;
   #stopped = false;
   #busy: boolean;
@@ -147,21 +155,65 @@ export class ClaudeCall {
   #sawAgentRun = false;
   #awaitingPrompt = false;
   #routing: AbortController | undefined;
+  #lookup: AbortSignal | undefined;
+  #reportedActivity: LiveActivity | undefined;
+  #completion: AbortController | undefined;
+  #pendingCompletion: VoiceWorkResult | undefined;
   #wakeSpeech: (() => void) | undefined;
   #threadSpeech: Delegation | undefined;
 
   constructor(options: Options) {
     this.#options = options;
+    const { silenceMs } = options;
+    const boundedMs =
+      typeof silenceMs === "number" && Number.isFinite(silenceMs)
+        ? Math.min(MAX_SILENCE_MS, Math.max(MIN_SILENCE_MS, silenceMs))
+        : DEFAULT_SILENCE_MS;
+    this.#silenceSamples = Math.round(boundedMs * PCM_SAMPLES_PER_MS);
     this.owner = options.owner;
     this.#busy = !options.settled;
+    const restored = options.memory?.restore;
+    if (restored) {
+      this.#lines.push(...restored.lines);
+      this.#conversation.push(...restored.conversation);
+      this.#turns = restored.turns;
+      this.#recentSearch = restored.recentSearch;
+      this.#contextExcerpt = restored.excerpt === true;
+    }
+  }
+
+  #saveMemory(): void {
+    if (this.#stopped) return;
+    if (this.#conversation.length > MAX_VOICE_ENTRIES) {
+      this.#conversation.splice(0, this.#conversation.length - MAX_VOICE_ENTRIES);
+      this.#contextExcerpt = true;
+    }
+    this.#options.memory?.remember({
+      lines: this.#lines.filter((line) => line.final),
+      conversation: this.#conversation.slice(),
+      turns: this.#turns,
+      ...(this.#contextExcerpt ? { excerpt: true } : {}),
+      ...(this.#recentSearch === undefined ? {} : { recentSearch: this.#recentSearch }),
+    });
+  }
+
+  #activity(): LiveActivity | undefined {
+    if (this.#stopped) return undefined;
+    if (this.#lookup && !this.#lookup.aborted) return "search";
+    // The voice owns a pending prompt until admission fails, unrelated input arrives, or its run settles.
+    if (this.#threadSpeech && !this.#threadSpeech.settled) return "delegation";
+    return undefined;
   }
 
   get session(): LiveSession {
+    const activity = this.#activity();
     return {
       owner: this.owner,
       backend: "claude",
       phase: this.#phase,
       dictationReady: this.#dictationReady,
+      voiceAction: this.#voiceAction,
+      ...(activity === undefined ? {} : { activity }),
       transcript: this.#lines.slice(),
       context_end: this.#options.contextEnd,
     };
@@ -176,70 +228,157 @@ export class ClaudeCall {
   async audio(audio: string): Promise<void> {
     const stt = this.#dictation;
     if (!stt || !this.#dictationReady) return;
+    const samples = quietSamples(audio);
+    stt.quiet = samples === 0 ? 0 : stt.quiet + samples;
+    if (samples === 0) {
+      stt.hasSound = true;
+      this.#cancelCompletion();
+    } else if (stt.quiet >= this.#silenceSamples) {
+      // A transient noise without a transcript should not suppress a later work completion.
+      stt.hasSound = false;
+    }
     try {
       await this.#request({ op: "stt-audio", id: stt.id, audio });
       if (this.#dictation !== stt || stt.deadline !== undefined) return;
-      const samples = quietSamples(audio);
-      stt.quiet = samples === 0 ? 0 : stt.quiet + samples;
-      if (stt.hasText && stt.quiet >= QUIET_SAMPLES) stt.turn.finish("silence");
+      if (stt.hasText && stt.quiet >= this.#silenceSamples) stt.turn.finish("silence");
     } catch (error) {
       if (this.#dictation === stt && stt.deadline === undefined) this.fail(error);
     }
   }
 
   finish(): void {
+    this.#cancelCompletion();
     this.#dictation?.turn.finish();
   }
 
   async mute(muted: boolean): Promise<void> {
     this.#muted = muted;
-    if (muted) this.#cancelDictation();
+    if (muted) {
+      this.#cancelCompletion();
+      this.#cancelDictation();
+    }
     await this.#advance();
   }
 
-  settled(settled: boolean): void {
+  settled(settled: boolean, aborted = false): void {
     if (settled && this.#awaitingPrompt && !this.#sawAgentRun) return;
-    if (settled) this.#threadSpeech = undefined;
-    else {
+    const turn = this.#threadSpeech;
+    this.#busy = !settled;
+    if (settled) {
+      if (!aborted && turn?.result) {
+        turn.settled = true;
+        this.#rememberResult(turn);
+      } else this.#threadSpeech = undefined;
+    } else {
+      this.#cancelCompletion();
+      if (turn?.settled) this.#threadSpeech = undefined;
+      else if (turn) delete turn.result;
       this.#sawAgentRun = true;
       this.#threadActivity++;
     }
-    this.#busy = !settled;
     void this.#advance().catch((error: unknown) => this.fail(error));
+  }
+
+  #rememberResult(turn: Delegation): void {
+    // The RPC response and pi's live events may arrive in either order. Never commit on only one of them.
+    if (this.#threadSpeech !== turn || !turn.admitted || !turn.settled || !turn.result) return;
+    this.#threadSpeech = undefined;
+    if (turn.ignoreResult) return;
+    this.#conversation.push(turn.result);
+    this.#saveMemory();
+    const complete = this.#options.router.complete;
+    if (!complete) return;
+    if (this.#idleForCompletion()) void this.#speakCompletion(turn.result, complete);
+    else if (!this.#muted && !this.#dictation?.hasSound && !this.#dictation?.hasText) {
+      // A quick result can settle before the initial acknowledgement finishes playing.
+      this.#pendingCompletion = turn.result;
+    }
+  }
+
+  #cancelCompletion(): void {
+    this.#pendingCompletion = undefined;
+    this.#completion?.abort();
+    this.#completion = undefined;
+  }
+
+  #idleForCompletion(): boolean {
+    const stt = this.#dictation;
+    return !(
+      this.#stopped ||
+      this.#muted ||
+      this.#busy ||
+      this.#awaitingPrompt ||
+      this.#routing ||
+      this.#tts ||
+      this.#waitingForPlayback !== 0 ||
+      this.#speech.length > 0 ||
+      stt?.hasSound ||
+      stt?.hasText ||
+      stt?.deadline !== undefined
+    );
+  }
+
+  async #speakCompletion(result: VoiceWorkResult, complete: NonNullable<VoiceRouterDeps["complete"]>): Promise<void> {
+    // Do not change listening state or start synthesis while the helper prepares the answer.
+    if (this.#completion || !this.#idleForCompletion()) return;
+    const controller = new AbortController();
+    this.#completion = controller;
+    try {
+      const spoken = await summarizeVoiceWork(result, complete, controller.signal);
+      if (!spoken || controller.signal.aborted || !this.#idleForCompletion()) return;
+      this.#completion = undefined;
+      this.#enqueueSpeech({ chunks: [spoken], complete: true });
+    } catch {
+      // A best-effort update must not interrupt the call or fall back to reading the report.
+    } finally {
+      if (this.#completion === controller) this.#completion = undefined;
+    }
+  }
+
+  threadAssistantEnd(message: AssistantMessage): void {
+    const turn = this.#matchedWork();
+    if (!turn || turn.ignoreResult) return;
+    delete turn.result;
+    // Only the last normal assistant answer can become evidence. Never take reasoning, tool-call narration,
+    // tool output, provider errors, or partial deltas. A normal stop says nothing about whether the task succeeded.
+    if (message.stopReason !== "stop") return;
+    let prefix = "";
+    for (const block of message.content ?? []) {
+      if (block.type !== "text" || typeof block.text !== "string") continue;
+      prefix += block.text.slice(0, MAX_WORK_RESULT_TEXT + 1 - prefix.length);
+      if (prefix.length > MAX_WORK_RESULT_TEXT) break;
+    }
+    const text = boundedEvidence(prefix.slice(0, MAX_WORK_RESULT_TEXT));
+    if (!text) return;
+    turn.result = {
+      role: "work_result",
+      utterance: boundedEvidence(turn.utterance.slice(0, MAX_WORK_RESULT_INPUT)),
+      text,
+      ...(prefix.length > MAX_WORK_RESULT_TEXT ? { truncated: true } : {}),
+    };
   }
 
   #matchedWork(): Delegation | undefined {
     return this.#busy && this.#sawAgentRun && this.#threadSpeech?.matched ? this.#threadSpeech : undefined;
   }
 
-  /** Only the delegated input and its own subsequent steer messages belong to the call. */
+  /** Only the exact delegated prompt and its expected revisions preserve a live binding. */
   threadInput(text: string | undefined): void {
+    this.#cancelCompletion();
     this.#threadActivity++;
     const turn = this.#threadSpeech;
     if (!turn) return;
-    if (!turn.matched && text === turn.utterance) turn.matched = true;
-    else if (turn.matched && turn.revisions[0]?.text === text && text !== undefined) turn.revisions.shift();
-    else this.#threadSpeech = undefined;
+    if (!turn.matched && text === turn.payload) turn.matched = true;
+    else if (turn.matched && !turn.settled && turn.revisions[0]?.text === text && text !== undefined) {
+      turn.revisions.shift();
+      delete turn.result;
+    } else this.#threadSpeech = undefined;
     void this.#advance().catch((error: unknown) => this.fail(error));
-  }
-
-  speakFromThread(text: string): boolean {
-    const speech = claudeSpeechText(text);
-    if (speech === undefined) return false;
-    if (this.#options.router) {
-      const turn = this.#matchedWork();
-      if (!turn) return false;
-      turn.latest = speech;
-    }
-    return this.speak(speech);
-  }
-
-  speak(text: string): boolean {
-    return this.#enqueueSpeech({ chunks: [text], complete: true });
   }
 
   #enqueueSpeech(speech: Speech): boolean {
     if (this.#stopped || this.#speech.length >= MAX_QUEUE) return false;
+    this.#cancelCompletion();
     this.#speech.push(speech);
     void this.#advance().catch((error: unknown) => this.fail(error));
     return true;
@@ -250,13 +389,21 @@ export class ClaudeCall {
     if (this.#stopped) return;
     this.#routing?.abort();
     this.#routing = undefined;
+    this.#cancelCompletion();
     this.#clearPlayback();
     void this.#advance().catch((error: unknown) => this.fail(error));
   }
 
   playback(): ClaudePlayback[] {
     const events = this.#audio.splice(0, 48);
-    if (events.some((event) => event.type === "end")) this.#waitingForPlayback = Date.now() + STREAM_MS;
+    const tts = this.#tts;
+    if (tts && events.some((event) => event.type === "audio" && event.turn === tts.turn)) tts.deliveredAudio = true;
+    const end = events.find((event) => event.type === "end");
+    if (end) {
+      // Total synthesized audio can exceed what remains queued in the window. Until the end is
+      // handed off, keep the separate deadline for the owner to collect the buffered events.
+      this.#waitingForPlayback = Date.now() + Math.min(end.audioSentMs, CLAUDE_PLAYBACK_AHEAD_MS) + PLAYBACK_GRACE_MS;
+    }
     return events;
   }
 
@@ -275,6 +422,7 @@ export class ClaudeCall {
     if (this.#stopped) return;
     this.#stopped = true;
     this.#routing?.abort();
+    this.#cancelCompletion();
     this.#threadSpeech = undefined;
     this.#cancelPoll?.();
     this.#cancelDictation();
@@ -293,13 +441,23 @@ export class ClaudeCall {
     this.#speech.length = 0;
     this.#audio.length = 0;
     if (tts) {
-      this.#removeLine(tts.line);
+      // Keep interrupted playback visible in this call, without treating its unfinished text as final context.
+      if (!tts.deliveredAudio) this.#removeLine(tts.line);
       void this.#request({ op: "tts-cancel", id: tts.id }).catch(() => undefined);
       if (!this.#stopped) this.#options.changed();
     }
   }
 
-  // Dictate and synthesis may coexist: dropping a provisional line must preserve the other's index.
+  #trimTranscript(): void {
+    // Interrupted rows can be non-final but inactive. Keep only the live stream rows pinned.
+    while (this.#lines.length > MAX_VOICE_LINES) {
+      const index = this.#lines.findIndex((_, i) => i !== this.#dictation?.line && i !== this.#tts?.line);
+      if (index < 0) return;
+      this.#removeLine(index);
+    }
+  }
+
+  // Dropping one line must preserve the indexes of the active streams.
   #removeLine(index: number): void {
     this.#lines.splice(index, 1);
     if (this.#dictation?.line !== undefined && this.#dictation.line > index) this.#dictation.line--;
@@ -350,10 +508,11 @@ export class ClaudeCall {
     }
   }
 
-  #refresh(): void {
+  #refresh(force = false): void {
+    if (this.#stopped) return;
+    const activity = this.#activity();
     const stt = this.#dictation;
-    const ready =
-      !this.#stopped && !this.#muted && stt !== undefined && stt.opensBy === undefined && stt.deadline === undefined;
+    const ready = !this.#muted && stt !== undefined && stt.opensBy === undefined && stt.deadline === undefined;
     const phase =
       this.#tts || this.#waitingForPlayback !== 0
         ? "speaking"
@@ -364,20 +523,29 @@ export class ClaudeCall {
             : stt?.opensBy !== undefined
               ? "connecting"
               : "working";
-    if (phase === this.#phase && ready === this.#dictationReady) return;
+    if (!force && phase === this.#phase && ready === this.#dictationReady && activity === this.#reportedActivity)
+      return;
     this.#phase = phase;
     this.#dictationReady = ready;
+    this.#reportedActivity = activity;
     this.#options.changed();
   }
 
   async #advance(): Promise<void> {
     if (this.#stopped) return;
     const hasSpeech = this.#tts !== undefined || this.#waitingForPlayback !== 0 || this.#speech.length > 0;
-    const canListen = !this.#muted && (this.#matchedWork() || (!this.#busy && !this.#routing && !hasSpeech));
+    const idle = !this.#busy && !this.#awaitingPrompt && !this.#routing;
+    const canListen = !this.#muted && (this.#matchedWork() || (!hasSpeech && idle));
     if (!canListen && (this.#muted || this.#busy || hasSpeech)) this.#cancelDictation();
     const speech = this.#startSpeech();
     const dictate = canListen && !this.#dictation ? this.#openDictation() : undefined;
     this.#refresh();
+    const pending = this.#pendingCompletion;
+    const complete = this.#options.router.complete;
+    if (pending && complete && this.#idleForCompletion()) {
+      this.#pendingCompletion = undefined;
+      void this.#speakCompletion(pending, complete);
+    }
     await Promise.all([speech, dictate]);
   }
 
@@ -398,9 +566,12 @@ export class ClaudeCall {
         speech,
         sending: false,
         sentFirst: false,
+        deliveredAudio: false,
         finished: false,
+        turn: this.#turns,
       };
       this.#tts = tts;
+      this.#trimTranscript();
     }
     if (tts.sending || tts.finished) return;
     tts.sending = true;
@@ -477,6 +648,7 @@ export class ClaudeCall {
       turn,
       opensBy: Date.now() + STREAM_MS,
       quiet: 0,
+      hasSound: false,
       hasText: false,
       startedAt: performance.now(),
     };
@@ -500,40 +672,58 @@ export class ClaudeCall {
     this.#dictation = undefined;
     if (!this.#stopped) this.#refresh();
     const text = outcome.kind === "transcript" ? spokenPrompt(outcome.text) : undefined;
-    if (stt.line !== undefined) {
-      const line = this.#lines[stt.line];
-      if (line && text !== undefined) this.#lines[stt.line] = { ...line, text, final: true };
-      else this.#removeLine(stt.line);
+    if (text === undefined && stt.line !== undefined) {
+      this.#removeLine(stt.line);
       this.#options.changed();
     }
     if (this.#stopped || outcome.kind === "cancelled") return;
     if (text !== undefined) {
-      const router = this.#options.router;
-      if (router) void this.#route(text, router).catch((error: unknown) => this.fail(error));
-      else void this.#prompt(text).catch((error: unknown) => this.fail(error));
+      this.#cancelCompletion();
+      const previous = this.#conversation.slice();
+      const excerpt = this.#contextExcerpt;
+      this.#recordInput(text, stt.line);
+      void this.#route(text, previous, excerpt).catch((error: unknown) => this.fail(error));
     }
     void this.#advance().catch((error: unknown) => this.fail(error));
   }
 
-  async #prompt(text: string): Promise<void> {
+  #recordInput(text: string, index?: number): void {
+    const clipped = clipVoiceText(text);
+    if (index !== undefined) {
+      const line = this.#lines[index];
+      if (line) this.#lines[index] = { ...line, text: clipped, final: true };
+      this.#options.changed();
+    }
+    this.#contextExcerpt ||= clipped !== text;
+    this.#conversation.push({ role: "user", text: clipped });
+    this.#saveMemory();
+  }
+
+  async #prompt(text: string): Promise<boolean> {
     this.#busy = true;
     this.#sawAgentRun = false;
     this.#awaitingPrompt = true;
     const { agentInvoked } = await this.#options.prompt(text);
     this.#awaitingPrompt = false;
-    if (!agentInvoked) this.settled(true);
+    if (this.#stopped) return false;
+    if (!agentInvoked) this.settled(true, true);
+    else {
+      this.#voiceAction++;
+      this.#options.changed();
+      // The final thread event may arrive before the prompt admission reply.
+      if (!this.#busy) void this.#advance().catch((error: unknown) => this.fail(error));
+    }
+    return agentInvoked;
   }
 
-  async #route(
-    text: string,
-    router: Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer">,
-  ): Promise<void> {
+  async #route(text: string, previous: VoiceConversationEntry[], excerpt: boolean): Promise<void> {
+    const { router } = this.#options;
     this.#routing?.abort();
     this.#cancelWarm();
     const controller = new AbortController();
     this.#routing = controller;
-    const conversation = recentVoiceConversation(this.#conversation);
-    this.#conversation.push({ role: "user", text });
+    const conversation = recentVoiceConversation(previous);
+    const search = router.search;
     const working = this.#matchedWork();
     const activity = this.#threadActivity;
     const canDelegate = () => !this.#busy && !this.#awaitingPrompt && this.#threadActivity === activity;
@@ -549,12 +739,42 @@ export class ClaudeCall {
         text,
         {
           stream: (request, signal) => router.stream(request, signal),
-          ...(router.search ? { search: router.search.bind(router) } : {}),
+          ...(search
+            ? {
+                search: async (query, signal, onSources) => {
+                  signal.throwIfAborted();
+                  // The lookup's signal includes its own deadline; the provider need not honor it.
+                  this.#lookup = signal;
+                  const done = () => {
+                    signal.removeEventListener("abort", done);
+                    if (this.#lookup !== signal) return;
+                    this.#lookup = undefined;
+                    this.#refresh();
+                  };
+                  signal.addEventListener("abort", done, { once: true });
+                  try {
+                    this.#voiceAction++;
+                    this.#refresh(true);
+                    return await search.call(router, query, signal, onSources);
+                  } finally {
+                    done();
+                  }
+                },
+              }
+            : {}),
           ...(router.searchProvidesAnswer ? { searchProvidesAnswer: true } : {}),
+          ...(router.schedule ? { schedule: router.schedule } : {}),
           rememberSearch: (query) => {
             this.#recentSearch = query;
           },
-          rememberLookup: (lookup) => this.#conversation.push(lookup),
+          rememberLookup: (lookup) => {
+            // An injected search may return raw provider data. Only the hosted spoken-answer adapter may retain its answer.
+            const result = router.searchProvidesAnswer
+              ? lookup.result
+              : lookup.result && "A public lookup returned evidence.";
+            this.#conversation.push({ ...lookup, result });
+            this.#saveMemory();
+          },
           speak: (sentence, signal, kind) => {
             if (kind === "standalone") {
               return this.#queueSpeech({ chunks: [sentence], complete: true, route: controller }, signal);
@@ -567,7 +787,7 @@ export class ClaudeCall {
             reply.chunks.push(sentence);
             return this.#advance().catch((error: unknown) => this.fail(error));
           },
-          status: () => requireWork().latest,
+          canReportStatus: () => working !== undefined && this.#matchedWork() === working,
           ...(revise === undefined
             ? {}
             : {
@@ -587,20 +807,36 @@ export class ClaudeCall {
                 },
               }),
           canDelegate,
-          delegate: async (utterance, signal) => {
+          delegate: async (payload, signal) => {
             signal.throwIfAborted();
             if (!canDelegate()) throw new Error("The thread is already working.");
             // A matching input can arrive before admission returns; the admitted prompt outlives the voice router.
-            this.#threadSpeech = { utterance, matched: false, revisions: [] };
+            const turn: Delegation = { utterance: text, payload, matched: false, revisions: [] };
+            this.#threadSpeech = turn;
             try {
-              await this.#prompt(utterance);
-              this.#recentSearch = undefined;
+              const prompt = this.#prompt(payload);
+              this.#refresh();
+              const admitted = await prompt;
+              if (admitted && !signal.aborted && this.#recentSearch !== undefined) {
+                this.#recentSearch = undefined;
+                this.#saveMemory();
+              }
+              if (this.#threadSpeech !== turn) return;
+              if (!admitted) this.#threadSpeech = undefined;
+              else {
+                turn.admitted = true;
+                // A superseded admission cannot add a late result. Interruption must not cancel work
+                // already admitted to the thread.
+                if (signal.aborted) turn.ignoreResult = true;
+                this.#rememberResult(turn);
+              }
             } catch (error) {
-              this.#threadSpeech = undefined;
+              if (this.#threadSpeech === turn) this.#threadSpeech = undefined;
               this.#awaitingPrompt = false;
               if (!this.#sawAgentRun) this.#busy = false;
-              void this.#advance().catch((failure: unknown) => this.fail(failure));
               throw error;
+            } finally {
+              void this.#advance().catch((failure: unknown) => this.fail(failure));
             }
           },
         },
@@ -609,6 +845,8 @@ export class ClaudeCall {
           ...(working ? { working: true } : this.#busy ? { busy: true } : {}),
           ...(this.#recentSearch === undefined ? {} : { recentSearch: this.#recentSearch }),
           ...(conversation.length === 0 ? {} : { conversation }),
+          delegationConversation: previous,
+          contextExcerpt: excerpt,
         },
       ).then(
         () => true,
@@ -620,8 +858,9 @@ export class ClaudeCall {
         void this.#advance().catch((error: unknown) => this.fail(error));
       }
       if (!routed && !controller.signal.aborted) {
+        // Match the Italian voice configured in claude-wire.ts. This is only a spoken fallback.
         await this.#queueSpeech(
-          { chunks: ["I couldn't route that request."], complete: true },
+          { chunks: ["Non sono riuscito a gestire la richiesta."], complete: true },
           controller.signal,
         ).catch((error: unknown) => {
           if (!controller.signal.aborted) throw error;
@@ -687,16 +926,18 @@ export class ClaudeCall {
           delete stt.opensBy;
           this.#refresh();
         } else if (event.type === "transcript") {
+          if (event.text.trim()) this.#cancelCompletion();
           stt.turn.transcriptText(event.text);
           if (stt.line === undefined) {
             stt.line = this.#lines.push({ role: "user", text: event.text, final: false, turn: ++this.#turns }) - 1;
+            this.#trimTranscript();
           } else {
             const previous = this.#lines[stt.line];
             if (previous) this.#lines[stt.line] = { ...previous, text: event.text };
           }
           this.#options.changed();
           stt.hasText ||= event.text.trim().length > 0;
-          if (stt.hasText && stt.quiet >= QUIET_SAMPLES) stt.turn.finish("silence");
+          if (stt.hasText && stt.quiet >= this.#silenceSamples) stt.turn.finish("silence");
         } else if (event.type === "endpoint") {
           voiceDebug("stt-endpoint", { ...dictationTiming(stt), draining: stt.finishedAt !== undefined });
           stt.turn.transcriptEndpoint();
@@ -731,16 +972,17 @@ export class ClaudeCall {
             });
             delete tts.startedAt;
           }
-          this.#audio.push(event);
+          this.#audio.push({ ...event, turn: tts.turn });
         } else if (event.type === "end" && "audioSentMs" in event) {
           if (!tts.finished) throw new Error("Claude finished speaking before the reply ended.");
-          this.#audio.push({ type: "end" });
+          this.#audio.push({ type: "end", turn: tts.turn, audioSentMs: event.audioSentMs });
           this.#tts = undefined;
           this.#waitingForPlayback = -(Date.now() + STREAM_MS);
           const line = this.#lines[tts.line];
           if (line) {
             this.#lines[tts.line] = { ...line, final: true };
-            if (this.#options.router) this.#conversation.push({ role: "assistant", text: line.text });
+            this.#conversation.push({ role: "assistant", text: line.text });
+            this.#saveMemory();
           }
           this.#options.changed();
         }

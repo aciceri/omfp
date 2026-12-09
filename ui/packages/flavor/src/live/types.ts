@@ -1,11 +1,14 @@
 /**
  * What the live voice's user-host methods and its `live` signal carry (`live.connect`, `live.state`, …): shared by
- * the plugin (`index.ts`) and the window module (`window/`), which imports them as types only.
+ * the plugin (`index.ts`) and the window module (`window/`).
  */
 
 import type { LiveVoice } from "./window/names.ts";
 
 export type { LiveVoice };
+
+/** Maximum scheduled audio ahead of the browser clock; the host allows for it before requiring playback ack. */
+export const CLAUDE_PLAYBACK_AHEAD_MS = 90_000;
 
 /** Who opened a call: the window's `system.hello` client name and connection number (its `caller.window`). */
 export interface LiveOwner {
@@ -15,6 +18,9 @@ export interface LiveOwner {
 
 /** The voice's phase: `working` while a delegation runs; `speaking` only as the window hears the voice itself. */
 export type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
+
+/** Work requested through a Claude call, independent of its audio phase (UI-1308). */
+export type LiveActivity = "search" | "delegation";
 
 export type LiveRole = "user" | "assistant";
 
@@ -36,6 +42,10 @@ export interface LiveSession {
   phase: LivePhase | null;
   /** Claude Dictate is open for samples, independently of the thread's work phase. */
   dictationReady?: boolean;
+  /** Session-local, nonnegative integer increasing when a Claude voice action actually begins. Absent means zero. */
+  voiceAction?: number;
+  /** Active Claude lookup or voice-bound thread work; not part of saved call memory. */
+  activity?: LiveActivity;
   /** One line per role and turn, in order of first appearance. */
   transcript: LiveLine[];
   /**

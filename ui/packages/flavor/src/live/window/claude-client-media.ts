@@ -1,13 +1,14 @@
-/** Claude media adapter for the live window (UI-1300, UI-1302, UI-1306): owner-scoped Dictate, playback and barge-in. */
+/** Claude media adapter for the live window (UI-1300, UI-1302, UI-1306, UI-1307, UI-1312): owner-scoped Dictate, playback, barge-in and cues. */
 
 import { callUser, daemonMessage, type OmfpHost } from "omfp/sdk";
 import type { LivePhase } from "../types.ts";
 import { openClaudeMedia } from "./claude-media.ts";
-import type { LiveMedia } from "./media.ts";
+import type { LiveMedia, LivePlaybackProgress } from "./media.ts";
 
 const PLAYBACK_POLL_MS = 100;
+const PLAYBACK_PROGRESS_MS = 100;
 
-type PlaybackEvent = { type: "audio"; audio: string } | { type: "end" };
+type PlaybackEvent = { type: "audio"; audio: string; turn?: number } | { type: "end"; turn?: number };
 
 /** An in-memory DevTools opt-in for this renderer; never emit payloads, identifiers, or error messages. */
 function bargeDebug(marker: "barge-detected" | "playback-stopped" | "dictation-ready") {
@@ -32,11 +33,10 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
   return {
     support: available,
     now: () => performance.now(),
-    async open({ signal, onReady, onError }) {
+    async open({ signal, onReady, onError, onPlayback }) {
       const media = await open({ signal, onError });
       let closed = false;
       let capture = false;
-      let captureGeneration = 0;
       let playbackGeneration = 0;
       let muted = false;
       let finishing = false;
@@ -46,23 +46,48 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
       let awaitingDictation = false;
       let dictationReady = false;
       let phase: LivePhase | null = null;
+      let voiceAction: number | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let progressTimer: ReturnType<typeof setInterval> | undefined;
+      let playbackTurn: number | undefined;
       let finish: (() => Promise<void>) | undefined;
       let interrupt: (() => void) | undefined;
       const active = () => !closed && !signal.aborted;
+      const canCue = () => active() && phase !== null && phase !== "muted" && phase !== "error" && !muted;
       const updateCapture = () => {
-        const input = active() && phase !== null && phase !== "muted" && !muted && !finishing && !interrupting;
+        const input = canCue() && !finishing && !interrupting;
         const enabled = input && dictationReady && phase !== "speaking" && !playing && !acknowledging;
         media.setBargeIn(input && playing ? interrupt : undefined);
         if (enabled !== capture) {
           capture = enabled;
-          captureGeneration++;
           if (enabled && awaitingDictation) {
             awaitingDictation = false;
             bargeDebug("dictation-ready");
           }
           media.setCaptureEnabled(enabled);
+          if (enabled) media.playCue("ready");
         }
+      };
+      const sampleProgress = () => media.playbackProgress() ?? { elapsedMs: 0 };
+      const clearProgress = () => {
+        clearInterval(progressTimer);
+        progressTimer = undefined;
+        const turn = playbackTurn;
+        playbackTurn = undefined;
+        return turn;
+      };
+      const trackProgress = (turn: number | undefined) => {
+        // Older daemons can still play audio without identifying the transcript turn.
+        if (playbackTurn !== undefined || turn === undefined || !Number.isSafeInteger(turn) || turn < 0) return;
+        playbackTurn = turn;
+        progressTimer = setInterval(() => {
+          if (active() && playbackTurn === turn) onPlayback(turn, { state: "playing", ...sampleProgress() });
+        }, PLAYBACK_PROGRESS_MS);
+        onPlayback(turn, { state: "playing", ...sampleProgress() });
+      };
+      const finishProgress = (progress: LivePlaybackProgress) => {
+        const turn = clearProgress();
+        if (turn !== undefined) onPlayback(turn, progress);
       };
       const fail = (error: unknown) => {
         if (active()) {
@@ -81,14 +106,12 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
           }
           media.setSink(async (audio) => {
             if (active() && capture) {
-              const generation = captureGeneration;
               try {
                 await callUser(host, "live.claude.audio", { ...target, audio });
               } catch (error) {
-                // A phase change or stop can discard an already in-flight frame.
-                if (capture && generation === captureGeneration) {
-                  fail(error);
-                }
+                // The media queue owns the generation: it drops queued audio on failure, and ignores stale
+                // failures from an upload that already left the window before a capture transition.
+                throw new Error(daemonMessage(error));
               }
             }
           });
@@ -125,13 +148,16 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
                   playing = true;
                   updateCapture();
                   media.playOpus(event.audio);
+                  trackProgress(event.turn);
                 } else {
+                  if (playing) trackProgress(event.turn);
                   await media.finishPlayback();
                   if (!current()) return;
                   // Disarm before acknowledging: the daemon can start a different reply as soon as it sees the ack.
                   playing = false;
                   acknowledging = true;
                   updateCapture();
+                  if (playbackTurn !== undefined) finishProgress({ state: "completed", ...sampleProgress() });
                   await callUser(host, "live.claude.played", target);
                   acknowledging = false;
                   updateCapture();
@@ -154,8 +180,12 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
             dictationReady = false;
             clearTimeout(timer);
             updateCapture();
+            // stopPlayback clears the scheduling clock: capture the exact last estimate before stopping, not
+            // the previous UI tick or the queued duration. Do not mark the abandoned drain completed.
+            const progress = playbackTurn === undefined ? undefined : sampleProgress();
             media.stopPlayback();
             bargeDebug("playback-stopped");
+            if (progress) finishProgress({ state: "interrupted", ...progress });
             void (async () => {
               // A poll consumes packets on the daemon. Retire it before cancelling speech, so it cannot consume
               // the next reply; local sound and decoding have already stopped. Never wait for the old audio drain.
@@ -178,6 +208,7 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
           if (muted !== next) dictationReady = false;
           muted = next;
           if (muted) {
+            media.stopCues();
             awaitingDictation = false;
             media.discardBargeInAudio();
           }
@@ -186,9 +217,18 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
         setSession(session) {
           phase = session?.phase ?? null;
           dictationReady = session?.dictationReady === true;
+          if (!canCue()) media.stopCues();
           if (!session || (phase === "muted" && !muted)) {
             awaitingDictation = false;
             media.discardBargeInAudio();
+          }
+          // The first owned snapshot is a baseline, not a notification. Never replay a counter we saw muted,
+          // or rewind the baseline for an older or missing counter. A new link starts with a fresh baseline.
+          const observed = session?.voiceAction;
+          const next = observed !== undefined && Number.isSafeInteger(observed) && observed >= 0 ? observed : 0;
+          if (session) {
+            if (voiceAction !== undefined && next > voiceAction && canCue()) media.playCue("action");
+            voiceAction = Math.max(voiceAction ?? 0, next);
           }
           updateCapture();
         },
@@ -199,6 +239,7 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
           if (!closed) {
             closed = true;
             clearTimeout(timer);
+            clearProgress();
             updateCapture();
             media.close();
           }

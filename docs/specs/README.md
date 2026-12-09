@@ -80,7 +80,8 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   DMN-1276 (one-time import of MCP sign-ins), PRT-352 (job declaration migration stubs), PRT-056 and UI-082
   (omp's session goal; the todo list remains), and UI-918 and UI-919 (omp's specialized `lsp` card) are
   retired. UI-423 and UI-693 are replaced by the composer requirements for phone actions, placeholders and
-  activity previews. The spec-trace fails on a retired ID defined or cited.
+  activity previews. DMN-1606, DMN-1611, DMN-1632 and DMN-1642..DMN-1644 applied to the Claude voice mode without
+  the router and are retired. The spec-trace fails on a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,
   limits) and may name public API. It leaves out source paths and internal identifiers (code doc comments hold them),

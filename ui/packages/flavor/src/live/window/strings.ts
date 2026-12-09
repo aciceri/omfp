@@ -1,4 +1,4 @@
-/** The live voice's texts (UI-180..UI-188, UI-999). */
+/** The live voice's texts (UI-180..UI-188, UI-999, UI-1312). */
 export const text = {
   start: "Start live voice",
   end: "End live voice",
@@ -6,6 +6,13 @@ export const text = {
   toggle: "Start or end live voice (:live)",
   panel: "Live voice",
   level: "Voice level",
+  transcript: "Voice transcript",
+  speaker: { user: "You", assistant: "Assistant" },
+  interrupted: "Interrupted",
+  splitPanel: "Split voice panel",
+  maximizePanel: "Maximize voice panel",
+  activityLabel: "Voice activity",
+  activity: { search: "Searching the web", delegation: "Delegated to the thread" },
   status: {
     idle: "off",
     connecting: "connecting",

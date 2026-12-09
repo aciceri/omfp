@@ -65,6 +65,31 @@ describe("the voice behind the chat", () => {
   });
 });
 
+// spec: UI-1308
+test.each(["search", "delegation"] as const)("shows Claude %s independently of the call phase", (activity) => {
+  const local = { kind: "running", threadId: "t1", speaking: true, connected: true, muted: false } as const;
+  const session: NonNullable<LiveThread["session"]> = {
+    owner: { client: "omfp/web", window: 2 },
+    phase: "listening",
+    transcript: [],
+    context_end: 0,
+  };
+  const claude: LiveThread = { session: { ...session, backend: "claude", activity }, error: null };
+  expect(livePanelView("t1", claude, [], local, 2, undefined)).toMatchObject({
+    kind: "own",
+    status: "speaking",
+    activity,
+  });
+  expect(livePanelView("t1", claude, [], IDLE, 7, undefined)).toMatchObject({
+    kind: "elsewhere",
+    status: "listening",
+    activity,
+  });
+  expect(livePanelView("t1", claude, [], { ...local, connected: false }, 2, undefined)).not.toHaveProperty("activity");
+  const codex: LiveThread = { session: { ...session, phase: "working" }, error: null };
+  expect(livePanelView("t1", codex, [], local, 2, undefined)).not.toHaveProperty("activity");
+});
+
 describe("the panel's lines", () => {
   const line = (role: "user" | "assistant", turn: number, text: string) => ({ role, turn, text, final: true });
 

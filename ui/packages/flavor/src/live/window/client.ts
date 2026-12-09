@@ -7,7 +7,7 @@
 
 import { callUser, DRAFT_THREAD, daemonMessage, type OmfpHost, onThreadSignal, SELECTED_THREAD } from "omfp/sdk";
 import type { LiveSession, LiveThread } from "../types.ts";
-import { type LiveLink, type LiveMedia, LiveOpenError } from "./media.ts";
+import { type LiveLink, type LiveMedia, LiveOpenError, type LivePlaybackProgress } from "./media.ts";
 import { LIVE_SIGNAL } from "./names.ts";
 import { type Levels, SILENT_SOURCE, type SpectrumSource } from "./spectrum.tsx";
 import { text } from "./strings.ts";
@@ -17,12 +17,16 @@ import { IDLE, type LiveSupport, type LocalLive, liveAvailable, NO_LIVE } from "
 const SPEAKING_LEVEL = 0.015;
 /** … and for this long after (UI-184). */
 const SPEAKING_HOLD_MS = 350;
+/** Keep recent assistant timings in this call only; Claude retains at most 64 finalized transcript lines. */
+const MAX_PLAYBACK_TURNS = 64;
 
 /** This window's call, the errors the user dismissed and the threads' live voice, by thread. */
 export interface LiveSnapshot {
   readonly local: LocalLive;
   readonly dismissed: Readonly<Record<string, string>>;
   readonly threads: ReadonlyMap<string, LiveThread>;
+  /** Local-only progress for the owner window's current call, keyed by assistant LiveLine.turn (UI-1312). */
+  readonly playback?: Readonly<Record<string, LivePlaybackProgress>>;
 }
 
 /** A thread {@link LiveClient.start} makes once the window holds what the call needs: the draft thread's (UI-023). */
@@ -194,6 +198,9 @@ export class LiveClient {
           signal: abort.signal,
           onReady: () => this.#ready(link),
           onError: (error) => this.#mediaError(link, error),
+          onPlayback: (turn, progress) => {
+            if (link && this.#link === link && !abort.signal.aborted) this.#setPlayback(turn, progress);
+          },
         });
       } catch (error) {
         if (this.#snapshot.local === starting) {
@@ -445,6 +452,10 @@ export class LiveClient {
     this.#link = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
+    if (this.#snapshot.playback !== undefined) {
+      const { playback: _, ...snapshot } = this.#snapshot;
+      this.#snapshot = snapshot;
+    }
     for (const release of this.#release) {
       release();
     }
@@ -511,6 +522,22 @@ export class LiveClient {
     ) {
       this.#set({ kind: "failed", threadId: local.threadId, message: daemonMessage(error) });
     }
+  }
+
+  #setPlayback(turn: number, progress: LivePlaybackProgress): void {
+    const previous = this.#snapshot.playback?.[turn];
+    if (
+      previous?.state === progress.state &&
+      previous.elapsedMs === progress.elapsedMs &&
+      previous.totalMs === progress.totalMs
+    ) {
+      return;
+    }
+    const playback: Record<string, LivePlaybackProgress> = { ...this.#snapshot.playback, [turn]: progress };
+    const turns = Object.keys(playback);
+    if (turns.length > MAX_PLAYBACK_TURNS && turns[0] !== undefined) delete playback[turns[0]];
+    this.#snapshot = { ...this.#snapshot, playback };
+    this.#emit();
   }
 
   #setThread(threadId: string, live: LiveThread): void {

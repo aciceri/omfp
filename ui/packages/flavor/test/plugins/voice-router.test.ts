@@ -122,6 +122,25 @@ test("passes bounded sanitized search data separately from the original utteranc
   expect(deadlines.size).toBe(0);
 });
 
+// spec: DMN-1628
+test("speaks a short hosted answer without a second model pass", async () => {
+  let passes = 0;
+  const { deps, spoken, forwarded } = rig({
+    stream() {
+      passes++;
+      return stream({ type: "search", query: "Milan weather today" });
+    },
+    async search() {
+      return "A Milano oggi piove.";
+    },
+    searchProvidesAnswer: true,
+  });
+  await routeVoiceTurn("Che tempo fa a Milano?", deps);
+  expect(passes).toBe(1);
+  expect(spoken).toEqual(["A Milano oggi piove."]);
+  expect(forwarded).toEqual([]);
+});
+
 // spec: DMN-1616
 test("times out an uncooperative search, ignores its late result, and refuses a repeat decision", async () => {
   const started = Promise.withResolvers<AbortSignal>();

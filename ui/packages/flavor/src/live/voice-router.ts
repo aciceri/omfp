@@ -36,6 +36,8 @@ export interface VoiceRouterDeps {
   status?(utterance: string, signal: AbortSignal): string | undefined | Promise<string | undefined>;
   revise?(utterance: string, signal: AbortSignal): void | Promise<void>;
   search?(query: string, signal: AbortSignal): Promise<string>;
+  /** First-party hosted adapter already produces a short grounded answer, not raw snippets. */
+  searchProvidesAnswer?: boolean;
   rememberSearch?(query: string): void;
   /** Override the timer in tests. Return a function that cancels it. */
   schedule?(callback: () => void, delayMs: number): () => void;
@@ -230,6 +232,10 @@ export async function routeVoiceTurn(
         voiceDebug("search-complete", { found: searchResult !== null, ms: Math.round(performance.now() - lookupStarted) });
         signal.throwIfAborted();
         deps.rememberSearch?.(query);
+        if (deps.searchProvidesAnswer && searchResult && searchResult.length <= MAX_SENTENCE) {
+          await speak(searchResult);
+          break;
+        }
         const next = await pass({ utterance, allowSearch: false, searchResult, ...work }, deps, signal);
         signal.throwIfAborted();
         if (next?.type === "search") throw new Error("Voice router search is not available after a lookup");

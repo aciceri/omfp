@@ -329,10 +329,66 @@ test("voice lookup uses one small configured Anthropic model, one search, and a 
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({
     model: "faux-haiku",
-    max_tokens: 192,
+    max_tokens: 96,
+    system: [{ type: "text", text: expect.stringContaining("one short sentence in the language of the query") }],
     messages: [{ role: "user", content: [{ type: "text", text: "bun 1.4" }] }],
     tools: [{ ...SEARCH_TOOL, max_uses: 1 }],
   });
+});
+
+// spec: DMN-1624
+test("voice lookup waits for sources and a new complete sentence, then cancels the unfinished provider", async () => {
+  const { runtime, model } = await loopbackRuntime(searchReply, "anthropic");
+  const external = new AbortController();
+  const started = Promise.withResolvers<void>();
+  const providerStopped = Promise.withResolvers<void>();
+  const completion = Promise.withResolvers<never>();
+  let event: NonNullable<Parameters<ModelRegistry["complete"]>[2]>["onProviderStreamEvent"];
+  const pending = voiceSearch("query", external.signal, async () => ({
+    getAvailableOfType: runtime.getAvailableOfType.bind(runtime),
+    complete: (_model, _context, options) => {
+      event = options?.onProviderStreamEvent;
+      expect(options?.signal).not.toBe(external.signal);
+      options?.signal?.addEventListener("abort", () => providerStopped.resolve(), { once: true });
+      started.resolve();
+      return completion.promise;
+    },
+  }));
+  await Promise.race([started.promise, pending]);
+  const textStart = (index: number) =>
+    event?.({ type: "content_block_start", index, content_block: { type: "text", text: "" } }, model);
+  const text = (index: number, text: string) =>
+    event?.({ type: "content_block_delta", index, delta: { type: "text_delta", text } }, model);
+  const result = (index: number, content: unknown) =>
+    event?.({ type: "content_block_start", index, content_block: { type: "web_search_tool_result", content } }, model);
+
+  await textStart(0);
+  await text(0, "A guess before the search.");
+  await result(1, []);
+  await textStart(2);
+  await text(2, "A guess after an empty search result.");
+  await result(3, [{ type: "web_search_result", url: URL_A, title: "Bun 1.4" }]);
+  await text(2, " More text from a block started without sources.");
+  await textStart(4);
+  await text(4, "Bun 1."); // The period could be part of a version number.
+  await text(4, "4 is out.");
+
+  await expect(pending).resolves.toBe("Bun 1.4 is out.");
+  await providerStopped.promise;
+  expect(external.signal.aborted).toBe(false);
+  // The result arrives even while the provider is still tearing down.
+  completion.reject(new Error("private abort details"));
+});
+
+// spec: DMN-1624
+test("voice lookup keeps the completed answer when no short complete sentence arrives", async () => {
+  const { runtime } = await loopbackRuntime(
+    (model) => searchReply(model).replace("Bun 1.4 is out.", "The latest Bun release"),
+    "anthropic",
+  );
+  await expect(voiceSearch("query", new AbortController().signal, async () => runtime)).resolves.toBe(
+    "The latest Bun release",
+  );
 });
 
 // spec: DMN-1624
@@ -372,9 +428,10 @@ test("voice lookup passes cancellation to the model and does not surface the abo
   const pending = voiceSearch("query", controller.signal, async () => ({
     getAvailableOfType: runtime.getAvailableOfType.bind(runtime),
     complete: (_model, _context, options) => {
-      expect(options?.signal).toBe(controller.signal);
+      const providerSignal = options?.signal;
+      expect(providerSignal).not.toBe(controller.signal);
       const completion = new Promise<never>((_resolve, reject) => {
-        controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+        providerSignal?.addEventListener("abort", () => reject(providerSignal.reason), { once: true });
       });
       started.resolve();
       return completion;
@@ -401,6 +458,10 @@ function captureVoiceSearchLogs(enabled: string | undefined) {
 const privateFailure = "private query, result, token and https://private.test/";
 const diagnostic = (stage: string, status?: number) => [
   `[voice-router] daemon-search ${JSON.stringify({ stage, status })}`,
+];
+
+const milestone = (stage: string) => [
+  expect.stringMatching(new RegExp(`^\\[voice-router\\] daemon-search \\{"stage":"${stage}","elapsedMs":\\d+\\}$`)),
 ];
 
 type LoadRegistry = Parameters<typeof voiceSearch>[2];
@@ -480,13 +541,16 @@ test.each([
     () =>
       `event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "api_error", message: privateFailure } })}\n\n`,
   ],
-] as const)("voice lookup logs only the %s outcome for a hosted stream", async (stage, reply) => {
+] as const)("voice lookup logs safe milestones and the %s outcome for a hosted stream", async (stage, reply) => {
   const log = captureVoiceSearchLogs("1");
   const { runtime } = await loopbackRuntime((model) => reply(searchReply(model)), "anthropic");
   await expect(voiceSearch(privateFailure, new AbortController().signal, async () => runtime)).rejects.toThrow(
     /^Voice search unavailable\.$/,
   );
-  expect(log.mock.calls).toEqual([diagnostic(stage)]);
+  expect(log.mock.calls).toEqual([
+    ...(stage === "no-sources" || stage === "empty-answer" ? [milestone("first-hosted-result")] : []),
+    diagnostic(stage),
+  ]);
 });
 
 // spec: DMN-1624
@@ -511,7 +575,11 @@ test("voice lookup logs only on exact opt-in, and main agent search never logs v
   await webSearch(runtime, model, privateFailure);
   expect(log.mock.calls).toEqual([]);
   await expect(voiceSearch(privateFailure, signal, async () => runtime)).resolves.toBe("Bun 1.4 is out.");
-  expect(log.mock.calls).toEqual([diagnostic("success")]);
+  expect(log.mock.calls).toEqual([
+    milestone("first-hosted-result"),
+    milestone("first-usable-sentence"),
+    diagnostic("success"),
+  ]);
 });
 
 // spec: AGT-525

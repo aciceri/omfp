@@ -65,7 +65,7 @@ type Options = {
   owner: LiveOwner;
   contextEnd: number;
   settled: boolean;
-  router?: Pick<VoiceRouterDeps, "stream" | "search">;
+  router?: Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer">;
   prompt(text: string): Promise<{ agentInvoked: boolean }>;
   revise?: NonNullable<VoiceRouterDeps["revise"]>;
   changed(): void;
@@ -432,7 +432,7 @@ export class ClaudeCall {
     if (!agentInvoked) this.settled(true);
   }
 
-  async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search">): Promise<void> {
+  async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer">): Promise<void> {
     this.#routing?.abort();
     const controller = new AbortController();
     this.#routing = controller;
@@ -451,6 +451,7 @@ export class ClaudeCall {
         {
           stream: (request, signal) => router.stream(request, signal),
           ...(router.search ? { search: router.search.bind(router) } : {}),
+          ...(router.searchProvidesAnswer ? { searchProvidesAnswer: true } : {}),
           rememberSearch: (query) => {
             this.#recentSearch = query;
           },
@@ -606,7 +607,10 @@ export class ClaudeCall {
       for (const event of events) {
         if (event.type === "audio") {
           if (tts.startedAt !== undefined) {
-            voiceDebug("tts-first-audio", { ms: Math.round(performance.now() - tts.startedAt) });
+            voiceDebug("tts-first-audio", {
+              ms: Math.round(performance.now() - tts.startedAt),
+              streamStillOpen: !tts.finished,
+            });
             delete tts.startedAt;
           }
           this.#audio.push(event);

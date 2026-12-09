@@ -70,7 +70,7 @@ function protocol(request: VoiceRouterRequest) {
       : []),
     ...(commands.has("SEARCH")
       ? [
-          "SEARCH: follow the mode line with one short public search query for current factual information. Prefer this over delegation for weather, news and other quick lookups.",
+          "SEARCH: follow the mode line with one short public search query in the listener’s language, preserving the question and any relevant location or time. Prefer this over delegation for weather, news and other quick lookups.",
         ]
       : []),
     "The modes recommend an action only; do not claim you acted. Never emit a mode not listed above.",

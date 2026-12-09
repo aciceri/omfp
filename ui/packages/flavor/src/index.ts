@@ -64,6 +64,7 @@ export { gitPlugin } from "./git.ts";
 export { BINDINGS, type FlavorBinding } from "./keys.ts";
 export { DEFAULT_LAYOUT, type LayoutOptions, SLOTS, type SlotName } from "./layout.ts";
 export type { LiveThread, LiveVoice } from "./live/types.ts";
+export { braveVoiceSearch } from "./live/voice-search-brave.ts";
 export { longTasksPlugin } from "./long-tasks.ts";
 export { THREADS, UI } from "./settings.ts";
 export type { ActivityEntry, ActivityPage, ListActivityParams } from "./widgets/activity/types.ts";

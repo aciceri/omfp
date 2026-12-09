@@ -113,11 +113,13 @@ new turn. Talking during playback cuts the spoken reply
 without stopping already admitted thread work. This relies on browser echo cancellation; real-device behavior varies.
 
 For current public facts, the voice router prefers a quick hosted web search using an available Anthropic login.
-The main thread's search behavior is unchanged. The voice router can try a better query on a follow-up or hand off
-an explicitly deeper investigation with the previous search topic. To use another quick search backend, set
-`router: { search }`, with `search(query, signal): Promise<string>`. The
-callback should use a configured search provider, respect cancellation and return a brief source excerpt. The router
-may use that result to answer, but it may not delegate after seeing search data. No search provider is implicit.
+A short grounded answer from that provider is spoken without invoking the router model again. The main thread's
+search behavior is unchanged. The voice router can try a better query or hand off a deeper investigation on a follow-up.
+
+For a single direct lookup that returns snippets instead of asking another model to search, import
+`braveVoiceSearch` from `@omfp/flavor` and set `router: { search: braveVoiceSearch(() => process.env.BRAVE_SEARCH_API_KEY ?? "") }`.
+This requires a Brave Search API key in the daemon's environment. A custom `search(query, signal): Promise<string>`
+also works. The router treats its result as untrusted data and may answer from it, but not delegate based on it.
 
 ## Changing a flavor widget
 

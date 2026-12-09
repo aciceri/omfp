@@ -49,19 +49,34 @@ test("routes only a nonblank utterance and speaks complete sentences before the 
   expect(deadlines.size).toBe(0);
 });
 
+// spec: DMN-1623
+test("speaks a direct weather result or its failure without consulting either agent", async () => {
+  for (const result of ["A Milano piove.", "Non riesco a verificare il meteo."]) {
+    const { deps, spoken, forwarded } = rig({
+      quickAnswer: async () => result,
+      stream: () => {
+        throw new Error("must not call the model");
+      },
+    });
+    await routeVoiceTurn("Che tempo fa a Milano?", deps);
+    expect(spoken).toEqual([result]);
+    expect(forwarded).toEqual([]);
+  }
+});
+
 // spec: DMN-1616
 test("acknowledges a delegation before forwarding exactly the final utterance", async () => {
   const utterance = "  Please update the notes.  ";
   const external = new AbortController();
   const accepted = Promise.withResolvers<AbortSignal>();
   const { deps, spoken, forwarded } = rig({
-    stream: () => stream({ type: "delegate" }),
+    stream: () => stream({ type: "delegate", spoken: "Controllo le note." }),
     speak(text, signal) {
       spoken.push(text);
       accepted.resolve(signal);
     },
     delegate(text) {
-      expect(spoken).toEqual(["I’ll take a look."]);
+      expect(spoken).toEqual(["Controllo le note."]);
       forwarded.push(text);
     },
   });
@@ -213,11 +228,11 @@ test("uses a first-person status or steers with just the original utterance duri
   expect(status.forwarded).toEqual([]);
 
   const edit = rig({
-    stream: () => stream({ type: "revise" }),
+    stream: () => stream({ type: "revise", spoken: "Limito la verifica ai test." }),
     revise: (text) => void revised.push(text),
   });
   await routeVoiceTurn("  Check the other file instead.  ", edit.deps, undefined, { working: true });
-  expect(edit.spoken).toEqual(["I’ll adjust that."]);
+  expect(edit.spoken).toEqual(["Limito la verifica ai test."]);
   expect(edit.forwarded).toEqual([]);
   expect(revised).toEqual(["  Check the other file instead.  "]);
 });
@@ -264,7 +279,7 @@ test("cancellation while accepting the acknowledgement prevents a late handoff",
   const accepted = Promise.withResolvers<void>();
   const external = new AbortController();
   const { deps, forwarded, deadlines } = rig({
-    stream: () => stream({ type: "delegate" }),
+    stream: () => stream({ type: "delegate", spoken: "Controllo." }),
     speak(_text, signal) {
       started.resolve(signal);
       return accepted.promise;

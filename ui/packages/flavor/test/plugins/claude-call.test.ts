@@ -223,7 +223,7 @@ test("routes the final text, starts audio before EOF, and waits for routing and 
 test("delegates the original text once and only speaks explicit progress from the matching input", async () => {
   const utterance = "  Please update the notes.  ";
   const rig = routedCall(async function* () {
-    yield { type: "delegate" };
+    yield { type: "delegate", spoken: "I’ll check the notes." };
   });
   try {
     await rig.dictate(utterance);
@@ -289,7 +289,7 @@ test("keeps Dictate writable during bound speech, interrupts queued audio, and s
   const revised = Promise.withResolvers<string>();
   const rig = routedCall(
     async function* (request) {
-      yield { type: request.working ? "revise" : "delegate" };
+      yield { type: request.working ? "revise" : "delegate", spoken: "I’ll check the file." };
     },
     (text) => revised.resolve(text),
   );
@@ -336,7 +336,7 @@ test("status uses a truthful default or the latest explicit report without touch
   const task = "Please update the notes.";
   const report = "I’m checking the notes.";
   const rig = routedCall(async function* (request) {
-    yield { type: request.working ? "status" : "delegate" };
+    yield { type: request.working ? "status" : "delegate", spoken: "Sto ancora controllando le note." };
   });
   try {
     await rig.dictate(task);
@@ -348,7 +348,7 @@ test("status uses a truthful default or the latest explicit report without touch
     await rig.listeningAgain;
     rig.call.interrupt();
     await rig.dictate("How’s it going?");
-    await rig.waitForSpeech("I’m still working on it.");
+    await rig.waitForSpeech("Sto ancora controllando le note.");
     await rig.call.mute(true);
     expect(rig.call.session.dictationReady).toBe(false);
     await rig.call.mute(false);
@@ -370,7 +370,7 @@ test("canceling partial Dictate during progress speech keeps the assistant trans
   const task = "Please update the notes.";
   const report = "I’m checking the notes.";
   const rig = routedCall(async function* () {
-    yield { type: "delegate" };
+    yield { type: "delegate", spoken: "I’ll check the notes." };
   });
   try {
     await rig.dictate(task);
@@ -404,7 +404,7 @@ test("does not steer a turn that stopped matching while the router was deciding"
   const task = "Please update the notes.";
   const rig = routedCall(
     async function* (request) {
-      if (!request.working) yield { type: "delegate" };
+      if (!request.working) yield { type: "delegate", spoken: "I’ll check the notes." };
       else {
         started.resolve();
         await decide.promise;

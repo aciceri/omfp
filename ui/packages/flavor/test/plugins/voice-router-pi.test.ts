@@ -129,13 +129,13 @@ test("uses only an explicit model in a new disposable no-tools helper and stream
 
 // spec: DMN-1619
 test.each<[string, Partial<VoiceRouterRequest>, VoiceRouterEvent | undefined]>([
-  ["DELEGATE", {}, { type: "delegate" }],
-  ["STATUS", { working: true }, { type: "status" }],
-  ["REVISE", { working: true }, { type: "revise" }],
+  ["DELEGATE\nControllo i test.", {}, { type: "delegate", spoken: "Controllo i test." }],
+  ["STATUS\nSto ancora verificando.", { working: true }, { type: "status", spoken: "Sto ancora verificando." }],
+  ["REVISE\nMi limito ai test.", { working: true }, { type: "revise", spoken: "Mi limito ai test." }],
   ["SEARCH\nlocal weather", { allowSearch: true }, { type: "search", query: "local weather" }],
   ["DELEGATE", { working: true }, undefined],
   ["STATUS", { busy: true }, undefined],
-  ["REVISE\nSpeak this", { working: true }, undefined],
+  ["REVISE\nSpeak this\nAnd this", { working: true }, undefined],
   ["SEARCH\nlocal weather", { allowSearch: true, searchResult: "untrusted" }, undefined],
   ["SEARCH\nfirst\nREVISE", { allowSearch: true }, undefined],
   [`SPEAK\n${"x".repeat(1201)}`, {}, undefined],

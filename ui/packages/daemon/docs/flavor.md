@@ -104,13 +104,15 @@ an unavailable model fails instead of sending dictation to a different provider.
 helper receives final dictation, not partial audio or the main thread's history. Direct answers can start speaking
 sentence by sentence without starting a turn in the main thread.
 
-The main thread keeps its normal tools and approvals. Its explicit `speak_live` reports provide short updates during
+The router composes brief acknowledgements in the listener's language. The main thread keeps its normal tools and
+approvals. Its explicit `speak_live` reports provide short updates during
 voiced work; the complete reply stays written. Ask where things stand while work is running, or give a correction to
 steer that work. If the thread is already idle when the correction arrives, it is rejected instead of starting a
 new turn. Talking during playback cuts the spoken reply
 without stopping already admitted thread work. This relies on browser echo cancellation; real-device behavior varies.
 
-To allow quick search, set `router: { search }` instead, with `search(query, signal): Promise<string>`. The
+Simple Italian questions about current weather use Open-Meteo directly. Only the extracted city name is sent
+for place lookup. For broader quick search, set `router: { search }` instead, with `search(query, signal): Promise<string>`. The
 callback should use a configured search provider, respect cancellation and return a brief source excerpt. The router
 may use that result to answer, but it may not delegate after seeing search data. No search provider is implicit.
 

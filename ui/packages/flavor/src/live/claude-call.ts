@@ -65,7 +65,7 @@ type Options = {
   owner: LiveOwner;
   contextEnd: number;
   settled: boolean;
-  router?: Pick<VoiceRouterDeps, "stream" | "search">;
+  router?: Pick<VoiceRouterDeps, "stream" | "search" | "quickAnswer">;
   prompt(text: string): Promise<{ agentInvoked: boolean }>;
   revise?: NonNullable<VoiceRouterDeps["revise"]>;
   changed(): void;
@@ -375,7 +375,7 @@ export class ClaudeCall {
     if (!agentInvoked) this.settled(true);
   }
 
-  async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search">): Promise<void> {
+  async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search" | "quickAnswer">): Promise<void> {
     this.#routing?.abort();
     const controller = new AbortController();
     this.#routing = controller;
@@ -393,6 +393,7 @@ export class ClaudeCall {
         {
           stream: (request, signal) => router.stream(request, signal),
           ...(router.search ? { search: router.search.bind(router) } : {}),
+          ...(router.quickAnswer ? { quickAnswer: router.quickAnswer.bind(router) } : {}),
           speak: (sentence, signal) => this.#queueSpeech(sentence, signal),
           status: () => requireWork().latest,
           ...(revise === undefined

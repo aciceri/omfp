@@ -3,9 +3,7 @@
 export type VoiceRouterEvent =
   | { type: "text"; delta: string }
   | { type: "search"; query: string }
-  | { type: "delegate" }
-  | { type: "status" }
-  | { type: "revise" };
+  | { type: "delegate" | "status" | "revise"; spoken?: string };
 
 interface VoiceRouterWork {
   /** A matched active delegation can be queried or revised, but cannot take another delegation. */
@@ -33,6 +31,7 @@ export interface VoiceRouterDeps {
   status?(utterance: string, signal: AbortSignal): string | undefined | Promise<string | undefined>;
   revise?(utterance: string, signal: AbortSignal): void | Promise<void>;
   search?(query: string, signal: AbortSignal): Promise<string>;
+  quickAnswer?(utterance: string, signal: AbortSignal): Promise<string | undefined>;
   /** Override the timer in tests. Return a function that cancels it. */
   schedule?(callback: () => void, delayMs: number): () => void;
 }
@@ -44,9 +43,6 @@ const MAX_QUERY = 256;
 const MAX_SENTENCE = 240;
 const MAX_ANSWER = 1_200;
 const MAX_EVENTS = 1_024;
-const ACK = "I’ll take a look.";
-const WORKING = "I’m still working on it.";
-const REVISED = "I’ll adjust that.";
 const SENTENCE_END = /(?:[.!?]+[”’"')\]»]*(?=\s|$)|[。！？]+[”’"')\]»]*)/u;
 
 function scheduleTimeout(callback: () => void, ms: number): () => void {
@@ -184,22 +180,31 @@ export async function routeVoiceTurn(
   const schedule = deps.schedule ?? scheduleTimeout;
   const stop = schedule(() => controller.abort(new Error("Voice router timed out")), TURN_MS);
   try {
+    const speak = (text: string) => untilAborted(signal, () => deps.speak(text, signal));
+    const quickAnswer = deps.quickAnswer;
+    if (quickAnswer) {
+      const quick = await untilAborted(signal, () => quickAnswer(utterance, signal));
+      if (quick !== undefined) {
+        await speak(quick);
+        return;
+      }
+    }
     const decision = await pass({ utterance, allowSearch: !!deps.search, ...work }, deps, signal);
     signal.throwIfAborted();
     if (!decision) return;
-    const speak = (text: string) => untilAborted(signal, () => deps.speak(text, signal));
     switch (decision.type) {
       case "delegate":
         if (work.working || work.busy || deps.canDelegate?.() === false)
           throw new Error("The thread is already working.");
         if (/^[!/]/.test(utterance.trimStart())) throw new Error("Voice cannot run commands.");
-        await speak(ACK);
+        if (decision.spoken) await speak(decision.spoken);
         await untilAborted(signal, () => deps.delegate(utterance, signal));
         break;
       case "status": {
         if (!work.working || work.busy) throw new Error("No matching voice work is active.");
         const status = await untilAborted(signal, () => deps.status?.(utterance, signal));
-        await speak(status?.trim() || WORKING);
+        const spoken = status?.trim() || decision.spoken;
+        if (spoken) await speak(spoken);
         break;
       }
       case "revise": {
@@ -207,7 +212,7 @@ export async function routeVoiceTurn(
         if (!work.working || work.busy || !revise) throw new Error("No matching voice work can be revised.");
         if (/^[!/]/.test(utterance.trimStart())) throw new Error("Voice cannot run commands.");
         await untilAborted(signal, () => revise(utterance, signal));
-        await speak(REVISED);
+        if (decision.spoken) await speak(decision.spoken);
         break;
       }
       case "search": {

@@ -31,6 +31,10 @@ function rig(overrides: Partial<VoiceRouterDeps> = {}) {
 // spec: DMN-1616
 test("routes only a nonblank utterance and speaks complete sentences before the stream ends", async () => {
   const { deps, spoken, forwarded, deadlines } = rig({
+    speak(text, _signal, kind) {
+      expect(kind).toBe("streamed");
+      spoken.push(text);
+    },
     async *stream(request) {
       expect(request).toEqual({ utterance: "Tell me something.", allowSearch: false });
       yield { type: "text", delta: "The first" };
@@ -69,7 +73,8 @@ test("acknowledges a delegation before forwarding exactly the final utterance", 
   const accepted = Promise.withResolvers<AbortSignal>();
   const { deps, spoken, forwarded } = rig({
     stream: () => stream({ type: "delegate", spoken: "Controllo le note." }),
-    speak(text, signal) {
+    speak(text, signal, kind) {
+      expect(kind).toBe("standalone");
       spoken.push(text);
       accepted.resolve(signal);
     },

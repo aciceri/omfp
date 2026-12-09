@@ -1,5 +1,7 @@
 // Route final Dictate text to a short answer, lookup, or thread action (DMN-1616, DMN-1620).
 
+import { voiceDebug } from "./voice-router-debug.ts";
+
 export type VoiceRouterEvent =
   | { type: "text"; delta: string }
   | { type: "search"; query: string }
@@ -26,7 +28,8 @@ export interface VoiceRouterRequest extends VoiceRouterWork {
 export interface VoiceRouterDeps {
   /** Yield text deltas OR a single validated, complete decision. Never yield partial tool calls. */
   stream(request: VoiceRouterRequest, signal: AbortSignal): AsyncIterable<VoiceRouterEvent>;
-  speak(text: string, signal: AbortSignal): void | Promise<void>;
+  /** Streamed sentences in this route share playback; action acknowledgements and status stand alone. */
+  speak(text: string, signal: AbortSignal, kind: "streamed" | "standalone"): void | Promise<void>;
   delegate(utterance: string, signal: AbortSignal): void | Promise<void>;
   /** Recheck admission before acknowledging: the thread may have started while the router was classifying. */
   canDelegate?(): boolean;
@@ -118,7 +121,7 @@ async function pass(
     const text = value.trim();
     if (!text) return;
     if (text.length > MAX_SENTENCE) throw new Error("Voice router sentence is too long");
-    await untilAborted(turnSignal, () => deps.speak(text, turnSignal));
+    await untilAborted(turnSignal, () => deps.speak(text, turnSignal, "streamed"));
   }
 
   try {
@@ -183,8 +186,11 @@ export async function routeVoiceTurn(
   const schedule = deps.schedule ?? scheduleTimeout;
   const stop = schedule(() => controller.abort(new Error("Voice router timed out")), TURN_MS);
   try {
-    const speak = (text: string) => untilAborted(signal, () => deps.speak(text, signal));
+    const speak = (text: string) => untilAborted(signal, () => deps.speak(text, signal, "standalone"));
+    const began = performance.now();
+    voiceDebug("classify", { search: !!deps.search, working: !!work.working, busy: !!work.busy });
     const decision = await pass({ utterance, allowSearch: !!deps.search, ...work }, deps, signal);
+    voiceDebug("classified", { mode: decision?.type ?? "speak", ms: Math.round(performance.now() - began) });
     signal.throwIfAborted();
     if (!decision) return;
     switch (decision.type) {
@@ -219,7 +225,9 @@ export async function routeVoiceTurn(
         if (!deps.search) throw new Error("Voice router search is not available");
         const query = plainData(decision.query, MAX_QUERY);
         if (!query) throw new Error("Voice router search query is empty");
+        const lookupStarted = performance.now();
         const searchResult = await lookup(query, deps.search, schedule, signal);
+        voiceDebug("search-complete", { found: searchResult !== null, ms: Math.round(performance.now() - lookupStarted) });
         signal.throwIfAborted();
         deps.rememberSearch?.(query);
         const next = await pass({ utterance, allowSearch: false, searchResult, ...work }, deps, signal);

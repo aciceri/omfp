@@ -1,8 +1,9 @@
-/** One Claude speech session: Dictate, routing, bound progress, and interruptible playback (DMN-1603, DMN-1606, DMN-1612, DMN-1617, DMN-1620, DMN-1621). */
+/** One Claude speech session: Dictate, routing, bound progress, and interruptible playback (DMN-1603, DMN-1606, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627). */
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
 import type { LiveLine, LiveOwner, LiveSession } from "./types.ts";
 import { routeVoiceTurn, type VoiceRouterDeps } from "./voice-router.ts";
+import { voiceDebug } from "./voice-router-debug.ts";
 
 const MAX_SPEECH = 600;
 const MAX_QUEUE = 4;
@@ -82,6 +83,20 @@ type Dictation = {
   deadline?: number;
 };
 
+// Router chunks are bounded by its answer budget. Standalone speech always has one chunk.
+type Speech = { chunks: string[]; complete: boolean };
+
+type Synthesis = {
+  id: string;
+  deadline: number;
+  line: number;
+  speech: Speech;
+  sending: boolean;
+  sentFirst: boolean;
+  finished: boolean;
+  startedAt?: number;
+};
+
 type Delegation = {
   utterance: string;
   matched: boolean;
@@ -93,7 +108,7 @@ export class ClaudeCall {
   readonly owner: LiveOwner;
   readonly #options: Options;
   readonly #lines: LiveLine[] = [];
-  readonly #speech: string[] = [];
+  readonly #speech: Speech[] = [];
   readonly #audio: ClaudePlayback[] = [];
   #phase: LiveSession["phase"] = "connecting";
   #dictationReady = false;
@@ -103,7 +118,7 @@ export class ClaudeCall {
   #stopped = false;
   #busy: boolean;
   #dictation?: Dictation | undefined;
-  #tts?: { id: string; deadline: number; line: number } | undefined;
+  #tts?: Synthesis | undefined;
   #waitingForPlayback = 0;
   #cancelPoll?: (() => void) | undefined;
   #turns = 0;
@@ -198,8 +213,12 @@ export class ClaudeCall {
   }
 
   speak(text: string): boolean {
+    return this.#enqueueSpeech({ chunks: [text], complete: true });
+  }
+
+  #enqueueSpeech(speech: Speech): boolean {
     if (this.#stopped || this.#speech.length >= MAX_QUEUE) return false;
-    this.#speech.push(text);
+    this.#speech.push(speech);
     void this.#advance().catch((error: unknown) => this.fail(error));
     return true;
   }
@@ -299,21 +318,59 @@ export class ClaudeCall {
   }
 
   async #startSpeech(): Promise<void> {
-    if (this.#tts || this.#waitingForPlayback !== 0) return;
-    const text = this.#speech.shift();
-    if (text === undefined) return;
-    this.#wakeSpeech?.();
-    const id = crypto.randomUUID();
-    const line = this.#lines.push({ role: "assistant", text, final: false, turn: ++this.#turns }) - 1;
-    this.#tts = { id, deadline: Date.now() + STREAM_MS, line };
-    this.#options.changed();
+    if (this.#waitingForPlayback !== 0) return;
+    let tts = this.#tts;
+    const opening = tts === undefined;
+    if (!tts) {
+      const speech = this.#speech.shift();
+      const text = speech?.chunks[0];
+      if (!speech || text === undefined) return;
+      this.#wakeSpeech?.();
+      const line = this.#lines.push({ role: "assistant", text, final: false, turn: ++this.#turns }) - 1;
+      tts = {
+        id: crypto.randomUUID(),
+        deadline: Date.now() + STREAM_MS,
+        line,
+        speech,
+        sending: false,
+        sentFirst: false,
+        finished: false,
+      };
+      this.#tts = tts;
+    }
+    if (tts.sending || tts.finished) return;
+    tts.sending = true;
+    const { id, speech } = tts;
     try {
-      await this.#request({ op: "tts-open", id, orgId: this.#options.orgId });
-      if (this.#tts?.id !== id) return;
-      await this.#request({ op: "tts-text", id, text });
-      if (this.#tts?.id === id) await this.#request({ op: "tts-finish", id });
+      if (opening) {
+        this.#options.changed();
+        if (this.#tts !== tts) return;
+        tts.startedAt = performance.now();
+        await this.#request({ op: "tts-open", id, orgId: this.#options.orgId });
+      }
+      while (this.#tts === tts) {
+        const chunk = speech.chunks.shift();
+        if (chunk === undefined) {
+          if (speech.complete) {
+            tts.finished = true;
+            await this.#request({ op: "tts-finish", id });
+          }
+          break;
+        }
+        // The wire concatenates text chunks. Restore the separator trimmed by the sentence splitter.
+        const text = tts.sentFirst ? ` ${chunk}` : chunk;
+        if (tts.sentFirst) {
+          const line = this.#lines[tts.line];
+          if (line) this.#lines[tts.line] = { ...line, text: line.text + text };
+          this.#options.changed();
+        }
+        tts.sentFirst = true;
+        if (this.#tts === tts) await this.#request({ op: "tts-text", id, text });
+      }
     } catch (error) {
-      if (this.#tts?.id === id) throw error;
+      if (this.#tts === tts) throw error;
+    } finally {
+      tts.sending = false;
     }
   }
 
@@ -387,8 +444,9 @@ export class ClaudeCall {
       return working;
     };
     const revise = this.#options.revise;
+    let reply: Speech | undefined;
     try {
-      await routeVoiceTurn(
+      const routed = await routeVoiceTurn(
         text,
         {
           stream: (request, signal) => router.stream(request, signal),
@@ -396,7 +454,16 @@ export class ClaudeCall {
           rememberSearch: (query) => {
             this.#recentSearch = query;
           },
-          speak: (sentence, signal) => this.#queueSpeech(sentence, signal),
+          speak: (sentence, signal, kind) => {
+            if (kind === "standalone") return this.#queueSpeech({ chunks: [sentence], complete: true }, signal);
+            signal.throwIfAborted();
+            if (!reply) {
+              reply = { chunks: [sentence], complete: false };
+              return this.#queueSpeech(reply, signal);
+            }
+            reply.chunks.push(sentence);
+            return this.#advance().catch((error: unknown) => this.fail(error));
+          },
           status: () => requireWork().latest,
           ...(revise === undefined
             ? {}
@@ -439,9 +506,22 @@ export class ClaudeCall {
           ...(working ? { working: true } : this.#busy ? { busy: true } : {}),
           ...(this.#recentSearch === undefined ? {} : { recentSearch: this.#recentSearch }),
         },
+      ).then(
+        () => true,
+        () => false,
       );
-    } catch {
-      if (!controller.signal.aborted) await this.#queueSpeech("I couldn't route that request.", controller.signal);
+      if (reply) {
+        reply.complete = true;
+        void this.#advance().catch((error: unknown) => this.fail(error));
+      }
+      if (!routed && !controller.signal.aborted) {
+        await this.#queueSpeech(
+          { chunks: ["I couldn't route that request."], complete: true },
+          controller.signal,
+        ).catch((error: unknown) => {
+          if (!controller.signal.aborted) throw error;
+        });
+      }
     } finally {
       if (this.#routing === controller) {
         this.#routing = undefined;
@@ -450,10 +530,10 @@ export class ClaudeCall {
     }
   }
 
-  async #queueSpeech(text: string, signal: AbortSignal): Promise<void> {
+  async #queueSpeech(speech: Speech, signal: AbortSignal): Promise<void> {
     for (;;) {
       signal.throwIfAborted();
-      if (this.speak(text)) return;
+      if (this.#enqueueSpeech(speech)) return;
       // A router has one producer at a time; wait for space instead of dropping a sentence or a failure notice.
       await new Promise<void>((resolve) => {
         const wake = () => {
@@ -524,8 +604,14 @@ export class ClaudeCall {
       });
       if (this.#tts !== tts) return;
       for (const event of events) {
-        if (event.type === "audio") this.#audio.push(event);
-        else if (event.type === "end" && "audioSentMs" in event) {
+        if (event.type === "audio") {
+          if (tts.startedAt !== undefined) {
+            voiceDebug("tts-first-audio", { ms: Math.round(performance.now() - tts.startedAt) });
+            delete tts.startedAt;
+          }
+          this.#audio.push(event);
+        } else if (event.type === "end" && "audioSentMs" in event) {
+          if (!tts.finished) throw new Error("Claude finished speaking before the reply ended.");
           this.#audio.push({ type: "end" });
           this.#tts = undefined;
           this.#waitingForPlayback = -(Date.now() + STREAM_MS);

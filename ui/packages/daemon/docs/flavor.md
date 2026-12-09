@@ -103,7 +103,7 @@ Set `router: true` under `live.claude` in the user init. This creates a disposab
 routing request, using the selected thread's model and omfp login. No separate text provider key is needed, and
 an unavailable model fails instead of sending dictation to a different provider. The
 helper receives final dictation, not partial audio or the main thread's history. Direct answers can start speaking
-sentence by sentence without starting a turn in the main thread.
+sentence by sentence on one Read Aloud stream, without starting a turn in the main thread.
 
 The router composes brief acknowledgements in the listener's language. The main thread keeps its normal tools and
 approvals. Its explicit `speak_live` reports provide short updates during

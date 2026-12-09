@@ -189,27 +189,49 @@ function routedCall(stream: VoiceRouterDeps["stream"], revise?: VoiceRouterDeps[
   };
 }
 
-// spec: DMN-1617, DMN-1626
-test("routes the final text, starts audio before EOF, and waits for routing and playback before reopening", async () => {
+// spec: DMN-1627, DMN-1617, DMN-1626
+test("streams a direct reply through one synthesis socket and waits for playback before reopening Dictate", async () => {
   const finishRoute = Promise.withResolvers<void>();
   const received: string[] = [];
   const rig = routedCall(async function* (request) {
     received.push(request.utterance);
     yield { type: "text", delta: "Here’s a quick answer." };
+    yield { type: "text", delta: " Another sentence." };
     await finishRoute.promise;
+    yield { type: "text", delta: " And a final phrase" };
   });
   try {
     await rig.dictate("A quick question?");
     expect(rig.prompts).toEqual([]);
-    await rig.firstSpeech;
+    await rig.waitForSpeech(" Another sentence.");
     expect(received).toEqual(["A quick question?"]);
-    expect(rig.spoken()).toEqual(["Here’s a quick answer."]);
-    await rig.poll({ type: "audio", audio: "AQI=" }, { type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toEqual([{ type: "audio", audio: "AQI=" }, { type: "end" }]);
-    await rig.call.played();
+    const synthesis = () => rig.requests.filter((request) => request.op.startsWith("tts-"));
+    const id = synthesis()[0]?.id;
+    if (!id) throw new Error("synthesis did not start");
+    const beforeEof: ClaudeWireRequest[] = [
+      { op: "tts-open", id, orgId: "org" },
+      { op: "tts-text", id, text: "Here’s a quick answer." },
+      { op: "tts-text", id, text: " Another sentence." },
+    ];
+    expect(synthesis()).toEqual(beforeEof);
+    await rig.poll({ type: "audio", audio: "AQI=" });
+    expect(rig.call.playback()).toEqual([{ type: "audio", audio: "AQI=" }]);
     expect(rig.opens()).toBe(1);
     finishRoute.resolve();
-    await rig.listeningAgain;
+    await rig.firstSpeech;
+    expect(synthesis()).toEqual([
+      ...beforeEof,
+      { op: "tts-text", id, text: " And a final phrase" },
+      { op: "tts-finish", id },
+    ]);
+    await rig.poll({ type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    expect(rig.call.session.transcript.at(-1)).toMatchObject({
+      text: "Here’s a quick answer. Another sentence. And a final phrase",
+      final: true,
+    });
+    expect(rig.opens()).toBe(1);
+    await rig.call.played();
     expect(rig.opens()).toBe(2);
     const ids = rig.requests.flatMap((request) => (request.op === "stt-open" ? [request.chatId] : []));
     expect(new Set(ids).size).toBe(2);
@@ -251,7 +273,9 @@ test("delegates the original text once and only speaks explicit progress from th
     expect(rig.opens()).toBe(2);
     await rig.call.played();
     expect(rig.opens()).toBe(3);
-    expect(rig.spoken().slice(1)).toEqual(["I’m checking the notes."]);
+    expect(rig.spoken()).toEqual(["I’ll check the notes.", "I’m checking the notes."]);
+    const writes = rig.requests.filter((request) => request.op === "tts-text");
+    expect(new Set(writes.map(({ id }) => id)).size).toBe(2);
     expect(rig.prompts).toEqual([utterance]);
   } finally {
     rig.admitReply.resolve({ agentInvoked: true });
@@ -440,23 +464,34 @@ test("does not steer a turn that stopped matching while the router was deciding"
 });
 
 // spec: DMN-1621
-test("interrupting a direct reply aborts its pending classifier and clears the playback acknowledgement", async () => {
+test("interrupting a direct reply cancels its pending model and synthesis, discarding buffered audio", async () => {
   const started = Promise.withResolvers<AbortSignal>();
   const release = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
   const rig = routedCall(async function* (_request, signal) {
-    yield { type: "text", delta: "Here’s a quick answer." };
-    started.resolve(signal);
-    await release.promise;
-    yield { type: "text", delta: "This is stale." };
+    try {
+      yield { type: "text", delta: "Here’s a quick answer." };
+      started.resolve(signal);
+      await release.promise;
+      yield { type: "text", delta: "This is stale." };
+    } finally {
+      closed.resolve();
+    }
   });
   try {
     await rig.dictate("A quick question?");
     const signal = await started.promise;
-    await rig.firstSpeech;
-    await rig.poll({ type: "end", audioSentMs: 20 });
-    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    await rig.poll({ type: "audio", audio: "AQI=" });
     rig.call.interrupt();
     expect(signal.aborted).toBe(true);
+    expect(rig.call.playback()).toEqual([]);
+    release.resolve();
+    await closed.promise;
+    expect(rig.requests.filter((request) => request.op.startsWith("tts-")).map(({ op }) => op)).toEqual([
+      "tts-open",
+      "tts-text",
+      "tts-cancel",
+    ]);
     await rig.listeningAgain;
     await rig.call.played();
     await rig.poll({ type: "open" });
@@ -502,14 +537,21 @@ test("stopping aborts the router and discards late output", async () => {
 
 // spec: DMN-1617
 test("a router failure speaks a fixed error without falling back to the thread", async () => {
-  const rig = routedCall(() => {
+  const rig = routedCall(async function* () {
+    yield { type: "text", delta: "Here’s the first sentence." };
     throw new Error("Private provider failure details");
   });
   try {
     await rig.dictate("A dictated turn.");
     expect(rig.prompts).toEqual([]);
     await rig.firstSpeech;
-    expect(rig.spoken()).toEqual(["I couldn't route that request."]);
+    expect(rig.spoken()).toEqual(["Here’s the first sentence."]);
+    await rig.poll({ type: "end", audioSentMs: 20 });
+    rig.call.playback();
+    await rig.call.played();
+    expect(rig.spoken()).toEqual(["Here’s the first sentence.", "I couldn't route that request."]);
+    const writes = rig.requests.filter((request) => request.op === "tts-text");
+    expect(new Set(writes.map(({ id }) => id)).size).toBe(2);
     expect(rig.ended).toEqual([]);
   } finally {
     rig.call.stop();

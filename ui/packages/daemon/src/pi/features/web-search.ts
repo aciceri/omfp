@@ -7,7 +7,7 @@
  * other transports can implement HostedSearch once their tool capabilities and result events can be supported.
  */
 
-import type { Api, Model } from "@earendil-works/pi-ai";
+import { type Api, type Model, ModelsError } from "@earendil-works/pi-ai";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
 import { Type } from "typebox";
@@ -91,27 +91,82 @@ async function smallHostedModel(
     .sort(smallFirst)[0];
 }
 
+type VoiceSearchStage =
+  | "catalog-unavailable"
+  | "auth-unavailable"
+  | "model-unavailable"
+  | "provider-or-transport-error"
+  | "hosted-tool-error"
+  | "no-hosted-result"
+  | "no-sources"
+  | "empty-answer"
+  | "aborted"
+  | "success";
+
+interface VoiceSearchDebug {
+  stage: VoiceSearchStage;
+  status?: number | undefined;
+}
+
+function httpErrorStatus(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599 ? value : undefined;
+}
+
 /** Daemon-login voice lookup (DMN-1624): one compact answer from Anthropic, with no fallback or thread context. */
 export async function voiceSearch(
   query: string,
   signal: AbortSignal,
   loadRegistry: () => Promise<SearchRegistry>,
 ): Promise<string> {
+  const debug: VoiceSearchDebug | undefined =
+    process.env.OMFP_VOICE_ROUTER_DEBUG === "1" ? { stage: "catalog-unavailable" } : undefined;
   try {
     signal.throwIfAborted();
     const registry = await loadRegistry();
     signal.throwIfAborted();
     const model = await smallHostedModel(registry, ANTHROPIC, signal);
-    if (model === undefined) throw new Error();
-    const result = await webSearch(registry, model, query, signal, { compact: true });
+    if (model === undefined) {
+      // A filtered-out catalog and an absent credential both yield no model from pi.
+      if (debug) debug.stage = "model-unavailable";
+      throw new Error();
+    }
+    if (debug) debug.stage = "provider-or-transport-error";
+    const result = await webSearch(registry, model, query, signal, { compact: true, debug });
     signal.throwIfAborted();
     const answer = result.answer?.trim();
-    if (!answer || result.sources.length === 0) throw new Error();
+    if (!answer || result.sources.length === 0) {
+      if (debug) debug.stage = result.sources.length === 0 ? "no-sources" : "empty-answer";
+      throw new Error();
+    }
+    if (debug) debug.stage = "success";
     return answer;
-  } catch {
+  } catch (error) {
     // Provider failures, including failed auth refreshes, can echo credentials or the query.
+    if (debug) {
+      if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+        debug.stage = "aborted";
+        debug.status = undefined;
+      } else {
+        debug.status ??= httpErrorStatus(isObject(error) ? error.status : undefined);
+        if (
+          debug.status === 401 ||
+          debug.status === 403 ||
+          (error instanceof ModelsError && (error.code === "auth" || error.code === "oauth"))
+        ) {
+          debug.stage = "auth-unavailable";
+        } else if (
+          error instanceof ModelsError &&
+          (error.code === "model_source" || error.code === "model_validation")
+        ) {
+          debug.stage = "catalog-unavailable";
+        }
+      }
+    }
     if (signal.aborted) throw new DOMException("Voice search cancelled.", "AbortError");
     throw new Error("Voice search unavailable.");
+  } finally {
+    // Only the fixed stage and validated HTTP error status may reach the log.
+    if (debug) console.info(`[voice-router] daemon-search ${JSON.stringify(debug)}`);
   }
 }
 
@@ -185,7 +240,7 @@ export async function webSearch(
   model: Model<Api>,
   query: string,
   signal?: AbortSignal,
-  { compact = false }: { compact?: boolean } = {},
+  { compact = false, debug }: { compact?: boolean; debug?: VoiceSearchDebug | undefined } = {},
 ): Promise<SearchResponse> {
   const sources = new Map<string, SearchSource>();
   const citations: SearchCitation[] = [];
@@ -193,6 +248,7 @@ export async function webSearch(
   /** The input JSON of each server tool call being streamed, by block index. */
   const inputs = new Map<number, string>();
   let searched = false;
+  let hostedToolError = false;
 
   const onEvent = (event: unknown) => {
     if (!isObject(event)) return;
@@ -211,6 +267,8 @@ export async function webSearch(
               ...(typeof result.page_age === "string" ? { publishedDate: result.page_age } : {}),
             });
           }
+        } else if (debug && isObject(block.content) && block.content.type === "web_search_tool_result_error") {
+          hostedToolError = true;
         }
       }
     } else if (event.type === "content_block_delta" && isObject(event.delta)) {
@@ -256,12 +314,23 @@ export async function webSearch(
           ? { ...payload, tools: [...(Array.isArray(payload.tools) ? payload.tools : []), tool] }
           : undefined,
       onProviderStreamEvent: onEvent,
+      ...(debug && {
+        onResponse: ({ status }) => {
+          debug.status = httpErrorStatus(status);
+        },
+      }),
     },
   );
-  if (reply.stopReason === "aborted") throw new Error("search aborted");
+  if (reply.stopReason === "aborted") {
+    if (debug) debug.stage = "aborted";
+    throw new Error("search aborted");
+  }
   if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the search model failed");
   const answer = reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-  if (!searched) throw new Error("no successful hosted search");
+  if (!searched) {
+    if (debug) debug.stage = hostedToolError ? "hosted-tool-error" : "no-hosted-result";
+    throw new Error("no successful hosted search");
+  }
   // A source's snippet: the first passage the answer cites from it (the results themselves come encrypted).
   for (const citation of citations) {
     const source = sources.get(citation.url);

@@ -2,11 +2,11 @@
 // it sends and the results it reads from the stream), provider selection with faux models, and the empty chain
 // in a real thread host. The result still uses the shape that the app's web search card reads.
 
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import { type Api, type Model, ModelsError } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
 import { toolCard } from "../../../app/src/vm/tool.ts";
@@ -116,7 +116,7 @@ function searchReply(model: string): string {
 }
 
 /** A model runtime whose `loop` provider speaks Anthropic Messages to a loopback server; `requests` gets the bodies. */
-async function loopbackRuntime(reply = searchReply, provider = "loop") {
+async function loopbackRuntime(reply: (model: string) => string | Response = searchReply, provider = "loop") {
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -124,7 +124,10 @@ async function loopbackRuntime(reply = searchReply, provider = "loop") {
     async fetch(request) {
       const body = (await request.json()) as Record<string, unknown>;
       requests.push(body);
-      return new Response(reply(String(body.model)), { headers: { "content-type": "text/event-stream" } });
+      const result = reply(String(body.model));
+      return typeof result === "string"
+        ? new Response(result, { headers: { "content-type": "text/event-stream" } })
+        : result;
     },
   });
   const dir = mkdtempSync(join(tmpdir(), "omfp-search-"));
@@ -380,6 +383,135 @@ test("voice lookup passes cancellation to the model and does not surface the abo
   await Promise.race([started.promise, pending]);
   controller.abort(new Error("private abort details"));
   await expect(pending).rejects.toMatchObject({ name: "AbortError", message: "Voice search cancelled." });
+});
+
+function captureVoiceSearchLogs(enabled: string | undefined) {
+  const prior = process.env.OMFP_VOICE_ROUTER_DEBUG;
+  if (enabled === undefined) delete process.env.OMFP_VOICE_ROUTER_DEBUG;
+  else process.env.OMFP_VOICE_ROUTER_DEBUG = enabled;
+  const log = spyOn(console, "info").mockImplementation(() => {});
+  cleanups.push(() => {
+    log.mockRestore();
+    if (prior === undefined) delete process.env.OMFP_VOICE_ROUTER_DEBUG;
+    else process.env.OMFP_VOICE_ROUTER_DEBUG = prior;
+  });
+  return log;
+}
+
+const privateFailure = "private query, result, token and https://private.test/";
+const diagnostic = (stage: string, status?: number) => [
+  `[voice-router] daemon-search ${JSON.stringify({ stage, status })}`,
+];
+
+type LoadRegistry = Parameters<typeof voiceSearch>[2];
+
+function rejectSearch(error: unknown): never {
+  throw error;
+}
+
+// spec: DMN-1624
+test.each<[string, LoadRegistry]>([
+  ["catalog-unavailable", async () => rejectSearch(new Error(privateFailure))],
+  [
+    "auth-unavailable",
+    async () => ({
+      getAvailableOfType: async () => rejectSearch(new ModelsError("auth", privateFailure)),
+      complete: async () => rejectSearch(new Error("unexpected completion")),
+    }),
+  ],
+  [
+    "catalog-unavailable",
+    async () => ({
+      getAvailableOfType: async () => rejectSearch(new ModelsError("model_source", privateFailure)),
+      complete: async () => rejectSearch(new Error("unexpected completion")),
+    }),
+  ],
+  [
+    "model-unavailable",
+    async () => ({
+      getAvailableOfType: async () => [],
+      complete: async () => rejectSearch(new Error("unexpected completion")),
+    }),
+  ],
+])("voice lookup logs only the %s stage for selection failures", async (stage, loadRegistry) => {
+  const log = captureVoiceSearchLogs("1");
+  await expect(voiceSearch(privateFailure, new AbortController().signal, loadRegistry)).rejects.toThrow(
+    /^Voice search unavailable\.$/,
+  );
+  expect(log.mock.calls).toEqual([diagnostic(stage)]);
+});
+
+// spec: DMN-1624
+test.each([
+  ["auth-unavailable", 401],
+  ["provider-or-transport-error", 429],
+] as const)("voice lookup logs only %s and HTTP %d for rejected requests", async (stage, status) => {
+  const log = captureVoiceSearchLogs("1");
+  const { runtime, requests } = await loopbackRuntime(
+    () =>
+      Response.json(
+        { type: "error", error: { type: "api_error", message: privateFailure } },
+        { status, headers: { "x-test-private": privateFailure } },
+      ),
+    "anthropic",
+  );
+  await expect(voiceSearch(privateFailure, new AbortController().signal, async () => runtime)).rejects.toThrow(
+    /^Voice search unavailable\.$/,
+  );
+  expect(requests).toHaveLength(1);
+  expect(log.mock.calls).toEqual([diagnostic(stage, status)]);
+});
+
+// spec: DMN-1624
+test.each([
+  ["no-hosted-result", (reply: string) => reply.replace('"type":"web_search_tool_result"', '"type":"other"')],
+  [
+    "hosted-tool-error",
+    (reply: string) =>
+      reply.replace(
+        /"content":\[\{"type":"web_search_result".*?\]/,
+        `"content":${JSON.stringify({ type: "web_search_tool_result_error", error_code: privateFailure })}`,
+      ),
+  ],
+  ["no-sources", (reply: string) => reply.replace(/"content":\[\{"type":"web_search_result".*?\]/, '"content":[]')],
+  ["empty-answer", (reply: string) => reply.replace("Bun 1.4 is out.", "  ")],
+  [
+    "provider-or-transport-error",
+    () =>
+      `event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "api_error", message: privateFailure } })}\n\n`,
+  ],
+] as const)("voice lookup logs only the %s outcome for a hosted stream", async (stage, reply) => {
+  const log = captureVoiceSearchLogs("1");
+  const { runtime } = await loopbackRuntime((model) => reply(searchReply(model)), "anthropic");
+  await expect(voiceSearch(privateFailure, new AbortController().signal, async () => runtime)).rejects.toThrow(
+    /^Voice search unavailable\.$/,
+  );
+  expect(log.mock.calls).toEqual([diagnostic(stage)]);
+});
+
+// spec: DMN-1624
+test("voice lookup reports aborts without exposing the reason", async () => {
+  const log = captureVoiceSearchLogs("1");
+  const signal = AbortSignal.abort(new Error(privateFailure));
+  await expect(
+    voiceSearch(privateFailure, signal, async () => rejectSearch(new Error("unexpected load"))),
+  ).rejects.toMatchObject({ name: "AbortError", message: "Voice search cancelled." });
+  expect(log.mock.calls).toEqual([diagnostic("aborted")]);
+});
+
+// spec: DMN-1624, AGT-404
+test("voice lookup logs only on exact opt-in, and main agent search never logs voice diagnostics", async () => {
+  const log = captureVoiceSearchLogs(undefined);
+  const { runtime, model } = await loopbackRuntime(searchReply, "anthropic");
+  const signal = new AbortController().signal;
+  await expect(voiceSearch(privateFailure, signal, async () => runtime)).resolves.toBe("Bun 1.4 is out.");
+  process.env.OMFP_VOICE_ROUTER_DEBUG = "true";
+  await expect(voiceSearch(privateFailure, signal, async () => runtime)).resolves.toBe("Bun 1.4 is out.");
+  process.env.OMFP_VOICE_ROUTER_DEBUG = "1";
+  await webSearch(runtime, model, privateFailure);
+  expect(log.mock.calls).toEqual([]);
+  await expect(voiceSearch(privateFailure, signal, async () => runtime)).resolves.toBe("Bun 1.4 is out.");
+  expect(log.mock.calls).toEqual([diagnostic("success")]);
 });
 
 // spec: AGT-525

@@ -34,6 +34,7 @@ test("one user-level Claude voice config installs the speech tool and prompt in 
       (frame) => frame.type === "event" && JSON.stringify(frame).includes("may not be looking at the screen"),
     );
     expect(JSON.stringify(guidance)).toContain("short, natural, conversational sentences");
+    expect(JSON.stringify(guidance)).toContain("make your first action a `speak_live` call with the answer itself");
     expect(JSON.stringify(guidance)).toContain("Speak at meaningful milestones");
     expect(JSON.stringify(guidance)).toContain("give a brief status update rather than going silent");
     await socket.next("agent settled", (frame) => JSON.stringify(frame).includes('"type":"agent_settled"'));

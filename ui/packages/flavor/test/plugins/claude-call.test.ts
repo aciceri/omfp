@@ -19,7 +19,7 @@ test("only accepts short, explicit tool text for speech", () => {
   expect(claudeSpeechText({ text: "not a string" })).toBeUndefined();
 });
 
-// spec: DMN-1606, DMN-1607
+// spec: DMN-1606, DMN-1612
 test("local silence finishes a nonempty dictation without a provider endpoint, and only explicit speech reaches TTS", async () => {
   const requests: ClaudeWireRequest[] = [];
   const prompts: string[] = [];
@@ -79,11 +79,11 @@ test("local silence finishes a nonempty dictation without a provider endpoint, a
   await poll({ type: "transcript", text: "Look at the" });
   expect(call.session.transcript.at(-1)).toMatchObject({ text: "Look at the", final: false });
   expect(changed.length).toBeGreaterThan(0);
-  await feed(12);
+  await feed(8);
   await feed(1, sound);
-  await feed(17);
+  await feed(11);
   expect(finishCount()).toBe(0);
-  await feed(2);
+  await feed(1);
   expect(finishCount()).toBe(1);
   expect(prompts).toEqual([]);
   await poll({ type: "transcript", text: "Look at the tests." }, { type: "end", outcome: "ok" });

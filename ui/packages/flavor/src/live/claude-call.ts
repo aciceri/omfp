@@ -1,4 +1,4 @@
-/** One opt-in Claude speech session: turn coordination, thread prompts and explicit speech (DMN-1603, DMN-1606, DMN-1607). */
+/** One opt-in Claude speech session: turn coordination, thread prompts and explicit speech (DMN-1603, DMN-1606, DMN-1612). */
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
 import type { LiveLine, LiveOwner, LiveSession } from "./types.ts";
@@ -8,7 +8,7 @@ const MAX_QUEUE = 4;
 const MAX_PLAYBACK = 512;
 const POLL_MS = 80;
 const STREAM_MS = 45_000;
-const QUIET_SAMPLES = 16_000 * 1.5;
+const QUIET_SAMPLES = 16_000; // One second at the Dictate wire's sample rate.
 const QUIET_RMS = 400; // Around -38 dBFS, after the window's microphone processing.
 
 /** Measure quiet input in PCM samples so slow transport, dropped frames and a disconnected mic aren't silence. */

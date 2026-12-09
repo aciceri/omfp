@@ -91,7 +91,7 @@ usual mic button. Chrome opens only for login; Dictate and Read Aloud connect di
 helper imports only the Claude session cookies for these endpoints, never challenge cookies or model-provider
 credentials. Durable cookies are cached in a private local file in the flavor's data directory; session-only cookies
 are kept in memory. If the cache expires, run `:claude-login` again. A rejected or challenged connection is reported
-as an error, not retried through Chrome. Use a dedicated scratch conversation in the configured organization. Dictation also finishes after roughly 1.5 seconds of quiet audio once text has appeared, even if
+as an error, not retried through Chrome. Use a dedicated scratch conversation in the configured organization. Dictation also finishes after roughly one second of quiet audio once text has appeared, even if
 Claude does not signal a turn boundary. `:live-finish` ends the current dictation without ending the session. Dictated requests and written
 answers remain in the thread. Claude receives the microphone audio and the short lines explicitly sent to
 `speak_live`, not the complete agent response. This spike currently uses Italian recognition and synthesis.

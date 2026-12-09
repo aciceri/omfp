@@ -101,27 +101,28 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     opening.set(threadId, start);
     let call: ClaudeCall | undefined;
     let follow: Awaited<ReturnType<typeof ctx.threads.follow>> | undefined;
+    let latestSettled: boolean | undefined;
     try {
+      // Resolve the cache before taking the thread snapshot; no I/O between following and constructing the call.
+      await save.catch(() => undefined);
+      const session = await sessions.read();
+      if (opening.get(threadId) !== start) throw new Error("Claude voice start cancelled.");
+      if (!session) throw new RpcFailure("omp_error", LOGIN_REQUIRED);
       follow = await ctx.threads.follow(threadId, (event) => {
         if (event.kind === "process" && (event.state.state === "stopped" || event.state.state === "failed"))
           stop(threadId);
-        if (event.kind === "pi" && call) {
-          if (event.event.type === "agent_start") call.settled(false);
-          else if (event.event.type === "agent_settled") call.settled(true);
-          else {
-            const speech = claudeSpeechEvent(event.event);
-            if (speech !== undefined) call.speak(speech);
-          }
+        if (event.kind !== "pi") return;
+        if (event.event.type === "agent_start" || event.event.type === "agent_settled") {
+          latestSettled = event.event.type === "agent_settled";
+          call?.settled(latestSettled);
+        } else if (call) {
+          const speech = claudeSpeechEvent(event.event);
+          if (speech !== undefined) call.speak(speech);
         }
       });
       if (opening.get(threadId) !== start) throw new Error("Claude voice start cancelled.");
       if (follow.summary.readOnly)
         throw new RpcFailure("unauthorized", "Claude voice cannot send to a read-only thread.");
-      // Starting speech needs only the cached session, never the browser process.
-      await save.catch(() => undefined);
-      const session = await sessions.read();
-      if (opening.get(threadId) !== start) throw new Error("Claude voice start cancelled.");
-      if (!session) throw new RpcFailure("omp_error", LOGIN_REQUIRED);
       const wire = createClaudeWire(() => {
         if (session.expiresAt !== 0 && session.expiresAt <= Date.now()) throw new Error(LOGIN_REQUIRED);
         return session.cookie;
@@ -132,7 +133,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
         chatId: options.chatId,
         owner: { client: caller.client, window: windowId },
         contextEnd: follow.state.transcript.length,
-        settled: follow.state.settled,
+        settled: latestSettled ?? follow.state.settled,
         prompt: (text) => ctx.call("thread.prompt", { threadId, text }),
         changed: () => signal(threadId),
         ended: (error) => {

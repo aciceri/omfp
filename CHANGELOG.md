@@ -7,6 +7,8 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+## 0.5.2 — 2026-12-09
+
 ### Added
 
 - Opt-in Claude voice uses Dictate and Read Aloud. Its router uses the selected thread's model, answers simple turns,

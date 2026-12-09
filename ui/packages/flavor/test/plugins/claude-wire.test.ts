@@ -143,7 +143,7 @@ describe("Claude voice daemon wire", () => {
   test("queues TTS chunks and finish in order and preserves each Opus packet", () => {
     const harness = wire();
     const { call, poll } = harness;
-    call({ id, op: "tts-open", orgId, chatId });
+    call({ id, op: "tts-open", orgId });
     const socket = harness.socket();
     const url = new URL(socket.url);
     expect(url.origin + url.pathname).toBe("wss://claude.ai/api/ws/text_to_speech/text_stream");
@@ -196,7 +196,7 @@ describe("Claude voice daemon wire", () => {
     expect(harness.sockets).toHaveLength(0);
     expect(harness.call({ id, op: "stt-open", orgId, chatId }).events).toEqual([]);
     expect(harness.socket().headers.Cookie).toBe("sessionKey=fresh-fake-session");
-    expect(harness.call({ id, op: "tts-open", orgId, chatId }).events[0]?.type).toBe("error");
+    expect(harness.call({ id, op: "tts-open", orgId }).events[0]?.type).toBe("error");
     harness.poll();
     expect(reads).toBe(2);
   });
@@ -210,7 +210,7 @@ describe("Claude voice daemon wire", () => {
         throw new Error(`synthetic handshake failed with ${secret}`);
       },
     );
-    expect(request({ id, op: "tts-open", orgId, chatId })).toEqual({
+    expect(request({ id, op: "tts-open", orgId })).toEqual({
       events: [{ type: "error", message: "Claude voice WebSocket failed" }],
     });
   });
@@ -276,7 +276,7 @@ describe("Claude voice daemon wire", () => {
   // spec: DMN-1609
   test("batches packet events without changing boundaries and closes on queue overflow", () => {
     const harness = wire();
-    harness.call({ id, op: "tts-open", orgId, chatId });
+    harness.call({ id, op: "tts-open", orgId });
     const socket = harness.socket();
     socket.connect();
     expect(harness.poll()).toEqual([{ type: "open" }]);

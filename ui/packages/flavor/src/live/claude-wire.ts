@@ -1,6 +1,6 @@
 /** Daemon-owned Claude speech sockets with bounded frames and sanitized events (DMN-1609). */
 
-type OpenRequest = { op: "stt-open" | "tts-open"; orgId: string; chatId: string };
+type OpenRequest = { orgId: string } & ({ op: "stt-open"; chatId: string } | { op: "tts-open" });
 export type ClaudeWireRequest = { id: string } & (
   | OpenRequest
   | { op: "stt-audio"; audio: string }
@@ -176,13 +176,13 @@ function runRequest(
     if (existing) return problem("Claude voice stream id is already in use");
     if (streams.size >= 32) return problem("Too many Claude voice streams");
     const validId = (value: string) => typeof value === "string" && value.trim().length > 0 && value.length <= 128;
-    if (!validId(request.orgId) || !validId(request.chatId))
-      return problem("Claude organization and chat ids are required");
+    if (!validId(request.orgId) || (op === "stt-open" && !validId(request.chatId)))
+      return problem("Missing Claude organization or Dictate conversation id");
     const common = { client_platform: "web_claude_ai", language: "it", organization_uuid: request.orgId };
     const kind = op === "stt-open" ? "stt" : "tts";
     const path = kind === "stt" ? "speech_to_text/voice_stream" : "text_to_speech/text_stream";
     const params = new URLSearchParams(
-      kind === "stt"
+      op === "stt-open"
         ? {
             ...common,
             encoding: "linear16",

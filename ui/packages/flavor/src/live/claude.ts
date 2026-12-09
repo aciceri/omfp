@@ -13,9 +13,10 @@ import { LIVE_SIGNAL } from "./window/names.ts";
 export interface ClaudeLiveOptions {
   /** Absolute path to a local Chrome or Chromium executable. */
   binary: string;
-  /** Identifiers of a Claude organization and a dedicated scratch conversation in it. */
+  /** Identifier of the Claude organization. */
   orgId: string;
-  chatId: string;
+  /** Deprecated; each Dictate stream generates its own conversation identifier. */
+  chatId?: string;
   /** Opt-in voice conversation; `true` uses the selected thread's pi model and login. */
   router?: true | { search?: VoiceRouterDeps["search"] };
 }
@@ -34,8 +35,7 @@ function params(raw: unknown): { threadId: string; [key: string]: unknown } {
 }
 
 export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
-  if (!UUID.test(options.orgId) || !UUID.test(options.chatId))
-    throw new Error("Claude voice requires valid orgId and chatId UUIDs.");
+  if (!UUID.test(options.orgId)) throw new Error("Claude voice requires a valid orgId UUID.");
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
   const sessions = createClaudeSessionStore(ctx.dataDir);
   const routerOptions = options.router;
@@ -164,7 +164,6 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
       call = new ClaudeCall({
         wire,
         orgId: options.orgId,
-        chatId: options.chatId,
         owner: { client: caller.client, window: windowId },
         contextEnd: follow.state.transcript.length,
         settled: latestSettled ?? follow.state.settled,

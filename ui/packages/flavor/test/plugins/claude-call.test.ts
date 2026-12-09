@@ -38,7 +38,6 @@ test("local silence finishes a nonempty dictation without a provider endpoint, a
       },
     },
     orgId: "org",
-    chatId: "chat",
     owner: { client: "window", window: 12 },
     contextEnd: 0,
     settled: true,
@@ -137,7 +136,6 @@ function routedCall(stream: VoiceRouterDeps["stream"], revise?: VoiceRouterDeps[
       },
     },
     orgId: "org",
-    chatId: "chat",
     owner: { client: "window", window: 12 },
     contextEnd: 0,
     settled: true,
@@ -191,7 +189,7 @@ function routedCall(stream: VoiceRouterDeps["stream"], revise?: VoiceRouterDeps[
   };
 }
 
-// spec: DMN-1617
+// spec: DMN-1617, DMN-1626
 test("routes the final text, starts audio before EOF, and waits for routing and playback before reopening", async () => {
   const finishRoute = Promise.withResolvers<void>();
   const received: string[] = [];
@@ -213,6 +211,10 @@ test("routes the final text, starts audio before EOF, and waits for routing and 
     finishRoute.resolve();
     await rig.listeningAgain;
     expect(rig.opens()).toBe(2);
+    const ids = rig.requests.flatMap((request) => (request.op === "stt-open" ? [request.chatId] : []));
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) expect(id).toMatch(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+    expect(rig.requests.find((request) => request.op === "tts-open")).not.toHaveProperty("chatId");
   } finally {
     finishRoute.resolve();
     rig.call.stop();

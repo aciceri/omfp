@@ -61,7 +61,6 @@ export type ClaudePlayback = { type: "audio"; audio: string } | { type: "end" };
 type Options = {
   wire: { request(request: ClaudeWireRequest): ClaudeWireResult };
   orgId: string;
-  chatId: string;
   owner: LiveOwner;
   contextEnd: number;
   settled: boolean;
@@ -309,7 +308,7 @@ export class ClaudeCall {
     this.#tts = { id, deadline: Date.now() + STREAM_MS, line };
     this.#options.changed();
     try {
-      await this.#request({ op: "tts-open", id, orgId: this.#options.orgId, chatId: this.#options.chatId });
+      await this.#request({ op: "tts-open", id, orgId: this.#options.orgId });
       if (this.#tts?.id !== id) return;
       await this.#request({ op: "tts-text", id, text });
       if (this.#tts?.id === id) await this.#request({ op: "tts-finish", id });
@@ -333,7 +332,7 @@ export class ClaudeCall {
     });
     this.#dictation = { id, turn, opensBy: Date.now() + STREAM_MS, quiet: 0, hasText: false };
     try {
-      await this.#request({ op: "stt-open", id, orgId: this.#options.orgId, chatId: this.#options.chatId });
+      await this.#request({ op: "stt-open", id, orgId: this.#options.orgId, chatId: crypto.randomUUID() });
     } catch (error) {
       if (this.#dictation?.id === id) throw error;
     }

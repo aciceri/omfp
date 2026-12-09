@@ -37,7 +37,10 @@ function protocol(request: VoiceRouterRequest) {
       if (request.working) {
         commands.set("STATUS", "status");
         commands.set("REVISE", "revise");
-      } else commands.set("DELEGATE", "delegate");
+      } else {
+        commands.set("DELEGATE", "delegate");
+        if (request.recentSearch) commands.set("DEEPEN", "deepen");
+      }
     }
     if (request.allowSearch) commands.set("SEARCH", "search");
   }
@@ -48,6 +51,11 @@ function protocol(request: VoiceRouterRequest) {
     ...(commands.has("DELEGATE")
       ? [
           "DELEGATE: on the next line, write one short first-person acknowledgement in the listener's language, specific to what you will check. Do not mention agents, routing or delegation. Use only for project work or an explicit request to use the thread, never a simple public lookup.",
+        ]
+      : []),
+    ...(commands.has("DEEPEN")
+      ? [
+          "DEEPEN: on the next line, acknowledge the deeper check in the listener’s language. Use only if this is a follow-up to the previous lookup and the user wants more depth than one quick search can provide. If a better short query can resolve it, prefer SEARCH.",
         ]
       : []),
     ...(commands.has("STATUS")
@@ -77,6 +85,7 @@ function protocol(request: VoiceRouterRequest) {
   ];
   const text = `${instructions.join("\n")}\n\nInput JSON:\n${JSON.stringify({
     utterance: request.utterance,
+    ...(request.recentSearch === undefined ? {} : { previousPublicSearch: request.recentSearch }),
     ...(secondPass ? { searchResult: request.searchResult?.slice(0, MAX_LOOKUP) ?? null } : {}),
   })}`;
   return { commands, text };
@@ -95,7 +104,7 @@ function decision(output: string, commands: Map<string, Decision["type"]>): Deci
     !spoken ||
     spoken.length > 180 ||
     /[\p{Cc}\p{Cf}]/u.test(spoken) ||
-    /^(SPEAK|DELEGATE|STATUS|REVISE|SEARCH)$/.test(spoken)
+    /^(SPEAK|DELEGATE|DEEPEN|STATUS|REVISE|SEARCH)$/.test(spoken)
   )
     throw failed();
   return { type, spoken };

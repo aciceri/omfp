@@ -16,6 +16,7 @@ import {
   SEARCH_TOOL,
   searchText,
   searchWithProviders,
+  voiceSearch,
   webSearch,
   webSearchFeature,
 } from "../../src/pi/features/web-search.ts";
@@ -315,6 +316,70 @@ test("a hosted reply without evidence of search falls through to a declared engi
   );
   expect(result.response).toEqual({ provider: "index", sources: [{ title: "Index", url: URL_A }] });
   expect(result.notes.join(" ")).toContain("loop/loop-claude");
+});
+
+// spec: DMN-1624
+test("voice lookup uses one small configured Anthropic model, one search, and a short answer", async () => {
+  const { runtime, requests } = await loopbackRuntime(searchReply, "anthropic");
+  const signal = new AbortController().signal;
+  expect(await voiceSearch("bun 1.4", signal, async () => runtime)).toBe("Bun 1.4 is out.");
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    model: "faux-haiku",
+    max_tokens: 192,
+    messages: [{ role: "user", content: [{ type: "text", text: "bun 1.4" }] }],
+    tools: [{ ...SEARCH_TOOL, max_uses: 1 }],
+  });
+});
+
+// spec: DMN-1624
+test("voice lookup neither retries nor exposes an upstream failure", async () => {
+  const { runtime, requests } = await loopbackRuntime(
+    () => 'event: error\ndata: {"type":"error","error":{"type":"api_error","message":"private upstream details"}}\n\n',
+    "anthropic",
+  );
+  await expect(voiceSearch("private query", new AbortController().signal, async () => runtime)).rejects.toThrow(
+    /^Voice search unavailable\.$/,
+  );
+  expect(requests).toHaveLength(1);
+});
+
+// spec: DMN-1624
+test("voice lookup sends no completion without an available Anthropic model", async () => {
+  const { runtime, requests } = await loopbackRuntime();
+  const controller = new AbortController();
+  await expect(
+    voiceSearch("query", controller.signal, async () => ({
+      complete: runtime.complete.bind(runtime),
+      getAvailableOfType: async (_type, provider, options) => {
+        expect(provider).toBe("anthropic");
+        expect(options?.signal).toBe(controller.signal);
+        return [];
+      },
+    })),
+  ).rejects.toThrow(/^Voice search unavailable\.$/);
+  expect(requests).toHaveLength(0);
+});
+
+// spec: DMN-1624
+test("voice lookup passes cancellation to the model and does not surface the abort reason", async () => {
+  const { runtime } = await loopbackRuntime(searchReply, "anthropic");
+  const controller = new AbortController();
+  const started = Promise.withResolvers<void>();
+  const pending = voiceSearch("query", controller.signal, async () => ({
+    getAvailableOfType: runtime.getAvailableOfType.bind(runtime),
+    complete: (_model, _context, options) => {
+      expect(options?.signal).toBe(controller.signal);
+      const completion = new Promise<never>((_resolve, reject) => {
+        controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+      });
+      started.resolve();
+      return completion;
+    },
+  }));
+  await Promise.race([started.promise, pending]);
+  controller.abort(new Error("private abort details"));
+  await expect(pending).rejects.toMatchObject({ name: "AbortError", message: "Voice search cancelled." });
 });
 
 // spec: AGT-525

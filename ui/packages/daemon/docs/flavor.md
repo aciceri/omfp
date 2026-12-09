@@ -111,8 +111,10 @@ steer that work. If the thread is already idle when the correction arrives, it i
 new turn. Talking during playback cuts the spoken reply
 without stopping already admitted thread work. This relies on browser echo cancellation; real-device behavior varies.
 
-Simple Italian questions about current weather use Open-Meteo directly. Only the extracted city name is sent
-for place lookup. For broader quick search, set `router: { search }` instead, with `search(query, signal): Promise<string>`. The
+For current public facts, the voice router prefers a quick hosted web search using an available Anthropic login.
+The main thread's search behavior is unchanged. The voice router can try a better query on a follow-up or hand off
+an explicitly deeper investigation with the previous search topic. To use another quick search backend, set
+`router: { search }`, with `search(query, signal): Promise<string>`. The
 callback should use a configured search provider, respect cancellation and return a brief source excerpt. The router
 may use that result to answer, but it may not delegate after seeing search data. No search provider is implicit.
 

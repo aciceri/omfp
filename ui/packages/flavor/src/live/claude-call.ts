@@ -65,7 +65,7 @@ type Options = {
   owner: LiveOwner;
   contextEnd: number;
   settled: boolean;
-  router?: Pick<VoiceRouterDeps, "stream" | "search" | "quickAnswer">;
+  router?: Pick<VoiceRouterDeps, "stream" | "search">;
   prompt(text: string): Promise<{ agentInvoked: boolean }>;
   revise?: NonNullable<VoiceRouterDeps["revise"]>;
   changed(): void;
@@ -98,6 +98,7 @@ export class ClaudeCall {
   readonly #audio: ClaudePlayback[] = [];
   #phase: LiveSession["phase"] = "connecting";
   #dictationReady = false;
+  #recentSearch?: string | undefined;
   #threadActivity = 0;
   #muted = false;
   #stopped = false;
@@ -375,7 +376,7 @@ export class ClaudeCall {
     if (!agentInvoked) this.settled(true);
   }
 
-  async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search" | "quickAnswer">): Promise<void> {
+  async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search">): Promise<void> {
     this.#routing?.abort();
     const controller = new AbortController();
     this.#routing = controller;
@@ -393,7 +394,9 @@ export class ClaudeCall {
         {
           stream: (request, signal) => router.stream(request, signal),
           ...(router.search ? { search: router.search.bind(router) } : {}),
-          ...(router.quickAnswer ? { quickAnswer: router.quickAnswer.bind(router) } : {}),
+          rememberSearch: (query) => {
+            this.#recentSearch = query;
+          },
           speak: (sentence, signal) => this.#queueSpeech(sentence, signal),
           status: () => requireWork().latest,
           ...(revise === undefined
@@ -422,6 +425,7 @@ export class ClaudeCall {
             this.#threadSpeech = { utterance, matched: false, revisions: [] };
             try {
               await this.#prompt(utterance);
+              this.#recentSearch = undefined;
             } catch (error) {
               this.#threadSpeech = undefined;
               this.#awaitingPrompt = false;
@@ -432,7 +436,10 @@ export class ClaudeCall {
           },
         },
         controller.signal,
-        working ? { working: true } : this.#busy ? { busy: true } : {},
+        {
+          ...(working ? { working: true } : this.#busy ? { busy: true } : {}),
+          ...(this.#recentSearch === undefined ? {} : { recentSearch: this.#recentSearch }),
+        },
       );
     } catch {
       if (!controller.signal.aborted) await this.#queueSpeech("I couldn't route that request.", controller.signal);

@@ -8,7 +8,6 @@ import { createClaudeWire } from "./claude-wire.ts";
 import type { LiveThread } from "./types.ts";
 import type { VoiceRouterDeps } from "./voice-router.ts";
 import { voiceRouterPi } from "./voice-router-pi.ts";
-import { voiceWeather } from "./voice-weather.ts";
 import { LIVE_SIGNAL } from "./window/names.ts";
 
 export interface ClaudeLiveOptions {
@@ -40,10 +39,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
   const sessions = createClaudeSessionStore(ctx.dataDir);
   const routerOptions = options.router;
-  function routerFor(
-    threadId: string,
-    workspaceId: string,
-  ): Pick<VoiceRouterDeps, "stream" | "search" | "quickAnswer"> | undefined {
+  function routerFor(threadId: string, workspaceId: string): Pick<VoiceRouterDeps, "stream" | "search"> | undefined {
     if (routerOptions === undefined) return undefined;
     const stream = voiceRouterPi(ctx, {
       workspaceId,
@@ -59,7 +55,7 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
       },
     });
     const search = typeof routerOptions === "object" ? routerOptions.search : undefined;
-    return { stream, quickAnswer: voiceWeather, ...(search === undefined ? {} : { search }) };
+    return { stream, search: search ?? ((query, signal) => ctx.auth.voiceSearch(query, signal)) };
   }
   let loginPoll: ReturnType<typeof setTimeout> | undefined;
   let loginWatch: object | undefined;

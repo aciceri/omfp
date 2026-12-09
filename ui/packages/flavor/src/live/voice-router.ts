@@ -3,13 +3,15 @@
 export type VoiceRouterEvent =
   | { type: "text"; delta: string }
   | { type: "search"; query: string }
-  | { type: "delegate" | "status" | "revise"; spoken?: string };
+  | { type: "delegate" | "deepen" | "status" | "revise"; spoken?: string };
 
 interface VoiceRouterWork {
   /** A matched active delegation can be queried or revised, but cannot take another delegation. */
   working?: boolean;
   /** An unrelated turn is active; do not delegate or act on it. */
   busy?: boolean;
+  /** The previous public query in this live session, only for a follow-up or escalation. */
+  recentSearch?: string;
 }
 
 type Decision = Exclude<VoiceRouterEvent, { type: "text" }>;
@@ -31,13 +33,13 @@ export interface VoiceRouterDeps {
   status?(utterance: string, signal: AbortSignal): string | undefined | Promise<string | undefined>;
   revise?(utterance: string, signal: AbortSignal): void | Promise<void>;
   search?(query: string, signal: AbortSignal): Promise<string>;
-  quickAnswer?(utterance: string, signal: AbortSignal): Promise<string | undefined>;
+  rememberSearch?(query: string): void;
   /** Override the timer in tests. Return a function that cancels it. */
   schedule?(callback: () => void, delayMs: number): () => void;
 }
 
-const TURN_MS = 10_000;
-const SEARCH_MS = 1_200;
+const TURN_MS = 15_000;
+const SEARCH_MS = 5_000;
 const MAX_SEARCH_RESULT = 2_000;
 const MAX_QUERY = 256;
 const MAX_SENTENCE = 240;
@@ -132,6 +134,7 @@ async function pass(
       const event = step.value;
       switch (event.type) {
         case "delegate":
+        case "deepen":
         case "status":
         case "revise":
         case "search":
@@ -181,25 +184,22 @@ export async function routeVoiceTurn(
   const stop = schedule(() => controller.abort(new Error("Voice router timed out")), TURN_MS);
   try {
     const speak = (text: string) => untilAborted(signal, () => deps.speak(text, signal));
-    const quickAnswer = deps.quickAnswer;
-    if (quickAnswer) {
-      const quick = await untilAborted(signal, () => quickAnswer(utterance, signal));
-      if (quick !== undefined) {
-        await speak(quick);
-        return;
-      }
-    }
     const decision = await pass({ utterance, allowSearch: !!deps.search, ...work }, deps, signal);
     signal.throwIfAborted();
     if (!decision) return;
     switch (decision.type) {
       case "delegate":
+      case "deepen": {
+        if (decision.type === "deepen" && !work.recentSearch) throw new Error("No earlier voice search to deepen.");
         if (work.working || work.busy || deps.canDelegate?.() === false)
           throw new Error("The thread is already working.");
         if (/^[!/]/.test(utterance.trimStart())) throw new Error("Voice cannot run commands.");
         if (decision.spoken) await speak(decision.spoken);
-        await untilAborted(signal, () => deps.delegate(utterance, signal));
+        const request =
+          decision.type === "deepen" ? `${utterance}\n\nPrevious voice search topic: ${work.recentSearch}` : utterance;
+        await untilAborted(signal, () => deps.delegate(request, signal));
         break;
+      }
       case "status": {
         if (!work.working || work.busy) throw new Error("No matching voice work is active.");
         const status = await untilAborted(signal, () => deps.status?.(utterance, signal));
@@ -220,6 +220,8 @@ export async function routeVoiceTurn(
         const query = plainData(decision.query, MAX_QUERY);
         if (!query) throw new Error("Voice router search query is empty");
         const searchResult = await lookup(query, deps.search, schedule, signal);
+        signal.throwIfAborted();
+        deps.rememberSearch?.(query);
         const next = await pass({ utterance, allowSearch: false, searchResult, ...work }, deps, signal);
         signal.throwIfAborted();
         if (next?.type === "search") throw new Error("Voice router search is not available after a lookup");

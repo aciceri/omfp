@@ -184,6 +184,8 @@ export interface WorkspaceInit {
 export interface UserInit {
   /** The user's init file (`~/.config/omfp/init.ts` by default); an absent file declares nothing. */
   userInit: string;
+  /** Where the daemon keeps its pi credentials, as `ThreadInit.agentDir`. */
+  agentDir: string;
   /** The host's own cache folder (`<dataDir>/cache/user`), emptied at every start, as `WorkspaceInit.cacheDir`. */
   cacheDir: string;
   /** Where its plugins keep their data (`<dataDir>/plugins`), as `WorkspaceInit.pluginsDir`. */

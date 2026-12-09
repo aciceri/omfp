@@ -49,19 +49,17 @@ test("routes only a nonblank utterance and speaks complete sentences before the 
   expect(deadlines.size).toBe(0);
 });
 
-// spec: DMN-1623
-test("speaks a direct weather result or its failure without consulting either agent", async () => {
-  for (const result of ["A Milano piove.", "Non riesco a verificare il meteo."]) {
-    const { deps, spoken, forwarded } = rig({
-      quickAnswer: async () => result,
-      stream: () => {
-        throw new Error("must not call the model");
-      },
-    });
-    await routeVoiceTurn("Che tempo fa a Milano?", deps);
-    expect(spoken).toEqual([result]);
-    expect(forwarded).toEqual([]);
-  }
+// spec: DMN-1625
+test("keeps the previous search topic for an explicit deeper follow-up", async () => {
+  const { deps, forwarded, spoken } = rig({
+    stream(request) {
+      expect(request.recentSearch).toBe("Milan transit strikes");
+      return stream({ type: "deepen", spoken: "Controllo anche le fonti locali." });
+    },
+  });
+  await routeVoiceTurn("Cerca meglio.", deps, undefined, { recentSearch: "Milan transit strikes" });
+  expect(forwarded).toEqual(["Cerca meglio.\n\nPrevious voice search topic: Milan transit strikes"]);
+  expect(spoken).toEqual(["Controllo anche le fonti locali."]);
 });
 
 // spec: DMN-1616
@@ -135,8 +133,8 @@ test("times out an uncooperative search, ignores its late result, and refuses a 
   });
   const turn = routeVoiceTurn("What happened?", deps);
   const signal = await started.promise;
-  expect(deadlines.has(1_200)).toBe(true);
-  deadlines.get(1_200)?.();
+  expect(deadlines.has(5_000)).toBe(true);
+  deadlines.get(5_000)?.();
   await expect(turn).rejects.toThrow("search is not available");
   expect(signal.aborted).toBe(true);
   search.resolve("Too late");

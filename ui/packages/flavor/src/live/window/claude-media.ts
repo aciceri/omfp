@@ -1,12 +1,12 @@
-/** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300–UI-1302, UI-182–UI-184, UI-531). */
+/** Claude voice: Dictate PCM, Speech raw Opus and Web Audio analysers (UI-1300–UI-1302, UI-1306, UI-182–UI-184, UI-531). */
 import { AnalyserSource, type SpectrumSource, Tap } from "./spectrum.tsx";
 import { holdBrowserScreenAwake } from "./wake-lock.ts";
 
 const PCM_RATE = 16_000;
 const PCM_FRAMES = 1_360; // 85 ms
-// Post-echo-cancellation input: sustained energy above roughly -28 dBFS, not a click or a brief echo.
-const BARGE_IN_RMS = 0.04;
-const BARGE_IN_SECONDS = 0.18;
+const BARGE_PREROLL_PACKETS = 3; // Keep about a quarter second before a trigger, including softer onsets.
+const BARGE_MAX_PACKETS = 6; // At most 510 ms total, including the bridge to Dictate readiness.
+const BARGE_EXPIRY_MS = 1_500;
 const OPUS_CONFIG: AudioDecoderConfig = { codec: "opus", sampleRate: 48_000, numberOfChannels: 1 };
 const PLAYBACK_LEAD = 0.03;
 // Match the Codex speech boost for handheld browsers that may play at call instead of media volume.
@@ -24,8 +24,10 @@ export interface ClaudeMedia {
   setSink(sink: PcmSink | undefined): void;
   /** Capture starts disabled. Disable uploads for mute and throughout TTS. */
   setCaptureEnabled(enabled: boolean): void;
-  /** One-shot local-only microphone detection; samples are discarded even on the triggering callback. */
+  /** One-shot, local detection. Only a trigger can hand the short microphone prefix to the next capture. */
   setBargeIn(listener: (() => void) | undefined): void;
+  /** Cancel any armed detector or pending handoff, e.g. on mute or a different reply. */
+  discardBargeInAudio(): void;
   playOpus(packetBase64: string): void;
   /** After the last packet of a reply: flush decode and wait for audible playback to end (or be stopped). */
   finishPlayback(): Promise<void>;
@@ -103,12 +105,13 @@ class PcmCapture {
   #sum = 0;
 
   reset(): void {
+    this.#bytes.fill(0);
     this.#frames = 0;
     this.#weight = 0;
     this.#sum = 0;
   }
 
-  push(input: Float32Array, rate: number, send: (packet: string) => boolean): void {
+  push(input: Float32Array, rate: number, send: (packet: Uint8Array) => boolean): void {
     for (const sample of input) {
       let left = PCM_RATE;
       while (left > 0) {
@@ -123,11 +126,66 @@ class PcmCapture {
           this.#sum = 0;
           if (this.#frames === PCM_FRAMES) {
             this.#frames = 0;
-            if (!send(btoa(String.fromCharCode(...this.#bytes)))) return;
+            const more = send(this.#bytes);
+            this.#bytes.fill(0);
+            if (!more) return;
           }
         }
       }
     }
+  }
+}
+
+/**
+ * A conservative near-end detector on top of browser AEC, not a second echo canceller. Compare speech-band
+ * energy to both a moving noise floor and recent loudspeaker output. Reject broadband bursts and DC; count
+ * several voiced blocks while allowing short gaps between syllables. Keep no audio in the detector itself.
+ */
+class BargeGate {
+  #low = 0;
+  #band = 0;
+  #noise = 0.003;
+  #speaker = 0;
+  #voicedMs = 0;
+  #gapMs = 0;
+  readonly #highPass: number;
+  readonly #lowPass: number;
+  readonly #rate: number;
+
+  constructor(rate: number) {
+    this.#rate = rate;
+    this.#highPass = 1 - Math.exp((-2 * Math.PI * 110) / rate);
+    this.#lowPass = 1 - Math.exp((-2 * Math.PI * 1_850) / rate);
+  }
+
+  speech(input: Float32Array, speakerRms: number): boolean {
+    if (!input.length) return false;
+    let wideEnergy = 0;
+    let bandEnergy = 0;
+    for (const sample of input) {
+      this.#low += this.#highPass * (sample - this.#low);
+      const wide = sample - this.#low;
+      this.#band += this.#lowPass * (wide - this.#band);
+      wideEnergy += wide * wide;
+      bandEnergy += this.#band * this.#band;
+    }
+    const ms = (1_000 * input.length) / this.#rate;
+    const rms = Math.sqrt(bandEnergy / input.length);
+    this.#speaker = Math.max(speakerRms, this.#speaker * Math.exp(-ms / 100));
+    const threshold = Math.max(0.009, this.#noise * 2.7, this.#speaker * 0.075);
+    const voiceBand = bandEnergy >= wideEnergy * 0.25;
+    if (voiceBand && rms > threshold) {
+      this.#gapMs = 0;
+      // A single large callback (or click) is never enough to trigger.
+      this.#voicedMs += Math.min(ms, 30);
+      return this.#voicedMs >= 115;
+    }
+    if (rms < this.#noise * 2 || !voiceBand) {
+      this.#noise += (Math.min(rms, 0.015) - this.#noise) * (1 - Math.exp(-ms / 350));
+    }
+    this.#gapMs += ms;
+    this.#voicedMs = this.#gapMs > 65 ? 0 : Math.max(0, this.#voicedMs - ms * 0.35);
+    return false;
   }
 }
 
@@ -173,7 +231,11 @@ export async function openClaudeMedia(
   let sink: PcmSink | undefined;
   let captureEnabled = false;
   let bargeIn: (() => void) | undefined;
-  let loudFrames = 0;
+  let gate: BargeGate | undefined;
+  const prefix: Uint8Array[] = [];
+  let handoffUntil: number | undefined;
+  let handoffRoom = 0;
+  let handoffTimer: ReturnType<typeof setTimeout> | undefined;
   let playbackGeneration = 0;
   let sending = false;
   let closed = false;
@@ -202,14 +264,63 @@ export async function openClaudeMedia(
   }
 
   function updateTrack() {
-    for (const track of microphone?.getAudioTracks() ?? []) track.enabled = captureEnabled || bargeIn !== undefined;
+    const enabled = captureEnabled || bargeIn !== undefined || handoffUntil !== undefined;
+    for (const track of microphone?.getAudioTracks() ?? []) {
+      if (track.enabled !== enabled) track.enabled = enabled;
+    }
+  }
+
+  function clearHandoff() {
+    clearTimeout(handoffTimer);
+    handoffUntil = undefined;
+    handoffRoom = 0;
+    for (const packet of prefix) packet.fill(0);
+    prefix.length = 0;
+  }
+
+  function discardBargeInAudio() {
+    if (!bargeIn && handoffUntil === undefined) return;
+    bargeIn = undefined;
+    gate = undefined;
+    clearHandoff();
+    capture.reset();
+    updateTrack();
+  }
+
+  function holdPrefix(packet: Uint8Array): boolean {
+    prefix.push(packet.slice());
+    if (bargeIn) {
+      if (prefix.length > BARGE_PREROLL_PACKETS) prefix.shift()?.fill(0);
+      return true;
+    }
+    return --handoffRoom > 0;
+  }
+
+  function drainPrefix() {
+    if (!captureEnabled || !sink || handoffUntil === undefined) return;
+    if (performance.now() >= handoffUntil) {
+      discardBargeInAudio();
+      return;
+    }
+    // Respect the same one-outstanding-send limit as steady-state capture. Any partial packet stays in capture
+    // and is completed normally by the next live block once these buffered packets have drained.
+    while (!sending && handoffUntil !== undefined) {
+      const packet = prefix.shift();
+      if (!packet) {
+        clearHandoff();
+        return;
+      }
+      const more = send(packet);
+      packet.fill(0);
+      if (!more) return;
+    }
   }
 
   function close() {
     if (closed) return;
     closed = true;
     sink = undefined;
-    bargeIn = undefined;
+    discardBargeInAudio();
     signal?.removeEventListener("abort", close);
     capture.reset();
     if (script) script.onaudioprocess = null;
@@ -234,19 +345,21 @@ export async function openClaudeMedia(
     if (!closed) onError?.(error instanceof Error ? error : new Error(String(error)));
   }
 
-  function send(packet: string): boolean {
+  function send(packet: Uint8Array): boolean {
     const target = sink;
     if (closed || !captureEnabled || !target || sending) return false;
     try {
-      const result = target(packet);
+      const result = target(btoa(String.fromCharCode(...packet)));
       if (result !== undefined) {
         sending = true;
         void result.then(
           () => {
             sending = false;
+            drainPrefix();
           },
           (error: unknown) => {
             sending = false;
+            discardBargeInAudio();
             if (sink === target) report(error);
           },
         );
@@ -254,6 +367,7 @@ export async function openClaudeMedia(
       }
       return !closed && captureEnabled && target === sink;
     } catch (error) {
+      discardBargeInAudio();
       report(error);
       return false;
     }
@@ -350,15 +464,22 @@ export async function openClaudeMedia(
       if (closed) return;
       if (bargeIn) {
         const input = inputBuffer.getChannelData(0);
-        let energy = 0;
-        for (const sample of input) energy += sample * sample;
-        loudFrames = energy > input.length * BARGE_IN_RMS ** 2 ? loudFrames + input.length : 0;
-        if (loudFrames >= context.sampleRate * BARGE_IN_SECONDS) {
+        capture.push(input, context.sampleRate, holdPrefix);
+        if (gate?.speech(input, playing.size > 0 ? (source.remote?.rms() ?? 0) : 0)) {
           const interrupt = bargeIn;
           bargeIn = undefined;
-          loudFrames = 0;
-          updateTrack();
+          gate = undefined;
+          handoffUntil = performance.now() + BARGE_EXPIRY_MS;
+          handoffRoom = BARGE_MAX_PACKETS - prefix.length;
+          handoffTimer = setTimeout(discardBargeInAudio, BARGE_EXPIRY_MS);
+          // Do not disable the track here: AEC and the first words would be lost while Dictate opens.
           interrupt();
+        }
+      } else if (handoffUntil !== undefined) {
+        if (performance.now() >= handoffUntil) discardBargeInAudio();
+        else if (handoffRoom > 0) {
+          capture.push(inputBuffer.getChannelData(0), context.sampleRate, holdPrefix);
+          drainPrefix();
         }
       } else if (captureEnabled && sink && !sending) {
         capture.push(inputBuffer.getChannelData(0), context.sampleRate, send);
@@ -371,21 +492,28 @@ export async function openClaudeMedia(
       setSink(next) {
         if (closed || next === sink) return;
         sink = next;
+        discardBargeInAudio();
         capture.reset();
       },
       setCaptureEnabled(enabled) {
         if (closed || captureEnabled === enabled) return;
         captureEnabled = enabled;
-        capture.reset();
+        if (!enabled && handoffUntil !== undefined) discardBargeInAudio();
+        if (!bargeIn && handoffUntil === undefined) capture.reset();
         updateTrack();
+        if (enabled) drainPrefix();
       },
       setBargeIn(listener) {
         if (closed || listener === bargeIn) return;
-        bargeIn = listener;
-        loudFrames = 0;
-        capture.reset();
-        updateTrack();
+        discardBargeInAudio();
+        if (listener) {
+          bargeIn = listener;
+          gate = new BargeGate(context.sampleRate);
+          capture.reset();
+          updateTrack();
+        }
       },
+      discardBargeInAudio,
       playOpus(packetBase64) {
         if (closed) return;
         const opus = decoder ?? createDecoder();

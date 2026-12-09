@@ -39,7 +39,10 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
   const browser = createClaudeBrowser({ binary: options.binary, dataDir: ctx.dataDir });
   const sessions = createClaudeSessionStore(ctx.dataDir);
   const routerOptions = options.router;
-  function routerFor(threadId: string, workspaceId: string): Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer"> | undefined {
+  function routerFor(
+    threadId: string,
+    workspaceId: string,
+  ): Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer"> | undefined {
     if (routerOptions === undefined) return undefined;
     const stream = voiceRouterPi(ctx, {
       workspaceId,
@@ -56,7 +59,11 @@ export function claudeLive(ctx: Context, options: ClaudeLiveOptions): void {
     });
     const search = typeof routerOptions === "object" ? routerOptions.search : undefined;
     return search === undefined
-      ? { stream, search: (query, signal) => ctx.auth.voiceSearch(query, signal), searchProvidesAnswer: true }
+      ? {
+          stream,
+          search: (query, signal, onSources) => ctx.auth.voiceSearch(query, signal, onSources),
+          searchProvidesAnswer: true,
+        }
       : { stream, search };
   }
   let loginPoll: ReturnType<typeof setTimeout> | undefined;

@@ -1,6 +1,6 @@
 /** L4: opt-in Claude speech in the shared live voice composer and panel (UI-1300). */
 
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { callUser, type InitApi, SELECTED_THREAD } from "omfp/sdk";
@@ -51,6 +51,7 @@ function setup() {
     }
   });
   const ops: string[] = [];
+  let discarded = 0;
   const drained = Promise.withResolvers<void>();
   let capture = false;
   let bargeIn: (() => void) | undefined;
@@ -65,6 +66,9 @@ function setup() {
     },
     setBargeIn: (next) => {
       bargeIn = next;
+    },
+    discardBargeInAudio: () => {
+      discarded++;
     },
     stopPlayback: () => {
       ops.push("interrupt");
@@ -123,6 +127,7 @@ function setup() {
     finish,
     send: () => sink?.("AA=="),
     ops,
+    discarded: () => discarded,
     drained,
     playback,
     nextPlayback,
@@ -275,6 +280,7 @@ test("barge-in disarms on mute and never acknowledges the abandoned playback dra
     await ui.send();
     expect(ui.params("live.claude.audio")).toEqual([]);
     expect(typeof ui.detector()).toBe("function");
+    const previousDiscards = ui.discarded();
     fireEvent.click(screen.getByTestId("live-mute"));
     expect(ui.detector()).toBeUndefined();
     fireEvent.click(screen.getByTestId("live-mute"));
@@ -284,6 +290,7 @@ test("barge-in disarms on mute and never acknowledges the abandoned playback dra
     trigger?.();
     trigger?.();
     expect(ui.ops).toEqual(["packet", "drain", "interrupt"]);
+    expect(ui.discarded()).toBe(previousDiscards + 1);
     expect(ui.params("live.claude.interrupt")).toEqual([{ threadId: "t1" }]);
 
     ui.phase("working", [], 1, true);
@@ -310,6 +317,7 @@ test("barge-in retires an in-flight playback poll before requesting more audio",
     ui.detector()?.();
     expect(ui.ops).toEqual(["first", "interrupt"]);
     expect(ui.params("live.claude.interrupt")).toEqual([]);
+    ui.phase("working", [], 1, true); // A readiness update from before the interrupt request is stale.
     await act(async () => ui.nextPlayback.resolve({ events: [{ type: "audio", audio: "stale" }, { type: "end" }] }));
     expect(ui.params("live.claude.interrupt")).toEqual([{ threadId: "t1" }]);
     expect(ui.ops).toEqual(["first", "interrupt"]);
@@ -317,12 +325,45 @@ test("barge-in retires an in-flight playback poll before requesting more audio",
     expect(ui.params("live.claude.played")).toEqual([]);
     await act(async () => ui.interrupt.resolve());
     expect(ui.params("live.claude.playback")).toHaveLength(3);
+    expect(ui.capture()).toBe(false);
+    const previousDiscards = ui.discarded();
     await act(async () => ui.laterPoll.resolve({ events: [{ type: "audio", audio: "new" }, { type: "end" }] }));
     expect(ui.ops).toEqual(["first", "interrupt", "new", "drain"]);
+    expect(ui.discarded()).toBe(previousDiscards + 1);
     expect(ui.params("live.claude.played")).toEqual([]);
     await act(async () => ui.drained.resolve());
     expect(ui.params("live.claude.played")).toEqual([{ threadId: "t1" }]);
   } finally {
+    ui.dispose();
+  }
+});
+
+// spec: UI-1306
+test.each([false, true])("barge-in diagnostics emit only fixed lifecycle markers (enabled: %s)", async (enabled) => {
+  const ui = setup();
+  const scope = globalThis as typeof globalThis & { __omfpClaudeVoiceDiagnostics?: boolean };
+  const debug = spyOn(console, "debug").mockImplementation(() => {});
+  try {
+    await act(async () => fireEvent.click(screen.getByTestId("live-mic")));
+    ui.phase("speaking");
+    await act(async () => ui.playback.resolve({ events: [{ type: "audio", audio: "never logged" }, { type: "end" }] }));
+    expect(debug.mock.calls.filter(([name]) => name === "[omfp Claude voice]")).toEqual([]);
+    if (enabled) scope.__omfpClaudeVoiceDiagnostics = true;
+    ui.detector()?.();
+    await act(async () => ui.interrupt.resolve());
+    ui.phase("listening");
+    expect(debug.mock.calls.filter(([name]) => name === "[omfp Claude voice]")).toEqual(
+      enabled
+        ? [
+            ["[omfp Claude voice]", "barge-detected"],
+            ["[omfp Claude voice]", "playback-stopped"],
+            ["[omfp Claude voice]", "dictation-ready"],
+          ]
+        : [],
+    );
+  } finally {
+    delete scope.__omfpClaudeVoiceDiagnostics;
+    debug.mockRestore();
     ui.dispose();
   }
 });

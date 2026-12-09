@@ -116,7 +116,11 @@ function searchReply(model: string): string {
 }
 
 /** A model runtime whose `loop` provider speaks Anthropic Messages to a loopback server; `requests` gets the bodies. */
-async function loopbackRuntime(reply: (model: string) => string | Response = searchReply, provider = "loop") {
+async function loopbackRuntime(
+  reply: (model: string) => string | Response = searchReply,
+  provider = "loop",
+  modelId = provider === "anthropic" ? "claude-haiku-5-5" : "loop-claude",
+) {
   const requests: Record<string, unknown>[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -140,7 +144,6 @@ async function loopbackRuntime(reply: (model: string) => string | Response = sea
     modelsPath: null,
     refreshOnCreate: false,
   });
-  const modelId = provider === "anthropic" ? "faux-haiku" : "loop-claude";
   const modelDefinition = {
     id: modelId,
     name: "Loop Claude",
@@ -171,6 +174,7 @@ test("a search asks the model with Anthropic's web search tool and reads the ans
 
   expect(requests).toHaveLength(1);
   expect(requests[0]?.tools).toEqual([SEARCH_TOOL]);
+  expect(requests[0]?.tool_choice).toBeUndefined();
   expect(requests[0]?.messages).toMatchObject([{ role: "user", content: [{ type: "text", text: "bun 1.4" }] }]);
   expect(response).toEqual({
     provider: "loop",
@@ -292,11 +296,11 @@ test("the thread's hosted model wins without consulting other candidates", async
 test("another model uses the configured Anthropic provider's small catalog model", async () => {
   const { runtime, model, requests } = await loopbackRuntime(searchReply, "anthropic");
   const result = await searchWithProviders(new ModelRegistry(runtime), nonHosted(model), "query", noDeclared);
-  expect(result.response).toMatchObject({ provider: "anthropic", model: "faux-haiku" });
+  expect(result.response).toMatchObject({ provider: "anthropic", model: model.id });
   if (result.response === undefined) throw new Error(result.notes.join("; "));
-  expect(searchText(result.response, result.notes)).toContain("anthropic/faux-haiku");
+  expect(searchText(result.response, result.notes)).toContain(`anthropic/${model.id}`);
   expect(searchText(result.response, result.notes)).toContain("faux/faux-1");
-  expect(requests.map(({ model }) => model)).toEqual(["faux-haiku"]);
+  expect(requests.map(({ model }) => model)).toEqual([model.id]);
 });
 
 // spec: AGT-524, AGT-525
@@ -321,18 +325,33 @@ test("a hosted reply without evidence of search falls through to a declared engi
   expect(result.notes.join(" ")).toContain("loop/loop-claude");
 });
 
-// spec: DMN-1624
-test("voice lookup uses one small configured Anthropic model, one search, and a short answer", async () => {
+// spec: DMN-1624, DMN-1631
+test("voice lookup uses one small configured Anthropic model, one forced search, and a short answer", async () => {
   const { runtime, requests } = await loopbackRuntime(searchReply, "anthropic");
   const signal = new AbortController().signal;
   expect(await voiceSearch("bun 1.4", signal, async () => runtime)).toBe("Bun 1.4 is out.");
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({
-    model: "faux-haiku",
-    max_tokens: 96,
+    model: "claude-haiku-5-5",
+    max_tokens: 512,
+    tool_choice: { type: "tool", name: "web_search" },
     system: [{ type: "text", text: expect.stringContaining("one short sentence in the language of the query") }],
     messages: [{ role: "user", content: [{ type: "text", text: "bun 1.4" }] }],
     tools: [{ ...SEARCH_TOOL, max_uses: 1 }],
+  });
+});
+
+// spec: DMN-1631
+test("voice requests but does not force search on a model that rejects forced tool choice", async () => {
+  const { runtime, requests } = await loopbackRuntime(searchReply, "anthropic", "claude-opus-5-5");
+  await expect(voiceSearch("query", new AbortController().signal, async () => runtime)).resolves.toBe(
+    "Bun 1.4 is out.",
+  );
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({
+    model: "claude-opus-5-5",
+    tools: [{ ...SEARCH_TOOL, max_uses: 1 }],
+    tool_choice: { type: "auto" },
   });
 });
 
@@ -383,7 +402,13 @@ test("voice lookup waits for sources and a new complete sentence, then cancels t
 // spec: DMN-1624
 test("voice lookup keeps the completed answer when no short complete sentence arrives", async () => {
   const { runtime } = await loopbackRuntime(
-    (model) => searchReply(model).replace("Bun 1.4 is out.", "The latest Bun release"),
+    (model) =>
+      searchReply(model)
+        .replace(
+          'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use"',
+          'event: content_block_start\ndata: {"type":"content_block_start","index":3,"content_block":{"type":"text","text":"I will search."}}\n\nevent: content_block_stop\ndata: {"type":"content_block_stop","index":3}\n\nevent: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use"',
+        )
+        .replace("Bun 1.4 is out.", "The latest Bun release"),
     "anthropic",
   );
   await expect(voiceSearch("query", new AbortController().signal, async () => runtime)).resolves.toBe(
@@ -464,6 +489,90 @@ const milestone = (stage: string) => [
   expect.stringMatching(new RegExp(`^\\[voice-router\\] daemon-search \\{"stage":"${stage}","elapsedMs":\\d+\\}$`)),
 ];
 
+const streamSummary = (fields: Record<string, unknown>) => [
+  `[voice-router] daemon-search ${JSON.stringify({ stage: "stream-summary", ...fields })}`,
+];
+
+const withoutResults = (reply: string) =>
+  reply
+    .split("\n\n")
+    .filter((event) => !event.includes('"index":1'))
+    .join("\n\n");
+const withoutCitations = (reply: string) =>
+  reply
+    .split("\n\n")
+    .filter((event) => !event.includes('"type":"citations_delta"'))
+    .join("\n\n");
+
+// spec: DMN-1631
+test.each([
+  ["delta", 8, (id: string) => withoutResults(searchReply(id))],
+  [
+    "initial text block",
+    7,
+    (id: string) =>
+      withoutCitations(withoutResults(searchReply(id))).replace(
+        '"content_block":{"type":"text","text":""}',
+        `"content_block":${JSON.stringify({
+          type: "text",
+          text: "",
+          citations: [{ type: "web_search_result_location", url: URL_A, title: privateFailure }],
+        })}`,
+      ),
+  ],
+] as const)(
+  "a typed Anthropic web citation in the %s grounds a voice answer without a raw result block",
+  async (_form, rawEvents, reply) => {
+    const log = captureVoiceSearchLogs("1");
+    const { runtime } = await loopbackRuntime(reply, "anthropic");
+    await expect(voiceSearch(privateFailure, new AbortController().signal, async () => runtime)).resolves.toBe(
+      "Bun 1.4 is out.",
+    );
+    expect(log.mock.calls).toEqual([
+      milestone("first-web-citation"),
+      milestone("first-usable-sentence"),
+      streamSummary({
+        toolChoice: "forced",
+        rawEvents,
+        searchStarts: 1,
+        resultBlocks: 0,
+        resultErrors: 0,
+        webCitations: 1,
+        webSearchRequests: 0,
+      }),
+      diagnostic("success"),
+    ]);
+  },
+);
+
+// spec: DMN-1631
+test("neither tool starts, reported search usage, nor non-web citations ground an answer", async () => {
+  const log = captureVoiceSearchLogs("1");
+  const { runtime } = await loopbackRuntime(
+    (id) =>
+      withoutResults(searchReply(id))
+        .replace('"type":"web_search_result_location"', '"type":"search_result_location"')
+        .replace('"output_tokens":30', '"output_tokens":30,"server_tool_use":{"web_search_requests":1}'),
+    "anthropic",
+  );
+  await expect(voiceSearch(privateFailure, new AbortController().signal, async () => runtime)).rejects.toThrow(
+    /^Voice search unavailable\.$/,
+  );
+  expect(log.mock.calls).toEqual([
+    streamSummary({
+      toolChoice: "forced",
+      rawEvents: 11,
+      searchStarts: 1,
+      resultBlocks: 0,
+      resultErrors: 0,
+      webCitations: 0,
+      webSearchRequests: 1,
+      stopReason: "end_turn",
+    }),
+    diagnostic("no-hosted-result"),
+  ]);
+});
+
 type LoadRegistry = Parameters<typeof voiceSearch>[2];
 
 function rejectSearch(error: unknown): never {
@@ -520,12 +629,23 @@ test.each([
     /^Voice search unavailable\.$/,
   );
   expect(requests).toHaveLength(1);
-  expect(log.mock.calls).toEqual([diagnostic(stage, status)]);
+  expect(log.mock.calls).toEqual([
+    streamSummary({
+      toolChoice: "forced",
+      rawEvents: 0,
+      searchStarts: 0,
+      resultBlocks: 0,
+      resultErrors: 0,
+      webCitations: 0,
+      webSearchRequests: 0,
+    }),
+    diagnostic(stage, status),
+  ]);
 });
 
 // spec: DMN-1624
 test.each([
-  ["no-hosted-result", (reply: string) => reply.replace('"type":"web_search_tool_result"', '"type":"other"')],
+  ["no-hosted-result", (reply: string) => withoutCitations(withoutResults(reply))],
   [
     "hosted-tool-error",
     (reply: string) =>
@@ -534,7 +654,10 @@ test.each([
         `"content":${JSON.stringify({ type: "web_search_tool_result_error", error_code: privateFailure })}`,
       ),
   ],
-  ["no-sources", (reply: string) => reply.replace(/"content":\[\{"type":"web_search_result".*?\]/, '"content":[]')],
+  [
+    "no-sources",
+    (reply: string) => withoutCitations(reply).replace(/"content":\[\{"type":"web_search_result".*?\]/, '"content":[]'),
+  ],
   ["empty-answer", (reply: string) => reply.replace("Bun 1.4 is out.", "  ")],
   [
     "provider-or-transport-error",
@@ -549,8 +672,10 @@ test.each([
   );
   expect(log.mock.calls).toEqual([
     ...(stage === "no-sources" || stage === "empty-answer" ? [milestone("first-hosted-result")] : []),
+    expect.arrayContaining([expect.stringContaining('"stage":"stream-summary"')]),
     diagnostic(stage),
   ]);
+  expect(log.mock.calls.flat().join("\n")).not.toContain(privateFailure);
 });
 
 // spec: DMN-1624
@@ -578,6 +703,15 @@ test("voice lookup logs only on exact opt-in, and main agent search never logs v
   expect(log.mock.calls).toEqual([
     milestone("first-hosted-result"),
     milestone("first-usable-sentence"),
+    streamSummary({
+      toolChoice: "forced",
+      rawEvents: 9,
+      searchStarts: 1,
+      resultBlocks: 1,
+      resultErrors: 0,
+      webCitations: 0,
+      webSearchRequests: 0,
+    }),
     diagnostic("success"),
   ]);
 });

@@ -141,6 +141,53 @@ test("speaks a short hosted answer without a second model pass", async () => {
   expect(forwarded).toEqual([]);
 });
 
+// spec: DMN-1630
+test("records an unsuccessful lookup but not one cancelled by the call", async () => {
+  const lookup = Promise.withResolvers<string>();
+  const controller = new AbortController();
+  const started = Promise.withResolvers<void>();
+  const outcomes: unknown[] = [];
+  const { deps } = rig({
+    stream: (request) => (request.allowSearch ? stream({ type: "search", query: "Recent news" }) : stream()),
+    rememberLookup: (result: unknown) => void outcomes.push(result),
+    search() {
+      started.resolve();
+      return lookup.promise;
+    },
+  });
+  const cancelled = routeVoiceTurn("Any news?", deps, controller.signal);
+  await started.promise;
+  controller.abort();
+  await expect(cancelled).rejects.toThrow();
+  lookup.resolve("Late news");
+  expect(outcomes).toEqual([]);
+  deps.search = async () => " \u001b ";
+  await routeVoiceTurn("Any news?", deps);
+  expect(outcomes).toEqual([{ role: "lookup", query: "Recent news", result: null }]);
+});
+
+// spec: DMN-1631
+test("remembers found sources even if no answer arrived before the deadline", async () => {
+  const started = Promise.withResolvers<void>();
+  const { deps, deadlines } = rig({
+    stream(request) {
+      if (request.allowSearch) return stream({ type: "search", query: "Public result" });
+      expect(request.searchResult).toBeNull();
+      expect(request.searchFoundSources).toBe(true);
+      return stream({ type: "text", delta: "I found sources but not a verified answer yet." });
+    },
+    search(_query, _signal, foundSources) {
+      foundSources?.();
+      started.resolve();
+      return new Promise(() => {});
+    },
+  });
+  const turn = routeVoiceTurn("Please look it up.", deps);
+  await started.promise;
+  deadlines.get(5_000)?.();
+  await turn;
+});
+
 // spec: DMN-1616
 test("times out an uncooperative search, ignores its late result, and refuses a repeat decision", async () => {
   const started = Promise.withResolvers<AbortSignal>();

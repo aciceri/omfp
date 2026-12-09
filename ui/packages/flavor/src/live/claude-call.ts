@@ -1,8 +1,13 @@
-/** One Claude speech session: Dictate, routing, bound progress, and interruptible playback (DMN-1603, DMN-1606, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627). */
+/** One Claude speech session: Dictate, routing, bound progress, and interruptible playback (DMN-1603, DMN-1606, DMN-1612, DMN-1617, DMN-1620, DMN-1621, DMN-1627, DMN-1630). */
 import { type ClaudeTurnOutcome, createClaudeTurn } from "./claude-turn.ts";
 import type { ClaudeWireEvent, ClaudeWireRequest, ClaudeWireResult } from "./claude-wire.ts";
 import type { LiveLine, LiveOwner, LiveSession } from "./types.ts";
-import { routeVoiceTurn, type VoiceRouterDeps } from "./voice-router.ts";
+import {
+  recentVoiceConversation,
+  routeVoiceTurn,
+  type VoiceConversationEntry,
+  type VoiceRouterDeps,
+} from "./voice-router.ts";
 import { voiceDebug } from "./voice-router-debug.ts";
 
 const MAX_SPEECH = 600;
@@ -108,6 +113,8 @@ export class ClaudeCall {
   readonly owner: LiveOwner;
   readonly #options: Options;
   readonly #lines: LiveLine[] = [];
+  // The full finalized call conversation lives only here. Helpers receive a bounded snapshot, never thread history.
+  readonly #conversation: VoiceConversationEntry[] = [];
   readonly #speech: Speech[] = [];
   readonly #audio: ClaudePlayback[] = [];
   #phase: LiveSession["phase"] = "connecting";
@@ -257,6 +264,9 @@ export class ClaudeCall {
     this.#cancelPoll?.();
     this.#cancelDictation();
     this.#clearPlayback();
+    this.#lines.length = 0;
+    this.#conversation.length = 0;
+    this.#recentSearch = undefined;
     this.#options.ended(error);
   }
 
@@ -432,10 +442,15 @@ export class ClaudeCall {
     if (!agentInvoked) this.settled(true);
   }
 
-  async #route(text: string, router: Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer">): Promise<void> {
+  async #route(
+    text: string,
+    router: Pick<VoiceRouterDeps, "stream" | "search" | "searchProvidesAnswer">,
+  ): Promise<void> {
     this.#routing?.abort();
     const controller = new AbortController();
     this.#routing = controller;
+    const conversation = recentVoiceConversation(this.#conversation);
+    this.#conversation.push({ role: "user", text });
     const working = this.#matchedWork();
     const activity = this.#threadActivity;
     const canDelegate = () => !this.#busy && !this.#awaitingPrompt && this.#threadActivity === activity;
@@ -455,6 +470,7 @@ export class ClaudeCall {
           rememberSearch: (query) => {
             this.#recentSearch = query;
           },
+          rememberLookup: (lookup) => this.#conversation.push(lookup),
           speak: (sentence, signal, kind) => {
             if (kind === "standalone") return this.#queueSpeech({ chunks: [sentence], complete: true }, signal);
             signal.throwIfAborted();
@@ -506,6 +522,7 @@ export class ClaudeCall {
         {
           ...(working ? { working: true } : this.#busy ? { busy: true } : {}),
           ...(this.#recentSearch === undefined ? {} : { recentSearch: this.#recentSearch }),
+          ...(conversation.length === 0 ? {} : { conversation }),
         },
       ).then(
         () => true,
@@ -620,7 +637,10 @@ export class ClaudeCall {
           this.#tts = undefined;
           this.#waitingForPlayback = -(Date.now() + STREAM_MS);
           const line = this.#lines[tts.line];
-          if (line) this.#lines[tts.line] = { ...line, final: true };
+          if (line) {
+            this.#lines[tts.line] = { ...line, final: true };
+            if (this.#options.router) this.#conversation.push({ role: "assistant", text: line.text });
+          }
           this.#options.changed();
         }
         if (this.#audio.length > MAX_PLAYBACK) throw new Error("Claude audio playback is not keeping up.");

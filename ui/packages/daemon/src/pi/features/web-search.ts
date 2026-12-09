@@ -20,7 +20,8 @@ const ANTHROPIC_API = "anthropic-messages";
 /** Anthropic's server-side search tool. */
 export const SEARCH_TOOL = { type: "web_search_20250305", name: "web_search", max_uses: 5 } as const;
 const MAX_TOKENS = 4096;
-const VOICE_MAX_TOKENS = 96;
+// The hosted tool call and query also spend output tokens; leave room for the spoken sentence after search.
+const VOICE_MAX_TOKENS = 512;
 const VOICE_SENTENCE_CHARS = 240;
 const voiceSentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 /** The longest snippet the agent reads per source. */
@@ -108,9 +109,22 @@ type VoiceSearchStage =
 interface VoiceSearchDebug {
   stage: VoiceSearchStage;
   status?: number | undefined;
+  stream?: {
+    toolChoice: "forced" | "auto" | "not-sent";
+    rawEvents: number;
+    searchStarts: number;
+    resultBlocks: number;
+    resultErrors: number;
+    webCitations: number;
+    webSearchRequests: number;
+    stopReason?: "end_turn" | "max_tokens" | "tool_use" | "pause_turn" | "refusal" | "stop_sequence" | "other";
+  };
 }
 
-function voiceSearchMilestone(stage: "first-hosted-result" | "first-usable-sentence", startedAt: number): void {
+function voiceSearchMilestone(
+  stage: "first-hosted-result" | "first-web-citation" | "first-usable-sentence",
+  startedAt: number,
+): void {
   console.info(
     `[voice-router] daemon-search ${JSON.stringify({ stage, elapsedMs: Math.round(performance.now() - startedAt) })}`,
   );
@@ -132,11 +146,12 @@ function httpErrorStatus(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599 ? value : undefined;
 }
 
-/** Daemon-login voice lookup (DMN-1624): one compact answer from Anthropic, with no fallback or thread context. */
+/** Daemon-login voice lookup (DMN-1624, DMN-1631): one grounded answer, with no fallback or thread context. */
 export async function voiceSearch(
   query: string,
   signal: AbortSignal,
   loadRegistry: () => Promise<SearchRegistry>,
+  onSources?: () => void,
 ): Promise<string> {
   const debug: VoiceSearchDebug | undefined =
     process.env.OMFP_VOICE_ROUTER_DEBUG === "1" ? { stage: "catalog-unavailable" } : undefined;
@@ -156,6 +171,7 @@ export async function voiceSearch(
     const completion = webSearch(registry, model, query, AbortSignal.any([signal, stopProvider.signal]), {
       compact: true,
       debug,
+      ...(onSources ? { onVoiceSources: onSources } : {}),
       onVoiceSentence: (sentence) => {
         early.resolve(sentence);
         stopProvider.abort();
@@ -197,8 +213,13 @@ export async function voiceSearch(
     if (signal.aborted) throw new DOMException("Voice search cancelled.", "AbortError");
     throw new Error("Voice search unavailable.");
   } finally {
-    // Only the fixed stage and validated HTTP error status may reach the log.
-    if (debug) console.info(`[voice-router] daemon-search ${JSON.stringify(debug)}`);
+    // Only fixed stage names, allowlisted modes, validated status, and numeric counts may reach the log.
+    if (debug) {
+      const { stream, ...outcome } = debug;
+      if (stream)
+        console.info(`[voice-router] daemon-search ${JSON.stringify({ stage: "stream-summary", ...stream })}`);
+      console.info(`[voice-router] daemon-search ${JSON.stringify(outcome)}`);
+    }
   }
 }
 
@@ -276,7 +297,13 @@ export async function webSearch(
     compact = false,
     debug,
     onVoiceSentence,
-  }: { compact?: boolean; debug?: VoiceSearchDebug | undefined; onVoiceSentence?: (sentence: string) => void } = {},
+    onVoiceSources,
+  }: {
+    compact?: boolean;
+    debug?: VoiceSearchDebug | undefined;
+    onVoiceSentence?: (sentence: string) => void;
+    onVoiceSources?: () => void;
+  } = {},
 ): Promise<SearchResponse> {
   const sources = new Map<string, SearchSource>();
   const citations: SearchCitation[] = [];
@@ -285,39 +312,106 @@ export async function webSearch(
   const inputs = new Map<number, string>();
   let searched = false;
   let hostedToolError = false;
-  let sawVoiceSource = false;
-  let voiceTextIndex: number | undefined;
-  let voiceText = "";
-  let voiceTextDone = false;
+  let sawVoiceResultSource = false;
+  let voiceText: { index: number; text: string; grounded: boolean } | undefined;
+  const groundedBlocks: string[] = [];
   const emitVoiceSentence = compact ? onVoiceSentence : undefined;
+  let notifiedSources = false;
+  const notifyVoiceSources = () => {
+    if (!compact || notifiedSources || signal?.aborted || !onVoiceSources) return;
+    notifiedSources = true;
+    onVoiceSources();
+  };
   const startedAt = debug ? performance.now() : 0;
+  if (debug) {
+    debug.stream = {
+      toolChoice: "not-sent",
+      rawEvents: 0,
+      searchStarts: 0,
+      resultBlocks: 0,
+      resultErrors: 0,
+      webCitations: 0,
+      webSearchRequests: 0,
+    };
+  }
+  const counts = debug?.stream;
+  // Anthropic documents forced choice on Haiku, but several newer models reject it regardless of thinking.
+  // Leave unsupported/unknown models on auto; don't spend the caller's voice deadline retrying a request.
+  const canForce = /^claude-haiku-(?:4-5|5-5)(?:-\d{8})?$/.test(model.id);
+  const voiceUrl = (url: string) => /^https?:\/\/\S+$/i.test(url) && URL.canParse(url);
 
   const readVoiceText = (index: number, delta: string, blockEnded = false) => {
-    if (emitVoiceSentence === undefined || voiceTextDone || voiceTextIndex !== index) return;
-    voiceText += delta.slice(0, VOICE_SENTENCE_CHARS + 1 - voiceText.length);
-    const sentence = groundedVoiceSentence(voiceText, blockEnded);
-    voiceTextDone = sentence !== undefined || voiceText.length > VOICE_SENTENCE_CHARS;
-    if (blockEnded) voiceTextIndex = undefined;
+    if (voiceText === undefined || voiceText.index !== index) return;
+    voiceText.text += delta;
+    const { text, grounded } = voiceText;
+    if (blockEnded) {
+      voiceText = undefined;
+      if (grounded) groundedBlocks.push(text);
+    }
+    if (!grounded || emitVoiceSentence === undefined) return;
+    const sentence = groundedVoiceSentence(text, blockEnded);
     if (sentence !== undefined) {
       if (debug) voiceSearchMilestone("first-usable-sentence", startedAt);
       emitVoiceSentence(sentence);
     }
   };
 
+  const readVoiceCitation = (index: number, citation: unknown) => {
+    // Citations are provider metadata, not URLs or tool names invented in model text. The typed web citation
+    // is independent evidence for its own text block; a call start or usage count only says a call was attempted.
+    if (!compact || !isObject(citation) || citation.type !== "web_search_result_location") return;
+    if (counts) counts.webCitations++;
+    const { url, title } = citation;
+    if (typeof url !== "string" || !voiceUrl(url) || voiceText?.index !== index || hostedToolError) return;
+    if (debug && !searched && sources.size === 0) voiceSearchMilestone("first-web-citation", startedAt);
+    if (!sources.has(url)) sources.set(url, { url, title: typeof title === "string" ? title : url });
+    notifyVoiceSources();
+    voiceText.grounded = true;
+    readVoiceText(index, "");
+  };
+
   const onEvent = (event: unknown) => {
     if (!isObject(event) || (compact && signal?.aborted)) return;
+    if (counts) {
+      counts.rawEvents++;
+      if (event.type === "message_delta" && isObject(event.delta) && typeof event.delta.stop_reason === "string") {
+        const reason = event.delta.stop_reason;
+        counts.stopReason =
+          reason === "end_turn" ||
+          reason === "max_tokens" ||
+          reason === "tool_use" ||
+          reason === "pause_turn" ||
+          reason === "refusal" ||
+          reason === "stop_sequence"
+            ? reason
+            : "other";
+      }
+      const usage = event.type === "message_start" && isObject(event.message) ? event.message.usage : event.usage;
+      if (isObject(usage) && isObject(usage.server_tool_use)) {
+        const reported = usage.server_tool_use.web_search_requests;
+        if (typeof reported === "number" && Number.isSafeInteger(reported) && reported >= 0) {
+          counts.webSearchRequests = Math.max(counts.webSearchRequests, reported);
+        }
+      }
+    }
     const index = typeof event.index === "number" ? event.index : -1;
     if (event.type === "content_block_start" && isObject(event.content_block)) {
       const block = event.content_block;
-      if (block.type === "server_tool_use" && block.name === "web_search") inputs.set(index, "");
+      if (block.type === "server_tool_use" && block.name === "web_search") {
+        if (counts) counts.searchStarts++;
+        inputs.set(index, "");
+      }
       if (block.type === "web_search_tool_result") {
+        if (counts) counts.resultBlocks++;
         if (Array.isArray(block.content)) {
           if (debug && !searched) voiceSearchMilestone("first-hosted-result", startedAt);
           searched = true;
           for (const result of block.content) {
             if (!isObject(result) || typeof result.url !== "string") continue;
-            if (emitVoiceSentence && result.type === "web_search_result" && /^https?:\/\/\S+$/i.test(result.url)) {
-              sawVoiceSource = true;
+            if (compact) {
+              if (result.type !== "web_search_result" || !voiceUrl(result.url)) continue;
+              sawVoiceResultSource = true;
+              notifyVoiceSources();
             }
             if (sources.has(result.url)) continue;
             sources.set(result.url, {
@@ -326,13 +420,17 @@ export async function webSearch(
               ...(typeof result.page_age === "string" ? { publishedDate: result.page_age } : {}),
             });
           }
-        } else if (debug && isObject(block.content) && block.content.type === "web_search_tool_result_error") {
+        } else if (isObject(block.content) && block.content.type === "web_search_tool_result_error") {
+          if (counts) counts.resultErrors++;
           hostedToolError = true;
         }
       }
-      if (emitVoiceSentence && sawVoiceSource && block.type === "text") {
-        voiceTextIndex = index;
+      if (compact && block.type === "text") {
+        voiceText = { index, text: "", grounded: sawVoiceResultSource };
         if (typeof block.text === "string") readVoiceText(index, block.text);
+        if (Array.isArray(block.citations)) {
+          for (const citation of block.citations) readVoiceCitation(index, citation);
+        }
       }
     } else if (event.type === "content_block_delta" && isObject(event.delta)) {
       const delta = event.delta;
@@ -341,6 +439,7 @@ export async function webSearch(
         inputs.set(index, input + delta.partial_json);
       }
       if (delta.type === "text_delta" && typeof delta.text === "string") readVoiceText(index, delta.text);
+      if (delta.type === "citations_delta") readVoiceCitation(index, delta.citation);
       if (delta.type === "citations_delta" && isObject(delta.citation) && typeof delta.citation.url === "string") {
         const { url, title, cited_text } = delta.citation;
         citations.push({
@@ -374,10 +473,18 @@ export async function webSearch(
       maxTokens: compact ? VOICE_MAX_TOKENS : MAX_TOKENS,
       ...(compact ? { maxRetries: 0 } : {}),
       ...(signal === undefined ? {} : { signal }),
-      onPayload: (payload) =>
-        isObject(payload)
-          ? { ...payload, tools: [...(Array.isArray(payload.tools) ? payload.tools : []), tool] }
-          : undefined,
+      onPayload: (payload) => {
+        if (!isObject(payload)) return undefined;
+        if (!compact) return { ...payload, tools: [...(Array.isArray(payload.tools) ? payload.tools : []), tool] };
+        const manualThinking = isObject(payload.thinking) && payload.thinking.type === "enabled";
+        const toolChoice = canForce && !manualThinking ? "forced" : "auto";
+        if (counts) counts.toolChoice = toolChoice;
+        return {
+          ...payload,
+          tools: [tool],
+          tool_choice: toolChoice === "forced" ? { type: "tool", name: tool.name } : { type: "auto" },
+        };
+      },
       onProviderStreamEvent: onEvent,
       ...(debug && {
         onResponse: ({ status }) => {
@@ -393,8 +500,10 @@ export async function webSearch(
     throw new Error("search aborted");
   }
   if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the search model failed");
-  const answer = reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-  if (!searched) {
+  const answer = compact
+    ? [...groundedBlocks, ...(voiceText?.grounded ? [voiceText.text] : [])].join("")
+    : reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+  if (!searched && !(compact && sources.size > 0)) {
     if (debug) debug.stage = hostedToolError ? "hosted-tool-error" : "no-hosted-result";
     throw new Error("no successful hosted search");
   }

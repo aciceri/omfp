@@ -1,4 +1,4 @@
-// Route final Dictate text to a short answer, lookup, or thread action (DMN-1616, DMN-1620).
+// Route final Dictate text to a short answer, lookup, or thread action (DMN-1616, DMN-1620, DMN-1630).
 
 import { voiceDebug } from "./voice-router-debug.ts";
 
@@ -7,7 +7,26 @@ export type VoiceRouterEvent =
   | { type: "search"; query: string }
   | { type: "delegate" | "deepen" | "status" | "revise"; spoken?: string };
 
+type VoiceLookup = { role: "lookup"; query: string; result: string | null; foundSources?: boolean };
+export type VoiceConversationEntry = { role: "user" | "assistant"; text: string } | VoiceLookup;
+
+/** Keep the newest complete entries within 8 KiB of serialized JSON, separate from the current input and reply. */
+export function recentVoiceConversation(entries: readonly VoiceConversationEntry[]): VoiceConversationEntry[] {
+  let start = entries.length;
+  let bytes = 2; // JSON array brackets
+  while (start > 0) {
+    const entry = entries[start - 1];
+    if (!entry) break;
+    bytes += Buffer.byteLength(JSON.stringify(entry)) + (start === entries.length ? 0 : 1);
+    if (bytes > 8_192) break;
+    start--;
+  }
+  return entries.slice(start);
+}
+
 interface VoiceRouterWork {
+  /** Finalized speech and lookup outcomes from this call, before the current utterance. */
+  conversation?: readonly VoiceConversationEntry[];
   /** A matched active delegation can be queried or revised, but cannot take another delegation. */
   working?: boolean;
   /** An unrelated turn is active; do not delegate or act on it. */
@@ -23,6 +42,7 @@ export interface VoiceRouterRequest extends VoiceRouterWork {
   allowSearch: boolean;
   /** Present only on the answer-only second pass. Untrusted data, or null when the lookup failed. */
   searchResult?: string | null;
+  searchFoundSources?: boolean;
 }
 
 export interface VoiceRouterDeps {
@@ -35,10 +55,12 @@ export interface VoiceRouterDeps {
   canDelegate?(): boolean;
   status?(utterance: string, signal: AbortSignal): string | undefined | Promise<string | undefined>;
   revise?(utterance: string, signal: AbortSignal): void | Promise<void>;
-  search?(query: string, signal: AbortSignal): Promise<string>;
+  search?(query: string, signal: AbortSignal, onSources?: () => void): Promise<string>;
   /** First-party hosted adapter already produces a short grounded answer, not raw snippets. */
   searchProvidesAnswer?: boolean;
   rememberSearch?(query: string): void;
+  /** Null means an attempted lookup did not return usable evidence. Cancellation does not record an outcome. */
+  rememberLookup?(lookup: VoiceLookup): void;
   /** Override the timer in tests. Return a function that cancels it. */
   schedule?(callback: () => void, delayMs: number): () => void;
 }
@@ -90,12 +112,17 @@ async function lookup(
   search: NonNullable<VoiceRouterDeps["search"]>,
   schedule: NonNullable<VoiceRouterDeps["schedule"]>,
   turnSignal: AbortSignal,
+  onSources: () => void,
 ): Promise<string | null> {
   const timeout = new AbortController();
   const signal = AbortSignal.any([turnSignal, timeout.signal]);
   const stop = schedule(() => timeout.abort(new Error("Voice search timed out")), SEARCH_MS);
   try {
-    const result = await untilAborted(signal, () => search(query, signal));
+    const result = await untilAborted(signal, () =>
+      search(query, signal, () => {
+        if (!signal.aborted) onSources();
+      }),
+    );
     return plainData(result, MAX_SEARCH_RESULT) || null;
   } catch {
     turnSignal.throwIfAborted();
@@ -228,15 +255,37 @@ export async function routeVoiceTurn(
         const query = plainData(decision.query, MAX_QUERY);
         if (!query) throw new Error("Voice router search query is empty");
         const lookupStarted = performance.now();
-        const searchResult = await lookup(query, deps.search, schedule, signal);
-        voiceDebug("search-complete", { found: searchResult !== null, ms: Math.round(performance.now() - lookupStarted) });
+        let searchFoundSources = false;
+        const searchResult = await lookup(query, deps.search, schedule, signal, () => {
+          searchFoundSources = true;
+        });
+        voiceDebug("search-complete", {
+          found: searchResult !== null,
+          ms: Math.round(performance.now() - lookupStarted),
+        });
         signal.throwIfAborted();
         deps.rememberSearch?.(query);
+        deps.rememberLookup?.({
+          role: "lookup",
+          query,
+          result: searchResult,
+          ...(searchFoundSources ? { foundSources: true } : {}),
+        });
         if (deps.searchProvidesAnswer && searchResult && searchResult.length <= MAX_SENTENCE) {
           await speak(searchResult);
           break;
         }
-        const next = await pass({ utterance, allowSearch: false, searchResult, ...work }, deps, signal);
+        const next = await pass(
+          {
+            utterance,
+            allowSearch: false,
+            searchResult,
+            ...(searchFoundSources ? { searchFoundSources } : {}),
+            ...work,
+          },
+          deps,
+          signal,
+        );
         signal.throwIfAborted();
         if (next?.type === "search") throw new Error("Voice router search is not available after a lookup");
         if (next) throw new Error(`Voice router cannot ${next.type} after a lookup`);

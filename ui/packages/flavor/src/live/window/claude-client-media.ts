@@ -1,4 +1,4 @@
-/** Claude media adapter for the live window (UI-1300, UI-1302): owner-scoped Dictate, playback and barge-in. */
+/** Claude media adapter for the live window (UI-1300, UI-1302, UI-1306): owner-scoped Dictate, playback and barge-in. */
 
 import { callUser, daemonMessage, type OmfpHost } from "omfp/sdk";
 import type { LivePhase } from "../types.ts";
@@ -8,6 +8,12 @@ import type { LiveMedia } from "./media.ts";
 const PLAYBACK_POLL_MS = 100;
 
 type PlaybackEvent = { type: "audio"; audio: string } | { type: "end" };
+
+/** An in-memory DevTools opt-in for this renderer; never emit payloads, identifiers, or error messages. */
+function bargeDebug(marker: "barge-detected" | "playback-stopped" | "dictation-ready") {
+  const scope = globalThis as typeof globalThis & { __omfpClaudeVoiceDiagnostics?: boolean };
+  if (scope.__omfpClaudeVoiceDiagnostics === true) console.debug("[omfp Claude voice]", marker);
+}
 
 function support() {
   if (!window.isSecureContext) {
@@ -37,6 +43,7 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
       let playing = false;
       let acknowledging = false;
       let interrupting = false;
+      let awaitingDictation = false;
       let dictationReady = false;
       let phase: LivePhase | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,15 +53,20 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
       const updateCapture = () => {
         const input = active() && phase !== null && phase !== "muted" && !muted && !finishing && !interrupting;
         const enabled = input && dictationReady && phase !== "speaking" && !playing && !acknowledging;
+        media.setBargeIn(input && playing ? interrupt : undefined);
         if (enabled !== capture) {
           capture = enabled;
           captureGeneration++;
+          if (enabled && awaitingDictation) {
+            awaitingDictation = false;
+            bargeDebug("dictation-ready");
+          }
           media.setCaptureEnabled(enabled);
         }
-        media.setBargeIn(input && playing ? interrupt : undefined);
       };
       const fail = (error: unknown) => {
         if (active()) {
+          media.discardBargeInAudio();
           onError(new Error(daemonMessage(error)));
         }
       };
@@ -106,6 +118,10 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
               for (const event of events) {
                 if (!current()) return;
                 if (event.type === "audio") {
+                  if (awaitingDictation) {
+                    awaitingDictation = false;
+                    media.discardBargeInAudio();
+                  }
                   playing = true;
                   updateCapture();
                   media.playOpus(event.audio);
@@ -130,18 +146,23 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
           };
           interrupt = () => {
             if (!active() || muted || !playing || interrupting) return;
+            bargeDebug("barge-detected");
             playbackGeneration++;
             interrupting = true;
+            awaitingDictation = true;
             playing = false;
             dictationReady = false;
             clearTimeout(timer);
             updateCapture();
             media.stopPlayback();
+            bargeDebug("playback-stopped");
             void (async () => {
               // A poll consumes packets on the daemon. Retire it before cancelling speech, so it cannot consume
               // the next reply; local sound and decoding have already stopped. Never wait for the old audio drain.
               if (pendingPoll) await pendingPoll.catch(() => undefined);
               if (!active()) return;
+              // A notification received while retiring the old poll cannot prove readiness after cancellation.
+              dictationReady = false;
               await callUser(host, "live.claude.interrupt", target);
               if (!active()) return;
               interrupting = false;
@@ -156,11 +177,19 @@ export function claudeClientMedia(open = openClaudeMedia, available: LiveMedia["
           // Resume uploads only after the daemon reports readiness again. The local-only detector may resume earlier.
           if (muted !== next) dictationReady = false;
           muted = next;
+          if (muted) {
+            awaitingDictation = false;
+            media.discardBargeInAudio();
+          }
           updateCapture();
         },
         setSession(session) {
           phase = session?.phase ?? null;
           dictationReady = session?.dictationReady === true;
+          if (!session || (phase === "muted" && !muted)) {
+            awaitingDictation = false;
+            media.discardBargeInAudio();
+          }
           updateCapture();
         },
         async finish() {

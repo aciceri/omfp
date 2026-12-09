@@ -1,26 +1,19 @@
-/** Workspace-scoped agent instructions and tool for the Claude voice spike (DMN-1606). */
+/** Workspace-wide speech tool, with opt-in guidance for spoken replies (DMN-1606, DMN-1611, DMN-1632). */
 import type { Context } from "@omfp/daemon/workspace";
 import { claudeSpeechText } from "./claude-call.ts";
 
-const NAME = "claude-live-speech";
-const PROMPT = [
-  "# Claude live voice",
-  "When Claude live voice is active, assume the user may not be looking at the screen. Always communicate the essentials through `speak_live` without waiting to be asked. The tool only plays while this thread has an active Claude voice panel.",
-  "For a quick question you can answer immediately, make your first action a `speak_live` call with the answer itself: no filler, preamble, or written draft before the call. For longer work, first call `speak_live` with a brief acknowledgement before starting, then proactively keep the user updated as work progresses. Speak at meaningful milestones: say what you found or finished and what you are doing next. If a long step is still running, give a brief status update rather than going silent until it ends. Speak up when you need input or hit a blocker, then speak the result before finishing. Do not send a written-only answer in live voice.",
-  "Speak in short, natural, conversational sentences in the user's language. Say just what they need to hear; do not read the written response verbatim or speak secrets, tool output, code, or URLs.",
-  "Keep the full normal written response in the thread. Ordinary text is never read aloud automatically.",
-].join("\n");
-
 export const claudeSpeechPlugin = {
-  name: NAME,
+  name: "claude-live-speech",
   inject: ["omfp"],
   apply(ctx: Context): void {
-    ctx.agents.context({ prompt: PROMPT }, NAME);
     ctx.agents.tool({
       name: "speak_live",
       label: "Speak in live voice",
       description:
-        "Speak a brief acknowledgement, progress update, or final summary to this thread's active Claude voice panel. Does not replace the written reply. No effect outside an active session.",
+        "Only use when the user explicitly requests spoken replies or updates for the current work. " +
+        "Do not use on ordinary text turns or to test whether voice is active; a call plays only in this thread's active Claude voice panel. " +
+        "For quick requests, speak the answer first. For longer work, speak a brief acknowledgement, meaningful progress, blockers or questions, and the result. " +
+        "Speak naturally and briefly in the user's language, without secrets, tool output, code, or URLs. Keep the full written reply.",
       parameters: { type: "object", properties: { text: { type: "string", maxLength: 600 } }, required: ["text"] },
       run(args, { signal }) {
         const text = claudeSpeechText(args.text);

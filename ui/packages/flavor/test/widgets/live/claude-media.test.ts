@@ -1,5 +1,5 @@
 // Deterministic Web Audio / WebCodecs fakes for the Claude voice spike.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { type ClaudeMediaBrowser, openClaudeMedia } from "../../../src/live/window/claude-media.ts";
 
 function mediaFake(sampleRate = 48_000) {
@@ -44,6 +44,7 @@ function mediaFake(sampleRate = 48_000) {
   const script = Object.assign(new Node(), { onaudioprocess: null as ScriptProcessorNode["onaudioprocess"] });
   const playbacks: Playback[] = [];
   let released = 0;
+  let remoteRms = 0.25;
   const steps: string[] = [];
   const compressors: DynamicsCompressorNode[] = [];
   const gains: GainNode[] = [];
@@ -80,7 +81,7 @@ function mediaFake(sampleRate = 48_000) {
     createAnalyser: () =>
       Object.assign(new Node(), {
         frequencyBinCount: 512,
-        getFloatTimeDomainData: (array: Float32Array) => array.fill(0.25),
+        getFloatTimeDomainData: (array: Float32Array) => array.fill(remoteRms),
       }),
     createBufferSource: () => {
       const playback = new Playback();
@@ -170,8 +171,12 @@ function mediaFake(sampleRate = 48_000) {
     get hasCaptureListener() {
       return script.onaudioprocess !== null;
     },
-    input(frames: number, value: number) {
-      const buffer = { length: frames, getChannelData: () => new Float32Array(frames).fill(value) };
+    setRemoteRms(value: number) {
+      remoteRms = value;
+    },
+    input(frames: number, value: number | ((index: number) => number)) {
+      const data = Float32Array.from({ length: frames }, (_, i) => (typeof value === "number" ? value : value(i)));
+      const buffer = { length: frames, getChannelData: () => data };
       script.onaudioprocess?.call(
         script as unknown as ScriptProcessorNode,
         { inputBuffer: buffer } as unknown as AudioProcessingEvent,
@@ -254,35 +259,126 @@ test("discards partial, paused and backpressured audio, without starting a secon
   media.close();
 });
 
-// spec: UI-1302
-test("only sustained mic energy triggers barge-in, and detector samples are never sent", async () => {
+// spec: UI-1302, UI-1306
+test("rejects steady noise, clicks and playback bleed, and detects softer speech across brief pauses", async () => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  let interruptions = 0;
+  let noise = 42;
+  fake.output();
+  fake.setRemoteRms(0.25);
+  media.setBargeIn(() => {
+    interruptions++;
+  });
+  expect(fake.track.enabled).toBe(true);
+  const tone = (peak: number) => (i: number) => peak * Math.sin((i * 2 * Math.PI) / 120);
+  for (let i = 0; i < 20; i++) fake.input(1_024, tone(0.021)); // Below speaker-bleed guard, above bare energy floor.
+  fake.setRemoteRms(0);
+  for (let i = 0; i < 16; i++) {
+    fake.input(1_024, () => {
+      noise = (Math.imul(noise, 1_664_525) + 1_013_904_223) >>> 0;
+      return (noise / 2 ** 31 - 1) * 0.04;
+    });
+  }
+  fake.input(1_024, (i) => (i === 0 ? 1 : 0));
+  for (let i = 0; i < 4; i++) fake.input(1_024, 0);
+  expect(interruptions).toBe(0);
+  fake.setRemoteRms(0.22);
+  for (let i = 0; i < 3; i++) fake.input(1_024, tone(0.03));
+  fake.input(1_024, 0);
+  expect(interruptions).toBe(0);
+  for (let i = 0; i < 4; i++) fake.input(1_024, tone(0.028));
+  expect(interruptions).toBe(1);
+  for (let i = 0; i < 10; i++) fake.input(1_024, tone(0.04));
+  expect(interruptions).toBe(1);
+  media.close();
+});
+
+// spec: UI-1306
+test("hands a bounded prefix to ready dictation in order, even while the first upload is pending", async () => {
   const fake = mediaFake();
   const media = await openClaudeMedia({}, fake.browser);
   const chunks: string[] = [];
-  let interruptions = 0;
+  const firstSend = Promise.withResolvers<void>();
+  media.setSink((chunk) => {
+    chunks.push(chunk);
+    return chunks.length === 1 ? firstSend.promise : undefined;
+  });
+  let interrupted = false;
+  media.setBargeIn(() => {
+    interrupted = true;
+    media.setBargeIn(undefined);
+    media.stopPlayback();
+  });
+  for (let i = 0; i < 24; i++) fake.input(1_024, 0);
+  fake.input(1_024, 0.002); // Quiet onset before the detector can make a decision.
+  for (let i = 0; i < 7; i++) fake.input(1_024, (j) => 0.05 * Math.sin((j * 2 * Math.PI) / 121));
+  expect(interrupted).toBe(true);
+  expect(fake.track.enabled).toBe(true);
+  for (let i = 0; i < 35; i++) fake.input(1_024, -0.25);
+  expect(chunks).toHaveLength(0);
+  media.setCaptureEnabled(true);
+  expect(chunks).toHaveLength(1);
+  firstSend.resolve();
+  await firstSend.promise;
+  expect(chunks.length).toBeGreaterThan(2);
+  expect(chunks.length).toBeLessThanOrEqual(6);
+  expect(chunks.flatMap(pcm)).toContain(66);
+  expect(chunks.flatMap(pcm)).toContain(-8192);
+  chunks.length = 0;
+  media.setCaptureEnabled(false);
+  media.setCaptureEnabled(true);
+  fake.input(4_080, 0.5);
+  expect(chunks.map(pcm)).toEqual([Array(1_360).fill(16384)]);
+  media.close();
+});
+
+// spec: UI-1306
+test("discarding barge-in audio disarms the mic and leaves nothing for a later dictation", async () => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  const chunks: string[] = [];
   media.setSink((chunk) => {
     chunks.push(chunk);
   });
-  const interrupt = () => {
-    interruptions++;
-  };
-  media.setBargeIn(interrupt);
-  expect(fake.track.enabled).toBe(true);
-  for (let i = 0; i < 10; i++) fake.input(1_024, 0.015);
-  expect(interruptions).toBe(0);
-  for (let i = 0; i < 5; i++) fake.input(1_024, 0.1);
-  fake.input(1_024, 0);
-  for (let i = 0; i < 5; i++) fake.input(1_024, 0.1);
-  expect(interruptions).toBe(0);
-  for (let i = 0; i < 4; i++) fake.input(1_024, 0.1);
-  expect(interruptions).toBe(1);
-  for (let i = 0; i < 10; i++) fake.input(1_024, 0.1);
-  expect(interruptions).toBe(1);
-  expect(chunks).toHaveLength(0);
+  let interrupted = false;
+  media.setBargeIn(() => {
+    interrupted = true;
+  });
+  for (let i = 0; i < 7; i++) fake.input(1_024, (j) => 0.09 * Math.sin((j * 2 * Math.PI) / 121));
+  expect(interrupted).toBe(true);
+  media.discardBargeInAudio();
+  expect(fake.track.enabled).toBe(false);
   media.setCaptureEnabled(true);
-  fake.input(4_080, -0.5);
-  expect(chunks.map(pcm)).toEqual([Array(1_360).fill(-16_384)]);
+  fake.input(4_080, 0.5);
+  expect(chunks.map(pcm)).toEqual([Array(1_360).fill(16384)]);
   media.close();
+});
+
+// spec: UI-1306
+test("expired barge-in audio cannot leak into late dictation even before the expiry timer runs", async () => {
+  const fake = mediaFake();
+  const media = await openClaudeMedia({}, fake.browser);
+  const now = spyOn(performance, "now").mockReturnValue(0);
+  const chunks: string[] = [];
+  try {
+    media.setSink((chunk) => {
+      chunks.push(chunk);
+    });
+    let interrupted = false;
+    media.setBargeIn(() => {
+      interrupted = true;
+    });
+    for (let i = 0; i < 7; i++) fake.input(1_024, (j) => 0.09 * Math.sin((j * 2 * Math.PI) / 121));
+    expect(interrupted).toBe(true);
+    now.mockReturnValue(1_500);
+    media.setCaptureEnabled(true);
+    fake.input(4_080, 0.5);
+    expect(chunks.map(pcm)).toEqual([Array(1_360).fill(16384)]);
+  } finally {
+    now.mockRestore();
+    media.close();
+  }
 });
 
 // spec: UI-1302
@@ -333,6 +429,7 @@ test("decodes 48kHz Opus, schedules consecutive buffers, drains on ended, and re
   expect(first?.startedAt).toBe(2.03);
   expect(second?.startedAt).toBeCloseTo(2.05);
   expect(second?.buffer?.getChannelData(0)[0]).toBe(0.5);
+  expect(fake.flushes).toBe(0); // Decode and playout start before the end event.
   let drained = false;
   const drain = media.finishPlayback().then(() => {
     drained = true;

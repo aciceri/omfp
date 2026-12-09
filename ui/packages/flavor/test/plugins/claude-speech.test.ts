@@ -1,11 +1,11 @@
-/** Exercise the workspace tool and the user host's speech event filter without a browser (DMN-1606). */
+/** Exercise the workspace tool and the user host's speech event filter without a browser (DMN-1606, DMN-1632). */
 import { expect, test } from "bun:test";
 import { resultOf } from "../../../daemon/test/kernel/support.ts";
 import { claudeSpeechEvent } from "../../src/live/claude-call.ts";
 import { FlavorDaemon } from "./daemon.ts";
 
-// spec: DMN-1606, DMN-1611
-test("one user-level Claude voice config installs the speech tool and prompt in every workspace", async () => {
+// spec: DMN-1606, DMN-1611, DMN-1632
+test("user-level Claude voice installs the tool in every workspace without a blanket speech prompt", async () => {
   const daemon = await FlavorDaemon.start(`
     import flavor from "@omfp/flavor";
     export default (ctx) => ctx.plugin(flavor, {
@@ -29,15 +29,19 @@ test("one user-level Claude voice config installs the speech tool and prompt in 
     };
     resultOf(await socket.request("subscribe", { topic: `thread/${id}` }));
     resultOf(await socket.request("thread.prompt", { threadId: id, text: "call agents.context {}" }));
-    const guidance = await socket.next(
-      "voice guidance in agent context",
-      (frame) => frame.type === "event" && JSON.stringify(frame).includes("may not be looking at the screen"),
-    );
-    expect(JSON.stringify(guidance)).toContain("short, natural, conversational sentences");
-    expect(JSON.stringify(guidance)).toContain("make your first action a `speak_live` call with the answer itself");
-    expect(JSON.stringify(guidance)).toContain("Speak at meaningful milestones");
-    expect(JSON.stringify(guidance)).toContain("give a brief status update rather than going silent");
-    await socket.next("agent settled", (frame) => JSON.stringify(frame).includes('"type":"agent_settled"'));
+    const assistantEnd = (frame: unknown) => {
+      const json = JSON.stringify(frame);
+      return json.includes('"type":"message_end"') && json.includes('"role":"assistant"');
+    };
+    const context = await socket.next("agent context", assistantEnd);
+    expect(JSON.stringify(context)).not.toContain("speak_live");
+    const agentSettled = (frame: unknown) => JSON.stringify(frame).includes('"type":"agent_settled"');
+    const contextSettled = await socket.next("agent settled", agentSettled);
+    resultOf(await socket.request("thread.prompt", { threadId: id, text: "call tools.declared {}" }));
+    const tools = await socket.next("declared tools", (frame) => frame !== context && assistantEnd(frame));
+    expect(JSON.stringify(tools)).toContain("Only use when the user explicitly requests spoken replies");
+    expect(JSON.stringify(tools)).toContain("Do not use on ordinary text turns");
+    await socket.next("agent settled", (frame) => frame !== contextSettled && agentSettled(frame));
     const tool = { toolCallId: "call_speech", name: "speak_live", args: { text: "Checking the tests." } };
     resultOf(await socket.request("thread.prompt", { threadId: id, text: `call tools.run ${JSON.stringify(tool)}` }));
     await socket.next(

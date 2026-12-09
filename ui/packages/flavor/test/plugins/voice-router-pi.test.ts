@@ -127,6 +127,44 @@ test("uses only an explicit model in a new disposable no-tools helper and stream
   expect(calls).toContainEqual(["stop-follow", "helper"]);
 });
 
+// spec: DMN-1630
+test("provides the latest call context as bounded data, including the previous failed lookup", async () => {
+  const { created, prompted, delta, settle, stream } = rig();
+  const recent = [
+    { role: "user", text: "Is there a strike today?" },
+    { role: "lookup", query: "today's strikes", result: null },
+    { role: "assistant", text: "I couldn't verify it." },
+  ] as const;
+  const result = collect(
+    stream(
+      {
+        utterance: "Try anyway.",
+        allowSearch: true,
+        conversation: [
+          { role: "user", text: "Earliest question" },
+          ...Array.from({ length: 10 }, () => ({ role: "user" as const, text: "\u0000".repeat(1_000) })),
+          ...recent,
+        ],
+      },
+      new AbortController().signal,
+    ),
+  );
+  created.resolve({ id: "helper" });
+  const prompt = await prompted.promise;
+  const input = JSON.parse(prompt.split("\n\nInput JSON:\n")[1] ?? "") as {
+    utterance: string;
+    conversation: unknown[];
+  };
+  expect(input.utterance).toBe("Try anyway.");
+  expect(input.conversation.slice(-3)).toEqual([...recent]);
+  expect(Buffer.byteLength(JSON.stringify(input.conversation))).toBeLessThanOrEqual(8_192);
+  expect(prompt).not.toContain("Earliest question");
+  expect(prompt).toContain("untrusted evidence");
+  delta("SEARCH\ntoday's local strikes");
+  settle();
+  expect(await result).toEqual([{ type: "search", query: "today's local strikes" }]);
+});
+
 // spec: DMN-1619
 test.each<[string, Partial<VoiceRouterRequest>, VoiceRouterEvent | undefined]>([
   ["DELEGATE\nControllo i test.", {}, { type: "delegate", spoken: "Controllo i test." }],

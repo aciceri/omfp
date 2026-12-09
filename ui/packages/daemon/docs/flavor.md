@@ -82,8 +82,9 @@ ctx.plugin(flavor, {
 });
 ```
 
-The user's Claude voice config adds `speak_live` and its guidance in every workspace; no workspace init is
-needed. The tool can only queue audio for the active call of the requesting thread.
+The user's Claude voice config adds `speak_live` in every workspace; no workspace init is needed. The tool can only
+queue audio for the active call of the requesting thread. It is not prompted on ordinary text turns. Delegated
+utterances are unchanged; ask for spoken updates explicitly if you want the thread agent to speak.
 
 Run `:claude-login` and sign in normally in the separate Chrome window. Once signed in, start voice from the
 usual mic button. Chrome opens only for login; Dictate and Read Aloud connect directly from the daemon. The login
@@ -102,15 +103,19 @@ answers remain in the thread. Claude receives the microphone audio and the short
 Set `router: true` under `live.claude` in the user init. This creates a disposable pi thread with no tools for each
 routing request, using the selected thread's model and omfp login. No separate text provider key is needed, and
 an unavailable model fails instead of sending dictation to a different provider. The
-helper receives final dictation, not partial audio or the main thread's history. Direct answers can start speaking
-sentence by sentence on one Read Aloud stream, without starting a turn in the main thread.
+helper receives final dictation and context from the current voice call, not partial audio or the main thread's
+history. The call keeps its own conversation and lookup outcomes in memory and discards them when it ends. Direct
+answers can start speaking sentence by sentence on one Read Aloud stream, without starting a turn in the main thread.
 
 The router composes brief acknowledgements in the listener's language. The main thread keeps its normal tools and
 approvals. Its explicit `speak_live` reports provide short updates during
 voiced work; the complete reply stays written. Ask where things stand while work is running, or give a correction to
 steer that work. If the thread is already idle when the correction arrives, it is rejected instead of starting a
 new turn. Talking during playback cuts the spoken reply
-without stopping already admitted thread work. This relies on browser echo cancellation; real-device behavior varies.
+without stopping already admitted thread work. The window can carry a short buffered prefix into the next dictation
+once it is ready, so the first syllables are not lost. Detection relies on browser echo cancellation; real-device
+behavior varies. For diagnosis, set `globalThis.__omfpClaudeVoiceDiagnostics = true` in the window’s developer console.
+It logs only interruption stages, not microphone audio or transcripts.
 
 For current public facts, the voice router prefers a quick hosted web search using an available Anthropic login.
 A short grounded answer from that provider is spoken without invoking the router model again. The main thread's

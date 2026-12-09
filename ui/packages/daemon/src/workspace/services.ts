@@ -707,12 +707,17 @@ export class AuthService extends Service {
   }
 
   /** A cancellable hosted lookup using daemon auth, without opening or consulting a thread (DMN-1624). */
-  async voiceSearch(query: string, signal: AbortSignal): Promise<string> {
+  async voiceSearch(query: string, signal: AbortSignal, onSources?: () => void): Promise<string> {
     const { voiceSearch } = await import("../pi/features/web-search.ts");
-    return voiceSearch(query, signal, async () => {
-      const { createModelRuntime } = await import("../pi/models.ts");
-      return createModelRuntime(this.agentDir);
-    });
+    return voiceSearch(
+      query,
+      signal,
+      async () => {
+        const { createModelRuntime } = await import("../pi/models.ts");
+        return createModelRuntime(this.agentDir);
+      },
+      onSources,
+    );
   }
 }
 

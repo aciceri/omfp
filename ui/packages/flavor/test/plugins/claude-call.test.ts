@@ -101,11 +101,17 @@ test("local silence finishes a nonempty dictation without a provider endpoint, a
   expect(call.speak("After stop")).toBe(false);
 });
 
-function routedCall(stream: VoiceRouterDeps["stream"], revise?: VoiceRouterDeps["revise"]) {
+function routedCall(
+  stream: VoiceRouterDeps["stream"],
+  revise?: VoiceRouterDeps["revise"],
+  search?: VoiceRouterDeps["search"],
+) {
   const requests: ClaudeWireRequest[] = [];
   const prompts: string[] = [];
   const ended: Array<string | undefined> = [];
   const firstSpeech = Promise.withResolvers<void>();
+  const secondSpeech = Promise.withResolvers<void>();
+  let completedSpeech = 0;
   const listeningAgain = Promise.withResolvers<void>();
   const admitted = Promise.withResolvers<void>();
   const admitReply = Promise.withResolvers<{ agentInvoked: boolean }>();
@@ -114,12 +120,15 @@ function routedCall(stream: VoiceRouterDeps["stream"], revise?: VoiceRouterDeps[
   const namedSpeech = new Map<string, () => void>();
   let next: ClaudeWireEvent[] = [];
   const call = new ClaudeCall({
-    router: { stream },
+    router: { stream, ...(search ? { search } : {}) },
     ...(revise === undefined ? {} : { revise }),
     wire: {
       request(request) {
         requests.push(request);
-        if (request.op === "tts-finish") firstSpeech.resolve();
+        if (request.op === "tts-finish") {
+          if (++completedSpeech === 1) firstSpeech.resolve();
+          else secondSpeech.resolve();
+        }
         if (request.op === "tts-text") namedSpeech.get(request.text)?.();
         if (request.op === "tts-open") streams.set(request.id, "tts");
         if (request.op === "stt-open") {
@@ -181,6 +190,7 @@ function routedCall(stream: VoiceRouterDeps["stream"], revise?: VoiceRouterDeps[
     prompts,
     ended,
     firstSpeech: firstSpeech.promise,
+    secondSpeech: secondSpeech.promise,
     listeningAgain: listeningAgain.promise,
     admitted: admitted.promise,
     admitReply,
@@ -240,6 +250,76 @@ test("streams a direct reply through one synthesis socket and waits for playback
   } finally {
     finishRoute.resolve();
     rig.call.stop();
+  }
+});
+
+// spec: DMN-1630
+test("recalls finalized call speech and lookup outcomes across turns, but not across calls", async () => {
+  const followup = Promise.withResolvers<Parameters<VoiceRouterDeps["stream"]>[0]>();
+  const fresh = Promise.withResolvers<Parameters<VoiceRouterDeps["stream"]>[0]>();
+  const queries: string[] = [];
+  const rig = routedCall(
+    async function* (request) {
+      switch (request.utterance) {
+        case "What was yesterday's result?":
+          if (request.allowSearch) yield { type: "search", query: "Yesterday's result" };
+          else yield { type: "text", delta: "They won." };
+          break;
+        case "What about today's match?":
+          if (request.allowSearch) yield { type: "search", query: "Today's result" };
+          else yield { type: "text", delta: "I couldn't verify today's result." };
+          break;
+        default:
+          followup.resolve(request);
+      }
+    },
+    undefined,
+    async (query) => {
+      queries.push(query);
+      if (queries.length > 1) throw new Error("private provider details");
+      return "Score: 2–1";
+    },
+  );
+  const newCall = routedCall(async function* (request) {
+    fresh.resolve(request);
+    yield { type: "text", delta: "What should I try?" };
+  });
+  async function completeSpeech() {
+    await rig.poll({ type: "end", audioSentMs: 20 });
+    expect(rig.call.playback()).toEqual([{ type: "end" }]);
+    await rig.call.played();
+  }
+  try {
+    rig.call.threadInput("Unrelated main-thread text");
+    await rig.dictate("What was yesterday's result?");
+    await rig.firstSpeech;
+    await completeSpeech();
+    await rig.dictate("What about today's match?");
+    await rig.secondSpeech;
+    await completeSpeech();
+    await rig.dictate("Provaci lo stesso.");
+    expect(await followup.promise).toEqual({
+      utterance: "Provaci lo stesso.",
+      allowSearch: true,
+      recentSearch: "Today's result",
+      conversation: [
+        { role: "user", text: "What was yesterday's result?" },
+        { role: "lookup", query: "Yesterday's result", result: "Score: 2–1" },
+        { role: "assistant", text: "They won." },
+        { role: "user", text: "What about today's match?" },
+        { role: "lookup", query: "Today's result", result: null },
+        { role: "assistant", text: "I couldn't verify today's result." },
+      ],
+    });
+    expect(queries).toEqual(["Yesterday's result", "Today's result"]);
+    expect(rig.prompts).toEqual([]);
+    rig.call.stop();
+    expect(rig.call.session.transcript).toEqual([]);
+    await newCall.dictate("Provaci lo stesso.");
+    expect(await fresh.promise).toEqual({ utterance: "Provaci lo stesso.", allowSearch: false });
+  } finally {
+    rig.call.stop();
+    newCall.call.stop();
   }
 });
 

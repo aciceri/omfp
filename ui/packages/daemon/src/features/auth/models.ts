@@ -171,14 +171,12 @@ export function installThreadModels(k: KernelContext): void {
   );
 
   k.threads.extendInit(() => ({ modelProviders: k.user.registry.modelProviders ?? [] }));
-  k.methods.define("thread.models", async (params, call): Promise<AvailableModels> => {
-    await modelDeclarationsReady(k, call.principal);
+  k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
     const thread = k.threads.require(new Params("thread.models", params).string("threadId"));
     // Listing checks every provider's login, which may refresh a token over the network.
     return (await thread.call(ModelHostMethods.list, null, LONG_CALL_DEADLINE_MS)) as AvailableModels;
   });
-  k.methods.define("thread.set_model", async (params, call): Promise<Empty> => {
-    await modelDeclarationsReady(k, call.principal);
+  k.methods.define("thread.set_model", async (params): Promise<Empty> => {
     const checked = new Params("thread.set_model", params);
     const thread = k.threads.require(checked.string("threadId"));
     const choice = { provider: checked.string("provider"), modelId: checked.string("modelId") };

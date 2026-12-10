@@ -15,7 +15,6 @@ import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.
 import { BASH_CALL_DEADLINE_MS, type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { approvalMode } from "../approvals.ts";
-import { modelDeclarationsReady } from "../auth/models.ts";
 import { admitMessage, checkSender, promptImages, userBashAllowed } from "../threads.ts";
 import { resume } from "./interrupted.ts";
 import { callingThread } from "./manage.ts";
@@ -115,7 +114,6 @@ export function installAgentMethods(k: KernelContext): void {
   });
   k.methods.define("thread.restart", async (raw, call) => {
     const [thread] = threadOf("thread.restart", raw);
-    await modelDeclarationsReady(k, call.principal);
     const restart = async () => {
       thread.stop();
       await thread.start();

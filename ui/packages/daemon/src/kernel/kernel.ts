@@ -7,6 +7,7 @@
  * / `thread_removed`.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
@@ -131,6 +132,8 @@ export class Kernel implements KernelContext {
   readonly #hostStartListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
   readonly #threadStandby: HostStandby;
+  /** A plugin awaiting its kernel call can be the init that a cold thread start would wait for. */
+  readonly #pluginCall = new AsyncLocalStorage<{ pending: boolean }>();
   #started = false;
 
   constructor(private readonly config: KernelOptions) {
@@ -147,7 +150,15 @@ export class Kernel implements KernelContext {
     this.hosts.handle(KernelMethodsForHosts.call, (from, params) => {
       const { method, params: callParams } = params as KernelCall;
       checkWorkspaceCall(method);
-      return this.methods.call(method, callParams, hostCall(from));
+      const scope = { pending: true };
+      return this.#pluginCall.run(scope, async () => {
+        try {
+          return await this.methods.call(method, callParams, hostCall(from));
+        } finally {
+          // Detached work inherited from the call must not retain the exemption after it answers.
+          scope.pending = false;
+        }
+      });
     });
     this.user = new UserHostRuntime(config.paths.userInit, {
       entry: config.userHost,
@@ -345,6 +356,9 @@ export class Kernel implements KernelContext {
       now: () => this.options.clock?.now() ?? Date.now(),
       parts: (thread) => Object.assign({}, ...this.#summaryParts.map((part) => part(thread))),
       initParts: (thread) => Object.assign({}, ...this.#initParts.map((part) => part(thread))),
+      readyForHost: async () => {
+        if (this.#pluginCall.getStore()?.pending !== true) await this.user.ready();
+      },
       changed: (thread) => {
         if (this.#threads.get(thread.id) === thread) this.index.upsertThread(thread.summary());
       },

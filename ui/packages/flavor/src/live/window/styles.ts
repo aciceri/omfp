@@ -209,6 +209,18 @@ export const LIVE_CSS = `@layer omfp-kit {
     max-block-size: 100%;
   }
 
+  /* Give the written dialog priority in a short chat pane, e.g. above a phone keyboard. */
+  @media (max-height: 560px) {
+    .omfp-composer-area:has(> .omfp-live[data-pending-input]) {
+      block-size: auto;
+      flex: 0 0 auto;
+    }
+
+    .omfp-live[data-pending-input] :is(.omfp-live__lines, .omfp-spectrum, .omfp-voice-meter) {
+      display: none;
+    }
+  }
+
   /* Removing the frame and search bar from layout also keeps their controls out of the tab order. */
   .omfp-chat:has(> .omfp-composer-area > .omfp-live[data-size="maximized"])
     > :is(.omfp-transcript-frame, .omfp-transcript__search) {
@@ -240,6 +252,8 @@ export const LIVE_CSS = `@layer omfp-kit {
   .omfp-live[data-size] :is(.omfp-spectrum, .omfp-voice-meter) {
     flex: none;
     block-size: clamp(1.5rem, 5dvh, 3rem);
+    /* With no spoken turns yet, keep the meter and controls at the same end of the panel. */
+    margin-block-start: auto;
   }
 
   .omfp-live[data-size="docked"] :is(.omfp-spectrum, .omfp-voice-meter) {

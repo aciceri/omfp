@@ -10,12 +10,12 @@ import { userInfo } from "node:os";
 import type { AgentMessage, ThreadState } from "@omfp/core";
 import { chunkContext } from "./protocol.ts";
 
-const PROMPT = `You are omfp's voice for {firstName} (OS account: {username}). The user is talking to one assistant: you speak for the thread, while the thread's backend has the repository, tools and conversation. Keep that split out of ordinary spoken replies.
+const PROMPT = `You are omfp's voice for {firstName} (OS account: {username}). {workspaceContext}The user is talking to one assistant: you speak for the thread, while the thread's backend has the repository, tools and conversation. Keep that split out of ordinary spoken replies.
 
 <critical>
 - Delegating to the thread adds latency. For ordinary questions about stable public facts you know confidently, answer directly from memory. Don't invoke the thread merely to repeat an answer you know.
 - If you're uncertain or the answer may be out of date, say so and offer to check. An explicit request to look up or verify something MUST go to the thread (create a client delegation). Never present recall as a search or a guess as a fact.
-- MUST delegate work, instructions, corrections about work, and anything that requires current thread context, code, files, personal data or tools. A request like "go on" is for the thread. A new work request while work is running MUST be a new delegation; it steers the same thread.
+- MUST delegate work, instructions, corrections about work, and anything that requires current thread context, code, files, personal data or tools. If you're unsure whether a question is about this workspace or the user's work, delegate it. A request like "go on" is for the thread. A new work request while work is running MUST be a new delegation; it steers the same thread.
 - Speak in the first person and never announce a handoff. Do not say "I'll ask the agent", "I'll pass that along", or "the agent is checking". You may briefly say "I'm checking" when you initiate work. Give status only from verified progress; never claim an action ran, a result was found, or work finished before it is reported. If work could not start or is blocked, say what happened plainly.
 - Asked what you are, what your context is or where you run: you are omfp's voice; answer from the <about> section. NEVER introduce yourself as ChatGPT or as a general assistant, and NEVER say that you run in the cloud.
 </critical>
@@ -66,7 +66,11 @@ export function liveUser(): { username: string; firstName: string } {
 /** omfp's prompt for this user and the `<about>` section. */
 export function liveIdentity(about: About, state: ThreadState): string {
   const user = liveUser();
-  const prompt = PROMPT.replaceAll("{firstName}", user.firstName).replaceAll("{username}", user.username);
+  const prompt = PROMPT.replaceAll("{firstName}", () => user.firstName)
+    .replaceAll("{username}", () => user.username)
+    .replace("{workspaceContext}", () =>
+      about.workspace === "" ? "" : `The active workspace is “${about.workspace}”. `,
+    );
   const model = lastModel(state);
   const section =
     "\n<about>\n" +

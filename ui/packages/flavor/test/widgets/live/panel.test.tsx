@@ -187,8 +187,40 @@ test.each([false, true])("pending approval exposes the thread during a call (alr
     expect(ui.responses()).toEqual([{ threadId: "t1", interactionId: "approval", response: { value: "Approve" } }]);
     ui.threadEvent({ kind: "interaction_resolved", id: "approval", resolution: { by: "client", client: "test" } });
     expect(panel.dataset.size).toBe(docked ? "docked" : "maximized");
+    expect(document.activeElement).toBe(panel);
     expect(ui.params("live.connect")).toHaveLength(1);
     expect(ui.params("live.stop")).toEqual([]);
+  } finally {
+    ui.dispose();
+  }
+});
+
+// spec: UI-070, UI-1318
+test("an existing approval holds focus and opens the live panel docked", async () => {
+  const ui = setup();
+  try {
+    ui.threadEvent({
+      kind: "interaction",
+      request: { id: "approval", method: "select", title: "Allow tool: bash", options: ["Approve", "Deny"] },
+    });
+    const approve = screen.getByText("Approve", { selector: '[data-testid="interaction-option"]' });
+    await ui.toggleLive();
+    expect(screen.getByTestId("live-panel").dataset.size).toBe("docked");
+    expect(screen.getByTestId("live-panel").dataset.pendingInput).toBe("true");
+    expect(approve.closest(".omfp-transcript-frame")).not.toBeNull();
+    expect(document.activeElement).toBe(approve);
+  } finally {
+    ui.dispose();
+  }
+});
+
+// spec: UI-1316, UI-1317
+test("the spectrum has bottom spacing before the first voice line", async () => {
+  const ui = setup();
+  try {
+    await ui.toggleLive();
+    expect(getComputedStyle(screen.getByRole("meter")).marginBlockStart).toBe("auto");
+    expect(screen.queryByRole("region", { name: "Voice transcript" })).toBeNull();
   } finally {
     ui.dispose();
   }

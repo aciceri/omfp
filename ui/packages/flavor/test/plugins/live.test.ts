@@ -138,6 +138,8 @@ test("a window's offer is relayed, the voice's request reaches the thread and th
   expect(connected.context.join("")).toContain("<about>");
   // The actual model is not used in this test: check the prompt sent to both realtime entry points.
   const voiceBehavior = [
+    "The active workspace is “alpha”.",
+    "If you're unsure whether a question is about this workspace or the user's work, delegate it.",
     "one assistant",
     "first person",
     "never announce a handoff",

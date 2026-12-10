@@ -61,12 +61,17 @@ function LiveVoicePanel({ live, threadId, state }: ComposerPartProps & { live: L
   );
   const panelRef = useRef<HTMLElement>(null);
   const own = view.kind === "own";
-  // The panel takes the focus when this window's call starts, so Space and Esc reach it (UI-182).
+  const needsInput = own && state.interactions.some(isDialog);
+  const wasWaiting = useRef(false);
   useEffect(() => {
-    if (own) {
-      panelRef.current?.focus();
-    }
-  }, [own]);
+    const resume = wasWaiting.current;
+    wasWaiting.current = needsInput;
+    if (!own || needsInput) return;
+    const panel = panelRef.current;
+    // On start, focus the voice shortcuts; after a dialog, recover focus only if the removed
+    // control left it on the page body. Don't steal it from a control the user moved to.
+    if (panel && (!resume || panel.ownerDocument.activeElement === panel.ownerDocument.body)) panel.focus();
+  }, [own, needsInput]);
   if (view.kind === "none") {
     return null;
   }
@@ -139,7 +144,6 @@ function LiveVoicePanel({ live, threadId, state }: ComposerPartProps & { live: L
       />
     );
   }
-  const needsInput = state.interactions.some(isDialog);
   const hints: LiveHint[] = [
     { keys: keyLabel("Space"), label: view.muted ? text.hint.unmute : text.hint.mute },
     { keys: keyLabel("Escape"), label: text.hint.end },
@@ -204,6 +208,7 @@ function OwnedLivePanel({ actions, needsInput, ...props }: LivePanelProps & { ne
     <LivePanel
       {...props}
       data-size={showDocked ? "docked" : "maximized"}
+      data-pending-input={needsInput || undefined}
       actions={
         <>
           <IconButton

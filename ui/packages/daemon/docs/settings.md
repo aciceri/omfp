@@ -13,7 +13,8 @@ ctx.settings({
 ```
 
 Declarations merge in order (the user's file first, later values win, `null` restores the default). A wrong key or
-value fails the file.
+value fails the file. To register a model for the picker or `agents.model`, use `ctx.models.defineProvider` in the
+user's init; see [Local and compatible models](https://omfp.dev/docs/humans/first-run/#local-and-compatible-models).
 
 | Key | Values |
 | --- | --- |

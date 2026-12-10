@@ -7,6 +7,11 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- Register local or other OpenAI-compatible models with `ctx.models.defineProvider` in the user's `init.ts`. They
+  appear in the model picker and can be selected in native threads without importing the standalone Pi profile.
+
 ### Changed
 
 - Updated Pi to 1.9.0. Codemode scripts can look up tool signatures with `api()`, and Pi uses a shorter tool

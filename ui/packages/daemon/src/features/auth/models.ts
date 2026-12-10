@@ -34,8 +34,20 @@ const MIGRATIONS = [
   )`,
 ];
 
+/**
+ * External callers wait for daemon-wide declarations. An init plugin may call the kernel while it loads, so a user
+ * or workspace principal can only use declarations already published; waiting in that case can deadlock the host.
+ */
+export async function modelDeclarationsReady(k: KernelContext, principal: Principal): Promise<void> {
+  if (principal.kind === "window" || principal.kind === "agent") await k.user.ready();
+}
+
 /** `threads.create`'s `model` (`provider/id` of pi's catalog) and `thinkingLevel`, checked; `undefined` fields absent. */
-export async function createdChoice(k: KernelContext, params: Params): Promise<Partial<StoredModelChoice>> {
+export async function createdChoice(
+  k: KernelContext,
+  params: Params,
+  principal: Principal,
+): Promise<Partial<StoredModelChoice>> {
   const choice: Partial<StoredModelChoice> = {};
   const model = params.optionalString("model");
   if (model !== undefined) {
@@ -43,7 +55,8 @@ export async function createdChoice(k: KernelContext, params: Params): Promise<P
     const provider = model.slice(0, slash);
     const modelId = model.slice(slash + 1);
     if (slash <= 0 || modelId === "") throw params.invalid("`model` must be `provider/id`");
-    const runtime = await createModelRuntime(join(k.paths.dataDir, "pi-agent"));
+    await modelDeclarationsReady(k, principal);
+    const runtime = await createModelRuntime(join(k.paths.dataDir, "pi-agent"), k.user.registry.modelProviders);
     if (runtime.getModel(provider, modelId) === undefined) throw params.invalid(`unknown model \`${model}\``);
     choice.provider = provider;
     choice.modelId = modelId;
@@ -157,12 +170,15 @@ export function installThreadModels(k: KernelContext): void {
      ON CONFLICT (thread_id) DO UPDATE SET thinking_level = ?2`,
   );
 
-  k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
+  k.threads.extendInit(() => ({ modelProviders: k.user.registry.modelProviders ?? [] }));
+  k.methods.define("thread.models", async (params, call): Promise<AvailableModels> => {
+    await modelDeclarationsReady(k, call.principal);
     const thread = k.threads.require(new Params("thread.models", params).string("threadId"));
     // Listing checks every provider's login, which may refresh a token over the network.
     return (await thread.call(ModelHostMethods.list, null, LONG_CALL_DEADLINE_MS)) as AvailableModels;
   });
-  k.methods.define("thread.set_model", async (params): Promise<Empty> => {
+  k.methods.define("thread.set_model", async (params, call): Promise<Empty> => {
+    await modelDeclarationsReady(k, call.principal);
     const checked = new Params("thread.set_model", params);
     const thread = k.threads.require(checked.string("threadId"));
     const choice = { provider: checked.string("provider"), modelId: checked.string("modelId") };

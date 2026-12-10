@@ -5,7 +5,8 @@ sidebar:
   order: 3
 ---
 
-A fresh omfp is logged in nowhere, so no thread can start yet: the window welcomes you with **Log in to a provider**.
+Without a usable model, the window welcomes you with **Log in to a provider**. You can also configure a compatible
+endpoint instead of logging in.
 
 ## Logging in
 
@@ -19,6 +20,32 @@ in `<data>/pi-agent/auth.json`, shared by every thread and window; it never read
 
 New threads use Anthropic's Claude Opus 5.5 unless the daemon gets `--model <provider/id>`; each thread's header
 switches its model. Whether your provider's terms allow this use of a plan is between you and your provider.
+
+## Local and compatible models
+
+In the user's `init.ts` (`~/.config/omfp/init.ts` by default), add a provider to your existing plugin function:
+
+```ts
+ctx.models.defineProvider("local-example", {
+  baseUrl: "http://127.0.0.1:8080/v1",
+  models: [{ id: "example-model", contextWindow: 32768, maxTokens: 4096 }],
+});
+```
+
+This works with endpoints that speak OpenAI Chat Completions. Use the server's exact model ID and its token limits.
+Declarations are for text models; the defaults are a 32,768-token context and 4,096 output tokens. For an
+authenticated endpoint, set `apiKeyEnv: "LOCAL_MODEL_API_KEY"` and give that variable to the daemon process. Omit
+it only for servers that do not require authentication. Do not put keys in the init file.
+
+Restart the daemon after changing model declarations (running workers keep their catalog), then choose
+`local-example/example-model` in the picker. Scripts can pass the same string as `threads.create { model }`.
+Listing a model does not check endpoint reachability. If you remove a model, check the selected model before
+prompting an existing thread: a thread whose saved choice is no longer available may use the daemon's default.
+
+Workspace init files may select models, not register providers; omfp does not read Pi's `models.json`. Built-in
+provider IDs cannot be replaced. HTTP is allowed only on loopback **of the daemon**. The endpoint receives
+conversation context and tool results, so use one you trust. Keep unauthenticated listeners and tunnel forwards on
+loopback, and authenticate if other local processes are not trusted.
 
 ## A workspace and a thread
 

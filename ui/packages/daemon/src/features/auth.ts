@@ -14,11 +14,11 @@ import { Params } from "../kernel/errors.ts";
 import { authFile, createModelRuntime, usableModels } from "../pi/models.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Logins } from "./auth/login.ts";
-import { installThreadModels } from "./auth/models.ts";
+import { installThreadModels, modelDeclarationsReady } from "./auth/models.ts";
 
 export function install(k: KernelContext): void {
   const agentDir = join(k.paths.dataDir, "pi-agent");
-  const runtime = () => createModelRuntime(agentDir);
+  const runtime = () => createModelRuntime(agentDir, k.user.registry.modelProviders);
   /** A daemon started with `--faux` has that scripted model, usable without credentials. */
   const faux = k.options.model !== undefined && "faux" in k.options.model ? 1 : 0;
   /** Counts the usable models and publishes a changed count on the `index` topic (PRT-141). */
@@ -48,14 +48,15 @@ export function install(k: KernelContext): void {
       ),
     };
   });
-  k.methods.define("auth.status", async (params): Promise<AuthStatus> => {
+  k.methods.define("auth.status", async (params, call): Promise<AuthStatus> => {
     new Params("auth.status", params ?? {}).optionalBoolean("recheck");
+    await modelDeclarationsReady(k, call.principal);
     return { models: await count(), keysFile: authFile(agentDir) };
   });
-  k.methods.define(
-    "auth.models",
-    async (): Promise<AvailableModels> => ({ models: await usableModels(await runtime()) }),
-  );
+  k.methods.define("auth.models", async (_params, call): Promise<AvailableModels> => {
+    await modelDeclarationsReady(k, call.principal);
+    return { models: await usableModels(await runtime()) };
+  });
   k.methods.define("auth.login", (params, call) =>
     logins.login(new Params("auth.login", params).string("providerId"), call),
   );

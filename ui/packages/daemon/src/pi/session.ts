@@ -1,6 +1,7 @@
 /**
  * One pi agent session for a thread host (#396), built from its `ThreadInit`: the model runtime reads the credentials
- * of the daemon's `agentDir` only (no `models.json`, no catalog refresh), settings live in memory (pi's automatic
+ * of the daemon's `agentDir` and the model declarations from the user's init (DMN-1690, no catalog refresh).
+ * Settings live in memory (pi's automatic
  * compaction and retries and its queue modes as the init says, AGT-434, AGT-435, DMN-1361), and the session resumes the newest file of the thread's
  * own session directory or starts one there. An inline extension `omfp` installs the thread features (`feature.ts`,
  * `features/index.ts`): their tools, commands and hooks. A child thread `task` started (AGT-422) gets its agent kind's
@@ -64,7 +65,7 @@ export async function createThreadSession(
   features: readonly ThreadFeature[],
 ): Promise<ThreadSession> {
   const init = host.init;
-  const modelRuntime = await createModelRuntime(init.agentDir);
+  const modelRuntime = await createModelRuntime(init.agentDir, init.modelProviders);
   const model = await resolveModel(modelRuntime, init.model);
   const { maxDelayMs, ...retry } = init.retry;
   const shellCommandPrefix = oomCommandPrefix();

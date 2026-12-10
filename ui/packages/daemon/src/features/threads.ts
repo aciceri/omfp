@@ -41,7 +41,13 @@ import { checkToolList } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
-import { createdChoice, creationAgents, rememberCreatedChoice, rememberWorkspaceChoice } from "./auth/models.ts";
+import {
+  createdChoice,
+  creationAgents,
+  modelDeclarationsReady,
+  rememberCreatedChoice,
+  rememberWorkspaceChoice,
+} from "./auth/models.ts";
 import { recordPrompt } from "./history.ts";
 import { installAgentMethods } from "./threads/agent.ts";
 import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts";
@@ -131,6 +137,7 @@ export async function promptThread(
   params: PromptParams,
   call?: CallContext,
 ): Promise<PromptAccepted> {
+  if (call !== undefined) await modelDeclarationsReady(k, call.principal);
   const accepted = await thread.prompt(params);
   admitMessage(k, thread, params.text, call);
   promptAccepted(k, thread, accepted);
@@ -146,7 +153,10 @@ export function install(k: KernelContext): void {
   });
   k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
-  k.methods.define("thread.state", (params) => threadState(k, params));
+  k.methods.define("thread.state", async (params, call) => {
+    await modelDeclarationsReady(k, call.principal);
+    return threadState(k, params);
+  });
   k.methods.define("thread.stop", (params, call): ThreadsStopped => {
     const checked = new Params("thread.stop", params);
     const cascade = checked.optionalBoolean("cascade") ?? false;
@@ -225,7 +235,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   const mode =
     optionalApprovalMode(params, call) ??
     (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
-  const choice = await createdChoice(k, params);
+  const choice = await createdChoice(k, params, call.principal);
   // A disposable thread (DMN-1400): deleted by `ephemeral.ts` once its run settled.
   const ephemeral = params.optionalBoolean("ephemeral") ?? false;
   const listed = params.raw("tools");

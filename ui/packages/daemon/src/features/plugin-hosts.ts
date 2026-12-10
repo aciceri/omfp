@@ -69,7 +69,7 @@ export function install(k: KernelContext): void {
   k.hosts.handle(KernelMethodsForHosts.authToken, async (from, raw) => {
     if (from.kind !== "user") throw new RpcFailure("unauthorized", "only the user host reads access tokens");
     const { providerId } = raw as AuthToken;
-    const auth = await (await createModelRuntime(agentDir)).getAuth(providerId);
+    const auth = await (await createModelRuntime(agentDir, k.user.registry.modelProviders)).getAuth(providerId);
     return auth?.auth.apiKey ?? null;
   });
 

@@ -1,15 +1,15 @@
 /**
- * The model runtime of the daemon (#396, D-35): pi's `ModelRuntime` over omfp's own credentials,
- * `<data>/pi-agent/auth.json` (pi's `AuthStorage` format, `ThreadInit.agentDir`), never `~/.pi/agent`, with pi's
- * bundled catalog only (no `models.json`, no catalog refresh). Thread hosts and the kernel's `auth.*` both build theirs
- * here. A runtime reads `auth.json` again whenever the file changed, and a prompt checks the credential itself
- * (`checkAuth`), so a running thread uses a login made after it started without a restart.
+ * Model runtimes (D-35, DMN-940, DMN-1690, DMN-1691): the kernel and thread hosts share omfp's profile
+ * (`<data>/pi-agent`, `ThreadInit.agentDir`), never standalone pi's. A runtime registers the user's init declarations
+ * in addition to pi's bundled catalog, without a network refresh. It reads `auth.json` again whenever the file
+ * changes, so a running thread can use a login made after it started.
  */
 
 import { join } from "node:path";
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AvailableModel } from "@omfp/protocol";
+import type { DeclaredModelProvider } from "../contracts.ts";
 
 /** The model of a new thread when the daemon is started without `--model` (D-35). */
 export const DEFAULT_MODEL = { provider: "anthropic", id: "claude-opus-5-5" } as const;
@@ -22,10 +22,33 @@ export function authFile(agentDir: string): string {
   return join(agentDir, "auth.json");
 }
 
-/** A runtime reading the credentials of `agentDir`. */
-export async function createModelRuntime(agentDir: string): Promise<ModelRuntime> {
+/** A runtime with the daemon's credentials and only the model providers it was explicitly given. */
+export async function createModelRuntime(
+  agentDir: string,
+  declarations: readonly DeclaredModelProvider[] = [],
+): Promise<ModelRuntime> {
   const runtime = await ModelRuntime.create({ authPath: authFile(agentDir), modelsPath: null, refreshOnCreate: false });
   for (const provider of extraProviders) runtime.registerNativeProvider(provider);
+  const existing = new Set(runtime.getProviders().map(({ id }) => id));
+  for (const declaration of declarations) {
+    // Never redirect a bundled provider, even if an SDK update introduces a new provider ID.
+    if (existing.has(declaration.id)) continue;
+    runtime.registerProvider(declaration.id, {
+      api: "openai-completions",
+      baseUrl: declaration.baseUrl,
+      apiKey: declaration.apiKeyEnv === undefined ? "omfp-local-placeholder" : `$${declaration.apiKeyEnv}`,
+      models: declaration.models.map(({ id, name, contextWindow, maxTokens }) => ({
+        id,
+        name: name ?? id,
+        input: ["text"],
+        reasoning: false,
+        contextWindow: contextWindow ?? 32_768,
+        maxTokens: maxTokens ?? 4_096,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      })),
+    });
+    existing.add(declaration.id);
+  }
   return runtime;
 }
 

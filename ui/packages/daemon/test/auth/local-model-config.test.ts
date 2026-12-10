@@ -139,3 +139,112 @@ test("only user init supplies local models to the daemon catalog and real thread
     }
   }
 }, 30_000);
+
+// spec: DMN-1693
+test("removing a saved local model blocks prompts until a replacement is explicitly selected", async () => {
+  const original = { provider: "original-local", id: "example/original", name: "Original" };
+  const fallback = { provider: "fallback-local", id: "example/fallback", name: "Fallback" };
+  const originalChoice = `${original.provider}/${original.id}`;
+  await using originalLlm = FakeLlm.start({
+    model: original.id,
+    steps: [{ when: { lastUserContains: "before removal" }, reply: { text: "Original reply." } }],
+  });
+  await using fallbackLlm = FakeLlm.start({
+    model: fallback.id,
+    steps: [{ when: { lastUserContains: "after explicit switch" }, reply: { text: "Replacement reply." } }],
+  });
+  const paths = testDaemonPaths();
+  const offline = process.env.PI_OFFLINE;
+  const configDir = join(paths.dir, "config");
+  const userInit = join(configDir, "init.ts");
+  const define = ({ provider, id, name }: typeof original, baseUrl: string) =>
+    `ctx.models.defineProvider(${JSON.stringify(provider)}, ${JSON.stringify({ baseUrl, models: [{ id, name }] })});`;
+  const writeInit = (includeOriginal: boolean) =>
+    writeFileSync(
+      userInit,
+      `export default (ctx) => {
+        ${includeOriginal ? define(original, originalLlm.baseUrl) : ""}
+        ${define(fallback, fallbackLlm.baseUrl)}
+      };`,
+    );
+  const start = () =>
+    testDaemon(
+      {
+        configDir,
+        userInit,
+        workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+        threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+        model: { provider: fallback.provider, id: fallback.id },
+        timing: { deadlineMs: 15_000, heartbeatMs: 500, maxRestarts: 3, restartWindowMs: 60_000 },
+      },
+      paths,
+    );
+  let daemon: TestDaemon | undefined;
+  let socket: RawSocket | undefined;
+  try {
+    process.env.PI_OFFLINE = "1";
+    mkdirSync(configDir);
+    writeInit(true);
+    daemon = await start();
+    socket = await RawSocket.ready(daemon.daemon);
+    const { workspaces } = resultOf(await socket.request("workspaces.list", {})) as WorkspaceList;
+    const workspace = workspaces[0];
+    if (workspace === undefined) throw new Error("no workspace");
+    const { id: threadId } = resultOf(
+      await socket.request("threads.create", {
+        workspace: { id: workspace.id },
+        title: "Saved local model",
+        tools: [],
+        model: originalChoice,
+      }),
+    ) as ThreadSummary;
+    resultOf(await socket.request("subscribe", { topic: threadTopic(threadId) }));
+    expect(await promptReply(socket, threadId, "before removal")).toBe("Original reply.");
+    expect(originalLlm.requests().map(({ model }) => model)).toEqual([original.id]);
+
+    socket.close();
+    socket = undefined;
+    await daemon.stop();
+    daemon = undefined;
+    writeInit(false);
+    daemon = await start();
+    socket = await RawSocket.ready(daemon.daemon);
+    const { models } = resultOf(await socket.request("auth.models", {})) as AvailableModels;
+    expect(models).toContainEqual(fallback);
+    expect(models.some(({ provider }) => provider === original.provider)).toBe(false);
+
+    expect(resultOf(await socket.request("thread.state", { threadId }))).toMatchObject({ model: null });
+    const session = resultOf(await socket.request("thread.session", { threadId }));
+    expect(session).toMatchObject({ messageCount: 2 });
+    expect(session).not.toHaveProperty("model");
+    const forbidden = [
+      { method: "thread.prompt", params: { text: "must not reach a model" } },
+      { method: "thread.follow_up", params: { text: "must not reach a model" } },
+      { method: "thread.compact", params: {} },
+      { method: "thread.navigate", params: { entryId: "unused", summarize: true } },
+    ];
+    for (const { method, params } of forbidden) {
+      expect(await socket.request(method, { threadId, ...params })).toMatchObject({
+        ok: false,
+        error: { code: "omp_error", message: expect.stringContaining(`stored model ${originalChoice} is not usable`) },
+      });
+    }
+    expect(fallbackLlm.requests()).toEqual([]);
+
+    resultOf(await socket.request("thread.set_model", { threadId, provider: fallback.provider, modelId: fallback.id }));
+    resultOf(await socket.request("subscribe", { topic: threadTopic(threadId) }));
+    expect(await promptReply(socket, threadId, "after explicit switch")).toBe("Replacement reply.");
+    expect(fallbackLlm.requests().map(({ model }) => model)).toEqual([fallback.id]);
+    expect(originalLlm.isExhaustedCleanly()).toBe(true);
+    expect(fallbackLlm.isExhaustedCleanly()).toBe(true);
+  } finally {
+    socket?.close();
+    try {
+      await daemon?.stop();
+    } finally {
+      if (offline === undefined) delete process.env.PI_OFFLINE;
+      else process.env.PI_OFFLINE = offline;
+      rmSync(paths.dir, { recursive: true, force: true });
+    }
+  }
+}, 30_000);

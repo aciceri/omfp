@@ -2,12 +2,15 @@
  * Models of a thread (#396): the thread host's side of `thread.models`, `thread.set_model`, `thread.thinking_levels`
  * and `thread.set_thinking` (`features/auth/models.ts` in the kernel). A thread keeps the model and thinking level it
  * was last set with across restarts: the kernel stores them, and the host applies them once its session exists (`attach`),
- * before it answers its `init`, so even a session pi never wrote to (no message yet) resumes with them.
+ * before it answers its `init`, so even a session pi never wrote to (no message yet) resumes with them. A failed
+ * restore of an operator model leaves the thread inspectable, but must never send its context to the fallback
+ * model (DMN-1693).
  */
 
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AvailableModels, ContextUsage } from "@omfp/protocol";
 import { RpcFailure } from "../../rpc.ts";
+import { isBuiltinModelProvider } from "../../workspace/model-providers.ts";
 import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { modelInfo, usableModels } from "../models.ts";
@@ -42,6 +45,21 @@ export interface ModelChoiceState {
   thinkingLevel: string;
 }
 
+/** The explicit choice this host could not restore. Only a successful explicit selection clears it. */
+const blockedModels = new WeakMap<ThreadHostContext, string>();
+
+export function isModelBlocked(host: ThreadHostContext): boolean {
+  return blockedModels.has(host);
+}
+
+/** Guard any operation that could send the thread's context to a model. */
+export function requireUsableModel(host: ThreadHostContext): void {
+  const id = blockedModels.get(host);
+  if (id !== undefined) {
+    throw new RpcFailure("omp_error", `stored model ${id} is not usable; restore it or select another model`);
+  }
+}
+
 export const models: ThreadFeature = {
   name: "models",
   async attach(host) {
@@ -52,6 +70,7 @@ export const models: ThreadFeature = {
     endpoint.handle(ModelHostMethods.set, async (params) => {
       const { provider, modelId } = params as { provider: string; modelId: string };
       await setModel(host, provider, modelId);
+      blockedModels.delete(host);
       return current(host);
     });
     endpoint.handle(ModelHostMethods.levels, () => ({ levels: host.session().getAvailableThinkingLevels() }));
@@ -63,14 +82,14 @@ export const models: ThreadFeature = {
       return current(host);
     });
     endpoint.handle(ModelHostMethods.current, (): ModelChoiceState & { contextUsage?: ContextUsage } => {
-      const usage = contextUsage(host.session());
+      const usage = isModelBlocked(host) ? undefined : contextUsage(host.session());
       return { ...current(host), ...(usage === undefined ? {} : { contextUsage: usage }) };
     });
     await restore(host);
   },
 };
 
-/** Applies the thread's stored choice; one pi cannot apply now (no credential, gone from the catalog) is skipped. */
+/** Applies the thread's stored choice. Built-ins retain their historical fallback; operator models fail closed. */
 async function restore(host: ThreadHostContext): Promise<void> {
   const stored = (await host.callKernel(STORED_CHOICE_METHOD, {
     threadId: host.init.threadId,
@@ -80,11 +99,11 @@ async function restore(host: ThreadHostContext): Promise<void> {
   if (stored.provider !== null && stored.modelId !== null) {
     const same = session.model?.provider === stored.provider && session.model.id === stored.modelId;
     if (!same) {
-      // A stored model this host cannot use is skipped: the session keeps its default.
-      await setModel(host, stored.provider, stored.modelId).catch((error: unknown) => {
-        console.warn(
-          `thread ${host.init.threadId}: the stored model ${stored.provider}/${stored.modelId} is not usable: ${String(error)}`,
-        );
+      const id = `${stored.provider}/${stored.modelId}`;
+      const provider = stored.provider;
+      await setModel(host, provider, stored.modelId).catch((error: unknown) => {
+        if (!isBuiltinModelProvider(provider)) blockedModels.set(host, id);
+        console.warn(`thread ${host.init.threadId}: the stored model ${id} is not usable: ${String(error)}`);
       });
     }
   }
@@ -105,7 +124,10 @@ async function setModel(host: ThreadHostContext, provider: string, modelId: stri
 
 function current(host: ThreadHostContext): ModelChoiceState {
   const session = host.session();
-  return { model: session.model === undefined ? null : modelInfo(session.model), thinkingLevel: session.thinkingLevel };
+  return {
+    model: isModelBlocked(host) || session.model === undefined ? null : modelInfo(session.model),
+    thinkingLevel: session.thinkingLevel,
+  };
 }
 
 type ThinkingLevel = Parameters<AgentSession["setThinkingLevel"]>[0];

@@ -22,6 +22,7 @@ import { RpcFailure } from "../../rpc.ts";
 import { historyEvent, type PiMessage } from "../adapter.ts";
 import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { isModelBlocked, requireUsableModel } from "./models.ts";
 import {
   type NavigateRequest,
   type QueueEdit,
@@ -80,6 +81,7 @@ export const sessionOps: ThreadFeature = {
       return { promoted: true };
     });
     endpoint.handle(SessionOps.compact, async (params) => {
+      requireUsableModel(host);
       const { instructions } = (params ?? {}) as { instructions?: string };
       return await host.session().compact(instructions);
     });
@@ -89,6 +91,7 @@ export const sessionOps: ThreadFeature = {
     });
     endpoint.handle(SessionOps.navigate, async (params) => {
       const { entryId, summarize, instructions } = params as NavigateRequest;
+      if (summarize === true) requireUsableModel(host);
       const session = host.session();
       requireEntry(session, entryId);
       const result = await session.navigateTree(entryId, {
@@ -114,7 +117,7 @@ export const sessionOps: ThreadFeature = {
     endpoint.handle(SessionOps.bash, (params) =>
       bash(host, params as { command: string; excludeFromContext?: boolean }),
     );
-    endpoint.handle(SessionOps.facts, () => facts(host.session()));
+    endpoint.handle(SessionOps.facts, () => facts(host));
     endpoint.handle(SessionOps.title, async (params) => {
       const { context } = params as { context: string };
       return { title: (await generateTitle(host, context)) ?? null };
@@ -298,10 +301,12 @@ async function bash(host: ThreadHostContext, params: { command: string; excludeF
   return result;
 }
 
-function facts(session: AgentSession): SessionFacts {
+function facts(host: ThreadHostContext): SessionFacts {
+  const session = host.session();
   const stats = session.getSessionStats();
-  const context = contextUsage(session);
-  const model = session.model;
+  const blocked = isModelBlocked(host);
+  const context = blocked ? undefined : contextUsage(session);
+  const model = blocked ? undefined : session.model;
   return {
     sessionId: session.sessionId,
     sessionFile: session.sessionFile ?? null,
@@ -341,6 +346,7 @@ function smallModel<M extends { id: string }>(models: readonly M[]): M | undefin
 
 /** Generates a title unless none may be generated (no credentials, a faux script without titles) or time runs out. */
 async function generateTitle(host: ThreadHostContext, context: string): Promise<string | undefined> {
+  if (isModelBlocked(host)) return undefined;
   const session = host.session();
   const sessionId = session.sessionId;
   const choice = host.init.model;

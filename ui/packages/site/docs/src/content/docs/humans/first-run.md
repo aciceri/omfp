@@ -39,8 +39,9 @@ it only for servers that do not require authentication. Do not put keys in the i
 
 Restart the daemon after changing model declarations (running workers keep their catalog), then choose
 `local-example/example-model` in the picker. Scripts can pass the same string as `threads.create { model }`.
-Listing a model does not check endpoint reachability. If you remove a model, check the selected model before
-prompting an existing thread: a thread whose saved choice is no longer available may use the daemon's default.
+Listing a model does not check endpoint reachability. If an existing thread cannot restore a saved model declared
+in the user init, it refuses prompts instead of using the daemon's default. Restore the provider and restart the
+daemon, or explicitly select another model in that thread.
 
 Workspace init files may select models, not register providers; omfp does not read Pi's `models.json`. Built-in
 provider IDs cannot be replaced. HTTP is allowed only on loopback **of the daemon**. The endpoint receives

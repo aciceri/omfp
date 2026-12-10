@@ -13,7 +13,8 @@ export interface ModelProviderDefinition {
 
 let builtinIds: ReadonlySet<string> | undefined;
 
-function isBuiltin(id: string): boolean {
+/** Can this provider come from the bundled catalog without an operator declaration? */
+export function isBuiltinModelProvider(id: string): boolean {
   // The static catalog omits dynamic providers; google-ai-ultra needs an app-supplied client.
   builtinIds ??= new Set([
     ...getBuiltinProviders(),
@@ -87,7 +88,7 @@ export function checkModelProvider(id: string, definition: ModelProviderDefiniti
     );
   }
   const label = `models.defineProvider(${id})`;
-  if (isBuiltin(id)) throw new TypeError(`${label}: cannot redefine a built-in provider`);
+  if (isBuiltinModelProvider(id)) throw new TypeError(`${label}: cannot redefine a built-in provider`);
   const { baseUrl, apiKeyEnv, models } = fields(definition, ["baseUrl", "apiKeyEnv", "models"], label);
   const url = baseUrlOf(baseUrl, label);
   if (apiKeyEnv !== undefined && (typeof apiKeyEnv !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(apiKeyEnv))) {

@@ -66,78 +66,14 @@ The `layout` part provides the `omfp:views` and `omfp:areas` widget modules for 
 of `widgets`. A slot set to `false` draws nothing. An init that uses one of these references without the flavor
 can load `layoutPlugin` or declare its own widget under that name. The core still provides the threads column.
 
-## Experimental Claude live voice
+The live panel opens maximized in the chat pane. The dock button shrinks it below the written thread without
+ending the call; use the same button to expand it again. The panel docks automatically while the thread needs
+an approval or another answer. The transcript separates what you said from the spoken
+answers. The voice speaks for the thread. It can answer stable public facts directly; requests to verify something
+or use tools go through the thread's usual tools and approvals.
 
-In the **user** init, pass the `claude` options to the flavor to use Claude Dictate and Read Aloud instead of Codex
-Realtime. This is a local spike against undocumented endpoints; the normal live backend stays the default.
-
-```ts
-ctx.plugin(flavor, {
-  live: {
-    claude: {
-      binary: "/path/to/google-chrome",
-      orgId: "<Claude organization UUID>",
-    },
-  },
-});
-```
-
-Run `:claude-login` and sign in normally in the separate Chrome window. Once signed in, start voice from the
-usual mic button. Chrome opens only for login; Dictate and Read Aloud connect directly from the daemon. The login
-helper imports only the Claude session cookies for these endpoints, never challenge cookies or model-provider
-credentials. Durable cookies are cached in a private local file in the flavor's data directory; session-only cookies
-are kept in memory. If the cache expires, run `:claude-login` again. A rejected or challenged connection is reported
-as an error, not retried through Chrome. Each Dictate stream generates a new conversation UUID without making a
-separate conversation creation request. Dictate can signal a possible segment end, but a quiet-audio fallback can
-close the stream without that hint once text has appeared.
-It defaults to 1,000 ms of quiet audio; `live.claude.silenceMs` can override it within 400–2,000 ms. Shorter waits can
-split speech at natural pauses. `:live-finish` ends the current dictation without ending the session. Read Aloud
-receives short spoken replies, not the complete written agent response. This spike uses Italian recognition and synthesis.
-
-### Claude voice routing
-
-Claude voice always uses the fast router. It creates a disposable pi thread with no tools for each
-routing request, using the selected thread's model and omfp login. No separate text provider key is needed, and
-an unavailable model fails instead of sending dictation to a different provider. The
-helper receives final dictation and context from the thread's voice conversation, not partial audio or the main
-thread's written history. Reopening the microphone in the same thread restores the finalized voice transcript
-and recent context without replaying it. Stopping or archiving the thread keeps that history; a deletion observed
-while Claude voice is loaded removes it. A delegation sends the current request and its recent voice context in
-one prompt, with the past conversation marked as reference data. The call can prepare one unused helper in advance;
-each helper still receives at most one prompt and is removed after use. Direct
-answers can start speaking sentence by sentence on one Read Aloud stream, without starting a turn in the main thread.
-The router can open that stream while it is thinking; it sends no text until a reply is ready to speak.
-
-The router composes brief acknowledgements in the listener's language. The main thread keeps its normal tools and
-approvals. For a request delegated during the call the complete reply stays written, and the router can give a brief
-spoken summary when an outcome is available.
-New input takes priority over that summary. Microphone sound without recognized words can delay the summary until
-quiet returns, rather than discarding it. The router also remembers the outcome for follow-up questions. Ask where
-things stand while work is running, or give a correction to steer that work. If the thread is already idle
-when the correction arrives, it is rejected instead of starting a new turn. Talking during playback cuts the spoken
-reply without stopping already admitted work. The window can carry a short buffered prefix into the next dictation so
-the first syllables are not lost. Detection relies on browser echo cancellation; real-device behavior varies. The
-window can interrupt on a brief, clear voiced onset, but still requires several independent voiced frames rather
-than an isolated loud peak. Other voices and music can still trigger it. For diagnosis, set
-`globalThis.__omfpClaudeVoiceDiagnostics = true` in the window’s developer console. It logs only interruption
-stages, not microphone audio or transcripts. To check a microphone and speaker combination, try a single clap
-and a short word separately during playback. Check that the clap leaves playback running, the word cuts it promptly,
-its beginning appears in dictation, and any already delegated work keeps running.
-
-The Claude voice panel opens maximized within the chat pane and hides the text composer without
-clearing its draft. The scrollable voice transcript distinguishes user and assistant turns and puts the spectrum
-below the text. The played portion is estimated from browser audio timing and freezes if interrupted. Use the split
-toggle to see the written thread. The panel distinguishes an active lookup from work delegated to the thread.
-The owner window plays quiet local cues when dictation becomes ready and when a lookup starts or a request is accepted.
-
-For current public facts, the voice router prefers a quick hosted web search using an available Anthropic login.
-A short grounded answer from that provider is spoken without invoking the router model again. The main thread's
-search behavior is unchanged. The voice router can try a better query or hand off a deeper investigation on a follow-up.
-
-For a single direct lookup that returns snippets instead of asking another model to search, import
-`braveVoiceSearch` from `@omfp/flavor` and set `router: { search: braveVoiceSearch(() => process.env.BRAVE_SEARCH_API_KEY ?? "") }`.
-This requires a Brave Search API key in the daemon's environment. A custom `search(query, signal): Promise<string>`
-also works. The router treats its result as untrusted data and may answer from it, but not delegate based on it.
+While your live call is running, the mic button, `:live`, and `:mute` mute or unmute the microphone without closing
+the call. Use **End** or Escape with the live panel focused to hang up. `:voice <name>` sets the voice of new calls.
 
 ## Changing a flavor widget
 

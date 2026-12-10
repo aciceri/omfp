@@ -142,7 +142,7 @@ describe("Spectrum", () => {
 
 describe("LivePanel", () => {
   // spec: UI-182, UI-187
-  test("title on the border, spectrum, the latest line per role, then the status line with its key chips", () => {
+  test("title on the border, transcript, spectrum, then the status line with its key chips", () => {
     render(
       <LivePanel
         title="Live voice"
@@ -150,8 +150,8 @@ describe("LivePanel", () => {
         statusLabel="listening"
         spectrum={<div data-testid="bars" />}
         lines={[
-          { role: "user", text: "Ciao, mi senti?" },
-          { role: "assistant", text: "Sì." },
+          { role: "user", turn: 1, text: "Ciao, mi senti?", final: true },
+          { role: "assistant", turn: 1, text: "Sì.", final: true },
         ]}
         hints={[
           { keys: "spc", label: "mute" },
@@ -179,7 +179,7 @@ describe("LivePanel", () => {
         title="Live voice"
         status="error"
         statusLabel="error"
-        lines={[{ role: "user", text: "hidden" }]}
+        lines={[{ role: "user", turn: 1, text: "hidden", final: true }]}
         message="live voice needs an `openai-codex` login in omp"
         note="ended"
         actions={<button type="button">Dismiss</button>}

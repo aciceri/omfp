@@ -1,10 +1,9 @@
 /**
  * Live voice in the chat (UI-180..UI-186), as a composer part (`omfp.composer`): the composer's mic button and the live
- * panel above the composer — the spectrum, the voice transcript and the status line
- * (`● listening · spc mute · esc end`), whose keys work only while the panel has the focus, and its Mute and End
- * buttons for touch screens without keys. The owner window's panel replaces its composer (UI-1078, UI-1309).
- * Claude's panel can fill the chat or share it with the thread, shows its full retained transcript (UI-1311),
- * shades its local playback estimate (UI-1312), and marks its active lookup or delegation (UI-1308).
+ * panel: the voice transcript, compact spectrum and status line (`● listening · spc mute · esc end`),
+ * with Mute and End buttons for touch screens. The owner's panel replaces the composer, filling the chat
+ * or docking below the written thread (UI-1078, UI-1316, UI-1317).
+ * During a running call, the :live command toggles the microphone just like the panel's mic (UI-1315).
  * The draft thread's mic makes the thread and starts its call
  * at once (UI-023). This window's call lives in
  * the {@link LiveClient}.
@@ -16,6 +15,7 @@ import {
   type ComposerPartProps,
   DRAFT_THREAD,
   type DraftPartProps,
+  isDialog,
   keyLabel,
   type OmfpHost,
   reportError,
@@ -48,17 +48,7 @@ function useFollow(live: LiveClient, threadId: string): void {
 }
 
 /** The live panel of thread `threadId`; nothing while no call runs and no failure shows. */
-function LiveVoicePanel({
-  live,
-  threadId,
-  state,
-  backend,
-  host,
-}: ComposerPartProps & {
-  live: LiveClient;
-  backend: "claude" | "codex";
-  host: OmfpHost;
-}) {
+function LiveVoicePanel({ live, threadId, state }: ComposerPartProps & { live: LiveClient }) {
   useFollow(live, threadId);
   const snapshot = useLive(live);
   const view = livePanelView(
@@ -71,12 +61,23 @@ function LiveVoicePanel({
   );
   const panelRef = useRef<HTMLElement>(null);
   const own = view.kind === "own";
-  // The panel takes the focus when this window's call starts, so Space and Esc reach it (UI-182).
+  const needsInput = own && state.interactions.some(isDialog);
+  const wasWaiting = useRef(false);
   useEffect(() => {
-    if (own) {
-      panelRef.current?.focus();
-    }
-  }, [own]);
+    const resume = wasWaiting.current;
+    wasWaiting.current = needsInput;
+    if (!own || needsInput) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const { activeElement, body } = panel.ownerDocument;
+    // Maximizing hides these written controls. Keep the focus if the panel stays docked
+    // or if the user moved to a control outside the hidden part of this chat.
+    const hiddenByMaximize =
+      panel.dataset.size === "maximized" &&
+      activeElement?.closest(".omfp-chat") === panel.closest(".omfp-chat") &&
+      activeElement?.closest(".omfp-transcript-frame, .omfp-transcript__search") != null;
+    if (!resume || activeElement === body || hiddenByMaximize) panel.focus();
+  }, [own, needsInput]);
   if (view.kind === "none") {
     return null;
   }
@@ -133,9 +134,7 @@ function LiveVoicePanel({
         {...common}
         status={view.status}
         statusLabel={text.status[view.status]}
-        activity={backend === "claude" && <VoiceActivity kind={view.activity} />}
         lines={view.lines}
-        scrollTranscript={backend === "claude"}
         note={view.behind ? `${text.elsewhere(view.client)} · ${text.behind}` : text.elsewhere(view.client)}
         actions={
           <Button
@@ -155,22 +154,28 @@ function LiveVoicePanel({
     { keys: keyLabel("Space"), label: view.muted ? text.hint.unmute : text.hint.mute },
     { keys: keyLabel("Escape"), label: text.hint.end },
   ];
-  const Panel = backend === "claude" ? ClaudeCallPanel : LivePanel;
   return (
     <>
-      <ToggleCommand run={() => live.endThread(threadId)} />
-      <Panel
+      <ToggleCommand
+        starting={snapshot.local.kind === "starting"}
+        run={() => {
+          // Read the current state: the command may run again before the panel re-renders.
+          const local = live.getSnapshot().local;
+          if (local.kind === "running" && local.threadId === threadId) live.toggleMute();
+          else if (local.kind === "starting" && local.threadId === threadId) live.end();
+        }}
+      />
+      <OwnedLivePanel
         key={threadId}
         {...common}
+        needsInput={needsInput}
         status={view.status}
         statusLabel={text.status[view.status]}
-        activity={backend === "claude" && <VoiceActivity kind={view.activity} />}
         spectrum={
           <Spectrum source={live.source()} status={view.status} label={text.level} onLevels={live.noteLevels} />
         }
         lines={view.lines}
-        playback={backend === "claude" ? snapshot.playback : undefined}
-        note={view.behind ? text.behind : undefined}
+        note={needsInput ? text.needsInput : view.behind ? text.behind : undefined}
         hints={hints}
         data-muted={view.muted}
         actions={
@@ -184,15 +189,6 @@ function LiveVoicePanel({
               data-testid="live-mute"
               onPress={() => live.toggleMute()}
             />
-            {backend === "claude" && (
-              <IconButton
-                label={text.finish}
-                icon={<Icon name="arrow-up" />}
-                isDisabled={!live.canFinish}
-                data-testid="live-finish"
-                onPress={() => void live.finish()?.catch((error: unknown) => reportError(host, error))}
-              />
-            )}
             <Button
               variant="danger"
               size="sm"
@@ -210,19 +206,22 @@ function LiveVoicePanel({
 }
 
 /** This state belongs to the mounted own-call panel, not the session or the media adapter. */
-function ClaudeCallPanel({ actions, ...props }: LivePanelProps) {
-  const [split, setSplit] = useState(false);
+function OwnedLivePanel({ actions, needsInput, ...props }: LivePanelProps & { needsInput: boolean }) {
+  const [docked, setDocked] = useState(false);
+  // Approvals and questions are part of the written transcript, which maximized mode hides (UI-1318).
+  const showDocked = docked || needsInput;
   return (
     <LivePanel
       {...props}
-      data-size={split ? "split" : "maximized"}
-      scrollTranscript
+      data-size={showDocked ? "docked" : "maximized"}
+      data-pending-input={needsInput || undefined}
       actions={
         <>
           <IconButton
-            label={split ? text.maximizePanel : text.splitPanel}
-            icon={<Icon name={split ? "arrow-up" : "fold-vertical"} />}
-            onPress={() => setSplit((previous) => !previous)}
+            label={showDocked ? text.maximizePanel : text.dockPanel}
+            icon={<Icon name={showDocked ? "arrow-up" : "fold-vertical"} />}
+            isDisabled={needsInput}
+            onPress={() => setDocked((previous) => !previous)}
           />
           {actions}
         </>
@@ -231,29 +230,15 @@ function ClaudeCallPanel({ actions, ...props }: LivePanelProps) {
   );
 }
 
-/** Claude's activity is independent of audio phase: do not replace the status that drives the spectrum. */
-function VoiceActivity({ kind }: { kind: "search" | "delegation" | undefined }) {
-  return (
-    <span className="omfp-live__activity" data-activity={kind} role="status" aria-label={text.activityLabel}>
-      {kind !== undefined && (
-        <>
-          <Icon name={kind === "search" ? "search" : "git-fork"} />
-          {text.activity[kind]}
-        </>
-      )}
-    </span>
-  );
-}
-
 /** `:live` (`live.toggle`). */
-function ToggleCommand({ run }: { run: () => void }) {
-  useCommand({ id: "live.toggle", title: text.toggle, aliases: ["live"], run });
+function ToggleCommand({ run, starting }: { run: () => void; starting: boolean }) {
+  useCommand({ id: "live.toggle", title: starting ? text.cancelStart : text.muteCommand, aliases: ["live"], run });
   return null;
 }
 
 /**
- * The composer's mic button (UI-180): starts a call, ends the running one, or says why it cannot start. It registers
- * `:live` (`live.toggle`), which does the same from the keyboard, the Commands sheet and `/live`.
+ * The composer's mic button (UI-180): starts a call, ends a call in another window, or says why it cannot start.
+ * While the owner panel replaces this composer, the panel provides `:live` itself.
  */
 function MicButton({ live, threadId }: { live: LiveClient; threadId: string }) {
   useFollow(live, threadId);
@@ -324,7 +309,12 @@ function MicIconButton({
       onStart();
     }
   };
-  useCommand({ id: "live.toggle", title: text.toggle, aliases: ["live"], run: toggle });
+  useCommand({
+    id: "live.toggle",
+    title: button.kind === "end" ? text.end : text.start,
+    aliases: ["live"],
+    run: toggle,
+  });
   if (button.kind === "end") {
     return (
       <IconButton
@@ -360,17 +350,17 @@ function MicIconButton({
 }
 
 /** The live voice's composer part over `live`: the panel, the mics, and the composer it holds while talking. */
-export function livePart(live: LiveClient, host: OmfpHost, backend: "claude" | "codex"): ComposerPart {
+export function livePart(live: LiveClient, host: OmfpHost): ComposerPart {
   return {
     id: "live",
     // Made once per window module load: the components stay the same for the window's life.
     // biome-ignore lint/correctness/noComponentHookFactories: one call per window, over its one client
-    Panel: (props: ComposerPartProps) => <LiveVoicePanel {...props} live={live} backend={backend} host={host} />,
+    Panel: (props: ComposerPartProps) => <LiveVoicePanel {...props} live={live} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above
     Button: ({ threadId }: ComposerPartProps) => <MicButton live={live} threadId={threadId} />,
     // biome-ignore lint/correctness/noComponentHookFactories: as above
     DraftButton: (props: DraftPartProps) => <DraftMicButton live={live} host={host} {...props} />,
-    // The host keeps the draft while the local panel replaces its composer (UI-1078, UI-1309).
+    // The host keeps the draft while the local panel replaces its composer (UI-1078, UI-1316).
     holds: (threadId) => {
       const local = live.getSnapshot().local;
       return (local.kind === "starting" || local.kind === "running") && local.threadId === threadId;

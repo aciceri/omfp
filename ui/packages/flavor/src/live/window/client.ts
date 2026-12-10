@@ -1,32 +1,28 @@
 /**
- * Live voice in the window (UI-180..UI-188, UI-1300): {@link LiveClient} holds this window's one call over a media
+ * Live voice in the window (UI-180..UI-188): {@link LiveClient} holds this window's one call over a media
  * adapter and the live voice of the threads the window shows, as the plugin reports it
  * (`live.state`, then the `live` signal of each change). The window sends `live.stop` when its peer fails or closes,
  * on the end key, on a thread switch and on unload. The plugin's methods are user-host methods (`user.call`).
  */
 
 import { callUser, DRAFT_THREAD, daemonMessage, type OmfpHost, onThreadSignal, SELECTED_THREAD } from "omfp/sdk";
-import type { LiveSession, LiveThread } from "../types.ts";
-import { type LiveLink, type LiveMedia, LiveOpenError, type LivePlaybackProgress } from "./media.ts";
+import type { LiveThread } from "../types.ts";
+import { type LiveLink, type LiveMedia, LiveOpenError } from "./media.ts";
 import { LIVE_SIGNAL } from "./names.ts";
 import { type Levels, SILENT_SOURCE, type SpectrumSource } from "./spectrum.tsx";
 import { text } from "./strings.ts";
-import { IDLE, type LiveSupport, type LocalLive, liveAvailable, NO_LIVE } from "./vm.ts";
+import { IDLE, type LiveSupport, type LocalLive, NO_LIVE } from "./vm.ts";
 
 /** The remote voice counts as speaking above this RMS … */
 const SPEAKING_LEVEL = 0.015;
 /** … and for this long after (UI-184). */
 const SPEAKING_HOLD_MS = 350;
-/** Keep recent assistant timings in this call only; Claude retains at most 64 finalized transcript lines. */
-const MAX_PLAYBACK_TURNS = 64;
 
 /** This window's call, the errors the user dismissed and the threads' live voice, by thread. */
 export interface LiveSnapshot {
   readonly local: LocalLive;
   readonly dismissed: Readonly<Record<string, string>>;
   readonly threads: ReadonlyMap<string, LiveThread>;
-  /** Local-only progress for the owner window's current call, keyed by assistant LiveLine.turn (UI-1312). */
-  readonly playback?: Readonly<Record<string, LivePlaybackProgress>>;
 }
 
 /** A thread {@link LiveClient.start} makes once the window holds what the call needs: the draft thread's (UI-023). */
@@ -174,7 +170,7 @@ export class LiveClient {
    */
   async start(target: LiveTarget): Promise<void> {
     const support = this.#media.support();
-    if (!liveAvailable(support)) {
+    if (support !== "webrtc") {
       this.#failed(target, text[support]);
       return;
     }
@@ -198,9 +194,6 @@ export class LiveClient {
           signal: abort.signal,
           onReady: () => this.#ready(link),
           onError: (error) => this.#mediaError(link, error),
-          onPlayback: (turn, progress) => {
-            if (link && this.#link === link && !abort.signal.aborted) this.#setPlayback(turn, progress);
-          },
         });
       } catch (error) {
         if (this.#snapshot.local === starting) {
@@ -374,22 +367,6 @@ export class LiveClient {
     });
   }
 
-  get canFinish(): boolean {
-    const local = this.#snapshot.local;
-    return (
-      this.#link?.finish !== undefined &&
-      local.kind === "running" &&
-      local.connected &&
-      !local.muted &&
-      this.#ownSession(local.threadId)?.phase === "listening"
-    );
-  }
-
-  /** Finishes the current utterance, not the call. */
-  finish(): Promise<void> | undefined {
-    return this.canFinish ? this.#link?.finish?.() : undefined;
-  }
-
   /**
    * The levels the spectrum read (every frame, or four times a second below motion `full`): `speaking` while the
    * remote voice is audible (UI-184; the voice reports no `speaking` phase).
@@ -452,10 +429,6 @@ export class LiveClient {
     this.#link = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
-    if (this.#snapshot.playback !== undefined) {
-      const { playback: _, ...snapshot } = this.#snapshot;
-      this.#snapshot = snapshot;
-    }
     for (const release of this.#release) {
       release();
     }
@@ -472,29 +445,19 @@ export class LiveClient {
     });
   }
 
-  #ownSession(threadId: string): LiveSession | undefined {
-    const session = this.thread(threadId).session;
-    const connection = this.#host.frames.getSnapshot().connection;
-    return session !== null && connection.kind === "connected" && session.owner.window === connection.hello.connection
-      ? session
-      : undefined;
-  }
-
   /** Closes the call once the thread's live voice shows it ended (its end, another owner). */
   #check(): void {
     const local = this.#snapshot.local;
     if (local.kind !== "running") {
       return;
     }
-    const session = this.#ownSession(local.threadId);
-    if (session !== undefined) {
+    const session = this.thread(local.threadId).session;
+    const connection = this.#host.frames.getSnapshot().connection;
+    if (session !== null && connection.kind === "connected" && session.owner.window === connection.hello.connection) {
       this.#seen = true;
-      this.#link?.setSession?.(session);
     } else if (this.#seen) {
       this.#close();
       this.#set(IDLE);
-    } else {
-      this.#link?.setSession?.(null);
     }
   }
 
@@ -522,22 +485,6 @@ export class LiveClient {
     ) {
       this.#set({ kind: "failed", threadId: local.threadId, message: daemonMessage(error) });
     }
-  }
-
-  #setPlayback(turn: number, progress: LivePlaybackProgress): void {
-    const previous = this.#snapshot.playback?.[turn];
-    if (
-      previous?.state === progress.state &&
-      previous.elapsedMs === progress.elapsedMs &&
-      previous.totalMs === progress.totalMs
-    ) {
-      return;
-    }
-    const playback: Record<string, LivePlaybackProgress> = { ...this.#snapshot.playback, [turn]: progress };
-    const turns = Object.keys(playback);
-    if (turns.length > MAX_PLAYBACK_TURNS && turns[0] !== undefined) delete playback[turns[0]];
-    this.#snapshot = { ...this.#snapshot, playback };
-    this.#emit();
   }
 
   #setThread(threadId: string, live: LiveThread): void {

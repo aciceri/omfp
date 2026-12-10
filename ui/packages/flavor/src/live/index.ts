@@ -26,7 +26,6 @@ import { fileURLToPath } from "node:url";
 import { type Context, type FollowedThreadHandle, RpcFailure } from "@omfp/daemon/workspace";
 import type { Empty } from "@omfp/protocol";
 import { LiveCall, liveErrorMessage, NO_CODEX_LOGIN } from "./call.ts";
-import { type ClaudeLiveOptions, claudeLive } from "./claude.ts";
 import { liveIdentity, liveInstructions, windowContext } from "./context.ts";
 import {
   DEFAULT_LIVE_TIMEOUTS,
@@ -40,8 +39,6 @@ import { LIVE_SIGNAL, LIVE_VOICES, type LiveVoice } from "./window/names.ts";
 
 /** What `live` takes. */
 export interface LiveOptions {
-  /** Opt-in Claude Dictate and Read Aloud spike; replaces the realtime backend in this profile. */
-  claude?: ClaudeLiveOptions;
   /** The realtime voice of the calls (one of {@link LIVE_VOICES}); default `sol`. */
   voice?: LiveVoice;
   /** A stand-in realtime endpoint instead of Codex; default `OMFP_LIVE_ENDPOINT`'s, else Codex. */
@@ -74,10 +71,6 @@ function threadParams(method: string, params: unknown): { threadId: string; [key
 }
 
 export function live(ctx: Context, options: LiveOptions = {}): void {
-  if (options.claude) {
-    claudeLive(ctx, options.claude);
-    return;
-  }
   let voice = options.voice === undefined ? DEFAULT_VOICE : voiceOf(options.voice, "live");
   const endpoint = options.endpoint ?? environmentEndpoint();
   const timeouts: LiveTimeouts = { ...DEFAULT_LIVE_TIMEOUTS, ...options.timeouts };

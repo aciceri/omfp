@@ -7,6 +7,16 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+
+- Updated Pi to 1.9.0. Codemode scripts can look up tool signatures with `api()`, and Pi uses a shorter tool
+  description by default. The update also brings provider retry, context compaction and repeated OAuth sign-in fixes.
+  Google AI Ultra sign-in is not enabled: it needs an OAuth client approved for omfp.
+  Custom OpenRouter image models using chat completions now need `openrouter-chat-images` instead of
+  `openrouter-images` in Pi model definitions; `openrouter-images` now targets the dedicated images endpoint.
+- MCP servers using the stateless 2026-07-28 protocol can connect, report their tool count and reconnect after a
+  connection drops. Existing MCP servers can still use their original protocol.
+
 ### Fixed
 
 - Claude live playback can stop sooner on a brief voiced onset while still ignoring isolated loud transients.

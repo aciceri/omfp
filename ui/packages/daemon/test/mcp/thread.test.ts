@@ -91,7 +91,7 @@ async function started(): Promise<{ session: AgentSession; kernel: Endpoint; tra
   return { session: created, kernel, transcript };
 }
 
-// spec: DMN-1091, DMN-1340
+// spec: DMN-1091, DMN-1650
 test("the agent calls a tool of the workspace's server and the host reports the server connected", async () => {
   writeMcpConfig(sandbox.root, { fixture: FIXTURE, off: { command: "true", enabled: false } });
   const { session, kernel, transcript } = await started();
@@ -109,6 +109,93 @@ test("the agent calls a tool of the workspace's server and the host reports the 
   } satisfies ThreadMcpState);
 });
 
+// spec: DMN-1650
+test.each([["2026-07-28"], ["auto"]] as const)(
+  "reports a stateless HTTP server connected in %s mode",
+  async (protocol) => {
+    const methods: string[] = [];
+    const discovering = Promise.withResolvers<void>();
+    const replyToDiscover = Promise.withResolvers<void>();
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        if (request.method !== "POST") return new Response(null, { status: 405 });
+        const message = (await request.json()) as {
+          id: number;
+          method: string;
+          params?: { arguments?: { text?: string } };
+        };
+        methods.push(message.method);
+        const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
+        const reject = (reason: string) =>
+          Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: reason } });
+        if (message.method === "initialize") return reject("use server/discover instead");
+        if (
+          request.headers.get("mcp-method") !== message.method ||
+          request.headers.get("mcp-protocol-version") !== "2026-07-28"
+        ) {
+          return reject("missing stateless headers");
+        }
+        if (message.method === "server/discover") {
+          discovering.resolve();
+          await replyToDiscover.promise;
+          return reply({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+        }
+        if (message.method === "tools/list") {
+          return reply({
+            tools: [
+              {
+                name: "echo",
+                inputSchema: {
+                  type: "object",
+                  properties: { text: { type: "string", "x-mcp-header": "Text" } },
+                  required: ["text"],
+                },
+              },
+              { name: "fail", inputSchema: { type: "object", properties: {} } },
+            ],
+          });
+        }
+        if (message.method === "tools/call") {
+          const text = message.params?.arguments?.text;
+          if (
+            request.headers.get("mcp-name") !== "echo" ||
+            text === undefined ||
+            request.headers.get("mcp-param-text") !== text
+          ) {
+            return reject("missing tool headers");
+          }
+          return reply({ content: [{ type: "text", text: `echo: ${text}` }] });
+        }
+        return reject(`method not found: ${message.method}`);
+      },
+    });
+    try {
+      writeMcpConfig(sandbox.root, { fixture: { url: `http://127.0.0.1:${server.port}/mcp`, protocol } });
+      const { session, kernel, transcript } = await started();
+      await within("the server to receive discovery", discovering.promise);
+      const duringDiscovery = await kernel.call(McpThreadMethods.servers, {});
+      replyToDiscover.resolve();
+
+      await session.prompt("Echo hi");
+
+      expect(methods).toEqual([
+        ...(protocol === "auto" ? ["initialize"] : []),
+        "server/discover",
+        "tools/list",
+        "tools/call",
+      ]);
+      expect(transcript()).toContain("toolResult: echo: hi");
+      expect(duringDiscovery).toEqual({ fixture: { state: "connecting" } });
+      expect(await kernel.call(McpThreadMethods.servers, {})).toEqual({ fixture: { state: "connected", tools: 2 } });
+    } finally {
+      replyToDiscover.resolve();
+      await server.stop(true);
+    }
+  },
+);
+
 // spec: DMN-1093
 test("reconnecting a server connects it again in the running session; an unknown one is not_found", async () => {
   writeMcpConfig(sandbox.root, { fixture: FIXTURE });
@@ -124,7 +211,7 @@ test("reconnecting a server connects it again in the running session; an unknown
   expect(await kernel.call(McpThreadMethods.reconnect, {})).toEqual({ fixture: { state: "connected", tools: 2 } });
 });
 
-// spec: DMN-1340
+// spec: DMN-1650
 test("a server that cannot start is reported failed with its error and its stderr", async () => {
   writeMcpConfig(sandbox.root, {
     broken: { command: process.execPath, args: ["-e", "process.exit(3)"] },
@@ -139,7 +226,7 @@ test("a server that cannot start is reported failed with its error and its stder
   expect(states.crash?.error).toContain("fixture: BOOM_TOKEN is not set");
 });
 
-// spec: DMN-1340
+// spec: DMN-1650
 test("a server the session started is connecting until it answers, never configured", async () => {
   writeMcpConfig(sandbox.root, {
     silent: { ...FIXTURE, env: { FIXTURE_MODE: "silent" } },
@@ -150,24 +237,28 @@ test("a server the session started is connecting until it answers, never configu
   expect(await kernel.call(McpThreadMethods.servers, {})).toEqual({ silent: { state: "connecting" } });
 });
 
-// spec: DMN-1340
-test("a server whose connection closes is reported failed, not configured", async () => {
-  writeMcpConfig(sandbox.root, { drop: { ...FIXTURE, env: { FIXTURE_MODE: "drop" } } });
-  const { kernel } = await started();
+// spec: DMN-1650, DMN-1651
+test.each([["auto"], ["2026-07-28"]] as const)(
+  "reconnects a server after its %s connection drops",
+  async (protocol) => {
+    writeMcpConfig(sandbox.root, { fixture: { ...planned(["drop", "ok"]), protocol } });
+    const { kernel } = await started();
 
-  const closed = async () => {
-    for (;;) {
-      const states = (await kernel.call(McpThreadMethods.servers, {})) as ThreadMcpState;
-      if (states.drop?.state === "failed") return states.drop;
-      await Bun.sleep(10);
-    }
-  };
-  expect(await within("the server's connection to close", closed())).toMatchObject({
-    state: "failed",
-    tools: 2,
-    error: "the connection closed",
-  });
-});
+    expect(await reported(kernel, "fixture", (state) => state?.state === "failed")).toEqual({
+      state: "failed",
+      tools: 2,
+      error: "the connection closed",
+    });
+    expect(timer.delays()).toEqual([1_000]);
+    timer.fireNext();
+    expect(
+      await reported(kernel, "fixture", (state) => state?.state === "connected" && state.tools !== undefined, 0),
+    ).toEqual({
+      state: "connected",
+      tools: 2,
+    });
+  },
+);
 
 /** A server that runs the modes of `plan` (`fixture-server.ts`), one per start. */
 function planned(plan: string[]): Record<string, unknown> {
@@ -194,7 +285,7 @@ async function reported(
   return within(`${name} to be reported`, settled(), () => JSON.stringify({ last, delays: timer.delays() }));
 }
 
-// spec: DMN-1420, DMN-1421, DMN-1422, DMN-1424
+// spec: DMN-1651, DMN-1421, DMN-1422, DMN-1424
 test("a dropped server is reconnected with growing waits, reported as it goes, and its tools work again", async () => {
   writeMcpConfig(sandbox.root, { fixture: { ...planned(["drop", "silent", "crash", "drop", "ok"]), timeout: 1 } });
   const { session, kernel, transcript } = await started();

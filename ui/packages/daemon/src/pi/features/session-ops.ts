@@ -6,8 +6,8 @@
  * DMN-1070), answered with pi's `AgentSession` and `SessionManager` (`features/threads.ts`, `features/titles.ts` in the
  * kernel). At start the host sends the thread's slash commands as a `commands` event.
  *
- * Titles use the thread's credentials, checked at each request (pi's `checkAuth`: the runtime's cached availability
- * is empty, it is never refreshed): a small model of the session's provider when one is in pi's catalog (`haiku`,
+ * Titles use the thread's credentials, checked at each request (pi's `checkAuth`, not the cached availability):
+ * a small model of the session's provider when one is in pi's catalog (`haiku`,
  * `mini`, `flash`, … in its id), else the session's own model; no title without credentials. A faux model (tests)
  * titles the same way only when its script says `titles: true` (its responses then answer the title requests too,
  * which carry the title instructions as their system prompt); other scripts never title, so a title never takes a
@@ -151,7 +151,7 @@ export function noteQueued(
 }
 
 /**
- * PRT-622: enqueue without input hooks or command/template expansion. In pinned pi 1.7.0, public `steer` runs
+ * PRT-622: enqueue without input hooks or command/template expansion. In pinned pi, public `steer` runs
  * those hooks and expands templates; the private `_queueSteer` appends to both queues synchronously before its
  * promise resolves. Keep this dependency in one place and fail closed if the primitive goes away.
  */
@@ -325,8 +325,8 @@ async function titleModel(host: ThreadHostContext): Promise<TitleModel | undefin
 
 /**
  * The model that titles a thread running `current`: a small model of its provider, else `current`; `undefined` when
- * the provider has no credentials. Asks pi's `checkAuth`: the runtime's availability snapshot (`hasConfiguredAuth`)
- * stays empty, as the daemon's runtimes never refresh it.
+ * the provider has no credentials. Asks pi's `checkAuth` so credential changes are visible without waiting for
+ * an availability snapshot refresh.
  */
 export async function titleModelFor(runtime: ModelRuntime, current: Model<Api>): Promise<Model<Api> | undefined> {
   if ((await runtime.checkAuth(current.provider)) === undefined) return undefined;

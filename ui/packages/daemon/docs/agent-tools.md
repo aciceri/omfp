@@ -142,6 +142,11 @@ Each subagent's result reaches you as a message when it ends, also after your tu
 end your turn rather than call `task_wait` (or `job_wait`) to stay busy. Open todo items waiting on running subagents
 or background jobs get no "continue working" reminder. Call `task_wait` only when your very next step needs a result.
 
+## Codemode discovery
+
+In a `codemode` script, `return await api("omfp_call")` shows the tool's signature without running the tool.
+See [Pi's discovery syntax](https://github.com/earendil-works/pi/blob/v1.9.0/packages/coding-agent/docs/codemode.md#find-tools).
+
 ## Threads without tools: `threads.create { tools }`
 
 `threads.create { workspace, prompt, tools }` limits the new thread's agent to the tools named, as the model sees them:

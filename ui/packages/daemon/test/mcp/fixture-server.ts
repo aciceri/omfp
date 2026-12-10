@@ -50,6 +50,9 @@ interface RpcRequest {
 function handle(request: RpcRequest): void {
   if (request.id === undefined) return;
   switch (request.method) {
+    case "server/discover":
+      answer(request.id, { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+      return;
     case "initialize":
       answer(request.id, {
         protocolVersion: request.params?.protocolVersion ?? "2025-06-18",

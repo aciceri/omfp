@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fauxProvider, type OAuthAuth, type Provider } from "@earendil-works/pi-ai";
 import type { ServerFrame } from "@omfp/protocol";
-import { extraProviders } from "../../src/pi/models.ts";
+import { createModelRuntime, extraProviders } from "../../src/pi/models.ts";
 import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
 
 const PROVIDER = "fake-oauth";
@@ -82,6 +82,20 @@ test("a fresh data dir has no credentials: providers list logins, no model is us
     models: expect.not.arrayContaining([expect.objectContaining({ provider: PROVIDER })]),
   });
   expect(existsSync(join(process.env.HOME ?? "", ".pi"))).toBe(false);
+});
+
+// spec: DMN-220, PRT-129
+test("Google AI Ultra does not offer a login with Pi's app-specific OAuth client", async () => {
+  const { providers } = resultOf(await socket.request("auth.providers", {})) as {
+    providers: { id: string }[];
+  };
+  expect(providers.map(({ id }) => id)).not.toContain("google-ai-ultra");
+  const runtime = await createModelRuntime(join(daemon.dataDir, "pi-agent"));
+  expect(runtime.getModels().some((model) => model.provider === "google-ai-ultra")).toBe(false);
+  expect(await socket.request("auth.login", { providerId: "google-ai-ultra" })).toMatchObject({
+    ok: false,
+    error: { code: "bad_request" },
+  });
 });
 
 // spec: DMN-220, DMN-221, DMN-223, DMN-290, DMN-236, PRT-130, PRT-131, PRT-133, DMN-940

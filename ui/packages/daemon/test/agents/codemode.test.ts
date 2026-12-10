@@ -62,11 +62,12 @@ test(
 
 // spec: AGT-413, PRT-454
 test(
-  "a codemode script calls omfp's own tools",
+  "a codemode script discovers and calls omfp's own tools",
   async () => {
     const a = await started({ "hello.txt": "hello from the workspace\n" });
     const thread = await newThread(a);
     const code = [
+      'text(await api("omfp_call"));',
       'const listed = JSON.parse(await tools.omfp_call({ method: "workspaces.list" }));',
       'const evaluated = await tools.omfp_eval({ code: "return 6 * 7" });',
       'const file = await tools.read({ path: "hello.txt" });',
@@ -74,6 +75,7 @@ test(
     ].join("\n");
     const result = await callTool(a, thread, "codemode", { code }, SCRIPT_MS);
     expect(result.text).toStartWith("Script completed");
+    expect(result.text).toContain("omfp_call(");
     expect(result.text).toContain('"workspaces":1');
     expect(result.text).toContain('"evaluated":"42"');
     expect(result.text).toContain("hello from the workspace");

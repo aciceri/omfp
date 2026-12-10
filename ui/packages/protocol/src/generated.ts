@@ -1209,7 +1209,7 @@ export type McpSource = {
   workspacePath?: string | null;
 };
 
-/** A server's state as the daemon knows it (PRT-433, DMN-1340). */
+/** A server's state as the daemon knows it (PRT-433, DMN-1650). */
 export type McpState =
   /** Configured and enabled, not tried: no thread, or the thread is not running. */
   | "configured"

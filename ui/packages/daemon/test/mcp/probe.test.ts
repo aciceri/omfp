@@ -15,7 +15,7 @@ interface RpcRequest {
   params?: { protocolVersion?: string };
 }
 
-/** A Streamable HTTP MCP server on loopback answering in JSON, with one tool, behind a static bearer token. */
+/** A legacy or stateless HTTP MCP server on loopback, with one tool, behind a static bearer token. */
 function httpServer(): ReturnType<typeof Bun.serve> {
   return Bun.serve({
     port: 0,
@@ -25,16 +25,19 @@ function httpServer(): ReturnType<typeof Bun.serve> {
       if (request.method !== "POST") return new Response(null, { status: 405 });
       const message = (await request.json()) as RpcRequest;
       if (message.id === undefined) return new Response(null, { status: 202 });
-      const result =
-        message.method === "initialize"
-          ? {
-              protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
-              capabilities: { tools: {} },
-              serverInfo: { name: "remote", version: "1.0.0" },
-            }
-          : message.method === "tools/list"
-            ? { tools: [{ name: "whoami", inputSchema: { type: "object", properties: {} } }] }
-            : undefined;
+      const stateless = new URL(request.url).pathname === "/stateless";
+      let result: unknown;
+      if (message.method === "initialize" && !stateless) {
+        result = {
+          protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo: { name: "remote", version: "1.0.0" },
+        };
+      } else if (message.method === "server/discover" && stateless) {
+        result = { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } };
+      } else if (message.method === "tools/list") {
+        result = { tools: [{ name: "whoami", inputSchema: { type: "object", properties: {} } }] };
+      }
       return Response.json(
         result === undefined
           ? { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "unknown method" } }
@@ -66,6 +69,11 @@ beforeAll(async () => {
     silent: { ...FIXTURE, env: { FIXTURE_MODE: "silent" } },
     missing: { command: join(daemon.dir, "no-such-program") },
     remote: { url: `http://127.0.0.1:${server.port}/mcp`, headers: { Authorization: "Bearer static" } },
+    stateless: {
+      url: `http://127.0.0.1:${server.port}/stateless`,
+      headers: { Authorization: "Bearer static" },
+      protocol: "2026-07-28",
+    },
     off: { command: "true", enabled: false },
   });
 });
@@ -91,7 +99,7 @@ function byName(listing: McpServers): Record<string, McpServer> {
   return Object.fromEntries(listing.servers.map((found) => [found.name, found]));
 }
 
-// spec: PRT-500, DMN-1341
+// spec: PRT-500, DMN-1652
 test("mcp.test starts every enabled server and reports its tools, or why it failed", async () => {
   const tested = await call<McpServers>("mcp.test", { workspaceId, timeoutSeconds: 2 });
 
@@ -106,6 +114,7 @@ test("mcp.test starts every enabled server and reports its tools, or why it fail
   });
   expect(servers.fixture?.error).toBeUndefined();
   expect(servers.remote).toMatchObject({ state: "connected", tested: true, tools: 1, toolNames: ["whoami"] });
+  expect(servers.stateless).toMatchObject({ state: "connected", tested: true, tools: 1, toolNames: ["whoami"] });
   // A stdio server's error ends with what it wrote to stderr.
   expect(servers.crash).toMatchObject({ state: "failed", tested: true });
   expect(servers.crash?.error).toContain("fixture: BOOM_TOKEN is not set");
@@ -119,7 +128,7 @@ test("mcp.test starts every enabled server and reports its tools, or why it fail
   expect(servers.off?.tested).toBeUndefined();
 }, 20_000);
 
-// spec: DMN-1341
+// spec: DMN-1652
 // spec-platform: linux
 test.skipIf(process.platform !== "linux")("a tested server's process is stopped once the test answered", async () => {
   rmSync(identityFile, { force: true });

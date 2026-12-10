@@ -1,5 +1,5 @@
 /**
- * pi's own MCP code that `@earendil-works/pi-coding-agent` (pinned 1.7.0) does not export: its config loader
+ * pi's own MCP code that `@earendil-works/pi-coding-agent` (pinned 1.9.0) does not export: its config loader
  * (`loadMcpConfig`: `<agentDir>/mcp.json`, then `<project>/.pi/mcp.json` when the project is trusted), its default
  * transports (stdio and Streamable HTTP, with `${VAR}` and `!command` values resolved), its server connection (connect,
  * reconnect, OAuth refresh, tool calls) and its OAuth credential store. They are imported by file URL next to the

@@ -79,7 +79,7 @@ interface ToolEventBase {
 }
 
 /**
- * The pi session events the reducer reads, as pi emits them (pi-coding-agent 1.7.0, `AgentSessionEvent`). The daemon
+ * The pi session events the reducer reads, as pi emits them (pi-coding-agent 1.9.0, `AgentSessionEvent`). The daemon
  * forwards no other kind (`agent_end`, `turn_*`, `entry_appended`, `session_info_changed`, `thinking_level_changed`,
  * `summarization_retry_*`, `bash_execution_update`); the reducer ignores any other kind it receives.
  */

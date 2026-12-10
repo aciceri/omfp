@@ -124,7 +124,7 @@ const signal = (what: string, match: (live: LiveThread) => boolean) =>
 const phase = (value: string) => (live: LiveThread) => live.session?.phase === value;
 const ended = (live: LiveThread) => live.session === null;
 
-// spec: DMN-100, DMN-101, DMN-102, DMN-105, DMN-946, DMN-947, DMN-118, DMN-1230, PRT-456, DMN-1225, DMN-1226, DMN-1654
+// spec: DMN-100, DMN-101, DMN-102, DMN-105, DMN-946, DMN-947, DMN-118, DMN-1230, PRT-456, DMN-1225, DMN-1226, DMN-1654, DMN-1655
 test("a window's offer is relayed, the voice's request reaches the thread and the agent's answer the voice", async () => {
   const connected = resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer-sdp" })) as {
     sdpAnswer: string;
@@ -137,7 +137,15 @@ test("a window's offer is relayed, the voice's request reaches the thread and th
   expect(connected.context[0]).toStartWith("Silent setup of this voice session");
   expect(connected.context.join("")).toContain("<about>");
   // The actual model is not used in this test: check the prompt sent to both realtime entry points.
-  const voiceBehavior = ["one assistant", "first person", "never announce a handoff", "verified progress"];
+  const voiceBehavior = [
+    "one assistant",
+    "first person",
+    "never announce a handoff",
+    "verified progress",
+    "Delegating to the thread adds latency",
+    "answer directly from memory",
+    "explicit request to look up or verify",
+  ];
   for (const phrase of voiceBehavior) expect(connected.context.join("")).toContain(phrase);
   for (const chunk of connected.context) expect(new TextEncoder().encode(chunk).length).toBeLessThanOrEqual(500);
   const update = await realtime.next("the session update", (message) => message.type === "session.update");

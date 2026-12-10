@@ -478,7 +478,7 @@ export function LivePanel({
         <p className="omfp-live__message" role="alert">
           {message}
         </p>
-      ) : lines !== undefined ? (
+      ) : lines && lines.length > 0 ? (
         <ScrollableTranscript>
           {lines.map(({ role, turn, text: value }) => (
             <article

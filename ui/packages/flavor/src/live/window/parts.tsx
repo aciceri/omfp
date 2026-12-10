@@ -15,6 +15,7 @@ import {
   type ComposerPartProps,
   DRAFT_THREAD,
   type DraftPartProps,
+  isDialog,
   keyLabel,
   type OmfpHost,
   reportError,
@@ -138,6 +139,7 @@ function LiveVoicePanel({ live, threadId, state }: ComposerPartProps & { live: L
       />
     );
   }
+  const needsInput = state.interactions.some(isDialog);
   const hints: LiveHint[] = [
     { keys: keyLabel("Space"), label: view.muted ? text.hint.unmute : text.hint.mute },
     { keys: keyLabel("Escape"), label: text.hint.end },
@@ -156,13 +158,14 @@ function LiveVoicePanel({ live, threadId, state }: ComposerPartProps & { live: L
       <OwnedLivePanel
         key={threadId}
         {...common}
+        needsInput={needsInput}
         status={view.status}
         statusLabel={text.status[view.status]}
         spectrum={
           <Spectrum source={live.source()} status={view.status} label={text.level} onLevels={live.noteLevels} />
         }
         lines={view.lines}
-        note={view.behind ? text.behind : undefined}
+        note={needsInput ? text.needsInput : view.behind ? text.behind : undefined}
         hints={hints}
         data-muted={view.muted}
         actions={
@@ -193,17 +196,20 @@ function LiveVoicePanel({ live, threadId, state }: ComposerPartProps & { live: L
 }
 
 /** This state belongs to the mounted own-call panel, not the session or the media adapter. */
-function OwnedLivePanel({ actions, ...props }: LivePanelProps) {
+function OwnedLivePanel({ actions, needsInput, ...props }: LivePanelProps & { needsInput: boolean }) {
   const [docked, setDocked] = useState(false);
+  // Approvals and questions are part of the written transcript, which maximized mode hides (UI-1318).
+  const showDocked = docked || needsInput;
   return (
     <LivePanel
       {...props}
-      data-size={docked ? "docked" : "maximized"}
+      data-size={showDocked ? "docked" : "maximized"}
       actions={
         <>
           <IconButton
-            label={docked ? text.maximizePanel : text.dockPanel}
-            icon={<Icon name={docked ? "arrow-up" : "fold-vertical"} />}
+            label={showDocked ? text.maximizePanel : text.dockPanel}
+            icon={<Icon name={showDocked ? "arrow-up" : "fold-vertical"} />}
+            isDisabled={needsInput}
             onPress={() => setDocked((previous) => !previous)}
           />
           {actions}

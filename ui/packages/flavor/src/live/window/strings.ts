@@ -9,6 +9,7 @@ export const text = {
   speaker: { user: "You", assistant: "Assistant" },
   dockPanel: "Dock voice panel",
   maximizePanel: "Maximize voice panel",
+  needsInput: "Awaiting input in the thread",
   status: {
     idle: "off",
     connecting: "connecting",

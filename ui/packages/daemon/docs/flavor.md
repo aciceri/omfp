@@ -67,9 +67,10 @@ of `widgets`. A slot set to `false` draws nothing. An init that uses one of thes
 can load `layoutPlugin` or declare its own widget under that name. The core still provides the threads column.
 
 The live panel opens maximized in the chat pane. The dock button shrinks it below the written thread without
-ending the call; use the same button to expand it again. The transcript separates what you said from the spoken
-answers. The voice speaks for the thread, and requests that need tools or current information go through the
-thread's usual tools and approvals.
+ending the call; use the same button to expand it again. The panel docks automatically while the thread needs
+an approval or another answer. The transcript separates what you said from the spoken
+answers. The voice speaks for the thread. It can answer stable public facts directly; requests to verify something
+or use tools go through the thread's usual tools and approvals.
 
 While your live call is running, the mic button, `:live`, and `:mute` mute or unmute the microphone without closing
 the call. Use **End** or Escape with the live panel focused to hang up. `:voice <name>` sets the voice of new calls.

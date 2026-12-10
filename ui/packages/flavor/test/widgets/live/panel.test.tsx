@@ -1,6 +1,7 @@
 /** L4: Codex Live's chat panel, exercised with a fake WebRTC adapter. */
 
 import { afterEach, expect, test } from "bun:test";
+import type { ThreadEvent } from "@omfp/core";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { callUser, SELECTED_THREAD } from "omfp/sdk";
@@ -82,6 +83,12 @@ function setup() {
     },
     completeSetup: () => act(async () => connecting.resolve({})),
     phase,
+    threadEvent: (event: ThreadEvent) =>
+      act(() => {
+        client.threadEvents("t1", event);
+        base.flush();
+      }),
+    responses: () => client.callsTo("interaction.respond").map((call) => call.params),
     finishStop: async () => {
       await act(async () => stop.resolve({}));
       state({ session: null, error: null });
@@ -158,6 +165,35 @@ test("opens maximized, docks to expose the written thread, and restores both siz
   }
 });
 
+// spec: UI-070, UI-1318
+test.each([false, true])("pending approval exposes the thread during a call (already docked: %s)", async (docked) => {
+  const ui = setup();
+  try {
+    await ui.toggleLive();
+    await ui.completeSetup();
+    ui.phase("working", lines);
+    const panel = screen.getByTestId("live-panel");
+    if (docked) fireEvent.click(screen.getByRole("button", { name: "Dock voice panel" }));
+    expect(panel.dataset.size).toBe(docked ? "docked" : "maximized");
+    ui.threadEvent({
+      kind: "interaction",
+      request: { id: "approval", method: "select", title: "Allow tool: bash", options: ["Approve", "Deny"] },
+    });
+    expect(panel.dataset.size).toBe("docked");
+    expect(screen.getByRole("button", { name: "Maximize voice panel" }).hasAttribute("disabled")).toBe(true);
+    // happy-dom caches the old :has() match when size changes. The docked state exposes the written frame
+    // in the browser; assert that the original interaction is still wired to its normal response action.
+    await userEvent.click(screen.getByText("Approve", { selector: '[data-testid="interaction-option"]' }));
+    expect(ui.responses()).toEqual([{ threadId: "t1", interactionId: "approval", response: { value: "Approve" } }]);
+    ui.threadEvent({ kind: "interaction_resolved", id: "approval", resolution: { by: "client", client: "test" } });
+    expect(panel.dataset.size).toBe(docked ? "docked" : "maximized");
+    expect(ui.params("live.connect")).toHaveLength(1);
+    expect(ui.params("live.stop")).toEqual([]);
+  } finally {
+    ui.dispose();
+  }
+});
+
 // spec: UI-1317
 test("follows growing Codex turns at the end but not when reading older lines", async () => {
   const ui = setup();
@@ -199,6 +235,8 @@ test("follows growing Codex turns at the end but not when reading older lines", 
 test("a call held in another window shows its scrollable transcript and End, but no spectrum or layout toggle", () => {
   const ui = setup();
   try {
+    ui.phase("listening", [], 2);
+    expect(screen.queryByRole("region", { name: "Voice transcript" })).toBeNull();
     ui.phase("listening", lines, 2);
     expect(screen.getByTestId("live-panel").dataset.view).toBe("elsewhere");
     expect(screen.getByTestId("live-panel").dataset.size).toBeUndefined();

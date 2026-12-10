@@ -1,7 +1,7 @@
 /**
  * Live voice (UI-182, 09-design): the spectrum, its static meter and the live panel. Presentational: the window
- * module feeds the audio (a {@link SpectrumSource}), the status and the texts. Claude's transcript labels the
- * speakers and shades the estimated spoken portion from the local playback clock (UI-1312).
+ * module feeds the audio (a {@link SpectrumSource}), the status and the texts of the scrollable transcript
+ * (UI-1317).
  *
  * The spectrum is a row of {@link SPECTRUM_BARS} log-spaced bars on a canvas, the microphone and the remote voice
  * mixed (the louder one wins each bar, each with its own gradient), drawn every animation frame from Web Audio
@@ -9,17 +9,8 @@
  * meter refreshed four times a second (UI-145).
  */
 import { BorderBox, cx, Kbd, KeyHint, type MotionLevel, useMotionLevel } from "omfp/kit";
-import {
-  type HTMLAttributes,
-  type ReactNode,
-  type Ref,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import type { LivePlaybackProgress } from "./media.ts";
+import { type HTMLAttributes, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { LiveLine } from "../types.ts";
 import { text } from "./strings.ts";
 
 /** Bars of the spectrum. */
@@ -395,14 +386,6 @@ export function VoiceMeter({
   );
 }
 
-/** A transcript line of the live panel. */
-export interface LiveLineView {
-  readonly role: "user" | "assistant";
-  readonly text: string;
-  /** Stable row identity for Claude; Codex only shows one row per role. */
-  readonly turn?: number;
-}
-
 /** A key chip and what it does, in the status line (`spc mute`). */
 export interface LiveHint {
   readonly keys: string;
@@ -419,14 +402,8 @@ export interface LivePanelProps extends Omit<HTMLAttributes<HTMLElement>, "title
   statusLabel: string;
   /** The spectrum (or nothing, when this window holds no audio). */
   spectrum?: ReactNode;
-  /** The transcript lines to show. */
-  lines?: readonly LiveLineView[];
-  /** A scrollable transcript in the Claude panel (UI-1311). */
-  scrollTranscript?: boolean;
-  /** Local audio progress of Claude assistant turns (UI-1312). */
-  playback?: Readonly<Record<number, LivePlaybackProgress>> | undefined;
-  /** Claude's activity next to, but independent of, the voice phase (UI-1308). */
-  activity?: ReactNode;
+  /** The scrollable transcript, or no transcript region when omitted (an error). */
+  lines?: readonly LiveLine[];
   /** A failure, shown instead of the lines. */
   message?: ReactNode;
   /** Key chips after the status (`· spc mute · esc end`). */
@@ -441,7 +418,7 @@ function scrollToEnd(element: HTMLElement): void {
   element.scrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
 }
 
-/** Follow Claude's live tail, but leave the scroll position alone while reading older turns. */
+/** Follow the live tail, but leave the scroll position alone while reading older turns. */
 function ScrollableTranscript({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   const follow = useRef(true);
@@ -452,7 +429,7 @@ function ScrollableTranscript({ children }: { children: ReactNode }) {
   useEffect(() => {
     const element = ref.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    // Splitting the panel or resizing the chat can move the end without any new text.
+    // Docking or resizing the chat can move the end without any new text.
     const observer = new ResizeObserver(() => {
       if (follow.current) scrollToEnd(element);
     });
@@ -461,7 +438,7 @@ function ScrollableTranscript({ children }: { children: ReactNode }) {
   }, []);
   return (
     <section
-      className="omfp-live__lines omfp-live__lines--scroll"
+      className="omfp-live__lines"
       ref={ref}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users need to focus the transcript to scroll it.
       tabIndex={0}
@@ -475,85 +452,13 @@ function ScrollableTranscript({ children }: { children: ReactNode }) {
   );
 }
 
-const wordSegmenter =
-  typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "word" }) : undefined;
-/** Before the audio duration is known, assume roughly 150 words per minute. */
-const MS_PER_WORD = 400;
-
-/** No word timestamps: split at word boundaries without changing or hiding any of the text. */
-function PlaybackText({ value, progress }: { value: string; progress: LivePlaybackProgress }) {
-  const starts = useMemo(
-    () =>
-      wordSegmenter === undefined
-        ? [...value.matchAll(/\S+/gu)].map(({ index }) => index)
-        : [...wordSegmenter.segment(value)].filter(({ isWordLike }) => isWordLike).map(({ index }) => index),
-    [value],
-  );
-  const committed = useRef<string>(undefined);
-  const previous = committed.current;
-  // If the server replaces text rather than appending to it, only keep the unchanged part of the estimate.
-  let kept = previous?.length ?? 0;
-  if (previous !== undefined && !value.startsWith(previous)) {
-    kept = 0;
-    while (kept < previous.length && value[kept] === previous[kept]) kept++;
-    kept = starts.findLast((start) => start <= kept) ?? 0;
-  }
-  const elapsed = Math.max(0, progress.elapsedMs);
-  const count = Math.floor(
-    progress.totalMs !== undefined && progress.totalMs > 0
-      ? (elapsed / progress.totalMs) * starts.length
-      : elapsed / MS_PER_WORD,
-  );
-  // Keep the last word unread until the audio really drains. A revised estimate must not move backwards.
-  const estimated = count <= 0 ? 0 : (starts[Math.min(count, starts.length - 1)] ?? 0);
-  // Freeze the displayed prefix, even if a text delta and interruption arrive in the same commit.
-  const end = progress.state === "interrupted" && previous !== undefined ? kept : Math.max(kept, estimated);
-  const prefix = value.slice(0, end);
-  useLayoutEffect(() => {
-    committed.current = prefix;
-  }, [prefix]);
-  return (
-    <>
-      {prefix !== "" && <span className="omfp-live__played">{prefix}</span>}
-      <span className="omfp-live__unread">{value.slice(end)}</span>
-    </>
-  );
-}
-
-function TranscriptTurn({ line, progress }: { line: LiveLineView; progress: LivePlaybackProgress | undefined }) {
-  const speaker = text.speaker[line.role];
-  return (
-    <article
-      className="omfp-live__turn"
-      aria-label={progress?.state === "interrupted" ? `${speaker}, ${text.interrupted}` : speaker}
-      data-role={line.role}
-      data-playback={progress?.state}
-    >
-      <p className="omfp-live__line omfp-prose" data-role={line.role}>
-        {progress === undefined || progress.state === "completed" ? (
-          line.text
-        ) : (
-          <PlaybackText value={line.text} progress={progress} />
-        )}
-      </p>
-    </article>
-  );
-}
-
-/**
- * The live panel (UI-182): its title on the top border (UI-187), the spectrum, the transcript lines in the prose
- * family (the user's in `on-surface-variant`), then the status line `● listening · spc mute · esc end` in the code
- * family, its dot in the status's role.
- */
+/** The scrollable transcript, compact spectrum and status line in a titled border (UI-182, UI-187, UI-1317). */
 export function LivePanel({
   status,
   title,
   statusLabel,
   spectrum,
-  lines = [],
-  scrollTranscript = false,
-  playback,
-  activity,
+  lines,
   message,
   hints = [],
   note,
@@ -561,20 +466,6 @@ export function LivePanel({
   className,
   ...props
 }: LivePanelProps) {
-  const rows = lines.map((line) => {
-    const key = `${line.role}:${line.turn ?? "latest"}`;
-    return scrollTranscript ? (
-      <TranscriptTurn
-        key={key}
-        line={line}
-        progress={line.role === "assistant" && line.turn !== undefined ? playback?.[line.turn] : undefined}
-      />
-    ) : (
-      <p key={key} className="omfp-live__line omfp-prose" data-role={line.role}>
-        {line.text}
-      </p>
-    );
-  });
   return (
     <BorderBox
       {...props}
@@ -583,23 +474,32 @@ export function LivePanel({
       bodyClassName="omfp-live__body"
       data-status={status}
     >
-      {!scrollTranscript && spectrum}
       {message !== undefined ? (
         <p className="omfp-live__message" role="alert">
           {message}
         </p>
-      ) : scrollTranscript ? (
-        <ScrollableTranscript>{rows}</ScrollableTranscript>
-      ) : rows.length > 0 ? (
-        <div className="omfp-live__lines">{rows}</div>
+      ) : lines !== undefined ? (
+        <ScrollableTranscript>
+          {lines.map(({ role, turn, text: value }) => (
+            <article
+              key={`${role}:${turn}`}
+              className="omfp-live__turn"
+              aria-label={text.speaker[role]}
+              data-role={role}
+            >
+              <p className="omfp-live__line omfp-prose" data-role={role}>
+                {value}
+              </p>
+            </article>
+          ))}
+        </ScrollableTranscript>
       ) : null}
-      {scrollTranscript && spectrum}
+      {spectrum}
       <div className="omfp-live__status">
         <span className="omfp-live__dot" aria-hidden="true">
           ●
         </span>
         <span className="omfp-live__state">{statusLabel}</span>
-        {activity}
         {note !== undefined && (
           <>
             <span className="omfp-live__sep" aria-hidden="true">

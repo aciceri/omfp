@@ -1,19 +1,15 @@
 /**
- * Live voice view model (UI-180..UI-186, UI-1308, UI-1311): what the live panel and the mic button show for one thread, from the
+ * Live voice view model (UI-180..UI-186, UI-1317): what the live panel and the mic button show for one thread, from the
  * thread's live voice as the plugin reports it (`live.state` and the `live` signal: {@link LiveThread}), the
  * thread's transcript, this window's own call ({@link LocalLive}) and this window's connection number. Pure.
  */
 
 import type { ThreadState } from "@omfp/core";
-import type { LiveActivity, LiveLine, LivePhase, LiveSession, LiveThread } from "../types.ts";
-import type { LiveLineView, LiveStatus } from "./spectrum.tsx";
+import type { LiveLine, LivePhase, LiveThread } from "../types.ts";
+import type { LiveStatus } from "./spectrum.tsx";
 
-/** How the window can hold a call (UI-180, UI-188, UI-1300), or why it cannot. */
-export type LiveSupport = "webrtc" | "audio" | "insecure" | "unsupported" | "audioUnsupported";
-
-export function liveAvailable(support: LiveSupport): support is "webrtc" | "audio" {
-  return support === "webrtc" || support === "audio";
-}
+/** How the window can hold a call (UI-180, UI-188), or why it cannot. */
+export type LiveSupport = "webrtc" | "insecure" | "unsupported";
 
 /** What {@link liveSupport} looks at. */
 export interface LiveEnvironment {
@@ -62,8 +58,7 @@ export type LivePanelView =
   | {
       readonly kind: "own";
       readonly status: LiveStatus;
-      readonly activity?: LiveActivity;
-      readonly lines: readonly LiveLineView[];
+      readonly lines: readonly LiveLine[];
       readonly muted: boolean;
       /** A prompt typed in the chat since the call started, which the voice does not know (UI-199). */
       readonly behind: boolean;
@@ -72,8 +67,7 @@ export type LivePanelView =
   | {
       readonly kind: "elsewhere";
       readonly status: LiveStatus;
-      readonly activity?: LiveActivity;
-      readonly lines: readonly LiveLineView[];
+      readonly lines: readonly LiveLine[];
       readonly client: string;
       readonly behind: boolean;
     }
@@ -86,31 +80,15 @@ export type MicButton =
   /** A call runs on the thread (this window's or another's): pressing ends it. */
   | { readonly kind: "end" }
   /** This browser cannot hold a call: pressing only says why. */
-  | { readonly kind: "unavailable"; readonly reason: Exclude<LiveSupport, "webrtc" | "audio"> };
+  | { readonly kind: "unavailable"; readonly reason: Exclude<LiveSupport, "webrtc"> };
 
 /**
- * The latest line of each role, in the order they first appeared, from the user's first line on (UI-534): what the
- * voice said before is its unasked talk after the context appends, kept silent (UI-533).
+ * All turns from the user's first line on (UI-1317): what the voice said before is its unasked talk
+ * after the context appends, kept silent (UI-533).
  */
-export function liveLines(transcript: readonly LiveLine[]): LiveLineView[] {
-  const latest = new Map<LiveLine["role"], number>();
+export function liveLines(transcript: readonly LiveLine[]): readonly LiveLine[] {
   const first = transcript.findIndex((line) => line.role === "user");
-  transcript.forEach((line, index) => {
-    if (first !== -1 && index >= first) {
-      latest.set(line.role, index);
-    }
-  });
-  return [...latest.values()]
-    .sort((a, b) => a - b)
-    .flatMap((index) => {
-      const line = transcript[index];
-      return line === undefined ? [] : [{ role: line.role, text: line.text }];
-    });
-}
-
-/** Claude has no silenced preamble; keep every retained turn, including an assistant-first restored excerpt. */
-function sessionLines(session: LiveSession): readonly LiveLineView[] {
-  return session.backend === "claude" ? session.transcript : liveLines(session.transcript);
+  return first === -1 ? [] : first === 0 ? transcript : transcript.slice(first);
 }
 
 /**
@@ -127,11 +105,11 @@ export function ownStatus(phase: LivePhase | null, connected: boolean, speaking:
 
 /**
  * Whether a prompt was typed in the chat since the Codex call started (UI-199): the voice got the thread's
- * conversation then (DMN-105) and nothing later but its own delegations' results. Claude has no separate context.
+ * conversation then (DMN-105) and nothing later but its own delegations' results.
  */
 export function liveBehind(live: LiveThread, transcript: ThreadState["transcript"]): boolean {
   const session = live.session;
-  if (session === null || session.backend === "claude") {
+  if (session === null) {
     return false;
   }
   for (let index = session.context_end; index < transcript.length; index++) {
@@ -155,12 +133,11 @@ export function livePanelView(
 ): LivePanelView {
   const session = live.session;
   const mine = session !== null && session.owner.window === connection;
-  const activity = session?.backend === "claude" ? session.activity : undefined;
   if (local.kind !== "idle" && local.threadId === threadId) {
     if (local.kind === "failed") {
       return { kind: "error", message: local.message };
     }
-    const lines = mine ? sessionLines(session) : [];
+    const lines = mine ? liveLines(session.transcript) : [];
     const behind = mine && liveBehind(live, transcript);
     if (local.kind === "starting") {
       return { kind: "own", status: "connecting", lines, muted: false, behind };
@@ -169,7 +146,6 @@ export function livePanelView(
     return {
       kind: "own",
       status,
-      ...(mine && local.connected && activity !== undefined ? { activity } : {}),
       lines,
       muted: local.muted,
       behind,
@@ -182,8 +158,7 @@ export function livePanelView(
       : {
           kind: "elsewhere",
           status: session.phase ?? "connecting",
-          ...(activity === undefined ? {} : { activity }),
-          lines: sessionLines(session),
+          lines: liveLines(session.transcript),
           client: session.owner.client,
           behind: liveBehind(live, transcript),
         };
@@ -207,5 +182,5 @@ export function draftMicButton(local: LocalLive, support: LiveSupport): MicButto
 
 /** A mic button with no call to end: it starts one, or says why it cannot (UI-180, UI-188). */
 function availableMic(support: LiveSupport): MicButton {
-  return liveAvailable(support) ? { kind: "start" } : { kind: "unavailable", reason: support };
+  return support === "webrtc" ? { kind: "start" } : { kind: "unavailable", reason: support };
 }

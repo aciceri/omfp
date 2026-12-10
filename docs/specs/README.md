@@ -83,8 +83,11 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   activity previews. DMN-1606, DMN-1611, DMN-1632 and DMN-1642..DMN-1644 applied to the Claude voice mode without
   the router and are retired. DMN-1340, DMN-1341 and DMN-1420 were the MCP status, probe and reconnect rules for legacy
   initialization; their replacements also cover stateless discovery. UI-384 required a separate login cancellation
-  call from the paste dialog; its replacement cancels through the scoped answer only. The spec-trace fails on a retired
-  ID defined or cited.
+  call from the paste dialog; its replacement cancels through the scoped answer only. DMN-1603, DMN-1608..DMN-1610,
+  DMN-1612, DMN-1616..DMN-1617, DMN-1619..DMN-1621, DMN-1625..DMN-1630, DMN-1633..DMN-1641,
+  DMN-1645..DMN-1649, UI-1300..UI-1302 and UI-1306..UI-1314 belonged to the removed Claude voice backend.
+  UI-534 was the Codex panel's last-line-only view, replaced by its scrollable transcript. The spec-trace fails on
+  a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,
   limits) and may name public API. It leaves out source paths and internal identifiers (code doc comments hold them),

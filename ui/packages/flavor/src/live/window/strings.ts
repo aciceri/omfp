@@ -1,4 +1,4 @@
-/** The live voice's texts (UI-180..UI-188, UI-999, UI-1312). */
+/** The live voice's texts (UI-180..UI-188, UI-999, UI-1316, UI-1317). */
 export const text = {
   start: "Start live voice",
   end: "End live voice",
@@ -7,11 +7,8 @@ export const text = {
   level: "Voice level",
   transcript: "Voice transcript",
   speaker: { user: "You", assistant: "Assistant" },
-  interrupted: "Interrupted",
-  splitPanel: "Split voice panel",
+  dockPanel: "Dock voice panel",
   maximizePanel: "Maximize voice panel",
-  activityLabel: "Voice activity",
-  activity: { search: "Searching the web", delegation: "Delegated to the thread" },
   status: {
     idle: "off",
     connecting: "connecting",
@@ -34,11 +31,6 @@ export const text = {
   insecure:
     "live voice needs a secure page: the browser gives the microphone only to localhost, 127.0.0.1 or HTTPS; open omfp on one of those",
   unsupported: "live voice needs WebRTC and a microphone, which this window does not offer",
-  audioUnsupported:
-    "Claude live voice needs a microphone, Web Audio and Opus decoding, which this window does not offer",
-  finish: "Send utterance",
-  finishCommand: "Finish this live voice utterance",
-  loginCommand: "Log in to Claude for live voice",
   microphone: (reason: string) => `live voice could not open the microphone: ${reason}`,
   peer: (reason: string) => `live voice could not set up the call: ${reason}`,
   stopFailed: (reason: string) => `live voice could not end the session: ${reason}`,

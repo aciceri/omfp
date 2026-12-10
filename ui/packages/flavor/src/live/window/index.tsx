@@ -14,26 +14,13 @@ import { text } from "./strings.ts";
 import { LIVE_CSS } from "./styles.ts";
 
 export default function live(omfp: InitApi): () => void {
-  return installLive(omfp, browserLiveMedia(), "codex", () => {
-    // `:voice` (UI-999): the voice of the next calls, every window's, until the daemon restarts.
-    omfp.command({
-      id: "live.voice",
-      title: text.voiceCommand,
-      aliases: ["voice"],
-      args: () => LIVE_VOICES,
-      run: ([voice = ""]) => {
-        omfp.callUser("live.voice", { voice }).catch((error: unknown) => reportError(omfp.host, error));
-      },
-    });
-  });
+  return installLive(omfp, browserLiveMedia());
 }
 
-/** Install the live composer part and common commands for this window's media adapter and panel layout. */
+/** Install Codex Live's composer part and commands for this window's media adapter. */
 export function installLive(
-  omfp: InitApi,
+  omfp: Pick<InitApi, "host" | "composer" | "command" | "callUser">,
   media: LiveMedia,
-  backend: "codex" | "claude",
-  commands: (client: LiveClient) => void,
 ): () => void {
   const { host } = omfp;
   const client = new LiveClient(host, media);
@@ -41,7 +28,7 @@ export function installLive(
   style.dataset.omfp = "live";
   style.textContent = LIVE_CSS;
   document.head.append(style);
-  omfp.composer(livePart(client, host, backend));
+  omfp.composer(livePart(client, host));
   // `:mute`: Space and the Mute button of the live panel (UI-183), for the `:` line, the phone's commands
   // sheet (UI-462) and key bindings (`ctx.keys.bind`).
   omfp.command({
@@ -52,7 +39,16 @@ export function installLive(
     enabled: () => client.getSnapshot().local.kind === "running",
     run: () => client.toggleMute(),
   });
-  commands(client);
+  // `:voice` (UI-999): the voice of the next calls, every window's, until the daemon restarts.
+  omfp.command({
+    id: "live.voice",
+    title: text.voiceCommand,
+    aliases: ["voice"],
+    args: () => LIVE_VOICES,
+    run: ([voice = ""]) => {
+      omfp.callUser("live.voice", { voice }).catch((error: unknown) => reportError(host, error));
+    },
+  });
   return () => {
     client.dispose();
     style.remove();

@@ -20,6 +20,8 @@ The version's section is also the source of the GitHub release notes.
   connection drops. Existing MCP servers can still use their original protocol.
 - The model picker shows provider labels, such as a local model being a preset or a draft, and can search those
   labels. Provider rank breaks ties between equally good matches.
+- Codex Live opens in a maximized panel with a scrollable two-sided transcript, a compact spectrum, and a toggle
+  to dock the call below the written thread.
 
 ### Fixed
 
@@ -27,10 +29,13 @@ The version's section is also the source of the GitHub release notes.
 - Generated thread titles now count toward the thread's model usage, including after reopening the session. Forking
   at a tool call keeps its results even if a title's usage was recorded while the tool was running.
 - During a live call, the microphone toggle (`:live`) mutes or resumes the existing call instead of ending it.
+- Codex Live speaks for the thread in first person, without narrating handoffs or inventing progress.
 
-- Claude live playback can stop sooner on a brief voiced onset while still ignoring isolated loud transients.
-- Claude voice can resume a work summary after brief unrecognized microphone noise, and status replies no longer
-  report stale work when the delegation just ended. Empty synthesis is no longer treated as played audio.
+### Removed
+
+- Removed the experimental Claude Dictate and Read Aloud backend, including its dedicated browser login and cookie
+  handling. Remove `live.claude` from the flavor options to use Codex Live with an OpenAI login. Existing local
+  files are not deleted during the upgrade.
 
 ## 0.5.2 — 2026-12-09
 

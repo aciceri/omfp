@@ -1,6 +1,6 @@
 /**
  * L1: whether a window can hold a call (UI-188); whether the voice is behind the chat (UI-199); the panel's lines
- * (UI-534).
+ * (UI-1317).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -44,13 +44,6 @@ describe("the voice behind the chat", () => {
     expect(liveBehind(NO_LIVE, [])).toBe(false);
   });
 
-  // spec: UI-1300
-  test("ordinary prompts, spoken or typed, don't leave Claude behind the chat", () => {
-    if (live.session === null) throw new Error("missing test session");
-    const claude: LiveThread = { ...live, session: { ...live.session, backend: "claude" } };
-    expect(liveBehind(claude, transcript([{ role: "user", content: "dictated request" }]))).toBe(false);
-  });
-
   // spec: UI-199
   test("another window's session shows it too", () => {
     const view = livePanelView(
@@ -65,40 +58,15 @@ describe("the voice behind the chat", () => {
   });
 });
 
-// spec: UI-1308
-test.each(["search", "delegation"] as const)("shows Claude %s independently of the call phase", (activity) => {
-  const local = { kind: "running", threadId: "t1", speaking: true, connected: true, muted: false } as const;
-  const session: NonNullable<LiveThread["session"]> = {
-    owner: { client: "omfp/web", window: 2 },
-    phase: "listening",
-    transcript: [],
-    context_end: 0,
-  };
-  const claude: LiveThread = { session: { ...session, backend: "claude", activity }, error: null };
-  expect(livePanelView("t1", claude, [], local, 2, undefined)).toMatchObject({
-    kind: "own",
-    status: "speaking",
-    activity,
-  });
-  expect(livePanelView("t1", claude, [], IDLE, 7, undefined)).toMatchObject({
-    kind: "elsewhere",
-    status: "listening",
-    activity,
-  });
-  expect(livePanelView("t1", claude, [], { ...local, connected: false }, 2, undefined)).not.toHaveProperty("activity");
-  const codex: LiveThread = { session: { ...session, phase: "working" }, error: null };
-  expect(livePanelView("t1", codex, [], local, 2, undefined)).not.toHaveProperty("activity");
-});
-
 describe("the panel's lines", () => {
   const line = (role: "user" | "assistant", turn: number, text: string) => ({ role, turn, text, final: true });
 
-  // spec: UI-534
+  // spec: UI-1317
   test("they start at the user's first line: the voice's unasked talk before it never shows", () => {
     expect(liveLines([line("assistant", 1, "Mm-hmm. I'm omfp's voice,")])).toEqual([]);
     expect(
       liveLines([line("assistant", 1, "Mm-hmm. I'm omfp's voice,"), line("user", 1, "Ciao, quanto fa due più due?")]),
-    ).toEqual([{ role: "user", text: "Ciao, quanto fa due più due?" }]);
+    ).toEqual([line("user", 1, "Ciao, quanto fa due più due?")]);
     expect(
       liveLines([
         line("assistant", 1, "Mm-hmm."),
@@ -106,9 +74,6 @@ describe("the panel's lines", () => {
         line("assistant", 2, "Fa quattro."),
         line("user", 2, "Grazie"),
       ]),
-    ).toEqual([
-      { role: "assistant", text: "Fa quattro." },
-      { role: "user", text: "Grazie" },
-    ]);
+    ).toEqual([line("user", 1, "Ciao"), line("assistant", 2, "Fa quattro."), line("user", 2, "Grazie")]);
   });
 });

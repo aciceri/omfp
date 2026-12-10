@@ -65,8 +65,8 @@ describe("header", () => {
     const view = headerView(thread("t", "checkout", "w1"), details());
     expect(view.model).toBe("anthropic/opus");
     expect(view.models).toEqual([
-      { value: "anthropic/opus", label: "Opus (anthropic)" },
-      { value: "anthropic/haiku", label: "Haiku (anthropic)" },
+      { value: "anthropic/opus", label: "Opus (anthropic)", name: "Opus" },
+      { value: "anthropic/haiku", label: "Haiku (anthropic)", name: "Haiku" },
     ]);
     expect(view.thinking).toBe("high");
     expect(view.thinkingLevels).toEqual(["high", "off", "low"]);
@@ -135,7 +135,7 @@ describe("header", () => {
     ]);
     expect(view.models).toEqual([
       { value: "anthropic/claude-opus-5-5", label: "anthropic/claude-opus-5-5 (unavailable)", unavailable: true },
-      { value: "anthropic/haiku", label: "Haiku (anthropic)" },
+      { value: "anthropic/haiku", label: "Haiku (anthropic)", name: "Haiku" },
     ]);
     // No usable model at all: `No models` and Log in.
     expect(headerView(failed, { ...saved, models: [] }).noModels).toBe(true);

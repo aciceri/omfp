@@ -22,30 +22,14 @@ export function authFile(agentDir: string): string {
   return join(agentDir, "auth.json");
 }
 
-// Pi 1.9 registers this provider with an OAuth client approved only for Pi. The SDK cannot opt out of an
-// individual builtin; a native replacement keeps its login and catalog unavailable in both kernel and thread.
-const disabledGoogleAiUltra: Provider = {
-  id: "google-ai-ultra",
-  name: "Google AI Ultra plan",
-  auth: { apiKey: { name: "Google AI Ultra plan", resolve: async () => undefined } },
-  getModels: () => [],
-  stream: rejectGoogleAiUltra,
-  streamSimple: rejectGoogleAiUltra,
-};
-
-function rejectGoogleAiUltra(): never {
-  throw new Error("Google AI Ultra requires an OAuth client approved for omfp");
-}
-
 /** A runtime reading the credentials of `agentDir`. */
 export async function createModelRuntime(agentDir: string): Promise<ModelRuntime> {
   const runtime = await ModelRuntime.create({ authPath: authFile(agentDir), modelsPath: null, refreshOnCreate: false });
-  runtime.registerNativeProvider(disabledGoogleAiUltra);
   for (const provider of extraProviders) runtime.registerNativeProvider(provider);
   return runtime;
 }
 
-/** A model as `auth.models` and `thread.models` list it. */
+/** The stable identity and name of a model. */
 export function modelInfo(model: Model<Api>): AvailableModel {
   return { id: model.id, name: model.name, provider: model.provider };
 }
@@ -57,5 +41,9 @@ export function modelInfo(model: Model<Api>): AvailableModel {
 export async function usableModels(runtime: ModelRuntime): Promise<AvailableModel[]> {
   const providers = runtime.getProviders();
   const available = await Promise.all(providers.map((provider) => runtime.getAvailable(provider.id).catch(() => [])));
-  return available.flat().map(modelInfo);
+  return available.flat().map((model) => ({
+    ...modelInfo(model),
+    ...(model.label === undefined ? {} : { label: model.label }),
+    ...(model.rank === undefined ? {} : { rank: model.rank }),
+  }));
 }

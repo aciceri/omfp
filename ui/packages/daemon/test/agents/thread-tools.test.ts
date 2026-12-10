@@ -89,8 +89,10 @@ test(
     const allowed = await callTool(a, listed, "codemode", { code }, ANSWER_MS);
     expect(allowed.text).toStartWith("Script completed");
     expect(allowed.text).toContain("read(");
-    const blocked = await callTool(a, listed, "codemode", { code: 'return await api("snapshot");' }, ANSWER_MS);
+    const blocked = await callTool(a, listed, "codemode", { code: 'return await api("Snapshot");' }, ANSWER_MS);
     expect(blocked.text).not.toContain("snapshot(");
+    const execution = await callTool(a, listed, "codemode", { code: "return await tools.Snapshot({});" }, ANSWER_MS);
+    expect(execution.text).toStartWith("Script failed");
   },
   TEST_MS,
 );

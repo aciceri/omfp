@@ -308,7 +308,7 @@ function decodeTransientEvent(topic: ParsedTopic, event: unknown): Decoded<Trans
 }
 
 /** Decodes the `request` of a window request frame (PRT-124, PRT-131, DMN-375): `run_command`, `check_widget`, a
- * login's `login_url`, `login_progress` and `login_input`, or an agent's `notify`. */
+ * login's `login_url`, `login_progress`, `login_input` and `login_input_closed` (PRT-627), or an agent's `notify`. */
 function decodeWindowRequest(request: unknown): Decoded<WindowRequest> {
   if (!isObject(request)) {
     return invalid("a window request needs a `request` object");
@@ -357,6 +357,12 @@ function decodeWindowRequest(request: unknown): Decoded<WindowRequest> {
         isOptionalString(placeholder)
         ? valid({ kind: "login_input", providerId, name, message, placeholder: placeholder ?? null })
         : invalid("`login_input` needs a string `providerId`, `name` and `message`");
+    }
+    case "login_input_closed": {
+      const { requestId } = request;
+      return typeof requestId === "string"
+        ? valid({ kind: "login_input_closed", requestId })
+        : invalid("`login_input_closed` needs a string `requestId`");
     }
     case "notify": {
       const { threadId, title, body, url, tag } = request;

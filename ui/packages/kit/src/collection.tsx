@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Button as AriaButton,
   ListBox as AriaListBox,
@@ -15,6 +15,7 @@ import {
   type SelectProps as AriaSelectProps,
   Separator as AriaSeparator,
   type SeparatorProps as AriaSeparatorProps,
+  Autocomplete,
   Collection,
   Header,
   type Key,
@@ -23,6 +24,7 @@ import {
 } from "react-aria-components";
 import { cx, withClass } from "./class.ts";
 import { Popover } from "./dialog.tsx";
+import { SearchField } from "./field.tsx";
 import { Icon } from "./icons.tsx";
 import { Kbd } from "./kbd.tsx";
 
@@ -168,6 +170,8 @@ export interface SelectProps
   prefix?: string;
   /** Only the icon shows in the control (the value is its tooltip and accessible text); the list opens as usual. */
   iconOnly?: boolean;
+  /** A search field in the popover. The caller filters and orders the matching items. */
+  search?: { label: string; results: (query: string) => readonly SelectItem[] };
 }
 
 /**
@@ -183,15 +187,38 @@ export function Select({
   items,
   selectedKey,
   onSelectionChange,
+  onOpenChange,
   className,
+  search,
   ...props
 }: SelectProps) {
+  const [query, setQuery] = useState("");
   const selected = items.find((item) => item.id === selectedKey)?.label;
+  const list = (
+    <ListBox<SelectItem> items={search !== undefined && query !== "" ? search.results(query) : items}>
+      {(item) => (
+        <SelectOption
+          id={item.id}
+          textValue={item.label}
+          {...(item.isDisabled === undefined ? {} : { isDisabled: item.isDisabled })}
+          data-testid="select-option"
+          data-key={String(item.id)}
+          meta={item.meta}
+        >
+          {item.label}
+        </SelectOption>
+      )}
+    </ListBox>
+  );
   return (
     <AriaSelect<SelectItem>
       {...props}
       value={selectedKey}
       onChange={onSelectionChange}
+      onOpenChange={(open) => {
+        if (!open) setQuery("");
+        onOpenChange?.(open);
+      }}
       className={withClass("omfp-field omfp-select", className)}
       data-icon-only={iconOnly || undefined}
     >
@@ -206,25 +233,21 @@ export function Select({
         )}
         {prefix !== undefined && <span className="omfp-select__prefix">{prefix}</span>}
         <SelectValue<SelectItem> className={cx("omfp-select__value", iconOnly && "omfp-visually-hidden")}>
-          {({ isPlaceholder, selectedText, defaultChildren }) => (isPlaceholder ? defaultChildren : selectedText)}
+          {({ isPlaceholder, selectedText, defaultChildren }) =>
+            (search === undefined ? undefined : selected) ?? (isPlaceholder ? defaultChildren : selectedText)
+          }
         </SelectValue>
         {!iconOnly && <Icon name="chevron-down" className="omfp-select__chevron" />}
       </AriaButton>
       <Popover className="omfp-select__popover">
-        <ListBox<SelectItem> items={items}>
-          {(item) => (
-            <SelectOption
-              id={item.id}
-              textValue={item.label}
-              {...(item.isDisabled === undefined ? {} : { isDisabled: item.isDisabled })}
-              data-testid="select-option"
-              data-key={String(item.id)}
-              meta={item.meta}
-            >
-              {item.label}
-            </SelectOption>
-          )}
-        </ListBox>
+        {search === undefined ? (
+          list
+        ) : (
+          <Autocomplete inputValue={query} onInputChange={setQuery}>
+            <SearchField label={search.label} placeholder={search.label} hideLabel autoFocus />
+            {list}
+          </Autocomplete>
+        )}
       </Popover>
     </AriaSelect>
   );

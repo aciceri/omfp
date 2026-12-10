@@ -2,7 +2,8 @@
  * `auth.login` (PRT-130..PRT-132, DMN-220..DMN-222, DMN-290, DMN-940): runs a provider's pi-ai OAuth flow in the
  * daemon and stores the credential in omfp's `auth.json`. The flow reaches one window as `login_*` window requests —
  * the page to open (`login_url`), progress (`login_progress`), text to paste (`login_input`, answered with
- * `windows.answer`) — and every window sees it on the `index` topic's `login`. One login runs at a time: a new
+ * `windows.answer`, retired by `login_input_closed` if the callback wins, PRT-627) — and every window sees it on
+ * the `index` topic's `login`. One login runs at a time: a new
  * `auth.login`, `auth.login_cancel`, closing the window that shows it or the daemon stopping cancel it, and the cancelled
  * call fails with `conflict`.
  */
@@ -154,13 +155,23 @@ export class Logins {
             ? `${prompt.message} (${prompt.options.map((option) => `${option.id}: ${option.label}`).join(", ")})`
             : prompt.message;
         const placeholder = prompt.type === "select" ? null : (prompt.placeholder ?? null);
+        const flowSignal = running.abort.signal;
+        const signal = prompt.signal === undefined ? flowSignal : AbortSignal.any([flowSignal, prompt.signal]);
         const answer = await this.k.windows
           .request(
             connection,
             { kind: "login_input", providerId, name, message, placeholder },
-            { timeoutMs: LOGIN_TIMEOUT_MS },
+            {
+              timeoutMs: LOGIN_TIMEOUT_MS,
+              signal,
+              onAbort: (requestId) => this.k.windows.notify(connection, { kind: "login_input_closed", requestId }),
+            },
           )
-          .catch(() => null);
+          .catch(() => {
+            // Pi aborts just the manual prompt when the browser callback wins. The flow may still be saving credentials.
+            prompt.signal?.throwIfAborted();
+            return null;
+          });
         const value = answer?.kind === "login_input" ? (answer.value ?? null) : null;
         if (value === null) {
           // No answer, `null` or a closed window cancel the login (DMN-221).

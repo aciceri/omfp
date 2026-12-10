@@ -6,18 +6,14 @@
 
 import type { ThreadState } from "@omfp/core";
 import { compactNumber } from "@omfp/kit";
-import type { ThreadSession, ThreadSummary } from "@omfp/protocol";
+import type { AvailableModel, ThreadSession, ThreadSummary } from "@omfp/protocol";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { needsLogin } from "./login.ts";
 import { displayTitle, isArchived, type ThreadStatus, threadStatus } from "./threads.ts";
 
 /** A model as `thread.models` and `thread.state` describe it (the fields the header uses). */
-export interface ModelInfo {
-  readonly id: string;
-  readonly name: string;
-  readonly provider: string;
-}
+export type ModelInfo = Readonly<AvailableModel>;
 
 /** `thread.state`'s fields the header uses. */
 export interface SessionDetails {
@@ -54,6 +50,9 @@ export const NO_DETAILS: ThreadDetails = {
 export interface ModelOption {
   readonly value: string;
   readonly label: string;
+  readonly name?: string;
+  readonly note?: string;
+  readonly rank?: number;
   readonly unavailable?: true;
 }
 
@@ -178,7 +177,37 @@ function modelValue(model: ModelInfo): string {
 }
 
 export function modelOption(model: ModelInfo): ModelOption {
-  return { value: modelValue(model), label: `${model.name} (${model.provider})` };
+  return {
+    value: modelValue(model),
+    label: `${model.name} (${model.provider})`,
+    name: model.name,
+    ...(model.label === undefined ? {} : { note: model.label }),
+    ...(model.rank === undefined ? {} : { rank: model.rank }),
+  };
+}
+
+/** Search model names, IDs, providers and catalog labels (UI-1605). A rank never outranks a stronger match. */
+export function searchModels(models: readonly ModelOption[], query: string): readonly ModelOption[] {
+  const normalized = query.trim().toLowerCase();
+  if (normalized === "") return models;
+  return models
+    .flatMap((option) => {
+      if (option.unavailable === true) return [{ option, score: -1 }];
+      const choice = splitModel(option.value);
+      const fields = [option.value, choice?.provider, choice?.modelId, option.name, option.note];
+      const score = Math.min(...fields.map((field) => modelMatchScore(field, normalized)));
+      return Number.isFinite(score) ? [{ option, score }] : [];
+    })
+    .sort((a, b) => a.score - b.score || (a.option.rank ?? 0) - (b.option.rank ?? 0))
+    .map(({ option }) => option);
+}
+
+function modelMatchScore(field: string | undefined, query: string): number {
+  const value = field?.toLowerCase();
+  if (value === query) return 0;
+  if (value?.startsWith(query)) return 1;
+  if (value?.includes(query)) return 2;
+  return Infinity;
 }
 
 /** What a thread spent, split as omp's status line splits it (UI-690): the session's own model calls, its subagents'. */
@@ -341,9 +370,15 @@ export function decodeSession(result: unknown): SessionDetails {
 
 function decodeModel(value: unknown): ModelInfo | undefined {
   const model = record(value);
-  const { id, name, provider } = model ?? {};
+  const { id, name, provider, label, rank } = model ?? {};
   return typeof id === "string" && typeof name === "string" && typeof provider === "string"
-    ? { id, name, provider }
+    ? {
+        id,
+        name,
+        provider,
+        ...(typeof label === "string" && label.trim() !== "" ? { label } : {}),
+        ...(typeof rank === "number" && Number.isFinite(rank) ? { rank } : {}),
+      }
     : undefined;
 }
 

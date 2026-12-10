@@ -294,7 +294,7 @@ describe("session", () => {
     expect(methods(server.frames())).toEqual([]);
   });
 
-  // spec: PRT-131, UI-380
+  // spec: PRT-131, PRT-627, UI-380
   test("a login's window requests reach the listener, their optional fields null when missing", () => {
     const [rig, server] = following();
     const seen: unknown[] = [];
@@ -318,9 +318,12 @@ describe("session", () => {
       id: "l5",
       request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
     });
-    // Invalid: no url, a number message.
-    server.send({ type: "window_request", id: "l6", request: { kind: "login_url", ...login } });
-    server.send({ type: "window_request", id: "l7", request: { kind: "login_progress", ...login, message: 3 } });
+    const closed = { type: "window_request", id: "l6", request: { kind: "login_input_closed", requestId: "l5" } };
+    server.send(closed);
+    // Invalid: no URL, a number message, no request ID.
+    server.send({ type: "window_request", id: "l7", request: { kind: "login_url", ...login } });
+    server.send({ type: "window_request", id: "l8", request: { kind: "login_progress", ...login, message: 3 } });
+    server.send({ type: "window_request", id: "l9", request: { kind: "login_input_closed" } });
     stop();
     expect(seen).toEqual([
       {
@@ -344,6 +347,7 @@ describe("session", () => {
         id: "l5",
         request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
       },
+      closed,
     ]);
     expect(methods(server.frames())).toEqual([]);
   });

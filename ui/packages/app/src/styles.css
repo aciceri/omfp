@@ -355,7 +355,7 @@
     flex-direction: column;
   }
 
-  /* The paste dialog's first step (UI-384): the page's text on its own line, Open and Copy under it. */
+  /* The paste dialog's first step (UI-1606): the page's text on its own line, Open and Copy under it. */
   .omfp-login__page {
     display: flex;
     flex-wrap: wrap;

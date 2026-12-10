@@ -60,7 +60,7 @@ test(
   TEST_MS,
 );
 
-// spec: AGT-413, PRT-454
+// spec: AGT-413, AGT-527, PRT-454
 test(
   "a codemode script discovers and calls omfp's own tools",
   async () => {

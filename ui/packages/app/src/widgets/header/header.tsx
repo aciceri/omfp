@@ -51,6 +51,7 @@ import {
   type SdkClient,
   SELECTED_THREAD,
   savedModel,
+  searchModels,
   splitModel,
   statusLabel,
   strings,
@@ -727,6 +728,15 @@ function ModelPicker({
     );
   }
   const unavailable = models.some((option) => option.unavailable === true && option.value === model);
+  const items = (options: typeof models) => [
+    ...options.map((option) => ({
+      id: option.value,
+      label: option.label,
+      ...(option.note === undefined ? {} : { meta: option.note }),
+      ...(option.unavailable === true ? { isDisabled: true } : {}),
+    })),
+    { id: LOGIN_ITEM, label: text.logInAnother },
+  ];
   return (
     <Select
       label={text.model}
@@ -738,14 +748,8 @@ function ModelPicker({
       data-unavailable={unavailable || undefined}
       className="omfp-thread-header__model"
       isDisabled={disabled || models.length === 0}
-      items={[
-        ...models.map((option) => ({
-          id: option.value,
-          label: option.label,
-          ...(option.unavailable === true ? { isDisabled: true } : {}),
-        })),
-        { id: LOGIN_ITEM, label: text.logInAnother },
-      ]}
+      items={items(models)}
+      search={{ label: text.searchModels, results: (query) => items(searchModels(models, query)) }}
       selectedKey={model ?? null}
       onSelectionChange={(key) => {
         if (key === LOGIN_ITEM) {

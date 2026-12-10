@@ -250,6 +250,10 @@ export type AvailableModel = {
   name: string;
   /** Provider identifier. Create with `threads.create { model: "<provider>/<id>", ... }`. */
   provider: string;
+  /** Optional catalog note, such as "preset" or "hf cache" (PRT-628). */
+  label?: string;
+  /** Search tie-breaker from the catalog: lower comes first, and missing means 0 (PRT-628). */
+  rank?: number;
 };
 
 /**
@@ -2568,6 +2572,11 @@ export type WindowRequest =
     name: string;
     placeholder?: string | null;
     providerId: string;
+  }
+  /** Close the matching login input without answering it (PRT-627). */
+  | {
+    kind: "login_input_closed";
+    requestId: string;
   }
   /**
    * A notification for the user (`agents.notify`, DMN-375; `notify.send`, PRT-240), sent to the user's focused window,

@@ -107,7 +107,7 @@ describe("logging in", () => {
     expect(test.client.callsTo("auth.login_cancel").length).toBe(1);
     const [login] = test.client.callsTo("auth.login");
     await settle(() =>
-      login?.reject(new CallError({ kind: "daemon", error: { code: "omp_error", message: "Login cancelled" } })),
+      login?.reject(new CallError({ kind: "daemon", error: { code: "conflict", message: "Login cancelled" } })),
     );
     expect(screen.queryAllByTestId("login-progress").length).toBe(0);
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([]);
@@ -344,7 +344,7 @@ describe("logging in", () => {
     }
   });
 
-  // spec: UI-384
+  // spec: UI-1606
   test("a login_input request asks for the code: Enter answers it, Escape or Cancel answers null and cancels the login", async () => {
     const test = setup();
     run(test, "login anthropic");
@@ -368,14 +368,52 @@ describe("logging in", () => {
       { requestId: "i2", answer: { kind: "login_input", value: null } },
       { requestId: "i3", answer: { kind: "login_input", value: null } },
     ]);
-    // Cancelling the input cancels the login (`auth.login_cancel`): its rejection is no error.
-    expect(test.client.callsTo("auth.login_cancel").map((call) => call.params)).toEqual([{}, {}]);
+    // The null answer cancels only the login that asked; its rejection is no error.
+    expect(test.client.callsTo("auth.login_cancel")).toHaveLength(0);
     const [login] = test.client.callsTo("auth.login");
-    await settle(() => login?.reject(new Error("Login cancelled")));
+    await settle(() =>
+      login?.reject(new CallError({ kind: "daemon", error: { code: "conflict", message: "Login cancelled" } })),
+    );
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([]);
   });
 
-  // spec: UI-384
+  // spec: PRT-627
+  test("a closed login input dismisses only its own dialog without answering or cancelling the login", async () => {
+    const test = setup();
+    run(test, "login anthropic");
+    request(test, "i2", { kind: "login_input", ...ANTHROPIC, message: "Paste the code" });
+    await screen.findByTestId("login-input-dialog");
+
+    request(test, "n1", { kind: "login_input_closed", requestId: "i1" });
+    expect(screen.queryAllByTestId("login-input-dialog")).toHaveLength(1);
+    request(test, "n2", { kind: "login_input_closed", requestId: "i2" });
+    await waitFor(() => expect(screen.queryAllByTestId("login-input-dialog")).toHaveLength(0));
+    expect(answers(test)).toEqual([]);
+    expect(test.client.callsTo("auth.login_cancel")).toHaveLength(0);
+    expect(screen.queryAllByTestId("login-progress")).toHaveLength(1);
+  });
+
+  // spec: PRT-627
+  test("a late Escape does not cancel the login or show an error when the callback won", async () => {
+    const test = setup();
+    test.client.answers.delete("windows.answer");
+    run(test, "login anthropic");
+    request(test, "i1", { kind: "login_input", ...ANTHROPIC, message: "Paste the code" });
+    await screen.findByTestId("login-input-dialog");
+    await test.user.keyboard("{Escape}");
+    const [answer] = test.client.callsTo("windows.answer");
+    await settle(() =>
+      answer?.reject(new CallError({ kind: "daemon", error: { code: "not_found", message: "No request" } })),
+    );
+    expect(screen.getByTestId("login-cancel").hasAttribute("data-pending")).toBe(false);
+    expect(test.client.callsTo("auth.login_cancel")).toHaveLength(0);
+    expect(test.host.window.get(ERRORS)).toEqual([]);
+    const [login] = test.client.callsTo("auth.login");
+    await settle(() => login?.resolve(ANTHROPIC));
+    expect(screen.getByTestId("success").textContent).toBe("Logged in to Anthropic (Claude Pro/Max)");
+  });
+
+  // spec: UI-1606
   test("the paste dialog first offers the login page: Open stands out until pressed, then Continue does", async () => {
     const test = setup();
     const opened: string[] = [];

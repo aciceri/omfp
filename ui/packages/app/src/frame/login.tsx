@@ -8,6 +8,7 @@
  * toast and the page's toast. `:logout` removes omp's stored credentials of a provider.
  */
 
+import { CallError } from "@omfp/client";
 import { Button, Dialog, Icon, ListBox, ListBoxItem, TextField, Toast } from "@omfp/kit";
 import type { AuthProvider, LoginActivity, WindowAnswer } from "@omfp/protocol";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
@@ -127,16 +128,27 @@ export function startLogin(host: OmfpHost, providerId: string): void {
     (error: unknown) => {
       const run = host.window.get(LOGIN_RUN);
       finish(host, id);
-      if (run?.id === id && !run.cancelled) {
+      if (run?.id === id && !(run.cancelled && isDaemonError(error, "conflict"))) {
         reportError(host, error);
       }
     },
   );
 }
 
-/** Cancels the running login (`auth.login_cancel`, UI-383); its rejection is then no error. */
+function isDaemonError(error: unknown, code: "conflict" | "not_found"): boolean {
+  return error instanceof CallError && error.failure.kind === "daemon" && error.failure.error.code === code;
+}
+
+function markCancelling(host: OmfpHost): number | undefined {
+  const run = host.window.get(LOGIN_RUN);
+  if (run === undefined || run.cancelled) return undefined;
+  host.window.set(LOGIN_RUN, { ...run, cancelled: true });
+  return run.id;
+}
+
+/** Cancels the running login (`auth.login_cancel`, UI-383); the resulting conflict is then no error. */
 export function cancelLogin(host: OmfpHost): void {
-  host.window.set(LOGIN_RUN, (run) => (run === undefined ? run : { ...run, cancelled: true }));
+  markCancelling(host);
   host.client.call("auth.login_cancel", {}).catch((error: unknown) => reportError(host, error));
 }
 
@@ -152,7 +164,7 @@ async function logout(host: OmfpHost, providerId: string): Promise<void> {
   }
 }
 
-/** A `login_input` request waiting for its answer (UI-384). */
+/** A `login_input` request waiting for its answer (UI-1606). */
 interface InputRequest {
   readonly requestId: string;
   readonly name: string;
@@ -266,6 +278,9 @@ export function Login(): ReactNode {
               placeholder: asked.placeholder ?? undefined,
             });
             return;
+          case "login_input_closed":
+            setInput((shown) => (shown?.requestId === asked.requestId ? undefined : shown));
+            return;
           default:
             return;
         }
@@ -281,16 +296,20 @@ export function Login(): ReactNode {
     }
   }, [running]);
 
-  // Cancel ends the login itself: omp's OAuth flow would otherwise keep waiting for its callback and ask again.
+  // A null answer cancels only the login that asked. Don't send an unscoped cancel: the callback may have won.
   const answer = (requestId: string, value: string | null) => {
     setInput(undefined);
+    const cancelling = value === null ? markCancelling(host) : undefined;
     const answered: WindowAnswer = { kind: "login_input", value };
     host.client.call("windows.answer", { requestId, answer: answered }).catch((error: unknown) => {
-      reportError(host, error);
+      if (cancelling !== undefined) {
+        host.window.set(LOGIN_RUN, (run) => (run?.id === cancelling ? { ...run, cancelled: false } : run));
+      }
+      // A late answer can cross the notice closing the prompt (PRT-627).
+      if (!isDaemonError(error, "not_found")) {
+        reportError(host, error);
+      }
     });
-    if (value === null) {
-      cancelLogin(host);
-    }
   };
 
   return (
@@ -410,7 +429,7 @@ function ProviderPicker({
   );
 }
 
-/** The paste dialog's form (UI-384): first the provider's page, whose Open stands out until pressed (a window may not
+/** The paste dialog's form (UI-1606): first the provider's page, whose Open stands out until pressed (a window may not
  * open it by itself: the desktop's web view lets only a click open a page), then the field omp's message labels;
  * Enter submits, Escape or Cancel cancels. */
 function LoginInputForm({

@@ -11,12 +11,19 @@ import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../
 
 const PROVIDER = "fake-oauth";
 
-/** What the fake flow did, with an optional simulated browser callback and gated credential exchange. */
-let flow: { code?: string; browser?: { callback: AbortController; exchanged: Promise<void> } } = {};
+const notice = {
+  message: "Review these terms before signing in.",
+  links: [{ label: "Service terms", url: "https://fake.test/terms" }],
+};
+
+/** What the fake flow did, with optional notice and simulated browser callback. */
+let flow: { code?: string; showNotice?: boolean; browser?: { callback: AbortController; exchanged: Promise<void> } } =
+  {};
 
 const oauth: OAuthAuth = {
   name: "Fake (OAuth)",
   async login(interaction) {
+    if (flow.showNotice) interaction.notify({ type: "info", ...notice });
     interaction.notify({ type: "auth_url", url: "https://fake.test/authorize", instructions: "Sign in" });
     interaction.notify({ type: "progress", message: "Waiting for the code" });
     const browser = flow.browser;
@@ -167,6 +174,27 @@ test("a login runs its flow in the calling window and stores the credential in o
     remainingSource: null,
   });
   expect(JSON.parse(readFileSync(authFile(), "utf8"))).not.toHaveProperty(PROVIDER);
+});
+
+// spec: PRT-629
+test("an SDK sign-in notice and its links stay on the index independently of progress", async () => {
+  flow.showNotice = true;
+  const login = socket.request("auth.login", { providerId: PROVIDER });
+  const input = await socket.next(
+    "the login input",
+    (frame) => frame.type === "window_request" && frame.request.kind === "login_input",
+  );
+  expect(indexEvents("login_changed")).toContainEqual({
+    kind: "login_changed",
+    login: { providerId: PROVIDER, name: "Fake (OAuth)", url: null, instructions: null, progress: null, notice },
+  });
+  expect(indexEvents("login_changed").at(-1)).toMatchObject({
+    login: { progress: "Waiting for the code", notice },
+  });
+  const requestId = input.type === "window_request" ? input.id : "";
+  resultOf(await socket.request("windows.answer", { requestId, answer: { kind: "login_input", value: null } }));
+  expect(await login).toMatchObject({ ok: false, error: { code: "conflict" } });
+  expect(indexEvents("login_changed").at(-1)).toEqual({ kind: "login_changed", login: null });
 });
 
 // spec: PRT-627

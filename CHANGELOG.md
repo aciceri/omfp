@@ -11,8 +11,9 @@ The version's section is also the source of the GitHub release notes.
 
 - Updated Pi to 1.9.0. Codemode scripts can look up tool signatures with `api()`, and Pi uses a shorter tool
   description by default. The update also brings provider retry, context compaction and repeated OAuth sign-in fixes.
-  The Pi SDK's Google AI Ultra subscription sign-in is listed in the provider picker. Before connecting, check
-  [Google's eligible-app list](https://ai.dev/connect) and terms; displaying the provider does not mean omfp is approved.
+  The Pi SDK's Google AI Ultra subscription sign-in is listed in the provider picker and shows the provider's terms
+  link during sign-in. Check [Google's eligible-app list](https://ai.dev/connect); the listing in omfp does not mean
+  omfp is approved.
   Custom OpenRouter image models using chat completions now need `openrouter-chat-images` instead of
   `openrouter-images` in Pi model definitions; `openrouter-images` now targets the dedicated images endpoint.
 - MCP servers using the stateless 2026-07-28 protocol can connect, report their tool count and reconnect after a
@@ -23,7 +24,8 @@ The version's section is also the source of the GitHub release notes.
 ### Fixed
 
 - When browser sign-in finishes before a pasted code is needed, the paste prompt closes without cancelling sign-in.
-- Generated thread titles now count toward the thread's model usage, including after reopening the session.
+- Generated thread titles now count toward the thread's model usage, including after reopening the session. Forking
+  at a tool call keeps its results even if a title's usage was recorded while the tool was running.
 
 - Claude live playback can stop sooner on a brief voiced onset while still ignoring isolated loud transients.
 - Claude voice can resume a work summary after brief unrecognized microphone noise, and status replies no longer

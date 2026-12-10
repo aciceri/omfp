@@ -5,12 +5,13 @@
  * frame's toasts show its progress with Cancel; the daemon's `login_url`, `login_progress` and `login_input` requests
  * open the provider's page (and its toast), update the progress and ask for a pasted code. A login this window did not
  * start (an agent's `auth.login`, another window's) shows from the `index` topic's `login` (UI-640): the same progress
- * toast and the page's toast. `:logout` removes omp's stored credentials of a provider.
+ * toast and the page's toast. The index also supplies a sign-in notice for the progress toast and paste dialog
+ * (UI-1607). `:logout` removes omp's stored credentials of a provider.
  */
 
 import { CallError } from "@omfp/client";
 import { Button, Dialog, Icon, ListBox, ListBoxItem, TextField, Toast } from "@omfp/kit";
-import type { AuthProvider, LoginActivity, WindowAnswer } from "@omfp/protocol";
+import type { AuthProvider, LoginActivity, LoginNotice, WindowAnswer } from "@omfp/protocol";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { keyLabel } from "../keymap/keymap.ts";
 import {
@@ -167,6 +168,7 @@ async function logout(host: OmfpHost, providerId: string): Promise<void> {
 /** A `login_input` request waiting for its answer (UI-1606). */
 interface InputRequest {
   readonly requestId: string;
+  readonly providerId: string;
   readonly name: string;
   readonly message: string;
   readonly placeholder: string | undefined;
@@ -273,6 +275,7 @@ export function Login(): ReactNode {
           case "login_input":
             setInput({
               requestId: id,
+              providerId: asked.providerId,
               name: asked.name,
               message: asked.message,
               placeholder: asked.placeholder ?? undefined,
@@ -338,6 +341,7 @@ export function Login(): ReactNode {
             key={input.requestId}
             page={page}
             input={input}
+            notice={indexed?.providerId === input.providerId ? indexed.notice : undefined}
             onSubmit={(value) => answer(input.requestId, value)}
             onCancel={() => answer(input.requestId, null)}
           />
@@ -429,17 +433,38 @@ function ProviderPicker({
   );
 }
 
+/** Plain sign-in text and explicit web links; never interpret provider text as markup (UI-1607). */
+function SignInNotice({ notice }: { notice: LoginNotice | undefined }): ReactNode {
+  if (notice === undefined) return null;
+  return (
+    <span className="omfp-login__notice">
+      <span>{notice.message}</span>
+      {notice.links.map(({ url, label }, index) => {
+        const parsed = URL.parse(url);
+        return parsed?.protocol === "https:" || parsed?.protocol === "http:" ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: static links have no state, and a provider may repeat URLs
+          <a key={`${index}:${url}`} href={parsed.href} target="_blank" rel="noopener noreferrer">
+            {label || url}
+          </a>
+        ) : null;
+      })}
+    </span>
+  );
+}
+
 /** The paste dialog's form (UI-1606): first the provider's page, whose Open stands out until pressed (a window may not
  * open it by itself: the desktop's web view lets only a click open a page), then the field omp's message labels;
  * Enter submits, Escape or Cancel cancels. */
 function LoginInputForm({
   input,
   page,
+  notice,
   onSubmit,
   onCancel,
 }: {
   input: InputRequest;
   page: string | undefined;
+  notice: LoginNotice | undefined;
   onSubmit: (value: string) => void;
   onCancel: () => void;
 }): ReactNode {
@@ -456,6 +481,7 @@ function LoginInputForm({
   const opening = page !== undefined && !opened;
   return (
     <form onSubmit={submit}>
+      <SignInNotice notice={notice} />
       {page !== undefined && (
         <div className="omfp-login__page" data-testid="login-page">
           <span>{text.pageStep(input.name, urlHost(page))}</span>
@@ -550,6 +576,7 @@ export function LoginProgressToast(): ReactNode {
           {shown.progress}
         </span>
       )}
+      <SignInNotice notice={indexed?.providerId === shown.providerId ? indexed.notice : undefined} />
     </Toast>
   );
 }

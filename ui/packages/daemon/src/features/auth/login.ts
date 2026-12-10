@@ -3,7 +3,7 @@
  * daemon and stores the credential in omfp's `auth.json`. The flow reaches one window as `login_*` window requests —
  * the page to open (`login_url`), progress (`login_progress`), text to paste (`login_input`, answered with
  * `windows.answer`, retired by `login_input_closed` if the callback wins, PRT-627) — and every window sees it on
- * the `index` topic's `login`. One login runs at a time: a new
+ * the `index` topic's `login`, including the provider's sign-in notice (PRT-629). One login runs at a time: a new
  * `auth.login`, `auth.login_cancel`, closing the window that shows it or the daemon stopping cancel it, and the cancelled
  * call fails with `conflict`.
  */
@@ -119,9 +119,9 @@ export class Logins {
 
   #interaction(running: Running): AuthInteraction {
     const { providerId, name, connection } = running;
-    const show = (request: WindowRequest, activity: Partial<LoginActivity>) => {
+    const show = (request: WindowRequest | undefined, activity: Partial<LoginActivity>) => {
       if (this.#running !== running) return;
-      this.k.windows.notify(connection, request);
+      if (request !== undefined) this.k.windows.notify(connection, request);
       running.activity = { ...running.activity, ...activity };
       this.k.index.push({ kind: "login_changed", login: running.activity });
     };
@@ -144,8 +144,10 @@ export class Logins {
             return;
           }
           case "progress":
-          case "info":
             show({ kind: "login_progress", providerId, name, message: event.message }, { progress: event.message });
+            return;
+          case "info":
+            show(undefined, { notice: { message: event.message, links: event.links ?? [] } });
             return;
         }
       },

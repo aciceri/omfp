@@ -73,12 +73,22 @@ interface ConnectionHooks {
 
 const STATELESS_VERSION = "2026-07-28";
 
+/** Pi can retry discovery on a fresh stdio transport for the same connection. */
+interface Negotiation {
+  initializeRejection: string | undefined;
+}
+
 /**
  * `transport` reporting into `state`: `connecting` until the server answers `initialize` or `server/discover`,
  * `connected` then, its tool count once a `tools/list` walk ends, `failed` with the error (and the stdio server's
  * stderr tail) when it cannot connect or once its connection closed.
  */
-function observed(transport: McpTransport, state: ThreadServerState, hooks: ConnectionHooks): McpTransport {
+function observed(
+  transport: McpTransport,
+  state: ThreadServerState,
+  hooks: ConnectionHooks,
+  negotiation: Negotiation,
+): McpTransport {
   let handshake: { id: unknown; method: "initialize" | "server/discover" } | undefined;
   /** Ids of the `tools/list` requests of the walk in progress. */
   const listing = new Set<unknown>();
@@ -112,14 +122,18 @@ function observed(transport: McpTransport, state: ThreadServerState, hooks: Conn
             isObject(result.capabilities) &&
             (result.instructions === undefined || typeof result.instructions === "string"));
       if (ready) {
+        reason = undefined;
+        negotiation.initializeRejection = undefined;
         state.state = "connected";
         delete state.error;
         hooks.connected();
       } else if (isObject(message.error)) {
         // Rejected initialization is not terminal: Pi can still try discovery before closing the transport.
         const error = String(message.error.message);
-        if (method === "initialize") reason ??= error;
-        else failed(error);
+        if (method === "initialize") {
+          reason ??= error;
+          negotiation.initializeRejection = reason;
+        } else failed(error);
       }
       return;
     }
@@ -154,8 +168,10 @@ function observed(transport: McpTransport, state: ThreadServerState, hooks: Conn
       // Once connected, `server/discover` is a stateless ping, not a second connection attempt.
       if (state.state !== "connected" && (method === "initialize" || method === "server/discover")) {
         handshake = { id: message.id, method };
-        if (method === "server/discover") {
-          reason = undefined;
+        if (method === "initialize") {
+          negotiation.initializeRejection = undefined;
+        } else {
+          reason ??= negotiation.initializeRejection;
           state.state = "connecting";
           delete state.error;
         }
@@ -307,6 +323,7 @@ export function createMcpFeature(options: { timer?: McpReconnectTimer } = {}): T
       let mcp: PiMcp | undefined;
       let declared: DeclaredMcpServer[] = [];
       let reconnects = new Reconnects(timer, session.states);
+      const negotiations = new WeakMap<McpServerConnection, Negotiation>();
       const loaded = () => {
         if (mcp === undefined) throw new Error("pi's MCP code is not loaded yet");
         return mcp;
@@ -342,10 +359,19 @@ export function createMcpFeature(options: { timer?: McpReconnectTimer } = {}): T
           const state: ThreadServerState = { state: "connecting" };
           session.states.set(entry.name, state);
           const owner = reconnects;
-          return observed(loaded().createDefaultTransport(entry, cwd, authProvider), state, {
-            connected: () => owner.connected(entry.name),
-            dropped: () => owner.dropped(entry.name, connection),
-          });
+          const negotiation = (connection === undefined ? undefined : negotiations.get(connection)) ?? {
+            initializeRejection: undefined,
+          };
+          if (connection !== undefined) negotiations.set(connection, negotiation);
+          return observed(
+            loaded().createDefaultTransport(entry, cwd, authProvider),
+            state,
+            {
+              connected: () => owner.connected(entry.name),
+              dropped: () => owner.dropped(entry.name, connection),
+            },
+            negotiation,
+          );
         },
         logPath: join(agentDir, "mcp.log"),
       })(pi);

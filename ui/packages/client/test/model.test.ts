@@ -537,6 +537,27 @@ describe("model", () => {
     expect(decodeServerFrame(changed({ ...login, url: 3 })).ok).toBe(false);
   });
 
+  // spec: PRT-629
+  test("index snapshots and login changes decode a sign-in notice and its links", () => {
+    const model = new Model();
+    model.track(INDEX_TOPIC);
+    const notice = {
+      message: "Review these terms before signing in.",
+      links: [{ label: "Terms", url: "https://example.test/terms" }, { url: "http://example.test/info" }],
+    };
+    const login = { providerId: "google-ai-ultra", name: "Google AI Ultra", notice };
+    expect(model.applySubscribed(INDEX_TOPIC, snapshot("i1", 1, { ...indexState(), login })).ok).toBe(true);
+    expect(model.index.login?.notice).toEqual(notice);
+    const updated = { ...login, progress: "Waiting" };
+    expect(model.applyEvent(indexFrame("i1", 2, { kind: "login_changed", login: updated }))).toBe("applied");
+    expect(model.index.login).toEqual(updated);
+
+    const malformed = { ...login, notice: { ...notice, links: [{ label: "Terms", url: 3 }] } };
+    expect(model.applySubscribed(INDEX_TOPIC, snapshot("i2", 1, { ...indexState(), login: malformed })).ok).toBe(false);
+    const frame = indexFrame("i1", 3, { kind: "login_changed" });
+    expect(decodeServerFrame({ ...frame, event: { kind: "login_changed", login: malformed } }).ok).toBe(false);
+  });
+
   // spec: PRT-040
   test("a views snapshot that is not a ViewsState fails the topic", () => {
     const model = new Model();

@@ -1126,11 +1126,19 @@ export type LoginActivity = {
   instructions?: string | null;
   /** The provider's name, as `auth.providers` gives it. */
   name: string;
+  /** The provider's sign-in notice, separate from progress (PRT-629). */
+  notice?: LoginNotice;
   /** The flow's latest progress message (its `login_progress`); `null` before the first. */
   progress?: string | null;
   providerId: string;
   /** The provider's page the flow asks to open (its `login_url`); `null` until it asked. */
   url?: string | null;
+};
+
+/** A provider's sign-in notice and links (PRT-629). */
+export type LoginNotice = {
+  message: string;
+  links: readonly { label?: string; url: string }[];
 };
 
 /** `auth.login_cancel` result (PRT-132). */

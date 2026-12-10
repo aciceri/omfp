@@ -227,6 +227,31 @@ test("a server that cannot start is reported failed with its error and its stder
 });
 
 // spec: DMN-1650
+test.each([
+  ["auto", "unsupported client capabilities"],
+  ["2026-07-28", "Method not found: server/discover"],
+] as const)("reports the relevant handshake rejection in %s mode with stderr", async (protocol, error) => {
+  writeMcpConfig(sandbox.root, { fixture: { ...FIXTURE, protocol, env: { FIXTURE_MODE: "reject-initialize" } } });
+  const { kernel } = await started();
+  expect(
+    await reported(kernel, "fixture", (state) => state?.error?.endsWith("fixture: reject-initialize") === true, 0),
+  ).toEqual({ state: "failed", error: `${error}\nfixture: reject-initialize` });
+});
+
+// spec: DMN-1650, DMN-1093
+test("keeps the legacy rejection when pi tries a fresh stateless process, but not on reconnect", async () => {
+  writeMcpConfig(sandbox.root, { fixture: planned(["reject-initialize", "reject-discovery", "ok"]) });
+  const { kernel } = await started();
+
+  expect(
+    await reported(kernel, "fixture", (state) => state?.error?.endsWith("fixture: reject-discovery") === true, 0),
+  ).toEqual({ state: "failed", error: "unsupported client capabilities\nfixture: reject-discovery" });
+  expect(await kernel.call(McpThreadMethods.reconnect, { name: "fixture" })).toEqual({
+    fixture: { state: "connected", tools: 2 },
+  });
+});
+
+// spec: DMN-1650
 test("a server the session started is connecting until it answers, never configured", async () => {
   writeMcpConfig(sandbox.root, {
     silent: { ...FIXTURE, env: { FIXTURE_MODE: "silent" } },
@@ -238,27 +263,28 @@ test("a server the session started is connecting until it answers, never configu
 });
 
 // spec: DMN-1650, DMN-1651
-test.each([["auto"], ["2026-07-28"]] as const)(
-  "reconnects a server after its %s connection drops",
-  async (protocol) => {
-    writeMcpConfig(sandbox.root, { fixture: { ...planned(["drop", "ok"]), protocol } });
-    const { kernel } = await started();
+test.each([
+  ["auto", "drop"],
+  ["auto", "drop-after-fallback"],
+  ["2026-07-28", "drop"],
+] as const)("reconnects a server after its %s connection closes (%s)", async (protocol, mode) => {
+  writeMcpConfig(sandbox.root, { fixture: { ...planned([mode, "ok"]), protocol } });
+  const { kernel } = await started();
 
-    expect(await reported(kernel, "fixture", (state) => state?.state === "failed")).toEqual({
-      state: "failed",
-      tools: 2,
-      error: "the connection closed",
-    });
-    expect(timer.delays()).toEqual([1_000]);
-    timer.fireNext();
-    expect(
-      await reported(kernel, "fixture", (state) => state?.state === "connected" && state.tools !== undefined, 0),
-    ).toEqual({
-      state: "connected",
-      tools: 2,
-    });
-  },
-);
+  expect(await reported(kernel, "fixture", (state) => state?.state === "failed")).toEqual({
+    state: "failed",
+    tools: 2,
+    error: "the connection closed",
+  });
+  expect(timer.delays()).toEqual([1_000]);
+  timer.fireNext();
+  expect(
+    await reported(kernel, "fixture", (state) => state?.state === "connected" && state.tools !== undefined, 0),
+  ).toEqual({
+    state: "connected",
+    tools: 2,
+  });
+});
 
 /** A server that runs the modes of `plan` (`fixture-server.ts`), one per start. */
 function planned(plan: string[]): Record<string, unknown> {

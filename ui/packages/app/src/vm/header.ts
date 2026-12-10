@@ -192,7 +192,6 @@ export function searchModels(models: readonly ModelOption[], query: string): rea
   if (normalized === "") return models;
   return models
     .flatMap((option) => {
-      if (option.unavailable === true) return [{ option, score: -1 }];
       const choice = splitModel(option.value);
       const fields = [option.value, choice?.provider, choice?.modelId, option.name, option.note];
       const score = Math.min(...fields.map((field) => modelMatchScore(field, normalized)));

@@ -91,8 +91,15 @@ test(
     expect(allowed.text).toContain("read(");
     const blocked = await callTool(a, listed, "codemode", { code: 'return await api("Snapshot");' }, ANSWER_MS);
     expect(blocked.text).not.toContain("snapshot(");
-    const execution = await callTool(a, listed, "codemode", { code: "return await tools.Snapshot({});" }, ANSWER_MS);
+    const executeSnapshot = { code: "return await tools.snapshot({});" };
+    const execution = await callTool(a, listed, "codemode", executeSnapshot, ANSWER_MS);
     expect(execution.text).toStartWith("Script failed");
+    expect(execution.text).toContain("snapshot");
+    // Run the same script in a thread allowed to call the tool to rule out syntax or dispatch failures.
+    const withSnapshot = await threadWith(a, ["codemode", "snapshot"]);
+    const executed = await callTool(a, withSnapshot, "codemode", executeSnapshot, ANSWER_MS);
+    expect(executed.text).toStartWith("Script completed");
+    expect(executed.text).toContain("snapped");
   },
   TEST_MS,
 );

@@ -115,6 +115,22 @@ function decodeErrorBody(value: unknown): Decoded<ErrorBody> {
   return valid(body);
 }
 
+/** An optional sign-in notice on the index (PRT-629). */
+function isOptionalLoginNotice(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isObject(value) &&
+      typeof value.message === "string" &&
+      Array.isArray(value.links) &&
+      value.links.every(
+        (link: unknown) =>
+          isObject(link) &&
+          typeof link.url === "string" &&
+          (link.label === undefined || typeof link.label === "string"),
+      ))
+  );
+}
+
 /** The running login of the `index` topic (DMN-290): `null` (none), or its provider with the optional parts of its
  * flow. */
 function isLoginActivity(value: unknown): boolean {
@@ -123,11 +139,12 @@ function isLoginActivity(value: unknown): boolean {
     (isObject(value) &&
       typeof value.providerId === "string" &&
       typeof value.name === "string" &&
-      [value.url, value.instructions, value.progress].every(isOptionalString))
+      [value.url, value.instructions, value.progress].every(isOptionalString) &&
+      isOptionalLoginNotice(value.notice))
   );
 }
 
-/** {@link isLoginActivity}'s value with its missing optional fields `null`. */
+/** {@link isLoginActivity}'s value with its missing page and progress fields `null`. */
 function loginActivity(value: unknown): LoginActivity | null {
   if (!isObject(value)) {
     return null;
@@ -139,6 +156,7 @@ function loginActivity(value: unknown): LoginActivity | null {
     url: login.url ?? null,
     instructions: login.instructions ?? null,
     progress: login.progress ?? null,
+    ...(login.notice === undefined ? {} : { notice: login.notice }),
   };
 }
 

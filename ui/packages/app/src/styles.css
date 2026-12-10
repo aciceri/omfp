@@ -355,6 +355,21 @@
     flex-direction: column;
   }
 
+  /* The provider's sign-in notice (UI-1607), independent of the progress text. */
+  .omfp-login__notice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--omfp-s1);
+    margin-block: var(--omfp-s1);
+  }
+
+  .omfp-login__notice a {
+    color: var(--omfp-primary);
+    overflow-wrap: anywhere;
+    text-decoration: underline;
+  }
+
   /* The paste dialog's first step (UI-1606): the page's text on its own line, Open and Copy under it. */
   .omfp-login__page {
     display: flex;

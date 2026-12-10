@@ -51,7 +51,7 @@ runs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
         fi
 
-    - uses: cachix/cachix-action@v17
+    - uses: cachix/cachix-action@v18
       with:
         name: omfp
         authToken: ${{ inputs.cachix-auth-token }}

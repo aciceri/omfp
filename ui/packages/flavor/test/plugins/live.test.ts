@@ -293,6 +293,43 @@ test("ending and reopening Live does not wait for a busy thread to save its voic
   );
 }, 20_000);
 
+// spec: DMN-1669
+test("drain saves both calls that ended during the same agent run, in order", async () => {
+  await useRealThread();
+  const { socket } = daemon;
+  const first = "first spoken turn";
+  const second = "second spoken turn";
+  const speak = async (text: string) => {
+    resultOf(await userCall("live.connect", { threadId, sdpOffer: text }));
+    realtime.send({ type: "turn.done", turn: { role: "user", transcript: text } });
+    await signal(
+      "the finalized turn",
+      (live) => live.session?.transcript.some((line) => line.text === text && line.final) === true,
+    );
+  };
+  await speak(first);
+  resultOf(await socket.request("thread.prompt", { threadId, text: "Hold this run." }));
+  await socket.next(
+    "the agent run",
+    (frame) =>
+      frame.type === "event" &&
+      frame.topic === `thread/${threadId}` &&
+      frame.event.kind === "pi" &&
+      frame.event.event.type === "agent_start",
+  );
+  resultOf(await userCall("live.stop", { threadId }));
+  await speak(second);
+  resultOf(await userCall("live.stop", { threadId }));
+  await daemon.restart();
+
+  const state = resultOf(await daemon.socket.request("thread.state", { threadId })) as {
+    transcript: { message: { customType?: string; details?: unknown } }[];
+  };
+  expect(
+    state.transcript.flatMap(({ message }) => (message.customType === "omfp-voice" ? [message.details] : [])),
+  ).toEqual([first, second].map((text) => ({ turns: [{ role: "user", text }] })));
+}, 20_000);
+
 // spec: DMN-947
 test("a delegation the agent ends without text still gets an answer, and the voice listens again", async () => {
   resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer" }));

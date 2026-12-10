@@ -87,6 +87,7 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
   const endpoint = options.endpoint ?? environmentEndpoint();
   const timeouts: LiveTimeouts = { ...DEFAULT_LIVE_TIMEOUTS, ...options.timeouts };
   const calls = new Map<string, LiveCall>();
+  const preparing = new Map<string, Promise<void>>();
   const saving = new Map<string, Promise<void>>();
   /**
    * Threads whose `live.connect` is on its way, by the window connecting: the slot is taken before anything is
@@ -140,7 +141,6 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
     connecting.set(threadId, opening);
     let call: LiveCall | undefined;
     let follow: FollowedThreadHandle | undefined;
-    let preparingSession: Promise<void> | undefined;
     try {
       follow = await ctx.threads.follow(threadId, (event) => call?.threadEvent(event));
       const { workspaces } = await ctx.call("workspaces.list", {});
@@ -174,17 +174,18 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
             void stopFollowing();
             return;
           }
-          // Serialize writes for rapid successive calls, not the calls themselves.
-          const write = Promise.all([saving.get(threadId), preparingSession])
+          // Wait only for a cold thread to start. Send each transcript immediately once it can accept it;
+          // the thread host orders the writes and can now flush all of them during its own drain.
+          const write = Promise.resolve(preparing.get(threadId))
             .then(() => ctx.threads.recordVoiceLog(threadId, turns))
             .catch((cause: unknown) => {
               console.warn("Could not save the live voice transcript", cause);
             })
-            .finally(() => {
-              void stopFollowing();
-              if (saving.get(threadId) === write) saving.delete(threadId);
-            });
-          saving.set(threadId, write);
+            .finally(() => void stopFollowing());
+          const all = Promise.all([saving.get(threadId), write]).then(() => {
+            if (saving.get(threadId) === all) saving.delete(threadId);
+          });
+          saving.set(threadId, all);
         },
       });
       calls.set(threadId, call);
@@ -192,12 +193,18 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
       signal(threadId);
       const state = follow.state;
       const sdpAnswer = await call.open(state.session?.session_id ?? threadId);
-      if (calls.get(threadId) === call && follow.summary.process.state !== "running") {
+      if (calls.get(threadId) === call && follow.summary.process.state !== "running" && !preparing.has(threadId)) {
         // A voice-only call still needs a pi session for its log. Start it only after the live call opens and
-        // off the SDP critical path; persisting the log itself must never wake a stopped thread.
-        preparingSession = ctx.threads.prepareVoiceLog(threadId).catch((cause: unknown) => {
-          console.warn("Could not prepare the thread for live voice", cause);
-        });
+        // off the SDP critical path. Successive calls share this startup, not the wait for earlier writes.
+        const start = ctx.threads
+          .prepareVoiceLog(threadId)
+          .catch((cause: unknown) => {
+            console.warn("Could not prepare the thread for live voice", cause);
+          })
+          .finally(() => {
+            preparing.delete(threadId);
+          });
+        preparing.set(threadId, start);
       }
       return { sdpAnswer, voice, context: windowContext(liveIdentity(about, state)) };
     } catch (error) {

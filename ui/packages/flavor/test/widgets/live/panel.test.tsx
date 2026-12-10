@@ -187,13 +187,38 @@ test.each([false, true])("pending approval exposes the thread during a call (alr
     expect(ui.responses()).toEqual([{ threadId: "t1", interactionId: "approval", response: { value: "Approve" } }]);
     ui.threadEvent({ kind: "interaction_resolved", id: "approval", resolution: { by: "client", client: "test" } });
     expect(panel.dataset.size).toBe(docked ? "docked" : "maximized");
-    expect(document.activeElement).toBe(panel);
+    expect(document.activeElement === panel).toBe(true);
     expect(ui.params("live.connect")).toHaveLength(1);
     expect(ui.params("live.stop")).toEqual([]);
   } finally {
     ui.dispose();
   }
 });
+
+// spec: UI-1318
+test.each([false, true])(
+  "focus follows the restored layout after an external resolution (docked: %s)",
+  async (docked) => {
+    const ui = setup();
+    try {
+      await ui.toggleLive();
+      await ui.completeSetup();
+      ui.phase("working", lines);
+      if (docked) fireEvent.click(screen.getByRole("button", { name: "Dock voice panel" }));
+      ui.threadEvent({
+        kind: "interaction",
+        request: { id: "approval", method: "select", title: "Allow tool: bash", options: ["Approve", "Deny"] },
+      });
+      const transcript = screen.getByTestId("transcript");
+      transcript.focus();
+      expect(document.activeElement === transcript).toBe(true);
+      ui.threadEvent({ kind: "interaction_resolved", id: "approval", resolution: { by: "client", client: "other" } });
+      expect(document.activeElement === (docked ? transcript : screen.getByTestId("live-panel"))).toBe(true);
+    } finally {
+      ui.dispose();
+    }
+  },
+);
 
 // spec: UI-070, UI-1318
 test("an existing approval holds focus and opens the live panel docked", async () => {
@@ -208,7 +233,7 @@ test("an existing approval holds focus and opens the live panel docked", async (
     expect(screen.getByTestId("live-panel").dataset.size).toBe("docked");
     expect(screen.getByTestId("live-panel").dataset.pendingInput).toBe("true");
     expect(approve.closest(".omfp-transcript-frame")).not.toBeNull();
-    expect(document.activeElement).toBe(approve);
+    expect(document.activeElement === approve).toBe(true);
   } finally {
     ui.dispose();
   }

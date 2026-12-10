@@ -68,9 +68,15 @@ function LiveVoicePanel({ live, threadId, state }: ComposerPartProps & { live: L
     wasWaiting.current = needsInput;
     if (!own || needsInput) return;
     const panel = panelRef.current;
-    // On start, focus the voice shortcuts; after a dialog, recover focus only if the removed
-    // control left it on the page body. Don't steal it from a control the user moved to.
-    if (panel && (!resume || panel.ownerDocument.activeElement === panel.ownerDocument.body)) panel.focus();
+    if (!panel) return;
+    const { activeElement, body } = panel.ownerDocument;
+    // Maximizing hides these written controls. Keep the focus if the panel stays docked
+    // or if the user moved to a control outside the hidden part of this chat.
+    const hiddenByMaximize =
+      panel.dataset.size === "maximized" &&
+      activeElement?.closest(".omfp-chat") === panel.closest(".omfp-chat") &&
+      activeElement?.closest(".omfp-transcript-frame, .omfp-transcript__search") != null;
+    if (!resume || activeElement === body || hiddenByMaximize) panel.focus();
   }, [own, needsInput]);
   if (view.kind === "none") {
     return null;

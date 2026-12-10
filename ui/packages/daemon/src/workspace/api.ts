@@ -27,6 +27,8 @@
  * - `ctx.threads.follow(threadId, (event) => …)`: the thread's state and summary now, then its events
  *   (`ThreadEvent`), until `stop()` or the plugin's disposal; `ctx.threads.signal(threadId, name, data)`: a
  *   momentary value for the windows showing the thread (`onThreadSignal` in a window);
+ * - `ctx.threads.prepareVoiceLog(threadId)` and `ctx.threads.recordVoiceLog(threadId, turns)`: the user host only:
+ *   open pi when a Live connection succeeds, and save its spoken transcript without prompting (DMN-1669);
  * - `ctx.auth.token(providerId)`: the user host only: the current access token of one of pi's providers (OAuth
  *   refreshed as pi does), `undefined` without a credential; a plugin injecting `auth` loads in the user host only;
  * - `ctx.dataDir`: the calling plugin's own folder (`<data>/plugins/<name>` in the user host,
@@ -69,6 +71,7 @@ export type {
   ToolResult,
   UriText,
   ViewSpec,
+  VoiceLogTurn,
 } from "../contracts.ts";
 export { RpcFailure } from "../rpc.ts";
 export type { TelemetryProtocol, TelemetrySettings, TelemetrySignal } from "../telemetry/config.ts";

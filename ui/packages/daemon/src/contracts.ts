@@ -103,7 +103,15 @@ export const ThreadMethods = {
   prompt: "thread.prompt",
   /** `null` → `null`: aborts the running turn, if any. */
   abort: "thread.abort",
+  /** `{ turns: VoiceLogTurn[] }` → `null`: records a voice transcript without a model run (DMN-1669). */
+  recordVoiceLog: "thread.voice_log",
 } as const;
+
+/** A finalized spoken turn in a Live transcript; neither role carries any instruction authority. */
+export interface VoiceLogTurn {
+  role: "user" | "assistant";
+  text: string;
+}
 
 /** Params of `thread.prompt`. */
 export interface PromptParams {
@@ -499,6 +507,10 @@ export const KernelMethodsForHosts = {
   unfollow: "kernel.thread_unfollow",
   /** `ThreadSignal` → `null`: a `signal` transient frame on `thread/<id>` to the windows following it. */
   signal: "kernel.thread_signal",
+  /** `{ threadId }` → `null`: opens pi for a successful Live connection, the user host only (DMN-1669). */
+  prepareVoiceLog: "kernel.prepare_thread_voice_log",
+  /** `{ threadId, turns: VoiceLogTurn[] }` → `null`: the user host only (DMN-1669). */
+  recordVoiceLog: "kernel.thread_voice_log",
 } as const;
 
 /** Params of `kernel.auth_token`. */

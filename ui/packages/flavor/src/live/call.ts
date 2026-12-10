@@ -2,17 +2,19 @@
  * One live voice call of a thread (port of omp 19.4.0's `LiveSessionController` for a caller-owned peer, and of the
  * Rust daemon's `supervisor/live.rs`): it opens the call, keeps its transcript lines, sends each request the voice
  * delegates to the thread as a prompt (a steer while the agent works), and appends the agent's progress and final
- * answer to the delegation so the voice tells the user. It follows the thread's events (`ctx.threads.follow`, which
- * the plugin hands to {@link LiveCall.threadEvent}) through the core reducer. Its phase is `listening`, `working` while
- * a delegation runs, or `muted`; the window's peer carries the audio, so there are no levels and no `speaking` phase.
+ * answer to the delegation so the voice tells the user. Prior finalized turns are quoted in the prompt (DMN-1668).
+ * It follows the thread's events (`ctx.threads.follow`, handed to {@link LiveCall.threadEvent}) through the core reducer.
+ * Its phase is `listening`, `working` while a delegation runs, or `muted`; the window's peer carries the audio, so
+ * there are no levels and no `speaking` phase.
  * A call nobody spoke in for ten minutes, with no delegation running, ends. Every change of its
  * {@link LiveSession} goes to `changed`, which the plugin signals to the windows.
  */
 
 import { reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { withVoiceContext } from "./delegation.ts";
 import { chunkContext, delegationAppend, type LiveClientMessage, type LiveServerEvent } from "./protocol.ts";
 import { type LiveEndpoint, type LiveTimeouts, LiveTransport, STOPPED_WHILE_CONNECTING } from "./transport.ts";
-import type { LiveLine, LiveOwner, LivePhase, LiveSession } from "./types.ts";
+import type { LiveLine, LiveOwner, LivePhase, LiveRole, LiveSession } from "./types.ts";
 
 /** How long a call may go without a word and without a delegation running. */
 export const LIVE_SILENCE_MS = 10 * 60_000;
@@ -46,8 +48,6 @@ export interface LiveCallOptions {
   ended(error: string | undefined): void;
 }
 
-type Role = LiveLine["role"];
-
 export class LiveCall {
   #transport: LiveTransport | undefined;
   #state: ThreadState;
@@ -57,10 +57,14 @@ export class LiveCall {
   #delegation: string | undefined;
   /** The transcript's length when the running delegation was sent: its answer comes after. */
   #delegatedAt = 0;
+  /** User turns already observed at the last delegation, including a turn still being transcribed. */
+  #userTurnAtDelegation = 0;
+  /** When the panel kept a longer streamed line, only the server's explicitly finalized text goes to the agent. */
+  readonly #finalTexts = new WeakMap<LiveLine, string>();
   #silence: Timer | undefined;
   /** Aborted when the call ends: an opening still on its way gives up. */
   readonly #opening = new AbortController();
-  readonly #lines: Record<Role, { text: string; final: boolean; turn: number }> = {
+  readonly #lines: Record<LiveRole, { text: string; final: boolean; turn: number }> = {
     user: { text: "", final: false, turn: 0 },
     assistant: { text: "", final: false, turn: 0 },
   };
@@ -78,6 +82,15 @@ export class LiveCall {
   /** What the windows show of the call. */
   get session(): LiveSession {
     return this.#session;
+  }
+
+  /** The server's finalized speech in conversation order, without any provisional text retained by the panel. */
+  get finalizedTurns(): { role: LiveRole; text: string }[] {
+    return this.#session.transcript.flatMap((line) => {
+      if (!line.final) return [];
+      const text = this.#finalizedText(line);
+      return text === "" ? [] : [{ role: line.role, text }];
+    });
   }
 
   get muted(): boolean {
@@ -196,14 +209,31 @@ export class LiveCall {
     }
   }
 
+  #finalizedText(line: LiveLine): string {
+    return this.#finalTexts.get(line) ?? line.text;
+  }
+
   /** Sends the voice's request to the thread: a prompt, or a steer while the agent works. */
   #delegate(id: string, request: string): void {
     if (request === "") return;
+    const transcript = this.#session.transcript;
+    const latest = transcript.at(-1);
+    // The sideband supplies no turn ID linking these events. Only an exact match to the newest observed line,
+    // a newly seen and already finalized user turn, is safe to omit. Don't wait for pending turns to finalize.
+    const repeatsLatest =
+      latest?.role === "user" &&
+      latest.final &&
+      latest.turn > this.#userTurnAtDelegation &&
+      this.#finalizedText(latest) === request;
+    const text = withVoiceContext(request, transcript, repeatsLatest ? latest : undefined, (line) =>
+      this.#finalizedText(line),
+    );
+    this.#userTurnAtDelegation = this.#lines.user.turn;
     this.#delegation = id;
     this.#delegatedAt = this.#state.transcript.length;
     this.#heard();
     this.#refreshPhase();
-    this.options.prompt(request, !this.#state.settled).catch((error: unknown) => {
+    this.options.prompt(text, !this.#state.settled).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       this.#final(`The agent could not take the request: ${message}`);
     });
@@ -250,7 +280,7 @@ export class LiveCall {
   }
 
   /** A streamed piece of a turn's text: extends, replaces or starts the role's line (omp's coalescing). */
-  #addTranscript(role: Role, text: string): void {
+  #addTranscript(role: LiveRole, text: string): void {
     if (text === "") return;
     const line = this.#lines[role];
     let next: string;
@@ -268,11 +298,12 @@ export class LiveCall {
     } else {
       next = line.text + text;
     }
-    this.#store(role, next, false);
+    this.#store(role, next);
   }
 
-  #finishTranscript(role: Role, text: string): void {
-    if (text === "") return;
+  #finishTranscript(role: LiveRole, text: string): void {
+    const finalized = text.trim();
+    if (finalized === "") return;
     const line = this.#lines[role];
     if (line.text === "") line.turn += 1;
     else if (line.final) {
@@ -280,11 +311,12 @@ export class LiveCall {
       line.turn += 1;
     }
     const next = !line.final && line.text.startsWith(text) && line.text.length > text.length ? line.text : text;
-    this.#store(role, next, true);
+    this.#store(role, next, finalized);
   }
 
   /** Keeps the role's line as `text`: one line per role and turn, a later text replacing it until the final one. */
-  #store(role: Role, text: string, final: boolean): void {
+  #store(role: LiveRole, text: string, finalized?: string): void {
+    const final = finalized !== undefined;
     const normalized = text.trim();
     if (normalized === "") return;
     const line = this.#lines[role];
@@ -295,6 +327,7 @@ export class LiveCall {
     const transcript = this.#session.transcript;
     const index = transcript.findIndex((known) => known.role === role && known.turn === line.turn);
     if (index !== -1 && transcript[index]?.final === true) return;
+    if (finalized !== undefined && finalized !== normalized) this.#finalTexts.set(kept, finalized);
     this.#session = {
       ...this.#session,
       transcript: index === -1 ? [...transcript, kept] : transcript.with(index, kept),

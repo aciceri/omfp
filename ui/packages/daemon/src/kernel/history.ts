@@ -2,8 +2,8 @@
  * A thread's transcript read from its newest pi session file, without starting its host or loading pi: after a daemon
  * restart a thread shown in a window has its history before its host runs. The file (`<sessionDir>/*.jsonl`, the one
  * modified last) is pi's session format version 3: a `session` header (`id`), then entries linked by `id`/`parentId`;
- * the active branch is the path from the last entry to the root, and its `message` entries are the transcript. pi's
- * `system` messages are dropped, as the thread host drops them (`pi/adapter.ts`, `historyEvent`). Compactions and
+ * the active branch is the path from the last entry to the root. The transcript projects its `message` entries and
+ * voice logs (`custom_message`, DMN-1669), dropping pi's `system` messages like the thread host. Compactions and
  * other entries are not projected here: the host's own `history` replaces this one once it starts.
  *
  * The file is read as a stream, line by line; only the fields the path walk needs are kept per entry.
@@ -12,6 +12,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentMessage, ThreadEvent } from "@omfp/core";
+import { VOICE_LOG_CUSTOM_TYPE } from "../voice-log.ts";
 
 /** One entry of the session, reduced to what the walk needs. */
 interface Entry {
@@ -45,7 +46,7 @@ export async function sessionHistory(
       continue;
     }
     if (typeof record.id !== "string") continue;
-    const message = record.type === "message" ? transcriptMessage(record.message) : undefined;
+    const message = record.type === "message" ? transcriptMessage(record.message) : voiceLogMessage(record);
     entries.set(record.id, { parentId: typeof record.parentId === "string" ? record.parentId : undefined, message });
     leaf = record.id;
   }
@@ -68,6 +69,28 @@ function transcriptMessage(value: unknown): AgentMessage | undefined {
   if (typeof value.role !== "string" || value.role === "system") return undefined;
   // `@omfp/core`'s `AgentMessage` is pi's message, as an open record of each role.
   return value as AgentMessage;
+}
+
+/** Project the voice-log entry into the custom message pi would emit on opening the session. */
+function voiceLogMessage(record: Record<string, unknown>): AgentMessage | undefined {
+  if (
+    record.type !== "custom_message" ||
+    record.customType !== VOICE_LOG_CUSTOM_TYPE ||
+    typeof record.content !== "string" ||
+    typeof record.timestamp !== "string"
+  ) {
+    return undefined;
+  }
+  const timestamp = Date.parse(record.timestamp);
+  if (!Number.isFinite(timestamp)) return undefined;
+  return {
+    role: "custom",
+    customType: VOICE_LOG_CUSTOM_TYPE,
+    content: record.content,
+    display: true,
+    details: record.details,
+    timestamp,
+  };
 }
 
 /** The session file of `sessionDir` modified last; `undefined` when the directory has none. */

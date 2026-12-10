@@ -33,6 +33,9 @@ export const ModelHostMethods = {
 /** Thread host → kernel: the thread's stored choice, `StoredModelChoice | null`. */
 export const STORED_CHOICE_METHOD = "models.thread_choice";
 
+/** Kernel → thread host: an explicit model selection has been saved and may now resume deferred work. */
+export const MODEL_APPLIED_NOTICE = "models.applied";
+
 /** What the kernel keeps of a thread's choice; `null` fields were never set. */
 export interface StoredModelChoice {
   provider: string | null;
@@ -47,7 +50,7 @@ export interface ModelChoiceState {
 }
 
 /** The explicit choice this host could not restore. Only a successful explicit selection clears it. */
-const blockedModels = new WeakMap<ThreadHostContext, string>();
+const blockedModels = new WeakMap<ThreadHostContext, { id: string; thinkingLevel: string | null }>();
 
 // Pi's agent state requires a model. After a failed restore, remove the routable default from that state too:
 // even a sender bypassing the RPC guards (including auto-compaction before a turn) has no provider or endpoint.
@@ -70,9 +73,9 @@ export function isModelBlocked(host: ThreadHostContext): boolean {
 
 /** Guard any operation that could send the thread's context to a model. */
 export function requireUsableModel(host: ThreadHostContext): void {
-  const id = blockedModels.get(host);
-  if (id !== undefined) {
-    throw new RpcFailure("omp_error", `stored model ${id} is not usable; restore it or select another model`);
+  const blocked = blockedModels.get(host);
+  if (blocked !== undefined) {
+    throw new RpcFailure("omp_error", `stored model ${blocked.id} is not usable; restore it or select another model`);
   }
 }
 
@@ -86,6 +89,8 @@ export const models: ThreadFeature = {
     endpoint.handle(ModelHostMethods.set, async (params) => {
       const { provider, modelId } = params as { provider: string; modelId: string };
       await setModel(host, provider, modelId);
+      const level = blockedModels.get(host)?.thinkingLevel;
+      if (typeof level === "string" && isLevel(level)) host.session().setThinkingLevel(level);
       blockedModels.delete(host);
       return current(host);
     });
@@ -94,6 +99,7 @@ export const models: ThreadFeature = {
       const { level } = params as { level: string };
       const session = host.session();
       if (!isLevel(level)) throw new RpcFailure("bad_request", `unknown thinking level ${level}`);
+      requireUsableModel(host);
       session.setThinkingLevel(level);
       return current(host);
     });
@@ -119,7 +125,7 @@ async function restore(host: ThreadHostContext): Promise<void> {
       const provider = stored.provider;
       await setModel(host, provider, stored.modelId).catch((error: unknown) => {
         if (!isBuiltinModelProvider(provider)) {
-          blockedModels.set(host, id);
+          blockedModels.set(host, { id, thinkingLevel: stored.thinkingLevel });
           session.agent.state.model = UNAVAILABLE_MODEL;
         }
         console.warn(`thread ${host.init.threadId}: the stored model ${id} is not usable: ${String(error)}`);

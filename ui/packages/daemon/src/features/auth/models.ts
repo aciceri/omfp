@@ -16,6 +16,7 @@ import { Params } from "../../kernel/errors.ts";
 import { LONG_CALL_DEADLINE_MS } from "../../kernel/threads.ts";
 import {
   isLevel,
+  MODEL_APPLIED_NOTICE,
   type ModelChoiceState,
   ModelHostMethods,
   STORED_CHOICE_METHOD,
@@ -183,6 +184,7 @@ export function installThreadModels(k: KernelContext): void {
     const state = (await thread.call(ModelHostMethods.set, choice, LONG_CALL_DEADLINE_MS)) as ModelChoiceState;
     // Switching models may clamp the thinking level: both are kept as the host applied them.
     storeModel.run(thread.id, choice.provider, choice.modelId, state.thinkingLevel);
+    thread.notify(MODEL_APPLIED_NOTICE, null);
     return {};
   });
   k.methods.define("thread.thinking_levels", async (params) => {

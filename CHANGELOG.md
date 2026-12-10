@@ -12,6 +12,8 @@ The version's section is also the source of the GitHub release notes.
 - Register local or other OpenAI-compatible models with `ctx.models.defineProvider` in the user's `init.ts`. They
   appear in the model picker and can be selected in native threads without importing the standalone Pi profile.
   A thread whose saved custom model is unavailable refuses prompts instead of using the daemon's default model.
+  Selecting a replacement preserves the saved thinking level where supported and releases any job completions held
+  by the running thread.
 
 ### Changed
 

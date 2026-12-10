@@ -40,6 +40,7 @@ import {
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { voiceLogTurns } from "../voice-log.ts";
+import { checkModelProvider, type ModelProviderDefinition } from "./model-providers.ts";
 import { type AgentReader, type AgentReaderDefinition, checkReader } from "./readers.ts";
 import {
   AGENTS_KEY,
@@ -88,6 +89,8 @@ declare module "cordis" {
     threads: ThreadsService;
     /** The access tokens of pi's providers; the user host only. */
     auth: AuthService;
+    /** Declares chat-model providers from the user's init file. */
+    models: ModelsService;
     /** Declares settings (DMN-1203). */
     settings: SettingsFunction;
     /**
@@ -527,6 +530,30 @@ export class SettingsService extends DeclaringService {
   }
 }
 
+/** `ctx.models`: daemon-wide providers of OpenAI Chat Completions models. */
+export class ModelsService extends DeclaringService {
+  constructor(
+    ctx: Context,
+    registrar: Registrar,
+    private readonly daemonWide: (origin: string) => boolean,
+    private readonly userHost: boolean,
+  ) {
+    super(ctx, "models", registrar);
+  }
+
+  /** Defines a provider until the declaring plugin is disposed or the returned function is called. */
+  defineProvider(id: string, definition: ModelProviderDefinition): () => Promise<void> {
+    const origin = this.origin();
+    if (!isAbsolute(origin.label) || !this.daemonWide(origin.label)) {
+      throw new TypeError("models.defineProvider: declare model providers in the user's init.ts");
+    }
+    const checked = checkModelProvider(id, definition);
+    // The user's init also runs in workspace hosts, including the throwaway one used to check it.
+    if (!this.userHost) return async () => {};
+    return this.record(this.registrar.declarations.modelProviders, id, checked, `models.defineProvider(${id})`, origin);
+  }
+}
+
 /** `ctx.omfp`: the workspace this host serves. */
 export class OmfpService extends Service {
   constructor(
@@ -776,6 +803,7 @@ export function provideServices(
   new ShellService(root, registrar);
   new McpService(root, registrar);
   new SettingsService(root, registrar, daemonWide);
+  new ModelsService(root, registrar, daemonWide, workspace === undefined);
   new CallService(root, (method, params) => kernel(KernelMethodsForHosts.call, { method, params }));
   if (workspace !== undefined) new OmfpService(root, workspace.workspaceId, workspace.path);
   if (auth) new AuthService(root, kernel, auth.agentDir);

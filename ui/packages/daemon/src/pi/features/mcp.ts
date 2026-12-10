@@ -41,6 +41,7 @@ import { Params } from "../../kernel/errors.ts";
 import { RpcFailure } from "../../rpc.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { mcpServersOf, toolAllowlist } from "../tool-names.ts";
+import { requireUsableModel } from "./models.ts";
 
 /** What one host's session knows of its servers. */
 interface SessionMcp {
@@ -389,6 +390,8 @@ export function createMcpFeature(options: { timer?: McpReconnectTimer } = {}): T
           throw new RpcFailure("not_found", `the thread's session has no enabled MCP server \`${name}\``);
         }
         for (const server of name === undefined ? enabled : [name]) {
+          // If the slash command ever falls through to a model turn, it must not use a blocked model's fallback.
+          requireUsableModel(host);
           await host.session().prompt(`/mcp reconnect ${server}`);
         }
         return snapshot(current());

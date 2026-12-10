@@ -1,6 +1,6 @@
 /**
  * What a workspace host defines (#396): its declarations (methods, views, widgets, keys, jobs, window modules, the
- * agents' context and tools, shell slots, `tool/before` hooks, MCP servers, settings) and the origin of every plugin
+ * agents' context and tools, shell slots, `tool/before` hooks, MCP servers, settings and model providers) and the origin of every plugin
  * that can declare something (an init file, an eval). Declarations of one kind and key stack up: the latest live one
  * wins, and disposing it brings the previous one back (settings are each their own key, merged in declaration order).
  * Every change publishes the `Registry` once the current microtask settles, so the removals and additions of one load
@@ -11,6 +11,7 @@ import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";
 import type { Context, Fiber } from "cordis";
 import type {
   AgentsContext,
+  DeclaredModelProvider,
   InitError,
   MethodCaller,
   Registry,
@@ -158,6 +159,7 @@ export class Declarations {
   readonly uris: Stacks<AgentUri>;
   readonly readers: Stacks<AgentReader>;
   readonly settings: Stacks<DeclaredSettings>;
+  readonly modelProviders: Stacks<DeclaredModelProvider>;
   readonly vcs: Stacks<VcsProvider>;
   private errors: InitError[] = [];
   private scheduled = false;
@@ -182,6 +184,7 @@ export class Declarations {
     this.uris = new Stacks(changed);
     this.readers = new Stacks(changed);
     this.settings = new Stacks(changed);
+    this.modelProviders = new Stacks(changed);
     this.vcs = new Stacks(changed);
   }
 
@@ -198,6 +201,7 @@ export class Declarations {
   }
 
   registry(): Registry {
+    const modelProviders = this.modelProviders.sorted().map(([, { value }]) => value);
     return {
       ...(this.vcs.live().length === 0 ? {} : { vcs: true as const }),
       methods: this.methods.sorted().map(([name, { origin }]) => ({ name, origin })),
@@ -215,6 +219,7 @@ export class Declarations {
       uris: this.uris.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       readers: this.readers.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),
+      ...(modelProviders.length === 0 ? {} : { modelProviders }),
       errors: this.errors,
     };
   }

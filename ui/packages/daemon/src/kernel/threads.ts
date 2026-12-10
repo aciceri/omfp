@@ -83,6 +83,8 @@ export interface ThreadContext {
   now(): number;
   /** The summary fields features add (`ThreadRegistry.extend`). */
   parts(thread: ThreadRuntime): Partial<ThreadSummary>;
+  /** Waits for daemon-wide declarations before taking a host init snapshot (DMN-1690). */
+  readyForHost(): Promise<void>;
   /** The host init fields features add (`ThreadRegistry.extendInit`). */
   initParts(thread: ThreadRuntime): Partial<ThreadInit>;
 }
@@ -305,6 +307,9 @@ export class ThreadRuntime {
   /** Starts the thread's host unless it runs; fails with `thread_failed` when it cannot start. */
   async start(): Promise<Host> {
     if (this.#closed !== undefined) throw this.#closed;
+    if (this.#host?.state === "running") return this.#host;
+    await this.context.readyForHost();
+    if (this.#closed !== undefined) throw this.#closed;
     const model = this.context.model;
     if (model === undefined) {
       throw new RpcFailure("thread_failed", "no model configured: start the daemon with --model or --faux");
@@ -401,20 +406,24 @@ export class ThreadRuntime {
     // `agents.compaction`, `agents.retry` and `agents.queue` reach the next start (AGT-411, AGT-412, AGT-434, AGT-435,
     // DMN-1361), which a change
     // brings about once the thread is idle (`features/settings.ts`).
-    const init = (): ThreadInit => ({
-      threadId: this.id,
-      workspaceId: this.row.workspaceId,
-      cwd: this.#workspace.path,
-      sessionDir,
-      agentDir: join(this.context.dataDir, "pi-agent"),
-      model,
-      ...hostSettings(this.#workspace.settings().agents),
-      depth: this.row.depth,
-      localDir: join(sessionDir, "local"),
-      // Stored with the thread: every start of its host, a restart or a new daemon's, keeps it (AGT-503).
-      ...(this.row.tools === null ? {} : { tools: this.row.tools }),
-      ...this.context.initParts(this),
-    });
+    const init = async (): Promise<ThreadInit> => {
+      // Supervisor retries also initialize a fresh worker, without going through ThreadRuntime.start.
+      await this.context.readyForHost();
+      return {
+        threadId: this.id,
+        workspaceId: this.row.workspaceId,
+        cwd: this.#workspace.path,
+        sessionDir,
+        agentDir: join(this.context.dataDir, "pi-agent"),
+        model,
+        ...hostSettings(this.#workspace.settings().agents),
+        depth: this.row.depth,
+        localDir: join(sessionDir, "local"),
+        // Stored with the thread: every start of its host, a restart or a new daemon's, keeps it (AGT-503).
+        ...(this.row.tools === null ? {} : { tools: this.row.tools }),
+        ...this.context.initParts(this),
+      };
+    };
     return new Host(
       {
         name: `thread/${this.id}`,

@@ -225,7 +225,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   const mode =
     optionalApprovalMode(params, call) ??
     (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
-  const choice = await createdChoice(k, params);
+  const choice = await createdChoice(k, params, call.principal);
   // A disposable thread (DMN-1400): deleted by `ephemeral.ts` once its run settled.
   const ephemeral = params.optionalBoolean("ephemeral") ?? false;
   const listed = params.raw("tools");

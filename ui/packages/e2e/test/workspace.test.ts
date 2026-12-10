@@ -90,8 +90,9 @@ export default (ctx) => {
     writeFileSync(preview, "export default = ;\n");
     await reload(true, true);
     await journey.element("[data-testid=init-error][data-file=user]", "preview.tsx");
-    await journey.element(heading, "Field notes");
-    expect(await journey.session.execute("return document.querySelectorAll(arguments[0]).length;", [style])).toBe(1);
+    // Check the preview and exactly one stylesheet in the same DOM observation: a module remount can remove the
+    // style between WebDriver calls, even if the viewer and stylesheet were both present in the first call.
+    await journey.element(`html:has(head > ${style}):not(:has(head > ${style} ~ ${style})) ${heading}`, "Field notes");
 
     // Repairing the same-scope module reruns it after the flavor, so the custom contribution wins.
     writeFileSync(

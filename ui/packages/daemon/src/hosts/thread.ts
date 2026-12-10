@@ -27,6 +27,7 @@ import {
 import { extensionErrorEvent, historyEvent, piEvent, promptFailureEvent } from "../pi/adapter.ts";
 import type { ThreadHostContext } from "../pi/feature.ts";
 import { THREAD_FEATURES } from "../pi/features/index.ts";
+import { requireUsableModel } from "../pi/features/models.ts";
 import { noteQueued, queueLiteralSteer } from "../pi/features/session-ops.ts";
 import { bindThreadSession, createThreadSession } from "../pi/session.ts";
 import { recordVoiceLog } from "../pi/voice-log.ts";
@@ -70,7 +71,10 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   });
   await bindThreadSession(session, (error) => send(extensionErrorEvent(error)));
   for (const feature of THREAD_FEATURES) await feature.attach?.(host);
-  endpoint.handle(ThreadMethods.prompt, (params) => prompt(session, params as PromptParams, send, telemetry));
+  endpoint.handle(ThreadMethods.prompt, (params) => {
+    requireUsableModel(host);
+    return prompt(session, params as PromptParams, send, telemetry);
+  });
   endpoint.handle(ThreadMethods.abort, async () => {
     await session.abort();
     return null;

@@ -32,6 +32,8 @@ export interface ThreadInit {
   /** pi's agent directory of this daemon (credentials, settings); never the user's `~/.pi/agent`. */
   agentDir: string;
   model: ModelChoice;
+  /** Additional chat-model providers from the user's init file, without credentials. */
+  modelProviders?: readonly DeclaredModelProvider[];
   /**
    * Threads at this depth start no children (`task`): the workspace's `agents.maxDepth` when the host starts
    * (AGT-411).
@@ -372,6 +374,23 @@ export interface ToolCancel {
   runId: string;
 }
 
+/** One model declared for an OpenAI Chat Completions endpoint. */
+export interface DeclaredChatModel {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+}
+
+/** An OpenAI Chat Completions provider from `ctx.models.defineProvider`, without credentials. */
+export interface DeclaredModelProvider {
+  id: string;
+  baseUrl: string;
+  /** Name of an environment variable, never its value. */
+  apiKeyEnv?: string;
+  models: DeclaredChatModel[];
+}
+
 /** A provider of the built-in `web_search` tool, without its code. */
 export interface DeclaredSearchProvider {
   name: string;
@@ -652,6 +671,8 @@ export interface Registry {
    * that order, later values win (DMN-1203).
    */
   settings: { declared: DeclaredSettings; origin: string }[];
+  /** Chat model providers; sent only by the user host when it has any. */
+  modelProviders?: DeclaredModelProvider[];
   /** The init files that failed at the last load. */
   errors: InitError[];
 }

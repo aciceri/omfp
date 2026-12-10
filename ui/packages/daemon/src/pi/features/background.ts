@@ -33,6 +33,7 @@ import {
   RESULT_CHARS,
 } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { isModelBlocked, MODEL_APPLIED_NOTICE, requireUsableModel } from "./models.ts";
 
 /** `job_wait`'s default and longest wait. */
 const WAIT_DEFAULT_MS = 300_000;
@@ -57,6 +58,8 @@ class Background {
   readonly waiters = new Set<{ ids: ReadonlySet<string>; wake: () => void }>();
   /** The session's run streams: an end waits until it settled. */
   busy = false;
+  /** A host started without its saved model: hold job ends until the replacement is committed by the kernel. */
+  awaitingModelCommit = false;
 
   constructor(readonly host: ThreadHostContext) {}
 
@@ -116,8 +119,9 @@ class Background {
     this.flush();
   }
 
-  /** Sends the session the ends of its jobs not reported yet, as one message. */
+  /** Sends unread job ends as one message once idle with a usable model (DMN-1694). */
   flush(): void {
+    if (this.busy || this.awaitingModelCommit || isModelBlocked(this.host)) return;
     const ends = [...this.jobs.values()].flatMap((tracked) => {
       if (tracked.reported || tracked.ended === undefined) return [];
       tracked.reported = true;
@@ -460,11 +464,18 @@ export const backgroundFeature: ThreadFeature = {
   },
   attach(host) {
     const background = backgroundOf(host);
+    background.awaitingModelCommit = isModelBlocked(host);
+    host.endpoint.onNotice(MODEL_APPLIED_NOTICE, () => {
+      if (isModelBlocked(host)) return;
+      background.awaitingModelCommit = false;
+      background.flush();
+    });
     host.endpoint.handle(BACKGROUND_ENDED, (payload) => {
       background.ended(payload as BackgroundEnded);
       return null;
     });
     host.endpoint.handle(BACKGROUND_NOTICE, (payload) => {
+      requireUsableModel(host);
       background.notice(payload as BackgroundNotice);
       return null;
     });

@@ -23,6 +23,7 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- Provider sign-in notices no longer break the login screen on browsers that do not support `URL.parse()`.
 - When browser sign-in finishes before a pasted code is needed, the paste prompt closes without cancelling sign-in.
 - Generated thread titles now count toward the thread's model usage, including after reopening the session. Forking
   at a tool call keeps its results even if a title's usage was recorded while the tool was running.

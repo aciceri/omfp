@@ -1,6 +1,6 @@
 /** L4: logging in to a provider from the window (UI-380..UI-387), over a fake client. */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { CallError } from "@omfp/client";
 import type { AuthProvider, IndexEvent, WindowRequest } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
@@ -400,7 +400,14 @@ describe("logging in", () => {
       });
 
     run(test, `login ${provider.providerId}`);
-    changed({ kind: "login_changed", login: { ...provider, notice } });
+    const urlParse = spyOn(URL, "parse").mockImplementation(() => {
+      throw new Error("URL.parse is unavailable in this browser");
+    });
+    try {
+      changed({ kind: "login_changed", login: { ...provider, notice } });
+    } finally {
+      urlParse.mockRestore();
+    }
     request(test, "p1", { kind: "login_progress", ...provider, message: "Waiting…" });
     changed({ kind: "login_changed", login: { ...provider, notice, progress: "Waiting…" } });
 

@@ -33,6 +33,7 @@ import {
   RESULT_CHARS,
 } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { requireUsableModel } from "./models.ts";
 
 /** `job_wait`'s default and longest wait. */
 const WAIT_DEFAULT_MS = 300_000;
@@ -461,10 +462,12 @@ export const backgroundFeature: ThreadFeature = {
   attach(host) {
     const background = backgroundOf(host);
     host.endpoint.handle(BACKGROUND_ENDED, (payload) => {
+      requireUsableModel(host);
       background.ended(payload as BackgroundEnded);
       return null;
     });
     host.endpoint.handle(BACKGROUND_NOTICE, (payload) => {
+      requireUsableModel(host);
       background.notice(payload as BackgroundNotice);
       return null;
     });

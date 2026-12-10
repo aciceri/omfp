@@ -7,6 +7,7 @@
 
 import { promptFailureEvent } from "../adapter.ts";
 import type { ThreadFeature } from "../feature.ts";
+import { requireUsableModel } from "./models.ts";
 import { type Delivery, RESULT_MESSAGE, SubagentHostMethods } from "./subagents/contract.ts";
 import { installSubagentTools } from "./subagents/tools.ts";
 
@@ -17,6 +18,7 @@ export const subagentsFeature: ThreadFeature = {
   },
   attach(host) {
     host.endpoint.handle(SubagentHostMethods.deliver, (params) => {
+      requireUsableModel(host);
       const { text, details } = params as Delivery;
       // Answered at once: the promise settles only once the turn the message starts ended.
       host

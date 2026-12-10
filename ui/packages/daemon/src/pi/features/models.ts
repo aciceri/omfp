@@ -7,6 +7,7 @@
  * model (DMN-1693).
  */
 
+import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AvailableModels, ContextUsage } from "@omfp/protocol";
 import { RpcFailure } from "../../rpc.ts";
@@ -47,6 +48,21 @@ export interface ModelChoiceState {
 
 /** The explicit choice this host could not restore. Only a successful explicit selection clears it. */
 const blockedModels = new WeakMap<ThreadHostContext, string>();
+
+// Pi's agent state requires a model. After a failed restore, remove the routable default from that state too:
+// even a sender bypassing the RPC guards (including auto-compaction before a turn) has no provider or endpoint.
+const UNAVAILABLE_MODEL: Model<Api> = {
+  id: "unavailable",
+  name: "Unavailable model",
+  provider: "omfp:unavailable",
+  api: "omfp:unavailable",
+  baseUrl: "",
+  input: ["text"],
+  reasoning: false,
+  contextWindow: 32_768,
+  maxTokens: 4_096,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+};
 
 export function isModelBlocked(host: ThreadHostContext): boolean {
   return blockedModels.has(host);
@@ -102,12 +118,17 @@ async function restore(host: ThreadHostContext): Promise<void> {
       const id = `${stored.provider}/${stored.modelId}`;
       const provider = stored.provider;
       await setModel(host, provider, stored.modelId).catch((error: unknown) => {
-        if (!isBuiltinModelProvider(provider)) blockedModels.set(host, id);
+        if (!isBuiltinModelProvider(provider)) {
+          blockedModels.set(host, id);
+          session.agent.state.model = UNAVAILABLE_MODEL;
+        }
         console.warn(`thread ${host.init.threadId}: the stored model ${id} is not usable: ${String(error)}`);
       });
     }
   }
-  if (stored.thinkingLevel !== null && isLevel(stored.thinkingLevel)) session.setThinkingLevel(stored.thinkingLevel);
+  if (!isModelBlocked(host) && stored.thinkingLevel !== null && isLevel(stored.thinkingLevel)) {
+    session.setThinkingLevel(stored.thinkingLevel);
+  }
 }
 
 async function setModel(host: ThreadHostContext, provider: string, modelId: string): Promise<void> {

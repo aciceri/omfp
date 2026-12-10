@@ -440,7 +440,7 @@ function SignInNotice({ notice }: { notice: LoginNotice | undefined }): ReactNod
     <span className="omfp-login__notice">
       <span>{notice.message}</span>
       {notice.links.map(({ url, label }, index) => {
-        const parsed = URL.parse(url);
+        const parsed = URL.canParse(url) ? new URL(url) : undefined;
         return parsed?.protocol === "https:" || parsed?.protocol === "http:" ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: static links have no state, and a provider may repeat URLs
           <a key={`${index}:${url}`} href={parsed.href} target="_blank" rel="noopener noreferrer">

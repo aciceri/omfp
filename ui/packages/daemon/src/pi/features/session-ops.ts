@@ -6,16 +6,17 @@
  * DMN-1070), answered with pi's `AgentSession` and `SessionManager` (`features/threads.ts`, `features/titles.ts` in the
  * kernel). At start the host sends the thread's slash commands as a `commands` event.
  *
- * Titles use the thread's credentials, checked at each request (pi's `checkAuth`: the runtime's cached availability
- * is empty, it is never refreshed): a small model of the session's provider when one is in pi's catalog (`haiku`,
+ * Titles use the thread's credentials, checked at each request (pi's `checkAuth`, not the cached availability):
+ * a small model of the session's provider when one is in pi's catalog (`haiku`,
  * `mini`, `flash`, … in its id), else the session's own model; no title without credentials. A faux model (tests)
  * titles the same way only when its script says `titles: true` (its responses then answer the title requests too,
  * which carry the title instructions as their system prompt); other scripts never title, so a title never takes a
- * response meant for their thread.
+ * response meant for their thread. Successful completions are recorded as pi usage entries (DMN-1653), not messages
+ * (pi 1.9 `docs/session-format.md#usageentry`).
  */
 
 import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
-import type { AgentSession, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, ExtensionAPI, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AvailableSlashCommand } from "@omfp/core";
 import { RpcFailure } from "../../rpc.ts";
 import { historyEvent, type PiMessage } from "../adapter.ts";
@@ -36,10 +37,23 @@ const TITLE_MAX_TOKENS = 64;
 /** Parts of a model id that mark a provider's small models, most wanted first. */
 const SMALL_MODELS = ["haiku", "mini", "flash", "nano", "small", "lite"];
 
+/** A bound extension API per host, and its last known commands for the gap between shutdown and start on reload. */
+const COMMANDS = new WeakMap<ThreadHostContext, { api: ExtensionAPI | undefined; snapshot: AvailableSlashCommand[] }>();
+
 export const sessionOps: ThreadFeature = {
   name: "session-ops",
+  extension(pi, host) {
+    pi.on("session_start", () => {
+      COMMANDS.set(host, { api: pi, snapshot: commandInventory(pi) });
+    });
+    pi.on("session_shutdown", () => {
+      const current = COMMANDS.get(host);
+      if (current?.api === pi) current.api = undefined;
+    });
+  },
   attach(host) {
     const endpoint = host.endpoint;
+    const commands = () => slashCommands(host);
     host.session().subscribe((event) => {
       const noted = QUEUE_NOTES.get(host.session());
       if (event.type !== "queue_update" || noted === undefined) return;
@@ -96,17 +110,16 @@ export const sessionOps: ThreadFeature = {
       session.sessionManager.appendLabelChange(entryId, trimmed === "" ? undefined : trimmed);
       return null;
     });
-    endpoint.handle(SessionOps.commands, () => ({ commands: slashCommands(host.session()) }));
+    endpoint.handle(SessionOps.commands, () => ({ commands: commands() }));
     endpoint.handle(SessionOps.bash, (params) =>
       bash(host, params as { command: string; excludeFromContext?: boolean }),
     );
     endpoint.handle(SessionOps.facts, () => facts(host.session()));
     endpoint.handle(SessionOps.title, async (params) => {
       const { context } = params as { context: string };
-      const model = await titleModel(host);
-      return { title: (await model?.(context)) ?? null };
+      return { title: (await generateTitle(host, context)) ?? null };
     });
-    host.emit({ kind: "commands", commands: slashCommands(host.session()) });
+    host.emit({ kind: "commands", commands: commands() });
   },
 };
 
@@ -151,7 +164,7 @@ export function noteQueued(
 }
 
 /**
- * PRT-622: enqueue without input hooks or command/template expansion. In pinned pi 1.7.0, public `steer` runs
+ * PRT-622: enqueue without input hooks or command/template expansion. In pinned pi, public `steer` runs
  * those hooks and expands templates; the private `_queueSteer` appends to both queues synchronously before its
  * promise resolves. Keep this dependency in one place and fail closed if the primitive goes away.
  */
@@ -230,20 +243,20 @@ function sendHistory(host: ThreadHostContext): void {
   );
 }
 
-/** The slash commands of the session: its extensions' commands, its prompt templates and its skills (pi's RPC). */
-function slashCommands(session: AgentSession): AvailableSlashCommand[] {
-  const commands: AvailableSlashCommand[] = [];
-  const described = (description: string | undefined) => (description === undefined ? {} : { description });
-  for (const command of session.extensionRunner.getRegisteredCommands()) {
-    commands.push({ name: command.invocationName, source: "extension", ...described(command.description) });
-  }
-  for (const template of session.promptTemplates) {
-    commands.push({ name: template.name, source: "prompt", ...described(template.description) });
-  }
-  for (const skill of session.resourceLoader.getSkills().skills) {
-    commands.push({ name: `skill:${skill.name}`, source: "skill", ...described(skill.description) });
-  }
-  return commands;
+/** Pi's command inventory, without extension source paths on the wire. */
+function slashCommands(host: ThreadHostContext): AvailableSlashCommand[] {
+  const current = COMMANDS.get(host);
+  if (current === undefined) return [];
+  if (current.api !== undefined) current.snapshot = commandInventory(current.api);
+  return current.snapshot;
+}
+
+function commandInventory(pi: ExtensionAPI): AvailableSlashCommand[] {
+  return pi.getCommands().map(({ name, source, description }) => ({
+    name,
+    source,
+    ...(description === undefined ? {} : { description }),
+  }));
 }
 
 /**
@@ -306,27 +319,10 @@ function facts(session: AgentSession): SessionFacts {
 /** pi's result of a user bash. */
 type BashResult = Awaited<ReturnType<AgentSession["executeBash"]>>;
 
-/** Answers a title's context with the model's text; `undefined` when the call ran out of time. */
-type TitleModel = (context: string) => Promise<string | undefined>;
-
-/** The model that titles this thread; `undefined` when none may (no credentials, a faux script without titles). */
-async function titleModel(host: ThreadHostContext): Promise<TitleModel | undefined> {
-  const choice = host.init.model;
-  if ("faux" in choice) {
-    // The script's path comes from the thread's init data: only known at run time.
-    const module: { default?: { titles?: unknown } } = await import(choice.faux);
-    if (module.default?.titles !== true) return undefined;
-  }
-  const session = host.session();
-  const current = session.model;
-  const model = current === undefined ? undefined : await titleModelFor(session.modelRuntime, current);
-  return model === undefined ? undefined : (context) => complete(session, model, context);
-}
-
 /**
  * The model that titles a thread running `current`: a small model of its provider, else `current`; `undefined` when
- * the provider has no credentials. Asks pi's `checkAuth`: the runtime's availability snapshot (`hasConfiguredAuth`)
- * stays empty, as the daemon's runtimes never refresh it.
+ * the provider has no credentials. Asks pi's `checkAuth` so credential changes are visible without waiting for
+ * an availability snapshot refresh.
  */
 export async function titleModelFor(runtime: ModelRuntime, current: Model<Api>): Promise<Model<Api> | undefined> {
   if ((await runtime.checkAuth(current.provider)) === undefined) return undefined;
@@ -343,7 +339,19 @@ function smallModel<M extends { id: string }>(models: readonly M[]): M | undefin
   return undefined;
 }
 
-async function complete(session: AgentSession, model: NonNullable<AgentSession["model"]>, context: string) {
+/** Generates a title unless none may be generated (no credentials, a faux script without titles) or time runs out. */
+async function generateTitle(host: ThreadHostContext, context: string): Promise<string | undefined> {
+  const session = host.session();
+  const sessionId = session.sessionId;
+  const choice = host.init.model;
+  if ("faux" in choice) {
+    // The script's path comes from the thread's init data: only known at run time.
+    const module: { default?: { titles?: unknown } } = await import(choice.faux);
+    if (module.default?.titles !== true) return undefined;
+  }
+  const current = session.model;
+  const model = current === undefined ? undefined : await titleModelFor(session.modelRuntime, current);
+  if (model === undefined || host.session() !== session || session.sessionId !== sessionId) return undefined;
   const reply = await session.modelRuntime.completeSimple(
     model,
     {
@@ -355,5 +363,8 @@ async function complete(session: AgentSession, model: NonNullable<AgentSession["
   // Out of time: no title this time, quietly (the previous one stays).
   if (reply.stopReason === "aborted") return undefined;
   if (reply.stopReason === "error") throw new Error(reply.errorMessage ?? "the title model failed");
+  // The auxiliary completion can outlast an in-process session switch; don't write its usage into the new session.
+  if (host.session() !== session || session.sessionId !== sessionId) return undefined;
+  session.sessionManager.appendUsage("title", reply.provider, reply.responseModel ?? reply.model, reply.usage);
   return reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 }

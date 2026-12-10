@@ -7,7 +7,7 @@
  * reference resolves as a view's does: the workspace's widget first, then the user's, so a window without any
  * workspace checks the user's widgets. Each answer goes
  * back with `windows.answer`. A login's requests (`login_url`, `login_progress`, `login_input`) are the login's
- * (`login.tsx`, UI-380, UI-384): never answered here.
+ * (`login.tsx`, UI-380, UI-1606): never answered here.
  */
 
 import type { ViewsState, WidgetReport, WindowAnswer } from "@omfp/protocol";

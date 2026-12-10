@@ -81,6 +81,31 @@ test(
 
 // spec: AGT-500
 test(
+  "codemode discovery only lists tools on the thread's allowlist",
+  async () => {
+    const a = await started();
+    const listed = await threadWith(a, ["codemode", "read"]);
+    const code = 'return await api("read");';
+    const allowed = await callTool(a, listed, "codemode", { code }, ANSWER_MS);
+    expect(allowed.text).toStartWith("Script completed");
+    expect(allowed.text).toContain("read(");
+    const blocked = await callTool(a, listed, "codemode", { code: 'return await api("Snapshot");' }, ANSWER_MS);
+    expect(blocked.text).not.toContain("snapshot(");
+    const executeSnapshot = { code: "return await tools.snapshot({});" };
+    const execution = await callTool(a, listed, "codemode", executeSnapshot, ANSWER_MS);
+    expect(execution.text).toStartWith("Script failed");
+    expect(execution.text).toContain("snapshot");
+    // Run the same script in a thread allowed to call the tool to rule out syntax or dispatch failures.
+    const withSnapshot = await threadWith(a, ["codemode", "snapshot"]);
+    const executed = await callTool(a, withSnapshot, "codemode", executeSnapshot, ANSWER_MS);
+    expect(executed.text).toStartWith("Script completed");
+    expect(executed.text).toContain("snapped");
+  },
+  TEST_MS,
+);
+
+// spec: AGT-500
+test(
   "every tool a thread without a list is given is a name a list may take",
   async () => {
     const a = await started();

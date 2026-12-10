@@ -3,7 +3,7 @@
  * from the source thread's newest session file, which is only read. The copy has its own session id, the source file
  * as its `parentSession` and the new thread's workspace as its cwd (pi's `SessionManager.forkFrom`); a fork at an entry
  * keeps only the branch from the root to that entry (pi's `createBranchedSession`), through the tool results answering
- * it when it is an assistant message with tool calls, so the new thread neither shows nor finds what came after.
+ * it when it is an assistant message with tool calls, including any interleaved usage entries on that same branch.
  */
 
 import { mkdir, open, rename } from "node:fs/promises";
@@ -22,6 +22,9 @@ interface Entry {
 /** What the branch walk keeps of an entry. */
 interface Link {
   parentId: string | undefined;
+  /** The first ancestor that is not a usage entry. */
+  effectiveParentId: string | undefined;
+  usage: boolean;
   /** The tool calls it makes (an assistant message). */
   calls: string[];
   /** The tool call it answers (a tool result). */
@@ -47,8 +50,13 @@ export async function writeFork(source: string, dir: string, cwd: string, entryI
       header ??= entry;
       if (entryId === undefined) break;
     } else if (entryId !== undefined && typeof entry.id === "string") {
+      // Pi appends parents before children, so collapse any usage chain while indexing it.
+      const parentId = typeof entry.parentId === "string" ? entry.parentId : undefined;
+      const parent = parentId === undefined ? undefined : links.get(parentId);
       links.set(entry.id, {
-        parentId: typeof entry.parentId === "string" ? entry.parentId : undefined,
+        parentId,
+        effectiveParentId: parent?.usage ? parent.effectiveParentId : parentId,
+        usage: entry.type === "usage",
         calls: toolCallIds(entry),
         answers: toolResultId(entry),
       });
@@ -93,7 +101,7 @@ function branch(links: ReadonlyMap<string, Link>, order: readonly string[], entr
   while (pending.size > 0) {
     const answer = order.find((id) => {
       const link = links.get(id);
-      return link?.parentId === leaf && pending.has(link.answers ?? "");
+      return link?.effectiveParentId === leaf && pending.has(link.answers ?? "");
     });
     if (answer === undefined) break;
     pending.delete(links.get(answer)?.answers ?? "");

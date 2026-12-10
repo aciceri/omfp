@@ -6,20 +6,40 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fauxProvider, type OAuthAuth, type Provider } from "@earendil-works/pi-ai";
 import type { ServerFrame } from "@omfp/protocol";
-import { extraProviders } from "../../src/pi/models.ts";
+import { createModelRuntime, extraProviders } from "../../src/pi/models.ts";
 import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
 
 const PROVIDER = "fake-oauth";
 
-/** What the fake flow did; `code` is what the window pasted. */
-let flow: { code?: string } = {};
+const notice = {
+  message: "Review these terms before signing in.",
+  links: [{ label: "Service terms", url: "https://fake.test/terms" }],
+};
+
+/** What the fake flow did, with optional notice and simulated browser callback. */
+let flow: { code?: string; showNotice?: boolean; browser?: { callback: AbortController; exchanged: Promise<void> } } =
+  {};
 
 const oauth: OAuthAuth = {
   name: "Fake (OAuth)",
   async login(interaction) {
+    if (flow.showNotice) interaction.notify({ type: "info", ...notice });
     interaction.notify({ type: "auth_url", url: "https://fake.test/authorize", instructions: "Sign in" });
     interaction.notify({ type: "progress", message: "Waiting for the code" });
-    flow.code = await interaction.prompt({ type: "manual_code", message: "Paste the code", placeholder: "code" });
+    const browser = flow.browser;
+    if (browser === undefined) {
+      flow.code = await interaction.prompt({ type: "manual_code", message: "Paste the code", placeholder: "code" });
+    } else {
+      const callback = browser.callback.signal;
+      const manual = interaction.prompt({ type: "manual_code", message: "Paste the code", signal: callback });
+      await Promise.race([
+        manual,
+        new Promise<void>((resolve) => callback.addEventListener("abort", () => resolve(), { once: true })),
+      ]);
+      await browser.exchanged;
+      interaction.signal?.throwIfAborted();
+      flow.code = "browser";
+    }
     return { type: "oauth", access: `access-${flow.code}`, refresh: "refresh", expires: Date.now() + 3_600_000 };
   },
   async refresh(credential) {
@@ -84,6 +104,18 @@ test("a fresh data dir has no credentials: providers list logins, no model is us
   expect(existsSync(join(process.env.HOME ?? "", ".pi"))).toBe(false);
 });
 
+// spec: PRT-129
+test("Pi's Google AI Ultra subscription provider is offered before sign-in", async () => {
+  const runtime = await createModelRuntime(join(daemon.dataDir, "pi-agent"));
+  const provider = runtime.getProvider("google-ai-ultra");
+  expect(provider?.auth.oauth?.isSubscription).toBe(true);
+  expect(runtime.getModels().some((model) => model.provider === "google-ai-ultra")).toBe(true);
+  const { providers } = resultOf(await socket.request("auth.providers", {})) as {
+    providers: { id: string; authenticated: boolean }[];
+  };
+  expect(providers).toContainEqual(expect.objectContaining({ id: "google-ai-ultra", authenticated: false }));
+});
+
 // spec: DMN-220, DMN-221, DMN-223, DMN-290, DMN-236, PRT-130, PRT-131, PRT-133, DMN-940
 test("a login runs its flow in the calling window and stores the credential in omfp's auth.json", async () => {
   const before = (resultOf(await socket.request("auth.status", {})) as { models: number }).models;
@@ -144,12 +176,68 @@ test("a login runs its flow in the calling window and stores the credential in o
   expect(JSON.parse(readFileSync(authFile(), "utf8"))).not.toHaveProperty(PROVIDER);
 });
 
+// spec: PRT-629
+test("an SDK sign-in notice and its links stay on the index independently of progress", async () => {
+  flow.showNotice = true;
+  const login = socket.request("auth.login", { providerId: PROVIDER });
+  const input = await socket.next(
+    "the login input",
+    (frame) => frame.type === "window_request" && frame.request.kind === "login_input",
+  );
+  expect(indexEvents("login_changed")).toContainEqual({
+    kind: "login_changed",
+    login: { providerId: PROVIDER, name: "Fake (OAuth)", url: null, instructions: null, progress: null, notice },
+  });
+  expect(indexEvents("login_changed").at(-1)).toMatchObject({
+    login: { progress: "Waiting for the code", notice },
+  });
+  const requestId = input.type === "window_request" ? input.id : "";
+  resultOf(await socket.request("windows.answer", { requestId, answer: { kind: "login_input", value: null } }));
+  expect(await login).toMatchObject({ ok: false, error: { code: "conflict" } });
+  expect(indexEvents("login_changed").at(-1)).toEqual({ kind: "login_changed", login: null });
+});
+
+// spec: PRT-627
+test("a browser callback retires only its unanswered paste request before credential exchange finishes", async () => {
+  const callback = new AbortController();
+  const exchange = Promise.withResolvers<void>();
+  flow.browser = { callback, exchanged: exchange.promise };
+  const login = socket.request("auth.login", { providerId: PROVIDER });
+  try {
+    const input = await socket.next(
+      "the manual input",
+      (frame) => frame.type === "window_request" && frame.request.kind === "login_input",
+    );
+    const requestId = input.type === "window_request" ? input.id : "";
+    callback.abort();
+    for (const value of ["stale", null]) {
+      expect(
+        await socket.request("windows.answer", { requestId, answer: { kind: "login_input", value } }),
+      ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    }
+    const closed = await socket.next(
+      "the notice closing the prompt",
+      (frame) => frame.type === "window_request" && frame.request.kind === "login_input_closed",
+    );
+    expect(closed).toMatchObject({ request: { kind: "login_input_closed", requestId } });
+    expect(indexEvents("login_changed").at(-1)).toMatchObject({ login: { providerId: PROVIDER } });
+  } finally {
+    exchange.resolve();
+    expect(resultOf(await login)).toEqual({ providerId: PROVIDER, name: "Fake (OAuth)" });
+  }
+  expect(JSON.parse(readFileSync(authFile(), "utf8"))).toMatchObject({ [PROVIDER]: { access: "access-browser" } });
+});
+
 // spec: DMN-222, PRT-132
 test("cancelling a login, or a null answer, fails it with conflict and clears the index", async () => {
   const login = socket.request("auth.login", { providerId: PROVIDER });
   const isInput = (frame: ServerFrame) => frame.type === "window_request" && frame.request.kind === "login_input";
-  await socket.next("the login input", isInput);
+  const pending = await socket.next("the login input", isInput);
   expect(resultOf(await socket.request("auth.login_cancel", {}))).toEqual({ providerId: PROVIDER });
+  const pendingId = pending.type === "window_request" ? pending.id : "";
+  expect(
+    await socket.request("windows.answer", { requestId: pendingId, answer: { kind: "login_input", value: "late" } }),
+  ).toMatchObject({ ok: false, error: { code: "not_found" } });
   expect(await login).toMatchObject({
     ok: false,
     error: { code: "conflict", message: "the login to Fake (OAuth) was cancelled" },

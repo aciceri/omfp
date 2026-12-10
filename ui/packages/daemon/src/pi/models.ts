@@ -29,18 +29,21 @@ export async function createModelRuntime(agentDir: string): Promise<ModelRuntime
   return runtime;
 }
 
-/** A model as `auth.models` and `thread.models` list it. */
+/** The stable identity and name of a model. */
 export function modelInfo(model: Model<Api>): AvailableModel {
   return { id: model.id, name: model.name, provider: model.provider };
 }
 
 /**
- * The models `runtime` can use now: of a provider with a credential, or keyless. Asked provider by provider: pi's
- * unfiltered `getAvailable()` leaves out providers registered on the runtime (`registerNativeProvider`). A provider
- * whose check fails offers none.
+ * The models `runtime` can use now: of a provider with a credential, or keyless. Check each provider independently
+ * so one failing authentication check does not hide available models from other providers.
  */
 export async function usableModels(runtime: ModelRuntime): Promise<AvailableModel[]> {
   const providers = runtime.getProviders();
   const available = await Promise.all(providers.map((provider) => runtime.getAvailable(provider.id).catch(() => [])));
-  return available.flat().map(modelInfo);
+  return available.flat().map((model) => ({
+    ...modelInfo(model),
+    ...(model.label === undefined ? {} : { label: model.label }),
+    ...(model.rank === undefined ? {} : { rank: model.rank }),
+  }));
 }

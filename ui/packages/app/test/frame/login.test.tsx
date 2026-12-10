@@ -107,7 +107,7 @@ describe("logging in", () => {
     expect(test.client.callsTo("auth.login_cancel").length).toBe(1);
     const [login] = test.client.callsTo("auth.login");
     await settle(() =>
-      login?.reject(new CallError({ kind: "daemon", error: { code: "omp_error", message: "Login cancelled" } })),
+      login?.reject(new CallError({ kind: "daemon", error: { code: "conflict", message: "Login cancelled" } })),
     );
     expect(screen.queryAllByTestId("login-progress").length).toBe(0);
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([]);
@@ -344,7 +344,7 @@ describe("logging in", () => {
     }
   });
 
-  // spec: UI-384
+  // spec: UI-1606
   test("a login_input request asks for the code: Enter answers it, Escape or Cancel answers null and cancels the login", async () => {
     const test = setup();
     run(test, "login anthropic");
@@ -368,14 +368,103 @@ describe("logging in", () => {
       { requestId: "i2", answer: { kind: "login_input", value: null } },
       { requestId: "i3", answer: { kind: "login_input", value: null } },
     ]);
-    // Cancelling the input cancels the login (`auth.login_cancel`): its rejection is no error.
-    expect(test.client.callsTo("auth.login_cancel").map((call) => call.params)).toEqual([{}, {}]);
+    // The null answer cancels only the login that asked; its rejection is no error.
+    expect(test.client.callsTo("auth.login_cancel")).toHaveLength(0);
     const [login] = test.client.callsTo("auth.login");
-    await settle(() => login?.reject(new Error("Login cancelled")));
+    await settle(() =>
+      login?.reject(new CallError({ kind: "daemon", error: { code: "conflict", message: "Login cancelled" } })),
+    );
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([]);
   });
 
-  // spec: UI-384
+  // spec: UI-1607
+  test("a sign-in notice stays visible through progress and in the paste dialog, with safe links only", async () => {
+    const test = setup();
+    const provider = { providerId: "google-ai-ultra", name: "Google AI Ultra" };
+    const message = "<strong>Review these terms before signing in.</strong>";
+    const url = "https://example.test/terms";
+    const fallbackUrl = "http://example.test/info";
+    const notice = {
+      message,
+      links: [
+        { url, label: "Unpaid Services terms" },
+        { url: fallbackUrl },
+        { url: "javascript:alert(1)", label: "Invalid protocol" },
+        { url: "//example.test/terms", label: "Not absolute" },
+      ],
+    };
+    const changed = (event: IndexEvent) =>
+      act(() => {
+        test.client.indexEvents(event);
+        test.flush();
+      });
+
+    run(test, `login ${provider.providerId}`);
+    changed({ kind: "login_changed", login: { ...provider, notice } });
+    request(test, "p1", { kind: "login_progress", ...provider, message: "Waiting…" });
+    changed({ kind: "login_changed", login: { ...provider, notice, progress: "Waiting…" } });
+
+    const progress = within(screen.getByTestId("login-progress"));
+    expect(progress.getByText(message).textContent).toBe(message);
+    expect(progress.getByTestId("login-progress-message").textContent).toBe("Waiting…");
+    expect(progress.getByRole("link", { name: "Unpaid Services terms" }).getAttribute("href")).toBe(url);
+
+    request(test, "i1", { kind: "login_input", ...provider, message: "Paste the code" });
+    const dialog = within(await screen.findByTestId("login-input-dialog"));
+    expect(dialog.getByText(message).textContent).toBe(message);
+    expect(dialog.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Unpaid Services terms", url],
+      [fallbackUrl, fallbackUrl],
+    ]);
+    await test.user.keyboard("{Escape}");
+    expect(answers(test)).toEqual([{ requestId: "i1", answer: { kind: "login_input", value: null } }]);
+    expect(test.client.callsTo("auth.login_cancel")).toHaveLength(0);
+    changed({ kind: "login_changed", login: null });
+    const [login] = test.client.callsTo("auth.login");
+    await settle(() =>
+      login?.reject(new CallError({ kind: "daemon", error: { code: "conflict", message: "Login cancelled" } })),
+    );
+    expect(screen.queryAllByText(message)).toHaveLength(0);
+    expect(test.host.window.get(ERRORS)).toEqual([]);
+  });
+
+  // spec: PRT-627
+  test("a closed login input dismisses only its own dialog without answering or cancelling the login", async () => {
+    const test = setup();
+    run(test, "login anthropic");
+    request(test, "i2", { kind: "login_input", ...ANTHROPIC, message: "Paste the code" });
+    await screen.findByTestId("login-input-dialog");
+
+    request(test, "n1", { kind: "login_input_closed", requestId: "i1" });
+    expect(screen.queryAllByTestId("login-input-dialog")).toHaveLength(1);
+    request(test, "n2", { kind: "login_input_closed", requestId: "i2" });
+    await waitFor(() => expect(screen.queryAllByTestId("login-input-dialog")).toHaveLength(0));
+    expect(answers(test)).toEqual([]);
+    expect(test.client.callsTo("auth.login_cancel")).toHaveLength(0);
+    expect(screen.queryAllByTestId("login-progress")).toHaveLength(1);
+  });
+
+  // spec: PRT-627
+  test("a late Escape does not cancel the login or show an error when the callback won", async () => {
+    const test = setup();
+    test.client.answers.delete("windows.answer");
+    run(test, "login anthropic");
+    request(test, "i1", { kind: "login_input", ...ANTHROPIC, message: "Paste the code" });
+    await screen.findByTestId("login-input-dialog");
+    await test.user.keyboard("{Escape}");
+    const [answer] = test.client.callsTo("windows.answer");
+    await settle(() =>
+      answer?.reject(new CallError({ kind: "daemon", error: { code: "not_found", message: "No request" } })),
+    );
+    expect(screen.getByTestId("login-cancel").hasAttribute("data-pending")).toBe(false);
+    expect(test.client.callsTo("auth.login_cancel")).toHaveLength(0);
+    expect(test.host.window.get(ERRORS)).toEqual([]);
+    const [login] = test.client.callsTo("auth.login");
+    await settle(() => login?.resolve(ANTHROPIC));
+    expect(screen.getByTestId("success").textContent).toBe("Logged in to Anthropic (Claude Pro/Max)");
+  });
+
+  // spec: UI-1606
   test("the paste dialog first offers the login page: Open stands out until pressed, then Continue does", async () => {
     const test = setup();
     const opened: string[] = [];

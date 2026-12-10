@@ -12,6 +12,7 @@ import {
   headerView,
   NO_DETAILS,
   savedModel,
+  searchModels,
   splitModel,
   type ThreadDetails,
   threadCost,
@@ -65,8 +66,8 @@ describe("header", () => {
     const view = headerView(thread("t", "checkout", "w1"), details());
     expect(view.model).toBe("anthropic/opus");
     expect(view.models).toEqual([
-      { value: "anthropic/opus", label: "Opus (anthropic)" },
-      { value: "anthropic/haiku", label: "Haiku (anthropic)" },
+      { value: "anthropic/opus", label: "Opus (anthropic)", name: "Opus" },
+      { value: "anthropic/haiku", label: "Haiku (anthropic)", name: "Haiku" },
     ]);
     expect(view.thinking).toBe("high");
     expect(view.thinkingLevels).toEqual(["high", "off", "low"]);
@@ -135,7 +136,7 @@ describe("header", () => {
     ]);
     expect(view.models).toEqual([
       { value: "anthropic/claude-opus-5-5", label: "anthropic/claude-opus-5-5 (unavailable)", unavailable: true },
-      { value: "anthropic/haiku", label: "Haiku (anthropic)" },
+      { value: "anthropic/haiku", label: "Haiku (anthropic)", name: "Haiku" },
     ]);
     // No usable model at all: `No models` and Log in.
     expect(headerView(failed, { ...saved, models: [] }).noModels).toBe(true);
@@ -148,6 +149,18 @@ describe("header", () => {
 
     expect(savedModel({ model: "fake/scripted" })).toBe("fake/scripted");
     expect(savedModel({ model: null })).toBeUndefined();
+  });
+
+  // spec: UI-1605
+  test("search filters the unavailable saved model and does not rank it above a better match", () => {
+    const failed = thread("t", "x", "w", { process: { state: "failed", message: "no key" } });
+    const saved = { ...details(), session: undefined, saved: "anthropic/haiku-old" };
+    const { models } = headerView(failed, saved);
+    const values = (query: string) => searchModels(models, query).map(({ value }) => value);
+    expect(values("")).toEqual(["anthropic/haiku-old", "anthropic/haiku"]);
+    expect(values("haiku")).toEqual(["anthropic/haiku", "anthropic/haiku-old"]);
+    expect(values("old")).toEqual(["anthropic/haiku-old"]);
+    expect(values("sonnet")).toEqual([]);
   });
 
   // spec: UI-030, UI-691

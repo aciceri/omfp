@@ -101,12 +101,16 @@ function flatten(nodes: TreeNode[]): TreeNode[] {
 // spec: DMN-1065
 test("the session tree is read, labelled and navigated", async () => {
   const { user, workspaceId } = await setup();
+  user.subscribe(INDEX_TOPIC);
   const thread = await answered(user, workspaceId, "hello");
+  await until(user, "the generated title", (model) => model.index.threads.get(thread.id)?.titleSource === "generated");
   const tree = (await user.call("thread.tree", { threadId: thread.id })) as { tree: TreeNode[]; leafId: string };
   const nodes = flatten(tree.tree);
   const userEntry = nodes.find((node) => node.entry.message?.role === "user")?.entry;
-  const leaf = nodes.find((node) => node.entry.id === tree.leafId)?.entry;
-  expect(leaf?.message?.role).toBe("assistant");
+  const entry = (id: string | null) => nodes.find((node) => node.entry.id === id)?.entry;
+  const leaf = entry(tree.leafId);
+  // Title usage may be appended before or after the turn's answer; it is not a conversation message.
+  expect((leaf?.type === "usage" ? entry(leaf.parentId) : leaf)?.message?.role).toBe("assistant");
   if (userEntry === undefined) throw new Error("no user entry");
 
   await user.call("thread.label", { threadId: thread.id, entryId: userEntry.id, label: " start " });

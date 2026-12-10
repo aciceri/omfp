@@ -1,6 +1,6 @@
 /**
  * The payloads of the reducer's events (`event.ts`) in their JSON form: pi's messages and session events
- * (`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` 1.7.0) and the daemon's dialog and presentation
+ * (`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` 1.9.0) and the daemon's dialog and presentation
  * payloads.
  *
  * Two kinds of records. Closed structs (events, dialog requests) decode their declared fields and drop every other

@@ -97,6 +97,18 @@ without one the plugin declares nothing and logs why), `headless` (default `true
 and win on the same name. Threads restart to load a changed server once idle; `omfp:mcp` shows them; widgets call
 them with `useMcp` (omfp://docs/sdk).
 
+Leave `protocol` unset (or set it to `"auto"`) for compatibility: Pi starts with `initialize` and tries stateless
+`server/discover` if the server rejects it. For a server known to support stateless MCP, set
+`protocol: "2026-07-28"` in its `mcpServers` entry or `ctx.mcp.define` config to skip `initialize`:
+
+```ts
+ctx.mcp.define("notes", { url: "https://notes.example/mcp", protocol: "2026-07-28" });
+```
+
+This selects how Pi talks to that server; it does not change `mcp.call`, the thread's status, or how the daemon and
+threads share OAuth credentials. JSON config files can also use Pi's `$schema` URL,
+`https://pi.dev/schemas/mcp.schema.json`, for editor validation.
+
 To know whether a server starts, `omfp_call mcp.test { workspaceId, name? }` starts it from the daemon (no thread
 needed), lists its tools and stops it: each tested server is `connected` with `toolNames`, or `failed` with the error
 and the end of a stdio server's stderr (`timeoutSeconds`, default the entry's `timeout`, else 60).
@@ -141,6 +153,11 @@ id (yours by name too) with `read job://<id-or-name>` (omfp://docs/jobs).
 Each subagent's result reaches you as a message when it ends, also after your turn ended: once nothing else is left,
 end your turn rather than call `task_wait` (or `job_wait`) to stay busy. Open todo items waiting on running subagents
 or background jobs get no "continue working" reminder. Call `task_wait` only when your very next step needs a result.
+
+## Codemode discovery
+
+In a `codemode` script, `return await api("omfp_call")` shows the tool's signature without running the tool.
+See [Pi's discovery syntax](https://github.com/earendil-works/pi/blob/v1.9.0/packages/coding-agent/docs/codemode.md#find-tools).
 
 ## Threads without tools: `threads.create { tools }`
 

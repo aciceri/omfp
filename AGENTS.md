@@ -86,11 +86,11 @@ Every module starts with a header comment saying what it does and which requirem
 
 ## Version pinning
 
-pi is pinned exactly (`@earendil-works/pi-coding-agent` 1.7.0) and cordis at `4.0.0-rc.14`, both through
+pi is pinned exactly (`@earendil-works/pi-coding-agent` 1.9.0) and cordis at `4.0.0-rc.14`, both through
 `ui/bun.lock` (D-23, D-29). Facts about pi cite its `docs/` at the pinned version; when upgrading, re-check the window's
 table of pi's builtin `/` commands (UI-975) and the contract tests.
 
-## pi facts (pi 1.7.0)
+## pi facts (pi 1.9.0)
 
 - `PI_CODING_AGENT_DIR` is process-global: pi falls back to it (else `~/.pi/agent`) wherever `agentDir` is not passed
   (auth, settings, `fd`/`rg` downloads, crash log). The daemon sets it and `PI_OFFLINE=1` before any worker starts and

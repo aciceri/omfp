@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fauxProvider } from "@earendil-works/pi-ai";
+import type { AvailableModels } from "@omfp/protocol";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import {
   type ModelChoiceState,
@@ -93,6 +95,32 @@ test("a model needs a credential; a credential written while the session runs ma
   const after = (await kernel.call(ModelHostMethods.list, null)) as { models: { id: string }[] };
   expect(after.models.map(({ id }) => id)).toContain("claude-opus-5-5");
   session.dispose();
+});
+
+// spec: PRT-628
+test("model discovery forwards Pi's optional metadata without changing identifiers", async () => {
+  const { kernel, session } = await started(null);
+  try {
+    const { provider } = fauxProvider({
+      provider: "local",
+      models: [
+        { id: "org/preset", name: "Preset model", label: "preset", rank: 0 },
+        { id: "cached", name: "Cached model", rank: 1 },
+        { id: "other", name: "Other model", label: "community" },
+        { id: "plain", name: "Plain model" },
+      ],
+    });
+    session.modelRuntime.registerNativeProvider(provider);
+    const listed = (await kernel.call(ModelHostMethods.list, null)) as AvailableModels;
+    expect(listed.models.filter((model) => model.provider === "local")).toEqual([
+      { provider: "local", id: "org/preset", name: "Preset model", label: "preset", rank: 0 },
+      { provider: "local", id: "cached", name: "Cached model", rank: 1 },
+      { provider: "local", id: "other", name: "Other model", label: "community" },
+      { provider: "local", id: "plain", name: "Plain model" },
+    ]);
+  } finally {
+    session.dispose();
+  }
 });
 
 // spec: DMN-945

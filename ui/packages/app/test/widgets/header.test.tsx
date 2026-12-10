@@ -58,9 +58,10 @@ function answer(client: FakeClient): void {
   }
 }
 
-function setup(summary: ThreadSummary = thread("t1", "checkout", "w1"), clock?: ManualClock) {
+function setup(summary: ThreadSummary = thread("t1", "checkout", "w1"), clock?: ManualClock, models?: unknown[]) {
   const base = testHost();
   answer(base.client);
+  if (models !== undefined) base.client.answers.set("thread.models", () => ({ models }));
   base.host.window.set(SELECTED_THREAD, summary.id);
   const ui = <HeaderWidget />;
   const test = renderWithHost(clock === undefined ? ui : <ClockContext value={clock}>{ui}</ClockContext>, base);
@@ -232,6 +233,58 @@ describe("omfp:header", () => {
     await user.click(screen.getByRole("option", { name: "Log in to a provider…" }));
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
     expect(client.callsTo("thread.set_model")).toEqual([]);
+  });
+
+  // spec: UI-1605
+  test("the picker renders and searches Pi's labels, using rank only to break equally good matches", async () => {
+    const { client, user } = setup(undefined, undefined, [
+      opus,
+      { id: "org/copy", name: "Small", provider: "local", label: "hf cache", rank: 2 },
+      { id: "org/preset", name: "Small", provider: "local", label: "preset", rank: 0 },
+      { id: "default-rank", name: "Small", provider: "local" },
+      { id: "plain", name: "Small Other", provider: "local" },
+      { id: "unranked", name: "Small Lite", provider: "local" },
+      { id: "alternate", name: "Not So Small", provider: "local", rank: -1 },
+    ]);
+    const button = within(screen.getByTestId("model-select")).getByRole("button");
+    const keys = () => screen.getAllByRole("option").map((option) => option.dataset.key);
+    await waitFor(() => expect(button.textContent).toContain("Opus (anthropic)"));
+    await user.click(button);
+    const search = await screen.findByRole("searchbox", { name: "Search models" });
+    expect(keys()).toEqual([
+      "anthropic/opus",
+      "local/org/copy",
+      "local/org/preset",
+      "local/default-rank",
+      "local/plain",
+      "local/unranked",
+      "local/alternate",
+      "omfp:login",
+    ]);
+    await user.type(search, "small");
+    expect(keys()).toEqual([
+      "local/org/preset",
+      "local/default-rank",
+      "local/org/copy",
+      "local/plain",
+      "local/unranked",
+      "local/alternate",
+      "omfp:login",
+    ]);
+    await user.clear(search);
+    await user.type(search, "HF CACHE");
+    expect(keys()).toEqual(["local/org/copy", "omfp:login"]);
+    const cached = screen.getByRole("option", { name: /hf cache/i });
+    expect(cached.textContent).toContain("hf cache");
+    await user.clear(search);
+    await user.type(search, "local/org/copy");
+    expect(keys()).toEqual(["local/org/copy", "omfp:login"]);
+    await user.keyboard("{Enter}");
+    expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
+      { threadId: "t1", provider: "local", modelId: "org/copy" },
+    ]);
+    await user.click(button);
+    expect((await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search models" })).value).toBe("");
   });
 
   // spec: UI-202

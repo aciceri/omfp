@@ -250,6 +250,10 @@ export type AvailableModel = {
   name: string;
   /** Provider identifier. Create with `threads.create { model: "<provider>/<id>", ... }`. */
   provider: string;
+  /** Optional catalog note, such as "preset" or "hf cache" (PRT-628). */
+  label?: string;
+  /** Search tie-breaker from the catalog: lower comes first, and missing means 0 (PRT-628). */
+  rank?: number;
 };
 
 /**
@@ -1122,11 +1126,19 @@ export type LoginActivity = {
   instructions?: string | null;
   /** The provider's name, as `auth.providers` gives it. */
   name: string;
+  /** The provider's sign-in notice, separate from progress (PRT-629). */
+  notice?: LoginNotice;
   /** The flow's latest progress message (its `login_progress`); `null` before the first. */
   progress?: string | null;
   providerId: string;
   /** The provider's page the flow asks to open (its `login_url`); `null` until it asked. */
   url?: string | null;
+};
+
+/** A provider's sign-in notice and links (PRT-629). */
+export type LoginNotice = {
+  message: string;
+  links: readonly { label?: string; url: string }[];
 };
 
 /** `auth.login_cancel` result (PRT-132). */
@@ -1209,7 +1221,7 @@ export type McpSource = {
   workspacePath?: string | null;
 };
 
-/** A server's state as the daemon knows it (PRT-433, DMN-1340). */
+/** A server's state as the daemon knows it (PRT-433, DMN-1650). */
 export type McpState =
   /** Configured and enabled, not tried: no thread, or the thread is not running. */
   | "configured"
@@ -2568,6 +2580,11 @@ export type WindowRequest =
     name: string;
     placeholder?: string | null;
     providerId: string;
+  }
+  /** Close the matching login input without answering it (PRT-627). */
+  | {
+    kind: "login_input_closed";
+    requestId: string;
   }
   /**
    * A notification for the user (`agents.notify`, DMN-375; `notify.send`, PRT-240), sent to the user's focused window,

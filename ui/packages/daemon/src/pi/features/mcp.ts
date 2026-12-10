@@ -5,19 +5,19 @@
  * exposure. Tools are `mcp__<server>__<tool>`; `/mcp` works as in pi.
  *
  * The feature watches each connection's transport to tell the kernel what the session made of each server
- * (`mcp.servers`, DMN-1340: `connecting` from the session's start until it answers, `connected` with its tool count,
+ * (`mcp.servers`, DMN-1650: `connecting` from the session's start until it answers, `connected` with its tool count,
  * `failed` with the error and a stdio server's stderr tail, or once its connection closed), and reconnects servers on
  * request (`mcp.reconnect`, through pi's `/mcp reconnect <name>`). Connections run in the background: a thread's start
  * never waits for a server.
  *
  * pi leaves a server whose connection dropped disconnected until something calls it; the feature reconnects it at once
- * instead (DMN-1420..DMN-1424): 1 s after the drop, then after waits doubling up to 30 s while attempts fail, the wait
+ * instead (DMN-1651, DMN-1421..DMN-1424): 1 s after the drop, then after waits doubling up to 30 s while attempts fail, the wait
  * starting over once it connected. Each attempt is pi's own (`McpServerConnection.getClient`, so its tools come back
  * as after a call), reported `connecting` while it runs and `failed` with its error until the next. Reconnects stop
  * when the session shuts down (the host stopped, a reload), when pi closed the connection (its server disabled or
  * removed) and when the server needs a sign-in. A server that never connected is left to `/mcp reconnect` and calls.
  * pi gives an extension no handle on its connections: `createTransport` is called as a method of the connection that
- * wants a transport (pi 1.7.0's `connectOnce`), which is how the feature finds it. The waits go through a
+ * wants a transport (pi's `connectOnce`), which is how the feature finds it. The waits go through a
  * `McpReconnectTimer` (`createMcpFeature`), so tests fire them by hand. pi's MCP code is loaded by a `session_start` handler that runs before the extension's own.
  * A thread with a tool list (AGT-502) connects only the servers it names a tool of (`mcp__<server>__…`).
  * OAuth credentials are pi's default store, `mcp-auth.json` of `PI_CODING_AGENT_DIR`, which the thread host sets to
@@ -65,19 +65,31 @@ function stderrTail(transport: McpTransport): string | undefined {
 
 /** What `observed` tells of a connection's life. */
 interface ConnectionHooks {
-  /** The server answered `initialize`. */
+  /** The server completed legacy initialization or stateless discovery. */
   connected(): void;
-  /** The connection closed after the server had answered `initialize`. */
+  /** The connection closed after the server connected. */
   dropped(): void;
 }
 
+const STATELESS_VERSION = "2026-07-28";
+
+/** Pi can retry discovery on a fresh stdio transport for the same connection. */
+interface Negotiation {
+  initializeRejection: string | undefined;
+}
+
 /**
- * `transport` reporting into `state`: `connecting` until the server answers `initialize`, `connected` then, its tool
- * count once a `tools/list` walk ends, `failed` with the error (and the stdio server's stderr tail) when it cannot
- * connect or once its connection closed.
+ * `transport` reporting into `state`: `connecting` until the server answers `initialize` or `server/discover`,
+ * `connected` then, its tool count once a `tools/list` walk ends, `failed` with the error (and the stdio server's
+ * stderr tail) when it cannot connect or once its connection closed.
  */
-function observed(transport: McpTransport, state: ThreadServerState, hooks: ConnectionHooks): McpTransport {
-  let initialize: unknown;
+function observed(
+  transport: McpTransport,
+  state: ThreadServerState,
+  hooks: ConnectionHooks,
+  negotiation: Negotiation,
+): McpTransport {
+  let handshake: { id: unknown; method: "initialize" | "server/discover" } | undefined;
   /** Ids of the `tools/list` requests of the walk in progress. */
   const listing = new Set<unknown>();
   let counted = 0;
@@ -96,13 +108,32 @@ function observed(transport: McpTransport, state: ThreadServerState, hooks: Conn
   };
   transport.onMessage((message: unknown) => {
     if (!isObject(message) || !("id" in message)) return;
-    if (message.id === initialize) {
-      if (isObject(message.result)) {
+    if (handshake !== undefined && message.id === handshake.id) {
+      const { method } = handshake;
+      handshake = undefined;
+      const result = message.result;
+      const ready =
+        isObject(result) &&
+        (method === "initialize"
+          ? result.protocolVersion !== STATELESS_VERSION
+          : Array.isArray(result.supportedVersions) &&
+            result.supportedVersions.includes(STATELESS_VERSION) &&
+            result.supportedVersions.every((version) => typeof version === "string") &&
+            isObject(result.capabilities) &&
+            (result.instructions === undefined || typeof result.instructions === "string"));
+      if (ready) {
+        reason = undefined;
+        negotiation.initializeRejection = undefined;
         state.state = "connected";
         delete state.error;
         hooks.connected();
       } else if (isObject(message.error)) {
-        fail(new Error(String(message.error.message)));
+        // Rejected initialization is not terminal: Pi can still try discovery before closing the transport.
+        const error = String(message.error.message);
+        if (method === "initialize") {
+          reason ??= error;
+          negotiation.initializeRejection = reason;
+        } else failed(error);
       }
       return;
     }
@@ -120,38 +151,44 @@ function observed(transport: McpTransport, state: ThreadServerState, hooks: Conn
       hooks.dropped();
     } else fail(new Error("the connection closed"));
   });
-  return {
-    async start() {
-      try {
-        await transport.start();
-      } catch (error) {
-        fail(error);
-        throw error;
-      }
-    },
-    async send(message, options) {
-      if (isObject(message) && "id" in message) {
-        if (message.method === "initialize") initialize = message.id;
-        if (message.method === "tools/list") {
-          if (!isObject(message.params) || message.params.cursor === undefined) counted = 0;
-          listing.add(message.id);
+  // Keep the actual transport: Pi checks its class for stdio stderr and `sendsHeaders` for HTTP tool arguments.
+  const start = transport.start.bind(transport);
+  transport.start = async () => {
+    try {
+      await start();
+    } catch (error) {
+      fail(error);
+      throw error;
+    }
+  };
+  const send = transport.send.bind(transport);
+  transport.send = async (message, options) => {
+    if (isObject(message) && "id" in message) {
+      const { method } = message;
+      // Once connected, `server/discover` is a stateless ping, not a second connection attempt.
+      if (state.state !== "connected" && (method === "initialize" || method === "server/discover")) {
+        handshake = { id: message.id, method };
+        if (method === "initialize") {
+          negotiation.initializeRejection = undefined;
+        } else {
+          reason ??= negotiation.initializeRejection;
+          state.state = "connecting";
+          delete state.error;
         }
       }
-      try {
-        await transport.send(message, options);
-      } catch (error) {
-        fail(error);
-        throw error;
+      if (method === "tools/list") {
+        if (!isObject(message.params) || message.params.cursor === undefined) counted = 0;
+        listing.add(message.id);
       }
-    },
-    close: () => transport.close(),
-    onMessage: (listener) => transport.onMessage(listener),
-    onError: (listener) => transport.onError(listener),
-    onClose: (listener) => transport.onClose(listener),
-    ...(transport.setProtocolVersion === undefined
-      ? {}
-      : { setProtocolVersion: (version: string) => transport.setProtocolVersion?.(version) }),
+    }
+    try {
+      await send(message, options);
+    } catch (error) {
+      fail(error);
+      throw error;
+    }
   };
+  return transport;
 }
 
 /** Waits of the feature's reconnects: `schedule` calls `fire` once, `delayMs` from now; its result cancels it. */
@@ -182,7 +219,7 @@ interface Retry {
   cancel: (() => void) | undefined;
 }
 
-/** The reconnects of one session's dropped servers (DMN-1420..DMN-1424). */
+/** The reconnects of one session's dropped servers (DMN-1651, DMN-1421..DMN-1424). */
 class Reconnects {
   readonly #retries = new Map<string, Retry>();
   #stopped = false;
@@ -286,6 +323,7 @@ export function createMcpFeature(options: { timer?: McpReconnectTimer } = {}): T
       let mcp: PiMcp | undefined;
       let declared: DeclaredMcpServer[] = [];
       let reconnects = new Reconnects(timer, session.states);
+      const negotiations = new WeakMap<McpServerConnection, Negotiation>();
       const loaded = () => {
         if (mcp === undefined) throw new Error("pi's MCP code is not loaded yet");
         return mcp;
@@ -321,10 +359,19 @@ export function createMcpFeature(options: { timer?: McpReconnectTimer } = {}): T
           const state: ThreadServerState = { state: "connecting" };
           session.states.set(entry.name, state);
           const owner = reconnects;
-          return observed(loaded().createDefaultTransport(entry, cwd, authProvider), state, {
-            connected: () => owner.connected(entry.name),
-            dropped: () => owner.dropped(entry.name, connection),
-          });
+          const negotiation = (connection === undefined ? undefined : negotiations.get(connection)) ?? {
+            initializeRejection: undefined,
+          };
+          if (connection !== undefined) negotiations.set(connection, negotiation);
+          return observed(
+            loaded().createDefaultTransport(entry, cwd, authProvider),
+            state,
+            {
+              connected: () => owner.connected(entry.name),
+              dropped: () => owner.dropped(entry.name, connection),
+            },
+            negotiation,
+          );
         },
         logPath: join(agentDir, "mcp.log"),
       })(pi);

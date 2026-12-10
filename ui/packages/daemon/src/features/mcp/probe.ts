@@ -1,7 +1,7 @@
 /**
- * `mcp.test` (PRT-500, DMN-1341): starts one MCP server of a workspace from the daemon, with its config as a thread's
+ * `mcp.test` (PRT-500, DMN-1652): starts one MCP server of a workspace from the daemon, with its config as a thread's
  * session would (pi's `McpServerConnection`: stdio or Streamable HTTP, `${VAR}` and `!command` values, the daemon's
- * OAuth credentials), waits for its `initialize` and `tools/list` answers at most `timeoutMs`, and stops it again. A
+ * OAuth credentials), waits at most `timeoutMs` for initialization or discovery and any tool list, and stops it. A
  * fresh connection each time, never the daemon's kept one (`mcp.tools`, `mcp.call`), so the test really starts it.
  */
 

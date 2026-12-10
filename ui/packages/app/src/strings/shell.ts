@@ -130,6 +130,7 @@ export const shell = {
     cancel: "Cancel",
     model: "Model",
     modelPlaceholder: "Model…",
+    searchModels: "Search models",
     thinking: "Thinking level",
     thinkingPlaceholder: "Thinking…",
     /** The chip of a thread whose approval mode is not `yolo` (UI-1052), and its tooltip. */
@@ -844,7 +845,7 @@ export const shell = {
     cancelLoginLabel: (name: string) => `Cancel the login to ${name}`,
     /** The opened-URL toast of a login (UI-380). */
     url: (name: string, host: string) => `Log in to ${name} at ${host}`,
-    /** The paste dialog of a `login_input` (UI-384). */
+    /** The paste dialog of a `login_input` (UI-1606). */
     inputTitle: (name: string) => `Log in to ${name}`,
     pageStep: (name: string, host: string) => `Sign in to ${name} at ${host}, then paste the code below.`,
     openPage: "Open the login page",

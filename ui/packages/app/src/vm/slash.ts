@@ -17,7 +17,7 @@ import { strings } from "../strings/index.ts";
 const text = strings.chat.composer.slash;
 
 /**
- * pi 1.7.0's builtin commands (`BUILTIN_SLASH_COMMANDS` of `@earendil-works/pi-coding-agent`), in its order: handled by
+ * pi 1.9.0's builtin commands (`BUILTIN_SLASH_COMMANDS` of `@earendil-works/pi-coding-agent`), in its order: handled by
  * its interactive mode, never by `prompt()`. Check the list again when pi is upgraded.
  */
 export const PI_BUILTIN_COMMANDS: readonly string[] = [

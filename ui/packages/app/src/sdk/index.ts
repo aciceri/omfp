@@ -125,6 +125,7 @@ export {
   modelOption,
   NO_DETAILS,
   savedModel,
+  searchModels,
   splitModel,
   type ThreadCost,
   type ThreadDetails,

@@ -335,6 +335,57 @@ test("threads.fork copies a session, whole or cut after a message with its tool 
 });
 
 // spec: DMN-1072
+test("threads.fork keeps tool results through usage entries on the same branch", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [workspaceId] = await workspaceIds(user);
+  if (workspaceId === undefined) throw new Error("no workspace");
+  const source = await user.call("threads.create", { workspace: { id: workspaceId }, title: "Tools" });
+  const calls = [
+    { type: "text", text: "I'll check both files." },
+    { type: "toolCall", id: "call_1", name: "read", arguments: { path: "first.txt" } },
+    { type: "toolCall", id: "call_2", name: "read", arguments: { path: "second.txt" } },
+  ];
+  const usage = (id: string, parentId: string) => ({
+    type: "usage",
+    id,
+    parentId,
+    timestamp: new Date(0).toISOString(),
+    kind: "title",
+    provider: "faux",
+    model: "faux-1",
+    usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { total: 0 } },
+  });
+  const result = (id: string, parentId: string, toolCallId: string) =>
+    messageEntry(id, parentId, { role: "toolResult", toolCallId, content: [{ type: "text", text: "ok" }] });
+  writeSession(kernel.threads.require(source.id).sessionDir, "2026-01-01_tools.jsonl", "S", [
+    messageEntry("u", null, { role: "user", content: "Check both files" }),
+    messageEntry("a", "u", { role: "assistant", content: calls }),
+    usage("metadataOnly", "a"),
+    usage("sideUsage", "a"),
+    usage("usage1", "a"),
+    result("main1", "usage1", "call_1"),
+    result("side", "sideUsage", "call_2"),
+    messageEntry("later", "main1", { role: "assistant", content: calls.slice(2) }),
+    result("unrelated", "later", "call_2"),
+    usage("usage2", "main1"),
+    usage("usage3", "usage2"),
+    result("main2", "usage3", "call_2"),
+    usage("after", "main2"),
+  ]);
+
+  const fork = await user.call("threads.fork", { threadId: source.id, entryId: "a" });
+  const dir = kernel.threads.require(fork.id).sessionDir;
+  const copied = readFileSync(join(dir, readdirSync(dir)[0] ?? ""), "utf8")
+    .trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => JSON.parse(line));
+  expect(copied.map((entry) => entry.id)).toEqual(["u", "a", "usage1", "main1", "usage2", "usage3", "main2"]);
+  expect(copied[1]?.message.content).toEqual(calls);
+});
+
+// spec: DMN-1072
 test("a fork shows on the index only once its whole session is in place", async () => {
   const { test: daemon, kernel } = await started();
   const user = client(daemon);

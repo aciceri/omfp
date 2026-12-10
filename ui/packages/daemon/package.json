@@ -9,8 +9,8 @@
     "./workspace": "./src/workspace/api.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
     "@omfp/browser": "workspace:*",
     "@omfp/core": "workspace:*",
     "@omfp/flavor": "workspace:*",

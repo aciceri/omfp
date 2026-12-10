@@ -1,4 +1,4 @@
-// Linux process identity for lifetime assertions (DMN-1066, DMN-1095, DMN-1341, TRM-200).
+// Linux process identity for lifetime assertions (DMN-1066, DMN-1095, DMN-1652, TRM-200).
 // A zombie has already exited, and a reused PID must not match the original process.
 
 import { readFileSync } from "node:fs";

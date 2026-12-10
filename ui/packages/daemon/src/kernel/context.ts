@@ -134,6 +134,13 @@ export interface WindowInfo {
 }
 
 /** The connected windows. */
+export interface WindowRequestOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  /** Called with the ID if the signal aborts a pending request, after removing it. */
+  onAbort?: (requestId: string) => void;
+}
+
 export interface WindowRegistry {
   /**
    * The windows connected now, in connection order: only connections that reported their state (`setFocus`), never
@@ -144,9 +151,10 @@ export interface WindowRegistry {
   follows(connection: number, topic: string): boolean;
   /**
    * Sends `request` to window `connection` and resolves with its `windows.answer`; rejects `not_found` when the window
-   * is not connected or goes before answering, `internal` after `timeoutMs` when given.
+   * is not connected or goes before answering, `internal` after `timeoutMs` when given, or with the signal's reason
+   * on abort. An already aborted signal sends nothing.
    */
-  request(connection: number, request: WindowRequest, options?: { timeoutMs?: number }): Promise<WindowAnswer>;
+  request(connection: number, request: WindowRequest, options?: WindowRequestOptions): Promise<WindowAnswer>;
   /** Sends a request that takes no answer (`notify`, `login_url`, `login_progress`); `false` when the window is gone. */
   notify(connection: number, request: WindowRequest): boolean;
   /** Sends `frame` to every connected window. */

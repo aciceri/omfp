@@ -12,7 +12,7 @@
 
 import type { ServerFrame, WindowAnswer, WindowRequest, WindowRequestFrame } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
-import type { CallContext, WindowInfo, WindowRegistry } from "./context.ts";
+import type { CallContext, WindowInfo, WindowRegistry, WindowRequestOptions } from "./context.ts";
 import { Params } from "./errors.ts";
 
 /** What the registry needs of a connection. */
@@ -31,7 +31,7 @@ interface Pending {
   connection: number;
   resolve(answer: WindowAnswer): void;
   reject(error: RpcFailure): void;
-  timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(): void;
 }
 
 /** The connected windows. */
@@ -55,10 +55,9 @@ export class Windows implements WindowRegistry {
   /** A window's connection closed: its pending requests fail, `onClosed` listeners hear it. */
   detach(connection: number): void {
     if (!this.#links.delete(connection)) return;
-    for (const [id, pending] of this.#pending) {
+    for (const pending of this.#pending.values()) {
       if (pending.connection !== connection) continue;
-      this.#pending.delete(id);
-      clearTimeout(pending.timer);
+      pending.cleanup();
       pending.reject(new RpcFailure("not_found", `window ${connection} closed before answering`));
     }
     for (const listener of [...this.#closed]) listener(connection);
@@ -90,19 +89,32 @@ export class Windows implements WindowRegistry {
     return [...this.#links.values()].filter(({ reported }) => reported).map(({ info }) => info);
   }
 
-  request(connection: number, request: WindowRequest, options: { timeoutMs?: number } = {}): Promise<WindowAnswer> {
+  request(connection: number, request: WindowRequest, options: WindowRequestOptions = {}): Promise<WindowAnswer> {
+    const { timeoutMs, signal, onAbort } = options;
+    if (signal?.aborted) return Promise.reject(signal.reason);
     const entry = this.#links.get(connection);
     if (entry === undefined) return Promise.reject(new RpcFailure("not_found", `no window ${connection}`));
     const id = `w${this.#next++}`;
     const { promise, resolve, reject } = Promise.withResolvers<WindowAnswer>();
+    const cleanup = () => {
+      this.#pending.delete(id);
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    };
+    const abort = () => {
+      cleanup();
+      reject(signal?.reason);
+      onAbort?.(id);
+    };
     const timer =
-      options.timeoutMs === undefined
+      timeoutMs === undefined
         ? undefined
         : setTimeout(() => {
-            this.#pending.delete(id);
-            reject(new RpcFailure("internal", `window ${connection} did not answer within ${options.timeoutMs} ms`));
-          }, options.timeoutMs);
-    this.#pending.set(id, { connection, resolve, reject, timer });
+            cleanup();
+            reject(new RpcFailure("internal", `window ${connection} did not answer within ${timeoutMs} ms`));
+          }, timeoutMs);
+    this.#pending.set(id, { connection, resolve, reject, cleanup });
+    signal?.addEventListener("abort", abort, { once: true });
     entry.link.send(JSON.stringify({ type: "window_request", id, request } satisfies WindowRequestFrame));
     return promise;
   }
@@ -149,8 +161,7 @@ export class Windows implements WindowRegistry {
     if (pending === undefined || call.connection !== pending.connection) {
       throw new RpcFailure("not_found", `no window request \`${requestId}\` for this window`);
     }
-    this.#pending.delete(requestId);
-    clearTimeout(pending.timer);
+    pending.cleanup();
     pending.resolve(answer as WindowAnswer);
     return {};
   }

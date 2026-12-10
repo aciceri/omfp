@@ -2,8 +2,11 @@
  * A tiny MCP server over stdio for the tests (newline-delimited JSON-RPC): it offers `echo` (answers `echo: <text>`,
  * with `structuredContent`) and `fail` (a tool failure, `isError: true`); any other tool is a JSON-RPC error -32602.
  * Run with `bun fixture-server.ts`; `PID_FILE` records its pid, and `PROCESS_IDENTITY_FILE` records its Linux
- * process identity at startup. `FIXTURE_MODE` makes it misbehave: `crash` writes a line to stderr and exits with 3 before reading anything, `silent` reads and never
- * answers, `drop` exits once it answered `tools/list`. `FIXTURE_PLAN` (with `PLAN_FILE`, where it counts its starts)
+ * process identity at startup. `FIXTURE_MODE` makes it misbehave: `crash` writes a line to stderr and exits with 3 before
+ * reading anything, `silent` reads and never answers, and `drop` exits once it answered `tools/list`.
+ * `reject-initialize` rejects both handshakes; `reject-discovery` rejects only discovery, with a different stderr line.
+ * `drop-after-fallback` rejects initialize, then connects through discovery and drops after `tools/list`.
+ * `FIXTURE_PLAN` (with `PLAN_FILE`, where it counts its starts)
  * gives a mode per start instead, comma-separated, `ok` for none: the n-th start takes the n-th, later ones the last.
  */
 
@@ -50,7 +53,20 @@ interface RpcRequest {
 function handle(request: RpcRequest): void {
   if (request.id === undefined) return;
   switch (request.method) {
+    case "server/discover":
+      if (MODE === "reject-initialize" || MODE === "reject-discovery") {
+        process.stderr.write(`fixture: ${MODE}\n`, () =>
+          refuse(request.id, -32601, "Method not found: server/discover"),
+        );
+        return;
+      }
+      answer(request.id, { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+      return;
     case "initialize":
+      if (MODE === "reject-initialize" || MODE === "drop-after-fallback") {
+        refuse(request.id, -32602, "unsupported client capabilities");
+        return;
+      }
       answer(request.id, {
         protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
         capabilities: { tools: {} },
@@ -61,7 +77,11 @@ function handle(request: RpcRequest): void {
       answer(request.id, {});
       return;
     case "tools/list":
-      answer(request.id, { tools: TOOLS }, MODE === "drop" ? () => process.exit(0) : undefined);
+      answer(
+        request.id,
+        { tools: TOOLS },
+        MODE === "drop" || MODE === "drop-after-fallback" ? () => process.exit(0) : undefined,
+      );
       return;
     case "tools/call": {
       const name = request.params?.name;

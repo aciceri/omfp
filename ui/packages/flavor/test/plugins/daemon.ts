@@ -20,13 +20,18 @@ export class FlavorDaemon {
   private constructor(
     public test: TestDaemon,
     private readonly configDir: string,
+    private readonly overrides: Parameters<typeof testDaemon>[0],
   ) {}
 
-  static async start(init: string): Promise<FlavorDaemon> {
+  static async start(init: string, overrides: Parameters<typeof testDaemon>[0] = {}): Promise<FlavorDaemon> {
     const configDir = realpathSync(mkdtempSync(join(tmpdir(), "omfp-flavor-config-")));
     mkdirSync(configDir, { recursive: true });
     writeFileSync(join(configDir, "init.ts"), init);
-    const daemon = new FlavorDaemon(await testDaemon(FlavorDaemon.options(configDir)), configDir);
+    const daemon = new FlavorDaemon(
+      await testDaemon({ ...FlavorDaemon.options(configDir), ...overrides }),
+      configDir,
+      overrides,
+    );
     await daemon.connect();
     return daemon;
   }
@@ -39,7 +44,7 @@ export class FlavorDaemon {
   async restart(): Promise<void> {
     this.socket.close();
     await this.test.stop();
-    this.test = await testDaemon(FlavorDaemon.options(this.configDir), this.test);
+    this.test = await testDaemon({ ...FlavorDaemon.options(this.configDir), ...this.overrides }, this.test);
     await this.connect();
   }
 

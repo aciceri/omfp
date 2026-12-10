@@ -30,6 +30,8 @@ The version's section is also the source of the GitHub release notes.
 - Generated thread titles now count toward the thread's model usage, including after reopening the session. Forking
   at a tool call keeps its results even if a title's usage was recorded while the tool was running.
 - During a live call, the microphone toggle (`:live`) mutes or resumes the existing call instead of ending it.
+- Codex Live passes recent spoken context with delegated requests and keeps finished voice turns in the thread, so
+  follow-up questions in chat still have context after the call ends.
 - Codex Live speaks for the thread in first person without narrating handoffs, answers familiar stable facts without
   opening a thread turn, and docks the voice panel when an approval or other dialog needs attention.
 

@@ -22,12 +22,14 @@ import {
   ThreadMethods,
   ThreadNotices,
   type ThreadReady,
+  type VoiceLogTurn,
 } from "../contracts.ts";
 import { extensionErrorEvent, historyEvent, piEvent, promptFailureEvent } from "../pi/adapter.ts";
 import type { ThreadHostContext } from "../pi/feature.ts";
 import { THREAD_FEATURES } from "../pi/features/index.ts";
 import { noteQueued, queueLiteralSteer } from "../pi/features/session-ops.ts";
 import { bindThreadSession, createThreadSession } from "../pi/session.ts";
+import { recordVoiceLog } from "../pi/voice-log.ts";
 import { RpcFailure } from "../rpc.ts";
 import { onDrain, serveHost } from "../supervisor.ts";
 import { AgentTelemetry } from "../telemetry/agent.ts";
@@ -73,11 +75,25 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
     await session.abort();
     return null;
   });
+  // Accept every finalized call into this worker before waiting for pi to settle. The drain can then persist
+  // the whole queue after aborting the current run, without needing any more requests from the user host.
+  let voiceLogs = Promise.resolve();
+  endpoint.handle(ThreadMethods.recordVoiceLog, (params) => {
+    const write = voiceLogs.then(() => recordVoiceLog(session, (params as { turns: VoiceLogTurn[] }).turns));
+    // A failed append must not poison subsequent calls; its own caller still receives the failure.
+    voiceLogs = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    return write;
+  });
   // A stopped thread (stop, archive, delete, restart) ends its commands first: their processes outlive the worker.
-  // A turn the stop cuts then ends, interrupted, so the drain's last export has it.
+  // A turn the stop cuts then ends, interrupted, so the drain's last export has it. Voice logs already received
+  // by this worker can now append to the settled session before it goes.
   onDrain(endpoint, async () => {
     session.abortBash();
     await session.abort();
+    await voiceLogs;
     telemetry.interrupt();
   });
   return ready;

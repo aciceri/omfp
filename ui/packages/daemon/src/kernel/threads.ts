@@ -329,7 +329,17 @@ export class ThreadRuntime {
 
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
-    const host = await this.start();
+    return this.#callHost(await this.start(), method, params, deadlineMs);
+  }
+
+  /** Calls only an already running host, without ever starting it (DMN-1669). */
+  async callRunning(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    const host = this.#host;
+    if (host?.state !== "running") throw new RpcFailure("conflict", `thread ${this.id} is not running`);
+    return this.#callHost(host, method, params, deadlineMs);
+  }
+
+  async #callHost(host: Host, method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
     this.#calls++;
     this.#used();
     try {

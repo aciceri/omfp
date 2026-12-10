@@ -1,5 +1,5 @@
 /**
- * Live voice (DMN-100..DMN-105, DMN-118, DMN-946, DMN-947, DMN-1230): a talk with the voice of Codex realtime that
+ * Live voice (DMN-100..DMN-105, DMN-118, DMN-946, DMN-947, DMN-1230, DMN-1669): a talk with the voice of Codex realtime that
  * hands the user's requests to a thread's agent. It runs in the user host (`inject: ["auth"]`): daemon-wide, with
  * omfp's `openai-codex` login (`ctx.auth.token`). Windows reach it with `user.call` and load its window module
  * (`window/index.tsx`: the mic button, the live panel, `:live`, `:mute`, `:voice`) through `ctx.window.load`.
@@ -48,6 +48,18 @@ export interface LiveOptions {
 }
 
 const DEFAULT_VOICE: LiveVoice = "sol";
+/** Give an idle thread a chance to persist before the next prompt, but never block hangup on an agent run. */
+const STOP_SAVE_GRACE_MS = 500;
+
+async function waitBriefly(write: Promise<void>): Promise<void> {
+  const elapsed = Promise.withResolvers<void>();
+  const timer = setTimeout(elapsed.resolve, STOP_SAVE_GRACE_MS);
+  try {
+    await Promise.race([write, elapsed.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The window module: the mic, the panel and the commands. */
 const WINDOW_MODULE = fileURLToPath(new URL("./window/index.tsx", import.meta.url));
@@ -75,6 +87,8 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
   const endpoint = options.endpoint ?? environmentEndpoint();
   const timeouts: LiveTimeouts = { ...DEFAULT_LIVE_TIMEOUTS, ...options.timeouts };
   const calls = new Map<string, LiveCall>();
+  const preparing = new Map<string, Promise<void>>();
+  const saving = new Map<string, Promise<void>>();
   /**
    * Threads whose `live.connect` is on its way, by the window connecting: the slot is taken before anything is
    * awaited, and `stopped` once stopping gave it up.
@@ -103,9 +117,10 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
       connecting.delete(threadId);
     }
     calls.get(threadId)?.stop();
+    return saving.get(threadId);
   };
-  const stopAll = () => {
-    for (const threadId of new Set([...calls.keys(), ...connecting.keys()])) stop(threadId);
+  const stopAll = async () => {
+    await Promise.all([...new Set([...calls.keys(), ...connecting.keys(), ...saving.keys()])].map(stop));
   };
 
   ctx.window.load(WINDOW_MODULE);
@@ -152,8 +167,25 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
           if (calls.get(threadId) === call) calls.delete(threadId);
           if (error === undefined) errors.delete(threadId);
           else errors.set(threadId, error);
-          void stopFollowing();
+          // The peer is gone. Let windows release their microphone and reconnect without waiting for pi to settle.
           signal(threadId);
+          const turns = call?.finalizedTurns ?? [];
+          if (turns.length === 0) {
+            void stopFollowing();
+            return;
+          }
+          // Wait only for a cold thread to start. Send each transcript immediately once it can accept it;
+          // the thread host orders the writes and can now flush all of them during its own drain.
+          const write = Promise.resolve(preparing.get(threadId))
+            .then(() => ctx.threads.recordVoiceLog(threadId, turns))
+            .catch((cause: unknown) => {
+              console.warn("Could not save the live voice transcript", cause);
+            })
+            .finally(() => void stopFollowing());
+          const all = Promise.all([saving.get(threadId), write]).then(() => {
+            if (saving.get(threadId) === all) saving.delete(threadId);
+          });
+          saving.set(threadId, all);
         },
       });
       calls.set(threadId, call);
@@ -161,6 +193,19 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
       signal(threadId);
       const state = follow.state;
       const sdpAnswer = await call.open(state.session?.session_id ?? threadId);
+      if (calls.get(threadId) === call && follow.summary.process.state !== "running" && !preparing.has(threadId)) {
+        // A voice-only call still needs a pi session for its log. Start it only after the live call opens and
+        // off the SDP critical path. Successive calls share this startup, not the wait for earlier writes.
+        const start = ctx.threads
+          .prepareVoiceLog(threadId)
+          .catch((cause: unknown) => {
+            console.warn("Could not prepare the thread for live voice", cause);
+          })
+          .finally(() => {
+            preparing.delete(threadId);
+          });
+        preparing.set(threadId, start);
+      }
       return { sdpAnswer, voice, context: windowContext(liveIdentity(about, state)) };
     } catch (error) {
       if (call === undefined) await follow?.stop();
@@ -172,8 +217,9 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
     }
   });
 
-  ctx.methods.define("live.stop", (raw): Empty => {
-    stop(threadParams("live.stop", raw).threadId);
+  ctx.methods.define("live.stop", async (raw): Promise<Empty> => {
+    const writing = stop(threadParams("live.stop", raw).threadId);
+    if (writing !== undefined) await waitBriefly(writing);
     return {};
   });
 
@@ -201,5 +247,5 @@ export function live(ctx: Context, options: LiveOptions = {}): void {
   });
   ctx.on("thread/stopped", stop);
   ctx.on("daemon/stopping", stopAll);
-  ctx.effect(() => stopAll, "live calls");
+  ctx.effect(() => () => void stopAll(), "live calls");
 }

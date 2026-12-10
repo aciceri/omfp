@@ -123,6 +123,7 @@ async function run(text: string): Promise<void> {
   pi({ type: "agent_settled", aborted: false });
 }
 
+endpoint.handle(ThreadMethods.recordVoiceLog, () => null);
 endpoint.handle(ThreadMethods.prompt, (params): PromptAccepted => {
   const { text } = params as PromptParams;
   prompts++;

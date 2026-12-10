@@ -36,8 +36,10 @@ import {
   type ToolCall,
   type ToolDecision,
   type ViewSpec,
+  type VoiceLogTurn,
 } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
+import { voiceLogTurns } from "../voice-log.ts";
 import { type AgentReader, type AgentReaderDefinition, checkReader } from "./readers.ts";
 import {
   AGENTS_KEY,
@@ -673,6 +675,16 @@ export class ThreadsService extends Service {
   async signal(threadId: string, name: string, data: unknown): Promise<void> {
     const copy = plain(data, `threads.signal(${name})`);
     await this.kernel(KernelMethodsForHosts.signal, { threadId, name, data: copy ?? null });
+  }
+
+  /** Opens pi without prompting when a Live connection has succeeded; user host only (DMN-1669). */
+  async prepareVoiceLog(threadId: string): Promise<void> {
+    await this.kernel(KernelMethodsForHosts.prepareVoiceLog, { threadId });
+  }
+
+  /** Records a completed Live transcript without a prompt or model run; user host only (DMN-1669). */
+  async recordVoiceLog(threadId: string, turns: readonly VoiceLogTurn[]): Promise<void> {
+    await this.kernel(KernelMethodsForHosts.recordVoiceLog, { threadId, turns: voiceLogTurns(turns) });
   }
 
   /** Hands one event of a follow to its listener (`host.thread_event`); one that throws is logged. */

@@ -7,7 +7,9 @@
  * - `kernel.thread_follow` / `kernel.thread_unfollow` (`ctx.threads.follow`): a thread's state and summary, then its
  *   events as `host.thread_event` notices until unfollowed or the host exits; a workspace host follows its own
  *   workspace's threads only (DMN-1226);
- * - `kernel.thread_signal` (`ctx.threads.signal`): a `signal` transient frame on `thread/<id>` (DMN-1226).
+ * - `kernel.thread_signal` (`ctx.threads.signal`): a `signal` transient frame on `thread/<id>` (DMN-1226);
+ * - `kernel.prepare_thread_voice_log` / `kernel.thread_voice_log` (user host only): open pi on a successful Live
+ *   connection and record the transcript when it ends (DMN-1669).
  *
  * It also tells the plugin hosts about lifecycle (`host.lifecycle`, DMN-1227): a window closing (the user host and
  * every running workspace host) and a thread stopped, archived or deleted (the user host and its workspace's host
@@ -23,13 +25,16 @@ import {
   KernelMethodsForHosts,
   type ThreadEventOf,
   type ThreadFollow,
+  ThreadMethods,
   type ThreadSignal,
   type ThreadUnfollow,
 } from "../contracts.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
+import { LONG_CALL_DEADLINE_MS } from "../kernel/threads.ts";
 import { createModelRuntime } from "../pi/models.ts";
 import { RpcFailure } from "../rpc.ts";
+import { voiceLogTurns } from "../voice-log.ts";
 
 /** How many plugin follows each thread has, per kernel. */
 const followCounts = new WeakMap<KernelContext, Map<string, number>>();
@@ -123,6 +128,24 @@ export function install(k: KernelContext): void {
     }
     k.topics.transient(`thread/${thread.id}`, { kind: "signal", name, data });
     return null;
+  });
+
+  const voiceThread = (params: Params) => {
+    const thread = k.threads.require(params.string("threadId"));
+    if (thread.row.archivedAt !== null) throw new RpcFailure("conflict", `thread ${thread.id} is archived`);
+    return thread;
+  };
+  k.hosts.handle(KernelMethodsForHosts.prepareVoiceLog, async (from, raw) => {
+    if (from.kind !== "user") throw new RpcFailure("unauthorized", "only the user host prepares voice logs");
+    const thread = voiceThread(new Params(KernelMethodsForHosts.prepareVoiceLog, raw));
+    await thread.start();
+    return null;
+  });
+  k.hosts.handle(KernelMethodsForHosts.recordVoiceLog, async (from, raw) => {
+    if (from.kind !== "user") throw new RpcFailure("unauthorized", "only the user host records voice logs");
+    const params = new Params(KernelMethodsForHosts.recordVoiceLog, raw);
+    const turns = voiceLogTurns(params.raw("turns"));
+    return voiceThread(params).callRunning(ThreadMethods.recordVoiceLog, { turns }, LONG_CALL_DEADLINE_MS);
   });
 
   // A host that went away lost its follows; it starts again from scratch.

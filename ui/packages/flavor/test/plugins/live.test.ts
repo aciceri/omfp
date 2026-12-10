@@ -197,6 +197,139 @@ test("a window's offer is relayed, the voice's request reaches the thread and th
   });
 });
 
+async function useRealThread(): Promise<void> {
+  const real = await FlavorDaemon.start(init(`{ endpoint: { baseUrl: ${JSON.stringify(realtime.baseUrl)} } }`), {
+    threadHost: new URL("../../../daemon/src/hosts/thread.ts", import.meta.url),
+    model: { faux: new URL("../../../daemon/test/fixtures/faux-voice-context.ts", import.meta.url).pathname },
+  });
+  await daemon.stop();
+  daemon = real;
+  threadId = await createThread(daemon.socket);
+}
+
+// spec: DMN-1669
+test("a call that never delegates is saved and its final turns reach the model after reopening the thread", async () => {
+  await useRealThread();
+  resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer" }));
+  await signal("the listening call", phase("listening"));
+  realtime.send({ type: "turn.done", turn: { role: "user", transcript: "Repeat: violet lantern seven" } });
+  realtime.send({ type: "turn.done", turn: { role: "assistant", transcript: "violet lantern seven" } });
+  realtime.send({ type: "input_transcript.added", item: { text: "an unfinished line" } });
+  await signal("the unfinished line", (live) => live.session?.transcript.at(-1)?.text === "an unfinished line");
+  resultOf(await userCall("live.stop", { threadId }));
+  await daemon.restart();
+
+  const { socket } = daemon;
+  resultOf(await socket.request("subscribe", { topic: `thread/${threadId}` }));
+  const state = resultOf(await socket.request("thread.state", { threadId }));
+  expect(JSON.stringify(state)).not.toContain("an unfinished line");
+  expect(state).toMatchObject({
+    transcript: [
+      {
+        message: {
+          role: "custom",
+          customType: "omfp-voice",
+          details: {
+            turns: [
+              { role: "user", text: "Repeat: violet lantern seven" },
+              { role: "assistant", text: "violet lantern seven" },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  resultOf(await socket.request("thread.prompt", { threadId, text: "What did I ask you to repeat?" }));
+  await socket.next(
+    "the answer from the faux model",
+    (frame) =>
+      frame.type === "event" &&
+      frame.topic === `thread/${threadId}` &&
+      JSON.stringify(frame).includes("received voice context"),
+  );
+}, 20_000);
+
+// spec: DMN-1669
+test("ending and reopening Live does not wait for a busy thread to save its voice log", async () => {
+  await useRealThread();
+  const { socket } = daemon;
+  resultOf(await userCall("live.connect", { threadId, sdpOffer: "first" }));
+  await signal("the first listening call", phase("listening"));
+  realtime.send({ type: "turn.done", turn: { role: "user", transcript: "violet lantern seven" } });
+  await signal("the final transcript", (live) => live.session?.transcript[0]?.final === true);
+  resultOf(await socket.request("thread.prompt", { threadId, text: "Hold this run." }));
+  await socket.next(
+    "the agent run",
+    (frame) =>
+      frame.type === "event" &&
+      frame.topic === `thread/${threadId}` &&
+      frame.event.kind === "pi" &&
+      frame.event.event.type === "agent_start",
+  );
+  resultOf(await userCall("live.stop", { threadId }));
+  await signal("the ended call while the agent is busy", ended);
+  resultOf(await userCall("live.connect", { threadId, sdpOffer: "second" }));
+  expect(realtime.offers).toEqual(["first", "second"]);
+  expect(resultOf(await socket.request("thread.state", { threadId }))).toMatchObject({ settled: false });
+
+  resultOf(await socket.request("thread.abort", { threadId }));
+  await socket.next(
+    "the saved log after abort",
+    (frame) =>
+      frame.type === "event" &&
+      frame.topic === `thread/${threadId}` &&
+      frame.event.kind === "pi" &&
+      frame.event.event.type === "message_end" &&
+      frame.event.event.message.role === "custom" &&
+      frame.event.event.message.customType === "omfp-voice",
+  );
+  resultOf(await socket.request("thread.prompt", { threadId, text: "What did I say?" }));
+  await socket.next(
+    "the model sees the saved voice log without restarting",
+    (frame) =>
+      frame.type === "event" &&
+      frame.topic === `thread/${threadId}` &&
+      JSON.stringify(frame).includes("received voice context"),
+  );
+}, 20_000);
+
+// spec: DMN-1669
+test("drain saves both calls that ended during the same agent run, in order", async () => {
+  await useRealThread();
+  const { socket } = daemon;
+  const first = "first spoken turn";
+  const second = "second spoken turn";
+  const speak = async (text: string) => {
+    resultOf(await userCall("live.connect", { threadId, sdpOffer: text }));
+    realtime.send({ type: "turn.done", turn: { role: "user", transcript: text } });
+    await signal(
+      "the finalized turn",
+      (live) => live.session?.transcript.some((line) => line.text === text && line.final) === true,
+    );
+  };
+  await speak(first);
+  resultOf(await socket.request("thread.prompt", { threadId, text: "Hold this run." }));
+  await socket.next(
+    "the agent run",
+    (frame) =>
+      frame.type === "event" &&
+      frame.topic === `thread/${threadId}` &&
+      frame.event.kind === "pi" &&
+      frame.event.event.type === "agent_start",
+  );
+  resultOf(await userCall("live.stop", { threadId }));
+  await speak(second);
+  resultOf(await userCall("live.stop", { threadId }));
+  await daemon.restart();
+
+  const state = resultOf(await daemon.socket.request("thread.state", { threadId })) as {
+    transcript: { message: { customType?: string; details?: unknown } }[];
+  };
+  expect(
+    state.transcript.flatMap(({ message }) => (message.customType === "omfp-voice" ? [message.details] : [])),
+  ).toEqual([first, second].map((text) => ({ turns: [{ role: "user", text }] })));
+}, 20_000);
+
 // spec: DMN-947
 test("a delegation the agent ends without text still gets an answer, and the voice listens again", async () => {
   resultOf(await userCall("live.connect", { threadId, sdpOffer: "offer" }));

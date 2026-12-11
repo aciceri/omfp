@@ -2,7 +2,7 @@
  * The logo (UI-220, UI-221) drawn inline from the generated outlines (logo-paths.ts): the wordmark `omfπ`, the mark
  * `[π]` and the small icon `π`. The text is `currentColor` (`on-surface` with the theme gradient), the brackets the
  * text colour at 62 %, and `π` the theme's gradient (`primary` → `tertiary` → `grad-end`, so user themes and the
- * contrast guard apply), flowing at motion `full`; `gradient="file"` uses the fixed gradient of docs/brand instead.
+ * contrast guard apply); `gradient="file"` uses the fixed gradient of docs/brand instead. Both are static (UI-1608).
  */
 
 import { type SVGAttributes, useId } from "react";
@@ -17,7 +17,6 @@ import {
   WORDMARK_TEXT,
   WORDMARK_VIEW_BOX,
 } from "./logo-paths.ts";
-import { useMotionLevel } from "./motion.ts";
 
 /** `theme`: the theme's roles (UI-221); `file`: the fixed gradient of the logo files (UI-220). */
 export type LogoGradient = "theme" | "file";
@@ -45,7 +44,6 @@ const THEME_STOPS = [
 const MUTED = "0.62";
 
 function GradientDef({ id, gradient }: { id: string; gradient: LogoGradient }) {
-  const motion = useMotionLevel();
   if (gradient === "file") {
     return (
       <linearGradient id={id} x1="0" y1="0" x2="1" y2="0">
@@ -60,19 +58,6 @@ function GradientDef({ id, gradient }: { id: string; gradient: LogoGradient }) {
       {THEME_STOPS.map(([offset, role]) => (
         <stop key={offset} offset={offset} style={{ stopColor: `var(--omfp-${role})` }} />
       ))}
-      {motion === "full" && (
-        // The `omfp-flow` of gradient text (UI-146): 6 s each way, eased, by one width of the `π`.
-        <animateTransform
-          attributeName="gradientTransform"
-          type="translate"
-          values="0 0;-1 0;0 0"
-          keyTimes="0;0.5;1"
-          calcMode="spline"
-          keySplines="0.42 0 0.58 1;0.42 0 0.58 1"
-          dur="12s"
-          repeatCount="indefinite"
-        />
-      )}
     </linearGradient>
   );
 }

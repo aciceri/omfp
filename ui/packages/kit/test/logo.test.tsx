@@ -117,8 +117,8 @@ describe("logo components", () => {
     expect([ids.length, new Set(ids).size, ids.every((id) => /^[\w-]+$/.test(id))]).toEqual([3, 3, true]);
   });
 
-  // spec: UI-221, UI-145
-  test("the theme gradient flows at motion full only", () => {
+  // spec: UI-1608
+  test("the theme gradient is static even at full motion", () => {
     const flows = (motion: string): number => {
       document.documentElement.dataset.motion = motion;
       const { container, unmount } = render(<Wordmark />);
@@ -126,7 +126,7 @@ describe("logo components", () => {
       unmount();
       return count;
     };
-    expect([flows("full"), flows("reduced"), flows("none")]).toEqual([1, 0, 0]);
+    expect([flows("full"), flows("reduced"), flows("none")]).toEqual([0, 0, 0]);
   });
 
   // spec: UI-221

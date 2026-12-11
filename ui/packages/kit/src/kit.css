@@ -4278,22 +4278,18 @@
   }
 
   /* Motion at `full` only (UI-146): flows, shimmer, breathe, slide-ins, stagger, glow, flash, bounce, pops. */
-  :root[data-motion="full"] :is(.omfp-chat-header__title, .omfp-wsection__name.omfp-grad-text, .omfp-grad-flow) {
+  :root[data-motion="full"] .omfp-grad-flow {
     animation: omfp-flow 6s ease-in-out infinite alternate;
   }
 
-  /* A title longer than its room (`data-overflow`, set by `useMarquee`) scrolls to its end and back instead of its
-   * ellipsis (UI-202): the chat title, the mode line's thread title. */
+  /* Let overflowing shell titles reveal their end once, then return to the ellipsis (UI-1608).
+   * A settled window should not repaint its text on every frame. */
   :root[data-motion="full"] .omfp-chat-header__title[data-overflow] {
-    text-overflow: clip;
-    animation:
-      omfp-flow 6s ease-in-out infinite alternate,
-      omfp-marquee var(--marquee-time) linear infinite alternate;
+    animation: omfp-marquee var(--marquee-time) linear 2 alternate;
   }
 
   :root[data-motion="full"] .omfp-modeline__segment[data-kind="title"][data-overflow] {
-    text-overflow: clip;
-    animation: omfp-marquee var(--marquee-time) linear infinite alternate;
+    animation: omfp-marquee var(--marquee-time) linear 2 alternate;
   }
 
   :root[data-motion="full"] .omfp-progress__fill {
@@ -4550,11 +4546,13 @@
     0%,
     20% {
       text-indent: 0;
+      text-overflow: clip;
     }
 
     80%,
     100% {
       text-indent: var(--marquee-shift);
+      text-overflow: clip;
     }
   }
 

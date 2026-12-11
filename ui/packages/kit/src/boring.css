@@ -505,7 +505,7 @@
   /* Motion (UI-146): none of the catalogue's flows, shimmer, breathe, slide-ins, glow, flash, bounce or pops; the
      spinners, the indeterminate progress and the stream caret stay. Each selector mirrors kit.css's at the same
      specificity, later, so it wins at every motion level. */
-  :root[data-skin="boring"] :is(.omfp-chat-header__title, .omfp-wsection__name.omfp-grad-text, .omfp-grad-flow),
+  :root[data-skin="boring"] .omfp-grad-flow,
   :root[data-skin="boring"] .omfp-tool[data-status="running"]:not(.omfp-bbox),
   :root[data-skin="boring"] :is(.omfp-msg, .omfp-tool:not([data-status="running"]), .omfp-request, .omfp-resolved),
   :root[data-skin="boring"] .omfp-cmdmenu__item,

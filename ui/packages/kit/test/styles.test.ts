@@ -473,6 +473,34 @@ describe("kit styles", () => {
     expect(elsewhere.map((each) => each.selector)).toEqual([]);
   });
 
+  // spec: UI-1608
+  test("shell titles do not redraw forever at full motion", () => {
+    const titleAnimations = kitRules.filter(
+      (rule) =>
+        /\.omfp-chat-header__title|\.omfp-wsection__name|\.omfp-modeline__segment.*data-kind="title"/.test(
+          rule.selector,
+        ) && rule.declarations.has("animation"),
+    );
+    expect(titleAnimations.every((rule) => !rule.declarations.has("text-overflow"))).toBe(true);
+    expect(titleAnimations.map((rule) => [rule.selector, rule.declarations.get("animation")])).toEqual([
+      [
+        ':root[data-motion="full"] .omfp-chat-header__title[data-overflow]',
+        "omfp-marquee var(--marquee-time) linear 2 alternate",
+      ],
+      [
+        ':root[data-motion="full"] .omfp-modeline__segment[data-kind="title"][data-overflow]',
+        "omfp-marquee var(--marquee-time) linear 2 alternate",
+      ],
+    ]);
+    for (const selector of ["0%, 20%", "80%, 100%"]) {
+      expect(findRule(kitRules, [LAYER, "@keyframes omfp-marquee"], selector).declarations.get("text-overflow")).toBe(
+        "clip",
+      );
+    }
+    const base = findRule(kitRules, [LAYER], '.omfp-modeline__segment[data-kind="title"]');
+    expect(base.declarations.get("text-overflow")).toBe("ellipsis");
+  });
+
   // spec: UI-147, UI-146
   test("the stream caret, a StreamCaret or trailing streamed Markdown, is defined once and blinks at motion full only", () => {
     const TRAIL = [

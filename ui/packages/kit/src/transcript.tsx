@@ -35,8 +35,8 @@ export interface ChatTitleProps extends HTMLAttributes<HTMLHeadingElement> {
   ref?: Ref<HTMLHeadingElement>;
 }
 
-/** The thread title, the page's heading: `◆` before it, flowing gradient text (UI-171, UI-443). Longer than its room it
- * is cut with an ellipsis; at motion `full` it scrolls to its end and back instead (UI-202). */
+/** The thread title, the page's heading: `◆` before it, gradient text (UI-171, UI-443). Longer than its room it
+ * is cut with an ellipsis; at motion `full` the overflow can scroll to its end and back once (UI-1608). */
 export function ChatTitle({ placeholder = false, className, ref, ...props }: ChatTitleProps) {
   const own = useRef<HTMLHeadingElement>(null);
   useMarquee(own);

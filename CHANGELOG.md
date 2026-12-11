@@ -33,6 +33,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- Idle windows no longer continuously repaint the logo and shell title gradients. Overflowing chat and mode-line
+  titles return to their ellipsis after one round trip at full motion.
 - Provider sign-in notices no longer break the login screen on browsers that do not support `URL.parse()`.
 - When browser sign-in finishes before a pasted code is needed, the paste prompt closes without cancelling sign-in.
 - Generated thread titles now count toward the thread's model usage, including after reopening the session. Forking

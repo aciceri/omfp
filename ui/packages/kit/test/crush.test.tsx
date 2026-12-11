@@ -1134,6 +1134,34 @@ describe("ChatHeader", () => {
     expect(marquee()[0]).toBe(false);
   });
 
+  // spec: UI-1608
+  test("a new overflowing mode-line title gets a fresh pass, but resizing does not retime it", () => {
+    const { rerender } = render(<ModeSegment kind="title">First long title</ModeSegment>);
+    const title = screen.getByText("First long title");
+    const markedDuringMeasure: boolean[] = [];
+    let width = 100;
+    Object.defineProperty(title, "clientWidth", { configurable: true, get: () => width });
+    Object.defineProperty(title, "scrollWidth", {
+      configurable: true,
+      get: () => {
+        markedDuringMeasure.push(title.hasAttribute("data-overflow"));
+        return 400;
+      },
+    });
+
+    rerender(<ModeSegment kind="title">First long title</ModeSegment>);
+    expect(title.style.getPropertyValue("--marquee-time")).toBe("16.7s");
+    width = 200;
+    rerender(<ModeSegment kind="title">First long title</ModeSegment>);
+    expect(title.style.getPropertyValue("--marquee-shift")).toBe("-200px");
+    expect(title.style.getPropertyValue("--marquee-time")).toBe("16.7s");
+
+    rerender(<ModeSegment kind="title">Second long title</ModeSegment>);
+    expect(title.style.getPropertyValue("--marquee-time")).toBe("11.1s");
+    expect(title.hasAttribute("data-overflow")).toBe(true);
+    expect(markedDuringMeasure).toEqual([false, true, false]);
+  });
+
   // spec: UI-202
   test("a title that fits again while it scrolls is unmarked: the measure reads its width without the indent", () => {
     const { rerender } = render(<ChatTitle>Fix the flaky checkout test before the release</ChatTitle>);

@@ -13,7 +13,9 @@ The version's section is also the source of the GitHub release notes.
   appear in the model picker and can be selected in native threads without importing the standalone Pi profile.
   A thread whose saved custom model is unavailable refuses prompts instead of using the daemon's default model.
   Selecting a replacement preserves the saved thinking level where supported and releases any job completions held
-  by the running thread.
+  by the running thread. A declared model can think: `reasoning`, `thinkingLevelMap`, `compat` (`thinkingFormat`,
+  `supportsReasoningEffort`) and sampling parameters per thinking level choose which levels the thread offers and
+  what the server receives for each.
 
 ### Changed
 

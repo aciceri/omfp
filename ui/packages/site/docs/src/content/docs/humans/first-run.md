@@ -37,8 +37,40 @@ Declarations are for text models; the defaults are a 32,768-token context and 4,
 authenticated endpoint, set `apiKeyEnv: "LOCAL_MODEL_API_KEY"` and give that variable to the daemon process. Omit
 it only for servers that do not require authentication. Do not put keys in the init file.
 
+For a model that thinks, set `reasoning: true` in its entry of `models` so the thread's thinking selector offers levels and omfp sends the
+chosen one. `thinkingLevelMap` chooses the levels offered (`null` hides a level; `xhigh` and `max` are offered
+only when mapped; at least one must remain) and the value sent for each. `compat.thinkingFormat` says how the level
+is sent: `"openai"` sends the mapped value as `reasoning_effort`; `openrouter`, `deepseek`, `together`, `zai`,
+`qwen`, `qwen-chat-template` and `string-thinking` use their own fields, and some of them send only whether thinking
+is on (`qwen-chat-template` sets `chat_template_kwargs.enable_thinking`). `compat.supportsReasoningEffort` says
+whether the server takes `reasoning_effort`. The same provider with a second model that thinks:
+
+```ts
+ctx.models.defineProvider("local-example", {
+  baseUrl: "http://127.0.0.1:8080/v1",
+  models: [
+    { id: "example-model", contextWindow: 32768, maxTokens: 4096 },
+    {
+      id: "example-thinker",
+      reasoning: true,
+      compat: { thinkingFormat: "openai", supportsReasoningEffort: true },
+      thinkingLevelMap: { off: "none", minimal: null, low: "low", medium: "medium", high: "high" },
+      samplingParams: { temperature: 0.6 },
+      samplingParamsByThinkingLevel: { off: { temperature: 0.7 } },
+    },
+  ],
+});
+```
+
+Map `off` to the server's value for no thinking (here `none`): without one, many local servers think at their
+template's default even when the thread's thinking is off. `samplingParams` are fields added to every request, and
+`samplingParamsByThinkingLevel` overrides them per thinking level; they cannot set the fields omfp sends itself
+(`model`, `messages`, `stream`, `store`, `tools`, the token limit, …). They replace whole top-level fields: a
+`chat_template_kwargs` in `samplingParams` replaces the one `qwen-chat-template` sends, `enable_thinking` with it,
+so the server no longer hears the thread's thinking level. The fields mean what they mean in Pi's `models.json`.
+
 Restart the daemon after changing model declarations (running workers keep their catalog), then choose
-`local-example/example-model` in the picker. Scripts can pass the same string as `threads.create { model }`.
+`local-example/example-model` (or `local-example/example-thinker`) in the picker. Scripts can pass the same string as `threads.create { model }`.
 Listing a model does not check endpoint reachability. If an existing thread cannot restore a saved model declared
 in the user init, it refuses prompts instead of using the daemon's default. Restore the provider and restart the
 daemon, or explicitly select another model in that thread.

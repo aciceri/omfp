@@ -12,6 +12,11 @@ The version's section is also the source of the GitHub release notes.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
 
+### Fixed
+
+- Fullscreen buttons in embedded desktop web pages (not adopted popups), including video players, now work by default.
+  Pages still cannot enter fullscreen without user activation by default.
+
 ## 0.5.3 — 2026-12-12
 
 ### Added

@@ -23,6 +23,27 @@ const PAGE_SCRIPT = `
   addEventListener("DOMContentLoaded", () => {
     const out = document.getElementById("out");
     document.getElementById("button").addEventListener("click", () => { out.textContent = "clicked"; });
+    const video = document.getElementById("video");
+    if (video) {
+      window.fullscreenChanges = [];
+      // A guest cannot trap the user in fullscreen by canceling the key.
+      window.swallowEscape = (event) => {
+        if (event.key === "Escape") event.preventDefault();
+      };
+      addEventListener("keydown", window.swallowEscape, true);
+      document.addEventListener("fullscreenchange", () => {
+        window.fullscreenChanges.push(document.fullscreenElement?.id ?? null);
+      });
+      document.getElementById("fullscreen").addEventListener("click", async (event) => {
+        window.fullscreenClick = { trusted: event.isTrusted, active: navigator.userActivation.isActive };
+        try {
+          await video.requestFullscreen();
+          window.fullscreenResult = "entered";
+        } catch (error) {
+          window.fullscreenResult = String(error);
+        }
+      });
+    }
     document.getElementById("push").addEventListener("click", () => history.pushState({}, "", "/pushed"));
     document.getElementById("popup").addEventListener("click", () => {
       window.popped = window.open("/two", "login", "popup,width=400,height=300");
@@ -78,7 +99,12 @@ beforeAll(async () => {
       const { pathname } = new URL(request.url);
       const port = pages.port ?? 0;
       if (pathname === "/") {
-        return page(port, "Test page", `<iframe id="frame" src="http://localhost:${port}/frame"></iframe>`);
+        return page(
+          port,
+          "Test page",
+          `<button id="fullscreen">Fullscreen video</button><video id="video" width="160" height="90"></video>` +
+            `<iframe id="frame" src="http://localhost:${port}/frame"></iframe>`,
+        );
       }
       if (pathname === "/notes.txt") return new Response("notes\n", { headers: { "content-type": "text/plain" } });
       return page(port, pathname.slice(1), "");
@@ -247,6 +273,82 @@ test("the widget's scripts run first in the page's top frame, under its CSP, and
   await logged("message", (value) => field(value, "type") === "pong");
   expect((await log()).filter((entry) => entry.kind === "message" && field(entry.value, "top") === false)).toEqual([]);
   page.close();
+}, 60_000);
+
+// spec: UI-1612
+test("a click makes a guest video fullscreen, but the page cannot enter fullscreen without activation", async () => {
+  const page = await guest();
+  const size = `({ width: innerWidth, height: innerHeight })`;
+  type Size = { width: number; height: number };
+  try {
+    const video = `document.getElementById("video")`;
+    const before = await page.evaluate<Size>(size);
+    expect(await page.evaluate(`${video}.requestFullscreen().then(() => "entered", (error) => error.name)`)).toBe(
+      "TypeError",
+    );
+    expect(await page.evaluate("window.fullscreenChanges")).toEqual([]);
+    const at = await page.evaluate<{ x: number; y: number }>(
+      `(() => { const b = document.getElementById("fullscreen").getBoundingClientRect();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
+    );
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    }
+    expect(await page.evaluate("window.fullscreenClick")).toEqual({ trusted: true, active: true });
+    expect(
+      await until(
+        "the guest's fullscreen request to finish",
+        () => page.evaluate<string>("window.fullscreenResult"),
+        5000,
+      ),
+    ).toBe("entered");
+    await until("the guest's fullscreenchange event", () =>
+      page.evaluate<boolean>(`window.fullscreenChanges.length === 1`),
+    );
+    expect(await page.evaluate("window.fullscreenChanges")).toEqual(["video"]);
+    expect(await page.evaluate(`document.fullscreenElement === ${video}`)).toBe(true);
+    await until("the video to fill the window", async () => {
+      const bounds = await page.evaluate<Size & { x: number; y: number }>(`${video}.getBoundingClientRect().toJSON()`);
+      const { width, height } = await window.evaluate<Size>(size);
+      // Fractional display scaling can round the guest's bounds and the window's viewport differently.
+      return (
+        bounds.x === 0 && bounds.y === 0 && Math.abs(bounds.width - width) <= 1 && Math.abs(bounds.height - height) <= 1
+      );
+    });
+    expect(await window.evaluate(`document.fullscreenElement?.tagName`)).toBe("WEBVIEW");
+    // The guest must also be on top outside its usual slot (at the window's upper-left corner).
+    expect(await window.evaluate(`document.elementFromPoint(5, 5) === document.fullscreenElement`)).toBe(true);
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await page.send("Input.dispatchKeyEvent", {
+        type,
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+        // Without a native code, CDP skips Chromium's browser-level shortcuts.
+        nativeVirtualKeyCode: process.platform === "darwin" ? 53 : 27,
+      });
+    }
+    await until("Escape to exit fullscreen", () => page.evaluate<boolean>(`window.fullscreenChanges.length === 2`));
+    expect(await page.evaluate("window.fullscreenChanges")).toEqual(["video", null]);
+    expect(await page.evaluate("document.fullscreenElement === null")).toBe(true);
+    await until("the guest's original size", async () => {
+      const { width, height } = await page.evaluate<Size>(size);
+      return (
+        width === before.width &&
+        height === before.height &&
+        (await window.evaluate("document.fullscreenElement === null"))
+      );
+    });
+  } finally {
+    // The following tests share this guest and shell.
+    await page
+      .evaluate(`(() => {
+      removeEventListener("keydown", window.swallowEscape, true);
+      if (document.fullscreenElement) return document.exitFullscreen();
+    })()`)
+      .catch(() => {});
+    page.close();
+  }
 }, 60_000);
 
 // spec: UI-1611

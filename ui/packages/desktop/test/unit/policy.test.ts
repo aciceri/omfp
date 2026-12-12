@@ -11,6 +11,7 @@ import {
   downloadsFolder,
   grants,
   guestNavigation,
+  guestPermissionList,
   linkedThread,
   navigation,
   numberedPath,
@@ -178,6 +179,17 @@ test("ui.desktop sets the permissions, the popup wait and the downloads folder o
   expect(downloadsFolder(undefined, "/home/u", "/home/u/Téléchargements")).toBe("/home/u/Téléchargements");
   // No XDG download folder: the lookup answers the home, the downloads go to ~/Downloads still.
   expect(downloadsFolder(undefined, "/home/u", "/home/u/")).toBe("/home/u/Downloads");
+});
+
+// spec: UI-1612
+test("fullscreen is a composited guest default, not a popup, automatic, or host-page permission", () => {
+  const defaults = desktopConfig(undefined);
+  expect(guestPermissionList(defaults, true)).toEqual(["clipboard-sanitized-write", "fullscreen"]);
+  expect(guestPermissionList(defaults, false)).toEqual(["clipboard-sanitized-write"]);
+  expect(guestPermissionList(undefined, false)).toEqual(["clipboard-sanitized-write"]);
+  expect(defaults.pagePermissions).not.toContain("fullscreen");
+  expect(guestPermissionList(desktopConfig({ webPermissions: [] }), true)).toEqual([]);
+  expect(guestPermissionList(desktopConfig({ webPermissions: ["geolocation"] }), false)).toEqual(["geolocation"]);
 });
 
 test("the owner's token never reaches the log of a window that failed to load", () => {

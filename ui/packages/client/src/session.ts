@@ -2,7 +2,9 @@
  * The protocol session (03-protocol): `system.hello` with the token (PRT-001, PRT-002), request/response correlation
  * by id (PRT-010), subscriptions resumed from their `{epoch, seq}` (PRT-020..024), transient frames handed to their
  * listeners outside the model (PRT-054), the daemon's window requests handed to their listener (PRT-124), and
- * reconnect with exponential backoff capped at 10 s (UI-003). A refused token (`unauthorized`, close 4401) or protocol
+ * reconnect with exponential backoff capped at 10 s (UI-003). A `subscribe` left unanswered for
+ * {@link SUBSCRIBE_TIMEOUT_MS} is sent again, waiting twice as long each time it goes unanswered (PRT-631): its topic
+ * would otherwise wait for good, since `resync_required` is ignored while a subscribe is pending. A refused token (`unauthorized`, close 4401) or protocol
  * version (`version_mismatch`, close 4426, PRT-004) stops the client instead of retrying.
  *
  * The session is an event-driven state machine: transport callbacks, timer callbacks and the host's commands each run
@@ -44,6 +46,11 @@ export interface Backoff {
   readonly initialMs: number;
   readonly maxMs: number;
 }
+
+/** How long a `subscribe` may go unanswered before it is sent again (PRT-631). */
+export const SUBSCRIBE_TIMEOUT_MS = 30_000;
+/** The longest wait for a `subscribe` sent again and again (PRT-631). */
+export const SUBSCRIBE_TIMEOUT_CAP_MS = 5 * 60_000;
 
 /** 500 ms, doubling, capped at 10 s. */
 export const DEFAULT_BACKOFF: Backoff = { initialMs: 500, maxMs: BACKOFF_CAP_MS };
@@ -153,6 +160,15 @@ class Link {
   readonly pending = new Map<string, Pending>();
   /** Latest subscribe request per topic; older answers are stale. */
   readonly subscribing = new Map<Topic, string>();
+  /** Cancels the timeout of each topic's pending subscribe (PRT-631). */
+  readonly subscribeTimeouts = new Map<Topic, () => void>();
+
+  /** Stops waiting for `topic`'s subscribe answer. */
+  settle(topic: Topic): void {
+    this.subscribing.delete(topic);
+    this.subscribeTimeouts.get(topic)?.();
+    this.subscribeTimeouts.delete(topic);
+  }
 }
 
 /** The outcome of a failed `system.hello`. */
@@ -208,6 +224,8 @@ export class Client {
   readonly #windowRequests = new Set<(frame: WindowRequestFrame) => void>();
   /** Followed thread topics kept without watching their thread (PRT-222), for every (re)subscription. */
   readonly #unwatched = new Set<Topic>();
+  /** Subscribes of each topic that went unanswered in a row (PRT-631). */
+  readonly #unanswered = new Map<Topic, number>();
 
   /** Starts connecting at once; see {@link connect}. */
   constructor(options: ClientOptions) {
@@ -294,7 +312,8 @@ export class Client {
   /** Stops following `topic` and drops its data from the model. */
   unsubscribe(topic: Topic): void {
     this.#command((link) => {
-      link?.subscribing.delete(topic);
+      link?.settle(topic);
+      this.#unanswered.delete(topic);
       this.#unwatched.delete(topic);
       if (this.#model.untrack(topic) && link !== undefined) {
         this.#send(link, "unsubscribe", { topic }, { kind: "unsubscribe" });
@@ -425,6 +444,7 @@ export class Client {
     }
     this.#link = undefined;
     link.transport?.close();
+    for (const topic of [...link.subscribeTimeouts.keys()]) link.settle(topic);
     for (const pending of link.pending.values()) {
       if (pending.kind === "call") {
         pending.call.reject(new CallError({ kind: "connection_lost" }));
@@ -508,7 +528,23 @@ export class Client {
     const params = this.#model.subscribeParams(topic);
     if (params !== undefined) {
       const sent = this.#unwatched.has(topic) ? { ...params, watch: false } : params;
-      link.subscribing.set(topic, this.#send(link, "subscribe", sent, { kind: "subscribe", topic }));
+      link.settle(topic);
+      const id = this.#send(link, "subscribe", sent, { kind: "subscribe", topic });
+      link.subscribing.set(topic, id);
+      // An answer that never comes would leave the topic waiting for good: ask again (PRT-631).
+      const missed = this.#unanswered.get(topic) ?? 0;
+      const delay = Math.min(SUBSCRIBE_TIMEOUT_MS * 2 ** Math.min(missed, 10), SUBSCRIBE_TIMEOUT_CAP_MS);
+      link.subscribeTimeouts.set(
+        topic,
+        this.#timer.schedule(delay, () =>
+          this.#onLink(link, () => {
+            if (link.subscribing.get(topic) !== id) return undefined;
+            this.#unanswered.set(topic, missed + 1);
+            this.#subscribe(link, topic);
+            return undefined;
+          }),
+        ),
+      );
     }
   }
 
@@ -613,7 +649,8 @@ export class Client {
           break;
         case "subscribe":
           if (link.subscribing.get(pending.topic) === value.id) {
-            link.subscribing.delete(pending.topic);
+            link.settle(pending.topic);
+            this.#unanswered.delete(pending.topic);
             this.#model.failTopic(pending.topic, { code: "internal", message: `invalid subscribe answer: ${error}` });
           }
           break;
@@ -645,7 +682,8 @@ export class Client {
         return undefined;
       case "subscribe":
         if (link.subscribing.get(pending.topic) === response.id) {
-          link.subscribing.delete(pending.topic);
+          link.settle(pending.topic);
+          this.#unanswered.delete(pending.topic);
           this.#onSubscribed(link, pending.topic, response);
         }
         return undefined;

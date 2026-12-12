@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, jobTopic, PROTOCOL_VERSION, type Topic, threadTopic, viewsTopic } from "@omfp/protocol";
 import type { ConnectionStatus, TopicSync } from "../src/index.ts";
+import { SUBSCRIBE_TIMEOUT_CAP_MS, SUBSCRIBE_TIMEOUT_MS } from "../src/session.ts";
 import { type CallCell, type Frame, flush, hello, Rig, type ServerEnd, TOKEN } from "./fake.ts";
 import { summary } from "./support.ts";
 
@@ -237,6 +238,62 @@ describe("session", () => {
     const state = running();
     server.respond(frames[0]?.id, snapshot("e1", 40, state));
     expect(rig.client.model.thread(THREAD)?.state).toEqual(state);
+  });
+
+  // spec: PRT-631
+  test("a subscribe left unanswered is sent again, waiting longer each time; the stale answer is ignored", () => {
+    const rig = new Rig();
+    rig.client.subscribe(THREAD_TOPIC);
+    const [server, frames] = rig.connect();
+    const first = find(frames, THREAD_TOPIC);
+    server.send({ type: "resync_required", topic: THREAD_TOPIC });
+    rig.timer.advance(SUBSCRIBE_TIMEOUT_MS - 1);
+    expect(subscribes(server.frames())).toEqual([]);
+
+    rig.timer.advance(1);
+    const second = server.frames();
+    expect(subscribes(second)).toEqual([{ topic: THREAD_TOPIC }]);
+    rig.timer.advance(2 * SUBSCRIBE_TIMEOUT_MS - 1);
+    expect(subscribes(server.frames())).toEqual([]);
+    rig.timer.advance(1);
+    const third = server.frames();
+    expect(subscribes(third)).toEqual([{ topic: THREAD_TOPIC }]);
+    // Each further miss doubles the wait, up to its cap.
+    let latest = third;
+    for (let missed = 2; missed < 8; missed++) {
+      rig.timer.advance(Math.min(SUBSCRIBE_TIMEOUT_MS * 2 ** missed, SUBSCRIBE_TIMEOUT_CAP_MS));
+      latest = server.frames();
+      expect(subscribes(latest)).toHaveLength(1);
+    }
+    expect(rig.timer.requested.at(-1)).toBe(SUBSCRIBE_TIMEOUT_CAP_MS);
+
+    // Answers to requests sent again since are stale, and a resync still waits for the pending answer.
+    server.respond(first.id, snapshot("e1", 3, running()));
+    server.respond(third[0]?.id, snapshot("e1", 3, running()));
+    server.send({ type: "resync_required", topic: THREAD_TOPIC });
+    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "subscribing" });
+    expect(subscribes(server.frames())).toEqual([]);
+    server.respond(latest[0]?.id, snapshot("e1", 3, running()));
+    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
+    expect(rig.client.model.thread(THREAD)?.state).toEqual(running());
+  });
+
+  // spec: PRT-631
+  test("an answered subscribe is not sent again, and the next miss waits the first timeout again", () => {
+    const [rig, server] = following();
+    rig.timer.advance(SUBSCRIBE_TIMEOUT_CAP_MS * 4);
+    expect(subscribes(server.frames())).toEqual([]);
+    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
+
+    server.send({ type: "resync_required", topic: THREAD_TOPIC });
+    const [resubscribe] = server.frames();
+    rig.timer.advance(SUBSCRIBE_TIMEOUT_MS);
+    const again = server.frames();
+    expect(subscribes(again)).toEqual([{ topic: THREAD_TOPIC }]);
+    server.respond(resubscribe?.id, snapshot("e1", 9, running()));
+    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "subscribing" });
+    server.respond(again[0]?.id, snapshot("e1", 9, running()));
+    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
   });
 
   // spec: PRT-054
@@ -494,7 +551,8 @@ describe("session", () => {
     expect(rig.status).toEqual({ kind: "closed" });
     expect(rig.done).toBe(true);
     expect(server.closedByClient).toBe(true);
-    expect(rig.timer.requested).toEqual([]);
+    // The timeouts of the two answered subscribes, and no reconnect.
+    expect(rig.timer.requested).toEqual([SUBSCRIBE_TIMEOUT_MS, SUBSCRIBE_TIMEOUT_MS]);
     const late = await settled(rig.call("workspaces.list", {}));
     expect(late?.ok === false && late.error.failure).toEqual({ kind: "closed" });
   });

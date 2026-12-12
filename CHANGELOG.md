@@ -35,7 +35,8 @@ The version's section is also the source of the GitHub release notes.
 
 - A thread with many large images (screenshots read by the agent, for example) no longer leaves its window dark and
   stuck: the thread's images now load on demand over HTTP instead of travelling inside the thread's state, and a
-  window that reads slowly no longer loses the daemon's answers and updates. Scripts and widgets reading a thread's
+  window that reads slowly no longer loses the daemon's answers and updates. A window whose subscription is never
+  answered asks for it again instead of waiting for good. Scripts and widgets reading a thread's
   state find each image's `url` instead of its base64 `data`; the session file and the model's context are unchanged.
 - Idle windows no longer continuously repaint the logo and shell title gradients. Overflowing chat and mode-line
   titles return to their ellipsis after one round trip at full motion.

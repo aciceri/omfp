@@ -2372,6 +2372,17 @@ export type ViewsState = {
   widgets: WidgetInfo[];
 };
 
+/** `subscribe.pending` params (PRT-631): a `subscribe` request of this connection, by its `id`. */
+export type SubscribePendingParams = {
+  request: string;
+};
+
+/** `subscribe.pending` result (PRT-631). */
+export type SubscribePending = {
+  /** Whether the daemon is still preparing that request: `false` once it wrote its answer, or for an unknown id. */
+  pending: boolean;
+};
+
 /** `watch` params: whether the live subscription of `topic` watches its thread (PRT-223). */
 export type WatchParams = {
   topic: Topic;
@@ -2736,6 +2747,7 @@ export interface Methods {
   "subscribe": { params: SubscribeParams; result: SubscribeResult };
   "unsubscribe": { params: TopicParams; result: Empty };
   "watch": { params: WatchParams; result: Empty };
+  "subscribe.pending": { params: SubscribePendingParams; result: SubscribePending };
   "fs.complete": { params: CompletePathParams; result: PathCompletions };
   "workspaces.create": { params: CreateWorkspaceParams; result: Workspace };
   "workspaces.update": { params: UpdateWorkspaceParams; result: Workspace };
@@ -2846,6 +2858,7 @@ export const METHODS: readonly MethodName[] = [
   "subscribe",
   "unsubscribe",
   "watch",
+  "subscribe.pending",
   "fs.complete",
   "workspaces.create",
   "workspaces.update",

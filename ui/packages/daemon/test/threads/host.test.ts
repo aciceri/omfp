@@ -10,6 +10,7 @@ import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
 import { CRASH_RESUME_NOTICE, RESUME_NOTICE } from "../../src/features/threads/interrupted.ts";
 import type { DaemonOptions } from "../../src/index.ts";
+import { imageKey } from "../../src/kernel/thread-images.ts";
 import { captureLiveProcess, isSameLiveProcess, processesStillLive } from "../fixtures/process-identity.ts";
 import { type TestDaemon, until } from "../kernel/support.ts";
 import { SLOW_SUMMARY } from "./faux-ops.ts";
@@ -431,7 +432,7 @@ test("a message's images reach the model with its text, a first message of image
   const first = user.model.thread(thread.id)?.state.transcript[0]?.message as { content: unknown[] };
   // The topic carries the image by reference (DMN-1696).
   const { data, ...rest } = PNG;
-  const hash = new Bun.CryptoHasher("sha256").update(data).digest("hex");
+  const hash = imageKey(rest.mimeType, data);
   expect(first.content).toContainEqual({ ...rest, url: expect.stringMatching(new RegExp(`/${thread.id}/${hash}$`)) });
 
   // `images` as a client could send it, whatever the protocol's type says.

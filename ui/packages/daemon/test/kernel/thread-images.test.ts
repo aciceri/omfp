@@ -4,10 +4,10 @@
 import { expect, test } from "bun:test";
 import { emptyThreadState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import { EventLog } from "../../src/kernel/event-log.ts";
-import { ThreadImages } from "../../src/kernel/thread-images.ts";
+import { imageKey, ThreadImages } from "../../src/kernel/thread-images.ts";
 
 const DATA = Buffer.from("png bytes").toString("base64");
-const HASH = new Bun.CryptoHasher("sha256").update(DATA).digest("hex");
+const HASH = imageKey("image/png", DATA);
 const URL = `/images/key/t1/${HASH}`;
 
 // spec: DMN-1696
@@ -48,8 +48,13 @@ test("every image block of an event, at any depth, loses its data for a URL nami
   expect(JSON.stringify(event)).toContain(DATA);
 });
 
+const message = (data: string, mimeType = "image/png") => ({
+  role: "user",
+  content: [{ type: "image", mimeType, data }],
+});
+
 // spec: DMN-1696
-test("an event without images is the same object; a legacy reference stays as it is", () => {
+test("an event without images is the same object; a legacy reference or malformed data stays as it is", () => {
   const images = new ThreadImages("/images/key/t1");
   const plain = { kind: "command_output", text: "done" } as ThreadEvent;
   expect(images.externalize(plain)).toBe(plain);
@@ -59,6 +64,11 @@ test("an event without images is the same object; a legacy reference stays as it
     messages: [{ role: "user", content: [{ type: "image", mimeType: "image/png", data: "blob:sha256:abc" }] }],
   } as ThreadEvent;
   expect(images.externalize(legacy)).toBe(legacy);
+  // Nor is what is not base64, with or without a colon.
+  for (const data of ["%%%", "abc de", "a", ""]) {
+    const malformed = { kind: "pi", event: { type: "message_end", message: message(data) } } as ThreadEvent;
+    expect(images.externalize(malformed)).toBe(malformed);
+  }
   expect(images.size).toBe(0);
 });
 
@@ -136,6 +146,19 @@ test("a tool's successive image previews are not kept once neither the state nor
     // At most the images of the tail's events, and those of the last sweep's doubling.
     expect(images.size).toBeLessThanOrEqual(64);
   }
-  const hash = new Bun.CryptoHasher("sha256").update(last).digest("hex");
+  const hash = imageKey("image/png", last);
   expect(images.get(hash)?.data).toBe(last);
+});
+
+// spec: DMN-1696
+test("the same data under two MIME types gets two URLs, each answering its own type", () => {
+  const images = new ThreadImages("/images/key/t1");
+  const event = (mimeType: string) =>
+    images.externalize({ kind: "pi", event: { type: "message_end", message: message(DATA, mimeType) } } as ThreadEvent);
+  const urls = [event(""), event("image/png")].map(
+    (externalized) => JSON.stringify(externalized).match(/"url":"([^"]+)"/)?.[1],
+  );
+  expect(urls).toEqual([`/images/key/t1/${imageKey(undefined, DATA)}`, URL]);
+  expect(images.get(imageKey(undefined, DATA))?.mimeType).toBe("application/octet-stream");
+  expect(images.get(HASH)?.mimeType).toBe("image/png");
 });

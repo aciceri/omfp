@@ -1,15 +1,17 @@
 /**
  * The images of one thread's topic, served by reference (DMN-1696): before an event reaches the topic, every image
  * block in it (`{ type: "image", data: <base64>, mimeType }`, at any depth: a message, a tool result, a history) loses
- * its `data` for a `url`, `<imageBase>/<threadId>/<sha256 of the data>`, and the thread keeps the data under that hash
- * for `GET` (`features/threads.ts`). A snapshot of a thread with tens of megabytes of screenshots thus stays small, and
- * the window loads each image over HTTP when it shows it, from the browser's cache after the first time.
+ * its `data` for a `url`, `<imageBase>/<threadId>/<key>`, the key naming its MIME type and data together (`imageKey`)
+ * so that one URL always answers the same bytes with the same type, and the thread keeps the data under that key for
+ * `GET` (`features/threads.ts`). A snapshot of a thread with tens of megabytes of screenshots thus stays small, and
+ * the window loads each image over HTTP when it shows it, from the browser's cache after the first time. A value that
+ * is not base64 (a legacy `blob:sha256:` reference, DMN-1479) stays as it is.
  *
  * The pi session and its file keep the images inline: only what the topic carries changes. The thread keeps the images
  * that the topic's state or its replay tail still refer to (`retain`): after a `history` event, which replaces the
  * transcript (the tool runs the reducer keeps with it, such as the nested calls of a kept call whose results the
  * session does not record, keep theirs), and whenever the kept images doubled since the last sweep (`due`), so that
- * superseded ones, such as a tool's successive partial results, go once no event a client may replay refers to them. A value that is no base64 image (a legacy `blob:sha256:` reference, DMN-1479) stays as it is.
+ * superseded ones, such as a tool's successive partial results, go once no event a client may replay refers to them.
  */
 
 import type { ThreadEvent } from "@omfp/core";
@@ -115,15 +117,27 @@ export class ThreadImages {
   }
 
   #reference(block: Record<string, unknown>, data: string): Record<string, unknown> {
-    const hash = new Bun.CryptoHasher("sha256").update(data).digest("hex");
     const mimeType = typeof block.mimeType === "string" && block.mimeType !== "" ? block.mimeType : undefined;
+    const hash = imageKey(mimeType, data);
     if (!this.#images.has(hash)) this.#images.set(hash, { mimeType: mimeType ?? "application/octet-stream", data });
     const { data: _data, ...rest } = block;
     return { ...rest, url: `${this.base}/${hash}` };
   }
 }
 
-/** Whether `data` may be base64 bytes: not empty, and not a reference such as `blob:sha256:…`. */
+/** The key of an image in its URL: the hex SHA-256 of its MIME type (`""` without one), a newline and its data. */
+export function imageKey(mimeType: string | undefined, data: string): string {
+  return new Bun.CryptoHasher("sha256")
+    .update(mimeType ?? "")
+    .update("\n")
+    .update(data)
+    .digest("hex");
+}
+
+/** Standard base64, padded or not; whitespace and anything else (a `blob:sha256:` reference) is not. */
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** Whether `data` is base64 bytes. */
 function isBase64(data: string): boolean {
-  return data !== "" && !data.includes(":");
+  return data.length % 4 !== 1 && BASE64.test(data);
 }

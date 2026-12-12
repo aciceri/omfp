@@ -217,10 +217,21 @@ export interface EditPreviewFile {
   readonly language: string | undefined;
 }
 
-/** An image of a tool result (`{ type: "image", data, mimeType }`): base64 `data` of type `mime`. */
+/**
+ * An image of a tool result (`{ type: "image", data, mimeType }`, or `url` instead of `data` in a thread's topic,
+ * DMN-1696): `src` loads it; `data` is its base64 bytes when the block carried them, else `""`.
+ */
 export interface ResultImage {
   readonly mime: string;
   readonly data: string;
+  readonly src: string;
+}
+
+/** The `src` of an image block: its `url` (a thread's topic serves its images by reference, UI-1609), else its base64
+ * `data` as a data URL; `undefined` for neither. */
+export function imageSource(mime: string, data: string | undefined, url: string | undefined): string | undefined {
+  if (url !== undefined && url !== "") return url;
+  return data !== undefined && data !== "" ? `data:${mime};base64,${data}` : undefined;
 }
 
 /** A tool result reduced to what the cards read: its text, its images and its `details`. */
@@ -259,10 +270,9 @@ export function toolOutput(value: unknown): ToolOutput | undefined {
   return {
     text: texts.length === 0 ? undefined : texts.join("\n"),
     images: parts.flatMap((part) => {
-      const data = str(part.data);
-      return part.type === "image" && data !== undefined && data !== ""
-        ? [{ mime: str(part.mimeType) ?? "image/png", data }]
-        : [];
+      const mime = str(part.mimeType) ?? "image/png";
+      const src = part.type === "image" ? imageSource(mime, str(part.data), str(part.url)) : undefined;
+      return src === undefined ? [] : [{ mime, data: str(part.data) ?? "", src }];
     }),
     details: isRecord(value.details) ? value.details : {},
   };

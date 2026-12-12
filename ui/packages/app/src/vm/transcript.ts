@@ -14,6 +14,7 @@ import type {
   AgentMessage,
   AssistantContent,
   AssistantMessage,
+  ImageContent,
   Notice,
   ThreadState,
   ToolResultMessage,
@@ -27,6 +28,7 @@ import { type NoticeRow, noticeRow } from "./notice.ts";
 import { restoredRun } from "./restored.ts";
 import { type SystemRow, systemMessage } from "./system.ts";
 import { type CardStatus, type NestedRuns, oneLine, prettyJson, type ToolCard, type Turn, toolCard } from "./tool.ts";
+import { imageSource } from "./tool-view.ts";
 
 /**
  * What an item renders: `state.transcript[index]`, `state.notices[index]` or `state.streaming`. A turn runs from a
@@ -382,7 +384,8 @@ export type Block =
   | { readonly type: "text"; readonly text: string }
   /** Collapsed by default (UI-041); `key` preserves an explicit choice while a live message settles (UI-694). */
   | { readonly type: "thinking"; readonly text: string; readonly key?: string }
-  | { readonly type: "image"; readonly mime: string; readonly data: string }
+  /** `src` loads it: the block's `url` in a thread's topic (UI-1609), else a data URL of its `data`. */
+  | { readonly type: "image"; readonly mime: string; readonly data: string; readonly src: string }
   | { readonly type: "tool"; readonly card: ToolCard }
   /**
    * A run of two or more consecutive `read` calls of one message, shown as one card (UI-765): their cards in call order
@@ -611,13 +614,7 @@ function assistantBlocks(state: ThreadState, message: AssistantMessage, messageI
           })),
         ];
       case "image":
-        return [
-          derive(BLOCKS, block, [], () => ({
-            type: "image",
-            mime: block.mimeType ?? "image/png",
-            data: block.data ?? "",
-          })),
-        ];
+        return [derive(BLOCKS, block, [], () => imageBlock(block))];
       case "toolCall": {
         const id = block.id ?? "";
         const [run, result, nested] = callInputs(state, id);
@@ -814,11 +811,13 @@ function contentBlocks(content: string | readonly UserContent[] | undefined): Bl
   if (typeof content === "string") {
     return [{ type: "text", text: content }];
   }
-  return content.map((part) =>
-    part.type === "text"
-      ? { type: "text", text: part.text ?? "" }
-      : { type: "image", mime: part.mimeType ?? "image/png", data: part.data ?? "" },
-  );
+  return content.map((part) => (part.type === "text" ? { type: "text", text: part.text ?? "" } : imageBlock(part)));
+}
+
+/** The block of an image part, by its `url` or its base64 `data`. */
+function imageBlock(part: ImageContent): Block {
+  const mime = part.mimeType ?? "image/png";
+  return { type: "image", mime, data: part.data ?? "", src: imageSource(mime, part.data, part.url) ?? "" };
 }
 
 /** Fields whose value summarizes a record, by preference. */

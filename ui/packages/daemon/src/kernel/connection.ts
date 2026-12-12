@@ -10,12 +10,14 @@
  * the thread unless `watch: false` only keeps it (PRT-025, PRT-222); `watch { topic, watch }` changes that on the live
  * subscription, without a new snapshot (PRT-223).
  *
- * Outbound frames are bounded by `outboundLimitBytes` (PRT-023): an event or a replay is sent only when what the socket
- * buffers plus the frame fits; otherwise the client has fallen behind, the topic is dropped with `resync_required` and
- * the connection stays open. Responses are always sent, since the client waits for them (it ignores `resync_required`
- * of a topic whose `subscribe` is pending); a snapshot answering a client that is already behind is followed by
- * `resync_required` at once, and one sent to a client that buffers nothing goes out whatever its size, as it could
- * never be delivered otherwise.
+ * Outbound frames are bounded by `outboundLimitBytes` (PRT-023): an event or a replay is sent only when the client's
+ * lag plus the frame fits; otherwise the client has fallen behind, the topic is dropped with `resync_required` and the
+ * connection stays open. Responses (snapshots included), `resync_required` and the daemon's own frames are always sent,
+ * since the client waits for them, whatever their size: they are not the client falling behind, so the lag is what
+ * the socket buffers minus what is left of them (PRT-630). A thread whose snapshot carries tens of megabytes of images
+ * thus reaches the window whole while its other topics keep flowing, and a snapshot is never followed by a
+ * `resync_required` that would only ask for it again. Bun's own backpressure limit is lifted by the daemon
+ * (`backpressureLimit`), since past it Bun silently drops every frame, responses included.
  */
 
 import { type ErrorBody, type HelloResult, PROTOCOL_VERSION, type Response, type ResyncRequired } from "@omfp/protocol";
@@ -88,6 +90,10 @@ export class Connection implements WindowLink {
   /** Subscribe and unsubscribe requests per topic: a subscription still being prepared yields to a later one. */
   readonly #requests = new Map<string, number>();
   #permit = true;
+  /** Bytes handed to the socket so far. */
+  #written = 0;
+  /** Frames sent whatever the limit, by where they end in `#written`, while the socket may still buffer them. */
+  #owed: { end: number; size: number }[] = [];
 
   constructor(
     private readonly socket: ServerWebSocket<SocketData>,
@@ -160,12 +166,12 @@ export class Connection implements WindowLink {
 
   /** Sends a frame the daemon decided to send (a window request, a broadcast). */
   send(frame: string): void {
-    if (!this.#closed) this.socket.send(frame);
+    if (!this.#closed) this.#write(frame, true);
   }
 
   /** Sends a transient frame of `topic` if this window follows it and is not behind. */
   transient(topic: string, frame: string): void {
-    if (!this.#closed && this.#subscriptions.has(topic) && this.#fits(frame)) this.socket.send(frame);
+    if (!this.#closed && this.#subscriptions.has(topic) && this.#fits(frame)) this.#write(frame, false);
   }
 
   follows(topic: string): boolean {
@@ -249,16 +255,14 @@ export class Connection implements WindowLink {
       this.#drop(topic);
       const subscription = source.subscribe(position, (frame) => this.#event(topic, frame));
       this.#subscriptions.set(topic, { close: subscription.close, watch: this.context.watch(topic, watching) });
-      const response = this.#responseText(id, { result: subscription.result });
-      const behind = this.socket.getBufferedAmount() > 0 && !this.#fits(response);
-      this.socket.send(response);
-      // Only a replay to send must fit: a large snapshot to an empty buffer stays a live subscription.
+      this.#write(this.#responseText(id, { result: subscription.result }), true);
+      // Only a replay to send must fit: a snapshot, whatever its size, is a response and stays a live subscription.
       const replaySize = subscription.replay.reduce((size, frame) => size + Buffer.byteLength(frame), 0);
-      if (behind || (subscription.replay.length > 0 && !this.#fits(replaySize))) {
+      if (subscription.replay.length > 0 && !this.#fits(replaySize)) {
         this.#resync(topic);
         return;
       }
-      for (const frame of subscription.replay) this.socket.send(frame);
+      for (const frame of subscription.replay) this.#write(frame, false);
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
     }
@@ -279,21 +283,51 @@ export class Connection implements WindowLink {
 
   /** Sends a live event of `topic`, or drops the topic when the frame does not fit. */
   #event(topic: string, frame: string): void {
-    if (this.#fits(frame)) this.socket.send(frame);
+    if (this.#fits(frame)) this.#write(frame, false);
     else this.#resync(topic);
   }
 
-  /** Whether a frame (or `size` bytes) fits in the outbound buffer now. */
+  /** Whether a frame (or `size` bytes) fits in the outbound buffer now, beside the client's lag. */
   #fits(frame: string | number): boolean {
     const size = typeof frame === "number" ? frame : Buffer.byteLength(frame);
-    return this.socket.getBufferedAmount() + size <= this.context.outboundLimitBytes;
+    return this.#lag() + size <= this.context.outboundLimitBytes;
+  }
+
+  /** What the socket buffers, less what is left of the frames sent whatever the limit (PRT-630). */
+  #lag(): number {
+    const buffered = this.socket.getBufferedAmount();
+    const delivered = this.#delivered(buffered);
+    const owed = this.#owed.reduce((sum, frame) => sum + Math.min(frame.size, frame.end - delivered), 0);
+    return Math.max(0, buffered - owed);
+  }
+
+  /** The bytes the socket sent so far, given what it `buffered`; forgets the owed frames it sent whole. */
+  #delivered(buffered: number): number {
+    // The socket sends in order: what it buffers is the end of what it was handed.
+    const delivered = this.#written - buffered;
+    let sent = 0;
+    while (sent < this.#owed.length && (this.#owed[sent]?.end ?? 0) <= delivered) sent++;
+    if (sent > 0) this.#owed.splice(0, sent);
+    return delivered;
+  }
+
+  /** Hands a frame to the socket; `owed` when it is sent whatever the limit. */
+  #write(frame: string, owed: boolean): void {
+    const size = Buffer.byteLength(frame);
+    if (owed) {
+      // A connection that only gets responses keeps no record of those already sent.
+      this.#delivered(this.socket.getBufferedAmount());
+      this.#owed.push({ end: this.#written + size, size });
+    }
+    this.#written += size;
+    this.socket.send(frame);
   }
 
   /** Drops `topic`, which the client fell behind on, and tells it to subscribe again. */
   #resync(topic: string): void {
     this.#drop(topic);
     const resync: ResyncRequired = { type: "resync_required", topic };
-    this.socket.send(JSON.stringify(resync));
+    this.#write(JSON.stringify(resync), true);
   }
 
   #drop(topic: string): void {
@@ -330,7 +364,7 @@ export class Connection implements WindowLink {
 
   #respond(id: string, outcome: { result: unknown } | { error: ErrorBody }): void {
     if (this.#closed) return;
-    this.socket.send(this.#responseText(id, outcome));
+    this.#write(this.#responseText(id, outcome), true);
   }
 
   #responseText(id: string, outcome: { result: unknown } | { error: ErrorBody }): string {

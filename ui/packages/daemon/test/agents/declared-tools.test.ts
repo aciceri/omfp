@@ -105,9 +105,10 @@ test("the model calls an init file's tool, which answers text and an image after
     text: "snapped the page",
   });
   const result = stateOf(a, thread).transcript.findLast(({ message }) => message.role === "toolResult")?.message;
+  // The topic carries the image by reference (DMN-1696).
   expect(result?.role === "toolResult" ? result.content : []).toContainEqual({
     type: "image",
-    data: PNG,
+    url: expect.stringMatching(new RegExp(`/${thread}/${new Bun.CryptoHasher("sha256").update(PNG).digest("hex")}$`)),
     mimeType: "image/png",
   });
   const run = stateOf(a, thread).tools.find((tool) => tool.tool_name === "snapshot");

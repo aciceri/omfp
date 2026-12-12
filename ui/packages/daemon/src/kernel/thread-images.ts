@@ -1,0 +1,116 @@
+/**
+ * The images of one thread's topic, served by reference (DMN-1696): before an event reaches the topic, every image
+ * block in it (`{ type: "image", data: <base64>, mimeType }`, at any depth: a message, a tool result, a history) loses
+ * its `data` for a `url`, `<imageBase>/<threadId>/<sha256 of the data>`, and the thread keeps the data under that hash
+ * for `GET` (`features/threads.ts`). A snapshot of a thread with tens of megabytes of screenshots thus stays small, and
+ * the window loads each image over HTTP when it shows it, from the browser's cache after the first time.
+ *
+ * The pi session and its file keep the images inline: only what the topic carries changes. After a `history` event,
+ * which replaces the transcript, the thread keeps only the images the topic's state still refers to (`retain`): those
+ * of the new transcript, and those of the tool runs the reducer keeps with it, such as the nested calls of a kept call,
+ * whose results the session does not record. The images of a thread thus live as long as its state shows them. A value that is no base64 image (a legacy `blob:sha256:` reference, DMN-1479) stays as it is.
+ */
+
+import type { ThreadEvent } from "@omfp/core";
+
+/** One kept image. */
+export interface KeptImage {
+  /** The MIME type its block declared, `application/octet-stream` without one. */
+  mimeType: string;
+  /** The base64 data. */
+  data: string;
+}
+
+/** The images of one thread. */
+export class ThreadImages {
+  #images = new Map<string, KeptImage>();
+
+  /** `base`: `<imageBase>/<threadId>`, where the thread's images are served. */
+  constructor(private readonly base: string) {}
+
+  /** The image of `hash`, while the topic shows it. */
+  get(hash: string): KeptImage | undefined {
+    return this.#images.get(hash);
+  }
+
+  /** How many images are kept. */
+  get size(): number {
+    return this.#images.size;
+  }
+
+  /** Forgets every image (the topic starts over). */
+  clear(): void {
+    this.#images.clear();
+  }
+
+  /** `event` with its images by reference, the same object when it has none. */
+  externalize(event: ThreadEvent): ThreadEvent {
+    return this.#walk(event) as ThreadEvent;
+  }
+
+  /** Keeps only the images `state` (the topic's, by reference) refers to. */
+  retain(state: unknown): void {
+    const referred = new Set<string>();
+    const prefix = `${this.base}/`;
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        for (const item of value) visit(item);
+      } else if (typeof value === "object" && value !== null) {
+        const record = value as Record<string, unknown>;
+        if (record.type === "image" && typeof record.url === "string" && record.url.startsWith(prefix)) {
+          referred.add(record.url.slice(prefix.length));
+        }
+        for (const key in record) {
+          const item = record[key];
+          if (typeof item === "object" && item !== null) visit(item);
+        }
+      }
+    };
+    visit(state);
+    for (const hash of this.#images.keys()) if (!referred.has(hash)) this.#images.delete(hash);
+  }
+
+  #walk(value: unknown): unknown {
+    if (Array.isArray(value)) {
+      let copy: unknown[] | undefined;
+      for (let index = 0; index < value.length; index++) {
+        const item = value[index];
+        const walked = this.#walk(item);
+        if (walked !== item) {
+          copy ??= value.slice();
+          copy[index] = walked;
+        }
+      }
+      return copy ?? value;
+    }
+    if (typeof value !== "object" || value === null) return value;
+    const record = value as Record<string, unknown>;
+    if (record.type === "image" && typeof record.data === "string" && isBase64(record.data)) {
+      return this.#reference(record, record.data);
+    }
+    let copy: Record<string, unknown> | undefined;
+    for (const key in record) {
+      const item = record[key];
+      if (typeof item !== "object" || item === null) continue;
+      const walked = this.#walk(item);
+      if (walked !== item) {
+        copy ??= { ...record };
+        copy[key] = walked;
+      }
+    }
+    return copy ?? value;
+  }
+
+  #reference(block: Record<string, unknown>, data: string): Record<string, unknown> {
+    const hash = new Bun.CryptoHasher("sha256").update(data).digest("hex");
+    const mimeType = typeof block.mimeType === "string" && block.mimeType !== "" ? block.mimeType : undefined;
+    if (!this.#images.has(hash)) this.#images.set(hash, { mimeType: mimeType ?? "application/octet-stream", data });
+    const { data: _data, ...rest } = block;
+    return { ...rest, url: `${this.base}/${hash}` };
+  }
+}
+
+/** Whether `data` may be base64 bytes: not empty, and not a reference such as `blob:sha256:…`. */
+function isBase64(data: string): boolean {
+  return data !== "" && !data.includes(":");
+}

@@ -857,9 +857,9 @@ function Subagent({ agent }: { agent: SubagentRun }): ReactNode {
   );
 }
 
-/** The `src` of an image of a result: its base64 data as a data URL. */
+/** The `src` of an image of a result: its URL in the thread's topic, else its base64 data as a data URL. */
 function imageSource(image: CardImage): string {
-  return `data:${image.mime};base64,${image.data}`;
+  return image.src;
 }
 
 /**

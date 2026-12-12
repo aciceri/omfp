@@ -3,7 +3,8 @@
  * filling its container — a placeholder the desktop window draws a native web view over where the window defines
  * `__omfpWebViews`, a sandboxed frame elsewhere — with what a widget needs to build a browser around it (where the page
  * went, its loads, its new windows and popups, its closing, reload, back, forward), to talk with the page (scripts run
- * in it, messages either way) and to hand it the keyboard and take it back. Also `webFrameUrl`, the check of the URLs a
+ * in it, messages either way), hand it the keyboard and take it back, and reserve shortcuts while it has focus
+ * (UI-1611). Also `webFrameUrl`, the check of the URLs a
  * web view may show, and what omfp's menu over a native view's page needs (UI-1007): `webViewMenuOf`, the right click
  * the window reports, and `actOnWebView`, what an item does to the page.
  */
@@ -214,6 +215,18 @@ export interface WebViewFound {
   active: number;
 }
 
+/** A native guest shortcut (UI-1611). All four modifiers must match; omitted modifiers mean false. */
+export interface WebViewShortcut {
+  /** The widget-defined identifier passed to `onShortcut`. */
+  id: string;
+  /** A `KeyboardEvent.key` value, matched case-insensitively (e.g. "l" or "Escape"). */
+  key: string;
+  ctrl?: boolean;
+  alt?: boolean;
+  shift?: boolean;
+  meta?: boolean;
+}
+
 export interface WebViewProps extends Omit<HTMLAttributes<HTMLElement>, "title" | "children" | "onLoad"> {
   /** The page: an absolute `http(s)` URL other than the window's own origin (see {@link webFrameUrl}). */
   url: unknown;
@@ -258,6 +271,10 @@ export interface WebViewProps extends Omit<HTMLAttributes<HTMLElement>, "title" 
    * `blur`, a click in omfp, something covering it. A frame's is a best guess from the window's own focus.
    */
   onFocusChange?: ((focused: boolean) => void) | undefined;
+  /** Native only. Reserve matching keydowns in this visible, focused guest (including its child frames). */
+  shortcuts?: readonly WebViewShortcut[] | undefined;
+  /** Called once per press, not on auto-repeat or during composition. Frames never call it. */
+  onShortcut?: ((id: string) => void) | undefined;
   /**
    * Scripts run in a native view's page at document start, before its own (UI-687): what a user script does —
    * restyle the page, hide what is in the way, `window.omfp.post` what the widget needs. A change loads the page
@@ -396,6 +413,8 @@ export function WebView({
   popup,
   onClose,
   onFocusChange,
+  shortcuts,
+  onShortcut,
   scripts,
   texts,
   ref,
@@ -408,9 +427,9 @@ export function WebView({
   const checked = viewUrl(url, native, popup);
   const [reloads, setReloads] = useState(0);
   // The latest callbacks, so that a new function each render neither re-adds the listeners nor misses an event.
-  const callbacks = useRef({ onNavigate, onLoad, onMessage, onOpenWindow, onClose, onFocusChange });
+  const callbacks = useRef({ onNavigate, onLoad, onMessage, onOpenWindow, onClose, onFocusChange, onShortcut });
   useLayoutEffect(() => {
-    callbacks.current = { onNavigate, onLoad, onMessage, onOpenWindow, onClose, onFocusChange };
+    callbacks.current = { onNavigate, onLoad, onMessage, onOpenWindow, onClose, onFocusChange, onShortcut };
   });
   // The frame, and whether it has the keyboard focus as last reported (UI-688).
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -517,6 +536,11 @@ export function WebView({
     element.addEventListener("omfp-web-view-message", message);
     element.addEventListener("omfp-web-view-open", opened);
     element.addEventListener("omfp-web-view-focus", focused);
+    const shortcut = (event: Event) => {
+      const id: unknown = event instanceof CustomEvent ? event.detail : undefined;
+      if (typeof id === "string") callbacks.current.onShortcut?.(id);
+    };
+    element.addEventListener("omfp-web-view-shortcut", shortcut);
     element.addEventListener("omfp-web-view-close", closed);
     return () => {
       element.removeEventListener("omfp-web-view-navigate", navigated);
@@ -525,6 +549,7 @@ export function WebView({
       element.removeEventListener("omfp-web-view-open", opened);
       element.removeEventListener("omfp-web-view-focus", focused);
       element.removeEventListener("omfp-web-view-close", closed);
+      element.removeEventListener("omfp-web-view-shortcut", shortcut);
     };
   }, []);
   // A frame's messages: those its own page posted to the window (UI-687). Its focus: the window loses it when the
@@ -592,6 +617,7 @@ export function WebView({
         data-omfp-web-view={id}
         data-url={checked.href}
         data-popup={popup}
+        data-shortcuts={onShortcut !== undefined && shortcuts?.length ? JSON.stringify(shortcuts) : undefined}
         data-setup={JSON.stringify({
           scripts: scripts ?? [],
           channel: onMessage !== undefined,

@@ -7,6 +7,11 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+### Added
+
+- Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
+  frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
+
 ## 0.5.3 — 2026-12-12
 
 ### Added

@@ -6,7 +6,8 @@
  * widget opens new windows itself, gets a native view of its own (UI-698): the popup keeps its `window.opener` and
  * the opener a live handle on it; it waits hidden under a token the widget gets with `onOpenWindow` until a
  * placeholder with that `data-popup` adopts it, or `ui.desktop.popupWait` passed (UI-1100). Native views are always on
- * top of the page, so while omfp's UI covers one it hides behind a capture of itself (S-16's freeze).
+ * top of the page, so while omfp's UI covers one it hides behind a capture of itself (S-16's freeze). Native shortcuts
+ * (UI-1611) go from the guest's keyboard input to the owning placeholder, never through the guest's script channel.
  */
 
 import { randomBytes } from "node:crypto";
@@ -88,6 +89,41 @@ interface Slot {
   covered: boolean;
 }
 
+interface Shortcut {
+  id: string;
+  key: string;
+  ctrl?: boolean;
+  alt?: boolean;
+  shift?: boolean;
+  meta?: boolean;
+}
+
+/** A visible owner's registration, separate from the guest's script and message setup. */
+interface ShortcutRegistration {
+  id: string;
+  setup: string;
+  keys: Shortcut[];
+}
+
+function shortcutKeys(setup: string): Shortcut[] {
+  if (setup.length > 16_384) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(setup);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (key: Partial<Shortcut> | null): key is Shortcut =>
+      typeof key?.id === "string" &&
+      key.id !== "" &&
+      typeof key.key === "string" &&
+      key.key !== "" &&
+      [key.ctrl, key.alt, key.shift, key.meta].every((value) => value === undefined || typeof value === "boolean"),
+  );
+}
+
 const guests = new Map<number, Guest>();
 const hosts = new Map<number, Host>();
 
@@ -106,6 +142,7 @@ export class Host {
   readonly #waiting = new Map<string, Popup>();
   readonly #placed = new Map<string, Popup>();
   readonly #captured = new Map<string, () => void>();
+  readonly #shortcuts = new Map<number, ShortcutRegistration>();
 
   constructor(window: BrowserWindow, origin: string, accent: string | undefined, native: DesktopWindow) {
     this.window = window;
@@ -146,6 +183,7 @@ export class Host {
     this.#waiting.clear();
     this.#placed.clear();
     this.#captured.clear();
+    this.#shortcuts.clear();
     for (const popup of popups) {
       popup.view.setVisible(false);
       closePopup(popup);
@@ -216,9 +254,9 @@ export class Host {
   }
 
   /** Placeholder `id` adopts the popup waiting under `token`. */
-  adopt(id: string, token: string): boolean {
+  adopt(id: string, token: string): number | undefined {
     const popup = this.#waiting.get(token);
-    if (popup === undefined) return false;
+    if (popup === undefined) return undefined;
     this.#waiting.delete(token);
     clearTimeout(popup.timer);
     popup.id = id;
@@ -238,13 +276,57 @@ export class Host {
       for (const text of guest.held ?? []) this.report("message", id, text);
       delete guest.held;
     }
-    return true;
+    return contents.id;
+  }
+
+  /** The latest visible shortcut owners, reported by the authenticated window preload. */
+  #registerShortcuts(registrations: unknown[]): void {
+    this.#shortcuts.clear();
+    for (const item of registrations) {
+      if (typeof item !== "object" || item === null) continue;
+      const { id, guestId, setup } = item as Record<string, unknown>;
+      if (typeof id !== "string" || typeof guestId !== "number" || typeof setup !== "string") continue;
+      const guest = guests.get(guestId);
+      if (guest?.host !== this || guest.id !== id || id === "") continue;
+      const keys = shortcutKeys(setup);
+      if (keys.length > 0) this.#shortcuts.set(guestId, { id, setup, keys });
+    }
+  }
+
+  /** Consume only a registered keydown from the focused guest. Dispatch to its owner, not to the app's keymap. */
+  shortcut(contents: WebContents, event: Electron.Event, input: Electron.Input): void {
+    if (input.type !== "keyDown" || input.isComposing) return;
+    const registration = this.#shortcuts.get(contents.id);
+    const guest = guests.get(contents.id);
+    if (registration === undefined || guest?.host !== this || guest.id !== registration.id) return;
+    if (!this.window.isFocused() || !this.window.isVisible() || !contents.isFocused()) return;
+    if (contents.getType() !== "webview") {
+      const popup = this.#placed.get(guest.id);
+      if (popup?.view.webContents !== contents || popup.hidden || popup.frozen !== 0) return;
+    }
+    const key = input.key.toLowerCase();
+    const shortcut = registration.keys.find(
+      (candidate) =>
+        candidate.key.toLowerCase() === key &&
+        (candidate.ctrl === true) === input.control &&
+        (candidate.alt === true) === input.alt &&
+        (candidate.shift === true) === input.shift &&
+        (candidate.meta === true) === input.meta,
+    );
+    if (shortcut === undefined) return;
+    // Electron needs the decision now. If the owner changes before the IPC arrives, the renderer must drop the
+    // notification rather than act on stale focus or visibility; the already consumed key cannot be replayed.
+    event.preventDefault();
+    if (!input.isAutoRepeat) {
+      this.window.webContents.send("omfp:shortcut", guest.id, contents.id, registration.setup, shortcut.id);
+    }
   }
 
   /** What the window's script posts about the native views: their slots, a capture on screen, a command, a disposal. */
   views(message: Record<string, unknown>): void {
     if (Array.isArray(message.slots)) {
       this.#place(message.slots as Slot[]);
+      this.#registerShortcuts(Array.isArray(message.shortcuts) ? message.shortcuts : []);
       return;
     }
     if (typeof message.captured === "string") {
@@ -426,6 +508,7 @@ function watchGuest(contents: WebContents, host: Host): void {
   contents.on("will-frame-navigate", allowed);
   contents.on("will-redirect", allowed);
   host.open(contents);
+  contents.on("before-input-event", (event, input) => host.shortcut(contents, event, input));
   if (contents.getType() === "webview") return;
   // A popup's view reports through the main process; a `<webview>`'s element does it in the window's script.
   const report = (name: string, ...args: unknown[]) => {
@@ -450,14 +533,20 @@ function watchGuest(contents: WebContents, host: Host): void {
 /** Installs the IPC of the window's and the pages' scripts, and the rules of every `<webview>`. */
 export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow, step: Zoom) => void): void {
   // Only the window's own top-level page, on the daemon's origin, gets the bridge (DMN-182).
-  ipcMain.on("omfp:bridge", (event) => {
+  const owner = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => {
     const host = hosts.get(event.sender.id);
-    const own =
-      host !== undefined && event.senderFrame === event.sender.mainFrame && event.senderFrame?.origin === host.origin;
-    event.returnValue = own ? { accent: host.accent, desktop: host.native } : null;
+    return host !== undefined &&
+      event.senderFrame === event.sender.mainFrame &&
+      event.senderFrame?.origin === host.origin
+      ? host
+      : undefined;
+  };
+  ipcMain.on("omfp:bridge", (event) => {
+    const host = owner(event);
+    event.returnValue = host === undefined ? null : { accent: host.accent, desktop: host.native };
   });
   ipcMain.handle("omfp:bind", (event, id: unknown, guestId: unknown, setup: unknown) => {
-    const host = hosts.get(event.sender.id);
+    const host = owner(event);
     if (host === undefined || typeof id !== "string" || typeof guestId !== "number") return false;
     const guest = allWebContents.fromId(guestId);
     if (guest === undefined || guest.hostWebContents !== event.sender) return false;
@@ -475,11 +564,11 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
     return true;
   });
   ipcMain.handle("omfp:adopt", (event, id: unknown, token: unknown) => {
-    const host = hosts.get(event.sender.id);
-    return host !== undefined && typeof id === "string" && typeof token === "string" && host.adopt(id, token);
+    const host = owner(event);
+    return typeof id === "string" && typeof token === "string" ? host?.adopt(id, token) : undefined;
   });
   ipcMain.on("omfp:views", (event, text: unknown) => {
-    const host = hosts.get(event.sender.id);
+    const host = owner(event);
     if (host === undefined || typeof text !== "string") return;
     try {
       host.views(JSON.parse(text) as Record<string, unknown>);

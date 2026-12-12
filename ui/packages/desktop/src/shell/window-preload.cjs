@@ -29,6 +29,9 @@ if (config) {
       (action) => ipcRenderer.invoke("omfp:edit", action),
       (url) => ipcRenderer.send("omfp:open-external", String(url)),
       (listener) => ipcRenderer.on("omfp:desktop", (_event, desktop) => listener(desktop)),
+      (listener) => {
+        ipcRenderer.on("omfp:shortcut", (_event, ...args) => listener(...args));
+      },
     ],
   });
   zoomKeys();
@@ -63,7 +66,7 @@ function zoomKeys() {
 }
 
 /** Runs in omfp's page (its own world). */
-function bridge(config, send, bind, adopt, edit, openExternal, onDesktop) {
+function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShortcut) {
   if (window.top !== window || window.__omfpWebViews) return;
   Object.defineProperty(window, "omfpOwnMenus", { value: true });
   Object.defineProperty(window, "omfpEdit", {
@@ -152,7 +155,9 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop) {
     webview.addEventListener(
       "dom-ready",
       async () => {
-        if (!(await bind(id, webview.getWebContentsId(), setup))) return;
+        const guestId = webview.getWebContentsId();
+        if (!(await bind(id, guestId, setup))) return;
+        slot.guestId = guestId;
         slot.ready = true;
         slot.requested = element.dataset.url ?? "about:blank";
         // A failed load shows in the page itself (or was superseded by a newer one).
@@ -195,8 +200,12 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop) {
       slot.finds.delete(event.result.requestId);
       waiting({ matches: event.result.matches, active: event.result.activeMatchOrdinal });
     });
-    webview.addEventListener("focus", () => reports.focused(id, true));
-    webview.addEventListener("blur", () => reports.focused(id, false));
+    const focusChanged = (focused) => {
+      if (element.dataset.shortcuts !== undefined) publishViews();
+      reports.focused(id, focused);
+    };
+    webview.addEventListener("focus", () => focusChanged(true));
+    webview.addEventListener("blur", () => focusChanged(false));
     webview.addEventListener("close", () => reports.closed(id));
     webview.addEventListener("context-menu", (event) => {
       const box = element.getBoundingClientRect();
@@ -254,9 +263,10 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop) {
         };
         const adopting = slot;
         slots.set(id, slot);
-        adopt(id, popup).then((adopted) => {
+        adopt(id, popup).then((guestId) => {
           if (slots.get(id) !== adopting) return;
-          if (adopted) {
+          if (typeof guestId === "number") {
+            adopting.guestId = guestId;
             // A new view in the place of the last one: placed anew even where the slot did not move.
             last = "";
             return;
@@ -331,28 +341,66 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop) {
   }
 
   /** Whether anything of the page lies on top of `rect` of `element`: a 5 × 5 grid of samples. */
-  function covered(element, rect) {
-    const frame = element.closest(FRAME) ?? element;
+  function covered(element, rect, shortcut = false) {
+    const floating = element.closest(FRAME);
+    const frame = shortcut ? element : (floating ?? element);
     for (let row = 0; row < GRID; row += 1) {
       for (let column = 0; column < GRID; column += 1) {
         const x = rect.left + INSET + ((rect.width - 2 * INSET) * column) / (GRID - 1);
         const y = rect.top + INSET + ((rect.height - 2 * INSET) * row) / (GRID - 1);
         const top = document.elementFromPoint(x, y);
-        if (top !== null && !frame.contains(top) && top.closest(EDGE) === null) return true;
+        if (top === null || frame.contains(top) || top.closest(EDGE) !== null) continue;
+        // The small resize handle sits over its own panel's corner; it does not cover its keyboard focus.
+        if (shortcut && floating !== null && top.closest(".omfp-floating-file__resize")?.closest(FRAME) === floating)
+          continue;
+        return true;
       }
     }
     return false;
   }
 
-  function report() {
+  function isVisible(element, rect) {
+    return (
+      rect.width > 2 * INSET &&
+      rect.height > 2 * INSET &&
+      element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    );
+  }
+
+  function canTakeShortcut(slot, rect) {
+    const { element } = slot;
+    return (
+      document.visibilityState === "visible" &&
+      element.isConnected &&
+      element.closest("[inert]") === null &&
+      isVisible(element, rect) &&
+      !covered(element, rect, true)
+    );
+  }
+
+  onShortcut((id, guestId, setup, shortcut) => {
+    const slot = slots.get(id);
+    // Input and rendering are asynchronous. Recheck that the same guest, registration and visible owner remain.
+    if (slot === undefined || slot.guestId !== guestId || slot.element.dataset.shortcuts !== setup) return;
+    if (slot.kind === "webview" && document.activeElement !== slot.webview) return;
+    if (canTakeShortcut(slot, shown(slot.element))) {
+      slot.element.dispatchEvent(new CustomEvent("omfp-web-view-shortcut", { detail: shortcut }));
+    }
+  });
+
+  function publishViews() {
     const views = [];
+    const shortcuts = [];
     for (const [id, slot] of slots) {
-      if (slot.kind !== "view") continue;
+      const focused = slot.kind !== "webview" || document.activeElement === slot.webview;
+      const setup = focused && slot.guestId !== undefined ? slot.element.dataset.shortcuts : undefined;
+      if (slot.kind !== "view" && setup === undefined) continue;
       const rect = shown(slot.element);
-      const visible =
-        rect.width > 2 * INSET &&
-        rect.height > 2 * INSET &&
-        slot.element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      if (setup !== undefined && canTakeShortcut(slot, rect)) {
+        shortcuts.push({ id, guestId: slot.guestId, setup });
+      }
+      if (slot.kind !== "view") continue;
+      const visible = isVisible(slot.element, rect);
       views.push({
         id,
         x: rect.left,
@@ -363,11 +411,14 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop) {
         covered: visible && covered(slot.element, rect),
       });
     }
-    const json = JSON.stringify({ slots: views });
+    const json = JSON.stringify({ slots: views, shortcuts });
     if (json !== last) {
       last = json;
       send(json);
     }
+  }
+  function report() {
+    publishViews();
     requestAnimationFrame(report);
   }
   requestAnimationFrame(report);

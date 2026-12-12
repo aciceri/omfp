@@ -35,6 +35,9 @@ const SCRIPT = `(() => {
   if (window.__testInjected) return;
   window.__testInjected = { href: location.href, top: window === top, readyState: document.readyState, pageRanBefore: !!window.__pageScriptRan };
   if (window.omfp) {
+    addEventListener("keydown", (event) => {
+      if (event.ctrlKey && event.key === "l") window.omfp.post({ type: "top-shortcut" });
+    });
     window.omfp.listen((message) => {
       if (message.type === "ping") window.omfp.post({ type: "pong", href: location.href });
     });
@@ -207,6 +210,22 @@ const ends = (key: string, suffix: string) => (value: unknown) => String(field(v
 
 const press = (name: string) => window.evaluate(`document.querySelector('[data-test="${name}"]').click()`, true);
 
+/** With a native virtual key code, CDP forwards through Chromium's browser keyboard handler, not just to the DOM. */
+async function keypress(page: Cdp, key: "l" | "x", modifiers = 0, autoRepeat = false): Promise<void> {
+  const fields = {
+    key,
+    code: `Key${key.toUpperCase()}`,
+    windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0),
+    nativeVirtualKeyCode: LINUX ? key.charCodeAt(0) : key === "x" ? 7 : 37,
+    modifiers,
+  };
+  await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat, ...fields });
+  await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...fields });
+}
+
+const nextViewReport = () =>
+  window.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+
 // spec: UI-682, UI-687
 test("the widget's scripts run first in the page's top frame, under its CSP, and talk with the widget", async () => {
   const page = await guest();
@@ -229,6 +248,119 @@ test("the widget's scripts run first in the page's top frame, under its CSP, and
   expect((await log()).filter((entry) => entry.kind === "message" && field(entry.value, "top") === false)).toEqual([]);
   page.close();
 }, 60_000);
+
+// spec: UI-1611
+test("a native shortcut reaches only the owning widget while a cross-origin child has focus", async () => {
+  const from = (await log()).length;
+  const frame = await attach((target) => target.type === "iframe" && target.url.includes("localhost"), "the frame");
+  const page = await guest();
+  let optedOut = false;
+  let changed = false;
+  try {
+    // Reproduce floating panel chrome: the panel's resize handle is a sibling covering the guest's bottom corner.
+    await window.evaluate(`{
+      const view = document.querySelector('[data-shortcuts]');
+      const panel = view.parentElement;
+      panel.id = 'shortcut-test-frame';
+      panel.classList.add('omfp-floating-widget');
+      const style = document.createElement('style');
+      style.id = 'shortcut-test-frame-style';
+      style.textContent = '#shortcut-test-frame { all: revert; }';
+      document.head.append(style);
+      const { right, bottom } = view.getBoundingClientRect();
+      const resize = document.createElement('div');
+      resize.className = 'omfp-floating-file__resize';
+      resize.style.cssText = 'position:fixed;inset:auto;z-index:10;width:12px;height:12px;left:' + (right - 12) + 'px;top:' + (bottom - 12) + 'px';
+      panel.append(resize);
+      if (document.elementFromPoint(right - 2, bottom - 2) !== resize) throw new Error('resize corner is not above the guest');
+    }`);
+    await press("focus");
+    await frame.evaluate(`{
+      const input = document.createElement('input');
+      document.body.append(input);
+      input.focus();
+      window.keys = [];
+      input.addEventListener('keydown', (event) => window.keys.push([event.key, event.ctrlKey, event.isTrusted]));
+    }`);
+    await until("the child frame focused", () => page.evaluate(`document.activeElement?.id === "frame"`));
+    expect(await frame.evaluate("[typeof window.__testInjected, typeof window.omfp]")).toEqual([
+      "undefined",
+      "undefined",
+    ]);
+    await frame.evaluate(
+      `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "l", ctrlKey: true }))`,
+    );
+    const received = () => frame.evaluate<[string, boolean, boolean][] | undefined>("window.keys");
+    const shortcuts = async () => (await log()).slice(from).filter((entry) => entry.kind === "shortcut");
+    const control = 2;
+    const shift = 8;
+    await keypress(page, "x");
+    await until("an unrelated trusted key in the child", async () => (await received())?.length === 2);
+    await keypress(page, "l", control | shift);
+    await until("a different chord in the child", async () => (await received())?.length === 3);
+    await keypress(page, "l", control);
+    await until("the widget's address shortcut", async () => (await shortcuts()).length > 0, 4_000);
+    await keypress(page, "l", control, true);
+    await keypress(page, "x");
+    await until("the sentinel after the repeat", async () => (await received())?.at(-1)?.[0] === "x");
+    expect(await received()).toEqual([
+      ["l", true, false],
+      ["x", false, true],
+      ["l", true, true],
+      ["x", false, true],
+    ]);
+    expect(await shortcuts()).toEqual([{ kind: "shortcut", value: "address" }]);
+
+    // Cover the still-focused guest without moving focus. The key must pass through rather than reach the widget.
+    await window.evaluate(`{
+      const cover = document.createElement('div');
+      cover.id = 'shortcut-cover';
+      cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647';
+      document.body.append(cover);
+    }`);
+    await nextViewReport();
+    await keypress(page, "l", control);
+    await until("the shortcut in the covered child", async () => (await received())?.length === 5);
+    await window.evaluate(`document.getElementById('shortcut-cover').remove()`);
+    // Updating or removing the registration leaves this document and its child in place.
+    await press("change-shortcut");
+    changed = true;
+    await until("changed shortcut rendered", () =>
+      window.evaluate(`document.querySelector('[data-shortcuts]')?.dataset.shortcuts.includes('changed') === true`),
+    );
+    await nextViewReport();
+    await page.evaluate(`document.getElementById('button').focus()`);
+    await keypress(page, "l", control);
+    await logged("shortcut", (value) => value === "changed", from);
+    expect((await log()).slice(from).some((entry) => field(entry.value, "type") === "top-shortcut")).toBe(false);
+    await frame.evaluate(`document.querySelector('input').focus()`);
+    await until("the child frame focused again", () => page.evaluate(`document.activeElement?.id === "frame"`));
+    await press("shortcuts");
+    optedOut = true;
+    await until("shortcut opt-out rendered", () => window.evaluate(`!document.querySelector('[data-shortcuts]')`));
+    await nextViewReport();
+    await keypress(page, "l", control);
+    await until("the shortcut in the opted-out child", async () => (await received())?.length === 6);
+    expect(await shortcuts()).toEqual([
+      { kind: "shortcut", value: "address" },
+      { kind: "shortcut", value: "changed" },
+    ]);
+  } finally {
+    if (changed) await press("change-shortcut");
+    if (optedOut) await press("shortcuts");
+    await window.evaluate(`{
+      document.getElementById('shortcut-cover')?.remove();
+      const panel = document.getElementById('shortcut-test-frame');
+      panel?.querySelector('.omfp-floating-file__resize')?.remove();
+      panel?.classList.remove('omfp-floating-widget');
+      panel?.removeAttribute('id');
+      document.getElementById('shortcut-test-frame-style')?.remove();
+    }`);
+    await press("blur");
+    frame.close();
+    page.close();
+  }
+});
 
 // spec: UI-1231, UI-1232
 test("the window's title follows its thread's, and the window reports it to the daemon", async () => {
@@ -300,7 +432,7 @@ test("the widget follows the page's navigations and loads, and moves it back and
   );
 }, 60_000);
 
-// spec: UI-696, UI-698
+// spec: UI-696, UI-698, UI-1611
 test("new windows go to the widget, and a popup keeps its opener in a view the widget adopts", async () => {
   const page = await guest();
   await page.evaluate(`document.getElementById("blank").click()`, true);
@@ -319,6 +451,14 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   await until("the popup's scripts", () => popup.evaluate<boolean>("window.__testInjected?.top === true"));
   await logged("popup-message", (value) => field(value, "type") === "hello");
   await logged("popup-navigate", ends("url", "/two"));
+  await until("the adopted popup shown", () => popup.evaluate(`document.visibilityState === "visible"`));
+  const markShortcut = (await log()).length;
+  await nextViewReport();
+  await press("popup-focus");
+  await until("the adopted popup focused", () => popup.evaluate(`document.hasFocus()`), 4_000);
+  await keypress(popup, "l", 2);
+  expect(await logged("popup-shortcut", undefined, markShortcut)).toBe("popup-address");
+  expect((await log()).slice(markShortcut).some((entry) => entry.kind === "shortcut")).toBe(false);
   // The opener closes it: the adopting `WebView` hears it.
   await page.evaluate("window.popped.close()");
   await logged("popup-close");

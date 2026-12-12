@@ -24,6 +24,8 @@ export default function WebViewTest({
   // With `muted`, the popup's `WebView` takes no messages: a new setup.
   const [muted, setMuted] = useState(false);
   const [ticks, setTicks] = useState(0);
+  const [shortcuts, setShortcuts] = useState(true);
+  const [addressId, setAddressId] = useState("address");
   const add = (kind: string, value?: unknown) => setLog((lines) => [...lines, JSON.stringify({ kind, value })]);
   const button = (name: string, act: () => void) => (
     <button type="button" data-test={name} onClick={act}>
@@ -57,6 +59,9 @@ export default function WebViewTest({
         {button("hold", () => setHold((holding) => !holding))}
         {button("adopt", () => setPopup(held))}
         {button("popup-mute", () => setMuted((mute) => !mute))}
+        {button("shortcuts", () => setShortcuts((enabled) => !enabled))}
+        {button("change-shortcut", () => setAddressId((id) => (id === "address" ? "changed" : "address")))}
+        {button("popup-focus", () => popupView.current?.focus())}
         {button("popup-find", () => {
           void popupView.current?.find("Click").then((found) => add("popup-found", found));
         })}
@@ -70,6 +75,8 @@ export default function WebViewTest({
       </div>
       <WebView
         ref={view}
+        shortcuts={[{ id: addressId, key: "l", ctrl: true }]}
+        onShortcut={shortcuts ? (id) => add("shortcut", id) : undefined}
         url={url}
         scripts={scripts}
         style={{ flex: "1 1 60%", minHeight: 0 }}
@@ -94,6 +101,8 @@ export default function WebViewTest({
           popup={popup.popup}
           scripts={scripts}
           style={{ flex: "1 1 40%", minHeight: 0 }}
+          shortcuts={[{ id: "popup-address", key: "l", ctrl: true }]}
+          onShortcut={(id) => add("popup-shortcut", id)}
           onNavigate={(location) => add("popup-navigate", location)}
           onMessage={muted ? undefined : (data) => add("popup-message", data)}
           onLoad={() => add("popup-load")}

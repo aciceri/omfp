@@ -69,7 +69,7 @@ Props are typed; the table names the main ones.
 | `PdfView` | A PDF: `url` (same-origin, e.g. from `useFileUrl`), `labels`. Sized like `CodeEditor`. |
 | `ImageView` | An image fitted, zoomed and panned: `src`, `alt`, `labels`; `before` and `compare` (`split`, `slider`) compare two versions. |
 | `ImageDialog` | An image in a modal as large as the window: `image`, `title`, `labels`, `onClose`. |
-| `WebView` | A web page filling its container, nothing else (a native web view in the desktop app, a sandboxed frame elsewhere): `url` (absolute `http(s)`, not omfp's own), `title`, `onNavigate({ url, canGoBack, canGoForward })`, `onLoad()`; desktop app only: `scripts`, `onMessage`, `onOpenWindow`. A browser of your own (address bar, back, forward) is a widget around it. |
+| `WebView` | A web page filling its container, nothing else (a native web view in the desktop app, a sandboxed frame elsewhere): `url` (absolute `http(s)`, not omfp's own), `title`, `onNavigate({ url, canGoBack, canGoForward })`, `onLoad()`; desktop app only: `scripts`, `onMessage`, `onOpenWindow`, `shortcuts` and `onShortcut`. A browser of your own (address bar, back, forward) is a widget around it. |
 | `WebFrame` | A `WebView` under a toolbar (URL, Reload, Open in browser): `url`, `title`, `loadTimeoutMs`. |
 | `TerminalEmulator` | xterm.js in the theme's colors: `sessionKey`, `chunks` (base64), `onData`, `onTerminalResize`, `cols`, `rows`, `options`. Pair it with `useTerminal`, as `omfp:terminal` does. |
 | `PathLink` | An inline button opening a path: `reference` (`{ path, line }`), `onOpen` (from `useOpenFile()`). |
@@ -86,3 +86,20 @@ Props are typed; the table names the main ones.
 | `ConfirmDialog` | A confirmation step: `isOpen`, `onOpenChange`, `title`, `message`, `confirmLabel`, `onConfirm`, `tone: "danger"`, `busy`, `error`. Use it for every confirmation. |
 | `Popover`, `PopoverDialog` | A non-modal overlay anchored to a trigger; a non-modal dialog in one, inside a `DialogTrigger`. |
 | `Tooltip` | `<TooltipTrigger><Button …/><Tooltip>hint</Tooltip></TooltipTrigger>`; around a mark that is no button, wrap it in `<Focusable>` (it must take a `ref` and a `role`, e.g. `role="img"`). |
+
+### Native WebView shortcuts
+
+```tsx
+<WebView
+  url={url}
+  shortcuts={[{ id: "address", key: "l", ctrl: true }]}
+  onShortcut={(id) => { if (id === "address") openAddressPicker(); }}
+/>
+```
+
+A visible, focused native guest (including an adopted popup or a focused child frame) reserves matching keydowns
+for the owning widget. `key` follows `KeyboardEvent.key`, case-insensitively. All modifiers match exactly:
+`ctrl`, `alt`, `shift` and `meta` default to false. Register a separate `meta: true` entry if you also want Command+L.
+Only the first match is used, and holding the key does not repeat the callback. Change `shortcuts` or remove
+`onShortcut` without reloading the page. These props do nothing in the web fallback; use your ordinary frontend
+key handler for keys already focused in the widget chrome. No guest script or message channel is needed.

@@ -106,7 +106,7 @@ test("the model calls an init file's tool, which answers text and an image after
     text: "snapped the page",
   });
   const result = stateOf(a, thread).transcript.findLast(({ message }) => message.role === "toolResult")?.message;
-  // The topic carries the image by reference (DMN-1696).
+  // The topic carries the image by reference (DMN-1697).
   expect(result?.role === "toolResult" ? result.content : []).toContainEqual({
     type: "image",
     url: expect.stringMatching(new RegExp(`/${thread}/${imageKey("image/png", PNG)}$`)),

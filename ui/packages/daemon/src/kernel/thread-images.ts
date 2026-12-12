@@ -1,5 +1,5 @@
 /**
- * The images of one thread's topic, served by reference (DMN-1696): before an event reaches the topic, every image
+ * The images of one thread's topic, served by reference (DMN-1697): before an event reaches the topic, every image
  * block in it (`{ type: "image", data: <base64>, mimeType }`, at any depth: a message, a tool result, a history) loses
  * its `data` for a `url`, `<imageBase>/<threadId>/<key>`, the key naming its MIME type and data together (`imageKey`)
  * so that one URL always answers the same bytes with the same type, and the thread keeps the data under that key for

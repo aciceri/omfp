@@ -6,7 +6,7 @@
  *
  * The secret bases are made per daemon start: `widgetBase` (`/widgets/<key>`, widget modules, DMN-972) and `fileBase`
  * (`/files/<key>`, raw workspace files, DMN-250), as `system.hello` reports them, and `imageBase` (`/images/<key>`, the
- * images of threads' topics, DMN-1696), which the topics' image URLs carry; a feature serving them routes them.
+ * images of threads' topics, DMN-1697), which the topics' image URLs carry; a feature serving them routes them.
  */
 
 import type { HttpHandler, HttpRoutes } from "./context.ts";

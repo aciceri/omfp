@@ -219,7 +219,7 @@ export interface EditPreviewFile {
 
 /**
  * An image of a tool result (`{ type: "image", data, mimeType }`, or `url` instead of `data` in a thread's topic,
- * DMN-1696): `src` loads it; `data` is its base64 bytes when the block carried them, else `""`.
+ * DMN-1697): `src` loads it; `data` is its base64 bytes when the block carried them, else `""`.
  */
 export interface ResultImage {
   readonly mime: string;

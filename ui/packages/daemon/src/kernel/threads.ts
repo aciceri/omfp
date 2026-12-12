@@ -1,6 +1,6 @@
 /**
  * One thread in the kernel: its row, the event log of its `thread/<id>` topic (the `ThreadEvent`s its host sends,
- * folded by the `@omfp/core` reducer, its images by reference: `thread-images.ts`, DMN-1696), and its supervised thread
+ * folded by the `@omfp/core` reducer, its images by reference: `thread-images.ts`, DMN-1697), and its supervised thread
  * host (`hosts/thread.ts`, one pi session), started on demand. The kernel owns the `process` events: `starting` before
  * a start, `running` once the host's `init` answered, `failed` (then `starting` again when the supervisor restarts it)
  * when it went away, `stopped` on `thread.stop`. Every successful start begins a new epoch of the topic. Before its
@@ -67,7 +67,7 @@ export const LONG_CALL_DEADLINE_MS = 10 * 60_000;
 export interface ThreadContext {
   dataDir: string;
   model: ModelChoice | undefined;
-  /** `/images/<key>`: where the images of threads' topics are served (DMN-1696). */
+  /** `/images/<key>`: where the images of threads' topics are served (DMN-1697). */
   imageBase: string;
   entry: URL | string;
   timing: HostTiming;
@@ -96,7 +96,7 @@ export interface ThreadContext {
 /** One thread. */
 export class ThreadRuntime {
   #log: EventLog<ThreadEvent, ThreadState>;
-  /** The images of the topic, which its events carry by reference (DMN-1696). */
+  /** The images of the topic, which its events carry by reference (DMN-1697). */
   readonly #images: ThreadImages;
   #host: Host | undefined;
   /** What the summary showed of the state at the last `changed`. */
@@ -294,15 +294,15 @@ export class ThreadRuntime {
     };
   }
 
-  /** The image of the topic with this hash (DMN-1696), while the topic shows it. */
+  /** The image of the topic with this hash (DMN-1697), while the topic shows it. */
   image(hash: string): KeptImage | undefined {
     return this.#images.get(hash);
   }
 
-  /** Applies one event to the thread's topic, its images by reference (DMN-1696); listeners get it as it came. */
+  /** Applies one event to the thread's topic, its images by reference (DMN-1697); listeners get it as it came. */
   push(event: ThreadEvent): void {
     this.#log.push(this.#images.externalize(event));
-    // A new transcript, or many new images: those nothing refers to any more go (DMN-1696).
+    // A new transcript, or many new images: those nothing refers to any more go (DMN-1697).
     if (event.kind === "history" || this.#images.due) this.#images.retain([this.#log.state, this.#log.tail]);
     this.#released = false;
     if (this.#log.state.settled && this.#settleWaiters.length > 0) {

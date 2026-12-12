@@ -1,7 +1,7 @@
 // A window that reads slowly against a real daemon (fake hosts, port 0, a temporary directory): frames far larger
 // than the outbound limit wait in Bun's buffer without the frames after them being lost (PRT-630), and a thread whose
 // session holds tens of megabytes of images reaches the window as a small snapshot whose images load over HTTP
-// (DMN-1696). The slow window is a raw TCP socket speaking WebSocket that stops reading while the daemon answers.
+// (DMN-1697). The slow window is a raw TCP socket speaking WebSocket that stops reading while the daemon answers.
 
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -293,7 +293,7 @@ test("a window that leaves more than the buffer limit unread is closed and recon
   next.close();
 });
 
-// spec: DMN-1696, PRT-630
+// spec: DMN-1697, PRT-630
 test("a thread whose session holds tens of megabytes of images reaches a slow window as a small snapshot", async () => {
   const first = await started();
   const creator = wsClient(first.daemon);

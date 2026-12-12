@@ -1,6 +1,6 @@
 /**
  * Threads: the `thread/<id>` topics (hydrated from the thread's session file before its host ever ran; their images
- * served by reference under `<imageBase>/<threadId>/<sha256>`, DMN-1696, `kernel/thread-images.ts`) and the methods
+ * served by reference under `<imageBase>/<threadId>/<sha256>`, DMN-1697, `kernel/thread-images.ts`) and the methods
  * `threads.create` (in an existing workspace, or a new one made as `workspaces.create` makes it, DMN-930, with an
  * optional title and first message: text and/or images), `thread.prompt` (text and/or images; a `!command` runs as the
  * user's bash in the session instead, `!!command` out of the model's context), `thread.state` (starts the thread's
@@ -408,7 +408,7 @@ async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState>
 }
 
 /**
- * `GET <imageBase>/<threadId>/<sha256>` (DMN-1696): an image of the thread's topic while the topic shows it, with its
+ * `GET <imageBase>/<threadId>/<sha256>` (DMN-1697): an image of the thread's topic while the topic shows it, with its
  * MIME type when it is an image's, else as bytes. The hash names the bytes, so they are cached for good; anything else
  * is `404`.
  */

@@ -1,4 +1,4 @@
-// The images of a thread's topic by reference (DMN-1696): what `ThreadImages` does to the events before the topic gets
+// The images of a thread's topic by reference (DMN-1697): what `ThreadImages` does to the events before the topic gets
 // them, without a daemon.
 
 import { expect, test } from "bun:test";
@@ -10,7 +10,7 @@ const DATA = Buffer.from("png bytes").toString("base64");
 const HASH = imageKey("image/png", DATA);
 const URL = `/images/key/t1/${HASH}`;
 
-// spec: DMN-1696
+// spec: DMN-1697
 test("every image block of an event, at any depth, loses its data for a URL naming its hash", () => {
   const images = new ThreadImages("/images/key/t1");
   const event = {
@@ -53,7 +53,7 @@ const message = (data: string, mimeType = "image/png") => ({
   content: [{ type: "image", mimeType, data }],
 });
 
-// spec: DMN-1696
+// spec: DMN-1697
 test("an event without images is the same object; a legacy reference or malformed data stays as it is", () => {
   const images = new ThreadImages("/images/key/t1");
   const plain = { kind: "command_output", text: "done" } as ThreadEvent;
@@ -72,7 +72,7 @@ test("an event without images is the same object; a legacy reference or malforme
   expect(images.size).toBe(0);
 });
 
-// spec: DMN-1696
+// spec: DMN-1697
 test("after a history the images its state still shows stay, a kept call's nested result included", () => {
   const images = new ThreadImages("/images/key/t1");
   const shown = (data: string) => ({ type: "image", mimeType: "image/png", data });
@@ -118,7 +118,7 @@ test("after a history the images its state still shows stay, a kept call's neste
   expect(images.get(HASH)).toBeUndefined();
 });
 
-// spec: DMN-1696
+// spec: DMN-1697
 test("a tool's successive image previews are not kept once neither the state nor the replay tail shows them", () => {
   const images = new ThreadImages("/images/key/t1");
   const log = new EventLog<ThreadEvent, ThreadState>("thread/t1", "e1", emptyThreadState(), reduce, 8);
@@ -150,7 +150,7 @@ test("a tool's successive image previews are not kept once neither the state nor
   expect(images.get(hash)?.data).toBe(last);
 });
 
-// spec: DMN-1696
+// spec: DMN-1697
 test("the same data under two MIME types gets two URLs, each answering its own type", () => {
   const images = new ThreadImages("/images/key/t1");
   const event = (mimeType: string) =>

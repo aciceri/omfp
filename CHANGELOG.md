@@ -7,6 +7,8 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+## 0.5.3 — 2026-12-12
+
 ### Added
 
 - Register local or other OpenAI-compatible models with `ctx.models.defineProvider` in the user's `init.ts`. They

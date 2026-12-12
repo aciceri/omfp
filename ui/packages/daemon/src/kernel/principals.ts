@@ -13,6 +13,7 @@ export const CONNECTION_ONLY: readonly string[] = [
   "subscribe",
   "unsubscribe",
   "watch",
+  "subscribe.pending",
   "widgets.report",
   "windows.answer",
   "user.call",

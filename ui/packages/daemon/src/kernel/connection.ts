@@ -8,7 +8,8 @@
  * events, then its live ones, in `seq` order; a thread topic is first hydrated from its session file, and a later
  * `subscribe` or `unsubscribe` of the same topic supersedes one still waiting for that. A thread's subscription watches
  * the thread unless `watch: false` only keeps it (PRT-025, PRT-222); `watch { topic, watch }` changes that on the live
- * subscription, without a new snapshot (PRT-223).
+ * subscription, without a new snapshot (PRT-223). `subscribe.pending { request }` tells whether a `subscribe` of this
+ * connection is still being prepared, its answer not written yet (PRT-631).
  *
  * Outbound frames are bounded by `outboundLimitBytes` (PRT-023): an event or a replay is sent only when the client's
  * lag plus the frame fits; otherwise the client has fallen behind, the topic is dropped with `resync_required` and the
@@ -95,6 +96,8 @@ export class Connection implements WindowLink {
   #closed = false;
   /** Live subscriptions by topic. */
   readonly #subscriptions = new Map<string, Subscribed>();
+  /** The ids of the `subscribe` requests being prepared, until their answer is written (PRT-631). */
+  readonly #preparing = new Set<string>();
   /** Subscribe and unsubscribe requests per topic: a subscription still being prepared yields to a later one. */
   readonly #requests = new Map<string, number>();
   #permit = true;
@@ -146,6 +149,11 @@ export class Connection implements WindowLink {
           this.#watch(params);
           this.#respond(id, { result: {} });
           return;
+        case "subscribe.pending": {
+          const request = new Params(method, params).string("request");
+          this.#respond(id, { result: { pending: this.#preparing.has(request) } });
+          return;
+        }
         default:
           void this.#dispatch(id, method, params);
       }
@@ -238,6 +246,7 @@ export class Connection implements WindowLink {
   }
 
   async #subscribe(id: string, raw: unknown): Promise<void> {
+    this.#preparing.add(id);
     try {
       const params = new Params("subscribe", raw);
       const topic = params.string("topic");
@@ -273,6 +282,8 @@ export class Connection implements WindowLink {
       for (const frame of subscription.replay) this.#write(frame, false);
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
+    } finally {
+      this.#preparing.delete(id);
     }
   }
 

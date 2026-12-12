@@ -9,6 +9,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   unsubscribe: "Stops delivery of a topic.",
   watch:
     "Sets whether the live subscription of a `thread/<id>` topic watches the thread, without a new snapshot (PRT-223): `false` when the window only keeps it for a quick return, `true` when a widget shows it again.",
+  "subscribe.pending":
+    "Whether a `subscribe` request of this connection is still being prepared (PRT-631): `false` once its answer was written, so a client still waiting for it knows that answer was lost.",
   "fs.complete": "Child directories of a path on the daemon host (DMN-1474).",
   "workspaces.create":
     "Creates a workspace: a new folder under the workspaces root, optionally holding a link to a directory.",

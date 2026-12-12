@@ -4,12 +4,12 @@
 // (DMN-1696). The slow window is a raw TCP socket speaking WebSocket that stops reading while the daemon answers.
 
 import { afterEach, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { PROTOCOL_VERSION, threadTopic } from "@omfp/protocol";
 import type { DaemonOptions, Feature } from "../../src/index.ts";
+import { imageKey } from "../../src/kernel/thread-images.ts";
 import { removeDir, type TestDaemon, testDaemon, within, client as wsClient } from "./support.ts";
 
 const running: TestDaemon[] = [];
@@ -325,14 +325,10 @@ test("a thread whose session holds tens of megabytes of images reaches a slow wi
   expect(text).not.toContain(images[0]?.slice(0, 64) ?? "");
   window.close();
 
-  // Each image loads from its URL, named by the hash of its data.
+  // Each image loads from its URL, named by the hash of its type and data.
   const base = new URL(test.daemon.url.replace(/^ws/, "http"));
   const [url = "", second = ""] = urls;
-  expect(url).toEndWith(
-    `/${thread.id}/${createHash("sha256")
-      .update(images[0] ?? "")
-      .digest("hex")}`,
-  );
+  expect(url).toEndWith(`/${thread.id}/${imageKey("image/png", images[0] ?? "")}`);
   const response = await fetch(new URL(url, base));
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("image/png");

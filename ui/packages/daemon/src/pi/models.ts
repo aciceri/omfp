@@ -1,5 +1,5 @@
 /**
- * Model runtimes (D-35, DMN-940, DMN-1690, DMN-1691): the kernel and thread hosts share omfp's profile
+ * Model runtimes (D-35, DMN-940, DMN-1690, DMN-1691, DMN-1696): the kernel and thread hosts share omfp's profile
  * (`<data>/pi-agent`, `ThreadInit.agentDir`), never standalone pi's. A runtime registers the user's init declarations
  * in addition to pi's bundled catalog, without a network refresh. It reads `auth.json` again whenever the file
  * changes, so a running thread can use a login made after it started.
@@ -37,14 +37,16 @@ export async function createModelRuntime(
       api: "openai-completions",
       baseUrl: declaration.baseUrl,
       apiKey: declaration.apiKeyEnv === undefined ? "omfp-local-placeholder" : `$${declaration.apiKeyEnv}`,
-      models: declaration.models.map(({ id, name, contextWindow, maxTokens }) => ({
+      models: declaration.models.map(({ id, name, contextWindow, maxTokens, reasoning, ...thinking }) => ({
         id,
         name: name ?? id,
         input: ["text"],
-        reasoning: false,
+        reasoning: reasoning ?? false,
         contextWindow: contextWindow ?? 32_768,
         maxTokens: maxTokens ?? 4_096,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        // thinkingLevelMap, compat and sampling parameters, already validated (DMN-1696).
+        ...thinking,
       })),
     });
     existing.add(declaration.id);

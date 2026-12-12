@@ -374,12 +374,38 @@ export interface ToolCancel {
   runId: string;
 }
 
+/** A pi thinking level, the keys of a model's `thinkingLevelMap` and `samplingParamsByThinkingLevel`. */
+export type DeclaredThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** How pi sends the thinking level to a declared model, a subset of pi's `openai-completions` compat. */
+export type DeclaredThinkingFormat =
+  | "openai"
+  | "openrouter"
+  | "deepseek"
+  | "together"
+  | "zai"
+  | "qwen"
+  | "qwen-chat-template"
+  | "string-thinking";
+
+/** A JSON value of a declared model's sampling parameters. */
+export type DeclaredJson = string | number | boolean | null | DeclaredJson[] | { [key: string]: DeclaredJson };
+
 /** One model declared for an OpenAI Chat Completions endpoint. */
 export interface DeclaredChatModel {
   id: string;
   name?: string;
   contextWindow?: number;
   maxTokens?: number;
+  /** Whether the model thinks, so pi offers thinking levels and sends one (DMN-1696). */
+  reasoning?: boolean;
+  /** The provider value pi sends for each level; `null` hides the level. */
+  thinkingLevelMap?: Partial<Record<DeclaredThinkingLevel, string | null>>;
+  compat?: { thinkingFormat?: DeclaredThinkingFormat; supportsReasoningEffort?: boolean };
+  /** Fields merged into every request body. */
+  samplingParams?: Record<string, DeclaredJson>;
+  /** `samplingParams` per thinking level, merged over `samplingParams`. */
+  samplingParamsByThinkingLevel?: Partial<Record<DeclaredThinkingLevel, Record<string, DeclaredJson>>>;
 }
 
 /** An OpenAI Chat Completions provider from `ctx.models.defineProvider`, without credentials. */

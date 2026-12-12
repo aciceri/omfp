@@ -2,6 +2,7 @@
 // frame only (no `nodeIntegrationInSubFrames`: frames of other sites never get the widget's scripts or its channel),
 // sandboxed and context-isolated. At each document start it asks the main process for its view's setup (UI-687):
 //
+// - touchpad pinch zooms the guest, not the desktop (UI-1610);
 // - `scripts` run in the page's own world before the page's scripts, through `webFrame.executeJavaScript` (the page's
 //   CSP does not apply to them);
 // - with `channel`, `window.omfp.post(data)` hands `data` as JSON to the widget's `onMessage` (`sendToHost` straight to
@@ -12,6 +13,37 @@ const { contextBridge, ipcRenderer, webFrame } = require("electron");
 
 const MAX_MESSAGE = 1 << 20;
 const setup = ipcRenderer.sendSync("omfp:guest-setup");
+
+// Chromium sends the visual pinch of an embedded guest to the outer viewport, but sends its Ctrl+wheel events
+// to the guest. The embedder magnifies the guest's surface so the page does not reflow. Native popups have
+// their own root viewport, so they can use Electron's visual zoom directly.
+if (setup?.transport === "host") {
+  let pan;
+  ipcRenderer.on("omfp:zoom-pan", (_event, bounds) => {
+    pan = bounds;
+  });
+  const canPan = (delta, before, after) => (delta < 0 && before > 0) || (delta > 0 && after > 0);
+  window.addEventListener(
+    "wheel",
+    (event) => {
+      // Chromium presents a fullscreen guest outside the clipped surface; its input belongs to the page.
+      if (document.fullscreenElement || !event.isTrusted || !event.cancelable || event.defaultPrevented) return;
+      if (event.ctrlKey && event.deltaY) {
+        event.preventDefault();
+        ipcRenderer.sendToHost("omfp:zoom-input", "pinch", event.deltaY, event.clientX, event.clientY);
+      } else if (pan && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1;
+        if (!canPan(event.deltaX, pan.left, pan.right) && !canPan(event.deltaY, pan.top, pan.bottom)) return;
+        event.preventDefault();
+        ipcRenderer.sendToHost("omfp:zoom-input", "pan", event.deltaX * unit, event.deltaY * unit);
+      }
+    },
+    { passive: false },
+  );
+} else if (setup?.transport === "main") {
+  webFrame.setVisualZoomLevelLimits(1, 3);
+}
+
 if (setup) {
   if (setup.channel) {
     const listeners = new Set();

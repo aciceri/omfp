@@ -137,6 +137,52 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShor
   //   the adoption's start) | { kind: "gone", ... }; `finds`: the answers awaited.
   const slots = new Map();
 
+  // UI-1610: clip and magnify the guest's composited surface without changing its layout viewport.
+  const clamp = (value, limit) => Math.min(Math.max(0, value), limit);
+  function magnifier(clip, webview) {
+    let scale = 1;
+    let x = 0;
+    let y = 0;
+    const apply = () => {
+      const right = clip.clientWidth * (scale - 1);
+      const bottom = clip.clientHeight * (scale - 1);
+      x = clamp(x, right);
+      y = clamp(y, bottom);
+      webview.style.transform = scale === 1 ? "" : `translate(${-x}px, ${-y}px) scale(${scale})`;
+      webview.send("omfp:zoom-pan", scale === 1 ? null : { left: x, right: right - x, top: y, bottom: bottom - y });
+    };
+    const resize = new ResizeObserver(() => {
+      if (scale > 1) apply();
+    });
+    resize.observe(clip);
+    return {
+      input(kind, a, b, c) {
+        if (kind === "pinch" && [a, b, c].every(Number.isFinite)) {
+          // Chromium encodes pinch as -100 * log(scale). The DOM cannot distinguish a real Ctrl+wheel notch,
+          // so bound the change per event. The guest coordinates are in the unscaled layout viewport.
+          const limit = Math.log(1.2);
+          const step = Math.max(-limit, Math.min(limit, -a / 100));
+          const next = Math.min(3, Math.max(1, scale * Math.exp(step)));
+          x += b * (next - scale);
+          y += c * (next - scale);
+          scale = next;
+        } else if (kind === "pan" && scale > 1 && [a, b].every(Number.isFinite)) {
+          x += a;
+          y += b;
+        } else return;
+        apply();
+      },
+      reset() {
+        if (scale === 1) return;
+        scale = 1;
+        apply();
+      },
+      dispose() {
+        resize.disconnect();
+      },
+    };
+  }
+
   const makeWebview = (id, element, setupText) => {
     let setup;
     try {
@@ -147,8 +193,21 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShor
     const webview = document.createElement("webview");
     webview.setAttribute("partition", "persist:omfp-web");
     webview.setAttribute("allowpopups", "");
-    webview.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0";
-    const slot = { kind: "webview", element, webview, setup: setupText, requested: "", ready: false, finds: new Map() };
+    webview.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;transform-origin:0 0";
+    const clip = document.createElement("div");
+    clip.style.cssText = "position:absolute;inset:0;overflow:clip";
+    const zoom = magnifier(clip, webview);
+    const slot = {
+      kind: "webview",
+      element,
+      webview,
+      clip,
+      zoom,
+      setup: setupText,
+      requested: "",
+      ready: false,
+      finds: new Map(),
+    };
     const live = (listener) => (event) => slot.ready && listener(event);
     // Bound to its placeholder (its scripts, channel and new windows) on about:blank, before it loads the widget's
     // page; that first entry is then dropped from its history.
@@ -172,6 +231,7 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShor
       live((event) => {
         if (first) webview.clearHistory();
         first = false;
+        zoom.reset();
         navigated(event.url);
       }),
     );
@@ -192,6 +252,8 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShor
       const json = event.args[0];
       if (event.channel === "omfp:post" && typeof json === "string" && json.length <= MAX_MESSAGE) {
         reports.message(id, json);
+      } else if (event.channel === "omfp:zoom-input" && slot.ready) {
+        zoom.input(...event.args);
       }
     });
     webview.addEventListener("found-in-page", (event) => {
@@ -222,13 +284,17 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShor
       });
     });
     webview.src = "about:blank";
-    element.append(webview);
+    clip.append(webview);
+    element.append(clip);
     return slot;
   };
 
   const drop = (id) => {
     const slot = slots.get(id);
-    if (slot?.kind === "webview") slot.webview.remove();
+    if (slot?.kind === "webview") {
+      slot.zoom.dispose();
+      slot.clip.remove();
+    }
     // A page's popup goes with its placeholder (UI-698), adopted or being adopted (the adoption is answered first).
     if (slot?.kind === "view") send(JSON.stringify({ id, dispose: true }));
     for (const waiting of slot?.finds?.values() ?? []) waiting(null);
@@ -422,7 +488,7 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShor
   let exitingFullscreen = false;
   function exitHiddenFullscreen() {
     const webview = document.fullscreenElement;
-    const element = webview?.parentElement;
+    const element = webview?.closest(SELECTOR);
     if (exitingFullscreen || element == null || slots.get(element.dataset.omfpWebView)?.webview !== webview) return;
     if (element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return;
     exitingFullscreen = true;

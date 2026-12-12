@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, jobTopic, PROTOCOL_VERSION, type Topic, threadTopic, viewsTopic } from "@omfp/protocol";
 import type { ConnectionStatus, TopicSync } from "../src/index.ts";
-import { SUBSCRIBE_TIMEOUT_CAP_MS, SUBSCRIBE_TIMEOUT_MS } from "../src/session.ts";
+import { SUBSCRIBE_PROBE_MS } from "../src/session.ts";
 import { type CallCell, type Frame, flush, hello, Rig, type ServerEnd, TOKEN } from "./fake.ts";
 import { summary } from "./support.ts";
 
@@ -241,59 +241,57 @@ describe("session", () => {
   });
 
   // spec: PRT-631
-  test("a subscribe left unanswered is sent again, waiting longer each time; the stale answer is ignored", () => {
+  test("a subscribe whose answer was lost is sent again once a probe shows the daemon started it", () => {
     const rig = new Rig();
     rig.client.subscribe(THREAD_TOPIC);
     const [server, frames] = rig.connect();
     const first = find(frames, THREAD_TOPIC);
     server.send({ type: "resync_required", topic: THREAD_TOPIC });
-    rig.timer.advance(SUBSCRIBE_TIMEOUT_MS - 1);
-    expect(subscribes(server.frames())).toEqual([]);
+    rig.timer.advance(SUBSCRIBE_PROBE_MS - 1);
+    expect(server.frames()).toEqual([]);
 
     rig.timer.advance(1);
-    const second = server.frames();
-    expect(subscribes(second)).toEqual([{ topic: THREAD_TOPIC }]);
-    rig.timer.advance(2 * SUBSCRIBE_TIMEOUT_MS - 1);
-    expect(subscribes(server.frames())).toEqual([]);
-    rig.timer.advance(1);
-    const third = server.frames();
-    expect(subscribes(third)).toEqual([{ topic: THREAD_TOPIC }]);
-    // Each further miss doubles the wait, up to its cap.
-    let latest = third;
-    for (let missed = 2; missed < 8; missed++) {
-      rig.timer.advance(Math.min(SUBSCRIBE_TIMEOUT_MS * 2 ** missed, SUBSCRIBE_TIMEOUT_CAP_MS));
-      latest = server.frames();
-      expect(subscribes(latest)).toHaveLength(1);
-    }
-    expect(rig.timer.requested.at(-1)).toBe(SUBSCRIBE_TIMEOUT_CAP_MS);
-
-    // Answers to requests sent again since are stale, and a resync still waits for the pending answer.
-    server.respond(first.id, snapshot("e1", 3, running()));
-    server.respond(third[0]?.id, snapshot("e1", 3, running()));
-    server.send({ type: "resync_required", topic: THREAD_TOPIC });
+    const [probe] = server.frames();
+    expect(probe).toMatchObject({ method: "watch", params: { topic: THREAD_TOPIC, watch: true } });
+    // Still being prepared: probed again later, nothing sent again.
+    server.send({
+      type: "response",
+      id: probe?.id,
+      ok: false,
+      error: { code: "not_found", message: "not subscribed" },
+    });
+    expect(server.frames()).toEqual([]);
+    rig.timer.advance(SUBSCRIBE_PROBE_MS);
+    const [again] = server.frames();
+    expect(again?.method).toBe("watch");
+    // Started, yet its answer never came: subscribed again.
+    server.respond(again?.id, {});
+    const [resubscribe] = server.frames();
+    expect(resubscribe).toMatchObject({ method: "subscribe", params: { topic: THREAD_TOPIC } });
+    // The lost request's answer is no longer awaited.
+    server.respond(first.id, snapshot("e1", 3, emptyThreadState()));
     expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "subscribing" });
-    expect(subscribes(server.frames())).toEqual([]);
-    server.respond(latest[0]?.id, snapshot("e1", 3, running()));
+    server.respond(resubscribe?.id, snapshot("e1", 3, running()));
     expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
     expect(rig.client.model.thread(THREAD)?.state).toEqual(running());
+    rig.timer.advance(SUBSCRIBE_PROBE_MS * 10);
+    expect(server.frames()).toEqual([]);
   });
 
   // spec: PRT-631
-  test("an answered subscribe is not sent again, and the next miss waits the first timeout again", () => {
-    const [rig, server] = following();
-    rig.timer.advance(SUBSCRIBE_TIMEOUT_CAP_MS * 4);
-    expect(subscribes(server.frames())).toEqual([]);
-    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
-
-    server.send({ type: "resync_required", topic: THREAD_TOPIC });
-    const [resubscribe] = server.frames();
-    rig.timer.advance(SUBSCRIBE_TIMEOUT_MS);
-    const again = server.frames();
-    expect(subscribes(again)).toEqual([{ topic: THREAD_TOPIC }]);
-    server.respond(resubscribe?.id, snapshot("e1", 9, running()));
-    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "subscribing" });
-    server.respond(again[0]?.id, snapshot("e1", 9, running()));
-    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
+  test("an answer slow to arrive is never asked for again: it lands after its probe's answer would", () => {
+    const rig = new Rig();
+    rig.client.subscribe(INDEX_TOPIC);
+    const [server, frames] = rig.connect();
+    // A large snapshot takes minutes on a slow link: the daemon answers the probe right behind it.
+    rig.timer.advance(SUBSCRIBE_PROBE_MS);
+    const [probe] = server.frames();
+    expect(probe?.method).toBe("watch");
+    rig.timer.advance(SUBSCRIBE_PROBE_MS * 10);
+    server.respond(find(frames, "index").id, snapshot("i1", 2, emptyIndex()));
+    server.respond(probe?.id, {});
+    expect(sync(rig, INDEX_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
+    expect(server.frames()).toEqual([]);
   });
 
   // spec: PRT-054
@@ -551,8 +549,8 @@ describe("session", () => {
     expect(rig.status).toEqual({ kind: "closed" });
     expect(rig.done).toBe(true);
     expect(server.closedByClient).toBe(true);
-    // The timeouts of the two answered subscribes, and no reconnect.
-    expect(rig.timer.requested).toEqual([SUBSCRIBE_TIMEOUT_MS, SUBSCRIBE_TIMEOUT_MS]);
+    // The probes of the two answered subscribes (PRT-631), and no reconnect.
+    expect(rig.timer.requested).toEqual([SUBSCRIBE_PROBE_MS, SUBSCRIBE_PROBE_MS]);
     const late = await settled(rig.call("workspaces.list", {}));
     expect(late?.ok === false && late.error.failure).toEqual({ kind: "closed" });
   });

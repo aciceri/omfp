@@ -5,7 +5,13 @@
 import { expect, test } from "bun:test";
 import { PROTOCOL_VERSION } from "@omfp/protocol";
 import type { ServerWebSocket } from "bun";
-import { Connection, type ConnectionContext, type SocketData } from "../../src/kernel/connection.ts";
+import {
+  CLOSE_TOO_SLOW,
+  Connection,
+  type ConnectionContext,
+  type SocketData,
+  wireSize,
+} from "../../src/kernel/connection.ts";
 import { EventLog } from "../../src/kernel/event-log.ts";
 
 const LIMIT = 1024;
@@ -18,7 +24,7 @@ test("a snapshot larger than the outbound limit to an empty buffer, with nothing
   const socket = {
     send(frame: string) {
       sent.push(frame);
-      buffered += Buffer.byteLength(frame);
+      buffered += wireSize(Buffer.byteLength(frame));
       if (frame.includes('"id":"s"')) answered.resolve();
     },
     getBufferedAmount: () => buffered,
@@ -34,6 +40,7 @@ test("a snapshot larger than the outbound limit to an empty buffer, with nothing
     nextNumber: () => 1,
     releasePermit() {},
     outboundLimitBytes: LIMIT,
+    bufferLimitBytes: Number.MAX_SAFE_INTEGER,
     watch: () => undefined,
   } as unknown as ConnectionContext;
   const connection = new Connection(socket, context);
@@ -58,21 +65,27 @@ test("a snapshot larger than the outbound limit to an empty buffer, with nothing
 });
 
 /** A socket that buffers whatever it is handed until `drain(bytes)`, and a connection past its hello on it. */
-function draining(topics: Record<string, EventLog<string, string>>) {
+function draining(topics: Record<string, EventLog<string, string>>, bufferLimitBytes = Number.MAX_SAFE_INTEGER) {
   const sent: string[] = [];
+  const closes: number[] = [];
   let buffered = 0;
   const waiters: (() => void)[] = [];
   const socket = {
     send(frame: string) {
       sent.push(frame);
-      buffered += Buffer.byteLength(frame);
+      buffered += wireSize(Buffer.byteLength(frame));
       for (const wake of waiters.splice(0)) wake();
     },
     getBufferedAmount: () => buffered,
-    close() {},
+    close(code: number) {
+      closes.push(code);
+    },
   } as unknown as ServerWebSocket<SocketData>;
   const context = {
-    methods: { names: () => [], call: async () => ({ answered: true }) },
+    methods: {
+      names: () => [],
+      call: async (method: string) => (method === "large" ? "l".repeat(LIMIT * 8) : { answered: true }),
+    },
     topics: { open: async (topic: string) => topics[topic] },
     windows: { attach() {}, detach() {}, touch() {} },
     tokenMatches: () => true,
@@ -80,6 +93,7 @@ function draining(topics: Record<string, EventLog<string, string>>) {
     nextNumber: () => 1,
     releasePermit() {},
     outboundLimitBytes: LIMIT,
+    bufferLimitBytes,
     watch: () => undefined,
   } as unknown as ConnectionContext;
   const connection = new Connection(socket, context);
@@ -102,6 +116,7 @@ function draining(topics: Record<string, EventLog<string, string>>) {
   request("h", "system.hello", { token: "t", protocol: PROTOCOL_VERSION, client: "test" });
   return {
     sent,
+    closes,
     connection,
     request,
     answer,
@@ -148,4 +163,43 @@ test("a thread's snapshot far beyond the outbound limit does not hold back the c
   index.push("z".repeat(LIMIT));
   expect(JSON.parse(socket.sent.at(-1) ?? "")).toEqual({ type: "resync_required", topic: "index" });
   socket.connection.closed();
+});
+
+// spec: PRT-630
+test("an answer the socket still buffers whole does not count toward the limit, its WebSocket header included", async () => {
+  const index = new EventLog<string, string>("index", "e1", "threads", (_state, event) => event, 16);
+  const socket = draining({ index });
+  socket.request("i", "subscribe", { topic: "index" });
+  await socket.answer("i");
+  socket.drain(socket.buffered);
+  socket.request("c", "large", {});
+  await socket.answer("c");
+  // An event whose frame takes exactly the limit in the socket.
+  const frame = (event: string) => JSON.stringify({ type: "event", topic: "index", epoch: "e1", seq: 1, event });
+  // A frame of 126 bytes or more has a 4-byte header.
+  const event = "e".repeat(LIMIT - 4 - Buffer.byteLength(frame("")));
+  expect(wireSize(Buffer.byteLength(frame(event)))).toBe(LIMIT);
+  index.push(event);
+  expect(socket.sent.at(-1)).toBe(frame(event));
+  socket.connection.closed();
+});
+
+// spec: PRT-630
+test("a client with more than the buffer limit waiting is closed, never left waiting for an unsent frame", async () => {
+  const socket = draining({}, LIMIT * 12);
+  socket.drain(socket.buffered);
+  // One answer of any size goes out to a socket under the limit, a second one too while it stays under it.
+  socket.request("a", "large", {});
+  await socket.answer("a");
+  socket.request("b", "large", {});
+  await socket.answer("b");
+  expect(socket.buffered).toBeGreaterThan(LIMIT * 12);
+  expect(socket.closes).toEqual([]);
+  // The next one would pile on: the connection closes so the client reconnects.
+  const sent = socket.sent.length;
+  socket.request("c", "large", {});
+  // The answer follows its method's result by a few microtasks.
+  for (let turn = 0; turn < 10 && socket.closes.length === 0; turn++) await Promise.resolve();
+  expect(socket.closes).toEqual([CLOSE_TOO_SLOW]);
+  expect(socket.sent.length).toBe(sent);
 });

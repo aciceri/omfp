@@ -302,8 +302,8 @@ export class ThreadRuntime {
   /** Applies one event to the thread's topic, its images by reference (DMN-1696); listeners get it as it came. */
   push(event: ThreadEvent): void {
     this.#log.push(this.#images.externalize(event));
-    // A new transcript: the images it no longer shows go (DMN-1696).
-    if (event.kind === "history") this.#images.retain(this.#log.state);
+    // A new transcript, or many new images: those nothing refers to any more go (DMN-1696).
+    if (event.kind === "history" || this.#images.due) this.#images.retain([this.#log.state, this.#log.tail]);
     this.#released = false;
     if (this.#log.state.settled && this.#settleWaiters.length > 0) {
       for (const resolve of this.#settleWaiters.splice(0)) resolve();

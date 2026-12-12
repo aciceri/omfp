@@ -17,7 +17,11 @@
  * the socket buffers minus what is left of them (PRT-630). A thread whose snapshot carries tens of megabytes of images
  * thus reaches the window whole while its other topics keep flowing, and a snapshot is never followed by a
  * `resync_required` that would only ask for it again. Bun's own backpressure limit is lifted by the daemon
- * (`backpressureLimit`), since past it Bun silently drops every frame, responses included.
+ * (`backpressureLimit`), since past it Bun silently drops every frame, responses included. What the socket may buffer is
+ * bounded instead by `bufferLimitBytes`: a frame is written while the socket buffers no more than that, so one frame
+ * of any size always goes out, and a client that has more than that waiting is closed with `CLOSE_TOO_SLOW`, never left
+ * waiting for a frame that was not sent; it reconnects and subscribes again (PRT-630). Sizes count what the socket
+ * buffers: the frame with its WebSocket header (`wireSize`).
  */
 
 import { type ErrorBody, type HelloResult, PROTOCOL_VERSION, type Response, type ResyncRequired } from "@omfp/protocol";
@@ -33,6 +37,8 @@ import type { WindowLink, Windows } from "./windows.ts";
 export const CLOSE_UNAUTHORIZED = 4401;
 /** Close code after `version_mismatch` (PRT-004). */
 export const CLOSE_VERSION_MISMATCH = 4426;
+/** Close code of a client that let more than `bufferLimitBytes` wait in its socket (PRT-630); it reconnects. */
+export const CLOSE_TOO_SLOW = 1013;
 /** Close code when the daemon shuts down. */
 export const CLOSE_GOING_AWAY = 1001;
 /** How long a connection has to complete `system.hello` (PRT-001). */
@@ -54,6 +60,8 @@ export interface ConnectionContext {
   /** Gives back the connection's unauthenticated permit. */
   releasePermit(): void;
   outboundLimitBytes: number;
+  /** What a socket may buffer before the daemon writes another frame to it, else it closes it (PRT-630). */
+  bufferLimitBytes: number;
   /** Counts a subscription to `topic` while it lasts when the topic is a thread's (PRT-025); `undefined` otherwise. */
   watch(topic: string, watching: boolean): ThreadWatch | undefined;
 }
@@ -257,7 +265,7 @@ export class Connection implements WindowLink {
       this.#subscriptions.set(topic, { close: subscription.close, watch: this.context.watch(topic, watching) });
       this.#write(this.#responseText(id, { result: subscription.result }), true);
       // Only a replay to send must fit: a snapshot, whatever its size, is a response and stays a live subscription.
-      const replaySize = subscription.replay.reduce((size, frame) => size + Buffer.byteLength(frame), 0);
+      const replaySize = subscription.replay.reduce((size, frame) => size + wireSize(Buffer.byteLength(frame)), 0);
       if (subscription.replay.length > 0 && !this.#fits(replaySize)) {
         this.#resync(topic);
         return;
@@ -289,7 +297,7 @@ export class Connection implements WindowLink {
 
   /** Whether a frame (or `size` bytes) fits in the outbound buffer now, beside the client's lag. */
   #fits(frame: string | number): boolean {
-    const size = typeof frame === "number" ? frame : Buffer.byteLength(frame);
+    const size = typeof frame === "number" ? frame : wireSize(Buffer.byteLength(frame));
     return this.#lag() + size <= this.context.outboundLimitBytes;
   }
 
@@ -311,16 +319,27 @@ export class Connection implements WindowLink {
     return delivered;
   }
 
-  /** Hands a frame to the socket; `owed` when it is sent whatever the limit. */
+  /**
+   * Hands a frame to the socket; `owed` when it is sent whatever the topics' limit. A client with more than
+   * `bufferLimitBytes` waiting, or a frame the socket refused, closes the connection rather than leave the client
+   * waiting for it (PRT-630).
+   */
   #write(frame: string, owed: boolean): void {
-    const size = Buffer.byteLength(frame);
+    if (this.#closed) return;
+    const buffered = this.socket.getBufferedAmount();
+    if (buffered > this.context.bufferLimitBytes) {
+      this.#close(CLOSE_TOO_SLOW, "the client reads too slowly");
+      return;
+    }
+    const size = wireSize(Buffer.byteLength(frame));
     if (owed) {
       // A connection that only gets responses keeps no record of those already sent.
-      this.#delivered(this.socket.getBufferedAmount());
+      this.#delivered(buffered);
       this.#owed.push({ end: this.#written + size, size });
     }
     this.#written += size;
-    this.socket.send(frame);
+    // Bun answers 0 for a frame it dropped.
+    if (this.socket.send(frame) === 0) this.#close(CLOSE_TOO_SLOW, "the socket refused a frame");
   }
 
   /** Drops `topic`, which the client fell behind on, and tells it to subscribe again. */
@@ -380,6 +399,11 @@ export class Connection implements WindowLink {
     this.closed();
     this.socket.close(code, reason);
   }
+}
+
+/** The bytes a text frame of `payload` bytes takes in the socket: the payload and the server's WebSocket header. */
+export function wireSize(payload: number): number {
+  return payload + (payload < 126 ? 2 : payload < 65_536 ? 4 : 10);
 }
 
 /** The error of `watch: false` on a topic that is not a thread's (PRT-222, PRT-223). */

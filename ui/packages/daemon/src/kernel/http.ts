@@ -16,8 +16,9 @@ import { isIP } from "node:net";
 import { join, sep } from "node:path";
 import { viewAppPath, webManifest, withViewAppManifest } from "../../../app/index-html.ts";
 
-/** Paths answered `404` rather than with the app: unhandled widget/file requests and browser-only offline aliases. */
-const RESERVED = ["/widgets/", "/files/", "/_omfp-offline/"];
+/** Paths answered `404` rather than with the app: unhandled widget/file/image requests and browser-only offline
+ * aliases. */
+const RESERVED = ["/widgets/", "/files/", "/images/", "/_omfp-offline/"];
 
 /**
  * Whether a request with this `Host` header may be answered: none (no browser sends a request without one), the host

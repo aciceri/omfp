@@ -3,6 +3,7 @@
 
 import { expect, test } from "bun:test";
 import { emptyThreadState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { EventLog } from "../../src/kernel/event-log.ts";
 import { ThreadImages } from "../../src/kernel/thread-images.ts";
 
 const DATA = Buffer.from("png bytes").toString("base64");
@@ -105,4 +106,36 @@ test("after a history the images its state still shows stay, a kept call's neste
   expect(images.size).toBe(1);
   images.clear();
   expect(images.get(HASH)).toBeUndefined();
+});
+
+// spec: DMN-1696
+test("a tool's successive image previews are not kept once neither the state nor the replay tail shows them", () => {
+  const images = new ThreadImages("/images/key/t1");
+  const log = new EventLog<ThreadEvent, ThreadState>("thread/t1", "e1", emptyThreadState(), reduce, 8);
+  const push = (event: ThreadEvent) => {
+    log.push(images.externalize(event));
+    // As the thread does (`ThreadRuntime.push`).
+    if (images.due) images.retain([log.state, log.tail]);
+  };
+  push({
+    kind: "pi",
+    event: { type: "tool_execution_start", toolCallId: "c1", toolName: "screen", args: {} },
+  } as ThreadEvent);
+  let last = "";
+  for (let frame = 0; frame < 500; frame++) {
+    last = Buffer.from(`frame ${frame}`).toString("base64");
+    push({
+      kind: "pi",
+      event: {
+        type: "tool_execution_update",
+        toolCallId: "c1",
+        toolName: "screen",
+        partialResult: { content: [{ type: "image", mimeType: "image/png", data: last }] },
+      },
+    } as ThreadEvent);
+    // At most the images of the tail's events, and those of the last sweep's doubling.
+    expect(images.size).toBeLessThanOrEqual(64);
+  }
+  const hash = new Bun.CryptoHasher("sha256").update(last).digest("hex");
+  expect(images.get(hash)?.data).toBe(last);
 });

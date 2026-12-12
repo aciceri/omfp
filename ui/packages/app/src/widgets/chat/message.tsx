@@ -203,7 +203,7 @@ const BlockView = memo(function BlockView({
     case "thinking":
       return <ThinkingBlock cardKey={cardKey} text={block.text} live={streaming && last} />;
     case "image":
-      return <MessageImage src={`data:${block.mime};base64,${block.data}`} />;
+      return <MessageImage src={block.src} />;
     case "tool":
       return <ToolCardView threadId={threadId} cardKey={cardKey} card={block.card} turn={turn} />;
     case "readGroup":

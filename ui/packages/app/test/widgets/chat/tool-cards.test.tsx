@@ -1142,7 +1142,9 @@ describe("result images", () => {
         view={{
           role: "user",
           label: "You",
-          blocks: [{ type: "image", mime: "image/png", data: "iVBORw0KGgo=" }],
+          blocks: [
+            { type: "image", mime: "image/png", data: "iVBORw0KGgo=", src: "data:image/png;base64,iVBORw0KGgo=" },
+          ],
           error: undefined,
           steering: false,
         }}
@@ -1177,7 +1179,9 @@ describe("result images", () => {
         view={{
           role: "user",
           label: "You",
-          blocks: [{ type: "image", mime: "image/png", data: "iVBORw0KGgo=" }],
+          blocks: [
+            { type: "image", mime: "image/png", data: "iVBORw0KGgo=", src: "data:image/png;base64,iVBORw0KGgo=" },
+          ],
           error: undefined,
           steering: false,
         }}

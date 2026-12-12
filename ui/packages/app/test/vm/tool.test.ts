@@ -222,7 +222,12 @@ describe("tool cards", () => {
     };
     const card = toolCard("c1", undefined, run, undefined, undefined);
     expect(card.images).toEqual([
-      { mime: "image/gif", data: "R0lGOD", alt: "Image from eval plt.plot([1, 2]) plt.show()" },
+      {
+        mime: "image/gif",
+        data: "R0lGOD",
+        src: "data:image/gif;base64,R0lGOD",
+        alt: "Image from eval plt.plot([1, 2]) plt.show()",
+      },
     ]);
     expect(card.result).toBe("[image]");
     // Without a subject argument the alt text names the call by its summary (here its intent).

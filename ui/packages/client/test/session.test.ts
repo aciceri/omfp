@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, jobTopic, PROTOCOL_VERSION, type Topic, threadTopic, viewsTopic } from "@omfp/protocol";
 import type { ConnectionStatus, TopicSync } from "../src/index.ts";
+import { SUBSCRIBE_PROBE_MS } from "../src/session.ts";
 import { type CallCell, type Frame, flush, hello, Rig, type ServerEnd, TOKEN } from "./fake.ts";
 import { summary } from "./support.ts";
 
@@ -237,6 +238,77 @@ describe("session", () => {
     const state = running();
     server.respond(frames[0]?.id, snapshot("e1", 40, state));
     expect(rig.client.model.thread(THREAD)?.state).toEqual(state);
+  });
+
+  // spec: PRT-631
+  test("a subscribe whose answer was lost is sent again once a probe shows the daemon answered it", () => {
+    const rig = new Rig();
+    rig.client.subscribe(THREAD_TOPIC);
+    const [server, frames] = rig.connect();
+    const first = find(frames, THREAD_TOPIC);
+    // Ignored while the subscribe is pending, whatever happened to its answer.
+    server.send({ type: "resync_required", topic: THREAD_TOPIC });
+    rig.timer.advance(SUBSCRIBE_PROBE_MS - 1);
+    expect(server.frames()).toEqual([]);
+
+    rig.timer.advance(1);
+    const [probe] = server.frames();
+    expect(probe).toMatchObject({ method: "subscribe.pending", params: { request: first.id } });
+    // Still being prepared (a replacement waiting for its topic, say): nothing sent again.
+    server.respond(probe?.id, { pending: true });
+    expect(server.frames()).toEqual([]);
+    // A probe whose answer never comes is followed by the next one.
+    rig.timer.advance(SUBSCRIBE_PROBE_MS);
+    const [lost] = server.frames();
+    expect(lost?.method).toBe("subscribe.pending");
+    rig.timer.advance(SUBSCRIBE_PROBE_MS);
+    const [answered] = server.frames();
+    server.respond(lost?.id, { pending: false });
+    expect(server.frames()).toEqual([]);
+    // Answered by the daemon, yet never received: subscribed again.
+    server.respond(answered?.id, { pending: false });
+    const [resubscribe] = server.frames();
+    expect(resubscribe).toMatchObject({ method: "subscribe", params: { topic: THREAD_TOPIC } });
+    // The lost request's answer is no longer awaited.
+    server.respond(first.id, snapshot("e1", 3, emptyThreadState()));
+    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "subscribing" });
+    server.respond(resubscribe?.id, snapshot("e1", 3, running()));
+    expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
+    expect(rig.client.model.thread(THREAD)?.state).toEqual(running());
+    rig.timer.advance(SUBSCRIBE_PROBE_MS * 10);
+    expect(server.frames()).toEqual([]);
+  });
+
+  // spec: PRT-631
+  test("an answer slow to arrive is never asked for again: its probe's answer lands behind it", () => {
+    const rig = new Rig();
+    rig.client.subscribe(INDEX_TOPIC);
+    const [server, frames] = rig.connect();
+    rig.timer.advance(SUBSCRIBE_PROBE_MS);
+    const [probe] = server.frames();
+    server.respond(find(frames, "index").id, snapshot("i1", 2, emptyIndex()));
+    server.respond(probe?.id, { pending: false });
+    expect(sync(rig, INDEX_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
+    rig.timer.advance(SUBSCRIBE_PROBE_MS * 10);
+    expect(server.frames()).toEqual([]);
+  });
+
+  // spec: PRT-631
+  test("a daemon that does not know the probe leaves the subscribe waiting for its answer", () => {
+    const rig = new Rig();
+    rig.client.subscribe(INDEX_TOPIC);
+    const [server, frames] = rig.connect();
+    rig.timer.advance(SUBSCRIBE_PROBE_MS);
+    const [probe] = server.frames();
+    server.send({
+      type: "response",
+      id: probe?.id,
+      ok: false,
+      error: { code: "bad_request", message: "unknown method `subscribe.pending`" },
+    });
+    expect(subscribes(server.frames())).toEqual([]);
+    server.respond(find(frames, "index").id, snapshot("i1", 2, emptyIndex()));
+    expect(sync(rig, INDEX_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
   });
 
   // spec: PRT-054
@@ -494,7 +566,8 @@ describe("session", () => {
     expect(rig.status).toEqual({ kind: "closed" });
     expect(rig.done).toBe(true);
     expect(server.closedByClient).toBe(true);
-    expect(rig.timer.requested).toEqual([]);
+    // The probes of the two answered subscribes (PRT-631), and no reconnect.
+    expect(rig.timer.requested).toEqual([SUBSCRIBE_PROBE_MS, SUBSCRIBE_PROBE_MS]);
     const late = await settled(rig.call("workspaces.list", {}));
     expect(late?.ok === false && late.error.failure).toEqual({ kind: "closed" });
   });

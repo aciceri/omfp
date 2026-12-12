@@ -58,6 +58,11 @@ export class EventLog<E, S> implements TopicSource {
     return this.#state;
   }
 
+  /** The events kept for replay, oldest first. */
+  get tail(): readonly Sequenced<E>[] {
+    return this.#tail;
+  }
+
   /** How many subscriptions follow the topic now. */
   get followers(): number {
     return this.#listeners.size;

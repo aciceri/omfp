@@ -2,7 +2,13 @@
  * The protocol session (03-protocol): `system.hello` with the token (PRT-001, PRT-002), request/response correlation
  * by id (PRT-010), subscriptions resumed from their `{epoch, seq}` (PRT-020..024), transient frames handed to their
  * listeners outside the model (PRT-054), the daemon's window requests handed to their listener (PRT-124), and
- * reconnect with exponential backoff capped at 10 s (UI-003). A refused token (`unauthorized`, close 4401) or protocol
+ * reconnect with exponential backoff capped at 10 s (UI-003). A `subscribe` left unanswered is probed every
+ * {@link SUBSCRIBE_PROBE_MS} with `subscribe.pending { request }` (PRT-631): the daemon answers it after anything it
+ * wrote before, so `pending: false` arriving while the subscribe is still unanswered means its answer was lost, and the
+ * topic is subscribed again; `pending: true` (still being prepared, a replacement included), an error (a daemon
+ * without the method) or no answer at all leaves it to the next probe. An answer merely slow to arrive (a large
+ * snapshot) is never asked for again, and a lost one never leaves the topic waiting for good, since `resync_required`
+ * is ignored while a subscribe is pending. A refused token (`unauthorized`, close 4401) or protocol
  * version (`version_mismatch`, close 4426, PRT-004) stops the client instead of retrying.
  *
  * The session is an event-driven state machine: transport callbacks, timer callbacks and the host's commands each run
@@ -44,6 +50,9 @@ export interface Backoff {
   readonly initialMs: number;
   readonly maxMs: number;
 }
+
+/** How long a `subscribe` may go unanswered before the client probes it, and between probes (PRT-631). */
+export const SUBSCRIBE_PROBE_MS = 30_000;
 
 /** 500 ms, doubling, capped at 10 s. */
 export const DEFAULT_BACKOFF: Backoff = { initialMs: 500, maxMs: BACKOFF_CAP_MS };
@@ -100,7 +109,7 @@ export class CallError extends Error {
 }
 
 /** Methods the session sends itself. */
-export type SessionMethod = "system.hello" | "subscribe" | "unsubscribe" | "watch";
+export type SessionMethod = "system.hello" | "subscribe" | "unsubscribe" | "watch" | "subscribe.pending";
 
 /** Methods a host may call. */
 export type CallMethod = Exclude<MethodName, SessionMethod>;
@@ -110,6 +119,7 @@ const SESSION_METHODS: Record<SessionMethod, true> = {
   subscribe: true,
   unsubscribe: true,
   watch: true,
+  "subscribe.pending": true,
 };
 
 /** How a client connects, what it says in `system.hello`, and how it retries. */
@@ -138,6 +148,8 @@ type Pending =
   | { kind: "hello" }
   | { kind: "call"; call: Call }
   | { kind: "subscribe"; topic: Topic }
+  /** A `subscribe.pending` asking whether the subscribe `id` of `topic` is still being prepared (PRT-631). */
+  | { kind: "probe"; topic: Topic; id: string }
   | { kind: "unsubscribe" }
   | { kind: "watch" };
 
@@ -153,6 +165,31 @@ class Link {
   readonly pending = new Map<string, Pending>();
   /** Latest subscribe request per topic; older answers are stale. */
   readonly subscribing = new Map<Topic, string>();
+  /** Cancels the next probe of each topic's pending subscribe (PRT-631). */
+  readonly probes = new Map<Topic, () => void>();
+  /** The request id of each topic's latest probe, while it is unanswered. */
+  readonly probing = new Map<Topic, string>();
+
+  /** Stops waiting for `topic`'s subscribe answer. */
+  settle(topic: Topic): void {
+    this.subscribing.delete(topic);
+    this.probes.get(topic)?.();
+    this.probes.delete(topic);
+    this.#forgetProbe(topic);
+  }
+
+  /** Stops waiting for `topic`'s latest probe: a probe whose answer never comes keeps no entry. */
+  #forgetProbe(topic: Topic): void {
+    const probe = this.probing.get(topic);
+    if (probe !== undefined) this.pending.delete(probe);
+    this.probing.delete(topic);
+  }
+
+  /** Records `topic`'s new probe `id`, forgetting the one before. */
+  probed(topic: Topic, id: string): void {
+    this.#forgetProbe(topic);
+    this.probing.set(topic, id);
+  }
 }
 
 /** The outcome of a failed `system.hello`. */
@@ -294,7 +331,7 @@ export class Client {
   /** Stops following `topic` and drops its data from the model. */
   unsubscribe(topic: Topic): void {
     this.#command((link) => {
-      link?.subscribing.delete(topic);
+      link?.settle(topic);
       this.#unwatched.delete(topic);
       if (this.#model.untrack(topic) && link !== undefined) {
         this.#send(link, "unsubscribe", { topic }, { kind: "unsubscribe" });
@@ -425,6 +462,7 @@ export class Client {
     }
     this.#link = undefined;
     link.transport?.close();
+    for (const topic of [...link.probes.keys()]) link.settle(topic);
     for (const pending of link.pending.values()) {
       if (pending.kind === "call") {
         pending.call.reject(new CallError({ kind: "connection_lost" }));
@@ -508,7 +546,43 @@ export class Client {
     const params = this.#model.subscribeParams(topic);
     if (params !== undefined) {
       const sent = this.#unwatched.has(topic) ? { ...params, watch: false } : params;
-      link.subscribing.set(topic, this.#send(link, "subscribe", sent, { kind: "subscribe", topic }));
+      const superseded = link.subscribing.get(topic);
+      // A request sent again is never answered: nothing waits for it.
+      if (superseded !== undefined) link.pending.delete(superseded);
+      link.settle(topic);
+      const id = this.#send(link, "subscribe", sent, { kind: "subscribe", topic });
+      link.subscribing.set(topic, id);
+      this.#scheduleProbe(link, topic, id);
+    }
+  }
+
+  /** Probes the subscribe `id` of `topic` every {@link SUBSCRIBE_PROBE_MS} while it is unanswered (PRT-631). */
+  #scheduleProbe(link: Link, topic: Topic, id: string): void {
+    link.probes.set(
+      topic,
+      this.#timer.schedule(SUBSCRIBE_PROBE_MS, () =>
+        this.#onLink(link, () => {
+          link.probes.delete(topic);
+          if (link.subscribing.get(topic) === id) {
+            const probe = this.#send(link, "subscribe.pending", { request: id }, { kind: "probe", topic, id });
+            link.probed(topic, probe);
+            // The next probe goes whether this one is answered or not.
+            this.#scheduleProbe(link, topic, id);
+          }
+          return undefined;
+        }),
+      ),
+    );
+  }
+
+  /** The answer to a probe of the subscribe `id` (PRT-631), while that subscribe is still unanswered. */
+  #onProbed(link: Link, topic: Topic, id: string, response: Response): void {
+    if (link.subscribing.get(topic) !== id) {
+      return;
+    }
+    if (response.ok && isObject(response.result) && response.result.pending === false) {
+      // The daemon wrote the subscribe's answer before this one, and it never came.
+      this.#subscribe(link, topic);
     }
   }
 
@@ -613,9 +687,11 @@ export class Client {
           break;
         case "subscribe":
           if (link.subscribing.get(pending.topic) === value.id) {
-            link.subscribing.delete(pending.topic);
+            link.settle(pending.topic);
             this.#model.failTopic(pending.topic, { code: "internal", message: `invalid subscribe answer: ${error}` });
           }
+          break;
+        case "probe":
           break;
         case "unsubscribe":
         case "watch":
@@ -645,9 +721,15 @@ export class Client {
         return undefined;
       case "subscribe":
         if (link.subscribing.get(pending.topic) === response.id) {
-          link.subscribing.delete(pending.topic);
+          link.settle(pending.topic);
           this.#onSubscribed(link, pending.topic, response);
         }
+        return undefined;
+      case "probe":
+        if (link.probing.get(pending.topic) === response.id) {
+          link.probing.delete(pending.topic);
+        }
+        this.#onProbed(link, pending.topic, pending.id, response);
         return undefined;
       case "unsubscribe":
       case "watch":

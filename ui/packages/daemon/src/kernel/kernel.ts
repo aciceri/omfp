@@ -347,6 +347,7 @@ export class Kernel implements KernelContext {
     return new ThreadRuntime(row, {
       dataDir: this.paths.dataDir,
       model: this.config.model,
+      imageBase: this.http.imageBase,
       entry: this.config.threadHost,
       timing: this.config.timing,
       standby: this.#threadStandby,

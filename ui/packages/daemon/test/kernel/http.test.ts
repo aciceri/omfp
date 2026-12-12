@@ -52,6 +52,8 @@ test("the bundle's files are served, other paths get index.html", async () => {
   expect(await (await fetch(`${base}/%2e%2e/data/omfp.sqlite`)).text()).toBe(INDEX);
   expect((await fetch(`${base}/widgets/key/x.js`)).status).toBe(404);
   expect((await fetch(`${base}/files/key/a.txt`)).status).toBe(404);
+  // An image URL of an earlier start of the daemon (DMN-1696).
+  expect((await fetch(`${base}/images/key/01ABC/${"0".repeat(64)}`)).status).toBe(404);
   const theme = await fetch(`${base}/theme.css`);
   expect(theme.headers.get("content-type")).toBe("text/css; charset=utf-8");
   expect(await theme.text()).toBe("");

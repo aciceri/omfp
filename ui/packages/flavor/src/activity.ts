@@ -27,6 +27,7 @@ const UNLOGGED = new Set([
   "subscribe",
   "unsubscribe",
   "watch",
+  "subscribe.pending",
   "widgets.report",
   "windows.answer",
   "fs.complete",

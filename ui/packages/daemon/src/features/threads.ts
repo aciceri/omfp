@@ -1,5 +1,6 @@
 /**
- * Threads: the `thread/<id>` topics (hydrated from the thread's session file before its host ever ran) and the methods
+ * Threads: the `thread/<id>` topics (hydrated from the thread's session file before its host ever ran; their images
+ * served by reference under `<imageBase>/<threadId>/<sha256>`, DMN-1696, `kernel/thread-images.ts`) and the methods
  * `threads.create` (in an existing workspace, or a new one made as `workspaces.create` makes it, DMN-930, with an
  * optional title and first message: text and/or images), `thread.prompt` (text and/or images; a `!command` runs as the
  * user's bash in the session instead, `!!command` out of the model's context), `thread.state` (starts the thread's
@@ -144,6 +145,7 @@ export function install(k: KernelContext): void {
     await thread.hydrate();
     return thread.log;
   });
+  k.http.route(k.http.imageBase, (request, rest) => serveImage(k, request, rest));
   k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
   k.methods.define("thread.state", (params) => threadState(k, params));
@@ -403,6 +405,30 @@ async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState>
     return undefined;
   });
   return typeof choice === "object" && choice !== null ? { ...thread.state, ...choice } : thread.state;
+}
+
+/**
+ * `GET <imageBase>/<threadId>/<sha256>` (DMN-1696): an image of the thread's topic while the topic shows it, with its
+ * MIME type when it is an image's, else as bytes. The hash names the bytes, so they are cached for good; anything else
+ * is `404`.
+ */
+function serveImage(k: KernelContext, request: Request, rest: string): Response {
+  const [threadId = "", hash = "", ...more] = rest.split("/");
+  const image = more.length === 0 ? k.threads.get(threadId)?.image(hash) : undefined;
+  if ((request.method !== "GET" && request.method !== "HEAD") || image === undefined) {
+    return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+  }
+  const type = /^image\/[\w.+-]+$/.test(image.mimeType) ? image.mimeType : "application/octet-stream";
+  const headers = {
+    "content-type": type,
+    "cache-control": "private, max-age=31536000, immutable",
+    etag: `"${hash}"`,
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "sandbox",
+    "cross-origin-resource-policy": "same-origin",
+  };
+  if (request.headers.get("if-none-match") === `"${hash}"`) return new Response(null, { status: 304, headers });
+  return new Response(request.method === "HEAD" ? null : Buffer.from(image.data, "base64"), { headers });
 }
 
 /** The images of a message (`images`: `{ type: "image", data, mimeType }` each, base64 data); `undefined` for none. */

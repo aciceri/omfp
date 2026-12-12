@@ -1,0 +1,346 @@
+// A window that reads slowly against a real daemon (fake hosts, port 0, a temporary directory): frames far larger
+// than the outbound limit wait in Bun's buffer without the frames after them being lost (PRT-630), and a thread whose
+// session holds tens of megabytes of images reaches the window as a small snapshot whose images load over HTTP
+// (DMN-1696). The slow window is a raw TCP socket speaking WebSocket that stops reading while the daemon answers.
+
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { connect, type Socket } from "node:net";
+import { join } from "node:path";
+import { PROTOCOL_VERSION, threadTopic } from "@omfp/protocol";
+import type { DaemonOptions, Feature } from "../../src/index.ts";
+import { imageKey } from "../../src/kernel/thread-images.ts";
+import { removeDir, type TestDaemon, testDaemon, within, client as wsClient } from "./support.ts";
+
+const running: TestDaemon[] = [];
+
+afterEach(async () => {
+  for (const test of running.splice(0)) {
+    await test.stop();
+    removeDir(test);
+  }
+});
+
+async function started(overrides: Partial<DaemonOptions> = {}, paths?: TestDaemon): Promise<TestDaemon> {
+  const test = await testDaemon(overrides, paths);
+  running.push(test);
+  return test;
+}
+
+/** A frame the server sent: its opcode and payload. */
+interface Frame {
+  opcode: number;
+  payload: Buffer;
+}
+
+/** A WebSocket client on a bare TCP socket, which can stop reading so that the daemon's side buffers what it sends. */
+class SlowWindow {
+  readonly #socket: Socket;
+  /** What was received and not decoded yet, in chunks: joined once a whole frame is in. */
+  #chunks: Buffer[] = [];
+  #received = 0;
+  /** The whole size (header and payload) of the frame being received, once its header is in. */
+  #needed: number | undefined;
+  readonly frames: unknown[] = [];
+  /** The close code the server sent, if it closed. */
+  closeCode: number | undefined;
+  readonly #waiters = new Set<() => void>();
+
+  private constructor(socket: Socket) {
+    this.#socket = socket;
+    socket.on("data", (chunk: Buffer) => {
+      this.#chunks.push(chunk);
+      this.#received += chunk.length;
+      for (let frame = this.#frame(); frame !== undefined; frame = this.#frame()) {
+        if (frame.opcode === 1) this.frames.push(JSON.parse(frame.payload.toString("utf8")));
+        if (frame.opcode === 8) this.closeCode = frame.payload.readUInt16BE(0);
+      }
+      for (const wake of this.#waiters) wake();
+    });
+    socket.on("close", () => {
+      for (const wake of this.#waiters) wake();
+    });
+  }
+
+  /** Opens the socket, upgrades it and completes `system.hello`. */
+  static async open(test: TestDaemon): Promise<SlowWindow> {
+    const url = new URL(test.daemon.url);
+    const socket = connect(Number(url.port), url.hostname);
+    await within("the TCP connection", new Promise<void>((resolve) => socket.once("connect", () => resolve())));
+    socket.write(
+      [
+        `GET ${url.pathname} HTTP/1.1`,
+        `Host: ${url.host}`,
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        `Sec-WebSocket-Key: ${Buffer.alloc(16, 7).toString("base64")}`,
+        "Sec-WebSocket-Version: 13",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    const head = await within(
+      "the WebSocket upgrade",
+      new Promise<Buffer>((resolve) => {
+        let received = Buffer.alloc(0);
+        const read = (chunk: Buffer) => {
+          received = Buffer.concat([received, chunk]);
+          const end = received.indexOf("\r\n\r\n");
+          if (end < 0) return;
+          socket.off("data", read);
+          if (end + 4 < received.length) socket.unshift(received.subarray(end + 4));
+          resolve(received.subarray(0, end));
+        };
+        socket.on("data", read);
+      }),
+    );
+    expect(head.toString("latin1")).toStartWith("HTTP/1.1 101");
+    const window = new SlowWindow(socket);
+    window.request("hello", "system.hello", { token: test.daemon.token, protocol: PROTOCOL_VERSION, client: "slow" });
+    await window.response("hello");
+    return window;
+  }
+
+  /** Sends a request as one masked text frame. */
+  request(id: string, method: string, params: unknown): void {
+    const payload = Buffer.from(JSON.stringify({ type: "request", id, method, params }));
+    // A zero masking key leaves the payload as it is.
+    const length =
+      payload.length < 126
+        ? Buffer.from([0x80 | payload.length])
+        : Buffer.from([0x80 | 126, payload.length >> 8, payload.length & 0xff]);
+    this.#socket.write(Buffer.concat([Buffer.from([0x81]), length, Buffer.alloc(4), payload]));
+  }
+
+  /** Stops reading: what the daemon sends stays in its buffers. */
+  pause(): void {
+    this.#socket.pause();
+  }
+
+  resume(): void {
+    this.#socket.resume();
+  }
+
+  /** The response to request `id`, received already or awaited. */
+  async response(id: string): Promise<{ id: string; ok: boolean; result?: unknown }> {
+    const find = () =>
+      this.frames.find(
+        (frame): frame is { id: string; ok: boolean; result?: unknown } =>
+          typeof frame === "object" && frame !== null && "id" in frame && frame.id === id,
+      );
+    const wait = async () => {
+      for (let found = find(); ; found = find()) {
+        if (found !== undefined) return found;
+        await new Promise<void>((wake) => {
+          this.#waiters.add(wake);
+        });
+        this.#waiters.clear();
+      }
+    };
+    return within(`the response to ${id}`, wait());
+  }
+
+  close(): void {
+    this.#socket.destroy();
+  }
+
+  /** Resolves once the server sent its close frame. */
+  async closed(): Promise<void> {
+    while (this.closeCode === undefined) {
+      await new Promise<void>((wake) => {
+        this.#waiters.add(wake);
+      });
+      this.#waiters.clear();
+    }
+  }
+
+  /** The next whole frame of what was received, taken off it. */
+  #frame(): Frame | undefined {
+    if (this.#needed === undefined) {
+      const head = this.#join(Math.min(this.#received, 10));
+      if (head.length < 2) return undefined;
+      const short = (head[1] ?? 0) & 0x7f;
+      const offset = short === 126 ? 4 : short === 127 ? 10 : 2;
+      if (head.length < offset) return undefined;
+      const length = short === 126 ? head.readUInt16BE(2) : short === 127 ? Number(head.readBigUInt64BE(2)) : short;
+      this.#needed = offset + length;
+    }
+    if (this.#received < this.#needed) return undefined;
+    const data = this.#join(this.#received);
+    const short = (data[1] ?? 0) & 0x7f;
+    const offset = short === 126 ? 4 : short === 127 ? 10 : 2;
+    const frame = { opcode: (data[0] ?? 0) & 0x0f, payload: data.subarray(offset, this.#needed) };
+    this.#chunks = [data.subarray(this.#needed)];
+    this.#received = data.length - this.#needed;
+    this.#needed = undefined;
+    return frame;
+  }
+
+  /** At least the first `bytes` received, in one buffer: the chunks joined when one does not hold them. */
+  #join(bytes: number): Buffer {
+    const first = this.#chunks[0] ?? Buffer.alloc(0);
+    if (first.length >= bytes) return first;
+    const joined = Buffer.concat(this.#chunks);
+    this.#chunks = [joined];
+    return joined;
+  }
+}
+
+/** Waits until the daemon's microtasks and the sends they make ran. */
+function settled(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** Far more than Bun's own backpressure limit (16 MiB) plus what the loopback's kernel buffers hold. */
+const LARGE = 40 * 1024 * 1024;
+
+// spec: PRT-630
+test("a response far beyond the outbound limit to a window that is not reading loses none of the frames after it", async () => {
+  const called = { large: Promise.withResolvers<void>(), small: Promise.withResolvers<void>() };
+  const methods: Feature = {
+    install(k) {
+      k.methods.define("test.large", () => {
+        called.large.resolve();
+        return { text: "x".repeat(LARGE) };
+      });
+      k.methods.define("test.small", () => {
+        called.small.resolve();
+        return { text: "after" };
+      });
+    },
+  };
+  const test = await started({ features: [methods] });
+  const window = await SlowWindow.open(test);
+  window.pause();
+  window.request("large", "test.large", {});
+  await within("test.large", called.large.promise);
+  await settled();
+  window.request("small", "test.small", {});
+  await within("test.small", called.small.promise);
+  await settled();
+  // The daemon buffers most of the large answer, and the small one behind it.
+  window.resume();
+  expect((await window.response("large")).ok).toBe(true);
+  expect(await window.response("small")).toMatchObject({ ok: true, result: { text: "after" } });
+  window.close();
+});
+
+/** A session file of a thread that read `count` screenshots of `bytes` bytes each, inline as pi writes them. */
+function sessionWithImages(cwd: string, count: number, bytes: number): { transcript: string; images: string[] } {
+  const timestamp = "2026-01-01T00:00:00.000Z";
+  const images = Array.from({ length: count }, (_, index) => Buffer.alloc(bytes, index + 1).toString("base64"));
+  const messages = [
+    { role: "user", content: [{ type: "text", text: "Look at the screenshots." }], timestamp: 1 },
+    ...images.flatMap((data, index) => [
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id: `call-${index}`, name: "read", arguments: { path: `shot-${index}.png` } }],
+        stopReason: "toolUse",
+        timestamp: 2,
+      },
+      {
+        role: "toolResult",
+        toolCallId: `call-${index}`,
+        toolName: "read",
+        isError: false,
+        content: [
+          { type: "text", text: "Read image file [image/png]" },
+          { type: "image", mimeType: "image/png", data },
+        ],
+        timestamp: 3,
+      },
+    ]),
+  ];
+  const entries = [
+    { type: "session", version: 3, id: "big", timestamp, cwd },
+    ...messages.map((message, index) => ({
+      type: "message",
+      id: `m${index}`,
+      parentId: index === 0 ? null : `m${index - 1}`,
+      timestamp,
+      message,
+    })),
+  ];
+  return { transcript: `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`, images };
+}
+
+// spec: PRT-630
+test("a window that leaves more than the buffer limit unread is closed and reconnects, rather than wait for good", async () => {
+  let calls = 0;
+  const answered = Promise.withResolvers<void>();
+  const large: Feature = {
+    install(k) {
+      k.methods.define("test.large", () => {
+        if (++calls === 2) answered.resolve();
+        return { text: "x".repeat(LARGE) };
+      });
+    },
+  };
+  const test = await started({ features: [large], bufferLimitBytes: 8 * 1024 * 1024 });
+  const window = await SlowWindow.open(test);
+  window.pause();
+  // Each answer is far beyond the limit: the first goes out, and the socket then buffers more than the limit.
+  for (let index = 0; index < 3; index++) window.request(`large-${index}`, "test.large", {});
+  await within("the second call", answered.promise);
+  await settled();
+  window.resume();
+  expect((await window.response("large-0")).ok).toBe(true);
+  await within("the close", window.closed());
+  expect(window.closeCode).toBe(1013);
+  window.close();
+  // The client's next connection works.
+  const next = await SlowWindow.open(test);
+  next.close();
+});
+
+// spec: DMN-1696, PRT-630
+test("a thread whose session holds tens of megabytes of images reaches a slow window as a small snapshot", async () => {
+  const first = await started();
+  const creator = wsClient(first.daemon);
+  const [workspace] = (await creator.call("workspaces.list", {})).workspaces;
+  const thread = await creator.call("threads.create", { workspace: { id: workspace?.id ?? "" } });
+  creator.close();
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+  const sessions = join(first.dataDir, "threads", thread.id, "sessions");
+  mkdirSync(sessions, { recursive: true });
+  const file = join(sessions, "2026-01-01_big.jsonl");
+  // Twelve screenshots of 2.5 MB: about 40 MB of base64, as a thread that took a screenshot at every step.
+  const { transcript, images } = sessionWithImages("/", 12, 2_500_000);
+  writeFileSync(file, transcript);
+
+  const test = await started({}, first);
+  const window = await SlowWindow.open(test);
+  window.pause();
+  window.request("thread", "subscribe", { topic: threadTopic(thread.id) });
+  window.request("index", "subscribe", { topic: "index" });
+  window.resume();
+  const snapshot = await window.response("thread");
+  expect(snapshot.ok).toBe(true);
+  expect((await window.response("index")).ok).toBe(true);
+  const text = JSON.stringify(snapshot.result);
+  expect(text.length).toBeLessThan(64 * 1024);
+  const urls = [...text.matchAll(/"url":"([^"]+)"/g)].map((match) => match[1] ?? "");
+  expect(urls).toHaveLength(images.length);
+  expect(text).not.toContain(images[0]?.slice(0, 64) ?? "");
+  window.close();
+
+  // Each image loads from its URL, named by the hash of its type and data.
+  const base = new URL(test.daemon.url.replace(/^ws/, "http"));
+  const [url = "", second = ""] = urls;
+  expect(url).toEndWith(`/${thread.id}/${imageKey("image/png", images[0] ?? "")}`);
+  const response = await fetch(new URL(url, base));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("image/png");
+  expect(response.headers.get("cache-control")).toContain("immutable");
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from(images[0] ?? "", "base64"));
+  expect(Buffer.from(await (await fetch(new URL(second, base))).arrayBuffer())).toEqual(
+    Buffer.from(images[1] ?? "", "base64"),
+  );
+  const unknown = await fetch(new URL(`${url.slice(0, url.lastIndexOf("/"))}/${"0".repeat(64)}`, base));
+  expect(unknown.status).toBe(404);
+  const otherThread = await fetch(new URL(url.replace(thread.id, "nothread"), base));
+  expect(otherThread.status).toBe(404);
+  // The session file stays as pi wrote it.
+  expect(readFileSync(file, "utf8")).toBe(transcript);
+});

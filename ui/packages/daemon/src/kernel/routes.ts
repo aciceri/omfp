@@ -5,7 +5,8 @@
  * bundle, `404` under the secret bases), so a path nobody routes keeps those. `/api/ws` is the kernel's.
  *
  * The secret bases are made per daemon start: `widgetBase` (`/widgets/<key>`, widget modules, DMN-972) and `fileBase`
- * (`/files/<key>`, raw workspace files, DMN-250), as `system.hello` reports them; a feature serving them routes them.
+ * (`/files/<key>`, raw workspace files, DMN-250), as `system.hello` reports them, and `imageBase` (`/images/<key>`, the
+ * images of threads' topics, DMN-1696), which the topics' image URLs carry; a feature serving them routes them.
  */
 
 import type { HttpHandler, HttpRoutes } from "./context.ts";
@@ -18,6 +19,7 @@ const WEBSOCKET_PATH = "/api/ws";
 export class Routes implements HttpRoutes {
   readonly widgetBase = `/widgets/${secret()}`;
   readonly fileBase = `/files/${secret()}`;
+  readonly imageBase = `/images/${secret()}`;
   readonly #routes = new Map<string, HttpHandler>();
 
   route(prefix: string, handler: HttpHandler): void {

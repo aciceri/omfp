@@ -1,12 +1,13 @@
 /**
  * One thread in the kernel: its row, the event log of its `thread/<id>` topic (the `ThreadEvent`s its host sends,
- * folded by the `@omfp/core` reducer), and its supervised thread host (`hosts/thread.ts`, one pi session), started on
- * demand. The kernel owns the `process` events: `starting` before a start, `running` once the host's `init` answered,
- * `failed` (then `starting` again when the supervisor restarts it) when it went away, `stopped` on `thread.stop`. Every
- * successful start begins a new epoch of the topic. Before its host ever ran, the topic is hydrated once from the
- * thread's newest session file (`history.ts`). The host's `kernel.workspace_eval` calls go to the thread's workspace
- * host. Whenever the reducer changes what the thread's `ThreadSummary` shows (process, settled, needs attention: a
- * pending dialog or an `omfp_card` call waiting for its answer, DMN-911), the kernel hears it to update the index.
+ * folded by the `@omfp/core` reducer, its images by reference: `thread-images.ts`, DMN-1696), and its supervised thread
+ * host (`hosts/thread.ts`, one pi session), started on demand. The kernel owns the `process` events: `starting` before
+ * a start, `running` once the host's `init` answered, `failed` (then `starting` again when the supervisor restarts it)
+ * when it went away, `stopped` on `thread.stop`. Every successful start begins a new epoch of the topic. Before its
+ * host ever ran, the topic is hydrated once from the thread's newest session file (`history.ts`). The host's
+ * `kernel.workspace_eval` calls go to the thread's workspace host. Whenever the reducer changes what the thread's
+ * `ThreadSummary` shows (process, settled, needs attention: a pending dialog or an `omfp_card` call waiting for its
+ * answer, DMN-911), the kernel hears it to update the index.
  *
  * For the idle reaper (`features/lifecycle.ts`, DMN-034) a thread knows its subscriptions (PRT-025): watching it, or
  * only keeping it (`watch: false`, PRT-222), when it was last used (an event, a call of its host, a subscription that
@@ -40,6 +41,7 @@ import { EventLog } from "./event-log.ts";
 import { sessionHistory } from "./history.ts";
 import { secret } from "./ids.ts";
 import type { ThreadRow } from "./store.ts";
+import { type KeptImage, ThreadImages } from "./thread-images.ts";
 import type { HostTiming, WorkspaceRuntime } from "./workspaces.ts";
 
 /** A subscription to a thread's topic (PRT-025): it watches the thread, or only keeps it (PRT-222), until closed. */
@@ -65,6 +67,8 @@ export const LONG_CALL_DEADLINE_MS = 10 * 60_000;
 export interface ThreadContext {
   dataDir: string;
   model: ModelChoice | undefined;
+  /** `/images/<key>`: where the images of threads' topics are served (DMN-1696). */
+  imageBase: string;
   entry: URL | string;
   timing: HostTiming;
   /** The kernel's opt-in thread worker standby (DMN-1447). */
@@ -92,6 +96,8 @@ export interface ThreadContext {
 /** One thread. */
 export class ThreadRuntime {
   #log: EventLog<ThreadEvent, ThreadState>;
+  /** The images of the topic, which its events carry by reference (DMN-1696). */
+  readonly #images: ThreadImages;
   #host: Host | undefined;
   /** What the summary showed of the state at the last `changed`. */
   #shown: Shown;
@@ -120,6 +126,7 @@ export class ThreadRuntime {
     private readonly context: ThreadContext,
   ) {
     this.#log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
+    this.#images = new ThreadImages(`${context.imageBase}/${row.id}`);
     this.#shown = this.#stateShown();
     this.#workspace = context.workspace;
     this.#lastUsed = context.now();
@@ -150,6 +157,7 @@ export class ThreadRuntime {
       return false;
     }
     this.#log = new EventLog(`thread/${this.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
+    this.#images.clear();
     this.#hydration = undefined;
     this.#released = true;
     this.#shown = this.#stateShown();
@@ -286,9 +294,16 @@ export class ThreadRuntime {
     };
   }
 
-  /** Applies one event to the thread's topic. */
+  /** The image of the topic with this hash (DMN-1696), while the topic shows it. */
+  image(hash: string): KeptImage | undefined {
+    return this.#images.get(hash);
+  }
+
+  /** Applies one event to the thread's topic, its images by reference (DMN-1696); listeners get it as it came. */
   push(event: ThreadEvent): void {
-    this.#log.push(event);
+    this.#log.push(this.#images.externalize(event));
+    // A new transcript: the images it no longer shows go (DMN-1696).
+    if (event.kind === "history") this.#images.retain(this.#log.state);
     this.#released = false;
     if (this.#log.state.settled && this.#settleWaiters.length > 0) {
       for (const resolve of this.#settleWaiters.splice(0)) resolve();

@@ -375,6 +375,8 @@ export interface HttpRoutes {
   readonly widgetBase: string;
   /** `/files/<key>`: where windows load raw workspace files (DMN-250); the key is secret and new at every start. */
   readonly fileBase: string;
+  /** `/images/<key>`: where windows load the images of threads' topics (DMN-1696); secret and new at every start. */
+  readonly imageBase: string;
   /** Serves `prefix` (`/path`, no trailing slash) and the paths under it; throws when it is taken or is `/api/ws`. */
   route(prefix: string, handler: HttpHandler): void;
 }

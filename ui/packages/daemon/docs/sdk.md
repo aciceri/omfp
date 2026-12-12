@@ -38,7 +38,7 @@ omfp://protocol/methods.
 | --- | --- |
 | `useIndex()` | Workspaces, threads, theme and settings (the `index` topic), `models` (how many models pi can use) and `widgets` (those the user's init file declares). |
 | `useThreads()`, `useThreadSummary(threadId)` | Thread summaries by id; one thread's (title, process state, workspace). |
-| `useThread(threadId)` | `{ state, closed }`: a thread's full state (transcript, tools, queue, pending interactions). |
+| `useThread(threadId)` | `{ state, closed }`: a thread's full state (transcript, tools, queue, pending interactions). Its image blocks carry `url` (an HTTP path of the daemon to load the image from) instead of base64 `data`. |
 | `useThreadCost(threadId)` | `{ session, subagents }` in US dollars, as the header shows. |
 | `useBackground(threadId)` | What `omfp:background` shows: `{ rows, sections, running, stop(jobId), clearFinished(), opened(row) }`. |
 | `useRunningInBackground(threadId)` | How many of the thread's background commands run. |

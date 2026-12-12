@@ -1,0 +1,108 @@
+// The images of a thread's topic by reference (DMN-1696): what `ThreadImages` does to the events before the topic gets
+// them, without a daemon.
+
+import { expect, test } from "bun:test";
+import { emptyThreadState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { ThreadImages } from "../../src/kernel/thread-images.ts";
+
+const DATA = Buffer.from("png bytes").toString("base64");
+const HASH = new Bun.CryptoHasher("sha256").update(DATA).digest("hex");
+const URL = `/images/key/t1/${HASH}`;
+
+// spec: DMN-1696
+test("every image block of an event, at any depth, loses its data for a URL naming its hash", () => {
+  const images = new ThreadImages("/images/key/t1");
+  const event = {
+    kind: "pi",
+    event: {
+      type: "tool_execution_end",
+      toolCallId: "c1",
+      toolName: "read",
+      result: {
+        content: [
+          { type: "text", text: "Read" },
+          { type: "image", mimeType: "image/png", data: DATA },
+        ],
+      },
+      isError: false,
+    },
+  } as ThreadEvent;
+  expect(images.externalize(event)).toEqual({
+    kind: "pi",
+    event: {
+      type: "tool_execution_end",
+      toolCallId: "c1",
+      toolName: "read",
+      result: {
+        content: [
+          { type: "text", text: "Read" },
+          { type: "image", mimeType: "image/png", url: URL },
+        ],
+      },
+      isError: false,
+    },
+  } as ThreadEvent);
+  expect(images.get(HASH)).toEqual({ mimeType: "image/png", data: DATA });
+  // The event as it came is left as it was.
+  expect(JSON.stringify(event)).toContain(DATA);
+});
+
+// spec: DMN-1696
+test("an event without images is the same object; a legacy reference stays as it is", () => {
+  const images = new ThreadImages("/images/key/t1");
+  const plain = { kind: "command_output", text: "done" } as ThreadEvent;
+  expect(images.externalize(plain)).toBe(plain);
+  const legacy = {
+    kind: "history",
+    session: { session_id: "s", resumed: true },
+    messages: [{ role: "user", content: [{ type: "image", mimeType: "image/png", data: "blob:sha256:abc" }] }],
+  } as ThreadEvent;
+  expect(images.externalize(legacy)).toBe(legacy);
+  expect(images.size).toBe(0);
+});
+
+// spec: DMN-1696
+test("after a history the images its state still shows stay, a kept call's nested result included", () => {
+  const images = new ThreadImages("/images/key/t1");
+  const shown = (data: string) => ({ type: "image", mimeType: "image/png", data });
+  const other = Buffer.from("other").toString("base64");
+  const push = (state: ThreadState, event: ThreadEvent) => reduce(state, images.externalize(event));
+  const call = { role: "assistant", content: [{ type: "toolCall", id: "parent", name: "codemode", arguments: {} }] };
+  let state = emptyThreadState();
+  state = push(state, {
+    kind: "pi",
+    event: { type: "message_end", message: { role: "user", content: [shown(other)] } },
+  } as ThreadEvent);
+  // A call of the parent's script reads an image: its result is only in the nested run.
+  state = push(state, {
+    kind: "pi",
+    event: {
+      type: "tool_execution_start",
+      toolCallId: "child",
+      toolName: "read",
+      parentToolCallId: "parent",
+      args: {},
+    },
+  } as ThreadEvent);
+  state = push(state, {
+    kind: "pi",
+    event: {
+      type: "tool_execution_end",
+      toolCallId: "child",
+      toolName: "read",
+      parentToolCallId: "parent",
+      isError: false,
+      result: { content: [shown(DATA)] },
+    },
+  } as ThreadEvent);
+  expect(images.size).toBe(2);
+  // A history with the parent's call but without the user's image.
+  const history = { kind: "history", session: { session_id: "s", resumed: true }, messages: [call] } as ThreadEvent;
+  state = push(state, history);
+  images.retain(state);
+  expect(JSON.stringify(state.tools)).toContain(URL);
+  expect(images.get(HASH)?.data).toBe(DATA);
+  expect(images.size).toBe(1);
+  images.clear();
+  expect(images.get(HASH)).toBeUndefined();
+});

@@ -37,6 +37,9 @@ import type { HostTiming } from "./workspaces.ts";
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 /** What a client may have buffered before its topics are dropped with `resync_required`. */
 const OUTBOUND_LIMIT_BYTES = 8 * 1024 * 1024;
+/** Bun's backpressure limit, lifted as far as it goes: past it Bun silently drops every frame of the socket, responses
+ * included, while the connection bounds what it buffers itself (PRT-023, PRT-630). */
+const SOCKET_BACKPRESSURE_BYTES = 2 ** 31 - 1;
 /** Connections that may wait for their `system.hello` at once; further upgrades get `503` (PRT-001). */
 const UNAUTHENTICATED_CONNECTIONS = 64;
 
@@ -250,6 +253,8 @@ function serve(
     },
     websocket: {
       maxPayloadLength: MAX_FRAME_BYTES,
+      backpressureLimit: SOCKET_BACKPRESSURE_BYTES,
+      closeOnBackpressureLimit: false,
       open(socket) {
         if (stopping !== undefined) {
           socket.close(CLOSE_GOING_AWAY, "daemon shutting down");

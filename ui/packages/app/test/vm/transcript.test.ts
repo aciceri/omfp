@@ -311,7 +311,7 @@ describe("transcript items", () => {
     expect(view.steering).toBe(true);
     expect(view.blocks).toEqual([
       { type: "text", text: "look" },
-      { type: "image", mime: "image/jpeg", data: "AAAA" },
+      { type: "image", mime: "image/jpeg", data: "AAAA", src: "data:image/jpeg;base64,AAAA" },
     ]);
   });
 
@@ -346,6 +346,41 @@ describe("transcript items", () => {
       ["image/jpeg", "iVBORw0KGgo=", "Image 2 of 2 from read /w/plot.png"],
     ]);
     expect(card?.result).toBe("Read image file [image/png]\n[image]\n[image]");
+  });
+
+  // spec: UI-1609
+  test("images a thread's topic carries by reference load from their URL, in a message and in a tool's card", () => {
+    const url = "/images/key/t1/abc";
+    const state: ThreadState = {
+      ...emptyThreadState(),
+      transcript: [
+        {
+          message_id: null,
+          message: { role: "user", content: [{ type: "image", url, mimeType: "image/png" }] },
+        },
+        {
+          message_id: null,
+          message: {
+            role: "assistant",
+            content: [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "/w/shot.png" } }],
+          },
+        },
+        {
+          message_id: null,
+          message: {
+            role: "toolResult",
+            toolCallId: "c1",
+            toolName: "read",
+            content: [{ type: "image", url: `${url}2`, mimeType: "image/png" }],
+          },
+        },
+      ],
+    };
+    expect(messageView(state, 0).blocks).toEqual([{ type: "image", mime: "image/png", data: "", src: url }]);
+    const [block] = messageView(state, 1).blocks;
+    const card = block?.type === "tool" ? block.card : undefined;
+    expect(card?.images.map((image) => image.src)).toEqual([`${url}2`]);
+    expect(card?.result).toBe("[image]");
   });
 });
 

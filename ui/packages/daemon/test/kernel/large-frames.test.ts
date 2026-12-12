@@ -36,17 +36,28 @@ interface Frame {
 /** A WebSocket client on a bare TCP socket, which can stop reading so that the daemon's side buffers what it sends. */
 class SlowWindow {
   readonly #socket: Socket;
-  #pending = Buffer.alloc(0);
+  /** What was received and not decoded yet, in chunks: joined once a whole frame is in. */
+  #chunks: Buffer[] = [];
+  #received = 0;
+  /** The whole size (header and payload) of the frame being received, once its header is in. */
+  #needed: number | undefined;
   readonly frames: unknown[] = [];
+  /** The close code the server sent, if it closed. */
+  closeCode: number | undefined;
   readonly #waiters = new Set<() => void>();
 
   private constructor(socket: Socket) {
     this.#socket = socket;
     socket.on("data", (chunk: Buffer) => {
-      this.#pending = Buffer.concat([this.#pending, chunk]);
+      this.#chunks.push(chunk);
+      this.#received += chunk.length;
       for (let frame = this.#frame(); frame !== undefined; frame = this.#frame()) {
         if (frame.opcode === 1) this.frames.push(JSON.parse(frame.payload.toString("utf8")));
+        if (frame.opcode === 8) this.closeCode = frame.payload.readUInt16BE(0);
       }
+      for (const wake of this.#waiters) wake();
+    });
+    socket.on("close", () => {
       for (const wake of this.#waiters) wake();
     });
   }
@@ -133,25 +144,45 @@ class SlowWindow {
     this.#socket.destroy();
   }
 
+  /** Resolves once the server sent its close frame. */
+  async closed(): Promise<void> {
+    while (this.closeCode === undefined) {
+      await new Promise<void>((wake) => {
+        this.#waiters.add(wake);
+      });
+      this.#waiters.clear();
+    }
+  }
+
   /** The next whole frame of what was received, taken off it. */
   #frame(): Frame | undefined {
-    const data = this.#pending;
-    if (data.length < 2) return undefined;
-    const opcode = (data[0] ?? 0) & 0x0f;
-    let length = (data[1] ?? 0) & 0x7f;
-    let offset = 2;
-    if (length === 126) {
-      if (data.length < 4) return undefined;
-      length = data.readUInt16BE(2);
-      offset = 4;
-    } else if (length === 127) {
-      if (data.length < 10) return undefined;
-      length = Number(data.readBigUInt64BE(2));
-      offset = 10;
+    if (this.#needed === undefined) {
+      const head = this.#join(Math.min(this.#received, 10));
+      if (head.length < 2) return undefined;
+      const short = (head[1] ?? 0) & 0x7f;
+      const offset = short === 126 ? 4 : short === 127 ? 10 : 2;
+      if (head.length < offset) return undefined;
+      const length = short === 126 ? head.readUInt16BE(2) : short === 127 ? Number(head.readBigUInt64BE(2)) : short;
+      this.#needed = offset + length;
     }
-    if (data.length < offset + length) return undefined;
-    this.#pending = data.subarray(offset + length);
-    return { opcode, payload: data.subarray(offset, offset + length) };
+    if (this.#received < this.#needed) return undefined;
+    const data = this.#join(this.#received);
+    const short = (data[1] ?? 0) & 0x7f;
+    const offset = short === 126 ? 4 : short === 127 ? 10 : 2;
+    const frame = { opcode: (data[0] ?? 0) & 0x0f, payload: data.subarray(offset, this.#needed) };
+    this.#chunks = [data.subarray(this.#needed)];
+    this.#received = data.length - this.#needed;
+    this.#needed = undefined;
+    return frame;
+  }
+
+  /** At least the first `bytes` received, in one buffer: the chunks joined when one does not hold them. */
+  #join(bytes: number): Buffer {
+    const first = this.#chunks[0] ?? Buffer.alloc(0);
+    if (first.length >= bytes) return first;
+    const joined = Buffer.concat(this.#chunks);
+    this.#chunks = [joined];
+    return joined;
   }
 }
 
@@ -232,6 +263,35 @@ function sessionWithImages(cwd: string, count: number, bytes: number): { transcr
   ];
   return { transcript: `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`, images };
 }
+
+// spec: PRT-630
+test("a window that leaves more than the buffer limit unread is closed and reconnects, rather than wait for good", async () => {
+  let calls = 0;
+  const answered = Promise.withResolvers<void>();
+  const large: Feature = {
+    install(k) {
+      k.methods.define("test.large", () => {
+        if (++calls === 2) answered.resolve();
+        return { text: "x".repeat(LARGE) };
+      });
+    },
+  };
+  const test = await started({ features: [large], bufferLimitBytes: 8 * 1024 * 1024 });
+  const window = await SlowWindow.open(test);
+  window.pause();
+  // Each answer is far beyond the limit: the first goes out, and the socket then buffers more than the limit.
+  for (let index = 0; index < 3; index++) window.request(`large-${index}`, "test.large", {});
+  await within("the second call", answered.promise);
+  await settled();
+  window.resume();
+  expect((await window.response("large-0")).ok).toBe(true);
+  await within("the close", window.closed());
+  expect(window.closeCode).toBe(1013);
+  window.close();
+  // The client's next connection works.
+  const next = await SlowWindow.open(test);
+  next.close();
+});
 
 // spec: DMN-1696, PRT-630
 test("a thread whose session holds tens of megabytes of images reaches a slow window as a small snapshot", async () => {

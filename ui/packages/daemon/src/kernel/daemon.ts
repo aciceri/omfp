@@ -37,6 +37,8 @@ import type { HostTiming } from "./workspaces.ts";
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 /** What a client may have buffered before its topics are dropped with `resync_required`. */
 const OUTBOUND_LIMIT_BYTES = 8 * 1024 * 1024;
+/** What a client's socket may buffer before the daemon closes it instead of writing more (PRT-630). */
+const BUFFER_LIMIT_BYTES = 64 * 1024 * 1024;
 /** Bun's backpressure limit, lifted as far as it goes: past it Bun silently drops every frame of the socket, responses
  * included, while the connection bounds what it buffers itself (PRT-023, PRT-630). */
 const SOCKET_BACKPRESSURE_BYTES = 2 ** 31 - 1;
@@ -85,6 +87,8 @@ export interface DaemonOptions {
   timing?: Partial<HostTiming>;
   /** What a client may have buffered before its topics are dropped with `resync_required`. */
   outboundLimitBytes?: number;
+  /** What a client's socket may buffer before the daemon closes it instead of writing more (PRT-630); 64 MiB. */
+  bufferLimitBytes?: number;
   /** Connections that may wait for their `system.hello` at once; default 64. */
   unauthenticatedConnections?: number;
   /** Receives one line per host failure; default: nothing. */
@@ -201,6 +205,7 @@ function serve(
       unauthenticated--;
     },
     outboundLimitBytes: options.outboundLimitBytes ?? OUTBOUND_LIMIT_BYTES,
+    bufferLimitBytes: options.bufferLimitBytes ?? BUFFER_LIMIT_BYTES,
     watch: (topic, watching) =>
       topic.startsWith("thread/") ? kernel.threads.get(topic.slice("thread/".length))?.watch(watching) : undefined,
   };

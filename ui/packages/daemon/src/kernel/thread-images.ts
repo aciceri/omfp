@@ -5,13 +5,17 @@
  * for `GET` (`features/threads.ts`). A snapshot of a thread with tens of megabytes of screenshots thus stays small, and
  * the window loads each image over HTTP when it shows it, from the browser's cache after the first time.
  *
- * The pi session and its file keep the images inline: only what the topic carries changes. After a `history` event,
- * which replaces the transcript, the thread keeps only the images the topic's state still refers to (`retain`): those
- * of the new transcript, and those of the tool runs the reducer keeps with it, such as the nested calls of a kept call,
- * whose results the session does not record. The images of a thread thus live as long as its state shows them. A value that is no base64 image (a legacy `blob:sha256:` reference, DMN-1479) stays as it is.
+ * The pi session and its file keep the images inline: only what the topic carries changes. The thread keeps the images
+ * that the topic's state or its replay tail still refer to (`retain`): after a `history` event, which replaces the
+ * transcript (the tool runs the reducer keeps with it, such as the nested calls of a kept call whose results the
+ * session does not record, keep theirs), and whenever the kept images doubled since the last sweep (`due`), so that
+ * superseded ones, such as a tool's successive partial results, go once no event a client may replay refers to them. A value that is no base64 image (a legacy `blob:sha256:` reference, DMN-1479) stays as it is.
  */
 
 import type { ThreadEvent } from "@omfp/core";
+
+/** Kept images below which no sweep runs. */
+const MIN_SWEEP = 32;
 
 /** One kept image. */
 export interface KeptImage {
@@ -24,6 +28,8 @@ export interface KeptImage {
 /** The images of one thread. */
 export class ThreadImages {
   #images = new Map<string, KeptImage>();
+  /** How many images may be kept before the next sweep. */
+  #sweepAt = MIN_SWEEP;
 
   /** `base`: `<imageBase>/<threadId>`, where the thread's images are served. */
   constructor(private readonly base: string) {}
@@ -38,9 +44,15 @@ export class ThreadImages {
     return this.#images.size;
   }
 
+  /** Whether enough images came since the last sweep to `retain` again. */
+  get due(): boolean {
+    return this.#images.size > this.#sweepAt;
+  }
+
   /** Forgets every image (the topic starts over). */
   clear(): void {
     this.#images.clear();
+    this.#sweepAt = MIN_SWEEP;
   }
 
   /** `event` with its images by reference, the same object when it has none. */
@@ -48,7 +60,7 @@ export class ThreadImages {
     return this.#walk(event) as ThreadEvent;
   }
 
-  /** Keeps only the images `state` (the topic's, by reference) refers to. */
+  /** Keeps only the images `state` (the topic's state and replay tail, by reference) refers to. */
   retain(state: unknown): void {
     const referred = new Set<string>();
     const prefix = `${this.base}/`;
@@ -68,6 +80,7 @@ export class ThreadImages {
     };
     visit(state);
     for (const hash of this.#images.keys()) if (!referred.has(hash)) this.#images.delete(hash);
+    this.#sweepAt = Math.max(MIN_SWEEP, 2 * this.#images.size);
   }
 
   #walk(value: unknown): unknown {

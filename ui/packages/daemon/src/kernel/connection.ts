@@ -406,7 +406,13 @@ export class Connection implements WindowLink {
       principal: { kind: "window", connection: this.number },
     };
     try {
-      this.#respond(id, { result: await this.context.methods.call(method, params, call) });
+      const result = await this.context.methods.call(method, params, call);
+      // A legacy client sees the same representation from the RPC as from its thread subscription (DMN-1697).
+      const inline =
+        !this.#imageUrls && method === "thread.state"
+          ? this.#inlineImages(`thread/${new Params(method, params).string("threadId")}`)
+          : undefined;
+      if (!this.#closed) this.#write(this.#responseText(id, { result }, inline), true);
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
     }

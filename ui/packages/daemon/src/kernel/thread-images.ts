@@ -112,9 +112,6 @@ export class ThreadImages {
     }
     if (typeof value !== "object" || value === null) return value;
     const record = value as Record<string, unknown>;
-    if (record.type === "image" && typeof record.data === "string" && isBase64(record.data)) {
-      return this.#reference(record, record.data);
-    }
     let copy: Record<string, unknown> | undefined;
     for (const key in record) {
       const item = record[key];
@@ -125,7 +122,11 @@ export class ThreadImages {
         copy[key] = walked;
       }
     }
-    return copy ?? value;
+    const block = copy ?? record;
+    if (block.type === "image" && typeof block.data === "string" && isBase64(block.data)) {
+      return this.#reference(block, block.data);
+    }
+    return block;
   }
 
   #reference(block: Record<string, unknown>, data: string): Record<string, unknown> {

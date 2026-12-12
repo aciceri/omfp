@@ -65,7 +65,10 @@ test("a snapshot larger than the outbound limit to an empty buffer, with nothing
 });
 
 /** A socket that buffers whatever it is handed until `drain(bytes)`, and a connection past its hello on it. */
-function draining(topics: Record<string, EventLog<string, string>>, bufferLimitBytes = Number.MAX_SAFE_INTEGER) {
+function draining(
+  topics: Record<string, EventLog<string, string> | Promise<EventLog<string, string>>>,
+  bufferLimitBytes = Number.MAX_SAFE_INTEGER,
+) {
   const sent: string[] = [];
   const closes: number[] = [];
   let buffered = 0;
@@ -202,4 +205,27 @@ test("a client with more than the buffer limit waiting is closed, never left wai
   for (let turn = 0; turn < 10 && socket.closes.length === 0; turn++) await Promise.resolve();
   expect(socket.closes).toEqual([CLOSE_TOO_SLOW]);
   expect(socket.sent.length).toBe(sent);
+});
+
+// spec: PRT-631
+test("subscribe.pending distinguishes a replacement still opening from one whose response was sent", async () => {
+  const log = new EventLog<string, string>("index", "e1", "threads", (_state, event) => event, 16);
+  const deferred = Promise.withResolvers<EventLog<string, string>>();
+  const topics = { index: log as typeof log | Promise<typeof log> };
+  const socket = draining(topics);
+  try {
+    socket.request("first", "subscribe", { topic: "index" });
+    await socket.answer("first");
+    topics.index = deferred.promise;
+    socket.request("replacement", "subscribe", { topic: "index" });
+    socket.request("probe1", "subscribe.pending", { request: "replacement" });
+    expect(JSON.parse(await socket.answer("probe1"))).toMatchObject({ ok: true, result: { pending: true } });
+    deferred.resolve(log);
+    await socket.answer("replacement");
+    socket.request("probe2", "subscribe.pending", { request: "replacement" });
+    expect(JSON.parse(await socket.answer("probe2"))).toMatchObject({ ok: true, result: { pending: false } });
+    expect(socket.sent.slice(-3).map((frame) => JSON.parse(frame).id)).toEqual(["probe1", "replacement", "probe2"]);
+  } finally {
+    socket.connection.closed();
+  }
 });

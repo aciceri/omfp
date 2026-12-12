@@ -33,6 +33,7 @@ import {
   ThreadNotices,
   type ThreadReady,
 } from "../../src/contracts.ts";
+import { sessionHistory } from "../../src/kernel/history.ts";
 import { RpcFailure } from "../../src/rpc.ts";
 import { serveHost } from "../../src/supervisor.ts";
 
@@ -54,6 +55,14 @@ const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadRea
     const release = `${init.cwd}/.release-init`;
     while (!(await Bun.file(release).exists())) await Bun.sleep(10);
     throw new Error("the fake cannot start this model");
+  }
+  // The image compatibility test needs the same persisted history before and after the host starts.
+  if ("id" in init.model && init.model.id === "resume-history") {
+    const history = await sessionHistory(init.sessionDir);
+    if (history !== undefined) {
+      endpoint.notify(ThreadNotices.event, history);
+      return { sessionId: history.session.session_id, sessionFile: history.session.session_file ?? "", resumed: true };
+    }
   }
   const ready: ThreadReady = {
     sessionId: `fake-${init.threadId}`,

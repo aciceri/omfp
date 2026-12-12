@@ -231,6 +231,8 @@ test("a response far beyond the outbound limit to a window that is not reading l
 });
 
 /** A session file of a thread that read `count` screenshots of `bytes` bytes each, inline as pi writes them. */
+const PREVIEW = Buffer.from("nested preview bytes").toString("base64");
+
 function sessionWithImages(cwd: string, count: number, bytes: number): { transcript: string; images: string[] } {
   const timestamp = "2026-01-01T00:00:00.000Z";
   const images = Array.from({ length: count }, (_, index) => Buffer.alloc(bytes, index + 1).toString("base64"));
@@ -250,7 +252,12 @@ function sessionWithImages(cwd: string, count: number, bytes: number): { transcr
         isError: false,
         content: [
           { type: "text", text: "Read image file [image/png]" },
-          { type: "image", mimeType: "image/png", data },
+          {
+            type: "image",
+            mimeType: "image/png",
+            data,
+            ...(index === 0 && { preview: { type: "image", mimeType: "image/png", data: PREVIEW } }),
+          },
         ],
         timestamp: 3,
       },
@@ -314,7 +321,7 @@ test("a thread whose session holds tens of megabytes of images reaches a slow wi
   const { transcript, images } = sessionWithImages("/", 12, 2_500_000);
   writeFileSync(file, transcript);
 
-  const test = await started({}, first);
+  const test = await started({ model: { provider: "fake", id: "resume-history" } }, first);
   const window = await SlowWindow.open(test);
   window.pause();
   window.request("thread", "subscribe", { topic: threadTopic(thread.id) });
@@ -326,7 +333,13 @@ test("a thread whose session holds tens of megabytes of images reaches a slow wi
   const text = JSON.stringify(snapshot.result);
   expect(text.length).toBeLessThan(64 * 1024);
   const urls = [...text.matchAll(/"url":"([^"]+)"/g)].map((match) => match[1] ?? "");
-  expect(urls).toHaveLength(images.length);
+  expect(urls).toHaveLength(images.length + 1);
+  expect(text).not.toContain(PREVIEW);
+  window.request("state", "thread.state", { threadId: thread.id });
+  const state = await window.response("state");
+  expect(state.ok).toBe(true);
+  expect(JSON.stringify(state.result)).toContain(urls[0] ?? "missing URL");
+  expect(JSON.stringify(state.result)).not.toContain(PREVIEW);
   expect(text).not.toContain(images[0]?.slice(0, 64) ?? "");
   window.close();
 
@@ -336,22 +349,27 @@ test("a thread whose session holds tens of megabytes of images reaches a slow wi
     legacy.request("thread", "subscribe", { topic: threadTopic(thread.id) });
     const old = await legacy.response("thread");
     expect(JSON.stringify(old.result).includes(images[0] ?? "")).toBe(true);
+    legacy.request("state", "thread.state", { threadId: thread.id });
+    const oldState = await legacy.response("state");
+    expect(oldState.ok).toBe(true);
+    const oldStateText = JSON.stringify(oldState.result);
+    expect(oldStateText.includes(PREVIEW)).toBe(true);
+    expect(oldStateText.includes(urls[0] ?? "missing URL")).toBe(false);
   } finally {
     legacy.close();
   }
 
   // Each image loads from its URL, named by the hash of its type and data.
   const base = new URL(test.daemon.url.replace(/^ws/, "http"));
-  const [url = "", second = ""] = urls;
+  const url = urls.find((candidate) => candidate.endsWith(imageKey("image/png", images[0] ?? ""))) ?? "";
+  const second = urls.find((candidate) => candidate.endsWith(imageKey("image/png", PREVIEW))) ?? "";
   expect(url).toEndWith(`/${thread.id}/${imageKey("image/png", images[0] ?? "")}`);
   const response = await fetch(new URL(url, base));
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("image/png");
   expect(response.headers.get("cache-control")).toContain("immutable");
   expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from(images[0] ?? "", "base64"));
-  expect(Buffer.from(await (await fetch(new URL(second, base))).arrayBuffer())).toEqual(
-    Buffer.from(images[1] ?? "", "base64"),
-  );
+  expect(Buffer.from(await (await fetch(new URL(second, base))).arrayBuffer())).toEqual(Buffer.from(PREVIEW, "base64"));
   const unknown = await fetch(new URL(`${url.slice(0, url.lastIndexOf("/"))}/${"0".repeat(64)}`, base));
   expect(unknown.status).toBe(404);
   const otherThread = await fetch(new URL(url.replace(thread.id, "nothread"), base));

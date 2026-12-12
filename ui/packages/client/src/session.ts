@@ -148,8 +148,6 @@ type Pending =
   | { kind: "hello" }
   | { kind: "call"; call: Call }
   | { kind: "subscribe"; topic: Topic }
-  /** A `subscribe.pending` asking whether the subscribe `id` of `topic` is still being prepared (PRT-631). */
-  | { kind: "probe"; topic: Topic; id: string }
   | { kind: "unsubscribe" }
   | { kind: "watch" };
 
@@ -167,28 +165,13 @@ class Link {
   readonly subscribing = new Map<Topic, string>();
   /** Cancels the next probe of each topic's pending subscribe (PRT-631). */
   readonly probes = new Map<Topic, () => void>();
-  /** The request id of each topic's latest probe, while it is unanswered. */
-  readonly probing = new Map<Topic, string>();
-
-  /** Stops waiting for `topic`'s subscribe answer. */
+  /** Stops waiting for `topic`'s subscribe answer and cancels future probes. */
   settle(topic: Topic): void {
+    const request = this.subscribing.get(topic);
+    if (request !== undefined) this.pending.delete(request);
     this.subscribing.delete(topic);
     this.probes.get(topic)?.();
     this.probes.delete(topic);
-    this.#forgetProbe(topic);
-  }
-
-  /** Stops waiting for `topic`'s latest probe: a probe whose answer never comes keeps no entry. */
-  #forgetProbe(topic: Topic): void {
-    const probe = this.probing.get(topic);
-    if (probe !== undefined) this.pending.delete(probe);
-    this.probing.delete(topic);
-  }
-
-  /** Records `topic`'s new probe `id`, forgetting the one before. */
-  probed(topic: Topic, id: string): void {
-    this.#forgetProbe(topic);
-    this.probing.set(topic, id);
   }
 }
 
@@ -251,7 +234,7 @@ export class Client {
     this.#connector = options.connector;
     this.#timer = options.timer ?? systemTimer;
     this.#backoff = options.backoff ?? DEFAULT_BACKOFF;
-    this.#hello = { token: options.token, protocol: PROTOCOL_VERSION, client: options.client };
+    this.#hello = { token: options.token, protocol: PROTOCOL_VERSION, client: options.client, imageUrls: true };
     this.#done = new Promise((resolve) => {
       this.#finish = resolve;
     });
@@ -464,7 +447,7 @@ export class Client {
     link.transport?.close();
     for (const topic of [...link.probes.keys()]) link.settle(topic);
     for (const pending of link.pending.values()) {
-      if (pending.kind === "call") {
+      if (pending?.kind === "call") {
         pending.call.reject(new CallError({ kind: "connection_lost" }));
       }
     }
@@ -509,19 +492,19 @@ export class Client {
    * Sends a request; its response is routed by `pending`. Returns the request id. Throws a {@link TransportError}
    * when the frame was not delivered: a call then goes back to the queue for the next connection.
    */
-  #send(link: Link, method: MethodName, params: unknown, pending: Pending): string {
-    const id = `c${link.nextId}`;
+  #send(link: Link, method: MethodName, params: unknown, pending?: Pending, probeOf?: string): string {
+    const id = probeOf === undefined ? `c${link.nextId}` : `probe/${probeOf}/${link.nextId}`;
     link.nextId += 1;
     let text: string;
     try {
       text = JSON.stringify({ type: "request", id, method, params });
     } catch (error) {
-      if (pending.kind === "call") {
+      if (pending?.kind === "call") {
         pending.call.reject(new CallError({ kind: "codec", message: String(error) }));
       }
       return id;
     }
-    link.pending.set(id, pending);
+    if (pending !== undefined) link.pending.set(id, pending);
     try {
       if (link.transport === undefined) {
         throw new TransportError("not connected");
@@ -529,7 +512,7 @@ export class Client {
       link.transport.send(text);
     } catch (error) {
       link.pending.delete(id);
-      if (pending.kind === "call") {
+      if (pending?.kind === "call") {
         this.#queued.push(pending.call);
       }
       throw transportError(error);
@@ -546,9 +529,6 @@ export class Client {
     const params = this.#model.subscribeParams(topic);
     if (params !== undefined) {
       const sent = this.#unwatched.has(topic) ? { ...params, watch: false } : params;
-      const superseded = link.subscribing.get(topic);
-      // A request sent again is never answered: nothing waits for it.
-      if (superseded !== undefined) link.pending.delete(superseded);
       link.settle(topic);
       const id = this.#send(link, "subscribe", sent, { kind: "subscribe", topic });
       link.subscribing.set(topic, id);
@@ -564,8 +544,7 @@ export class Client {
         this.#onLink(link, () => {
           link.probes.delete(topic);
           if (link.subscribing.get(topic) === id) {
-            const probe = this.#send(link, "subscribe.pending", { request: id }, { kind: "probe", topic, id });
-            link.probed(topic, probe);
+            this.#send(link, "subscribe.pending", { request: id }, undefined, id);
             // The next probe goes whether this one is answered or not.
             this.#scheduleProbe(link, topic, id);
           }
@@ -573,17 +552,6 @@ export class Client {
         }),
       ),
     );
-  }
-
-  /** The answer to a probe of the subscribe `id` (PRT-631), while that subscribe is still unanswered. */
-  #onProbed(link: Link, topic: Topic, id: string, response: Response): void {
-    if (link.subscribing.get(topic) !== id) {
-      return;
-    }
-    if (response.ok && isObject(response.result) && response.result.pending === false) {
-      // The daemon wrote the subscribe's answer before this one, and it never came.
-      this.#subscribe(link, topic);
-    }
   }
 
   /** Asks for a snapshot of `topic` (PRT-023), unless a subscribe request is already in flight: its answer starts a
@@ -691,8 +659,6 @@ export class Client {
             this.#model.failTopic(pending.topic, { code: "internal", message: `invalid subscribe answer: ${error}` });
           }
           break;
-        case "probe":
-          break;
         case "unsubscribe":
         case "watch":
         case undefined:
@@ -706,6 +672,19 @@ export class Client {
   #onResponse(link: Link, response: Response): Outcome | undefined {
     const pending = link.pending.get(response.id);
     if (pending === undefined) {
+      // Probe IDs encode the subscribe generation, so even late answers can be used without retaining probe IDs.
+      const request = /^probe\/(c\d+)\/\d+$/.exec(response.id)?.[1];
+      const subscribe = request === undefined ? undefined : link.pending.get(request);
+      if (
+        subscribe?.kind === "subscribe" &&
+        link.subscribing.get(subscribe.topic) === request &&
+        response.ok &&
+        isObject(response.result) &&
+        response.result.pending === false &&
+        this.#model.resync(subscribe.topic)
+      ) {
+        this.#subscribe(link, subscribe.topic);
+      }
       return undefined;
     }
     link.pending.delete(response.id);
@@ -724,12 +703,6 @@ export class Client {
           link.settle(pending.topic);
           this.#onSubscribed(link, pending.topic, response);
         }
-        return undefined;
-      case "probe":
-        if (link.probing.get(pending.topic) === response.id) {
-          link.probing.delete(pending.topic);
-        }
-        this.#onProbed(link, pending.topic, pending.id, response);
         return undefined;
       case "unsubscribe":
       case "watch":

@@ -700,6 +700,8 @@ export type ForkParams = {
 
 /** `system.hello`: first frame of every connection (PRT-001). */
 export type HelloParams = {
+  /** Accept image URLs instead of inline data in thread topics (DMN-1697). */
+  imageUrls?: boolean;
   /** Client name, recorded as provenance, e.g. `omfp/web`. */
   client: string;
   /** Protocol version the client speaks (PRT-004). */

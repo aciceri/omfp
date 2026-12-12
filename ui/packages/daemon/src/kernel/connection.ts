@@ -63,6 +63,7 @@ export interface ConnectionContext {
   outboundLimitBytes: number;
   /** What a socket may buffer before the daemon writes another frame to it, else it closes it (PRT-630). */
   bufferLimitBytes: number;
+  inlineImages?(topic: string): ((key: string, value: unknown) => unknown) | undefined;
   /** Counts a subscription to `topic` while it lasts when the topic is a thread's (PRT-025); `undefined` otherwise. */
   watch(topic: string, watching: boolean): ThreadWatch | undefined;
 }
@@ -92,6 +93,7 @@ export class Connection implements WindowLink {
   readonly number: number;
   /** The `system.hello` client name, once authenticated. */
   #client: string | undefined;
+  #imageUrls = false;
   #helloTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
   /** Live subscriptions by topic. */
@@ -209,6 +211,7 @@ export class Connection implements WindowLink {
       const params = new Params(request.method, request.params);
       token = params.string("token");
       client = params.string("client");
+      this.#imageUrls = params.optionalBoolean("imageUrls") ?? false;
       const version = params.raw("protocol");
       if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) throw new Error();
       protocol = version;
@@ -272,14 +275,21 @@ export class Connection implements WindowLink {
       this.#drop(topic);
       const subscription = source.subscribe(position, (frame) => this.#event(topic, frame));
       this.#subscriptions.set(topic, { close: subscription.close, watch: this.context.watch(topic, watching) });
-      this.#write(this.#responseText(id, { result: subscription.result }), true);
-      // Only a replay to send must fit: a snapshot, whatever its size, is a response and stays a live subscription.
-      const replaySize = subscription.replay.reduce((size, frame) => size + wireSize(Buffer.byteLength(frame)), 0);
+      this.#write(this.#responseText(id, { result: subscription.result }, this.#inlineImages(topic)), true);
+      // Check the whole replay before writing it, without expanding an unbounded legacy image replay in memory.
+      const replay: string[] = [];
+      let replaySize = 0;
+      for (const frame of subscription.replay) {
+        const outgoing = this.#inlineFrame(topic, frame);
+        replaySize += wireSize(Buffer.byteLength(outgoing));
+        if (replaySize > this.context.outboundLimitBytes) break;
+        replay.push(outgoing);
+      }
       if (subscription.replay.length > 0 && !this.#fits(replaySize)) {
         this.#resync(topic);
         return;
       }
-      for (const frame of subscription.replay) this.#write(frame, false);
+      for (const frame of replay) this.#write(frame, false);
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
     } finally {
@@ -301,7 +311,17 @@ export class Connection implements WindowLink {
   }
 
   /** Sends a live event of `topic`, or drops the topic when the frame does not fit. */
+  #inlineImages(topic: string): ((key: string, value: unknown) => unknown) | undefined {
+    return this.#imageUrls ? undefined : this.context.inlineImages?.(topic);
+  }
+
+  #inlineFrame(topic: string, frame: string): string {
+    const inline = frame.includes("/images/") ? this.#inlineImages(topic) : undefined;
+    return inline === undefined ? frame : JSON.stringify(JSON.parse(frame), inline);
+  }
+
   #event(topic: string, frame: string): void {
+    frame = this.#inlineFrame(topic, frame);
     if (this.#fits(frame)) this.#write(frame, false);
     else this.#resync(topic);
   }
@@ -397,12 +417,16 @@ export class Connection implements WindowLink {
     this.#write(this.#responseText(id, outcome), true);
   }
 
-  #responseText(id: string, outcome: { result: unknown } | { error: ErrorBody }): string {
+  #responseText(
+    id: string,
+    outcome: { result: unknown } | { error: ErrorBody },
+    inline?: (key: string, value: unknown) => unknown,
+  ): string {
     const response: Response =
       "error" in outcome
         ? { type: "response", id, ok: false, error: outcome.error }
         : { type: "response", id, ok: true, result: outcome.result };
-    return JSON.stringify(response);
+    return JSON.stringify(response, inline);
   }
 
   #close(code: number, reason: string): void {

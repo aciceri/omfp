@@ -299,6 +299,11 @@ export class ThreadRuntime {
     return this.#images.get(hash);
   }
 
+  /** Restores inline image blocks when serializing for legacy consumers. */
+  inlineImage(key: string, value: unknown): unknown {
+    return this.#images.inline(key, value);
+  }
+
   /** Applies one event to the thread's topic, its images by reference (DMN-1697); listeners get it as it came. */
   push(event: ThreadEvent): void {
     this.#log.push(this.#images.externalize(event));

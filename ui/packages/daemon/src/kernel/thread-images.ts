@@ -46,6 +46,18 @@ export class ThreadImages {
     return this.#images.size;
   }
 
+  /** JSON replacer for clients that still need inline images. */
+  inline(_key: string, value: unknown): unknown {
+    if (typeof value !== "object" || value === null) return value;
+    const block = value as Record<string, unknown>;
+    const prefix = `${this.base}/`;
+    if (block.type !== "image" || typeof block.url !== "string" || !block.url.startsWith(prefix)) return value;
+    const image = this.get(block.url.slice(prefix.length));
+    if (image === undefined) return value;
+    const { url: _url, ...rest } = block;
+    return { ...rest, data: image.data };
+  }
+
   /** Whether enough images came since the last sweep to `retain` again. */
   get due(): boolean {
     return this.#images.size > this.#sweepAt;
@@ -135,9 +147,9 @@ export function imageKey(mimeType: string | undefined, data: string): string {
 }
 
 /** Standard base64, padded or not; whitespace and anything else (a `blob:sha256:` reference) is not. */
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}(?![\s\S])/;
 
 /** Whether `data` is base64 bytes. */
 function isBase64(data: string): boolean {
-  return data.length % 4 !== 1 && BASE64.test(data);
+  return (data.endsWith("=") ? data.length % 4 === 0 : data.length % 4 !== 1) && BASE64.test(data);
 }

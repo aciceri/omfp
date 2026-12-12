@@ -13,6 +13,8 @@ function socket(cdp: CdpSocketData | undefined) {
     sent,
     closed,
     gone: gone.promise,
+    buffered: 0,
+    getBufferedAmount: () => fake.buffered,
     send: (text: string) => sent.push(text),
     close: (code?: number, reason?: string) => {
       closed.push({ code, reason });
@@ -99,4 +101,19 @@ test("a shell gives back its permit once its token checked out or it went, and i
   expect(released).toBe(3);
   close(silent);
   expect(released).toBe(4);
+});
+
+// spec: DMN-1236
+test("a backed-up relay peer is closed in either direction instead of buffering more", () => {
+  const { shell, client, send } = relay({ bufferLimitBytes: 16 });
+  const desktop = shell();
+  const agent = client();
+  agent.buffered = 17;
+  send(desktop, { client: 1, message: "result" });
+  expect(agent.closed[0]?.code).toBe(1013);
+  expect(agent.sent).toEqual([]);
+  desktop.buffered = 17;
+  send(agent, { id: 1 });
+  expect(desktop.closed[0]?.code).toBe(1013);
+  expect(desktop.sent).toHaveLength(1);
 });

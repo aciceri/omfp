@@ -105,7 +105,7 @@ describe("session", () => {
         type: "request",
         id: frames[0]?.id,
         method: "system.hello",
-        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1" },
+        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true },
       },
     ]);
     expect(rig.status).toEqual({ kind: "connecting" });
@@ -263,12 +263,13 @@ describe("session", () => {
     expect(lost?.method).toBe("subscribe.pending");
     rig.timer.advance(SUBSCRIBE_PROBE_MS);
     const [answered] = server.frames();
+    // The older probe arrives after the next interval. It is still conclusive for this generation.
     server.respond(lost?.id, { pending: false });
-    expect(server.frames()).toEqual([]);
-    // Answered by the daemon, yet never received: subscribed again.
+    // Multiple answers for the same generation trigger only one replacement.
     server.respond(answered?.id, { pending: false });
     const [resubscribe] = server.frames();
     expect(resubscribe).toMatchObject({ method: "subscribe", params: { topic: THREAD_TOPIC } });
+    expect(server.frames()).toEqual([]);
     // The lost request's answer is no longer awaited.
     server.respond(first.id, snapshot("e1", 3, emptyThreadState()));
     expect(sync(rig, THREAD_TOPIC)).toEqual({ kind: "subscribing" });

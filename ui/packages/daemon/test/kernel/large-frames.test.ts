@@ -63,7 +63,7 @@ class SlowWindow {
   }
 
   /** Opens the socket, upgrades it and completes `system.hello`. */
-  static async open(test: TestDaemon): Promise<SlowWindow> {
+  static async open(test: TestDaemon, imageUrls = true): Promise<SlowWindow> {
     const url = new URL(test.daemon.url);
     const socket = connect(Number(url.port), url.hostname);
     await within("the TCP connection", new Promise<void>((resolve) => socket.once("connect", () => resolve())));
@@ -96,7 +96,12 @@ class SlowWindow {
     );
     expect(head.toString("latin1")).toStartWith("HTTP/1.1 101");
     const window = new SlowWindow(socket);
-    window.request("hello", "system.hello", { token: test.daemon.token, protocol: PROTOCOL_VERSION, client: "slow" });
+    window.request("hello", "system.hello", {
+      token: test.daemon.token,
+      protocol: PROTOCOL_VERSION,
+      client: "slow",
+      ...(imageUrls ? { imageUrls } : {}),
+    });
     await window.response("hello");
     return window;
   }
@@ -324,6 +329,16 @@ test("a thread whose session holds tens of megabytes of images reaches a slow wi
   expect(urls).toHaveLength(images.length);
   expect(text).not.toContain(images[0]?.slice(0, 64) ?? "");
   window.close();
+
+  // A v1 window already open before an upgrade does not advertise URLs and still sees bytes.
+  const legacy = await SlowWindow.open(test, false);
+  try {
+    legacy.request("thread", "subscribe", { topic: threadTopic(thread.id) });
+    const old = await legacy.response("thread");
+    expect(JSON.stringify(old.result).includes(images[0] ?? "")).toBe(true);
+  } finally {
+    legacy.close();
+  }
 
   // Each image loads from its URL, named by the hash of its type and data.
   const base = new URL(test.daemon.url.replace(/^ws/, "http"));

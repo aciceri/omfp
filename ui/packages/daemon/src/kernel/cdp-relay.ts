@@ -41,6 +41,7 @@ type Socket = ServerWebSocket<{ cdp?: CdpSocketData }>;
 export interface CdpRelayOptions {
   releasePermit?: () => void;
   tokenTimeoutMs?: number;
+  bufferLimitBytes?: number;
 }
 
 export class CdpRelay {
@@ -49,6 +50,8 @@ export class CdpRelay {
   readonly #tokenMatches: (candidate: string) => boolean;
   readonly #releasePermit: () => void;
   readonly #tokenTimeoutMs: number;
+  readonly #bufferLimitBytes: number;
+  readonly #closing = new WeakSet<Socket>();
   /** The authenticated shells, latest last. */
   readonly #shells: Socket[] = [];
   readonly #clients = new Map<number, Socket>();
@@ -58,6 +61,7 @@ export class CdpRelay {
     this.#tokenMatches = tokenMatches;
     this.#releasePermit = options.releasePermit ?? (() => {});
     this.#tokenTimeoutMs = options.tokenTimeoutMs ?? HELLO_TIMEOUT_MS;
+    this.#bufferLimitBytes = options.bufferLimitBytes ?? 16 * 1024 * 1024;
   }
 
   /** What an upgrade request to `/api/cdp` connects as; `undefined` refuses it. */
@@ -82,14 +86,14 @@ export class CdpRelay {
       return;
     }
     this.#clients.set(data.client, socket);
-    shell.send(JSON.stringify({ client: data.client, open: true }));
+    this.#send(shell, JSON.stringify({ client: data.client, open: true }));
   }
 
   message(socket: Socket, message: string | Buffer): void {
     const data = socket.data.cdp;
     const text = typeof message === "string" ? message : message.toString("utf8");
     if (data?.cdp === "client") {
-      this.#shells.at(-1)?.send(JSON.stringify({ client: data.client, message: text }));
+      this.#send(this.#shells.at(-1), JSON.stringify({ client: data.client, message: text }));
       return;
     }
     if (data?.cdp !== "shell") return;
@@ -116,14 +120,14 @@ export class CdpRelay {
     const client = typeof frame?.client === "number" ? this.#clients.get(frame.client) : undefined;
     if (client === undefined) return;
     if (frame?.close === true) client.close(1000, "closed by the desktop");
-    else if (typeof frame?.message === "string") client.send(frame.message);
+    else if (typeof frame?.message === "string") this.#send(client, frame.message);
   }
 
   close(socket: Socket): void {
     const data = socket.data.cdp;
     if (data?.cdp === "client") {
       if (this.#clients.delete(data.client)) {
-        this.#shells.at(-1)?.send(JSON.stringify({ client: data.client, closed: true }));
+        this.#send(this.#shells.at(-1), JSON.stringify({ client: data.client, closed: true }));
       }
       return;
     }
@@ -137,6 +141,15 @@ export class CdpRelay {
   }
 
   /** Gives back a shell's permit and ends its deadline, once. */
+  /** Bound both relay directions independently of Bun's shared WebSocket limit (DMN-1236). */
+  #send(socket: Socket | undefined, text: string): void {
+    if (socket === undefined || this.#closing.has(socket)) return;
+    if (socket.getBufferedAmount() > this.#bufferLimitBytes || socket.send(text) === 0) {
+      this.#closing.add(socket);
+      socket.close(CLOSE_TRY_AGAIN, "the relay peer reads too slowly");
+    }
+  }
+
   #settle(data: Extract<CdpSocketData, { cdp: "shell" }>): void {
     clearTimeout(data.timer);
     if (!data.pending) return;
@@ -150,7 +163,7 @@ export class CdpRelay {
    */
   #dropClients(reason: string, former?: Socket): void {
     for (const [number, client] of this.#clients) {
-      former?.send(JSON.stringify({ client: number, closed: true }));
+      this.#send(former, JSON.stringify({ client: number, closed: true }));
       client.close(CLOSE_TRY_AGAIN, reason);
     }
     this.#clients.clear();

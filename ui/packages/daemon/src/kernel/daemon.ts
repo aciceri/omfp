@@ -206,6 +206,10 @@ function serve(
     },
     outboundLimitBytes: options.outboundLimitBytes ?? OUTBOUND_LIMIT_BYTES,
     bufferLimitBytes: options.bufferLimitBytes ?? BUFFER_LIMIT_BYTES,
+    inlineImages: (topic) => {
+      const thread = topic.startsWith("thread/") ? kernel.threads.get(topic.slice("thread/".length)) : undefined;
+      return thread?.inlineImage.bind(thread);
+    },
     watch: (topic, watching) =>
       topic.startsWith("thread/") ? kernel.threads.get(topic.slice("thread/".length))?.watch(watching) : undefined,
   };

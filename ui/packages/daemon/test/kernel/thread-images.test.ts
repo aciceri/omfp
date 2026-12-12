@@ -65,7 +65,7 @@ test("an event without images is the same object; a legacy reference or malforme
   } as ThreadEvent;
   expect(images.externalize(legacy)).toBe(legacy);
   // Nor is what is not base64, with or without a colon.
-  for (const data of ["%%%", "abc de", "a", ""]) {
+  for (const data of ["%%%", "abc de", "a", "a==", "abc==", "abc\n", ""]) {
     const malformed = { kind: "pi", event: { type: "message_end", message: message(data) } } as ThreadEvent;
     expect(images.externalize(malformed)).toBe(malformed);
   }

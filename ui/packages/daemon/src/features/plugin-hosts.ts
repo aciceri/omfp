@@ -109,7 +109,10 @@ export function install(k: KernelContext): void {
       if (left > 0) counts.set(thread.id, left);
       else counts.delete(thread.id);
     });
-    return { state: thread.state, summary: thread.summary() };
+    return {
+      state: JSON.parse(JSON.stringify(thread.state, thread.inlineImage.bind(thread))),
+      summary: thread.summary(),
+    };
   });
 
   k.hosts.handle(KernelMethodsForHosts.unfollow, (from, raw) => {

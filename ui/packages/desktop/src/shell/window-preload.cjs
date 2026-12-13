@@ -417,7 +417,25 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShor
       send(json);
     }
   }
+  // A kept view can be hidden without detaching its guest. Exit the embedder's HTML fullscreen so Electron
+  // exits the guest too and restores the native window's previous mode (UI-1614).
+  let exitingFullscreen = false;
+  function exitHiddenFullscreen() {
+    const webview = document.fullscreenElement;
+    const element = webview?.parentElement;
+    if (exitingFullscreen || element == null || slots.get(element.dataset.omfpWebView)?.webview !== webview) return;
+    if (element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return;
+    exitingFullscreen = true;
+    document
+      .exitFullscreen()
+      .catch(() => {})
+      .finally(() => {
+        exitingFullscreen = false;
+      });
+  }
+
   function report() {
+    exitHiddenFullscreen();
     publishViews();
     requestAnimationFrame(report);
   }

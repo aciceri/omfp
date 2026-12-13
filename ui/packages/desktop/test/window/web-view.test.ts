@@ -502,6 +502,150 @@ test("a native shortcut reaches only the owning widget while a cross-origin chil
   }
 });
 
+// spec: UI-1610
+test("pinch magnifies around the pointer without reflow, and scrolling pans the magnified web view", async () => {
+  const page = await guest();
+  // The CDP touchpad pinch begins at the window origin, regardless of its update coordinates.
+  const style = await window.evaluate<string>(`(() => {
+    const slot = document.querySelector("webview").closest("[data-omfp-web-view]");
+    const style = slot.style.cssText;
+    slot.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647";
+    return style;
+  })()`);
+  const x = 120;
+  const y = 100;
+  const point = { x, y };
+  const pinch = (scaleFactor: number) =>
+    window.send("Input.synthesizePinchGesture", { ...point, scaleFactor, gestureSourceType: "mouse" });
+  const wheel = (deltaY: number, modifiers = 0) =>
+    window.send("Input.dispatchMouseEvent", { ...point, type: "mouseWheel", modifiers, deltaY, deltaX: 0 });
+  const readBox = () =>
+    window.evaluate<{ x: number; y: number; width: number }>(`(() => {
+      const {x, y, width} = document.querySelector("webview").getBoundingClientRect();
+      return {x, y, width};
+    })()`);
+  const layout = () => page.evaluate("[innerWidth, innerHeight, devicePixelRatio, scrollX, scrollY]");
+  try {
+    await until("the guest filled the test window", () =>
+      page.evaluate<boolean>("innerWidth > 200 && innerHeight > 200"),
+    );
+    const initial = await readBox();
+    const before = await layout();
+    const desktop = await window.evaluate("[devicePixelRatio, visualViewport.scale]");
+
+    await pinch(2);
+    let lastWidth = initial.width;
+    const enlarged = await until(
+      "the guest magnified",
+      async () => {
+        const box = await readBox();
+        // The last pinch delta can still be in the guest-to-embedder IPC queue.
+        const stable = box.width === lastWidth;
+        lastWidth = box.width;
+        return stable && box.width > initial.width * 1.5 && box;
+      },
+      5_000,
+    );
+    const scale = enlarged.width / initial.width;
+    expect((x - enlarged.x) / scale).toBeCloseTo(x - initial.x, 0);
+    expect((y - enlarged.y) / scale).toBeCloseTo(y - initial.y, 0);
+    expect(await layout()).toEqual(before);
+    expect(await window.evaluate("[devicePixelRatio, visualViewport.scale]")).toEqual(desktop);
+
+    await wheel(80);
+    const panned = await until(
+      "two-finger scroll panned the magnified surface",
+      async () => {
+        const box = await readBox();
+        return box.y < enlarged.y && box;
+      },
+      5_000,
+    );
+    expect(panned.width).toBe(enlarged.width);
+    expect(await layout()).toEqual(before);
+
+    await page.evaluate(`window.addEventListener("pointermove", (event) => {
+      window.__zoomHit = [event.clientX, event.clientY];
+    })`);
+    // The style changes before Chromium publishes the corresponding compositor hit-test data.
+    await until(
+      "the magnified guest received the pointer at the panned coordinates",
+      async () => {
+        await window.send("Input.dispatchMouseEvent", { ...point, type: "mouseMoved" });
+        const hit = await page.evaluate<[number, number] | undefined>("window.__zoomHit");
+        return (
+          hit !== undefined &&
+          Math.abs(hit[0] - (x - panned.x) / scale) < 2 &&
+          Math.abs(hit[1] - (y - panned.y) / scale) < 2
+        );
+      },
+      5_000,
+    );
+    await window.evaluate(`document.querySelector("webview").closest("[data-omfp-web-view]").addEventListener(
+      "omfp-web-view-menu", (event) => {
+        window.__zoomMenu = [event.detail.x, event.detail.y];
+        event.stopImmediatePropagation();
+      }, { capture: true, once: true });`);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await window.send("Input.dispatchMouseEvent", { ...point, type, button: "right", clickCount: 1 });
+    }
+    const menu = await until(
+      "the guest reported a context menu",
+      () => window.evaluate<[number, number]>("window.__zoomMenu"),
+      5_000,
+    );
+    expect(Math.abs(menu[0] - x)).toBeLessThanOrEqual(3);
+    expect(Math.abs(menu[1] - y)).toBeLessThanOrEqual(3);
+
+    await pinch(0.25);
+    await until(
+      "the guest returned to its original scale",
+      async () => (await readBox()).width === initial.width,
+      5_000,
+    );
+    expect(await readBox()).toEqual(initial);
+    await wheel(-100, 2);
+    const stepped = await until(
+      "Ctrl+wheel magnified by one step",
+      async () => {
+        const box = await readBox();
+        return box.width > initial.width && box;
+      },
+      5_000,
+    );
+    expect(stepped.width).toBeLessThanOrEqual(initial.width * 1.21);
+    expect(await layout()).toEqual(before);
+
+    await page.evaluate(`document.getElementById("video").requestFullscreen()`, true);
+    await until("the guest entered fullscreen", nativeFullscreen, 5_000);
+    await page.evaluate(`window.addEventListener("wheel", (event) => {
+      if (event.isTrusted && event.deltaY) window.__zoomFullscreenWheel = { prevented: event.defaultPrevented };
+    })`);
+    await page.send("Input.dispatchMouseEvent", { ...point, type: "mouseWheel", deltaY: 40, deltaX: 0 });
+    expect(
+      await until(
+        "the fullscreen page received a wheel event",
+        () => page.evaluate<{ prevented: boolean } | undefined>("window.__zoomFullscreenWheel"),
+        5_000,
+      ),
+    ).toEqual({ prevented: false });
+    await page.evaluate("document.exitFullscreen()");
+    await until("the guest left fullscreen", async () => !(await nativeFullscreen()), 5_000);
+  } finally {
+    await page.evaluate("document.fullscreenElement && document.exitFullscreen()").catch(() => {});
+    if (await nativeFullscreen()) await nativeWindow("setFullScreen(false)");
+    page.close();
+    await window.evaluate(`(() => {
+      const view = document.querySelector("webview");
+      view.closest("[data-omfp-web-view]").style.cssText = ${JSON.stringify(style)};
+      return new Promise((done) => {
+        view.addEventListener("did-finish-load", () => done(true), { once: true });
+        view.reload();
+      });
+    })()`);
+  }
+}, 30_000);
+
 // spec: UI-1231, UI-1232
 test("the window's title follows its thread's, and the window reports it to the daemon", async () => {
   const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
@@ -572,7 +716,7 @@ test("the widget follows the page's navigations and loads, and moves it back and
   );
 }, 60_000);
 
-// spec: UI-696, UI-698, UI-1611
+// spec: UI-696, UI-698, UI-1610, UI-1611
 test("new windows go to the widget, and a popup keeps its opener in a view the widget adopts", async () => {
   const page = await guest();
   await page.evaluate(`document.getElementById("blank").click()`, true);
@@ -599,6 +743,13 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   await keypress(popup, "l", 2);
   expect(await logged("popup-shortcut", undefined, markShortcut)).toBe("popup-address");
   expect((await log()).slice(markShortcut).some((entry) => entry.kind === "shortcut")).toBe(false);
+  await until("the popup has room for a pinch", () => popup.evaluate<boolean>("innerWidth > 20 && innerHeight > 20"));
+  const desktop = await window.evaluate("[devicePixelRatio, visualViewport.scale]");
+  const layout = await popup.evaluate("[innerWidth, innerHeight, devicePixelRatio]");
+  await popup.send("Input.synthesizePinchGesture", { x: 20, y: 20, scaleFactor: 2, gestureSourceType: "mouse" });
+  await until("the popup zoomed in", () => popup.evaluate<boolean>("visualViewport.scale > 1"));
+  expect(await window.evaluate("[devicePixelRatio, visualViewport.scale]")).toEqual(desktop);
+  expect(await popup.evaluate("[innerWidth, innerHeight, devicePixelRatio]")).toEqual(layout);
   // The opener closes it: the adopting `WebView` hears it.
   await page.evaluate("window.popped.close()");
   await logged("popup-close");

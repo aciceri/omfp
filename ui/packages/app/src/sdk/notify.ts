@@ -14,7 +14,7 @@
 
 import type { Urgency } from "@omfp/protocol";
 import { useCallback } from "react";
-import { viewAppMode, viewAppPath } from "../../index-html.ts";
+import { viewAppMode } from "../../index-html.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
 import { type WindowStore, windowKey } from "./window-store.ts";
 
@@ -108,8 +108,7 @@ export function leadsElsewhere(url: string, here: string): boolean {
   const current = new URL(here);
   return (
     path(target) !== path(current) ||
-    (viewAppPath(current.pathname) !== undefined &&
-      (viewAppMode(target.searchParams) === "standalone") !== (viewAppMode(current.searchParams) === "standalone"))
+    (viewAppMode(target.searchParams) === "standalone") !== (viewAppMode(current.searchParams) === "standalone")
   );
 }
 

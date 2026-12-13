@@ -319,44 +319,76 @@ describe("browser startup layout", () => {
     await waitFor(() => expect(urls).toEqual([`${alias}/w1/module/v1/index.tsx`, `${base}/w1/module/v2/index.tsx`]));
   });
 
-  // spec: UI-1704
-  test("a standalone app reloads its tabs without replacing the root's conversational preferences", () => {
+  // spec: UI-1703
+  test("a standalone app resolves a reused workspace name and remembers its new id on reload", () => {
     const storage = localStorage();
-    const root = {
-      "omfp.lastPlace": '{"thread":"t1"}',
-      "omfp.viewChoices": '{"threads":[{"threadId":"t1","viewId":"chat"}]}',
-      "omfp.tabChoices": '{"threads":[],"drafts":{}}',
-      "omfp.hiddenTabs": "{}",
-      "omfp.openFiles": "{}",
-    };
-    for (const [key, value] of Object.entries(root)) storage.setItem(key, value);
-    const app = { workspace: "w1", view: "web", standalone: true as const };
-    const hidden = { "w1/web": [{ keys: ["header"], title: "Header", widgets: ["omfp:header"], node: "omfp:header" }] };
-    const files = { w1: { tabs: [{ path: "notes.md", seq: 0 }], widgets: [] } };
-    for (const fresh of [true, false]) {
-      const base = testHost(undefined, { storage, browserStartup: { app } });
-      openApp(base.host, app);
-      renderWithHost(<Frame registry={registry} />, base);
-      base.client.connected();
-      base.client.index({ workspaces: [workspace("w1")] });
-      base.client.views("w1", { manifest: MANIFEST });
-      base.flush();
+    const app = { workspace: "Home", view: "web", standalone: true as const };
+    for (const [id, cached] of [
+      ["old", undefined],
+      ["new", "old"],
+      ["new", "new"],
+    ] as const) {
+      const test = testHost(undefined, { storage, browserStartup: { app } });
+      expect(test.host.launchCache?.workspace("Home")).toBe(cached);
+      openApp(test.host, app);
+      renderWithHost(<Frame registry={registry} />, test);
+      test.client.connected();
+      test.client.index({ workspaces: [{ ...workspace(id), name: "Home" }] });
+      test.client.views(id, { manifest: MANIFEST });
+      test.flush();
       expect(shownView()).toEqual(["web"]);
-      expect(chosenTabOf(base.host, "web", "main")).toBe(fresh ? undefined : "saved-tab");
-      expect(base.host.window.get(HIDDEN_TABS)).toEqual(fresh ? {} : hidden);
-      expect(base.host.window.get(OPEN_FILES)).toEqual(fresh ? {} : files);
-      if (fresh) {
-        act(() => {
-          selectTab(base.host, "web", "main", "saved-tab");
-          base.host.window.set(HIDDEN_TABS, hidden);
-          base.host.window.set(OPEN_FILES, files);
-        });
-      }
-      expect(base.host.window.get(DRAFT_THREAD)).toBeUndefined();
+      expect(screen.getByRole("link", { name: "New thread" }).getAttribute("href")).toBe(`/#workspace=${id}`);
+      expect(test.host.window.get(DRAFT_THREAD)).toBeUndefined();
       cleanup();
     }
-    for (const [key, value] of Object.entries(root)) expect(storage.getItem(key)).toBe(value);
   });
+
+  // spec: UI-1704
+  test.each(["browser", "desktop"] as const)(
+    "a standalone app on %s reloads tabs without changing the root",
+    (mode) => {
+      const storage = localStorage();
+      const root = {
+        "omfp.lastPlace": '{"thread":"t1"}',
+        "omfp.viewChoices": '{"threads":[{"threadId":"t1","viewId":"chat"}]}',
+        "omfp.tabChoices": '{"threads":[],"drafts":{}}',
+        "omfp.hiddenTabs": "{}",
+        "omfp.openFiles": "{}",
+      };
+      for (const [key, value] of Object.entries(root)) storage.setItem(key, value);
+      const app = { workspace: "w1", view: "web", standalone: true as const };
+      const hidden = {
+        "w1/web": [{ keys: ["header"], title: "Header", widgets: ["omfp:header"], node: "omfp:header" }],
+      };
+      const files = { w1: { tabs: [{ path: "notes.md", seq: 0 }], widgets: [] } };
+      for (const fresh of [true, false]) {
+        const base = testHost(
+          undefined,
+          mode === "browser" ? { storage, browserStartup: { app } } : { storage, standaloneApp: app },
+        );
+        openApp(base.host, app);
+        renderWithHost(<Frame registry={registry} />, base);
+        base.client.connected();
+        base.client.index({ workspaces: [workspace("w1")] });
+        base.client.views("w1", { manifest: MANIFEST });
+        base.flush();
+        expect(shownView()).toEqual(["web"]);
+        expect(chosenTabOf(base.host, "web", "main")).toBe(fresh ? undefined : "saved-tab");
+        expect(base.host.window.get(HIDDEN_TABS)).toEqual(fresh ? {} : hidden);
+        expect(base.host.window.get(OPEN_FILES)).toEqual(fresh ? {} : files);
+        if (fresh) {
+          act(() => {
+            selectTab(base.host, "web", "main", "saved-tab");
+            base.host.window.set(HIDDEN_TABS, hidden);
+            base.host.window.set(OPEN_FILES, files);
+          });
+        }
+        expect(base.host.window.get(DRAFT_THREAD)).toBeUndefined();
+        cleanup();
+      }
+      for (const [key, value] of Object.entries(root)) expect(storage.getItem(key)).toBe(value);
+    },
+  );
 
   // spec: UI-1603
   test("two view apps reopen their own cached layouts without replacing the root's last place", () => {

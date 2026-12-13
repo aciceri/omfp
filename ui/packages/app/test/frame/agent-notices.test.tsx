@@ -314,6 +314,7 @@ describe("notifications the agent sends", () => {
     expect(leadsElsewhere("/app/Home/messages?full=1", standalone)).toBe(true);
     expect(leadsElsewhere("/app/Home/messages?standalone=1&name=Other", standalone)).toBe(false);
     expect(leadsElsewhere("/#thread=t1", "https://omfp.example/")).toBe(false);
+    expect(leadsElsewhere("/#thread=t1", "https://omfp.example/?standalone=1")).toBe(true);
     expect(leadsElsewhere("/app/Home/other", here)).toBe(true);
     expect(leadsElsewhere("/", here)).toBe(true);
     expect(leadsElsewhere("/#thread=t1", "https://omfp.example/app/Home/messages?standalone=1")).toBe(true);

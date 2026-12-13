@@ -43,11 +43,12 @@ function openWorkspaceApp(host: OmfpHost, route: AppRoute): void {
     const snapshot = host.frames.getSnapshot();
     if (snapshot.topics.find((state) => state.topic === INDEX_TOPIC)?.sync.kind !== "live") return false;
     const found = findWorkspace(snapshot.index.workspaces.values(), workspace)?.id;
-    // Never redirect a cached app to another workspace when a name or folder was reused.
-    if (found === undefined || (cached !== undefined && found !== cached)) {
+    if (found === undefined) {
       host.window.set(WORKSPACE_APP, { viewId });
       host.window.set(LAUNCHING, false);
-    } else if (cached === undefined) {
+    } else if (found !== cached) {
+      // Cached chrome is provisional; the route names the workspace the live index resolves now.
+      host.window.set(LAUNCHING, true);
       host.window.set(WORKSPACE_APP, { viewId, workspaceId: found });
     }
     return true;

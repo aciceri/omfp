@@ -160,6 +160,22 @@ describe("window state", () => {
     ).toEqual({ threadId: null, focused: true, activeView: null, defaultView: null, views: [], commands: [] });
   });
 
+  // spec: UI-1706
+  test("a standalone window reports workspace mode before resolving its destination", () => {
+    expect(
+      windowReport({
+        workspaceId: undefined,
+        threadId: undefined,
+        standalone: true,
+        focused: true,
+        views,
+        shown: work,
+        commands: [],
+        bindings,
+      }),
+    ).toMatchObject({ context: "workspace", threadId: null, activeView: null, views: [] });
+  });
+
   // spec: UI-1160
   test("a layout's widgets are listed once each, in layout order", () => {
     expect(widgetsOf(work.tree)).toEqual(["omfp:chat", "./widgets/tests"]);

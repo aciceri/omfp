@@ -56,7 +56,8 @@ A standalone layout can omit the chat and header. Workspace services and file ac
 that use a conversation should handle having no thread (or be omitted). The **Back to threads** link returns to the
 normal UI without changing its saved selection; **New thread** opens the workspace's draft in the normal UI. Use
 `ThreadLink` for explicit links to existing conversations. `windows.state` can distinguish the app by
-`context: "workspace"` and `threadId: null`. Tab selections are saved separately for this app.
+`context: "workspace"` and `threadId: null`. Tab selections are saved for the app's address: use the workspace ID in
+both web and desktop launches to reopen the same saved tabs.
 
 ## Live changes
 

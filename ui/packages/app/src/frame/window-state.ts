@@ -156,9 +156,10 @@ export function windowReport(input: WindowStateInput): WindowReport {
     .filter((command) => command.init !== undefined || command.widget !== undefined)
     .map((command) => windowCommand(command, input.bindings));
   const desktop = input.desktop === undefined ? {} : { desktop: input.desktop };
+  const context = input.standalone ? { context: "workspace" as const, threadId: null } : { threadId: threadId ?? null };
   if (workspaceId === undefined) {
     return {
-      threadId: threadId ?? null,
+      ...context,
       focused,
       activeView: null,
       defaultView: null,
@@ -168,8 +169,7 @@ export function windowReport(input: WindowStateInput): WindowReport {
     };
   }
   return {
-    threadId: input.standalone ? null : (threadId ?? null),
-    ...(input.standalone ? { context: "workspace" as const } : {}),
+    ...context,
     focused,
     activeView: shown?.id ?? null,
     defaultView: views.defaultId,

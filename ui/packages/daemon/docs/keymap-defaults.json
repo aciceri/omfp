@@ -1041,6 +1041,13 @@
       ]
     },
     {
+      "id": "view.appStandalone",
+      "title": "Open the view on its own, without a thread or draft (:app-standalone)",
+      "aliases": [
+        "app-standalone"
+      ]
+    },
+    {
       "id": "view.focus",
       "title": "Focus the view where it was last (View mode: the keys go to its widget)",
       "aliases": []

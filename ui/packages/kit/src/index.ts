@@ -323,6 +323,7 @@ export {
   type WebViewMenu,
   type WebViewMenuAction,
   type WebViewProps,
+  type WebViewShortcut,
   type WebViewTexts,
   type WebViewWindowRequest,
   webFrameUrl,

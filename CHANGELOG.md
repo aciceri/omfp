@@ -15,7 +15,7 @@ The version's section is also the source of the GitHub release notes.
 ### Fixed
 
 - Fullscreen buttons in embedded desktop web pages (not adopted popups), including video players, now work by default.
-  Pages still cannot enter fullscreen without user activation by default.
+  Pages still cannot enter fullscreen without user activation by default. Removing the fullscreen view restores the window.
 
 ## 0.5.3 — 2026-12-12
 

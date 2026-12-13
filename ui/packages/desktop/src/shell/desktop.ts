@@ -393,9 +393,13 @@ function guestPermissions(target: Session): void {
     const host = contents === null ? undefined : guestHost(contents);
     return guestPermissionList(host?.desktop, host !== undefined && contents?.getType() === "webview");
   };
-  target.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(allows(allowed(contents), permission, "mediaTypes" in details ? details.mediaTypes : undefined)),
-  );
+  target.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const granted = allows(allowed(contents), permission, "mediaTypes" in details ? details.mediaTypes : undefined);
+    const host =
+      granted && permission === "fullscreen" && contents?.getType() === "webview" ? guestHost(contents) : undefined;
+    if (host !== undefined && contents !== null) host.grantGuestFullscreen(contents, () => callback(true));
+    else callback(granted);
+  });
   target.setPermissionCheckHandler((contents, permission, _origin, details) =>
     allows(allowed(contents), permission, details.mediaType === undefined ? undefined : [details.mediaType]),
   );

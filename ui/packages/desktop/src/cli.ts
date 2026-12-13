@@ -5,7 +5,7 @@
  * - `omfp daemon <daemon args>` runs the TypeScript daemon (`OMFP_DAEMON_BIN`, else `omfp-daemon` beside the launcher
  *   or on `PATH`) in the foreground, with `--tray` under the tray icon of the desktop shell (DMN-128);
  * - `omfp desktop [options] [-- <daemon args>]` opens a desktop window on the local daemon, or another one with
- *   `--connect` (M7);
+ *   `--connect` (M7), optionally on a persistent standalone view (UI-1701);
  * - `omfp theme set <file>` sets the UI theme of a running daemon (UI-091);
  * - `omfp call <method> [<params>]` calls one protocol method and prints its result (`call.ts`, DMN-1300).
  *
@@ -25,6 +25,8 @@ import { version } from "./version.ts";
 const USAGE = `usage: omfp daemon [--tray] [<daemon args>]
        omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>] [--thread <id> | --workspace <ws>
                     [--prompt <text>]] [--view <id>] [-- <daemon args>]
+       omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>]
+                    --standalone --workspace <ws> --view <id> [-- <daemon args>]
        omfp theme set <file> [--daemon <url>] [--token <token>] [--data-dir <dir>]
        ${CALL_USAGE.replace("usage: ", "")}
        omfp --version`;

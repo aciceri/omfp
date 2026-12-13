@@ -2528,12 +2528,16 @@ export type WindowRef = {
   windowId: number;
 };
 
+/** The window's context, when reported (PRT-632). */
+export type WindowContext = "thread" | "draft" | "workspace";
+
 /** What a window shows besides its widgets (PRT-122): sent as `widgets.report`'s `window`. */
 export type WindowReport = {
   /** The view the window shows; `null` without a workspace. */
   activeView?: string | null;
   /** The commands registered beyond the built-ins: by an init file or a workspace or user widget. */
   commands?: WindowCommand[];
+  context?: WindowContext;
   /** The view shown when none is chosen. */
   defaultView?: string | null;
   /** Its native desktop window (PRT-460); `null` or absent in a browser. */
@@ -2619,6 +2623,7 @@ export type WindowState = {
   activeView?: string | null;
   client: string;
   commands: WindowCommand[];
+  context?: WindowContext;
   defaultView?: string | null;
   /** Its native desktop window (PRT-460); `null` in a browser. */
   desktop: DesktopWindow | null;
@@ -2638,6 +2643,7 @@ export type WindowSummary = {
   activeView?: string | null;
   /** The `client` of its `system.hello`. */
   client: string;
+  context?: WindowContext;
   /** Its native desktop window (PRT-460): find it among the window manager's by `pid` and `title`; `null` in a browser. */
   desktop: DesktopWindow | null;
   /** How many errors it shows: init files (`fileErrors`) and widgets in an error state. */

@@ -6,9 +6,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { ViewAppCommand } from "../../src/frame/view-app.tsx";
+import { OPEN_FILES } from "../../src/sdk/files.ts";
 import { DRAFT_MESSAGE, DRAFT_THREAD, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
+import { HIDDEN_TABS } from "../../src/sdk/keys.ts";
 import { applyLaunch, openApp } from "../../src/sdk/launch.ts";
 import { followPlace, restorePlace } from "../../src/sdk/place.ts";
+import { chosenTabOf, selectTab } from "../../src/sdk/tab-choices.ts";
 import { offlineWidgetBase } from "../../src/view/offline-widget.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
@@ -73,6 +76,63 @@ describe("a window opened on a workspace's view", () => {
     });
     expect([launching(), ...shownView()]).toEqual([false, "chat"]);
   });
+});
+
+// spec: UI-1703, UI-1706
+test("a standalone app opens only its addressed workspace view without a draft or model login", () => {
+  const reportTimers = new ManualTimers();
+  const base = testHost(undefined, { reportTimers });
+  base.client.answers.set("widgets.report", () => ({}));
+  openApp(base.host, { workspace: "w1", view: "web", standalone: true });
+  const test = renderWithHost(<Frame registry={registry} />, base);
+  test.client.connected();
+  test.client.index({ workspaces: [workspace("w1")], models: 0 });
+  test.flush();
+  expect(launching()).toBe(true);
+  test.client.views("w1", { manifest: MANIFEST });
+  test.flush();
+  expect([launching(), ...shownView()]).toEqual([false, "web"]);
+  expect(screen.queryAllByTestId("welcome")).toHaveLength(0);
+  reportTimers.run();
+  expect(base.client.callsTo("widgets.report").at(-1)?.params).toMatchObject({
+    workspaceId: "w1",
+    window: { activeView: "web", threadId: null, context: "workspace" },
+  });
+  expect(base.host.window.get(DRAFT_THREAD)).toBeUndefined();
+  expect(base.host.window.get(SELECTED_THREAD)).toBeUndefined();
+  expect(screen.getByRole("link", { name: "Back to threads" }).getAttribute("href")).toBe("/");
+  expect(screen.getByRole("link", { name: "New thread" }).getAttribute("href")).toBe("/#workspace=w1");
+  act(() => {
+    base.host.commands.run("thread.new");
+    base.host.commands.run("view.switch", ["chat"]);
+  });
+  expect(base.host.window.get(DRAFT_THREAD)).toBeUndefined();
+  expect(shownView()).toEqual(["web"]);
+
+  test.client.views("w1", { manifest: { views: { chat: MANIFEST.views.chat } } });
+  test.flush();
+  expect(shownView()).toEqual([]);
+  expect(screen.getByRole("link", { name: "Back to threads" }).getAttribute("href")).toBe("/");
+  expect(screen.getByRole("alert").textContent).toContain("web");
+});
+
+// spec: UI-1703
+test("a standalone app leaves the exit available when its workspace disappears before its views arrive", () => {
+  const base = testHost();
+  openApp(base.host, { workspace: "w1", view: "web", standalone: true });
+  const test = renderWithHost(<Frame registry={registry} />, base);
+  test.client.connected();
+  test.client.index({ workspaces: [workspace("w1")] });
+  test.flush();
+  expect(launching()).toBe(true);
+  test.client.index({ workspaces: [] });
+  test.flush();
+  expect(launching()).toBe(false);
+  expect(shownView()).toEqual([]);
+  expect(screen.getByRole("alert").textContent).toContain("w1");
+  expect(screen.getByRole("link", { name: "Back to threads" }).getAttribute("href")).toBe("/");
+  expect(screen.queryAllByRole("link", { name: "New thread" })).toHaveLength(0);
+  expect(base.host.window.get(DRAFT_THREAD)).toBeUndefined();
 });
 
 describe("browser startup layout", () => {
@@ -259,6 +319,45 @@ describe("browser startup layout", () => {
     await waitFor(() => expect(urls).toEqual([`${alias}/w1/module/v1/index.tsx`, `${base}/w1/module/v2/index.tsx`]));
   });
 
+  // spec: UI-1704
+  test("a standalone app reloads its tabs without replacing the root's conversational preferences", () => {
+    const storage = localStorage();
+    const root = {
+      "omfp.lastPlace": '{"thread":"t1"}',
+      "omfp.viewChoices": '{"threads":[{"threadId":"t1","viewId":"chat"}]}',
+      "omfp.tabChoices": '{"threads":[],"drafts":{}}',
+      "omfp.hiddenTabs": "{}",
+      "omfp.openFiles": "{}",
+    };
+    for (const [key, value] of Object.entries(root)) storage.setItem(key, value);
+    const app = { workspace: "w1", view: "web", standalone: true as const };
+    const hidden = { "w1/web": [{ keys: ["header"], title: "Header", widgets: ["omfp:header"], node: "omfp:header" }] };
+    const files = { w1: { tabs: [{ path: "notes.md", seq: 0 }], widgets: [] } };
+    for (const fresh of [true, false]) {
+      const base = testHost(undefined, { storage, browserStartup: { app } });
+      openApp(base.host, app);
+      renderWithHost(<Frame registry={registry} />, base);
+      base.client.connected();
+      base.client.index({ workspaces: [workspace("w1")] });
+      base.client.views("w1", { manifest: MANIFEST });
+      base.flush();
+      expect(shownView()).toEqual(["web"]);
+      expect(chosenTabOf(base.host, "web", "main")).toBe(fresh ? undefined : "saved-tab");
+      expect(base.host.window.get(HIDDEN_TABS)).toEqual(fresh ? {} : hidden);
+      expect(base.host.window.get(OPEN_FILES)).toEqual(fresh ? {} : files);
+      if (fresh) {
+        act(() => {
+          selectTab(base.host, "web", "main", "saved-tab");
+          base.host.window.set(HIDDEN_TABS, hidden);
+          base.host.window.set(OPEN_FILES, files);
+        });
+      }
+      expect(base.host.window.get(DRAFT_THREAD)).toBeUndefined();
+      cleanup();
+    }
+    for (const [key, value] of Object.entries(root)) expect(storage.getItem(key)).toBe(value);
+  });
+
   // spec: UI-1603
   test("two view apps reopen their own cached layouts without replacing the root's last place", () => {
     const storage = localStorage();
@@ -353,8 +452,8 @@ describe("a view's app", () => {
     ]);
   });
 
-  // spec: UI-1010, UI-1021
-  test("`:app` and `:app-full` take an ordinary window to its view's apps, named after the view; an app offers none", () => {
+  // spec: UI-1010, UI-1021, UI-1703
+  test("app commands take an ordinary window to its view's apps, named after the view; an app offers none", () => {
     const paths: string[] = [];
     const run = (app: boolean | "full", command: string) => {
       const base = testHost();
@@ -377,12 +476,12 @@ describe("a view's app", () => {
       cleanup();
       return ran;
     };
-    const ran = (["app", "app-full"] as const).flatMap((command) =>
+    const ran = (["app", "app-full", "app-standalone"] as const).flatMap((command) =>
       ([false, true, "full"] as const).map((app) => run(app, command)),
     );
     expect([ran, paths]).toEqual([
-      [true, false, false, true, false, false],
-      ["/app/w1/web?name=Web+pages", "/app/w1/web?name=Web+pages&full=1"],
+      [true, false, false, true, false, false, true, false, false],
+      ["/app/w1/web?name=Web+pages", "/app/w1/web?name=Web+pages&full=1", "/app/w1/web?name=Web+pages&standalone=1"],
     ]);
   });
 });

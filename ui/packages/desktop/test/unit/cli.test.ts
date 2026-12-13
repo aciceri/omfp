@@ -60,6 +60,13 @@ test("a terminal's Ctrl+C reaches the daemon once, through `omfp daemon`", async
   expect(await exited.promise).toBe(0);
 });
 
+// spec: UI-1701
+test("omfp usage shows the standalone desktop launch syntax", () => {
+  const result = Bun.spawnSync([process.execPath, resolve(import.meta.dir, "../../src/cli.ts"), "--help"]);
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toContain("--standalone --workspace <ws> --view <id>");
+});
+
 test("a packaged Electron runs the shell as its own app, given no app folder", async () => {
   const { shellCommand } = await import("../../src/cli.ts");
   const folder = resolve(import.meta.dir, "../..");

@@ -24,10 +24,16 @@ export function ViewAppCommand({
   const host = useHost();
   const enabled = () =>
     view !== undefined && currentWorkspaceId(host) !== undefined && host.window.get(APP_VIEW) === undefined;
-  const open = (full: boolean) => {
+  const open = (mode: "plain" | "full" | "standalone") => {
     const workspace = currentWorkspaceId(host);
     if (view !== undefined && workspace !== undefined) {
-      navigate(appPath(full ? { workspace, view: view.id, full } : { workspace, view: view.id }, view.title));
+      const route = { workspace, view: view.id };
+      navigate(
+        appPath(
+          mode === "standalone" ? { ...route, standalone: true } : mode === "full" ? { ...route, full: true } : route,
+          view.title,
+        ),
+      );
     }
   };
   useCommand({
@@ -35,14 +41,21 @@ export function ViewAppCommand({
     title: strings.shell.commands.viewApp,
     aliases: ["app"],
     enabled,
-    run: () => open(false),
+    run: () => open("plain"),
   });
   useCommand({
     id: "view.appFull",
     title: strings.shell.commands.viewAppFull,
     aliases: ["app-full"],
     enabled,
-    run: () => open(true),
+    run: () => open("full"),
+  });
+  useCommand({
+    id: "view.appStandalone",
+    title: strings.shell.standalone.open,
+    aliases: ["app-standalone"],
+    enabled,
+    run: () => open("standalone"),
   });
   return null;
 }

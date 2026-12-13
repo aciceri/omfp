@@ -76,7 +76,7 @@ function navigate(path: string, headers?: HeadersInit): Request {
   return request;
 }
 
-// spec: UI-1600
+// spec: UI-1600, UI-1702
 test("starts from the warmed shell without network, with a safe per-view manifest and pristine cache key", async () => {
   const { worker, caches, network, requests } = setup();
   await worker.warm();
@@ -87,6 +87,10 @@ test("starts from the warmed shell without network, with a safe per-view manifes
     [
       "/app/%2Fsrv%2Fexample/chat?name=Messages%20%22%3E&full=1#thread=1",
       "/app/%2Fsrv%2Fexample/chat/manifest.webmanifest?name=Messages%20%22%3E&amp;full=1",
+    ],
+    [
+      "/app/Home/dashboard?standalone=1&name=Dashboard&full=1#token=secret",
+      "/app/Home/dashboard/manifest.webmanifest?standalone=1&amp;name=Dashboard&amp;full=1",
     ],
     ["/#token=secret", "/manifest.webmanifest"],
     ["/app/Other/status/", "/app/Other/status/manifest.webmanifest"],
@@ -124,6 +128,9 @@ test("keeps init, API, file, theme, app manifest and unrelated requests outside 
     "/widgets/secret/init/workspace/version/init.ts",
     "/theme.css",
     "/app/Home/chat/manifest.webmanifest",
+    "/app/Home/chat/manifest.webmanifest?standalone=1",
+    "/app/Home/chat?standalone=1&code=secret",
+    "/?standalone=1",
     "/app/Home/chat/subpath",
     "/app/Home/%",
     "/kit",

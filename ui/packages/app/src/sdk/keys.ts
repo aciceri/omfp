@@ -10,6 +10,12 @@ import { type WindowKey, windowKey } from "./window-store.ts";
 /** The thread this window shows; `undefined` for none. */
 export const SELECTED_THREAD = windowKey<string | undefined>("selectedThread", undefined);
 
+/** A view app opened straight on a workspace, with no selected thread or draft (UI-1703). */
+export const WORKSPACE_APP = windowKey<{ readonly viewId: string; readonly workspaceId?: string } | undefined>(
+  "workspaceApp",
+  undefined,
+);
+
 /** The window frame's layout (UI-200): `wide`, `narrow` (the left column as a strip) or `mobile` (one area at a time,
  * UI-204). */
 export type FrameLayout = "wide" | "narrow" | "mobile";

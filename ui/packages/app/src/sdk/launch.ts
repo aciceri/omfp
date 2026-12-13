@@ -13,7 +13,7 @@ import { type AppRoute, findWorkspace, type Launch } from "../vm/launch.ts";
 import { reportError, threadActions } from "./actions.ts";
 import { chooseView } from "./active-view.ts";
 import type { OmfpHost } from "./host.tsx";
-import { DRAFT_MESSAGE, DRAFT_THREAD, SELECTED_THREAD } from "./keys.ts";
+import { DRAFT_MESSAGE, DRAFT_THREAD, SELECTED_THREAD, WORKSPACE_APP } from "./keys.ts";
 import { windowKey } from "./window-store.ts";
 
 /** The window opens on a thread or a workspace whose views it does not show yet (UI-223): the frame hides its shell
@@ -26,7 +26,37 @@ export const APP_VIEW = windowKey<AppRoute | undefined>("appView", undefined);
 /** Opens the window as the app of `route`'s view: on its workspace's draft thread, showing the view (UI-1008, UI-1021). */
 export function openApp(host: OmfpHost, route: AppRoute): void {
   host.window.set(APP_VIEW, route);
-  applyLaunch(host, route);
+  if (route.standalone === true) {
+    openWorkspaceApp(host, route);
+  } else {
+    applyLaunch(host, route);
+  }
+}
+
+/** Resolves the workspace directly, never touching the conversational selection or its preferences (UI-1703). */
+function openWorkspaceApp(host: OmfpHost, route: AppRoute): void {
+  const { workspace, view: viewId } = route;
+  const cached = host.launchCache?.workspace(workspace);
+  host.window.set(WORKSPACE_APP, cached === undefined ? { viewId } : { viewId, workspaceId: cached });
+  host.window.set(LAUNCHING, true);
+  const settle = () => {
+    const snapshot = host.frames.getSnapshot();
+    if (snapshot.topics.find((state) => state.topic === INDEX_TOPIC)?.sync.kind !== "live") return false;
+    const found = findWorkspace(snapshot.index.workspaces.values(), workspace)?.id;
+    // Never redirect a cached app to another workspace when a name or folder was reused.
+    if (found === undefined || (cached !== undefined && found !== cached)) {
+      host.window.set(WORKSPACE_APP, { viewId });
+      host.window.set(LAUNCHING, false);
+    } else if (cached === undefined) {
+      host.window.set(WORKSPACE_APP, { viewId, workspaceId: found });
+    }
+    return true;
+  };
+  if (!settle()) {
+    const stop = host.frames.subscribe(() => {
+      if (settle()) stop();
+    });
+  }
 }
 
 export function applyLaunch(host: OmfpHost, launch: Launch): void {

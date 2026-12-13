@@ -1,4 +1,4 @@
-/** The command line of `omfp desktop` (M7, UI-214), as the shell's main process gets it. */
+/** The command line of `omfp desktop` (M7, UI-214, UI-1701), as the shell's main process gets it. */
 
 import type { Launch } from "./policy.ts";
 
@@ -23,10 +23,15 @@ type Value = (typeof VALUES)[number];
  */
 export function parseDesktopArgs(args: readonly string[]): DesktopOptions {
   const values: Partial<Record<Value, string>> = {};
+  let standalone = false;
   let at = 0;
   for (; at < args.length; at += 1) {
     const arg = args[at] ?? "";
     if (arg === "--") break;
+    if (arg === "--standalone") {
+      standalone = true;
+      continue;
+    }
     const equals = arg.indexOf("=");
     const name = (equals < 0 ? arg : arg.slice(0, equals)).replace(/^--/, "") as Value;
     if (!arg.startsWith("--")) throw new Error(`omfp desktop: unexpected argument \`${arg}\``);
@@ -41,11 +46,27 @@ export function parseDesktopArgs(args: readonly string[]): DesktopOptions {
     values[name] = value;
   }
   const daemonArgs = args.slice(at + 1);
-  if (values.thread !== undefined && values.workspace !== undefined) {
-    throw new Error("omfp desktop: --thread and --workspace exclude each other");
-  }
-  if (values.prompt !== undefined && values.workspace === undefined) {
-    throw new Error("omfp desktop: --prompt needs --workspace");
+  const { thread, workspace, view, prompt } = values;
+  let launch: Launch;
+  if (standalone) {
+    if (thread !== undefined || prompt !== undefined) {
+      throw new Error("omfp desktop: --standalone cannot be used with --thread or --prompt");
+    }
+    if (!workspace?.trim() || !view?.trim()) {
+      throw new Error("omfp desktop: --standalone needs --workspace and --view");
+    }
+    if (workspace === "." || workspace === ".." || view === "." || view === "..") {
+      throw new Error("omfp desktop: standalone workspace and view cannot be dot segments");
+    }
+    launch = { standalone: true, workspace, view };
+  } else {
+    if (thread !== undefined && workspace !== undefined) {
+      throw new Error("omfp desktop: --thread and --workspace exclude each other");
+    }
+    if (prompt !== undefined && workspace === undefined) {
+      throw new Error("omfp desktop: --prompt needs --workspace");
+    }
+    launch = { thread, workspace, view, prompt };
   }
   if (values.connect !== undefined && daemonArgs.length > 0) {
     throw new Error("omfp desktop: daemon arguments after `--` need the local daemon; drop them or --connect");
@@ -54,7 +75,7 @@ export function parseDesktopArgs(args: readonly string[]): DesktopOptions {
     ...(values.connect === undefined ? {} : { connect: values.connect }),
     ...(values.token === undefined ? {} : { token: values.token }),
     ...(values["data-dir"] === undefined ? {} : { dataDir: values["data-dir"] }),
-    launch: { thread: values.thread, workspace: values.workspace, view: values.view, prompt: values.prompt },
+    launch,
     daemonArgs,
   };
 }

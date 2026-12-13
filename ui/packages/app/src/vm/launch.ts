@@ -8,6 +8,7 @@
  */
 
 import type { Workspace } from "@omfp/protocol";
+import { viewAppMode } from "../../index-html.ts";
 import { fragmentParameters } from "./token.ts";
 
 export interface Launch {
@@ -73,6 +74,7 @@ export interface AppRoute {
   readonly workspace: string;
   readonly view: string;
   readonly full?: true;
+  readonly standalone?: true;
 }
 
 const APP_PREFIX = "/app/";
@@ -94,7 +96,9 @@ export function appRoute(pathname: string, search = ""): AppRoute | undefined {
     if (workspace === "" || view === "") {
       return undefined;
     }
-    return new URLSearchParams(search).get("full") === "1" ? { workspace, view, full: true } : { workspace, view };
+    const mode = viewAppMode(new URLSearchParams(search));
+    if (mode === "standalone") return { workspace, view, standalone: true };
+    return mode === "full" ? { workspace, view, full: true } : { workspace, view };
   } catch {
     return undefined;
   }
@@ -103,7 +107,9 @@ export function appRoute(pathname: string, search = ""): AppRoute | undefined {
 /** The path of a view's app (UI-1010, UI-1021), its title as `name`, the installed app's name. */
 export function appPath(route: AppRoute, name: string): string {
   const path = `${APP_PREFIX}${encodeURIComponent(route.workspace)}/${encodeURIComponent(route.view)}`;
-  const query = new URLSearchParams(route.full === true ? { name, full: "1" } : { name });
+  const query = new URLSearchParams(
+    route.standalone === true ? { name, standalone: "1" } : route.full === true ? { name, full: "1" } : { name },
+  );
   return `${path}?${query.toString()}`;
 }
 

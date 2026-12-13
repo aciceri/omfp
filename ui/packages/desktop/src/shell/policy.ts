@@ -1,5 +1,5 @@
 /**
- * What the desktop window decides, without Electron: the URLs it opens (UI-214, PRT-002), where its page may go
+ * What the desktop window decides, without Electron: the URLs it opens (UI-214, UI-1701, PRT-002), where its page may go
  * (DMN-182), new windows, downloads (UI-791), permissions, its settings (UI-1100), the page zoom
  * (UI-283), the page saying why the local daemon did not start, and the windows' titles (UI-1231).
  */
@@ -8,13 +8,18 @@ import { existsSync } from "node:fs";
 import { join, parse, resolve } from "node:path";
 import type { DesktopSettings } from "@omfp/protocol";
 
-/** What a window opens on (UI-214): an existing thread, or the new thread of a workspace, and the view shown with it. */
-export interface Launch {
-  thread?: string | undefined;
-  workspace?: string | undefined;
-  view?: string | undefined;
-  prompt?: string | undefined;
-}
+/** What a window opens on: a thread and its view (UI-214), or a standalone workspace view (UI-1701). */
+export type Launch =
+  | {
+      standalone?: undefined;
+      /** Whether a new window follows a link to the normal app's root. */
+      root?: true;
+      thread?: string | undefined;
+      workspace?: string | undefined;
+      view?: string | undefined;
+      prompt?: string | undefined;
+    }
+  | { standalone: true; workspace: string; view: string };
 
 /** The base URL of `--connect`: `http(s)://host[:port][/path]/`; a URL without a scheme is `http://`. */
 export function connectBase(connect: string): string {
@@ -67,11 +72,21 @@ export function windowUrl(base: string, token: string | undefined, local: boolea
   const parameters: string[] = [];
   if (token !== undefined) parameters.push(`token=${token}`);
   if (local) parameters.push("local=1");
-  for (const key of ["thread", "workspace", "view", "prompt"] as const) {
-    const value = launch[key];
-    if (value !== undefined) parameters.push(`${key}=${fragmentValue(value)}`);
-  }
   const url = new URL(base);
+  if (launch.standalone) {
+    // Like /api/ws, the renderer's /app route is rooted at the origin, even for a nonroot --connect entry URL.
+    url.pathname = `/app/${encodeURIComponent(launch.workspace)}/${encodeURIComponent(launch.view)}`;
+    url.search = "?standalone=1";
+  } else {
+    if (launch.root === true) {
+      url.pathname = "/";
+      url.search = "";
+    }
+    for (const key of ["thread", "workspace", "view", "prompt"] as const) {
+      const value = launch[key];
+      if (value !== undefined) parameters.push(`${key}=${fragmentValue(value)}`);
+    }
+  }
   url.hash = parameters.join("&");
   return url.href;
 }

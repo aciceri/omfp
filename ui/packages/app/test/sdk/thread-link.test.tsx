@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { SELECTED_THREAD } from "../../src/sdk/index.ts";
+import { WORKSPACE_APP } from "../../src/sdk/keys.ts";
 import { threadWindowUrl } from "../../src/sdk/thread-link.tsx";
 import { MessageRow } from "../../src/widgets/chat/message.tsx";
 import { thread } from "../support/fixtures.ts";
@@ -11,8 +12,7 @@ import { renderWithHost, type TestHost, testHost } from "../support/host.tsx";
 afterEach(cleanup);
 
 /** An assistant reply saying `markdown` in thread `t1`, with `t1` selected and `t2` (`Fix the parser`) in the index. */
-function reply(markdown: string, streaming = false): TestHost {
-  const test = testHost();
+function reply(markdown: string, streaming = false, test = testHost()): TestHost {
   test.client.connected();
   test.client.index({
     threads: [thread("t1", "Current", "w1"), thread("t2", "Fix the parser", "w1", { settled: false })],
@@ -86,6 +86,39 @@ describe("thread links", () => {
       ]);
     });
     expect(test.host.window.get(SELECTED_THREAD)).toBe("t1");
+  });
+
+  // spec: UI-1705
+  test("thread links leave the standalone app for the normal app, including in a new window", () => {
+    const here = window.location.href;
+    window.history.replaceState(null, "", "/app/w1/dashboard?standalone=1");
+    try {
+      const navigated: string[] = [];
+      const test = testHost(undefined, { navigate: (url) => navigated.push(url) });
+      test.host.window.set(WORKSPACE_APP, { viewId: "dashboard", workspaceId: "w1" });
+      reply("See <omfp://thread/t2>.", false, test);
+      const link = screen.getByTestId("thread-link");
+      expect(link.getAttribute("href")).toBe("/#thread=t2");
+
+      withOpen((opened) => {
+        act(() => {
+          fireEvent.click(link, { ctrlKey: true });
+          fireEvent.click(link, { metaKey: true });
+          fireEvent.click(link, { shiftKey: true });
+          fireEvent(link, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+        });
+        const target = new URL("/#thread=t2", here).href;
+        expect(opened).toEqual(Array.from({ length: 4 }, () => [target, "_blank", "noopener"]));
+      });
+      expect(navigated).toEqual([]);
+      act(() => {
+        fireEvent.click(link);
+      });
+      expect(navigated).toEqual(["/#thread=t2"]);
+      expect(test.host.window.get(SELECTED_THREAD)).toBe("t1");
+    } finally {
+      window.history.replaceState(null, "", here);
+    }
   });
 
   // spec: UI-045

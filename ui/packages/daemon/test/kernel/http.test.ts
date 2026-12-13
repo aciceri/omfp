@@ -59,18 +59,21 @@ test("the bundle's files are served, other paths get index.html", async () => {
   expect(await theme.text()).toBe("");
 });
 
-// spec: UI-425, UI-676, UI-1008, UI-1021
-test("view apps link their own manifest and launch plain and full installs on the requested view", async () => {
+// spec: UI-425, UI-676, UI-1008, UI-1021, UI-1702
+test("view apps link their own manifest and launch plain, full and standalone installs on the requested view", async () => {
   const { base } = await withBundle();
   const global = await fetch(`${base}/manifest.webmanifest`);
   expect(global.headers.get("content-type")).toContain("application/manifest+json");
   expect(await global.json()).toMatchObject({ id: "/", start_url: "/", scope: "/" });
 
   const folderView = "/app/%2Fprojects%2Fexample/My%20view";
-  for (const [path, search, name, full] of [
-    ["/app/workspace/Inbox", "", "Inbox", false],
-    [folderView, "?name=Review+%26+notes", "Review & notes", false],
-    [folderView, "?name=Review+%26+notes&full=1", "Review & notes", true],
+  for (const [path, search, name, idQuery] of [
+    ["/app/workspace/Inbox", "", "Inbox", ""],
+    [folderView, "?name=Review+%26+notes", "Review & notes", ""],
+    [folderView, "?name=Review+%26+notes&full=1", "Review & notes", "?full=1"],
+    [folderView, "?standalone=1", "My view", "?standalone=1"],
+    [folderView, "?name=Review+%26+notes&full=1&standalone=1", "Review & notes", "?standalone=1"],
+    [folderView, "?standalone=0&full=1", "My view", "?full=1"],
   ] as const) {
     const manifestUrl = `${path}/manifest.webmanifest${search}`;
     const manifest = await fetch(base + manifestUrl);
@@ -79,7 +82,7 @@ test("view apps link their own manifest and launch plain and full installs on th
     expect(manifest.headers.get("cache-control")).toBe("no-store");
     expect(await manifest.json()).toEqual({
       ...webManifest(),
-      id: full ? `${path}?full=1` : path,
+      id: path + idQuery,
       start_url: path + search,
       scope: path,
       name,

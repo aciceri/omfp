@@ -14,6 +14,7 @@
 
 import type { Urgency } from "@omfp/protocol";
 import { useCallback } from "react";
+import { viewAppMode, viewAppPath } from "../../index-html.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
 import { type WindowStore, windowKey } from "./window-store.ts";
 
@@ -100,10 +101,16 @@ const globalTimers: NoticeTimers = {
 /** Loads a notice's `url` in the window; nothing when the window is on that path already (UI-1019). */
 export type Navigate = (url: string) => void;
 
-/** Whether `url` is another page than `here` (a URL of the window): its path differs, a trailing `/` aside. */
+/** Whether the path differs (a trailing slash aside), or the same view opens in or out of standalone mode. */
 export function leadsElsewhere(url: string, here: string): boolean {
   const path = (address: URL) => address.pathname.replace(/(.)\/+$/, "$1");
-  return path(new URL(url, here)) !== path(new URL(here));
+  const target = new URL(url, here);
+  const current = new URL(here);
+  return (
+    path(target) !== path(current) ||
+    (viewAppPath(current.pathname) !== undefined &&
+      (viewAppMode(target.searchParams) === "standalone") !== (viewAppMode(current.searchParams) === "standalone"))
+  );
 }
 
 const goToPage: Navigate = (url) => {

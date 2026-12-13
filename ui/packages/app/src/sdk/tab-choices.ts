@@ -8,21 +8,34 @@ import { chooseTab, chosenTab, type TabOwner } from "../vm/tab-choices.ts";
 import { currentWorkspaceId, useCurrentWorkspaceId } from "./actions.ts";
 import { useWindowState } from "./hooks.ts";
 import type { OmfpHost } from "./host.tsx";
-import { SELECTED_THREAD, TAB_CHOICES } from "./keys.ts";
+import { SELECTED_THREAD, TAB_CHOICES, WORKSPACE_APP } from "./keys.ts";
 
 /** Whose selections this window shows: the selected thread's, else the draft thread's of the current workspace;
  * `undefined` without either. */
-function ownerOf(threadId: string | undefined, workspaceId: string | undefined): TabOwner | undefined {
+function ownerOf(
+  threadId: string | undefined,
+  workspaceId: string | undefined,
+  standalone: boolean,
+): TabOwner | undefined {
+  if (standalone) return workspaceId === undefined ? undefined : { kind: "workspace", workspaceId };
   if (threadId !== undefined) {
     return { kind: "thread", threadId };
   }
   return workspaceId === undefined ? undefined : { kind: "draft", workspaceId };
 }
 
+function windowOwner(host: OmfpHost): TabOwner | undefined {
+  return ownerOf(
+    host.window.get(SELECTED_THREAD),
+    currentWorkspaceId(host),
+    host.window.get(WORKSPACE_APP) !== undefined,
+  );
+}
+
 /** Selects `tabId` (`undefined`: the first tab) in `container` of view `viewId` for this window's selected thread,
  * else its draft thread. */
 export function selectTab(host: OmfpHost, viewId: string, container: string, tabId: string | undefined): void {
-  const owner = ownerOf(host.window.get(SELECTED_THREAD), currentWorkspaceId(host));
+  const owner = windowOwner(host);
   if (owner !== undefined) {
     host.window.set(TAB_CHOICES, (choices) => chooseTab(choices, owner, viewId, container, tabId));
   }
@@ -30,7 +43,7 @@ export function selectTab(host: OmfpHost, viewId: string, container: string, tab
 
 /** The tab this window's selected thread, else its draft thread, selected in `container` of view `viewId`. */
 export function chosenTabOf(host: OmfpHost, viewId: string, container: string): string | undefined {
-  const owner = ownerOf(host.window.get(SELECTED_THREAD), currentWorkspaceId(host));
+  const owner = windowOwner(host);
   return owner === undefined ? undefined : chosenTab(host.window.get(TAB_CHOICES), owner, viewId, container);
 }
 
@@ -46,18 +59,19 @@ export function useChosenTab(
   const [choices, setChoices] = useWindowState(TAB_CHOICES);
   const [threadId] = useWindowState(SELECTED_THREAD);
   const workspaceId = useCurrentWorkspaceId();
+  const [app] = useWindowState(WORKSPACE_APP);
   const [local, setLocal] = useState<string>();
   const select = useCallback(
     (tabId: string | undefined) => {
-      const owner = ownerOf(threadId, workspaceId);
+      const owner = ownerOf(threadId, workspaceId, app !== undefined);
       if (owner === undefined || viewId === undefined) {
         setLocal(tabId);
       } else {
         setChoices((all) => chooseTab(all, owner, viewId, container, tabId));
       }
     },
-    [setChoices, threadId, workspaceId, viewId, container],
+    [setChoices, threadId, workspaceId, viewId, container, app],
   );
-  const owner = ownerOf(threadId, workspaceId);
+  const owner = ownerOf(threadId, workspaceId, app !== undefined);
   return [owner === undefined || viewId === undefined ? local : chosenTab(choices, owner, viewId, container), select];
 }

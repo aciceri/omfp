@@ -1,4 +1,4 @@
-/** Browser-only release shell and declared widget script caches (UI-1600, UI-1601). */
+/** Browser-only release shell (including view apps, UI-1702) and declared widget script caches (UI-1600, UI-1601). */
 
 import { USER_THEME_LINK, viewAppPath, withViewAppManifest } from "../index-html.ts";
 import {
@@ -312,7 +312,7 @@ export function createShellCache(
       if (url.pathname !== "/" && (app === undefined || app.manifest)) return undefined;
       // Do not swallow proxy-auth callbacks or future server-handled query parameters.
       for (const key of url.searchParams.keys()) {
-        if (app === undefined || (key !== "name" && key !== "full")) return undefined;
+        if (app === undefined || (key !== "name" && key !== "full" && key !== "standalone")) return undefined;
       }
       const shell = lookup(shellKey, root);
       waitUntil(shell.then((cached) => (cached === undefined ? warm() : undefined)));

@@ -36,7 +36,7 @@ import {
   useThreadActions,
   useWindowState,
 } from "../sdk/index.ts";
-import { HIDDEN_TABS, SHOWN_VIEW } from "../sdk/keys.ts";
+import { HIDDEN_TABS, SHOWN_VIEW, WORKSPACE_APP } from "../sdk/keys.ts";
 import { strings } from "../strings/index.ts";
 import { applyUserTheme, effectiveTheme, THEME_ATTRIBUTE, userTheme } from "../theme/theme.ts";
 import { hiddenIn, hiddenKey, withShown } from "../vm/hidden-tabs.ts";
@@ -87,6 +87,8 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
   const conversation = useConversationActions();
   const setSettings = useSetSettings();
   const [selected] = useWindowState(SELECTED_THREAD);
+  const [workspaceApp] = useWindowState(WORKSPACE_APP);
+  const standalone = workspaceApp !== undefined;
   const summary = () => (selected === undefined ? undefined : host.frames.getSnapshot().index.threads.get(selected));
   const live = () => {
     const thread = summary();
@@ -121,6 +123,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     id: "thread.new",
     title: titles.new,
     aliases: ["new"],
+    enabled: () => !standalone,
     // Without a current workspace, the "+ workspace" field of the left column takes the focus.
     run: () => {
       const workspaceId = currentWorkspaceId(host);
@@ -418,6 +421,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     id: "thread.nextAttention",
     title: titles.nextAttention,
     aliases: ["next"],
+    enabled: () => !standalone,
     run: () => {
       const threads = [...host.frames.getSnapshot().index.threads.values()];
       const next = nextNeedingAttention(threads, selected);
@@ -514,6 +518,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     id: "view.switch",
     title: titles.view,
     aliases: ["view"],
+    enabled: () => !standalone,
     args: () => viewIds,
     run: ([view]) => {
       if (view !== undefined && viewIds.includes(view)) {
@@ -534,13 +539,13 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
   useCommand({
     id: "view.next",
     title: titles.nextView,
-    enabled: () => viewIds.length > 1,
+    enabled: () => !standalone && viewIds.length > 1,
     run: stepView(1),
   });
   useCommand({
     id: "view.prev",
     title: titles.prevView,
-    enabled: () => viewIds.length > 1,
+    enabled: () => !standalone && viewIds.length > 1,
     run: stepView(-1),
   });
   // UI-1104: the reset of the live views is its own command and asks first (`ResetViewsDialog`).

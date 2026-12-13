@@ -26,21 +26,21 @@ const text = strings.shell.welcome;
  * index does not know the count, asks `auth.status` once per connection (UI-502); the daemon publishes its answer on
  * the index, and a failed check changes nothing.
  */
-export function useWelcome(selectedThread: string | undefined): boolean {
+export function useWelcome(selectedThread: string | undefined, enabled = true): boolean {
   const host = useHost();
   const connection = useConnection();
   const models = useSnapshot((snapshot) => snapshot.index.models);
   const connected = connection.kind === "connected" ? connection.hello.connection : undefined;
   const unknown = models === null;
   useEffect(() => {
-    if (connected === undefined || !unknown) {
+    if (!enabled || connected === undefined || !unknown) {
       return;
     }
     host.client.call("auth.status", {}).catch(() => {
       // omp could not start (e.g. it is missing): the frame stays as it is, and a thread's start says why.
     });
-  }, [host, connected, unknown]);
-  return models === 0 && selectedThread === undefined;
+  }, [host, connected, enabled, unknown]);
+  return enabled && models === 0 && selectedThread === undefined;
 }
 
 /** Where omp reads API keys (`auth.status`'s `keysFile`, PRT-140), asked once when the welcome shows, and the check

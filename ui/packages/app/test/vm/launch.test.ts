@@ -85,6 +85,14 @@ describe("a view's app", () => {
 
   // spec: UI-1021
   test("`?full=1` makes a full app, and its path reads back as one", () => {
+    expect(appRoute("/app/Home/web", "?standalone=1&full=1")).toEqual({
+      workspace: "Home",
+      view: "web",
+      standalone: true,
+    });
+    expect(appPath({ workspace: "w1", view: "web", standalone: true }, "Web")).toBe(
+      "/app/w1/web?name=Web&standalone=1",
+    );
     expect(appRoute("/app/Home/web", "?name=Web&full=1")).toEqual({ workspace: "Home", view: "web", full: true });
     // Any other value, or none, is the view's plain app.
     for (const search of ["", "?full=0", "?full", "?name=full"]) {

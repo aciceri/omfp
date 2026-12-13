@@ -93,6 +93,8 @@ export function useDocumentTitle(thread: string | undefined, view: string | unde
 export interface WindowStateInput {
   readonly workspaceId: string | undefined;
   readonly threadId: string | undefined;
+  /** The window is an autonomous workspace app; it has no conversational selection. */
+  readonly standalone?: boolean;
   readonly focused: boolean;
   /** The window's views (after the init files). */
   readonly views: Views;
@@ -154,9 +156,10 @@ export function windowReport(input: WindowStateInput): WindowReport {
     .filter((command) => command.init !== undefined || command.widget !== undefined)
     .map((command) => windowCommand(command, input.bindings));
   const desktop = input.desktop === undefined ? {} : { desktop: input.desktop };
+  const context = input.standalone ? { context: "workspace" as const, threadId: null } : { threadId: threadId ?? null };
   if (workspaceId === undefined) {
     return {
-      threadId: threadId ?? null,
+      ...context,
       focused,
       activeView: null,
       defaultView: null,
@@ -166,7 +169,7 @@ export function windowReport(input: WindowStateInput): WindowReport {
     };
   }
   return {
-    threadId: threadId ?? null,
+    ...context,
     focused,
     activeView: shown?.id ?? null,
     defaultView: views.defaultId,
@@ -201,12 +204,13 @@ export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | 
     return commands.subscribe(() => setRegistered(commands.list()));
   }, [commands]);
   const [hidden] = useWindowState(HIDDEN_TABS);
-  const { workspaceId, threadId, focused, views, shown, bindings, live, source } = input;
+  const { workspaceId, threadId, focused, views, shown, bindings, live, source, standalone } = input;
   useEffect(() => {
     reports.setWindow(
       windowReport({
         workspaceId,
         threadId,
+        ...(standalone === undefined ? {} : { standalone }),
         focused,
         views,
         shown,
@@ -218,5 +222,19 @@ export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | 
         desktop,
       }),
     );
-  }, [reports, workspaceId, threadId, focused, views, shown, bindings, live, hidden, source, registered, desktop]);
+  }, [
+    reports,
+    workspaceId,
+    threadId,
+    focused,
+    views,
+    shown,
+    bindings,
+    live,
+    hidden,
+    source,
+    registered,
+    desktop,
+    standalone,
+  ]);
 }

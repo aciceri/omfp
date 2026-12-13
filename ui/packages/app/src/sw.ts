@@ -2,8 +2,8 @@
  * The service worker, `/sw.js` with scope `/` (UI-1011, UI-1012), built unhashed into `dist/` by build.ts and
  * registered by the browsers' windows, never the desktop app's (`frame/service-worker.ts`, UI-1013). It shows the
  * daemon's Web Push messages (`{ title, body, tag?, url?, threadId? }`) as system notifications, and on a press focuses
- * a window of the app — one under the `url`'s `/app/<workspace>/<view>` path for a view's app, else one that is no
- * app — and tells it what was pressed (`omfp-notification-click`); with no such window it opens `url` (else `/`). The
+ * a matching window of the app (possibly a view's app; UI-1021, UI-1702) and tells it what was pressed
+ * (`omfp-notification-click`); with no such window it opens `url` (else the thread or `/`). The
  * windows' own notifications shown through it (Chrome on Android, UI-1014) come back the same way. It also serves
  * the verified browser release shell, built assets and previously loaded widget modules (UI-1600, UI-1601).
  *
@@ -12,6 +12,7 @@
  * in a worker; the app imports this module for the message's shape.
  */
 
+import { viewAppMode } from "../index-html.ts";
 import { isObject } from "./sdk/json.ts";
 import { createShellCache, type ShellRelease } from "./shell-cache.ts";
 import { CAPTURE_WIDGET_PATHS } from "./view/offline-widget.ts";
@@ -110,33 +111,39 @@ export function isNotificationClick(message: unknown): message is NotificationCl
 const APP_PREFIX = "/app/";
 
 /** The path of a URL of the UI, `/`-less at its end (but `/` itself). */
-function pathOf(url: string, origin: string): string {
-  const path = new URL(url, origin).pathname;
+function pathOf(url: URL): string {
+  const path = url.pathname;
   return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
 
 /**
  * The window a press of a notification going to `url` focuses: with a view's app path (`/app/…`), one at or under that
- * path; else one that is no view's app, or a full one (`?full=1`, which shows every thread, UI-1021), and not the
- * `/kit` gallery (it has no notifications). The first such in `clients`, which the browser lists the most recently
- * focused first.
+ * path with the same standalone flag (UI-1702); else one that is no view's app, or a full one (`?full=1`, which
+ * shows every thread, UI-1021), and not the `/kit` gallery. The first such in `clients`, which the browser lists
+ * the most recently focused first.
  */
 export function chooseClient<C extends { readonly url: string }>(
   clients: readonly C[],
   url: string | undefined,
   origin: string,
 ): C | undefined {
-  const target = url === undefined ? undefined : pathOf(url, origin);
-  if (target?.startsWith(APP_PREFIX)) {
+  const target = url === undefined ? undefined : new URL(url, origin);
+  const targetPath = target === undefined ? undefined : pathOf(target);
+  if (target !== undefined && targetPath?.startsWith(APP_PREFIX)) {
+    const standalone = viewAppMode(target.searchParams) === "standalone";
     return clients.find((client) => {
-      const path = pathOf(client.url, origin);
-      return path === target || path.startsWith(`${target}/`);
+      const candidate = new URL(client.url, origin);
+      const path = pathOf(candidate);
+      return (
+        (path === targetPath || path.startsWith(`${targetPath}/`)) &&
+        (viewAppMode(candidate.searchParams) === "standalone") === standalone
+      );
     });
   }
   return clients.find((client) => {
-    const path = pathOf(client.url, origin);
-    const full = new URL(client.url, origin).searchParams.get("full") === "1";
-    return (full || !`${path}/`.startsWith(APP_PREFIX)) && path !== "/kit";
+    const candidate = new URL(client.url, origin);
+    const path = pathOf(candidate);
+    return (viewAppMode(candidate.searchParams) === "full" || !`${path}/`.startsWith(APP_PREFIX)) && path !== "/kit";
   });
 }
 

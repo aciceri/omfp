@@ -92,6 +92,26 @@ test("windows report what they show; windows.list orders them by focus and views
   await expect(call(t, "windows.state", { windowId: second.connection })).rejects.toThrow("no omfp window");
 });
 
+// spec: PRT-632
+test("windows.list and windows.state preserve valid context and omit missing or malformed context", async () => {
+  const t = await viewsTest(WORKSPACE);
+  running.push(t);
+  const shown = await window(t, "omfp/web");
+  const base = report(t, true);
+  const outputs = async () => [
+    ((await call(t, "windows.list", { workspaceId: t.id })) as WindowList).windows[0],
+    await call(t, "windows.state", { windowId: shown.connection }),
+  ];
+  for (const context of ["workspace", "draft", "thread"]) {
+    resultOf(await shown.socket.request("widgets.report", { ...base, window: { ...base.window, context } }));
+    for (const output of await outputs()) expect(output).toMatchObject({ windowId: shown.connection, context });
+  }
+  for (const context of ["unknown", null, 1, { kind: "workspace" }, undefined]) {
+    resultOf(await shown.socket.request("widgets.report", { ...base, window: { ...base.window, context } }));
+    for (const output of await outputs()) expect(output).not.toHaveProperty("context");
+  }
+});
+
 // spec: PRT-460
 test("windows.list and windows.state name the native desktop window of a window; a browser tab has none", async () => {
   const t = await viewsTest(WORKSPACE);

@@ -6,7 +6,7 @@
  * visiting a thread clears its notices. Thread changes become notices here (`notifications.ts`), the notifications the
  * daemon sends the window (agents', widgets', init files') in `agent-notices.tsx`. A click on a system notification —
  * the window's own, or one the service worker says was pressed for this window (a push, UI-1020) — focuses the window
- * and selects its thread, else goes to its `url` (UI-1019).
+ * and selects its thread (opens the normal app on it from a standalone app, UI-1705), else goes to its `url` (UI-1019).
  */
 
 import type { ThreadSummary } from "@omfp/protocol";
@@ -21,6 +21,8 @@ import {
   useThreads,
   useWindowState,
 } from "../sdk/index.ts";
+import { WORKSPACE_APP } from "../sdk/keys.ts";
+import { threadLaunchPath } from "../sdk/thread-link.tsx";
 import { strings } from "../strings/index.ts";
 import { type NotificationPort, threadNotices } from "./notifications.ts";
 
@@ -46,12 +48,16 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
     (target: { readonly threadId?: string | undefined; readonly url?: string | undefined }) => {
       focusWindow();
       if (target.threadId !== undefined) {
-        actions.select(target.threadId);
+        if (window.get(WORKSPACE_APP) === undefined) {
+          actions.select(target.threadId);
+        } else {
+          notices.go(threadLaunchPath(target.threadId));
+        }
       } else if (target.url !== undefined) {
         notices.go(target.url);
       }
     },
-    [focusWindow, actions, notices],
+    [focusWindow, actions, notices, window],
   );
   useEffect(
     () =>

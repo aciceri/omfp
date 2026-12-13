@@ -217,6 +217,8 @@ export interface HostOptions {
   readonly schedule?: FrameScheduler;
   /** Where persisted window state lives; default: none (tests), the frame passes `localStorage`. */
   readonly storage?: KeyValueStorage;
+  /** The standalone destination in a native window, which has no browser startup cache. */
+  readonly standaloneApp?: AppRoute;
   /** Browser-only startup layout hints and online prompt guard. Apps have their own launch cache. */
   readonly browserStartup?: {
     readonly app?: AppRoute;
@@ -240,11 +242,15 @@ export function createHost(client: SdkClient, options: HostOptions = {}): OmfpHo
   const frames = new FrameStore(client, options.schedule);
   const topics = new TopicRefs(client, frames);
   const storage = options.storage;
-  // An installed app's explicitly addressed view must not replace the ordinary window's saved draft view or tabs.
-  const route = options.browserStartup?.app;
+  // A standalone app also owns its open files and hidden tabs, so it cannot change the normal UI's tab strip.
+  const route = options.browserStartup?.app ?? options.standaloneApp;
+  const appKey = route === undefined ? undefined : appPath(route, "");
   const scope = (key: string) =>
-    route !== undefined && (key === "omfp.viewChoices" || key === "omfp.tabChoices")
-      ? `${key}:${appPath(route, "")}`
+    appKey !== undefined &&
+    (key === "omfp.viewChoices" ||
+      key === "omfp.tabChoices" ||
+      (route?.standalone === true && (key === "omfp.hiddenTabs" || key === "omfp.openFiles")))
+      ? `${key}:${appKey}`
       : key;
   const window = new WindowStore(
     storage !== undefined && route !== undefined

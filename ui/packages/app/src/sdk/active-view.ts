@@ -12,7 +12,7 @@ import { activeView, chooseView as choose, keepListed } from "../vm/view-choices
 import { useCurrentWorkspaceId } from "./actions.ts";
 import { useWindowState } from "./hooks.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
-import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES, VIEW_CHOICES } from "./keys.ts";
+import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES, VIEW_CHOICES, WORKSPACE_APP } from "./keys.ts";
 import { selectTab } from "./tab-choices.ts";
 
 /** The id among `viewIds` (the current workspace's views) this window shows for the selected thread (else the draft
@@ -20,11 +20,14 @@ import { selectTab } from "./tab-choices.ts";
 export function useActiveView(viewIds: readonly string[]): string | undefined {
   const [choices] = useWindowState(VIEW_CHOICES);
   const [selected] = useWindowState(SELECTED_THREAD);
+  const [app] = useWindowState(WORKSPACE_APP);
+  if (app !== undefined) return viewIds.includes(app.viewId) ? app.viewId : undefined;
   return activeView(choices, selected, viewIds);
 }
 
 /** Switches this window to `viewId`: the selected thread's view (none: the draft thread's). */
 export function chooseView(host: OmfpHost, viewId: string): void {
+  if (host.window.get(WORKSPACE_APP) !== undefined) return;
   const selected = host.window.get(SELECTED_THREAD);
   host.window.set(VIEW_CHOICES, (choices) => choose(choices, selected, viewId));
 }

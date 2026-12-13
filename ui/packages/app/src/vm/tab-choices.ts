@@ -24,6 +24,8 @@ export interface TabChoices {
   readonly threads: readonly ThreadTabs[];
   /** The draft thread's (UI-023), by the workspace it is started in. */
   readonly drafts: Readonly<Record<string, ViewTabs>>;
+  /** Selections in standalone workspace apps, never adopted by a newly created thread. */
+  readonly workspaces?: Readonly<Record<string, ViewTabs>>;
 }
 
 export const NO_TAB_CHOICES: TabChoices = { threads: [], drafts: {} };
@@ -31,7 +33,7 @@ export const NO_TAB_CHOICES: TabChoices = { threads: [], drafts: {} };
 /** Whose selections they are: a thread's, or the draft thread's of a workspace. */
 export type TabOwner =
   | { readonly kind: "thread"; readonly threadId: string }
-  | { readonly kind: "draft"; readonly workspaceId: string };
+  | { readonly kind: "draft" | "workspace"; readonly workspaceId: string };
 
 const NO_VIEW_TABS: ViewTabs = {};
 
@@ -42,7 +44,7 @@ function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined
 function viewTabsOf(choices: TabChoices, owner: TabOwner): ViewTabs | undefined {
   return owner.kind === "thread"
     ? choices.threads.find((entry) => entry.threadId === owner.threadId)?.views
-    : own(choices.drafts, owner.workspaceId);
+    : own(owner.kind === "draft" ? choices.drafts : (choices.workspaces ?? {}), owner.workspaceId);
 }
 
 /** The tab `owner` last selected in `container` of view `viewId`; `undefined` when none (the container's first). */
@@ -64,8 +66,9 @@ function withTab(views: ViewTabs, viewId: string, container: string, tabId: stri
 
 /** `choices` with `owner`'s selections `views`, a thread's as the most recent; the oldest threads over the bound go. */
 function withViews(choices: TabChoices, owner: TabOwner, views: ViewTabs): TabChoices {
-  if (owner.kind === "draft") {
-    return { ...choices, drafts: { ...choices.drafts, [owner.workspaceId]: views } };
+  if (owner.kind !== "thread") {
+    const key = owner.kind === "draft" ? "drafts" : "workspaces";
+    return { ...choices, [key]: { ...choices[key], [owner.workspaceId]: views } };
   }
   const threads = [
     ...choices.threads.filter((entry) => entry.threadId !== owner.threadId),
@@ -137,7 +140,14 @@ export function replaceTab(
   const draftViews = draft === undefined ? draft : withTabReplaced(draft, matches, to);
   const drafts =
     draftViews === draft ? choices.drafts : { ...choices.drafts, [workspaceId]: draftViews ?? NO_VIEW_TABS };
-  return changed || drafts !== choices.drafts ? { threads: changed ? threads : choices.threads, drafts } : choices;
+  const workspace = own(choices.workspaces ?? {}, workspaceId);
+  const workspaceViews = workspace === undefined ? workspace : withTabReplaced(workspace, matches, to);
+  if (workspaceViews !== workspace) {
+    return { threads, drafts, workspaces: { ...choices.workspaces, [workspaceId]: workspaceViews ?? NO_VIEW_TABS } };
+  }
+  return changed || drafts !== choices.drafts
+    ? { ...choices, threads: changed ? threads : choices.threads, drafts }
+    : choices;
 }
 
 /** `choices` without the draft thread's selections in `workspaceId` (discarded); the same object when it had none. */
@@ -170,10 +180,20 @@ export function keepListedTabs(
   const threadsKept = choices.threads.filter((entry) => threads.has(entry.threadId));
   const entries = Object.entries(choices.drafts);
   const draftsKept = entries.filter(([id]) => workspaces.has(id));
-  if (threadsKept.length === choices.threads.length && draftsKept.length === entries.length) {
+  const autonomous = Object.entries(choices.workspaces ?? {});
+  const autonomousKept = autonomous.filter(([id]) => workspaces.has(id));
+  if (
+    threadsKept.length === choices.threads.length &&
+    draftsKept.length === entries.length &&
+    autonomousKept.length === autonomous.length
+  ) {
     return choices;
   }
-  return { threads: threadsKept, drafts: Object.fromEntries(draftsKept) };
+  return {
+    threads: threadsKept,
+    drafts: Object.fromEntries(draftsKept),
+    ...(choices.workspaces === undefined ? {} : { workspaces: Object.fromEntries(autonomousKept) }),
+  };
 }
 
 /** Reads persisted {@link ViewTabs}, skipping malformed entries. */
@@ -202,7 +222,7 @@ export function decodeTabChoices(stored: unknown): TabChoices | undefined {
   if (!isObject(stored)) {
     return undefined;
   }
-  const { threads, drafts } = stored;
+  const { threads, drafts, workspaces } = stored;
   const decodedThreads = (Array.isArray(threads) ? threads : []).flatMap((entry: unknown): ThreadTabs[] => {
     if (!isObject(entry) || typeof entry.threadId !== "string") {
       return [];
@@ -212,5 +232,11 @@ export function decodeTabChoices(stored: unknown): TabChoices | undefined {
   const decodedDrafts = isObject(drafts)
     ? Object.fromEntries(Object.entries(drafts).map(([workspaceId, views]) => [workspaceId, decodeViewTabs(views)]))
     : {};
-  return { threads: decodedThreads.slice(-VIEW_CHOICE_THREADS), drafts: decodedDrafts };
+  return {
+    threads: decodedThreads.slice(-VIEW_CHOICE_THREADS),
+    drafts: decodedDrafts,
+    ...(isObject(workspaces)
+      ? { workspaces: Object.fromEntries(Object.entries(workspaces).map(([id, views]) => [id, decodeViewTabs(views)])) }
+      : {}),
+  };
 }

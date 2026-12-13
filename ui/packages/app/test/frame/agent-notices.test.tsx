@@ -6,8 +6,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, screen } from "@testing-library/react";
 import { Frame, type FrameProps } from "../../src/frame/frame.tsx";
+import { WindowModeLine } from "../../src/frame/mode-line.tsx";
 import type { NotificationPort } from "../../src/frame/notifications.ts";
-import { NOTICES, type Notice, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
+import { Notifier } from "../../src/frame/notifier.tsx";
+import { FOCUS_COMPOSER, NOTICES, type Notice, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
+import { WORKSPACE_APP } from "../../src/sdk/keys.ts";
 import { leadsElsewhere } from "../../src/sdk/notify.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
@@ -238,13 +241,82 @@ describe("notifications the agent sends", () => {
     expect(focusedWindow).toBe(2);
   });
 
-  // spec: UI-1019
+  // spec: UI-1705
+  test.each(["mode-line", "system", "push"] as const)(
+    "only opening a %s thread notice leaves a standalone app for the normal app",
+    (kind) => {
+      const navigated: string[] = [];
+      const shown: Array<{ notice: Notice; click: () => void }> = [];
+      const workerClicks = new Set<(target: { threadId?: string; url?: string }) => void>();
+      const port: NotificationPort = {
+        ...grantedPort(shown),
+        onWorkerClick: (click) => {
+          workerClicks.add(click);
+          return () => workerClicks.delete(click);
+        },
+      };
+      let focusedWindow = 0;
+      const test = testHost(undefined, { navigate: (url) => navigated.push(url), noticeTimers: new ManualTimers() });
+      const app = { viewId: "dashboard", workspaceId: "w1" };
+      test.host.window.set(WORKSPACE_APP, app);
+      test.client.connected();
+      test.client.index({
+        workspaces: [workspace("w1"), workspace("w2")],
+        threads: [thread("t2", "Tests", "w2")],
+      });
+      renderWithHost(
+        <>
+          <Notifier
+            port={port}
+            hasFocus={() => kind === "mode-line"}
+            focusWindow={() => {
+              focusedWindow += 1;
+            }}
+          />
+          <WindowModeLine mode="view" bindings={[]} app />
+        </>,
+        test,
+      );
+      test.flush();
+
+      const target = { threadId: "t2", url: "/app/w2/tests" };
+      if (kind !== "push") {
+        act(() => test.host.notices.notify({ title: "Tests", body: "All green", ...target }));
+      }
+      expect(navigated).toEqual([]);
+      expect(test.host.window.get(SELECTED_THREAD)).toBeUndefined();
+      expect(test.host.window.get(WORKSPACE_APP)).toEqual(app);
+
+      act(() => {
+        if (kind === "mode-line") {
+          screen.getByTestId("mode-notice").click();
+        } else if (kind === "system") {
+          shown[0]?.click();
+        } else {
+          for (const click of workerClicks) click(target);
+        }
+      });
+      expect(navigated).toEqual(["/#thread=t2"]);
+      expect(test.host.window.get(SELECTED_THREAD)).toBeUndefined();
+      expect(test.host.window.get(WORKSPACE_APP)).toEqual(app);
+      expect(test.host.window.get(FOCUS_COMPOSER)).toBeUndefined();
+      expect(focusedWindow).toBe(kind === "mode-line" ? 0 : 1);
+    },
+  );
+
+  // spec: UI-1019, UI-1707
   test("a notice's url loads in the window only when it is another page", () => {
     const here = "https://omfp.example/app/Home/messages/?name=Chat#x";
     expect(leadsElsewhere("/app/Home/messages", here)).toBe(false);
     expect(leadsElsewhere("/app/Home/messages?name=Other", here)).toBe(false);
+    expect(leadsElsewhere("/app/Home/messages?standalone=1", here)).toBe(true);
+    const standalone = "https://omfp.example/app/Home/messages?standalone=1";
+    expect(leadsElsewhere("/app/Home/messages?full=1", standalone)).toBe(true);
+    expect(leadsElsewhere("/app/Home/messages?standalone=1&name=Other", standalone)).toBe(false);
     expect(leadsElsewhere("/#thread=t1", "https://omfp.example/")).toBe(false);
+    expect(leadsElsewhere("/#thread=t1", "https://omfp.example/?standalone=1")).toBe(true);
     expect(leadsElsewhere("/app/Home/other", here)).toBe(true);
     expect(leadsElsewhere("/", here)).toBe(true);
+    expect(leadsElsewhere("/#thread=t1", "https://omfp.example/app/Home/messages?standalone=1")).toBe(true);
   });
 });

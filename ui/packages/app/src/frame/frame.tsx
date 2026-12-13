@@ -45,6 +45,7 @@ import {
   useViews,
   useWindowState,
 } from "../sdk/index.ts";
+import { WORKSPACE_APP } from "../sdk/keys.ts";
 import { APP_VIEW, LAUNCHING } from "../sdk/launch.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
 import { type ShellViews, ShellViewsScope } from "../sdk/shell-controls.ts";
@@ -154,6 +155,8 @@ export function Frame({
   checkTimers,
 }: FrameProps): ReactNode {
   const host = useHost();
+  const [workspaceApp] = useWindowState(WORKSPACE_APP);
+  const standalone = workspaceApp !== undefined;
   const workspaceId = useCurrentWorkspaceId();
   const state = useViews(workspaceId);
   const cached = useCachedChrome(workspaceId, state);
@@ -164,7 +167,7 @@ export function Frame({
   const settings = useSettings();
   const slotOf = (slot: string) => shellSlot(manifest, slot) ?? settings.shell?.[slot] ?? undefined;
   const leftSlot = slotOf("left");
-  const mainSlot = slotOf("main");
+  const mainSlot = standalone ? undefined : slotOf("main");
   const modeLineSlot = slotOf("modeLine");
   const phoneBarSlot = slotOf("phoneBar");
   // What the init files add to this window: the views they use or transform (for the manifest they read), panels,
@@ -188,9 +191,12 @@ export function Frame({
   useViewChoicesUpkeep();
   const viewIds = views.views.map((candidate) => candidate.id);
   const active = useActiveView(viewIds);
-  const view =
-    views.views.find((candidate) => candidate.id === active) ??
-    views.views.find((candidate) => candidate.id === views.defaultId);
+  const view = standalone
+    ? arrived && workspaceId !== undefined && views.error === undefined
+      ? views.views.find((candidate) => candidate.id === workspaceApp.viewId)
+      : undefined
+    : (views.views.find((candidate) => candidate.id === active) ??
+      views.views.find((candidate) => candidate.id === views.defaultId));
   // The last views shown stay mounted, hidden (UI-390).
   const [kept, setKept] = useState(NO_KEPT_VIEWS);
   // Where opening a file or a widget tab selects it (UI-372); a tab opened right after a thread switch waits for the
@@ -202,11 +208,12 @@ export function Frame({
   // built-in view standing in while the index and those views arrive.
   const [launching, setLaunching] = useWindowState(LAUNCHING);
   const launched = arrived && workspaceId !== undefined;
+  const workspaceLost = workspaceApp?.workspaceId !== undefined && workspaceId === undefined;
   useLayoutEffect(() => {
-    if (launching && launched) {
+    if (launching && (launched || workspaceLost)) {
       setLaunching(false);
     }
-  }, [launching, launched, setLaunching]);
+  }, [launching, launched, setLaunching, workspaceLost]);
   const keeping = keepViews(kept, workspaceId, view === undefined ? undefined : { id: view.id, view }, views.views);
   if (keeping !== kept) {
     setKept(keeping);
@@ -224,9 +231,19 @@ export function Frame({
   const [whichKey] = useState(() => new WhichKeyState());
   useKeymap(bindings, now, keyTimers, whichKey);
   const [selectedThread] = useWindowState(SELECTED_THREAD);
-  const welcome = useWelcome(selectedThread);
+  const welcome = useWelcome(selectedThread, !standalone);
   const focused = useWindowFocus(hasFocus);
-  useWindowStateReport({ workspaceId, threadId: selectedThread, focused, views, shown: view, bindings, live, source });
+  useWindowStateReport({
+    workspaceId,
+    threadId: selectedThread,
+    focused,
+    views,
+    shown: view,
+    bindings,
+    live,
+    source,
+    standalone,
+  });
   // The page's title names the thread, else the view shown (UI-1230): the desktop shell titles its window with it.
   const selectedSummary = useThreadSummary(selectedThread);
   useDocumentTitle(
@@ -249,7 +266,7 @@ export function Frame({
   // A view's app (UI-1009) shows its view alone: no left column, no view tabs, no thread in the mode line; a full one
   // (UI-1021) shows all of them.
   const [appView] = useWindowState(APP_VIEW);
-  const app = appView !== undefined && appView.full !== true;
+  const app = standalone || (appView !== undefined && appView.full !== true);
   // A wide frame's column collapsed to nothing, as chosen on the view shown (UI-985, UI-224); narrow and phone frames
   // keep their strip and drawer.
   const leftCollapsed = useLeftCollapsed();
@@ -298,13 +315,34 @@ export function Frame({
             data-launching={(launching && !launched) || undefined}
           >
             <ConnectionBanner />
+            {standalone && (
+              <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
+                <a href="/">{strings.shell.standalone.back}</a>
+                {workspaceId !== undefined && (
+                  <>
+                    {" "}
+                    ·{" "}
+                    <a href={`/#workspace=${encodeURIComponent(workspaceId)}`}>{strings.shell.standalone.newThread}</a>
+                  </>
+                )}
+              </nav>
+            )}
+            {standalone && !launching && view === undefined && views.error === undefined && (
+              <div className="omfp-banner" data-tone="error" role="alert">
+                {appView === undefined
+                  ? strings.shell.standalone.invalidAddress
+                  : workspaceId === undefined
+                    ? strings.shell.launch.unknownWorkspace(appView.workspace)
+                    : strings.shell.layout.noView(workspaceApp.viewId)}
+              </div>
+            )}
             {views.error !== undefined && (
               <div className="omfp-banner" data-tone="error" role="alert" data-testid="view-error">
                 {strings.shell.frame.invalidView(views.error)}
               </div>
             )}
             <InitErrors errors={init.errors} />
-            <NoFlavorHint settings={settings} />
+            {!standalone && <NoFlavorHint settings={settings} />}
             {settings.error !== null && settings.error !== undefined && (
               <div className="omfp-banner" data-tone="error" role="alert" data-testid="settings-error">
                 {strings.shell.settings.error(settings.error)}
@@ -396,6 +434,7 @@ export function Frame({
                   trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
                   phone={breakpoint === "mobile"}
                   app={app}
+                  standalone={standalone}
                   slot={
                     modeLineSlot === undefined ? undefined : (
                       <ShellSlot
@@ -445,7 +484,7 @@ export function Frame({
             <ContextMenuLayer />
             <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
             <PushCommand push={push} />
-            <AgentFiles />
+            {!standalone && <AgentFiles />}
             <AgentNotices />
             <OpenedUrls />
             <InitLoader workspaceId={workspaceId} views={state} />
@@ -608,6 +647,7 @@ function FrameModeLine({
   trail,
   phone,
   app,
+  standalone,
   slot,
 }: {
   appRef: RefObject<HTMLDivElement | null>;
@@ -618,6 +658,7 @@ function FrameModeLine({
   trail: ReactNode;
   phone: boolean;
   app: boolean;
+  standalone: boolean;
   slot: ReactNode;
 }): ReactNode {
   const mode = useMode();
@@ -654,8 +695,8 @@ function FrameModeLine({
       <CommandLine bindings={bindings} />
       <WhichKey state={whichKey} bindings={bindings} />
       <FilePickerLine />
-      <ThreadPicker />
-      <ViewPicker views={views} />
+      {!standalone && <ThreadPicker />}
+      {!standalone && <ViewPicker views={views} />}
       <WorkspaceFilePicker />
     </WindowModeLine>
   );

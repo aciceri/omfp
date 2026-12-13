@@ -35,6 +35,7 @@ import {
   SUCCESSES,
   TAB_CHOICES,
   VIEW_CHOICES,
+  WORKSPACE_APP,
 } from "./keys.ts";
 import { indexLive } from "./launch-cache.ts";
 
@@ -206,18 +207,29 @@ export function useUrlActions(): UrlActions {
 export function useCurrentWorkspaceId(): string | undefined {
   const [selected] = useWindowState(SELECTED_THREAD);
   const [draft] = useWindowState(DRAFT_THREAD);
+  const [app] = useWindowState(WORKSPACE_APP);
   const host = useHost();
-  return useSnapshot(
-    (snapshot) =>
+  return useSnapshot((snapshot) => {
+    if (app !== undefined) {
+      const id = app.workspaceId;
+      return id !== undefined && (!indexLive(snapshot) || snapshot.index.workspaces.has(id)) ? id : undefined;
+    }
+    return (
       selectedWorkspace(snapshot, selected, draft) ??
-      (selected === undefined || indexLive(snapshot) ? undefined : host.launchCache?.thread(selected)),
-  );
+      (selected === undefined || indexLive(snapshot) ? undefined : host.launchCache?.thread(selected))
+    );
+  });
 }
 
 /** The workspace this window works in: the selected thread's, else the draft thread's (UI-100). */
 export function currentWorkspaceId(host: OmfpHost): string | undefined {
   const selected = host.window.get(SELECTED_THREAD);
   const snapshot = host.frames.getSnapshot();
+  const app = host.window.get(WORKSPACE_APP);
+  if (app !== undefined) {
+    const id = app.workspaceId;
+    return id !== undefined && indexLive(snapshot) && snapshot.index.workspaces.has(id) ? id : undefined;
+  }
   const workspaceId = selectedWorkspace(snapshot, selected, host.window.get(DRAFT_THREAD));
   // An imperative action must not target a workspace known only to presentation hints.
   return host.browserStartup && workspaceId !== undefined && !snapshot.index.workspaces.has(workspaceId)
@@ -277,6 +289,7 @@ function discardDraft(host: OmfpHost): void {
 /** {@link ThreadActions.openDraft}. */
 function openDraft(host: OmfpHost, workspaceId: string): void {
   const { window } = host;
+  if (window.get(WORKSPACE_APP) !== undefined) return;
   const current = window.get(DRAFT_THREAD);
   // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
   if (current?.workspaceId !== workspaceId) {
@@ -451,6 +464,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
   };
   return {
     select: (threadId) => {
+      if (window.get(WORKSPACE_APP) !== undefined) return;
       const draft = window.get(DRAFT_MESSAGE);
       if (threadId !== undefined && draft.text.trim() === "" && draft.images.length === 0) {
         discardDraft(host);
@@ -493,7 +507,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
 async function forkThread(host: OmfpHost, threadId: string, entryId: string | undefined): Promise<string | undefined> {
   try {
     const thread = await host.client.call("threads.fork", { threadId, ...(entryId === undefined ? {} : { entryId }) });
-    host.window.set(SELECTED_THREAD, thread.id);
+    if (host.window.get(WORKSPACE_APP) === undefined) host.window.set(SELECTED_THREAD, thread.id);
     reportSuccess(host, strings.shell.fork.forked(displayTitle(thread)));
     return thread.id;
   } catch (error) {

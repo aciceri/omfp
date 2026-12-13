@@ -45,6 +45,20 @@ widgets keep React state and DOM, but their effects are cleaned up as on unmount
 timers, `useCommand` commands) and run again when the view shows. Write effects that clean up after themselves and
 refresh when they run again; never rely on an unmount to reset state.
 
+## Standalone workspace views
+
+Use `:app-standalone` on a view, or open `/app/<workspace-id>/<view>?standalone=1`. The app opens that view on
+its workspace directly, without a selected thread, a draft or an agent model. On desktop use
+`omfp desktop --workspace <workspace> --view <id> --standalone`. The same layout can still be selected on a thread.
+The existing `:app` and `:app-full` commands still open a draft. An app can be installed from the browser.
+
+A standalone layout can omit the chat and header. Workspace services and file actions work in the view; widgets
+that use a conversation should handle having no thread (or be omitted). The **Back to threads** link returns to the
+normal UI without changing its saved selection; **New thread** opens the workspace's draft in the normal UI. Use
+`ThreadLink` for explicit links to existing conversations. `windows.state` can distinguish the app by
+`context: "workspace"` and `threadId: null`. Tab selections are saved for the app's address: use the workspace ID in
+both web and desktop launches to reopen the same saved tabs.
+
 ## Live changes
 
 What the user or an agent changes in the layout (`:widget add`, closing a live tab, `views.mount`, `views.set`) is a

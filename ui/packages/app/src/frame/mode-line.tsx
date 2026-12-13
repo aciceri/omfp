@@ -32,6 +32,8 @@ import {
   useThreadSummary,
   useWindowState,
 } from "../sdk/index.ts";
+import { WORKSPACE_APP } from "../sdk/keys.ts";
+import { threadLaunchPath } from "../sdk/thread-link.tsx";
 import { strings } from "../strings/index.ts";
 import { displayTitle, statusLabel, threadMark, threadStatus } from "../vm/threads.ts";
 import { ThreadMoreButton, ThreadRename } from "../widgets/header/header.tsx";
@@ -155,8 +157,8 @@ const KIT_TONES: Readonly<Record<NoticeTone, KitTone>> = {
 
 /**
  * Opens the newest notice (`notice.open`, `:notice`, or a click on it): selects its thread, if any, with the
- * focus in its composer (UI-286), else goes to its `url` (UI-1019), and drops it; visiting the thread clears the
- * thread's other notices.
+ * focus in its composer (UI-286), or goes to the normal app on it from a standalone app (UI-1705). Without a thread
+ * it goes to its `url` (UI-1019). Opening the notice drops it; visiting the thread clears the thread's other notices.
  */
 function useOpenNotice(): () => void {
   const { notices, window } = useHost();
@@ -168,8 +170,12 @@ function useOpenNotice(): () => void {
     }
     notices.dismiss(newest.id);
     if (newest.threadId !== undefined) {
-      actions.select(newest.threadId);
-      window.set(FOCUS_COMPOSER, newest.threadId);
+      if (window.get(WORKSPACE_APP) === undefined) {
+        actions.select(newest.threadId);
+        window.set(FOCUS_COMPOSER, newest.threadId);
+      } else {
+        notices.go(threadLaunchPath(newest.threadId));
+      }
     } else if (newest.url !== undefined) {
       notices.go(newest.url);
     }

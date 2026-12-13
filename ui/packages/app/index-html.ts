@@ -44,7 +44,14 @@ export function viewAppPath(pathname: string): { path: string; view: string; man
   }
 }
 
-/** Points the generic HTML at the view app's manifest. */
+/** The app mode shared by launch URLs, manifests and notification routing (UI-1021, UI-1702). */
+export function viewAppMode(params: URLSearchParams): "standalone" | "full" | "plain" {
+  if (params.get("standalone") === "1") return "standalone";
+  if (params.get("full") === "1") return "full";
+  return "plain";
+}
+
+/** Points the generic HTML at the view app's manifest, keeping its launch query intact. */
 export function withViewAppManifest(html: string, appPath: string, search: string): string {
   const href = `${appPath}/${MANIFEST_NAME}${search}`
     .replaceAll("&", "&amp;")

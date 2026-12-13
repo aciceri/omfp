@@ -28,6 +28,7 @@ import { registerServiceWorker } from "./frame/service-worker.ts";
 import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
 import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
+import { WORKSPACE_APP } from "./sdk/keys.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
 import { clearLaunchCache } from "./sdk/launch-cache.ts";
 import { browserImporter } from "./sdk/modules.ts";
@@ -126,6 +127,7 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
   const importWidget = worker?.importWidget ?? browserImporter;
   const host = createHost(client, {
     ...(storage === undefined ? {} : { storage }),
+    ...(app?.standalone === true ? { standaloneApp: app } : {}),
     importer: async (url) => {
       // A stale tab may still have the previous alias in memory after another tab changes the login.
       if (url.startsWith(OFFLINE_WIDGET_PREFIX) && storage?.getItem(TOKEN_KEY) !== token) {
@@ -144,6 +146,9 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
   });
   if (app !== undefined) {
     openApp(host, app);
+  } else if (new URLSearchParams(window.location.search).get("standalone") === "1") {
+    // A malformed standalone destination must not restore an unrelated conversation.
+    host.window.set(WORKSPACE_APP, { viewId: "" });
   } else {
     // Without a thread or workspace to launch on, the window opens where the last one was (UI-1102); a view's app
     // never moves it.

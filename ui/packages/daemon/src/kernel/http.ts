@@ -7,14 +7,14 @@
  * (`http(s)://<Host>`) or one of the allowed origins (exact strings; a client without `Origin` is no browser
  * and may connect); `/theme.css`, empty while there is no user theme; `404` under the secret widget and file bases
  * nobody routes; and the web bundle's static files, with `index.html` (HTTP `no-store`) for every other path so the app
- * can route it. A view's app links its own generated manifest (UI-1008, UI-1021); the browser worker separately
+ * can route it. A view's app links its own generated manifest (UI-1008, UI-1021, UI-1702); the browser worker separately
  * precaches a verified generic shell (UI-1600).
  */
 
 import { stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join, sep } from "node:path";
-import { viewAppPath, webManifest, withViewAppManifest } from "../../../app/index-html.ts";
+import { viewAppMode, viewAppPath, webManifest, withViewAppManifest } from "../../../app/index-html.ts";
 
 /** Paths answered `404` rather than with the app: unhandled widget/file/image requests and browser-only offline
  * aliases. */
@@ -86,10 +86,11 @@ export async function serveHttp(request: Request, webDir: string | undefined): P
 
   if (app.manifest) {
     const name = url.searchParams.get("name") ?? app.view;
+    const mode = viewAppMode(url.searchParams);
     return Response.json(
       {
         ...webManifest(),
-        id: app.path + (url.searchParams.get("full") === "1" ? "?full=1" : ""),
+        id: mode === "plain" ? app.path : `${app.path}?${mode}=1`,
         scope: app.path,
         start_url: app.path + url.search,
         name,

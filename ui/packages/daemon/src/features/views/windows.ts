@@ -4,7 +4,7 @@
  * `windows.state` read them (PRT-123), `windows.run` runs a command in one and `windows.check_widget` renders a widget
  * out of sight in one (PRT-124), through the kernel's window requests. A report also tells the kernel whether the window
  * has the focus (`k.windows.setFocus`), which notices and pushes follow, and, in `omfp desktop`, which native window
- * shows it (PRT-460), so that scripts find it among the window manager's.
+ * shows it (PRT-460), so that scripts find it among the window manager's. It may also name its context (PRT-632).
  */
 
 import type {
@@ -67,7 +67,8 @@ function nativeWindow(raw: unknown): DesktopWindow | null {
 
 /** A report as the daemon keeps it (PRT-043, DMN-205). */
 function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
-  const window = report.window;
+  const { context, ...window } = report.window ?? {};
+  const hasContext = context === "thread" || context === "draft" || context === "workspace";
   return {
     ...report,
     widgets: report.widgets.map((widget) => ({
@@ -81,10 +82,11 @@ function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
       .slice(-MAX_ENTRIES)
       .map((error) => ({ ...error, message: clip(error.message, MAX_ENTRY) })),
     window:
-      window === undefined || window === null
+      report.window === undefined || report.window === null
         ? null
         : {
             ...window,
+            ...(hasContext ? { context } : {}),
             desktop: nativeWindow(window.desktop),
             views: (window.views ?? []).slice(0, MAX_VIEWS).map((view) => ({
               ...view,
@@ -136,6 +138,7 @@ function summary(window: Window): WindowSummary {
     client: window.client,
     workspaceId: window.report.workspaceId ?? null,
     threadId: state.threadId ?? null,
+    ...(state.context === undefined ? {} : { context: state.context }),
     focused: state.focused ?? false,
     activeView: state.activeView ?? null,
     errors: errorCount(window),
@@ -150,6 +153,7 @@ function full(window: Window): WindowState {
     client: window.client,
     workspaceId: window.report.workspaceId ?? null,
     threadId: state.threadId ?? null,
+    ...(state.context === undefined ? {} : { context: state.context }),
     focused: state.focused ?? false,
     activeView: state.activeView ?? null,
     defaultView: state.defaultView ?? null,

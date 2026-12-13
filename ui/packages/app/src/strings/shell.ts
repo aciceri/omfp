@@ -94,6 +94,13 @@ export const shell = {
     placeholder: "First message…",
     send: "Start thread",
   },
+  standalone: {
+    open: "Open the view on its own, without a thread or draft (:app-standalone)",
+    navigation: "Standalone view navigation",
+    invalidAddress: "This standalone view address is invalid.",
+    back: "Back to threads",
+    newThread: "New thread",
+  },
   launch: {
     /** `omfp desktop --workspace` naming no workspace of the daemon (UI-214). */
     unknownWorkspace: (name: string) => `No workspace named “${name}”: give its id, name or folder.`,

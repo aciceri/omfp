@@ -93,6 +93,59 @@ test("a window on a thread, or on a workspace with its view and prompt, names th
   expect(parseDesktopArgs(["--view", "web"]).launch.view).toBe("web");
 });
 
+// spec: UI-1701
+test("a standalone launch uses the persistent view route and keeps auth and local flags in the fragment", () => {
+  const { launch } = parseDesktopArgs(["--workspace=/a folder/ø", "--standalone", "--view", "a?b#c%"]);
+  expect(windowUrl("http://127.0.0.1:7420/", "t0k", true, launch)).toBe(
+    "http://127.0.0.1:7420/app/%2Fa%20folder%2F%C3%B8/a%3Fb%23c%25?standalone=1#token=t0k&local=1",
+  );
+  const base = connectBase("https://omfp.example.com/proxy");
+  // The app route is rooted at the origin, not beneath the entry path given to --connect.
+  expect(windowUrl(base, "t0k", false, launch)).toBe(
+    "https://omfp.example.com/app/%2Fa%20folder%2F%C3%B8/a%3Fb%23c%25?standalone=1#token=t0k",
+  );
+  expect(windowUrl(base, undefined, false, { workspace: "Home", view: "web" })).toBe(
+    "https://omfp.example.com/proxy/#workspace=Home&view=web",
+  );
+});
+
+// spec: UI-1701
+test("standalone requires a workspace and view, and cannot launch a thread or draft", () => {
+  expect(() => parseDesktopArgs(["--standalone", "--view", "web"])).toThrow(
+    "--standalone needs --workspace and --view",
+  );
+  expect(() => parseDesktopArgs(["--standalone", "--workspace", "Home"])).toThrow(
+    "--standalone needs --workspace and --view",
+  );
+  expect(() => parseDesktopArgs(["--standalone", "--workspace= ", "--view=web"])).toThrow(
+    "--standalone needs --workspace and --view",
+  );
+  expect(() => parseDesktopArgs(["--standalone", "--workspace=Home", "--view=", "--"])).toThrow(
+    "--standalone needs --workspace and --view",
+  );
+  for (const segment of [".", ".."]) {
+    expect(() => parseDesktopArgs(["--standalone", "--workspace=Home", `--view=${segment}`])).toThrow(
+      "cannot be dot segments",
+    );
+    expect(() => parseDesktopArgs(["--standalone", `--workspace=${segment}`, "--view=web"])).toThrow(
+      "cannot be dot segments",
+    );
+  }
+  for (const flag of ["--thread", "--prompt"]) {
+    expect(() => parseDesktopArgs(["--standalone", "--workspace=Home", "--view=web", `${flag}=`])).toThrow(
+      "--standalone cannot be used with --thread or --prompt",
+    );
+  }
+  expect(parseDesktopArgs(["--", "--standalone"]).daemonArgs).toEqual(["--standalone"]);
+});
+
+// spec: UI-1705
+test("a root thread link launches normal omfp even when connected through a view app", () => {
+  expect(
+    windowUrl("https://example.test/app/w1/board?standalone=1", "token", false, { thread: "t1", root: true }),
+  ).toBe("https://example.test/#token=token&thread=t1");
+});
+
 test("the printed URL carries the token only to a terminal", () => {
   expect(browserLine("http://127.0.0.1:7420/", "t0k", "/data/omfp/token", true)).toBe(
     "omfp desktop: http://127.0.0.1:7420/#token=t0k",

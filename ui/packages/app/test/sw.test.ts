@@ -211,6 +211,20 @@ describe("the service worker", () => {
     expect(chooseClient(clients.slice(0, 2), "/", ORIGIN)).toBeUndefined();
   });
 
+  // spec: UI-1702
+  test("client choice: standalone apps only take notifications targeting their standalone view", () => {
+    const paths = [
+      "/app/Home/web?full=1&standalone=1",
+      "/app/Home/web?name=Web&full=1",
+      "/app/Home/other?standalone=1",
+    ];
+    const clients = paths.map((path) => ({ url: `${ORIGIN}${path}` }));
+    expect(chooseClient(clients, "/#thread=t1", ORIGIN)?.url).toBe(ORIGIN + paths[1]);
+    expect(chooseClient(clients, "/app/Home/web", ORIGIN)?.url).toBe(ORIGIN + paths[1]);
+    expect(chooseClient(clients, "/app/Home/web?name=Web&standalone=1", ORIGIN)?.url).toBe(ORIGIN + paths[0]);
+    expect(chooseClient(clients.slice(1), "/app/Home/web?standalone=1", ORIGIN)).toBeUndefined();
+  });
+
   // spec: UI-1021
   test("client choice: a full app takes what an ordinary window takes, a plain view's app does not", () => {
     const clients = (paths: readonly string[]) => paths.map((path) => ({ url: `${ORIGIN}${path}` }));

@@ -176,8 +176,10 @@ class Windows {
     contents.on("will-redirect", leave);
     contents.setWindowOpenHandler(({ url: target }) => {
       const thread = linkedThread(target, origin);
-      if (thread !== undefined) setImmediate(() => this.openBeside(window, { thread }));
-      else if (navigation(target, origin) === "external") openExternal(target);
+      if (thread !== undefined) {
+        const root = new URL(target).pathname === "/";
+        setImmediate(() => this.openBeside(window, root ? { thread, root: true } : { thread }));
+      } else if (navigation(target, origin) === "external") openExternal(target);
       return { action: "deny" };
     });
     // The keys go to the page from the start.

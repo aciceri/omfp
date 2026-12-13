@@ -23,6 +23,27 @@ const PAGE_SCRIPT = `
   addEventListener("DOMContentLoaded", () => {
     const out = document.getElementById("out");
     document.getElementById("button").addEventListener("click", () => { out.textContent = "clicked"; });
+    const video = document.getElementById("video");
+    if (video) {
+      window.fullscreenChanges = [];
+      // A guest cannot trap the user in fullscreen by canceling the key.
+      window.swallowEscape = (event) => {
+        if (event.key === "Escape") event.preventDefault();
+      };
+      addEventListener("keydown", window.swallowEscape, true);
+      document.addEventListener("fullscreenchange", () => {
+        window.fullscreenChanges.push(document.fullscreenElement?.id ?? null);
+      });
+      document.getElementById("fullscreen").addEventListener("click", async (event) => {
+        window.fullscreenClick = { trusted: event.isTrusted, active: navigator.userActivation.isActive };
+        try {
+          await video.requestFullscreen();
+          window.fullscreenResult = "entered";
+        } catch (error) {
+          window.fullscreenResult = String(error);
+        }
+      });
+    }
     document.getElementById("push").addEventListener("click", () => history.pushState({}, "", "/pushed"));
     document.getElementById("popup").addEventListener("click", () => {
       window.popped = window.open("/two", "login", "popup,width=400,height=300");
@@ -66,6 +87,7 @@ let pages: Server<undefined>;
 let daemon: Daemon;
 let shell: Subprocess;
 let window: Cdp;
+let main: Cdp;
 let home: { path: string; dispose(): void };
 let devtools: number;
 let threadId: string;
@@ -78,7 +100,12 @@ beforeAll(async () => {
       const { pathname } = new URL(request.url);
       const port = pages.port ?? 0;
       if (pathname === "/") {
-        return page(port, "Test page", `<iframe id="frame" src="http://localhost:${port}/frame"></iframe>`);
+        return page(
+          port,
+          "Test page",
+          `<button id="fullscreen">Fullscreen video</button><video id="video" width="160" height="90"></video>` +
+            `<iframe id="frame" src="http://localhost:${port}/frame"></iframe>`,
+        );
       }
       if (pathname === "/notes.txt") return new Response("notes\n", { headers: { "content-type": "text/plain" } });
       return page(port, pathname.slice(1), "");
@@ -122,12 +149,25 @@ beforeAll(async () => {
         "--view",
         "web",
       ],
-      ["--remote-debugging-port=0"],
+      ["--remote-debugging-port=0", "--inspect=127.0.0.1:0"],
       // One shell for the file's tests.
       "300s",
     ),
     { env: isolated(home.path), stdout: "pipe", stderr: "pipe" },
   );
+  // Use the test-only main-process inspector for native window state, which the DOM cannot report.
+  let inspector: string | undefined;
+  void (async () => {
+    const decoder = new TextDecoder();
+    let pending = "";
+    for await (const chunk of shell.stderr as ReadableStream<Uint8Array>) {
+      if (inspector !== undefined) continue;
+      pending += decoder.decode(chunk, { stream: true });
+      inspector = /Debugger listening on (ws:\/\/127\.0\.0\.1:[^\s]+)\s/.exec(pending)?.[1];
+      pending = pending.slice(-4096);
+    }
+  })();
+  main = await cdp(await until("the main-process inspector", () => inspector, 30_000));
   const active = join(data, "electron", "DevToolsActivePort");
   devtools = await until(
     "the DevTools port",
@@ -155,6 +195,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
+  main?.close();
   window?.close();
   shell?.kill("SIGTERM");
   await shell?.exited;
@@ -163,7 +204,7 @@ afterAll(async () => {
   home?.dispose();
 });
 
-type Target = { type: string; url: string; webSocketDebuggerUrl: string };
+type Target = { id: string; type: string; url: string; webSocketDebuggerUrl: string };
 
 async function targets(): Promise<Target[]> {
   return (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json() as Promise<Target[]>;
@@ -247,6 +288,105 @@ test("the widget's scripts run first in the page's top frame, under its CSP, and
   await logged("message", (value) => field(value, "type") === "pong");
   expect((await log()).filter((entry) => entry.kind === "message" && field(entry.value, "top") === false)).toEqual([]);
   page.close();
+}, 60_000);
+
+/** The shell's own BrowserWindow, independent of the compositor's sizing and the page's DOM state. */
+async function nativeWindow<T>(operation: string): Promise<T> {
+  const { result, exceptionDetails } = await main.send<{ result: { value: T }; exceptionDetails?: unknown }>(
+    "Runtime.evaluate",
+    {
+      expression: `require("electron").BrowserWindow.getAllWindows()[0].${operation}`,
+      includeCommandLineAPI: true,
+      returnByValue: true,
+    },
+  );
+  if (exceptionDetails) throw new Error(`native window: ${JSON.stringify(exceptionDetails)}`);
+  return result.value;
+}
+
+const nativeFullscreen = () => nativeWindow<boolean>("isFullScreen()");
+
+async function enterVideoFullscreen(page: Cdp): Promise<void> {
+  const at = await page.evaluate<{ x: number; y: number }>(
+    `(() => { const b = document.getElementById("fullscreen").getBoundingClientRect();
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
+  );
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+  }
+  expect(await page.evaluate("window.fullscreenClick")).toEqual({ trusted: true, active: true });
+  expect(
+    await until(
+      "the guest's fullscreen request to finish",
+      () => page.evaluate<string>("window.fullscreenResult"),
+      5000,
+    ),
+  ).toBe("entered");
+  await until("the native window to enter fullscreen", nativeFullscreen);
+}
+
+// spec: UI-1612
+test("a click makes a guest video fullscreen, but the page cannot enter fullscreen without activation", async () => {
+  const page = await guest();
+  const size = `({ width: innerWidth, height: innerHeight })`;
+  type Size = { width: number; height: number };
+  try {
+    const video = `document.getElementById("video")`;
+    const before = await page.evaluate<Size>(size);
+    expect(await page.evaluate(`${video}.requestFullscreen().then(() => "entered", (error) => error.name)`)).toBe(
+      "TypeError",
+    );
+    expect(await page.evaluate("window.fullscreenChanges")).toEqual([]);
+    await enterVideoFullscreen(page);
+    await until("the guest's fullscreenchange event", () =>
+      page.evaluate<boolean>(`window.fullscreenChanges.length === 1`),
+    );
+    expect(await page.evaluate("window.fullscreenChanges")).toEqual(["video"]);
+    expect(await page.evaluate(`document.fullscreenElement === ${video}`)).toBe(true);
+    await until("the video to fill the window", async () => {
+      const bounds = await page.evaluate<Size & { x: number; y: number }>(`${video}.getBoundingClientRect().toJSON()`);
+      const { width, height } = await window.evaluate<Size>(size);
+      // Fractional display scaling can round the guest's bounds and the window's viewport differently.
+      return (
+        bounds.x === 0 && bounds.y === 0 && Math.abs(bounds.width - width) <= 1 && Math.abs(bounds.height - height) <= 1
+      );
+    });
+    expect(await window.evaluate(`document.fullscreenElement?.tagName`)).toBe("WEBVIEW");
+    // The guest must also be on top outside its usual slot (at the window's upper-left corner).
+    expect(await window.evaluate(`document.elementFromPoint(5, 5) === document.fullscreenElement`)).toBe(true);
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await page.send("Input.dispatchKeyEvent", {
+        type,
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+        // Without a native code, CDP skips Chromium's browser-level shortcuts.
+        nativeVirtualKeyCode: process.platform === "darwin" ? 53 : 27,
+      });
+    }
+    await until("Escape to exit fullscreen", () => page.evaluate<boolean>(`window.fullscreenChanges.length === 2`));
+    expect(await page.evaluate("window.fullscreenChanges")).toEqual(["video", null]);
+    expect(await page.evaluate("document.fullscreenElement === null")).toBe(true);
+    await until("the native window to leave fullscreen", async () => !(await nativeFullscreen()));
+    await until("the guest's original size", async () => {
+      const { width, height } = await page.evaluate<Size>(size);
+      return (
+        width === before.width &&
+        height === before.height &&
+        (await window.evaluate("document.fullscreenElement === null"))
+      );
+    });
+  } finally {
+    // The following tests share this guest and shell.
+    await page
+      .evaluate(`(() => {
+      removeEventListener("keydown", window.swallowEscape, true);
+      if (document.fullscreenElement) return document.exitFullscreen();
+    })()`)
+      .catch(() => {});
+    if (await nativeFullscreen()) await nativeWindow("setFullScreen(false)");
+    page.close();
+  }
 }, 60_000);
 
 // spec: UI-1611
@@ -689,14 +829,22 @@ test("ui.desktop changes the web pages' permissions and the downloads folder at 
   const geolocation = `navigator.permissions.query({ name: "geolocation" }).then((status) => status.state)`;
   expect(await page.evaluate(geolocation)).toBe("denied");
   const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
-  await protocol.call("settings.set", { ui: { desktop: { webPermissions: ["geolocation"], downloads: "~/Inbox" } } });
-  protocol.close();
-  // The window applies a settings change whole: once the permission shows, so does the folder.
-  await until("geolocation granted", async () => (await page.evaluate(geolocation)) === "granted");
-  await page.evaluate(`document.getElementById("download").click()`, true);
-  const inbox = join(home.path, "Inbox");
-  await until("a download in ~/Inbox", () => existsSync(join(inbox, "notes.txt")));
-  page.close();
+  try {
+    await protocol.call("settings.set", { ui: { desktop: { webPermissions: ["geolocation"], downloads: "~/Inbox" } } });
+    // The window applies a settings change whole: once the permission shows, so does the folder.
+    await until("geolocation granted", async () => (await page.evaluate(geolocation)) === "granted");
+    await page.evaluate(`document.getElementById("download").click()`, true);
+    const inbox = join(home.path, "Inbox");
+    await until("a download in ~/Inbox", () => existsSync(join(inbox, "notes.txt")));
+  } finally {
+    try {
+      await protocol.call("settings.set", { ui: { desktop: { webPermissions: null, downloads: null } } });
+      await until("default permissions restored", async () => (await page.evaluate(geolocation)) === "denied");
+    } finally {
+      page.close();
+      protocol.close();
+    }
+  }
 }, 60_000);
 
 test("agents drive the widget's page through the daemon's relay", async () => {
@@ -777,3 +925,46 @@ test("a popup closes with the window's document: a reload leaves none over the n
   await window.send("Page.reload");
   await until("no popup page", async () => !(await popupPage()));
 }, 60_000);
+
+// spec: UI-1613
+test("guest fullscreen ends when its webview goes away, but independent window fullscreen stays", async () => {
+  for (const action of ["replace", "reload", "remove", "remove-in-native-fullscreen"]) {
+    const target = await until("the video guest", async () =>
+      (await targets()).find((target) => target.type === "webview" && target.url === `http://127.0.0.1:${pages.port}/`),
+    );
+    const page = await cdp(target.webSocketDebuggerUrl);
+    const preexisting = action === "remove-in-native-fullscreen";
+    try {
+      if (preexisting) {
+        await nativeWindow("setFullScreen(true)");
+        await until("independent window fullscreen", nativeFullscreen);
+      }
+      await until("the video fixture to load", () => page.evaluate<boolean>("!!window.fullscreenChanges"));
+      await enterVideoFullscreen(page);
+      await until("the fullscreen element in the embedder", () =>
+        window.evaluate<boolean>("!!document.fullscreenElement"),
+      );
+      if (action === "reload") await window.send("Page.reload");
+      else if (action === "replace") {
+        // A change of setup discards the old guest and makes a new one in the same slot (UI-687).
+        await window.evaluate(`(() => {
+          const slot = document.fullscreenElement.closest("[data-omfp-web-view]");
+          slot.dataset.setup = JSON.stringify({ ...JSON.parse(slot.dataset.setup), scripts: [] });
+        })()`);
+      } else await window.evaluate("document.fullscreenElement.remove()");
+      await until(
+        "the fullscreen guest to be destroyed",
+        async () => !(await targets()).some((entry) => entry.id === target.id),
+      );
+      await until(
+        "the window's original fullscreen state",
+        async () => (await nativeFullscreen()) === preexisting,
+        5000,
+      );
+      if (action === "remove") await window.send("Page.reload");
+    } finally {
+      if (await nativeFullscreen()) await nativeWindow("setFullScreen(false)");
+      page.close();
+    }
+  }
+}, 90_000);

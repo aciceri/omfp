@@ -143,6 +143,8 @@ export class Host {
   readonly #placed = new Map<string, Popup>();
   readonly #captured = new Map<string, () => void>();
   readonly #shortcuts = new Map<number, ShortcutRegistration>();
+  /** The composited guest that took the window from windowed mode into HTML fullscreen (UI-1613). */
+  #fullscreenGuest: number | undefined;
 
   constructor(window: BrowserWindow, origin: string, accent: string | undefined, native: DesktopWindow) {
     this.window = window;
@@ -154,12 +156,53 @@ export class Host {
     hosts.set(id, this);
     // A new document of the window (a reload, `:app`, the page back after a crash) has none of the placeholders its
     // popups were waiting for or placed over: they close with the old one.
-    contents.on("did-navigate", () => this.#closePopups());
-    contents.on("render-process-gone", () => this.#closePopups());
+    const reset = () => {
+      this.#restoreGuestFullscreen();
+      this.#closePopups();
+    };
+    contents.on("did-navigate", reset);
+    contents.on("render-process-gone", reset);
+    window.on("leave-full-screen", () => {
+      this.#fullscreenGuest = undefined;
+    });
     contents.once("destroyed", () => {
       hosts.delete(id);
       this.#closePopups();
     });
+  }
+
+  /** The permission callback enters HTML fullscreen synchronously in Electron, before the native transition settles. */
+  grantGuestFullscreen(contents: WebContents, grant: () => void): void {
+    if (this.#fullscreenGuest !== undefined || this.window.isFullScreen() || this.window.isSimpleFullScreen()) {
+      grant();
+      return;
+    }
+    const id = contents.id;
+    const entered = () => {
+      this.#fullscreenGuest = id;
+    };
+    contents.once("enter-html-full-screen", entered);
+    try {
+      grant();
+    } finally {
+      contents.removeListener("enter-html-full-screen", entered);
+    }
+  }
+
+  /** Electron normally exits native fullscreen for a guest, but not when the fullscreen contents disappear. */
+  #restoreGuestFullscreen(id = this.#fullscreenGuest): void {
+    if (id === undefined || this.#fullscreenGuest !== id) return;
+    this.#fullscreenGuest = undefined;
+    if (!this.window.isDestroyed()) this.window.setFullScreen(false);
+  }
+
+  watchGuestFullscreen(contents: WebContents): void {
+    const id = contents.id;
+    contents.on("leave-html-full-screen", () => {
+      if (this.#fullscreenGuest === id) this.#fullscreenGuest = undefined;
+    });
+    contents.on("render-process-gone", () => this.#restoreGuestFullscreen(id));
+    contents.once("destroyed", () => this.#restoreGuestFullscreen(id));
   }
 
   /** The native window as the page reports it (UI-1232, PRT-460): the shell's machine and process, the title. */
@@ -509,7 +552,10 @@ function watchGuest(contents: WebContents, host: Host): void {
   contents.on("will-redirect", allowed);
   host.open(contents);
   contents.on("before-input-event", (event, input) => host.shortcut(contents, event, input));
-  if (contents.getType() === "webview") return;
+  if (contents.getType() === "webview") {
+    host.watchGuestFullscreen(contents);
+    return;
+  }
   // A popup's view reports through the main process; a `<webview>`'s element does it in the window's script.
   const report = (name: string, ...args: unknown[]) => {
     const id = guests.get(contents.id)?.id;

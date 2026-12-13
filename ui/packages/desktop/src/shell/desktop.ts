@@ -52,6 +52,7 @@ import {
   desktopConfig,
   downloadsFolder,
   grants,
+  guestPermissionList,
   type Launch,
   linkedThread,
   navigation,
@@ -386,13 +387,19 @@ function pagePermissions(target: Session): void {
   );
 }
 
-/** The permissions of the widgets' web pages: their window's `ui.desktop.webPermissions` (UI-1100), denied by default. */
+/** The widgets' web pages follow their window's policy (UI-1100), with fullscreen by default only in UI-1612 guests. */
 function guestPermissions(target: Session): void {
-  const allowed = (contents: Electron.WebContents | null) =>
-    (contents === null ? undefined : guestHost(contents))?.desktop.webPermissions ?? DEFAULT_DESKTOP.webPermissions;
-  target.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(allows(allowed(contents), permission, "mediaTypes" in details ? details.mediaTypes : undefined)),
-  );
+  const allowed = (contents: Electron.WebContents | null) => {
+    const host = contents === null ? undefined : guestHost(contents);
+    return guestPermissionList(host?.desktop, host !== undefined && contents?.getType() === "webview");
+  };
+  target.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const granted = allows(allowed(contents), permission, "mediaTypes" in details ? details.mediaTypes : undefined);
+    const host =
+      granted && permission === "fullscreen" && contents?.getType() === "webview" ? guestHost(contents) : undefined;
+    if (host !== undefined && contents !== null) host.grantGuestFullscreen(contents, () => callback(true));
+    else callback(granted);
+  });
   target.setPermissionCheckHandler((contents, permission, _origin, details) =>
     allows(allowed(contents), permission, details.mediaType === undefined ? undefined : [details.mediaType]),
   );

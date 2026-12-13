@@ -178,7 +178,7 @@ export interface DesktopConfig {
   /** `ui.desktop.downloads`; `undefined`: the system's folder ({@link downloadsFolder}). */
   downloads: string | undefined;
   pagePermissions: readonly string[];
-  webPermissions: readonly string[];
+  webPermissions: readonly string[] | undefined;
   popupWaitMs: number;
 }
 
@@ -186,8 +186,7 @@ export const DEFAULT_DESKTOP: DesktopConfig = {
   downloads: undefined,
   // The UI's notifications, the microphone for live voice, the clipboard (TRM-109: the terminal's paste).
   pagePermissions: ["notifications", "microphone", "clipboard-read", "clipboard-sanitized-write"],
-  // A page's copy button.
-  webPermissions: ["clipboard-sanitized-write"],
+  webPermissions: undefined,
   popupWaitMs: 10_000,
 };
 
@@ -196,9 +195,21 @@ export function desktopConfig(settings: DesktopSettings | null | undefined): Des
   return {
     downloads: settings?.downloads ?? DEFAULT_DESKTOP.downloads,
     pagePermissions: settings?.pagePermissions ?? DEFAULT_DESKTOP.pagePermissions,
-    webPermissions: settings?.webPermissions ?? DEFAULT_DESKTOP.webPermissions,
+    webPermissions: settings?.webPermissions ?? undefined,
     popupWaitMs: settings?.popupWait == null ? DEFAULT_DESKTOP.popupWaitMs : settings.popupWait * 1_000,
   };
+}
+
+const GUEST_PERMISSIONS: readonly string[] = ["clipboard-sanitized-write"];
+const WEBVIEW_PERMISSIONS: readonly string[] = [...GUEST_PERMISSIONS, "fullscreen"];
+
+/**
+ * An explicit list replaces the defaults (UI-1100). Only a composited `<webview>` can fill its embedder
+ * without extra sizing logic (UI-1612). Electron asks for `fullscreen` even after Chromium checks user
+ * activation; `automatic-fullscreen` stays opt-in.
+ */
+export function guestPermissionList(config: DesktopConfig | undefined, composited: boolean): readonly string[] {
+  return config?.webPermissions ?? (composited ? WEBVIEW_PERMISSIONS : GUEST_PERMISSIONS);
 }
 
 /** The names of {@link DesktopConfig}'s permission lists for Electron's `media` types. */

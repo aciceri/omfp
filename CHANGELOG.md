@@ -16,11 +16,13 @@ The version's section is also the source of the GitHub release notes.
 ### Changed
 
 - Updated Pi to 1.10.0. GPT-6.3 Astra is available through OpenAI and OpenAI Codex with thinking always on.
-- Codemode scripts no longer wait for connecting MCP servers before starting. Only calls and lookups that name a
-  connecting server wait for its tools. Pi extensions that registered tools late based on Codemode's `reachesTools`
-  must declare them with `pi.registerPendingNamespace()` instead.
-- Pi retired `radius/balanced`. Select a replacement (such as `radius/deepseek-v4.1-flash`) in existing threads that
-  used it, and update any defaults that name it.
+- Codemode scripts no longer wait for MCP servers before starting. A call or lookup waits for a connecting server only
+  when it names that server and its tools use `codemode` or `deferred` exposure. With the default `direct` exposure,
+  scripts can use the tools once registered. Pi extensions that relied on Codemode's `reachesTools` to register tools
+  late must declare them with `pi.registerPendingNamespace()` instead.
+- Pi retired the Radius routing aliases `radius/balanced`, `radius/cheap`, and `radius/precise`. Before upgrading,
+  select a replacement in threads using any of these aliases and update defaults that name them. A saved alias can
+  fall back to the daemon's default model; a retired alias passed as the daemon's `--model` prevents thread startup.
 
 ### Fixed
 

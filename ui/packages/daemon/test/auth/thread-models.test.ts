@@ -98,7 +98,10 @@ test("a model needs a credential; a credential written while the session runs ma
 });
 
 // spec: DMN-940, DMN-943, DMN-944
-test("the offline catalog lists GPT-6.3 Astra for Codex and requires thinking", async () => {
+test.each([
+  ["openai", "low"],
+  ["openai-codex", "minimal"],
+] as const)("the offline catalog lists GPT-6.3 Astra for %s and requires thinking", async (provider, minimum) => {
   const { kernel, session } = await started(null);
   try {
     const { agentDir } = sandbox.init(SCRIPT);
@@ -106,10 +109,11 @@ test("the offline catalog lists GPT-6.3 Astra for Codex and requires thinking", 
     writeFileSync(
       join(agentDir, "auth.json"),
       JSON.stringify({
+        openai: { type: "api_key", key: "sk-test" },
         "openai-codex": { type: "oauth", access: "fake", refresh: "fake", expires: Date.now() + 3_600_000 },
       }),
     );
-    const choice = { provider: "openai-codex", modelId: "gpt-6.3-astra" };
+    const choice = { provider, modelId: "gpt-6.3-astra" };
     const model = { provider: choice.provider, id: choice.modelId, name: "GPT-6.3 Astra" };
     const listed = (await kernel.call(ModelHostMethods.list, null)) as AvailableModels;
     expect(listed.models).toContainEqual(expect.objectContaining(model));
@@ -119,7 +123,8 @@ test("the offline catalog lists GPT-6.3 Astra for Codex and requires thinking", 
     expect(applied.model).toEqual(model);
     expect(levels).toContain("low");
     expect(levels).not.toContain("off");
-    expect(levels).toContain(applied.thinkingLevel);
+    expect(levels[0]).toBe(minimum);
+    expect(applied.thinkingLevel).toBe(minimum);
   } finally {
     session.dispose();
   }

@@ -97,6 +97,34 @@ test("a model needs a credential; a credential written while the session runs ma
   session.dispose();
 });
 
+// spec: DMN-940, DMN-943, DMN-944
+test("the offline catalog lists GPT-6.3 Astra for Codex and requires thinking", async () => {
+  const { kernel, session } = await started(null);
+  try {
+    const { agentDir } = sandbox.init(SCRIPT);
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(
+      join(agentDir, "auth.json"),
+      JSON.stringify({
+        "openai-codex": { type: "oauth", access: "fake", refresh: "fake", expires: Date.now() + 3_600_000 },
+      }),
+    );
+    const choice = { provider: "openai-codex", modelId: "gpt-6.3-astra" };
+    const model = { provider: choice.provider, id: choice.modelId, name: "GPT-6.3 Astra" };
+    const listed = (await kernel.call(ModelHostMethods.list, null)) as AvailableModels;
+    expect(listed.models).toContainEqual(expect.objectContaining(model));
+    await kernel.call(ModelHostMethods.setThinking, { level: "off" });
+    const applied = (await kernel.call(ModelHostMethods.set, choice)) as ModelChoiceState;
+    const { levels } = (await kernel.call(ModelHostMethods.levels, null)) as { levels: string[] };
+    expect(applied.model).toEqual(model);
+    expect(levels).toContain("low");
+    expect(levels).not.toContain("off");
+    expect(levels).toContain(applied.thinkingLevel);
+  } finally {
+    session.dispose();
+  }
+});
+
 // spec: PRT-628
 test("model discovery forwards Pi's optional metadata without changing identifiers", async () => {
   const { kernel, session } = await started(null);

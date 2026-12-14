@@ -13,6 +13,15 @@ The version's section is also the source of the GitHub release notes.
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
 
+### Changed
+
+- Updated Pi to 1.10.0. GPT-6.3 Astra is available through OpenAI and OpenAI Codex with thinking always on.
+- Codemode scripts no longer wait for connecting MCP servers before starting. Only calls and lookups that name a
+  connecting server wait for its tools. Pi extensions that registered tools late based on Codemode's `reachesTools`
+  must declare them with `pi.registerPendingNamespace()` instead.
+- Pi retired `radius/balanced`. Select a replacement (such as `radius/deepseek-v4.1-flash`) in existing threads that
+  used it, and update any defaults that name it.
+
 ### Fixed
 
 - Fullscreen buttons in embedded desktop web pages (not adopted popups), including video players, now work by default.

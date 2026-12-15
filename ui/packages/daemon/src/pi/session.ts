@@ -29,10 +29,11 @@ import {
 import type { ModelChoice, ThreadReady } from "../contracts.ts";
 import { oomCommandPrefix } from "../oom.ts";
 import { withToolSpans } from "../telemetry/agent.ts";
+import { isBuiltinModelProvider } from "../workspace/model-providers.ts";
 import { loadFauxModel } from "./faux.ts";
 import type { ThreadFeature, ThreadHostContext } from "./feature.ts";
 import { restoreLegacyImages } from "./legacy-images.ts";
-import { createModelRuntime } from "./models.ts";
+import { createModelRuntime, UNAVAILABLE_MODEL } from "./models.ts";
 import { toolAllowlist } from "./tool-names.ts";
 
 /** A created session, not bound to its host UI yet (see `bindThreadSession`). */
@@ -141,6 +142,9 @@ export async function bindThreadSession(
 async function resolveModel(runtime: ModelRuntime, choice: ModelChoice) {
   if ("faux" in choice) return loadFauxModel(runtime, choice.faux);
   const model = runtime.getModel(choice.provider, choice.id);
-  if (model === undefined) throw new Error(`unknown model ${choice.provider}/${choice.id}`);
-  return model;
+  if (model !== undefined) return model;
+  // A retired bundled daemon pin must still open history and let a thread restore or choose a saved replacement.
+  // Passing a non-routable model prevents pi from substituting a model inferred from history (DMN-1701).
+  if (isBuiltinModelProvider(choice.provider)) return UNAVAILABLE_MODEL;
+  throw new Error(`unknown model ${choice.provider}/${choice.id}`);
 }

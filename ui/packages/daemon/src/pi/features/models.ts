@@ -3,18 +3,17 @@
  * and `thread.set_thinking` (`features/auth/models.ts` in the kernel). A thread keeps the model and thinking level it
  * was last set with across restarts: the kernel stores them, and the host applies them once its session exists (`attach`),
  * before it answers its `init`, so even a session pi never wrote to (no message yet) resumes with them. A failed
- * restore of an operator model leaves the thread inspectable, but must never send its context to the fallback
- * model (DMN-1693).
+ * restore of an operator model or a removed built-in leaves the thread inspectable, but must never send its context
+ * to a fallback model (DMN-1693, DMN-1698, DMN-1701, DMN-1702).
  */
 
-import type { Api, Model } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AvailableModels, ContextUsage } from "@omfp/protocol";
 import { RpcFailure } from "../../rpc.ts";
 import { isBuiltinModelProvider } from "../../workspace/model-providers.ts";
 import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
-import { modelInfo, usableModels } from "../models.ts";
+import { modelInfo, UNAVAILABLE_MODEL, usableModels } from "../models.ts";
 
 /** Kernel → thread host calls of this feature. */
 export const ModelHostMethods = {
@@ -32,6 +31,9 @@ export const ModelHostMethods = {
 
 /** Thread host → kernel: the thread's stored choice, `StoredModelChoice | null`. */
 export const STORED_CHOICE_METHOD = "models.thread_choice";
+
+/** Thread host → kernel: keep a removed built-in choice recovered from the session when no model was stored. */
+export const RECOVERED_CHOICE_METHOD = "models.recovered_choice";
 
 /** Kernel → thread host: an explicit model selection has been saved and may now resume deferred work. */
 export const MODEL_APPLIED_NOTICE = "models.applied";
@@ -51,21 +53,6 @@ export interface ModelChoiceState {
 
 /** The explicit choice this host could not restore. Only a successful explicit selection clears it. */
 const blockedModels = new WeakMap<ThreadHostContext, { id: string; thinkingLevel: string | null }>();
-
-// Pi's agent state requires a model. After a failed restore, remove the routable default from that state too:
-// even a sender bypassing the RPC guards (including auto-compaction before a turn) has no provider or endpoint.
-const UNAVAILABLE_MODEL: Model<Api> = {
-  id: "unavailable",
-  name: "Unavailable model",
-  provider: "omfp:unavailable",
-  api: "omfp:unavailable",
-  baseUrl: "",
-  input: ["text"],
-  reasoning: false,
-  contextWindow: 32_768,
-  maxTokens: 4_096,
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-};
 
 export function isModelBlocked(host: ThreadHostContext): boolean {
   return blockedModels.has(host);
@@ -94,7 +81,9 @@ export const models: ThreadFeature = {
       blockedModels.delete(host);
       return current(host);
     });
-    endpoint.handle(ModelHostMethods.levels, () => ({ levels: host.session().getAvailableThinkingLevels() }));
+    endpoint.handle(ModelHostMethods.levels, () => ({
+      levels: isModelBlocked(host) ? [] : host.session().getAvailableThinkingLevels(),
+    }));
     endpoint.handle(ModelHostMethods.setThinking, (params) => {
       const { level } = params as { level: string };
       const session = host.session();
@@ -111,30 +100,57 @@ export const models: ThreadFeature = {
   },
 };
 
-/** Applies the thread's stored choice. Built-ins retain their historical fallback; operator models fail closed. */
+/** Applies the thread's stored choice. Known built-ins without credentials retain their historical fallback. */
 async function restore(host: ThreadHostContext): Promise<void> {
-  const stored = (await host.callKernel(STORED_CHOICE_METHOD, {
-    threadId: host.init.threadId,
-  })) as StoredModelChoice | null;
-  if (stored === null) return;
+  const { threadId, model: pin } = host.init;
+  const stored = (await host.callKernel(STORED_CHOICE_METHOD, { threadId })) as StoredModelChoice | null;
   const session = host.session();
-  if (stored.provider !== null && stored.modelId !== null) {
-    const same = session.model?.provider === stored.provider && session.model.id === stored.modelId;
+  const runtime = session.modelRuntime;
+  const branch = session.sessionManager.getBranch();
+  const recorded = branch.findLast((entry) => entry.type === "model_change");
+  // SDK bootstrap can record the placeholder and its initial level. That entry is not a user's saved choice.
+  const recordedLevel =
+    recorded?.provider === UNAVAILABLE_MODEL.provider
+      ? undefined
+      : branch.findLast((entry) => entry.type === "thinking_level_change")?.thinkingLevel;
+  const savedLevel = stored?.thinkingLevel ?? null;
+  if (stored?.provider != null && stored.modelId !== null) {
+    const { provider, modelId } = stored;
+    const same = session.model?.provider === provider && session.model.id === modelId;
     if (!same) {
-      const id = `${stored.provider}/${stored.modelId}`;
-      const provider = stored.provider;
-      await setModel(host, provider, stored.modelId).catch((error: unknown) => {
-        if (!isBuiltinModelProvider(provider)) {
-          blockedModels.set(host, { id, thinkingLevel: stored.thinkingLevel });
-          session.agent.state.model = UNAVAILABLE_MODEL;
+      await setModel(host, provider, modelId).catch((error: unknown) => {
+        if (!isBuiltinModelProvider(provider) || runtime.getModel(provider, modelId) === undefined) {
+          block(host, provider, modelId, savedLevel);
         }
-        console.warn(`thread ${host.init.threadId}: the stored model ${id} is not usable: ${String(error)}`);
+        console.warn(`thread ${threadId}: the stored model ${provider}/${modelId} is not usable: ${String(error)}`);
       });
     }
+  } else {
+    // Pi can reconstruct a physical responder rather than the explicitly selected router. Only model_change
+    // records name the selected router; do not infer a choice from an assistant reply.
+    if (
+      recorded !== undefined &&
+      isBuiltinModelProvider(recorded.provider) &&
+      runtime.getModel(recorded.provider, recorded.modelId) === undefined
+    ) {
+      const { provider, modelId } = recorded;
+      const thinkingLevel = savedLevel ?? recordedLevel ?? null;
+      block(host, provider, modelId, thinkingLevel);
+      // Keep the reconstructed selection, including across a branch change or a catalog restoration.
+      await host.callKernel(RECOVERED_CHOICE_METHOD, { threadId, provider, modelId, thinkingLevel });
+    }
   }
-  if (!isModelBlocked(host) && stored.thinkingLevel !== null && isLevel(stored.thinkingLevel)) {
-    session.setThinkingLevel(stored.thinkingLevel);
+  if (isModelBlocked(host)) return;
+  if (!("faux" in pin) && session.model?.provider === UNAVAILABLE_MODEL.provider) {
+    block(host, pin.provider, pin.id, savedLevel ?? recordedLevel ?? null);
+  } else if (savedLevel !== null && isLevel(savedLevel)) {
+    session.setThinkingLevel(savedLevel);
   }
+}
+
+function block(host: ThreadHostContext, provider: string, modelId: string, thinkingLevel: string | null): void {
+  blockedModels.set(host, { id: `${provider}/${modelId}`, thinkingLevel });
+  host.session().agent.state.model = UNAVAILABLE_MODEL;
 }
 
 async function setModel(host: ThreadHostContext, provider: string, modelId: string): Promise<void> {

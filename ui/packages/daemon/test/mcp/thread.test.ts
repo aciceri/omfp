@@ -196,6 +196,82 @@ test.each([["2026-07-28"], ["auto"]] as const)(
   },
 );
 
+// spec: AGT-528
+test("Codemode waits for a named direct MCP tool but not for unrelated discovery", async () => {
+  const first = { listing: Promise.withResolvers<void>(), finish: Promise.withResolvers<void>() };
+  const second = { listing: Promise.withResolvers<void>(), finish: Promise.withResolvers<void>() };
+  const calls: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { id, method } = (await request.json()) as { id: number; method: string };
+      const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+      if (method === "server/discover") {
+        return reply({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
+      }
+      if (method === "tools/list") {
+        const gate = new URL(request.url).pathname === "/first" ? first : second;
+        gate.listing.resolve();
+        await gate.finish.promise;
+        return reply({ tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] });
+      }
+      if (method === "tools/call") {
+        calls.push(`${new URL(request.url).pathname}:${request.headers.get("mcp-name")}`);
+        return reply({ content: [{ type: "text", text: "echo from the slow server" }] });
+      }
+      return Response.json({ jsonrpc: "2.0", id, error: { code: -32601, message: `unknown method ${method}` } });
+    },
+  });
+  try {
+    writeMcpConfig(sandbox.root, {
+      "slow-fixture": { url: `http://127.0.0.1:${server.port}/first`, protocol: "2026-07-28" },
+      other: { url: `http://127.0.0.1:${server.port}/second`, protocol: "2026-07-28" },
+    });
+    const { session, transcript } = await started();
+    await within("both MCP tool listings to start", Promise.all([first.listing.promise, second.listing.promise]));
+
+    const tool = "mcp__slow_fixture__echo";
+    const waiting = Promise.withResolvers<string>();
+    const unsubscribe = session.subscribe((event) => {
+      if (event.type !== "tool_execution_update" || event.toolName !== "codemode") return;
+      const details = event.partialResult.details as { calls?: { name: string; status: string }[] };
+      if (details.calls?.some((call) => call.name === tool && call.status === "running")) waiting.resolve("waiting");
+    });
+    // Leave both servers gated through Pi's bounded first-prompt wait. The script must finish the
+    // unrelated lookup and reach its nested call before either tools/list response is released.
+    const prompt = session.prompt(`Codemode: text(await api("read")); return await tools.${tool}({});`);
+    try {
+      expect(
+        await within(
+          "the script to reach the pending MCP tool",
+          Promise.race([
+            waiting.promise,
+            prompt.then(() => transcript().findLast((line) => line.startsWith("toolResult: Script"))),
+          ]),
+          undefined,
+          20_000,
+        ),
+      ).toBe("waiting");
+      expect(calls).toEqual([]);
+    } finally {
+      unsubscribe();
+      first.finish.resolve();
+      await within("the Codemode MCP prompt to finish", prompt);
+    }
+    expect(calls).toEqual(["/first:echo"]);
+    const result = transcript().findLast((line) => line.startsWith("toolResult: Script"));
+    expect(result).toStartWith("toolResult: Script completed");
+    expect(result).toContain("read(");
+    expect(result).toContain("echo from the slow server");
+    expect(session.getActiveToolNames()).toContain(tool);
+  } finally {
+    first.finish.resolve();
+    second.finish.resolve();
+    await server.stop(true);
+  }
+}, 30_000);
+
 // spec: DMN-1093
 test("reconnecting a server connects it again in the running session; an unknown one is not_found", async () => {
   writeMcpConfig(sandbox.root, { fixture: FIXTURE });

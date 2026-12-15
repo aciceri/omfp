@@ -6,17 +6,19 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fauxProvider } from "@earendil-works/pi-ai";
-import type { AvailableModels } from "@omfp/protocol";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { type AvailableModels, threadTopic } from "@omfp/protocol";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import {
   type ModelChoiceState,
   ModelHostMethods,
   models,
+  RECOVERED_CHOICE_METHOD,
   STORED_CHOICE_METHOD,
   type StoredModelChoice,
 } from "../../src/pi/features/models.ts";
-import { DEFAULT_MODEL } from "../../src/pi/models.ts";
+import { DEFAULT_MODEL, extraProviders } from "../../src/pi/models.ts";
 import { createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
 import { AgentTelemetry } from "../../src/telemetry/agent.ts";
@@ -95,6 +97,39 @@ test("a model needs a credential; a credential written while the session runs ma
   const after = (await kernel.call(ModelHostMethods.list, null)) as { models: { id: string }[] };
   expect(after.models.map(({ id }) => id)).toContain("claude-opus-5-5");
   session.dispose();
+});
+
+// spec: DMN-940, DMN-943, DMN-944
+test.each([
+  ["openai", "low"],
+  ["openai-codex", "minimal"],
+] as const)("the offline catalog lists GPT-6.3 Astra for %s and requires thinking", async (provider, minimum) => {
+  const { kernel, session } = await started(null);
+  try {
+    const { agentDir } = sandbox.init(SCRIPT);
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(
+      join(agentDir, "auth.json"),
+      JSON.stringify({
+        openai: { type: "api_key", key: "sk-test" },
+        "openai-codex": { type: "oauth", access: "fake", refresh: "fake", expires: Date.now() + 3_600_000 },
+      }),
+    );
+    const choice = { provider, modelId: "gpt-6.3-astra" };
+    const model = { provider: choice.provider, id: choice.modelId, name: "GPT-6.3 Astra" };
+    const listed = (await kernel.call(ModelHostMethods.list, null)) as AvailableModels;
+    expect(listed.models).toContainEqual(expect.objectContaining(model));
+    expect(await kernel.call(ModelHostMethods.setThinking, { level: "off" })).toMatchObject({ thinkingLevel: "off" });
+    const applied = (await kernel.call(ModelHostMethods.set, choice)) as ModelChoiceState;
+    const { levels } = (await kernel.call(ModelHostMethods.levels, null)) as { levels: string[] };
+    expect(applied.model).toEqual(model);
+    expect(levels).toContain("low");
+    expect(levels).not.toContain("off");
+    expect(levels[0]).toBe(minimum);
+    expect(applied.thinkingLevel).toBe(minimum);
+  } finally {
+    session.dispose();
+  }
 });
 
 // spec: PRT-628
@@ -176,6 +211,142 @@ test("the daemon stores what a thread was set with, for its own host only", asyn
     removeDir(daemon);
   }
 });
+
+// spec: DMN-1698
+test("a saved built-in choice can be restored when its catalog entry returns", async () => {
+  const stored = { provider: "radius", modelId: "balanced", thinkingLevel: "high" } as const;
+  const blocked = await started(stored);
+  try {
+    expect(await blocked.kernel.call(ModelHostMethods.current, null)).toMatchObject({ model: null });
+  } finally {
+    blocked.session.dispose();
+  }
+  // Simulate a later catalog that supplies the saved identity, with a credential-free test provider.
+  const { provider } = fauxProvider({
+    provider: stored.provider,
+    models: [{ id: stored.modelId, name: "Balanced", reasoning: true }],
+  });
+  extraProviders.add(provider);
+  try {
+    const restored = await started(stored);
+    try {
+      expect(await restored.kernel.call(ModelHostMethods.current, null)).toMatchObject({
+        model: { provider: stored.provider, id: stored.modelId },
+        thinkingLevel: stored.thinkingLevel,
+      });
+    } finally {
+      restored.session.dispose();
+    }
+  } finally {
+    extraProviders.delete(provider);
+  }
+});
+
+// spec: DMN-1698, DMN-1701, DMN-1702, DMN-1703
+test.each(["stored", "session", "pinned"] as const)(
+  "a removed built-in model (%s) does not route the conversation to another model",
+  async (source) => {
+    const removed = { provider: "radius", id: "balanced" };
+    const daemon = await testDaemon({
+      model: source === "pinned" ? removed : { faux: SCRIPT },
+      threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+      timing: { deadlineMs: 15_000, heartbeatMs: 500, maxRestarts: 3, restartWindowMs: 60_000 },
+    });
+    const socket = await RawSocket.ready(daemon.daemon);
+    try {
+      const index = resultOf(await socket.request("subscribe", { topic: "index" })) as {
+        state: { workspaces: { id: string }[] };
+      };
+      const { id: threadId } = resultOf(
+        await socket.request("threads.create", { workspace: { id: index.state.workspaces[0]?.id }, tools: [] }),
+      ) as { id: string };
+      const { cwd, sessionDir } = resultOf(await socket.request("thread.session", { threadId })) as {
+        cwd: string;
+        sessionDir: string;
+      };
+      const history = SessionManager.create(cwd, sessionDir);
+      if (source === "session") {
+        history.appendModelChange(removed.provider, removed.id);
+        history.appendThinkingLevelChange("high");
+      }
+      history.appendMessage({
+        role: "user",
+        content: [{ type: "text", text: "existing private context" }],
+        timestamp: 0,
+      });
+      // A routing model's reply can name a different (physical) model.
+      history.appendMessage({ ...fauxAssistantMessage("existing reply"), model: "faux-1" });
+      if (source === "stored") {
+        using db = new Database(join(daemon.dataDir, "omfp.sqlite"));
+        db.query("INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?, ?, ?, ?)").run(
+          threadId,
+          removed.provider,
+          removed.id,
+          "high",
+        );
+      }
+
+      const snapshot = resultOf(await socket.request("subscribe", { topic: threadTopic(threadId) }));
+      expect(JSON.stringify(snapshot)).toContain("existing private context");
+      expect(resultOf(await socket.request("thread.state", { threadId }))).toMatchObject({ model: null });
+      if (source === "pinned") {
+        expect(resultOf(await socket.request("thread.thinking_levels", { threadId }))).toEqual({ levels: [] });
+      }
+      const session = resultOf(await socket.request("thread.session", { threadId }));
+      expect(session).toMatchObject({ messageCount: 2 });
+      expect(session).not.toHaveProperty("model");
+      if (source === "session") {
+        using db = new Database(join(daemon.dataDir, "omfp.sqlite"), { readonly: true });
+        expect(
+          db.query("SELECT provider, model_id, thinking_level FROM thread_models WHERE thread_id = ?").get(threadId),
+        ).toEqual({ provider: "radius", model_id: "balanced", thinking_level: "high" });
+        expect(
+          await socket.request(RECOVERED_CHOICE_METHOD, { threadId, provider: "wrong", modelId: "wrong" }),
+        ).toMatchObject({
+          ok: false,
+          error: { code: "unauthorized" },
+        });
+      }
+      const forbidden = [
+        ["thread.prompt", { text: "do not send" }],
+        ["thread.follow_up", { text: "do not send" }],
+        ["thread.compact", {}],
+        ["thread.navigate", { entryId: "unused", summarize: true }],
+      ] as const;
+      for (const [method, params] of forbidden) {
+        expect(await socket.request(method, { threadId, ...params })).toMatchObject({
+          ok: false,
+          error: { code: "omp_error", message: expect.stringContaining("stored model radius/balanced is not usable") },
+        });
+      }
+
+      // Selecting an actual model recovers the same conversation, even with a retired daemon pin.
+      mkdirSync(join(daemon.dataDir, "pi-agent"), { recursive: true });
+      writeFileSync(
+        join(daemon.dataDir, "pi-agent", "auth.json"),
+        JSON.stringify({ anthropic: { type: "api_key", key: "sk-test" } }),
+      );
+      resultOf(
+        await socket.request("thread.set_model", {
+          threadId,
+          provider: DEFAULT_MODEL.provider,
+          modelId: DEFAULT_MODEL.id,
+        }),
+      );
+      resultOf(await socket.request("thread.stop", { threadId }));
+      expect(resultOf(await socket.request("thread.state", { threadId }))).toMatchObject({
+        model: DEFAULT_MODEL,
+        thinkingLevel: source === "pinned" ? "medium" : "high",
+      });
+      expect(resultOf(await socket.request("thread.session", { threadId }))).toMatchObject({ messageCount: 2 });
+    } finally {
+      socket.close();
+      await daemon.stop();
+      removeDir(daemon);
+    }
+  },
+  30_000,
+);
 
 // spec: DMN-958
 test("threads.create's model and thinking level are the new thread's from its start", async () => {

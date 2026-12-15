@@ -2,7 +2,9 @@
  * MCP in thread sessions: pi's built-in MCP extension (`createMcpExtension`), with the workspace's servers as pi finds
  * them for the thread's folder (`features/mcp/servers.ts`), the daemon's `mcp-auth.json` and `mcp.log` in its agent
  * directory, and every server's tools declared to the model (`exposure: "direct"`) unless its entry chooses another
- * exposure. Tools are `mcp__<server>__<tool>`; `/mcp` works as in pi.
+ * exposure. Tools are `mcp__<server>__<tool>`; `/mcp` works as in pi. Pi 1.10 leaves direct-only servers out
+ * of its pending namespaces, so the feature declares them while connecting (AGT-528). Codemode can then wait
+ * for tools of the server a script names, without changing their exposure or blocking unrelated scripts.
  *
  * The feature watches each connection's transport to tell the kernel what the session made of each server
  * (`mcp.servers`, DMN-1650: `connecting` from the session's start until it answers, `connected` with its tool count,
@@ -26,7 +28,7 @@
  */
 
 import { join } from "node:path";
-import { createMcpExtension, type LoadedMcpConfig } from "@earendil-works/pi-coding-agent";
+import { createMcpExtension, type ExtensionAPI, type LoadedMcpConfig } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
 import { loadPiMcp, type McpServerConnection, type McpTransport, type PiMcp } from "../../features/mcp/pi-mcp.ts";
 import {
@@ -40,7 +42,7 @@ import {
 import { Params } from "../../kernel/errors.ts";
 import { RpcFailure } from "../../rpc.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
-import { mcpServersOf, toolAllowlist } from "../tool-names.ts";
+import { MCP_TOOL_PREFIX, mcpServersOf, toolAllowlist } from "../tool-names.ts";
 import { requireUsableModel } from "./models.ts";
 
 /** What one host's session knows of its servers. */
@@ -214,6 +216,28 @@ function isConnection(value: unknown): value is McpServerConnection {
   return isObject(value) && typeof value.getClient === "function" && "closed" in value;
 }
 
+/** Supplement Pi's pending namespaces for direct tools it hasn't registered yet. */
+function declareDirectPending(pi: ExtensionAPI, connection: McpServerConnection): void {
+  const { name: server, config } = connection.entry;
+  const exposures = new Set([config.exposure ?? "codemode", ...Object.values(config.toolExposure ?? {})]);
+  if (!exposures.has("direct") || exposures.has("codemode") || exposures.has("deferred")) return;
+
+  // Match pi-mcp's namespace: MCP server names may have hyphens, but tool names use underscores.
+  const name = `${MCP_TOOL_PREFIX}${server.replaceAll("-", "_")}`;
+  if (
+    pi.getPendingNamespaces().some(({ namespace }) => namespace.name === name) ||
+    pi.getAllTools().some(({ namespace }) => namespace?.name === name)
+  ) {
+    return;
+  }
+  // The transport factory runs inside getClient's open(). Join its existing promise after Pi assigns it.
+  // It settles only after onTools registers the tools (or the attempt fails), across transport fallbacks.
+  pi.registerPendingNamespace(
+    { name, aliases: [server] },
+    Promise.resolve().then(() => connection.getClient()),
+  );
+}
+
 /** One dropped server being reconnected: the next wait, and how to cancel the one scheduled. */
 interface Retry {
   delayMs: number;
@@ -363,7 +387,10 @@ export function createMcpFeature(options: { timer?: McpReconnectTimer } = {}): T
           const negotiation = (connection === undefined ? undefined : negotiations.get(connection)) ?? {
             initializeRejection: undefined,
           };
-          if (connection !== undefined) negotiations.set(connection, negotiation);
+          if (connection !== undefined) {
+            negotiations.set(connection, negotiation);
+            declareDirectPending(pi, connection);
+          }
           return observed(
             loaded().createDefaultTransport(entry, cwd, authProvider),
             state,

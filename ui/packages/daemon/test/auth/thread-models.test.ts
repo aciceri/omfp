@@ -3,12 +3,13 @@
 
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { type AvailableModels, threadTopic } from "@omfp/protocol";
+import type { KernelContext } from "../../src/kernel/context.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import {
   type ModelChoiceState,
@@ -264,17 +265,65 @@ test("a retired model with an unauthenticated provider stays blocked without che
   }
 });
 
-// spec: DMN-1705, DMN-1706
-test.each(["stored", "session", "pinned", "present", "raced"] as const)(
+// spec: DMN-1706
+test("a running thread's own agent cannot replace its saved choice through startup restore", async () => {
+  const { promise: context, resolve: capture } = Promise.withResolvers<KernelContext>();
+  const daemon = await testDaemon({ features: [{ install: capture }] });
+  const socket = await RawSocket.ready(daemon.daemon);
+  try {
+    const k = await context;
+    const index = resultOf(await socket.request("subscribe", { topic: "index" })) as {
+      state: { workspaces: { id: string }[] };
+    };
+    const { id: threadId } = resultOf(
+      await socket.request("threads.create", { workspace: { id: index.state.workspaces[0]?.id } }),
+    ) as { id: string };
+    resultOf(await socket.request("thread.state", { threadId }));
+    expect(k.threads.require(threadId).hostState).toBe("running");
+    using db = new Database(join(daemon.dataDir, "omfp.sqlite"));
+    const expected = { provider: "openai", modelId: "gpt-6.1-astra", thinkingLevel: "low" };
+    db.query("INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?, ?, ?, ?)").run(
+      threadId,
+      expected.provider,
+      expected.modelId,
+      expected.thinkingLevel,
+    );
+    const choice = db.query(
+      "SELECT provider, model_id AS modelId, thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?",
+    );
+    await expect(
+      k.methods.call(
+        SUCCESSOR_CHOICE_METHOD,
+        { threadId, provider: expected.provider, modelId: "gpt-6.3-astra", thinkingLevel: "medium", expected },
+        { client: `thread/${threadId}`, connection: null, principal: { kind: "agent", threadId } },
+      ),
+    ).rejects.toMatchObject({ code: "unauthorized" });
+    expect(choice.get(threadId)).toEqual(expected);
+  } finally {
+    socket.close();
+    await daemon.stop();
+    removeDir(daemon);
+  }
+});
+
+// spec: DMN-1705, DMN-1706, DMN-1707, DMN-1709
+test.each(["stored", "unset", "session", "pinned", "present", "raced", "stalled"] as const)(
   "a numbered model choice is restored conservatively (%s)",
   async (source) => {
     const provider = "openai";
     const retiredId = "gpt-6.1-astra";
     const modelId = "gpt-6.3-astra";
+    const fixtures = { raced: "./racing-model-host.ts", stalled: "./stalled-model-host.ts" };
+    const entry = source === "raced" || source === "stalled" ? fixtures[source] : "../../src/hosts/thread.ts";
     const options = {
       model: source === "pinned" ? { provider, id: retiredId } : { faux: SCRIPT },
-      threadHost: new URL(source === "raced" ? "./racing-model-host.ts" : "../../src/hosts/thread.ts", import.meta.url),
-      timing: { deadlineMs: 15_000, heartbeatMs: 500, maxRestarts: 3, restartWindowMs: 60_000 },
+      threadHost: new URL(entry, import.meta.url),
+      timing: {
+        deadlineMs: source === "stalled" ? 3_000 : 15_000,
+        heartbeatMs: 500,
+        maxRestarts: source === "stalled" ? 0 : 3,
+        restartWindowMs: 60_000,
+      },
     };
     const daemon = await testDaemon(options);
     const socket = await RawSocket.ready(daemon.daemon);
@@ -299,6 +348,9 @@ test.each(["stored", "session", "pinned", "present", "raced"] as const)(
       if (source === "session") {
         history.appendModelChange(provider, retiredId);
         history.appendThinkingLevelChange("off");
+      } else if (source === "unset") {
+        history.appendModelChange("faux", "faux-1");
+        history.appendThinkingLevelChange("high");
       }
       history.appendMessage({
         role: "user",
@@ -307,12 +359,12 @@ test.each(["stored", "session", "pinned", "present", "raced"] as const)(
       });
       history.appendMessage(fauxAssistantMessage("existing reply"));
       using db = new Database(join(daemon.dataDir, "omfp.sqlite"));
-      if (source === "stored" || source === "present" || source === "raced") {
+      if (source !== "session" && source !== "pinned") {
         db.query("INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?, ?, ?, ?)").run(
           threadId,
           provider,
           source === "present" ? "gpt-6.2-astra" : retiredId,
-          "off",
+          source === "unset" ? null : "off",
         );
       }
       const choice = db.query("SELECT provider, model_id, thinking_level FROM thread_models WHERE thread_id = ?");
@@ -327,6 +379,21 @@ test.each(["stored", "session", "pinned", "present", "raced"] as const)(
         expect(choice.get(threadId)).toEqual({ provider, model_id: "gpt-6.2-astra", thinking_level: "off" });
         return;
       }
+      if (source === "stalled") {
+        expect(state).toMatchObject({ model: null });
+        expect(existsSync(join(daemon.dataDir, "pi-agent", "availability-aborted"))).toBe(true);
+        expect(choice.get(threadId)).toEqual({ provider, model_id: retiredId, thinking_level: "off" });
+        const snapshot = resultOf(await socket.request("subscribe", { topic: threadTopic(threadId) }));
+        expect(JSON.stringify(snapshot)).toContain("existing private context");
+        expect(await socket.request("thread.prompt", { threadId, text: "do not send" })).toMatchObject({
+          ok: false,
+          error: {
+            code: "omp_error",
+            message: expect.stringContaining(`stored model ${provider}/${retiredId} is not usable`),
+          },
+        });
+        return;
+      }
       if (source === "raced") {
         expect(state).toMatchObject({ model: null });
         expect(choice.get(threadId)).toEqual({ provider, model_id: "gpt-6.2-astra", thinking_level: "medium" });
@@ -337,13 +404,19 @@ test.each(["stored", "session", "pinned", "present", "raced"] as const)(
         ).toBe(false);
         return;
       }
+      const thinkingLevel = source === "unset" ? "high" : "low";
       expect(state).toMatchObject({
         model: { provider, id: modelId },
-        thinkingLevel: "low",
+        thinkingLevel,
         interactions: [],
         notices: [],
       });
-      expect(choice.get(threadId)).toEqual({ provider, model_id: modelId, thinking_level: "low" });
+      expect(choice.get(threadId)).toEqual({ provider, model_id: modelId, thinking_level: thinkingLevel });
+      expect(
+        SessionManager.continueRecent(cwd, sessionDir)
+          .getBranch()
+          .findLast((entry) => entry.type === "model_change"),
+      ).toMatchObject({ provider, modelId });
       expect(await socket.request(SUCCESSOR_CHOICE_METHOD, { threadId, provider, modelId })).toMatchObject({
         ok: false,
         error: { code: "unauthorized" },
@@ -352,9 +425,9 @@ test.each(["stored", "session", "pinned", "present", "raced"] as const)(
       resultOf(await socket.request("thread.stop", { threadId }));
       expect(resultOf(await socket.request("thread.state", { threadId }))).toMatchObject({
         model: { provider, id: modelId },
-        thinkingLevel: "low",
+        thinkingLevel,
       });
-      expect(choice.get(threadId)).toEqual({ provider, model_id: modelId, thinking_level: "low" });
+      expect(choice.get(threadId)).toEqual({ provider, model_id: modelId, thinking_level: thinkingLevel });
     } finally {
       socket.close();
       await daemon.stop();

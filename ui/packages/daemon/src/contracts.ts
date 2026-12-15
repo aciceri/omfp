@@ -23,6 +23,8 @@ export type ModelChoice =
 
 /** Init data of a thread host. */
 export interface ThreadInit {
+  /** Wall-clock deadline of the kernel's init RPC, when sent by the supervisor. */
+  initDeadlineAt?: number;
   threadId: string;
   workspaceId: string;
   /** The workspace folder: the session's cwd. */

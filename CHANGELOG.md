@@ -24,7 +24,8 @@ The version's section is also the source of the GitHub release notes.
   recognized model family and provider, if it is newer. Models still in the catalog are not upgraded. Retired
   aliases such as `radius/balanced`, `radius/cheap` and `radius/precise` have no inferred successor: the thread stays
   readable but does not send anything to a model until a replacement is selected. Update defaults that name retired
-  models, including the daemon's `--model`. A replacement keeps the saved thinking level where supported.
+  models, including the daemon's `--model`. A model saved from `agents.model` at thread creation is eligible for this
+  migration, but the setting itself is not rewritten. A replacement keeps the saved thinking level where supported.
 
 ### Fixed
 

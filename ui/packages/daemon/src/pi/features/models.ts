@@ -5,7 +5,7 @@
  * before it answers its `init`, so even a session pi never wrote to (no message yet) resumes with them. A failed
  * restore leaves the thread inspectable without sending its context to a fallback model. The only automatic
  * replacement is a trusted same-family successor to a retired built-in selection (DMN-1693, DMN-1707, DMN-1701,
- * DMN-1708, DMN-1705, DMN-1706).
+ * DMN-1708, DMN-1705, DMN-1706, DMN-1709).
  */
 
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
@@ -173,7 +173,7 @@ async function restoreRetired(
   // which may be a subset of the catalog (for example, on a subscription).
   const possible = runtime.getModels(provider).some(({ id }) => newestFamilySuccessor(retiredId, [id]) !== undefined);
   const available = possible
-    ? (await runtime.getAvailable(provider).catch(() => [])).filter((m) => m.provider === provider)
+    ? (await availableForSuccessor(host, provider)).filter((m) => m.provider === provider)
     : [];
   const id = newestFamilySuccessor(
     retiredId,
@@ -215,6 +215,33 @@ async function restoreRetired(
   session.sessionManager.appendModelChange(provider, successor.id);
   session.setThinkingLevel(thinkingLevel);
   blockedModels.delete(host);
+}
+
+const SUCCESSOR_LOOKUP_MAX_MS = 3_000;
+
+/** Credential refresh for an optional migration must leave time for the rest of init (DMN-1709). */
+async function availableForSuccessor(host: ThreadHostContext, provider: string) {
+  const { initDeadlineAt } = host.init;
+  const budget =
+    initDeadlineAt === undefined
+      ? SUCCESSOR_LOOKUP_MAX_MS
+      : Math.min(SUCCESSOR_LOOKUP_MAX_MS, Math.floor((initDeadlineAt - Date.now()) / 2));
+  if (budget <= 0) return [];
+  const controller = new AbortController();
+  const expired = Promise.withResolvers<[]>();
+  const timer = setTimeout(() => {
+    expired.resolve([]);
+    controller.abort();
+  }, budget);
+  try {
+    // Even a runtime that ignores cancellation cannot keep history from opening.
+    const available = host.session().modelRuntime.getAvailable(provider, { signal: controller.signal });
+    return await Promise.race([available, expired.promise]);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function block(host: ThreadHostContext, provider: string, modelId: string, thinkingLevel: string | null): void {

@@ -3,16 +3,19 @@
  * and `thread.set_thinking` (`features/auth/models.ts` in the kernel). A thread keeps the model and thinking level it
  * was last set with across restarts: the kernel stores them, and the host applies them once its session exists (`attach`),
  * before it answers its `init`, so even a session pi never wrote to (no message yet) resumes with them. A failed
- * restore of an operator model or a removed built-in leaves the thread inspectable, but must never send its context
- * to a fallback model (DMN-1693, DMN-1698, DMN-1701, DMN-1702).
+ * restore leaves the thread inspectable without sending its context to a fallback model. The only automatic
+ * replacement is a trusted same-family successor to a retired built-in selection (DMN-1693, DMN-1707, DMN-1701,
+ * DMN-1708, DMN-1705, DMN-1706).
  */
 
+import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AvailableModels, ContextUsage } from "@omfp/protocol";
 import { RpcFailure } from "../../rpc.ts";
 import { isBuiltinModelProvider } from "../../workspace/model-providers.ts";
 import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
+import { newestFamilySuccessor } from "../model-family.ts";
 import { modelInfo, UNAVAILABLE_MODEL, usableModels } from "../models.ts";
 
 /** Kernel → thread host calls of this feature. */
@@ -35,6 +38,9 @@ export const STORED_CHOICE_METHOD = "models.thread_choice";
 /** Thread host → kernel: keep a removed built-in choice recovered from the session when no model was stored. */
 export const RECOVERED_CHOICE_METHOD = "models.recovered_choice";
 
+/** Thread host → kernel: compare and replace the saved choice during host startup; answers whether it committed. */
+export const SUCCESSOR_CHOICE_METHOD = "models.successor_choice";
+
 /** Kernel → thread host: an explicit model selection has been saved and may now resume deferred work. */
 export const MODEL_APPLIED_NOTICE = "models.applied";
 
@@ -51,7 +57,7 @@ export interface ModelChoiceState {
   thinkingLevel: string;
 }
 
-/** The explicit choice this host could not restore. Only a successful explicit selection clears it. */
+/** The choice this host could not restore. Cleared on a successful replacement. */
 const blockedModels = new WeakMap<ThreadHostContext, { id: string; thinkingLevel: string | null }>();
 
 export function isModelBlocked(host: ThreadHostContext): boolean {
@@ -116,6 +122,10 @@ async function restore(host: ThreadHostContext): Promise<void> {
   const savedLevel = stored?.thinkingLevel ?? null;
   if (stored?.provider != null && stored.modelId !== null) {
     const { provider, modelId } = stored;
+    if (isBuiltinModelProvider(provider) && runtime.getModel(provider, modelId) === undefined) {
+      await restoreRetired(host, provider, modelId, savedLevel, stored);
+      return;
+    }
     const same = session.model?.provider === provider && session.model.id === modelId;
     if (!same) {
       await setModel(host, provider, modelId).catch((error: unknown) => {
@@ -135,9 +145,8 @@ async function restore(host: ThreadHostContext): Promise<void> {
     ) {
       const { provider, modelId } = recorded;
       const thinkingLevel = savedLevel ?? recordedLevel ?? null;
-      block(host, provider, modelId, thinkingLevel);
-      // Keep the reconstructed selection, including across a branch change or a catalog restoration.
-      await host.callKernel(RECOVERED_CHOICE_METHOD, { threadId, provider, modelId, thinkingLevel });
+      await restoreRetired(host, provider, modelId, thinkingLevel, stored, true);
+      return;
     }
   }
   if (isModelBlocked(host)) return;
@@ -146,6 +155,66 @@ async function restore(host: ThreadHostContext): Promise<void> {
   } else if (savedLevel !== null && isLevel(savedLevel)) {
     session.setThinkingLevel(savedLevel);
   }
+}
+
+async function restoreRetired(
+  host: ThreadHostContext,
+  provider: string,
+  retiredId: string,
+  savedLevel: string | null,
+  expected: StoredModelChoice | null,
+  recovered = false,
+): Promise<void> {
+  const { threadId } = host.init;
+  const session = host.session();
+  const runtime = session.modelRuntime;
+  block(host, provider, retiredId, savedLevel);
+  // Avoid checking credentials when the catalog has no possible successor. Then rank only authenticated chat models,
+  // which may be a subset of the catalog (for example, on a subscription).
+  const possible = runtime.getModels(provider).some(({ id }) => newestFamilySuccessor(retiredId, [id]) !== undefined);
+  const available = possible
+    ? (await runtime.getAvailable(provider).catch(() => [])).filter((m) => m.provider === provider)
+    : [];
+  const id = newestFamilySuccessor(
+    retiredId,
+    available.map((model) => model.id),
+  );
+  const successor = available.find((model) => model.id === id);
+  if (successor === undefined) {
+    // Keep the reconstructed selection, including across a branch change or a catalog restoration.
+    if (recovered)
+      await host.callKernel(RECOVERED_CHOICE_METHOD, {
+        threadId,
+        provider,
+        modelId: retiredId,
+        thinkingLevel: savedLevel,
+      });
+    return;
+  }
+  const preferred =
+    savedLevel !== null && isLevel(savedLevel)
+      ? savedLevel
+      : (session.settingsManager.getModelThinkingLevel(provider, successor.id) ??
+        session.settingsManager.getDefaultThinkingLevel() ??
+        session.thinkingLevel);
+  const thinkingLevel = clampThinkingLevel(successor, preferred);
+  const committed = await host
+    .callKernel(SUCCESSOR_CHOICE_METHOD, {
+      threadId,
+      provider,
+      modelId: successor.id,
+      thinkingLevel,
+      expected,
+    })
+    .catch(() => false);
+  if (committed !== true) return;
+  // `getAvailable(provider)` already checked auth. Pi's setModel combines another async auth check with the
+  // transcript write. Apply the staged change synchronously after commit instead, before binding hooks or
+  // accepting model-backed work. Never touch the transcript on a failed compare-and-replace.
+  session.agent.state.model = successor;
+  session.sessionManager.appendModelChange(provider, successor.id);
+  session.setThinkingLevel(thinkingLevel);
+  blockedModels.delete(host);
 }
 
 function block(host: ThreadHostContext, provider: string, modelId: string, thinkingLevel: string | null): void {

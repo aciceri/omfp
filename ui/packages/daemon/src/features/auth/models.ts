@@ -22,6 +22,7 @@ import {
   RECOVERED_CHOICE_METHOD,
   STORED_CHOICE_METHOD,
   type StoredModelChoice,
+  SUCCESSOR_CHOICE_METHOD,
 } from "../../pi/features/models.ts";
 import { createModelRuntime } from "../../pi/models.ts";
 import { RpcFailure } from "../../rpc.ts";
@@ -204,7 +205,50 @@ export function installThreadModels(k: KernelContext): void {
     const threadId = ownThread(STORED_CHOICE_METHOD, params, call.principal).string("threadId");
     return select.get(threadId);
   });
-  // Once found, remember a retired selection reconstructed from pi's history (DMN-1702). Do not overwrite an
+  // The host may have awaited credential refresh. Keep any intervening explicit model or thinking choice (DMN-1706).
+  const commitSuccessor = db.transaction(
+    (
+      threadId: string,
+      expected: StoredModelChoice | null,
+      provider: string,
+      modelId: string,
+      thinkingLevel: string,
+    ) => {
+      const current = select.get(threadId);
+      if (
+        (current === null) !== (expected === null) ||
+        current?.provider !== expected?.provider ||
+        current?.modelId !== expected?.modelId ||
+        current?.thinkingLevel !== expected?.thinkingLevel
+      )
+        return false;
+      storeModel.run(threadId, provider, modelId, thinkingLevel);
+      return true;
+    },
+  );
+  k.methods.define(SUCCESSOR_CHOICE_METHOD, (params, call): boolean => {
+    const checked = ownThread(SUCCESSOR_CHOICE_METHOD, params, call.principal);
+    const threadId = checked.string("threadId");
+    // Agent protocol tools share the host's principal but cannot run during model restore, before session_start.
+    if (k.threads.require(threadId).hostState !== "starting") {
+      throw new RpcFailure("unauthorized", `${SUCCESSOR_CHOICE_METHOD} is only for startup model restore`);
+    }
+    const expected = checked.optionalObject("expected");
+    return commitSuccessor.immediate(
+      threadId,
+      expected === undefined
+        ? null
+        : {
+            provider: expected.optionalString("provider") ?? null,
+            modelId: expected.optionalString("modelId") ?? null,
+            thinkingLevel: expected.optionalString("thinkingLevel") ?? null,
+          },
+      checked.string("provider"),
+      checked.string("modelId"),
+      checked.string("thinkingLevel"),
+    );
+  });
+  // Once found, remember a retired selection reconstructed from pi's history (DMN-1708). Do not overwrite an
   // explicit model or thinking level already persisted for the thread.
   const recover = db.query(
     `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)

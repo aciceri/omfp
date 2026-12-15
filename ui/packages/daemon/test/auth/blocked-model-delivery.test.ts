@@ -38,7 +38,7 @@ const REJECTED_DELIVERIES = [
   ],
 ] as const;
 
-// spec: DMN-1693, DMN-1694, DMN-1695, DMN-1698, DMN-1699, DMN-1700
+// spec: DMN-1693, DMN-1694, DMN-1695, DMN-1707, DMN-1699, DMN-1700
 test.each([
   { provider: "removed-local", modelId: "private-model", thinkingLevel: "high" },
   { provider: "radius", modelId: "balanced", thinkingLevel: "high" },

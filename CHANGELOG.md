@@ -21,11 +21,12 @@ The version's section is also the source of the GitHub release notes.
   can wait for its tools, including with omfp's default `direct` exposure. Pi extensions that relied on Codemode's
   `reachesTools` to register tools late must declare them with `pi.registerPendingNamespace()` instead.
 - Pi now names the active model in the system prompt and updates that section when the model changes.
-- Pi retired some catalog entries, including `radius/balanced`, `radius/cheap`, and `radius/precise`. A thread with a
-  removed model in its saved session stays readable but does not send anything to a model until you select a replacement.
-  This also applies if the thread originally inherited that model from the daemon. Update defaults that name retired
-  models, including the daemon's `--model`; changing a default alone does not change an existing thread's saved model.
-  When replacing a retired daemon default, the thread keeps its saved thinking level or uses the normal default if unset.
+- If a saved built-in model was removed, the thread can automatically switch to the latest usable release in the same
+  recognized model family and provider, if it is newer. Models still in the catalog are not upgraded. Retired
+  aliases such as `radius/balanced`, `radius/cheap` and `radius/precise` have no inferred successor: the thread stays
+  readable but does not send anything to a model until a replacement is selected. Update defaults that name retired
+  models, including the daemon's `--model`. A model saved from `agents.model` at thread creation is eligible for this
+  migration, but the setting itself is not rewritten. A replacement keeps the saved thinking level where supported.
 
 ### Fixed
 

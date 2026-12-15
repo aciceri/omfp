@@ -2,13 +2,14 @@
 // kernel port answering the stored choice as the kernel's `thread_models` table would.
 
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { type AvailableModels, threadTopic } from "@omfp/protocol";
+import type { KernelContext } from "../../src/kernel/context.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import {
   type ModelChoiceState,
@@ -17,6 +18,7 @@ import {
   RECOVERED_CHOICE_METHOD,
   STORED_CHOICE_METHOD,
   type StoredModelChoice,
+  SUCCESSOR_CHOICE_METHOD,
 } from "../../src/pi/features/models.ts";
 import { DEFAULT_MODEL, extraProviders } from "../../src/pi/models.ts";
 import { createThreadSession } from "../../src/pi/session.ts";
@@ -38,7 +40,7 @@ afterEach(() => {
 });
 
 /** A host with the models feature attached, `stored` as the kernel's choice; `kernel` calls it. */
-async function started(stored: StoredModelChoice | null) {
+async function started(stored: StoredModelChoice | null, prepare?: (session: AgentSession) => void) {
   const kernel: Endpoint = new Endpoint({ postMessage: (message) => queueMicrotask(() => endpoint.receive(message)) });
   const endpoint: Endpoint = new Endpoint({ postMessage: (message) => queueMicrotask(() => kernel.receive(message)) });
   const asked: unknown[] = [];
@@ -58,6 +60,7 @@ async function started(stored: StoredModelChoice | null) {
     ),
   };
   const { session } = await createThreadSession(host, [models]);
+  prepare?.(session);
   await models.attach?.(host);
   return { kernel, session, asked };
 }
@@ -212,7 +215,7 @@ test("the daemon stores what a thread was set with, for its own host only", asyn
   }
 });
 
-// spec: DMN-1698
+// spec: DMN-1707
 test("a saved built-in choice can be restored when its catalog entry returns", async () => {
   const stored = { provider: "radius", modelId: "balanced", thinkingLevel: "high" } as const;
   const blocked = await started(stored);
@@ -242,7 +245,222 @@ test("a saved built-in choice can be restored when its catalog entry returns", a
   }
 });
 
-// spec: DMN-1698, DMN-1701, DMN-1702, DMN-1703
+// spec: DMN-1705
+test("a retired model with an unauthenticated provider stays blocked without checking other providers", async () => {
+  const stored = { provider: "openai", modelId: "gpt-6.1-astra", thinkingLevel: "off" };
+  const providers: (string | undefined)[] = [];
+  const { kernel, session, asked } = await started(stored, (session) => {
+    spyOn(session.modelRuntime, "getAvailable").mockImplementation(async (provider) => {
+      providers.push(provider);
+      throw new Error("unable to refresh credentials");
+    });
+  });
+  try {
+    expect(providers).toEqual([stored.provider]);
+    expect(asked).toEqual([{ method: STORED_CHOICE_METHOD, params: { threadId: "thread-1" } }]);
+    expect(await kernel.call(ModelHostMethods.current, null)).toMatchObject({ model: null });
+    expect(await kernel.call(ModelHostMethods.levels, null)).toEqual({ levels: [] });
+  } finally {
+    session.dispose();
+  }
+});
+
+// spec: DMN-1705
+test("a model that reappears during credential lookup is not permanently replaced", async () => {
+  const stored = { provider: "openai", modelId: "gpt-6.1-astra", thinkingLevel: "low" };
+  const { kernel, session, asked } = await started(stored, (session) => {
+    const runtime = session.modelRuntime;
+    const successor = runtime.getModel(stored.provider, "gpt-6.3-astra");
+    if (successor === undefined) throw new Error("expected bundled successor");
+    spyOn(runtime, "getAvailable").mockImplementation(async () => {
+      const getModel = runtime.getModel.bind(runtime);
+      spyOn(runtime, "getModel").mockImplementation((provider, id) =>
+        provider === stored.provider && id === stored.modelId ? { ...successor, id } : getModel(provider, id),
+      );
+      return [successor];
+    });
+  });
+  try {
+    expect(asked).toEqual([{ method: STORED_CHOICE_METHOD, params: { threadId: "thread-1" } }]);
+    expect(await kernel.call(ModelHostMethods.current, null)).toMatchObject({ model: null });
+  } finally {
+    session.dispose();
+  }
+});
+
+// spec: DMN-1706
+test("a running thread's own agent cannot replace its saved choice through startup restore", async () => {
+  const { promise: context, resolve: capture } = Promise.withResolvers<KernelContext>();
+  const daemon = await testDaemon({ features: [{ install: capture }] });
+  const socket = await RawSocket.ready(daemon.daemon);
+  try {
+    const k = await context;
+    const index = resultOf(await socket.request("subscribe", { topic: "index" })) as {
+      state: { workspaces: { id: string }[] };
+    };
+    const { id: threadId } = resultOf(
+      await socket.request("threads.create", { workspace: { id: index.state.workspaces[0]?.id } }),
+    ) as { id: string };
+    resultOf(await socket.request("thread.state", { threadId }));
+    expect(k.threads.require(threadId).hostState).toBe("running");
+    using db = new Database(join(daemon.dataDir, "omfp.sqlite"));
+    const expected = { provider: "openai", modelId: "gpt-6.1-astra", thinkingLevel: "low" };
+    db.query("INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?, ?, ?, ?)").run(
+      threadId,
+      expected.provider,
+      expected.modelId,
+      expected.thinkingLevel,
+    );
+    const choice = db.query(
+      "SELECT provider, model_id AS modelId, thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?",
+    );
+    await expect(
+      k.methods.call(
+        SUCCESSOR_CHOICE_METHOD,
+        { threadId, provider: expected.provider, modelId: "gpt-6.3-astra", thinkingLevel: "medium", expected },
+        { client: `thread/${threadId}`, connection: null, principal: { kind: "agent", threadId } },
+      ),
+    ).rejects.toMatchObject({ code: "unauthorized" });
+    expect(choice.get(threadId)).toEqual(expected);
+  } finally {
+    socket.close();
+    await daemon.stop();
+    removeDir(daemon);
+  }
+});
+
+// spec: DMN-1705, DMN-1706, DMN-1707, DMN-1709
+test.each(["stored", "unset", "session", "pinned", "present", "raced", "stalled"] as const)(
+  "a numbered model choice is restored conservatively (%s)",
+  async (source) => {
+    const provider = "openai";
+    const retiredId = "gpt-6.1-astra";
+    const modelId = "gpt-6.3-astra";
+    const fixtures = { raced: "./racing-model-host.ts", stalled: "./stalled-model-host.ts" };
+    const entry = source === "raced" || source === "stalled" ? fixtures[source] : "../../src/hosts/thread.ts";
+    const options = {
+      model: source === "pinned" ? { provider, id: retiredId } : { faux: SCRIPT },
+      threadHost: new URL(entry, import.meta.url),
+      timing: {
+        deadlineMs: source === "stalled" ? 6_000 : 15_000,
+        heartbeatMs: 500,
+        maxRestarts: source === "stalled" ? 0 : 3,
+        restartWindowMs: 60_000,
+      },
+    };
+    const daemon = await testDaemon(options);
+    const socket = await RawSocket.ready(daemon.daemon);
+    try {
+      // A local credential is enough to switch models; the test never calls a model endpoint.
+      mkdirSync(join(daemon.dataDir, "pi-agent"), { recursive: true });
+      writeFileSync(
+        join(daemon.dataDir, "pi-agent", "auth.json"),
+        JSON.stringify({ openai: { type: "api_key", key: "sk-test" } }),
+      );
+      const index = resultOf(await socket.request("subscribe", { topic: "index" })) as {
+        state: { workspaces: { id: string }[] };
+      };
+      const { id: threadId } = resultOf(
+        await socket.request("threads.create", { workspace: { id: index.state.workspaces[0]?.id }, tools: [] }),
+      ) as { id: string };
+      const { cwd, sessionDir } = resultOf(await socket.request("thread.session", { threadId })) as {
+        cwd: string;
+        sessionDir: string;
+      };
+      const history = SessionManager.create(cwd, sessionDir);
+      if (source === "session") {
+        history.appendModelChange(provider, retiredId);
+        history.appendThinkingLevelChange("off");
+      } else if (source === "unset") {
+        history.appendModelChange("faux", "faux-1");
+        history.appendThinkingLevelChange("high");
+      }
+      history.appendMessage({
+        role: "user",
+        content: [{ type: "text", text: "existing private context" }],
+        timestamp: 0,
+      });
+      history.appendMessage(fauxAssistantMessage("existing reply"));
+      using db = new Database(join(daemon.dataDir, "omfp.sqlite"));
+      if (source !== "session" && source !== "pinned") {
+        db.query("INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?, ?, ?, ?)").run(
+          threadId,
+          provider,
+          source === "present" ? "gpt-6.2-astra" : retiredId,
+          source === "unset" ? null : "off",
+        );
+      }
+      const choice = db.query("SELECT provider, model_id, thinking_level FROM thread_models WHERE thread_id = ?");
+      const state = resultOf(await socket.request("thread.state", { threadId }));
+      if (source === "pinned") {
+        expect(state).toMatchObject({ model: null });
+        expect(choice.get(threadId)).toBeNull();
+        return;
+      }
+      if (source === "present") {
+        expect(state).toMatchObject({ model: { provider, id: "gpt-6.2-astra" } });
+        expect(choice.get(threadId)).toEqual({ provider, model_id: "gpt-6.2-astra", thinking_level: "off" });
+        return;
+      }
+      if (source === "stalled") {
+        expect(state).toMatchObject({ model: null });
+        expect(existsSync(join(daemon.dataDir, "pi-agent", "availability-aborted"))).toBe(true);
+        expect(choice.get(threadId)).toEqual({ provider, model_id: retiredId, thinking_level: "off" });
+        const snapshot = resultOf(await socket.request("subscribe", { topic: threadTopic(threadId) }));
+        expect(JSON.stringify(snapshot)).toContain("existing private context");
+        expect(await socket.request("thread.prompt", { threadId, text: "do not send" })).toMatchObject({
+          ok: false,
+          error: {
+            code: "omp_error",
+            message: expect.stringContaining(`stored model ${provider}/${retiredId} is not usable`),
+          },
+        });
+        return;
+      }
+      if (source === "raced") {
+        expect(state).toMatchObject({ model: null });
+        expect(choice.get(threadId)).toEqual({ provider, model_id: "gpt-6.2-astra", thinking_level: "medium" });
+        expect(
+          SessionManager.continueRecent(cwd, sessionDir)
+            .getBranch()
+            .some((entry) => entry.type === "model_change" && entry.modelId === modelId),
+        ).toBe(false);
+        return;
+      }
+      const thinkingLevel = source === "unset" ? "high" : "low";
+      expect(state).toMatchObject({
+        model: { provider, id: modelId },
+        thinkingLevel,
+        interactions: [],
+        notices: [],
+      });
+      expect(choice.get(threadId)).toEqual({ provider, model_id: modelId, thinking_level: thinkingLevel });
+      expect(
+        SessionManager.continueRecent(cwd, sessionDir)
+          .getBranch()
+          .findLast((entry) => entry.type === "model_change"),
+      ).toMatchObject({ provider, modelId });
+      expect(await socket.request(SUCCESSOR_CHOICE_METHOD, { threadId, provider, modelId })).toMatchObject({
+        ok: false,
+        error: { code: "unauthorized" },
+      });
+      expect(resultOf(await socket.request("thread.session", { threadId }))).toMatchObject({ messageCount: 2 });
+      resultOf(await socket.request("thread.stop", { threadId }));
+      expect(resultOf(await socket.request("thread.state", { threadId }))).toMatchObject({
+        model: { provider, id: modelId },
+        thinkingLevel,
+      });
+      expect(choice.get(threadId)).toEqual({ provider, model_id: modelId, thinking_level: thinkingLevel });
+    } finally {
+      socket.close();
+      await daemon.stop();
+      removeDir(daemon);
+    }
+  },
+  30_000,
+);
+
+// spec: DMN-1707, DMN-1701, DMN-1708, DMN-1703
 test.each(["stored", "session", "pinned"] as const)(
   "a removed built-in model (%s) does not route the conversation to another model",
   async (source) => {

@@ -442,6 +442,7 @@ export class ThreadRuntime {
         // Stored with the thread: every start of its host, a restart or a new daemon's, keeps it (AGT-503).
         ...(this.row.tools === null ? {} : { tools: this.row.tools }),
         ...this.context.initParts(this),
+        initDeadlineAt: Date.now() + this.context.timing.deadlineMs,
       };
     };
     return new Host(

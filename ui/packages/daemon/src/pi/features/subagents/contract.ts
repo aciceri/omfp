@@ -5,7 +5,7 @@
  */
 
 import type { JsonObject } from "@omfp/core";
-import type { ChildAgent } from "../../../contracts.ts";
+import type { ChildAgent, DeclaredThinkingLevel } from "../../../contracts.ts";
 
 /** Thread host → kernel: calls (through `kernel.call`, as the thread's agent; anyone else is `unauthorized`). */
 export const SubagentKernelMethods = {
@@ -36,6 +36,17 @@ export interface UserAgentsDir {
   dir: string | null;
 }
 
+/** Thinking levels exposed by `task.effort` (AGT-529). */
+export const SUBAGENT_EFFORT_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const satisfies readonly DeclaredThinkingLevel[];
+
 /** One child to start. */
 export interface StartItem {
   /** Its key in the call's card: the item's `name`, else its position from 1. */
@@ -50,8 +61,8 @@ export interface StartItem {
   model?: { provider: string; modelId: string };
   /** Soft cap on its model requests (AGT-467). */
   budget?: number;
-  /** Its thinking level, over the one it would inherit (AGT-468). */
-  effort?: "off" | "low" | "medium" | "high";
+  /** Its thinking level, over the one it would inherit (AGT-529). */
+  effort?: (typeof SUBAGENT_EFFORT_LEVELS)[number];
 }
 
 /** Result of `subagents.running`. */

@@ -79,7 +79,7 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   method for Git roots. UI-114, UI-553 and UI-704 compared to Git HEAD rather than a provider's base.
   DMN-1276 (one-time import of MCP sign-ins), PRT-352 (job declaration migration stubs), PRT-056 and UI-082
   (omp's session goal; the todo list remains), and UI-918 and UI-919 (omp's specialized `lsp` card) are
-  retired. UI-423 and UI-693 are replaced by the composer requirements for phone actions, placeholders and
+  retired. AGT-468 (the limited set of subagent effort levels) is retired. UI-423 and UI-693 are replaced by the composer requirements for phone actions, placeholders and
   activity previews. DMN-1606, DMN-1611, DMN-1632 and DMN-1642..DMN-1644 applied to the Claude voice mode without
   the router and are retired. DMN-1340, DMN-1341 and DMN-1420 were the MCP status, probe and reconnect rules for legacy
   initialization; their replacements also cover stateless discovery. UI-384 required a separate login cancellation

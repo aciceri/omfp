@@ -145,8 +145,9 @@ declaration controls `agentsFiles`.
 
 `task { tasks: [{ task, name?, agent?, model?, interactive?, budget?, effort? }] }`. `budget` softly caps a
 subagent's model requests: at the cap it is told once to wrap up, at 1.5× it is stopped and its result says so (the
-shares are the workspace's `agents.subagents`, omfp://docs/settings). `effort` (`off`, `low`, `medium`, `high`) is its
-thinking level, over the one it would inherit. The `task` card shows both. Steer a running subagent with
+shares are the workspace's `agents.subagents`, omfp://docs/settings). `effort` (`off`, `minimal`, `low`, `medium`,
+`high`, `xhigh`, `max`) overrides the inherited thinking level and is clamped to what the child's model supports.
+The `task` card shows budget progress and the requested effort. Steer a running subagent with
 `omfp_call thread.steer { threadId, text }`; read its transcript with `read thread://<id>` and any background job by
 id (yours by name too) with `read job://<id-or-name>` (omfp://docs/jobs).
 

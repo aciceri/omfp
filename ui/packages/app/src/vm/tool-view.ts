@@ -48,7 +48,7 @@ export interface SubagentRun {
   readonly output: string | undefined;
   /** Its model requests so far against the budget its item gave (AGT-467); `undefined` without a budget. */
   readonly budget: { readonly requests: number; readonly budget: number } | undefined;
-  /** The thinking level its item gave (AGT-468). */
+  /** The thinking level its item gave (AGT-529). */
   readonly effort: string | undefined;
 }
 

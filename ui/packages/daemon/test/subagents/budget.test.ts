@@ -15,6 +15,7 @@ import { cleanup, client as connect, started } from "../threads/support.ts";
 setDefaultTimeout(60_000);
 
 const MODEL = { faux: new URL("./faux-budget.ts", import.meta.url).pathname };
+const LIMITED_MODEL = { faux: new URL("./faux-budget-limited.ts", import.meta.url).pathname };
 /** A guard against a hung daemon: the test fails after it, it never waits for it. */
 const GUARD_MS = 30_000;
 
@@ -25,11 +26,12 @@ async function parentRunning(
   prompt: string,
   init?: string,
   thinkingLevel?: string,
+  model = MODEL,
 ): Promise<{ user: Client; parentId: string }> {
   const { test } = await started({
     threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
     workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
-    model: MODEL,
+    model,
     timing: { deadlineMs: 10_000, heartbeatMs: 1_000, maxRestarts: 0, restartWindowMs: 60_000 },
   });
   const user = connect(test);
@@ -128,14 +130,31 @@ test("agents.subagents sets the shares of the budget at which a child is told to
   expect(notices).toEqual(["You have made 1 model requests; your budget is 2."]);
 });
 
-// spec: AGT-468
-test("a child's effort is the thinking level of its requests, shown on the card", async () => {
-  const { user, parentId } = await parentRunning("spawn thinker");
-  await until(user, "the parent to read the result", (model) =>
-    lastReply(model.thread(parentId)?.state).startsWith("parent saw:"),
+// spec: AGT-529
+test.each(["off", "minimal", "low", "medium", "high", "xhigh", "max"])(
+  "a child's effort %s is used on its first request and shown on the card",
+  async (effort) => {
+    const { user, parentId } = await parentRunning(
+      `spawn thinker ${effort}`,
+      undefined,
+      effort === "off" ? "low" : "off",
+    );
+    await until(user, "the parent to read the result or refusal", (model) =>
+      /^(parent saw:|refused:)/.test(lastReply(model.thread(parentId)?.state)),
+    );
+    expect(lastReply(user.model.thread(parentId)?.state)).toContain(`thought at ${effort}`);
+    expect(progress(user.model.thread(parentId)?.state)).toMatchObject({ effort, status: "completed" });
+  },
+);
+
+// spec: AGT-529
+test("the child clamps unsupported effort but the card shows the requested level", async () => {
+  const { user, parentId } = await parentRunning("spawn thinker max", undefined, "low", LIMITED_MODEL);
+  await until(user, "the parent to read the result or refusal", (model) =>
+    /^(parent saw:|refused:)/.test(lastReply(model.thread(parentId)?.state)),
   );
-  expect(lastReply(user.model.thread(parentId)?.state)).toContain("thought at high");
-  expect(progress(user.model.thread(parentId)?.state)).toMatchObject({ effort: "high", status: "completed" });
+  expect(lastReply(user.model.thread(parentId)?.state)).toContain("thought at xhigh");
+  expect(progress(user.model.thread(parentId)?.state)).toMatchObject({ effort: "max", status: "completed" });
 });
 
 // spec: AGT-422

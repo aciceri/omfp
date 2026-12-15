@@ -4,7 +4,7 @@
  * parent's workspace, one level deeper (`agents.maxDepth`), with the parent's approval mode, the item's or its agent
  * kind's model (else the parent's, else the workspace's `agents.model`, DMN-1362), its agent kind's prompt and tools (`ThreadInit.agent`, stored here, so a restarted
  * host runs the same), the topmost parent's `local://` folder, read-only for windows unless the item asks for an
- * interactive one. Its task is its first prompt. An item's `effort` is its thinking level (AGT-468); its `budget` caps
+ * interactive one. Its task is its first prompt. An item's `effort` is its thinking level (AGT-529); its `budget` caps
  * its model requests softly (AGT-467): at the workspace's `agents.subagents.budgetNoticePercent` of it (100) a request
  * that goes on gets one wrap-up notice (a steer), at `budgetStopPercent` (150) the child's run is aborted and it ends
  * `aborted`, its result saying why.
@@ -127,7 +127,7 @@ interface Child {
   lastIntent: string | undefined;
   /** Soft cap on its model requests (AGT-467). */
   readonly budget: number | undefined;
-  /** Its thinking level, when its `task` item chose one (AGT-468). */
+  /** Its thinking level, when its `task` item chose one (AGT-529). */
   readonly effort: string | undefined;
   /** Its model requests so far; `undefined` until this daemon counted one (then counted from its transcript). */
   requests: number | undefined;

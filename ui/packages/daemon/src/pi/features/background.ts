@@ -119,7 +119,7 @@ class Background {
     this.flush();
   }
 
-  /** Sends unread job ends as one message once idle with a usable model (DMN-1694). */
+  /** Sends unread job ends as one message once idle with a usable model (DMN-1694, DMN-1699). */
   flush(): void {
     if (this.busy || this.awaitingModelCommit || isModelBlocked(this.host)) return;
     const ends = [...this.jobs.values()].flatMap((tracked) => {

@@ -19,6 +19,7 @@ import {
   MODEL_APPLIED_NOTICE,
   type ModelChoiceState,
   ModelHostMethods,
+  RECOVERED_CHOICE_METHOD,
   STORED_CHOICE_METHOD,
   type StoredModelChoice,
 } from "../../pi/features/models.ts";
@@ -200,10 +201,28 @@ export function installThreadModels(k: KernelContext): void {
     return {};
   });
   k.methods.define(STORED_CHOICE_METHOD, (params, call): StoredModelChoice | null => {
-    const threadId = new Params(STORED_CHOICE_METHOD, params).string("threadId");
-    if (call.principal.kind !== "agent" || call.principal.threadId !== threadId) {
-      throw new RpcFailure("unauthorized", `${STORED_CHOICE_METHOD} is for the thread's own host`);
-    }
+    const threadId = ownThread(STORED_CHOICE_METHOD, params, call.principal).string("threadId");
     return select.get(threadId);
   });
+  // Once found, remember a retired selection reconstructed from pi's history (DMN-1702). Do not overwrite an
+  // explicit model or thinking level already persisted for the thread.
+  const recover = db.query(
+    `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT (thread_id) DO UPDATE SET provider = ?2, model_id = ?3,
+       thinking_level = COALESCE(thinking_level, ?4) WHERE model_id IS NULL`,
+  );
+  k.methods.define(RECOVERED_CHOICE_METHOD, (params, call): Empty => {
+    const checked = ownThread(RECOVERED_CHOICE_METHOD, params, call.principal);
+    const level = checked.optionalString("thinkingLevel");
+    recover.run(checked.string("threadId"), checked.string("provider"), checked.string("modelId"), level ?? null);
+    return {};
+  });
+}
+
+function ownThread(method: string, raw: unknown, principal: Principal): Params {
+  const params = new Params(method, raw);
+  if (principal.kind !== "agent" || principal.threadId !== params.string("threadId")) {
+    throw new RpcFailure("unauthorized", `${method} is for the thread's own host`);
+  }
+  return params;
 }

@@ -16,13 +16,13 @@ The version's section is also the source of the GitHub release notes.
 ### Changed
 
 - Updated Pi to 1.10.0. GPT-6.3 Astra is available through OpenAI and OpenAI Codex with thinking always on.
-- Codemode scripts no longer wait for MCP servers before starting. A call or lookup waits for a connecting server only
-  when it names that server and its tools use `codemode` or `deferred` exposure. With the default `direct` exposure,
-  scripts can use the tools once registered. Pi extensions that relied on Codemode's `reachesTools` to register tools
-  late must declare them with `pi.registerPendingNamespace()` instead.
-- Pi retired the Radius routing aliases `radius/balanced`, `radius/cheap`, and `radius/precise`. Before upgrading,
-  select a replacement in threads using any of these aliases and update defaults that name them. A saved alias can
-  fall back to the daemon's default model; a retired alias passed as the daemon's `--model` prevents thread startup.
+- Codemode scripts no longer wait for MCP servers before starting. A call or lookup that names a connecting server
+  can wait for its tools, including with omfp's default `direct` exposure. Pi extensions that relied on Codemode's
+  `reachesTools` to register tools late must declare them with `pi.registerPendingNamespace()` instead.
+- Pi now names the active model in the system prompt and updates that section when the model changes.
+- Pi retired some catalog entries, including `radius/balanced`, `radius/cheap`, and `radius/precise`. A thread with a
+  removed saved model stays readable but does not send anything to a model until you select a replacement. Update any
+  defaults that name retired models, including the daemon's `--model`.
 
 ### Fixed
 

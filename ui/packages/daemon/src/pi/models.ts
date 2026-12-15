@@ -14,6 +14,21 @@ import type { DeclaredModelProvider } from "../contracts.ts";
 /** The model of a new thread when the daemon is started without `--model` (D-35). */
 export const DEFAULT_MODEL = { provider: "anthropic", id: "claude-opus-5-5" } as const;
 
+// Pi's agent state requires a model. A blocked session must not leave a routable default there, even if a
+// sender bypasses the RPC guards (DMN-1693, DMN-1698, DMN-1701).
+export const UNAVAILABLE_MODEL: Model<Api> = {
+  id: "unavailable",
+  name: "Unavailable model",
+  provider: "omfp:unavailable",
+  api: "omfp:unavailable",
+  baseUrl: "",
+  input: ["text"],
+  reasoning: false,
+  contextWindow: 32_768,
+  maxTokens: 4_096,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+};
+
 /** Providers added to every runtime this module makes (tests register fake OAuth providers here). */
 export const extraProviders = new Set<Provider>();
 

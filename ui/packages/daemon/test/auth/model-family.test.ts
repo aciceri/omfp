@@ -34,6 +34,10 @@ test("ranks Claude releases without mixing tiers or snapshots", () => {
   expect(newestFamilySuccessor("anthropic/claude-fable-5", ["anthropic/claude-fable-5-2"])).toBe(
     "anthropic/claude-fable-5-2",
   );
+  expect(newestFamilySuccessor("claude-fable-5", ["claude-fable-5.1", "claude-fable-5.2"])).toBe("claude-fable-5.2");
+  expect(
+    newestFamilySuccessor("anthropic/claude-opus-5", ["anthropic/claude-opus-6", "anthropic/claude-opus-6.5"]),
+  ).toBe("anthropic/claude-opus-6.5");
 });
 
 // spec: DMN-1704
@@ -51,4 +55,5 @@ test("does not break an ambiguous latest version by catalog order", () => {
   expect(newestFamilySuccessor("claude-opus-4-5", ambiguous)).toBeUndefined();
   expect(newestFamilySuccessor("claude-opus-4-5", [...ambiguous, "claude-opus-5-1"])).toBe("claude-opus-5-1");
   expect(newestFamilySuccessor("claude-opus-4-5", ["claude-opus-5", "claude-opus-5"])).toBe("claude-opus-5");
+  expect(newestFamilySuccessor("claude-opus-4-5", ["claude-opus-5.5", "claude-opus-5-5"])).toBeUndefined();
 });

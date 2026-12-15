@@ -179,7 +179,10 @@ async function restoreRetired(
     retiredId,
     available.map((model) => model.id),
   );
-  const successor = available.find((model) => model.id === id);
+  // Availability can finish while a provider loads cached models. Never persist a replacement if the original
+  // choice returned to the catalog during the lookup.
+  const successor =
+    runtime.getModel(provider, retiredId) === undefined ? available.find((model) => model.id === id) : undefined;
   if (successor === undefined) {
     // Keep the reconstructed selection, including across a branch change or a catalog restoration.
     if (recovered)

@@ -3,7 +3,8 @@
 // Pin each grammar to the canonical spelling and tier. No preview, dated snapshots, router aliases or arbitrary
 // suffixes. Keeping the optional publisher prefix in the key prevents crossing models on an aggregator.
 const GPT = /^((?:openai\/)?gpt)-([1-9]\d?)(?:\.(0|[1-9]\d?))?-(astra|luna|sol|terra)$/;
-const CLAUDE = /^((?:anthropic\/)?claude-(?:fable|haiku|opus|sonnet))-([1-9]\d?)(?:-(0|[1-9]\d?))?$/;
+// Providers use either a hyphen or a dot for Claude minors. Distinct spellings with the same version tie.
+const CLAUDE = /^((?:anthropic\/)?claude-(?:fable|haiku|opus|sonnet))-([1-9]\d?)(?:[.-](0|[1-9]\d?))?$/;
 
 function release(id: string): { family: string; version: number } | undefined {
   const match = GPT.exec(id) ?? CLAUDE.exec(id);

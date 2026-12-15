@@ -265,6 +265,29 @@ test("a retired model with an unauthenticated provider stays blocked without che
   }
 });
 
+// spec: DMN-1705
+test("a model that reappears during credential lookup is not permanently replaced", async () => {
+  const stored = { provider: "openai", modelId: "gpt-6.1-astra", thinkingLevel: "low" };
+  const { kernel, session, asked } = await started(stored, (session) => {
+    const runtime = session.modelRuntime;
+    const successor = runtime.getModel(stored.provider, "gpt-6.3-astra");
+    if (successor === undefined) throw new Error("expected bundled successor");
+    spyOn(runtime, "getAvailable").mockImplementation(async () => {
+      const getModel = runtime.getModel.bind(runtime);
+      spyOn(runtime, "getModel").mockImplementation((provider, id) =>
+        provider === stored.provider && id === stored.modelId ? { ...successor, id } : getModel(provider, id),
+      );
+      return [successor];
+    });
+  });
+  try {
+    expect(asked).toEqual([{ method: STORED_CHOICE_METHOD, params: { threadId: "thread-1" } }]);
+    expect(await kernel.call(ModelHostMethods.current, null)).toMatchObject({ model: null });
+  } finally {
+    session.dispose();
+  }
+});
+
 // spec: DMN-1706
 test("a running thread's own agent cannot replace its saved choice through startup restore", async () => {
   const { promise: context, resolve: capture } = Promise.withResolvers<KernelContext>();
@@ -319,7 +342,7 @@ test.each(["stored", "unset", "session", "pinned", "present", "raced", "stalled"
       model: source === "pinned" ? { provider, id: retiredId } : { faux: SCRIPT },
       threadHost: new URL(entry, import.meta.url),
       timing: {
-        deadlineMs: source === "stalled" ? 3_000 : 15_000,
+        deadlineMs: source === "stalled" ? 6_000 : 15_000,
         heartbeatMs: 500,
         maxRestarts: source === "stalled" ? 0 : 3,
         restartWindowMs: 60_000,

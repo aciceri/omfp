@@ -12,6 +12,7 @@ The version's section is also the source of the GitHub release notes.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
+- Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
 
 ### Changed
 

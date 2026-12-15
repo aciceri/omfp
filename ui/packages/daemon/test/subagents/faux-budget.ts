@@ -1,8 +1,8 @@
 /**
  * A scripted model, with thinking levels, for the subagent budget and effort tests, run by parents and children alike
  * and answering by the thread's first user message: `spawn spender` starts a child with a budget of 2 model requests
- * whose task, `spend`, lists the folder at every turn and never ends by itself; `spawn thinker` starts a child with
- * effort `high` that answers with the thinking level of its request; `spawn modelled` starts one with a `model` and no
+ * whose task, `spend`, lists the folder at every turn and never ends by itself; `spawn thinker <effort>` starts a child
+ * with that effort which answers with the thinking level of its request; `spawn modelled` starts one with a `model` and no
  * effort. A parent says `parent saw: <the delivered result>`.
  */
 
@@ -42,14 +42,16 @@ function parent(context: Context, tasks: ToolCall["arguments"]): AssistantMessag
 
 const reply: FauxResponseFactory = (context, options) => {
   const first = text(context.messages.find((message) => message.role === "user"));
+  if (first.startsWith("spawn thinker ")) {
+    const effort = first.slice("spawn thinker ".length);
+    return parent(context, { tasks: [{ name: "Thinker", task: "think", effort }] });
+  }
   switch (first) {
     case "spawn spender":
       return parent(context, { tasks: [{ name: "Spender", task: "spend", budget: 2 }] });
     case "spend":
       // Stubborn: the wrap-up notice changes nothing.
       return call("ls", { path: "." }, `call_ls_${context.messages.length}`);
-    case "spawn thinker":
-      return parent(context, { tasks: [{ name: "Thinker", task: "think", effort: "high" }] });
     case "spawn modelled":
       return parent(context, { tasks: [{ name: "Modelled", task: "think", model: "faux-thinking" }] });
     case "spawn plain":
@@ -63,5 +65,10 @@ const reply: FauxResponseFactory = (context, options) => {
 
 export default {
   responses: Array.from({ length: 100 }, () => reply),
-  model: { id: "faux-thinking", name: "Faux thinking", reasoning: true },
+  model: {
+    id: "faux-thinking",
+    name: "Faux thinking",
+    reasoning: true,
+    thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+  },
 } satisfies FauxScript;

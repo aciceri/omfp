@@ -20,6 +20,7 @@ import {
   type StartAnswer,
   type StartItem,
   type StartParams,
+  SUBAGENT_EFFORT_LEVELS,
   SubagentKernelMethods,
   type UserAgentsDir,
   type WaitAnswer,
@@ -64,8 +65,8 @@ const taskParameters = Type.Object({
         }),
       ),
       effort: Type.Optional(
-        Type.Union([Type.Literal("off"), Type.Literal("low"), Type.Literal("medium"), Type.Literal("high")], {
-          description: "Its thinking level; default: yours.",
+        Type.Enum(SUBAGENT_EFFORT_LEVELS, {
+          description: "Its thinking level, clamped to what its model supports; default: yours.",
         }),
       ),
     }),

@@ -11,8 +11,8 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 export interface FauxScript {
   /** The responses, in order: a message, or a factory that answers from the transcript it is given. */
   responses: FauxResponseStep[];
-  /** The model the provider offers; `faux-1` when left out. */
-  model?: FauxModelDefinition;
+  /** The model the provider offers; `faux-1` when left out. The map can opt it into extended thinking levels. */
+  model?: FauxModelDefinition & Pick<Model<string>, "thinkingLevelMap">;
 }
 
 /** Id of the faux provider in pi's catalog, as persisted in session files. */
@@ -26,8 +26,10 @@ export async function loadFauxModel(runtime: ModelRuntime, path: string): Promis
   if (!isFauxScript(script)) throw new Error(`${path} has no FauxScript default export`);
   const faux = fauxProvider({ provider: FAUX_PROVIDER, models: [script.model ?? { id: "faux-1", name: "Faux 1" }] });
   faux.setResponses(script.responses);
+  const model = faux.getModel();
+  if (script.model?.thinkingLevelMap !== undefined) model.thinkingLevelMap = script.model.thinkingLevelMap;
   runtime.registerNativeProvider(faux.provider);
-  return faux.getModel();
+  return model;
 }
 
 function isFauxScript(value: unknown): value is FauxScript {

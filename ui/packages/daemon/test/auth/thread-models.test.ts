@@ -242,7 +242,7 @@ test("a saved built-in choice can be restored when its catalog entry returns", a
   }
 });
 
-// spec: DMN-1698, DMN-1701, DMN-1702
+// spec: DMN-1698, DMN-1701, DMN-1702, DMN-1703
 test.each(["stored", "session", "pinned"] as const)(
   "a removed built-in model (%s) does not route the conversation to another model",
   async (source) => {
@@ -289,6 +289,9 @@ test.each(["stored", "session", "pinned"] as const)(
       const snapshot = resultOf(await socket.request("subscribe", { topic: threadTopic(threadId) }));
       expect(JSON.stringify(snapshot)).toContain("existing private context");
       expect(resultOf(await socket.request("thread.state", { threadId }))).toMatchObject({ model: null });
+      if (source === "pinned") {
+        expect(resultOf(await socket.request("thread.thinking_levels", { threadId }))).toEqual({ levels: [] });
+      }
       const session = resultOf(await socket.request("thread.session", { threadId }));
       expect(session).toMatchObject({ messageCount: 2 });
       expect(session).not.toHaveProperty("model");
@@ -333,7 +336,7 @@ test.each(["stored", "session", "pinned"] as const)(
       resultOf(await socket.request("thread.stop", { threadId }));
       expect(resultOf(await socket.request("thread.state", { threadId }))).toMatchObject({
         model: DEFAULT_MODEL,
-        ...(source === "pinned" ? {} : { thinkingLevel: "high" }),
+        thinkingLevel: source === "pinned" ? "medium" : "high",
       });
       expect(resultOf(await socket.request("thread.session", { threadId }))).toMatchObject({ messageCount: 2 });
     } finally {

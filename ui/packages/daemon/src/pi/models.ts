@@ -15,7 +15,8 @@ import type { DeclaredModelProvider } from "../contracts.ts";
 export const DEFAULT_MODEL = { provider: "anthropic", id: "claude-opus-5-5" } as const;
 
 // Pi's agent state requires a model. A blocked session must not leave a routable default there, even if a
-// sender bypasses the RPC guards (DMN-1693, DMN-1698, DMN-1701).
+// sender bypasses the RPC guards (DMN-1693, DMN-1698, DMN-1701). Accept every thinking level so Pi's bootstrap
+// does not clamp the session's default or historical level before a real model is selected (DMN-1703).
 export const UNAVAILABLE_MODEL: Model<Api> = {
   id: "unavailable",
   name: "Unavailable model",
@@ -23,7 +24,8 @@ export const UNAVAILABLE_MODEL: Model<Api> = {
   api: "omfp:unavailable",
   baseUrl: "",
   input: ["text"],
-  reasoning: false,
+  reasoning: true,
+  thinkingLevelMap: { xhigh: "xhigh", max: "max" },
   contextWindow: 32_768,
   maxTokens: 4_096,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

@@ -21,8 +21,10 @@ The version's section is also the source of the GitHub release notes.
   `reachesTools` to register tools late must declare them with `pi.registerPendingNamespace()` instead.
 - Pi now names the active model in the system prompt and updates that section when the model changes.
 - Pi retired some catalog entries, including `radius/balanced`, `radius/cheap`, and `radius/precise`. A thread with a
-  removed saved model stays readable but does not send anything to a model until you select a replacement. Update any
-  defaults that name retired models, including the daemon's `--model`.
+  removed model in its saved session stays readable but does not send anything to a model until you select a replacement.
+  This also applies if the thread originally inherited that model from the daemon. Update defaults that name retired
+  models, including the daemon's `--model`; changing a default alone does not change an existing thread's saved model.
+  When replacing a retired daemon default, the thread keeps its saved thinking level or uses the normal default if unset.
 
 ### Fixed
 

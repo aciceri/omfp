@@ -81,7 +81,9 @@ export const models: ThreadFeature = {
       blockedModels.delete(host);
       return current(host);
     });
-    endpoint.handle(ModelHostMethods.levels, () => ({ levels: host.session().getAvailableThinkingLevels() }));
+    endpoint.handle(ModelHostMethods.levels, () => ({
+      levels: isModelBlocked(host) ? [] : host.session().getAvailableThinkingLevels(),
+    }));
     endpoint.handle(ModelHostMethods.setThinking, (params) => {
       const { level } = params as { level: string };
       const session = host.session();
@@ -105,7 +107,12 @@ async function restore(host: ThreadHostContext): Promise<void> {
   const session = host.session();
   const runtime = session.modelRuntime;
   const branch = session.sessionManager.getBranch();
-  const recordedLevel = branch.findLast((entry) => entry.type === "thinking_level_change")?.thinkingLevel;
+  const recorded = branch.findLast((entry) => entry.type === "model_change");
+  // SDK bootstrap can record the placeholder and its initial level. That entry is not a user's saved choice.
+  const recordedLevel =
+    recorded?.provider === UNAVAILABLE_MODEL.provider
+      ? undefined
+      : branch.findLast((entry) => entry.type === "thinking_level_change")?.thinkingLevel;
   const savedLevel = stored?.thinkingLevel ?? null;
   if (stored?.provider != null && stored.modelId !== null) {
     const { provider, modelId } = stored;
@@ -121,7 +128,6 @@ async function restore(host: ThreadHostContext): Promise<void> {
   } else {
     // Pi can reconstruct a physical responder rather than the explicitly selected router. Only model_change
     // records name the selected router; do not infer a choice from an assistant reply.
-    const recorded = branch.findLast((entry) => entry.type === "model_change");
     if (
       recorded !== undefined &&
       isBuiltinModelProvider(recorded.provider) &&

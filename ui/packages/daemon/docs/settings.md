@@ -24,7 +24,7 @@ user's init; see [Local and compatible models](https://omfp.dev/docs/humans/firs
 | `ui.motion`, `ui.notifications` | `full`/`reduced`/`none`; `always`/`never`/`background`. |
 | `ui.recentThreads` | Hidden threads each window keeps followed for instant switching: 0–100 or `all` (default 20). |
 | `ui.showXdevNotices` | Whether MCP tool mount/unmount notices show in transcripts (default `false`). |
-| `ui.desktop` | The desktop app's, for its windows on this daemon: `downloads` (an absolute path or `~/…`; default the system's Downloads folder), `pagePermissions` (omfp's own page; default `notifications`, `microphone`, `clipboard-read`, `clipboard-sanitized-write`), `webPermissions` (the widgets' web pages; defaults to `clipboard-sanitized-write`, plus `fullscreen` for composited guests only, not adopted popups; `automatic-fullscreen` is not a default), `popupWait` (seconds a page's popup waits for its widget, 1–300, default 10). Permissions are Electron's names, `microphone` and `camera` for media; anything unlisted is denied. Merged key by key. |
+| `ui.desktop` | The desktop app's, for its windows on this daemon: `downloads` (an absolute path or `~/…`; default the system's Downloads folder), `pagePermissions` (omfp's own page; default `notifications`, `microphone`, `clipboard-read`, `clipboard-sanitized-write`), `webPermissions` (the widgets' web pages; defaults to `clipboard-sanitized-write`, plus `fullscreen` for composited guests only, not adopted popups; `automatic-fullscreen` is not a default), `popupWait` (seconds a page's popup waits for its widget, 1–300, default 10). Permissions are Electron's names, `microphone` and `camera` for media. With no explicit `webPermissions` list, secure top-level websites in the desktop app can ask for camera and microphone access. Other unlisted permissions are denied. Merged key by key. |
 | `daemon.deleteArchivedAfter` | How long an archived thread stays before the daemon deletes it: `<n>m`/`h`/`d`/`w` (default `7d`), `never` or `0`. |
 | `daemon.terminalHangUpGraceMs` | How long a terminal's program (and what it started) may take to end after a hang-up — its kill, its thread stopped, archived or deleted, its workspace removed — before it is killed outright, in ms (default 2000). |
 | `agents.model`, `agents.thinkingLevel` | The model (`"<provider>/<id>"`, one of `auth.models`) and thinking level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) new threads start with, unless created with their own (`threads.create`'s `model`/`thinkingLevel`, the draft's model picker, a `task` item's `model`/`effort`, a prompt job's `model`/`thinkingLevel`; a subagent takes its parent's choice, if it has one). Kept with each thread when it is created: a change affects only threads created afterwards and restarts nothing. Unset: the daemon's `--model`. An unusable built-in model is skipped when the thread starts; an unusable declared model blocks prompts until a model can be restored or explicitly selected. |
@@ -44,6 +44,22 @@ user's init; see [Local and compatible models](https://omfp.dev/docs/humans/firs
 `queue` merge key by key, so a workspace can change one knob); `ui`, `daemon` and `threads` are daemon-wide and only
 the user's init file declares them (`telemetry` too). A change of `agents.maxDepth`, `agents.codemode`,
 `agents.compaction`, `agents.retry` or `agents.queue` restarts each idle thread of the workspace on its session.
+
+## Remembered desktop site permissions
+
+The desktop prompt offers **Block** and **Allow**, for just the request unless **Remember for this site** is checked.
+Remembered choices are separate for microphone and camera and for each exact origin (scheme, host and port).
+They live in `electron/site-media-permissions.json` under the desktop data directory, not in daemon settings.
+To forget a choice, close all desktop windows for that profile, remove its entry from that file (or delete the file
+for a full reset), and reopen the desktop app. An explicit `ui.desktop.webPermissions` list replaces this prompt
+policy entirely; omit `microphone` and `camera` from that list to block both without asking. A window needs a current
+snapshot of the daemon's settings to grant new guest media access. When using `omfp desktop --connect`, provide
+`--token` so its desktop shell can read that policy. An unanswered prompt is dismissed after 60 seconds.
+
+Electron reports only `granted` or `denied` in website permission checks. With the default prompt policy, an undecided
+site reads `denied` until it remembers an Allow; this does not stop `getUserMedia()` from asking. Some sites may not
+ask after checking that status. Allowing once still starts the requested stream, but does not change the permission
+status or authorize later requests.
 
 ## From the window
 

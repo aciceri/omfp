@@ -7,7 +7,7 @@
 #   Contents/Resources/app/        the bootstrap app (contrib/release/electron-app)
 #   Contents/Resources/omfp/       the portable tree of lib.sh: `bin/omfp` is the `omfp` command
 #   Contents/Resources/omfp.icns   the icon
-#   Contents/Info.plist            Electron's, with omfp's name, bundle id, version, icon and microphone usage
+#   Contents/Info.plist            Electron's, with omfp's name, bundle id, version, icon and media usage
 #
 # signed ad-hoc (every Mach-O of the tree, then the bundle with its frameworks), not notarized: Gatekeeper refuses a
 # browser's download of it until the user allows it (install.sh's curl download opens at once). The disk image holds
@@ -45,7 +45,8 @@ set_plist CFBundleIdentifier dev.omfp.desktop
 set_plist CFBundleIconFile omfp.icns
 set_plist CFBundleShortVersionString "$version"
 set_plist CFBundleVersion "$version"
-set_plist NSMicrophoneUsageDescription "omfp's live voice sessions use the microphone."
+set_plist NSMicrophoneUsageDescription "omfp uses the microphone for live voice and for websites you allow."
+set_plist NSCameraUsageDescription "omfp uses the camera for websites you allow."
 /usr/bin/plutil -lint "$plist" > /dev/null
 
 iconset="$stage/omfp.iconset"

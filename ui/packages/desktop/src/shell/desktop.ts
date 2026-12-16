@@ -41,6 +41,7 @@ import { followIndex, setTheme, websocketUrl } from "../remote.ts";
 import { version } from "../version.ts";
 import { serveRelay } from "./cdp.ts";
 import { type Client, claim, PROTOCOL, type Request, type SmokeWait, type WindowSpec } from "./instance.ts";
+import { mediaDevices, mediaOrigin, SiteMediaPermissions } from "./media-permissions.ts";
 import { openExternal } from "./opener.ts";
 import { parseDesktopArgs } from "./options.ts";
 import {
@@ -116,7 +117,7 @@ interface Shown {
 /** What a process follows of a daemon its windows show: the agents' DevTools relay and the desktop settings. */
 interface Followed {
   stop(): void;
-  desktop: DesktopConfig;
+  desktop?: DesktopConfig;
 }
 
 /** The windows of this process. */
@@ -263,14 +264,14 @@ class Windows {
   #follow(base: string, token: string, host: Host): void {
     const known = this.#daemons.get(base);
     if (known !== undefined) {
-      host.desktop = known.desktop;
+      if (known.desktop !== undefined) host.applyDesktopPolicy(known.desktop);
       return;
     }
-    const followed: Followed = { stop: () => {}, desktop: DEFAULT_DESKTOP };
+    const followed: Followed = { stop: () => {} };
     const apply = (settings: DesktopSettings | null | undefined) => {
       followed.desktop = desktopConfig(settings);
       for (const shown of this.#shown.values()) {
-        if (shown.daemon?.base === base) shown.host.desktop = followed.desktop;
+        if (shown.daemon?.base === base) shown.host.applyDesktopPolicy(followed.desktop);
       }
     };
     const stopRelay = serveRelay(base, token);
@@ -280,6 +281,12 @@ class Windows {
         state: (state) => apply(state.settings.ui.desktop),
         event(event) {
           if (event.kind === "settings_changed") apply(event.settings.ui.desktop);
+        },
+        stale: () => {
+          delete followed.desktop;
+          for (const shown of this.#shown.values()) {
+            if (shown.daemon?.base === base) shown.host.invalidateDesktopPolicy();
+          }
         },
         failed: (error) => note(`omfp desktop: cannot follow the settings of ${base}: ${error.message}`),
       },
@@ -389,22 +396,116 @@ function pagePermissions(target: Session): void {
   );
 }
 
-/** The widgets' web pages follow their window's policy (UI-1100), with fullscreen by default only in UI-1612 guests. */
-function guestPermissions(target: Session): void {
-  const allowed = (contents: Electron.WebContents | null) => {
-    const host = contents === null ? undefined : guestHost(contents);
-    return guestPermissionList(host?.desktop, host !== undefined && contents?.getType() === "webview");
-  };
+/** The widgets' web pages follow their window's policy, with site prompts for default media access (UI-1708). */
+function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
+  const pending = new Set<BrowserWindow>();
+  const pendingOrigins = new Set<string>();
   target.setPermissionRequestHandler((contents, permission, callback, details) => {
-    const granted = allows(allowed(contents), permission, "mediaTypes" in details ? details.mediaTypes : undefined);
-    const host =
-      granted && permission === "fullscreen" && contents?.getType() === "webview" ? guestHost(contents) : undefined;
-    if (host !== undefined && contents !== null) host.grantGuestFullscreen(contents, () => callback(true));
+    const host = contents === null || contents.isDestroyed() ? undefined : guestHost(contents);
+    const types = "mediaTypes" in details ? details.mediaTypes : undefined;
+    if (contents?.isDestroyed()) return callback(false);
+    if (permission === "media" && (contents === null || !host?.desktopPolicyReady)) return callback(false);
+    if ((permission === "fullscreen" || permission === "automatic-fullscreen") && host?.mediaPromptPending)
+      return callback(false);
+    if (
+      permission === "media" &&
+      host !== undefined &&
+      contents !== null &&
+      host.desktop.webPermissions === undefined
+    ) {
+      const origin = mediaOrigin(details.requestingUrl, contents.getURL(), details.isMainFrame);
+      const devices = mediaDevices(types);
+      if (origin === undefined || devices === undefined) return callback(false);
+      if (
+        "securityOrigin" in details &&
+        details.securityOrigin !== undefined &&
+        mediaOrigin(details.securityOrigin, origin, true) !== origin
+      )
+        return callback(false);
+      const saved = sites.decision(origin, devices);
+      if (saved !== undefined) return callback(saved);
+      const window = host.window;
+      if (!window.isFocused() || pending.has(window) || pendingOrigins.has(origin)) return callback(false);
+      pending.add(window);
+      pendingOrigins.add(origin);
+      const undecided = devices.filter((device) => sites.decision(origin, [device]) === undefined);
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      const navigating = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
+        if (event.isMainFrame && !event.isSameDocument) abort();
+      };
+      contents.on("did-start-navigation", navigating);
+      // A navigation could already have started just before the request.
+      contents.once("did-navigate", abort);
+      contents.once("destroyed", abort);
+      contents.once("render-process-gone", abort);
+      void host
+        .askForMedia(origin, undecided, controller.signal)
+        .then(
+          (answer) => {
+            if (
+              answer === undefined ||
+              controller.signal.aborted ||
+              contents.isDestroyed() ||
+              guestHost(contents) !== host ||
+              !host.desktopPolicyReady ||
+              host.desktop.webPermissions !== undefined ||
+              mediaOrigin(origin, contents.getURL(), true) !== origin
+            )
+              return false;
+            if (answer.remember) {
+              try {
+                sites.remember(origin, undecided, answer.allowed);
+              } catch (error) {
+                note(`omfp desktop: could not remember media permission: ${String(error)}`);
+              }
+            }
+            return answer.allowed;
+          },
+          () => false,
+        )
+        .finally(() => {
+          pending.delete(window);
+          pendingOrigins.delete(origin);
+          if (!contents.isDestroyed()) {
+            contents.off("did-start-navigation", navigating);
+            contents.off("did-navigate", abort);
+            contents.off("destroyed", abort);
+            contents.off("render-process-gone", abort);
+          }
+        })
+        .then(callback);
+      return;
+    }
+    const composited = host !== undefined && contents?.getType() === "webview";
+    const granted = allows(guestPermissionList(host?.desktop, composited), permission, types);
+    if (granted && permission === "fullscreen" && composited && contents !== null)
+      host.grantGuestFullscreen(contents, () => callback(true));
     else callback(granted);
   });
-  target.setPermissionCheckHandler((contents, permission, _origin, details) =>
-    allows(allowed(contents), permission, details.mediaType === undefined ? undefined : [details.mediaType]),
-  );
+  target.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+    if (contents?.isDestroyed()) return false;
+    const host = contents === null ? undefined : guestHost(contents);
+    const types = details.mediaType === undefined ? undefined : [details.mediaType];
+    if (permission === "media" && (contents === null || !host?.desktopPolicyReady)) return false;
+    if ((permission === "fullscreen" || permission === "automatic-fullscreen") && host?.mediaPromptPending)
+      return false;
+    if (
+      permission === "media" &&
+      host !== undefined &&
+      contents !== null &&
+      host.desktop.webPermissions === undefined
+    ) {
+      const origin = mediaOrigin(details.securityOrigin ?? requestingOrigin, contents.getURL(), details.isMainFrame);
+      const devices = mediaDevices(types);
+      return origin !== undefined && devices !== undefined && sites.decision(origin, devices) === true;
+    }
+    return allows(
+      guestPermissionList(host?.desktop, host !== undefined && contents?.getType() === "webview"),
+      permission,
+      types,
+    );
+  });
 }
 
 /** The paths of the downloads running in either session: a name another one took is numbered as an existing file. */
@@ -578,7 +679,7 @@ function setupSessions(): void {
   for (const target of [own, guests]) target.setSpellCheckerEnabled(false);
   // The daemon's top-level page only; nothing for anything else in the window's session.
   pagePermissions(own);
-  guestPermissions(guests);
+  guestPermissions(guests, new SiteMediaPermissions(join(app.getPath("userData"), "site-media-permissions.json")));
   downloads(own, (url, contents) => savesDownload(url, new URL(contents.getURL()).origin), pageHost);
   downloads(guests, () => true, guestHost);
 }

@@ -506,9 +506,9 @@ export type DesktopSettings = {
   /** How long a page's popup waits for its widget to show it (UI-698), in seconds (1..=300); absent is 10. */
   popupWait?: number | null;
   /**
-   * The permissions the widgets' web pages get (UI-682, UI-1612), the same names; absent is
-   * `clipboard-sanitized-write` (a page's copy button), plus `fullscreen` for composited guests only, not adopted
-   * popups. `automatic-fullscreen` is not a default.
+   * The permissions the widgets' web pages get (UI-682, UI-1612, UI-1708), the same names. When absent, secure
+   * top-level guests can ask for camera and microphone access. Defaults include `clipboard-sanitized-write` and,
+   * for composited guests only, `fullscreen`. `automatic-fullscreen` is not a default.
    */
   webPermissions?: string[] | null;
 };

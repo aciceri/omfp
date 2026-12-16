@@ -21,6 +21,7 @@ import {
   WebContentsView,
   type WebPreferences,
 } from "electron";
+import type { MediaDevice } from "./media-permissions.ts";
 import { openExternal } from "./opener.ts";
 import { DEFAULT_DESKTOP, type DesktopConfig, guestNavigation, navigation, type Zoom, zoomed } from "./policy.ts";
 
@@ -36,6 +37,20 @@ export const GUEST_PARTITION = "persist:omfp-web";
 /** How long a frozen view waits for the page to show its capture before it hides anyway. */
 const CAPTURE_TIMEOUT_MS = 250;
 const MAX_MESSAGE = 1 << 20;
+const MEDIA_PROMPT_TIMEOUT_MS = 60_000;
+// Also enforced by the renderer starting at mount: a click already aimed at the guest must not grant access.
+const MEDIA_PROMPT_GUARD_MS = 500;
+
+interface MediaPrompt {
+  id: string;
+  origin: string;
+  devices: readonly MediaDevice[];
+}
+
+interface MediaAnswer {
+  allowed: boolean;
+  remember: boolean;
+}
 /** How much a popup may post before a placeholder adopts it; later posts are dropped. */
 const MAX_HELD = 4 * MAX_MESSAGE;
 
@@ -138,6 +153,12 @@ export class Host {
   #native: DesktopWindow;
   /** The desktop settings of its daemon (UI-1100), as the daemon's index last said them. */
   desktop: DesktopConfig = DEFAULT_DESKTOP;
+  /** Until an authenticated settings snapshot arrives, guest media must fail closed (UI-1708). */
+  desktopPolicyReady = false;
+
+  #mediaUiReady = false;
+  #media: { id: string; allowAfter: number; finish: (answer?: MediaAnswer) => void } | undefined;
+
   /** Waiting popups by token, and adopted ones by placeholder. */
   readonly #waiting = new Map<string, Popup>();
   readonly #placed = new Map<string, Popup>();
@@ -157,17 +178,90 @@ export class Host {
     // A new document of the window (a reload, `:app`, the page back after a crash) has none of the placeholders its
     // popups were waiting for or placed over: they close with the old one.
     const reset = () => {
+      this.mediaUiReady(false);
       this.#restoreGuestFullscreen();
       this.#closePopups();
     };
     contents.on("did-navigate", reset);
     contents.on("render-process-gone", reset);
+    window.on("blur", () => this.#media?.finish());
+    contents.on("enter-html-full-screen", () => this.#media?.finish());
     window.on("leave-full-screen", () => {
       this.#fullscreenGuest = undefined;
     });
     contents.once("destroyed", () => {
+      this.mediaUiReady(false);
       hosts.delete(id);
       this.#closePopups();
+    });
+  }
+
+  applyDesktopPolicy(config: DesktopConfig): void {
+    this.desktop = config;
+    this.desktopPolicyReady = true;
+    if (config.webPermissions !== undefined) this.#media?.finish();
+  }
+
+  invalidateDesktopPolicy(): void {
+    this.desktopPolicyReady = false;
+    this.#media?.finish();
+  }
+
+  mediaUiReady(ready: boolean): void {
+    this.#mediaUiReady = ready;
+    if (!ready) this.#media?.finish();
+  }
+
+  get mediaPromptPending(): boolean {
+    return this.#media !== undefined;
+  }
+
+  answerMediaPrompt(id: string, answer: MediaAnswer): void {
+    const pending = this.#media;
+    if (pending?.id !== id) return;
+    if ((answer.allowed || answer.remember) && (!this.window.isFocused() || performance.now() < pending.allowAfter))
+      return;
+    pending.finish(answer);
+  }
+
+  /** Only the authenticated app page owns a media prompt; no guest `post`/message reaches this path. */
+  async askForMedia(
+    origin: string,
+    devices: readonly MediaDevice[],
+    signal: AbortSignal,
+  ): Promise<MediaAnswer | undefined> {
+    const contents = this.window.webContents;
+    if (!this.#mediaUiReady || this.#media !== undefined || contents.isDestroyed() || signal.aborted) return undefined;
+    const prompt: MediaPrompt = { id: randomBytes(16).toString("hex"), origin, devices };
+    return new Promise((resolve) => {
+      const abort = () => finish();
+      const finish = (answer?: MediaAnswer) => {
+        if (this.#media?.id !== prompt.id) return;
+        this.#media = undefined;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        resolve(answer);
+        try {
+          if (!contents.isDestroyed()) contents.send("omfp:media-prompt", null);
+        } catch {
+          // The renderer can disappear while the decision is being delivered.
+        }
+      };
+      const timer = setTimeout(abort, MEDIA_PROMPT_TIMEOUT_MS);
+      const pending = { id: prompt.id, allowAfter: Infinity, finish };
+      this.#media = pending;
+      signal.addEventListener("abort", abort, { once: true });
+      // A composited fullscreen guest is in Chromium's top layer, above any ordinary app dialog.
+      void contents
+        .executeJavaScript("document.fullscreenElement ? document.exitFullscreen() : undefined", false)
+        .then(() => {
+          if (this.#media !== pending) return;
+          if (!this.window.isFocused()) return finish();
+          contents.focus();
+          pending.allowAfter = performance.now() + MEDIA_PROMPT_GUARD_MS;
+          contents.send("omfp:media-prompt", prompt);
+        })
+        .catch(() => finish());
     });
   }
 
@@ -590,6 +684,13 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
   ipcMain.on("omfp:bridge", (event) => {
     const host = owner(event);
     event.returnValue = host === undefined ? null : { accent: host.accent, desktop: host.native };
+  });
+  ipcMain.on("omfp:media-ready", (event, ready: unknown) => {
+    if (typeof ready === "boolean") owner(event)?.mediaUiReady(ready);
+  });
+  ipcMain.on("omfp:media-answer", (event, id: unknown, allowed: unknown, remember: unknown) => {
+    if (typeof id === "string" && typeof allowed === "boolean" && typeof remember === "boolean")
+      owner(event)?.answerMediaPrompt(id, { allowed, remember });
   });
   ipcMain.handle("omfp:bind", (event, id: unknown, guestId: unknown, setup: unknown) => {
     const host = owner(event);

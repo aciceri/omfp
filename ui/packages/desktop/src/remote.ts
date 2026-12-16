@@ -169,6 +169,8 @@ export interface IndexFollower {
   state(state: IndexSnapshot): void;
   /** Each event of the topic after it. */
   event(event: IndexEvent): void;
+  /** The current snapshot is no longer authoritative: before a resubscribe or after a lost connection. */
+  stale?(): void;
   /** Why it lost the daemon: once until it follows again. */
   failed(error: Error): void;
 }
@@ -199,13 +201,16 @@ export function followIndex(target: Target, follower: IndexFollower): () => void
       };
       open.onFrame((frame) => {
         if (frame.topic !== "index") return;
-        if (frame.type === "resync_required") void subscribe().catch(() => open.close());
-        else follower.event(frame.event as IndexEvent);
+        if (frame.type === "resync_required") {
+          follower.stale?.();
+          void subscribe().catch(() => open.close());
+        } else follower.event(frame.event as IndexEvent);
       });
       await subscribe();
       throw await open.closed();
     } catch (error) {
       if (stopped) return;
+      follower.stale?.();
       if (!said) follower.failed(error instanceof Error ? error : new Error(String(error)));
       said = true;
       retry = setTimeout(run, RECONNECT_MS);

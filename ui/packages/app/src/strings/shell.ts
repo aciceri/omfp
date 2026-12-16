@@ -343,6 +343,16 @@ export const shell = {
     unknown: (name: string) => `No job ${name} in this workspace`,
     needsName: "Name a job of the current workspace",
   },
+  /** Permission requested by a desktop web guest (UI-1708). */
+  guestMedia: {
+    title: "Media permission",
+    request: (devices: string) => `wants to use your ${devices}.`,
+    device: { camera: "camera", microphone: "microphone" },
+    and: " and ",
+    remember: "Remember for this site",
+    block: "Block",
+    allow: "Allow",
+  },
   /** Closing a thread whose agent's commands or subagents still run (UI-744, AGT-424). */
   closeRuns: {
     title: (title: string, runs: number, children: number) =>

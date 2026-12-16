@@ -1150,6 +1150,12 @@ test.each([false, true])(
       await until("the embedder to show the fullscreen guest", () =>
         window.evaluate<boolean>("!!document.fullscreenElement"),
       );
+      // The request can resolve before Chromium delivers fullscreenchange, especially when the window was
+      // already fullscreen. Let the listener observe the video before hiding the document that owns it.
+      await until("the guest to report fullscreen entry", () =>
+        page.evaluate<boolean>("window.fullscreenChanges.length > 0"),
+      );
+      expect(await page.evaluate("window.fullscreenChanges")).toEqual(["video"]);
       await switchTo(protocol, "default");
       expect(
         await window.evaluate(`!!document.querySelector('[data-testid="kept-view"][data-view="web"] webview')`),

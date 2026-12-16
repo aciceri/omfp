@@ -175,6 +175,13 @@ beforeAll(async () => {
     60_000,
   );
   window = await attach((target) => target.type === "page" && target.url.startsWith(base), "the window's page");
+  if (process.platform === "darwin") {
+    await nativeWindow(`(() => {
+      win.testSettledFullscreen = win.isFullScreen();
+      win.on('enter-full-screen', () => { win.testSettledFullscreen = true; });
+      win.on('leave-full-screen', () => { win.testSettledFullscreen = false; });
+    })()`);
+  }
   // The widget's page and its frame loaded (UI-685's `onLoad`): the tests start on a page done navigating. The page
   // itself is checked too, with its scripts run: a load the widget heard is not proof enough of that.
   await until("the widget's page", async () => (await log()).some((line) => line.kind === "load"), 60_000);
@@ -295,7 +302,7 @@ async function nativeWindow<T>(operation: string): Promise<T> {
   const { result, exceptionDetails } = await main.send<{ result: { value: T }; exceptionDetails?: unknown }>(
     "Runtime.evaluate",
     {
-      expression: `require("electron").BrowserWindow.getAllWindows()[0].${operation}`,
+      expression: `((win) => ${operation})(require("electron").BrowserWindow.getAllWindows()[0])`,
       includeCommandLineAPI: true,
       returnByValue: true,
     },
@@ -304,7 +311,21 @@ async function nativeWindow<T>(operation: string): Promise<T> {
   return result.value;
 }
 
-const nativeFullscreen = () => nativeWindow<boolean>("isFullScreen()");
+const nativeFullscreen = () => nativeWindow<boolean>("win.isFullScreen()");
+
+// On macOS, the native style mask can change before AppKit finishes the transition. A second request can
+// still be queued (and another HTML fullscreen request can be ignored) until the matching native event.
+const nativeFullscreenIs = (expected: boolean) =>
+  nativeWindow<boolean>(
+    `win.isFullScreen() === ${expected}${process.platform === "darwin" ? ` && win.testSettledFullscreen === ${expected}` : ""}`,
+  );
+
+async function exitNativeFullscreen(): Promise<void> {
+  if (!(await nativeFullscreenIs(false))) {
+    await nativeWindow("win.setFullScreen(false)");
+    await until("the native window to finish leaving fullscreen", () => nativeFullscreenIs(false));
+  }
+}
 
 async function enterVideoFullscreen(page: Cdp): Promise<void> {
   const at = await page.evaluate<{ x: number; y: number }>(
@@ -322,7 +343,7 @@ async function enterVideoFullscreen(page: Cdp): Promise<void> {
       5000,
     ),
   ).toBe("entered");
-  await until("the native window to enter fullscreen", nativeFullscreen);
+  await until("the native window to enter fullscreen", () => nativeFullscreenIs(true));
 }
 
 // spec: UI-1612
@@ -367,7 +388,7 @@ test("a click makes a guest video fullscreen, but the page cannot enter fullscre
     await until("Escape to exit fullscreen", () => page.evaluate<boolean>(`window.fullscreenChanges.length === 2`));
     expect(await page.evaluate("window.fullscreenChanges")).toEqual(["video", null]);
     expect(await page.evaluate("document.fullscreenElement === null")).toBe(true);
-    await until("the native window to leave fullscreen", async () => !(await nativeFullscreen()));
+    await until("the native window to leave fullscreen", () => nativeFullscreenIs(false));
     await until("the guest's original size", async () => {
       const { width, height } = await page.evaluate<Size>(size);
       return (
@@ -384,8 +405,11 @@ test("a click makes a guest video fullscreen, but the page cannot enter fullscre
       if (document.fullscreenElement) return document.exitFullscreen();
     })()`)
       .catch(() => {});
-    if (await nativeFullscreen()) await nativeWindow("setFullScreen(false)");
-    page.close();
+    try {
+      await exitNativeFullscreen();
+    } finally {
+      page.close();
+    }
   }
 }, 60_000);
 
@@ -633,7 +657,7 @@ test("pinch magnifies around the pointer without reflow, and scrolling pans the 
     await until("the guest left fullscreen", async () => !(await nativeFullscreen()), 5_000);
   } finally {
     await page.evaluate("document.fullscreenElement && document.exitFullscreen()").catch(() => {});
-    if (await nativeFullscreen()) await nativeWindow("setFullScreen(false)");
+    if (await nativeFullscreen()) await nativeWindow("win.setFullScreen(false)");
     page.close();
     await window.evaluate(`(() => {
       const view = document.querySelector("webview");
@@ -1077,39 +1101,56 @@ test("a popup closes with the window's document: a reload leaves none over the n
   await until("no popup page", async () => !(await popupPage()));
 }, 60_000);
 
+async function switchTo(protocol: Connection, view: string): Promise<void> {
+  await until(`the desktop window to accept view.switch ${view}`, async () => {
+    const { windows } = (await protocol.call("windows.list", {})) as {
+      windows: { windowId: number; desktop: unknown }[];
+    };
+    const id = windows.find((entry) => entry.desktop != null)?.windowId;
+    return id === undefined
+      ? undefined
+      : protocol.call("windows.run", { windowId: id, command: "view.switch", args: [view] });
+  });
+  await until(`the ${view} view to show`, () =>
+    window.evaluate<boolean>(`!!document.querySelector('[data-testid="view"][data-view="${view}"]')`),
+  );
+}
+
+async function videoGuest() {
+  const target = await until("the video guest", async () =>
+    (await targets()).find((target) => target.type === "webview" && target.url === `http://127.0.0.1:${pages.port}/`),
+  );
+  const page = await cdp(target.webSocketDebuggerUrl);
+  try {
+    await until("the video fixture to load", () => page.evaluate<boolean>("!!window.fullscreenChanges"));
+    return { target, page };
+  } catch (error) {
+    page.close();
+    throw error;
+  }
+}
+
 // spec: UI-1614
 test.each([false, true])(
   "switching views exits guest fullscreen without destroying it (window fullscreen: %s)",
   async (preexisting) => {
     const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
-    const switchTo = (view: string) =>
-      until(`the desktop window to accept view.switch ${view}`, async () => {
-        const { windows } = (await protocol.call("windows.list", {})) as {
-          windows: { windowId: number; desktop: unknown }[];
-        };
-        const id = windows.find((entry) => entry.desktop != null)?.windowId;
-        return id === undefined
-          ? undefined
-          : protocol.call("windows.run", { windowId: id, command: "view.switch", args: [view] });
-      });
-    const isShown = (view: string) =>
-      window.evaluate<boolean>(`!!document.querySelector('[data-testid="view"][data-view="${view}"]')`);
-    const target = await until("the video guest", async () =>
-      (await targets()).find((target) => target.type === "webview" && target.url === `http://127.0.0.1:${pages.port}/`),
-    );
-    const page = await cdp(target.webSocketDebuggerUrl);
+    let guestPage: Cdp | undefined;
     try {
-      await until("the video fixture to load", () => page.evaluate<boolean>("!!window.fullscreenChanges"));
+      // A host reload (including the popup test above) need not select the WebView's view again.
+      await switchTo(protocol, "web");
+      const { target, page } = await videoGuest();
+      guestPage = page;
+      expect(await nativeFullscreenIs(false)).toBe(true);
       if (preexisting) {
-        await nativeWindow("setFullScreen(true)");
-        await until("independent window fullscreen", nativeFullscreen);
+        await nativeWindow("win.setFullScreen(true)");
+        await until("independent window fullscreen", () => nativeFullscreenIs(true));
       }
       await enterVideoFullscreen(page);
       await until("the embedder to show the fullscreen guest", () =>
         window.evaluate<boolean>("!!document.fullscreenElement"),
       );
-      await switchTo("default");
-      await until("the default view to show", () => isShown("default"));
+      await switchTo(protocol, "default");
       expect(
         await window.evaluate(`!!document.querySelector('[data-testid="kept-view"][data-view="web"] webview')`),
       ).toBe(true);
@@ -1119,29 +1160,34 @@ test.each([false, true])(
         () => page.evaluate<boolean>("document.fullscreenElement === null"),
         5000,
       );
-      await until(
-        "the native window to return to its original mode",
-        async () => (await nativeFullscreen()) === preexisting,
-        5000,
+      await until("the native window to return to its original mode", () => nativeFullscreenIs(preexisting), 5000);
+      await until("the embedder to leave element fullscreen", () =>
+        window.evaluate<boolean>("document.fullscreenElement === null"),
       );
-      expect(await window.evaluate("document.fullscreenElement === null")).toBe(true);
-      await switchTo("web");
-      await until("the original view to show", () => isShown("web"));
+      expect((await targets()).some((entry) => entry.id === target.id)).toBe(true);
+      await switchTo(protocol, "web");
+      // Chromium can defer the event's rendering step while the guest is hidden. The DOM state above must
+      // already be clear while hidden; check the same document's event history once it is shown again.
+      const changes = await until(
+        "the guest to report fullscreen exit",
+        async () => {
+          const events = await page.evaluate<(string | null)[]>("window.fullscreenChanges");
+          return events?.includes(null) && events;
+        },
+        5_000,
+      );
+      expect(changes).toEqual(["video", null]);
       // This value came from the click handler in the same document, not a new load of the fixture.
       expect(await page.evaluate("window.fullscreenResult")).toBe("entered");
       expect(await page.evaluate("document.fullscreenElement === null")).toBe(true);
     } finally {
       try {
         await window.evaluate(`document.fullscreenElement && document.exitFullscreen()`).catch(() => {});
-        if (await nativeFullscreen()) {
-          await nativeWindow("setFullScreen(false)");
-          await until("the native window to leave fullscreen", async () => !(await nativeFullscreen()));
-        }
-        await switchTo("web");
-        await until("the original view to show", () => isShown("web"));
-        await page.evaluate("window.fullscreenChanges = []; window.fullscreenResult = undefined;");
+        await exitNativeFullscreen();
+        await switchTo(protocol, "web");
+        await guestPage?.evaluate("window.fullscreenChanges = []; window.fullscreenResult = undefined;");
       } finally {
-        page.close();
+        guestPage?.close();
         protocol.close();
       }
     }
@@ -1150,19 +1196,21 @@ test.each([false, true])(
 );
 
 // spec: UI-1613
-test("guest fullscreen ends when its webview goes away, but independent window fullscreen stays", async () => {
-  for (const action of ["replace", "reload", "remove", "remove-in-native-fullscreen"]) {
-    const target = await until("the video guest", async () =>
-      (await targets()).find((target) => target.type === "webview" && target.url === `http://127.0.0.1:${pages.port}/`),
-    );
-    const page = await cdp(target.webSocketDebuggerUrl);
+test.each(["replace", "reload", "remove", "remove-in-native-fullscreen"])(
+  "guest fullscreen ends when its webview goes away, but independent window fullscreen stays (%s)",
+  async (action) => {
+    const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
+    let guestPage: Cdp | undefined;
     const preexisting = action === "remove-in-native-fullscreen";
     try {
+      await switchTo(protocol, "web");
+      const { target, page } = await videoGuest();
+      guestPage = page;
+      expect(await nativeFullscreenIs(false)).toBe(true);
       if (preexisting) {
-        await nativeWindow("setFullScreen(true)");
-        await until("independent window fullscreen", nativeFullscreen);
+        await nativeWindow("win.setFullScreen(true)");
+        await until("independent window fullscreen", () => nativeFullscreenIs(true));
       }
-      await until("the video fixture to load", () => page.evaluate<boolean>("!!window.fullscreenChanges"));
       await enterVideoFullscreen(page);
       await until("the fullscreen element in the embedder", () =>
         window.evaluate<boolean>("!!document.fullscreenElement"),
@@ -1179,15 +1227,16 @@ test("guest fullscreen ends when its webview goes away, but independent window f
         "the fullscreen guest to be destroyed",
         async () => !(await targets()).some((entry) => entry.id === target.id),
       );
-      await until(
-        "the window's original fullscreen state",
-        async () => (await nativeFullscreen()) === preexisting,
-        5000,
-      );
+      await until("the window's original fullscreen state", () => nativeFullscreenIs(preexisting), 5000);
       if (action === "remove") await window.send("Page.reload");
     } finally {
-      if (await nativeFullscreen()) await nativeWindow("setFullScreen(false)");
-      page.close();
+      try {
+        await exitNativeFullscreen();
+      } finally {
+        guestPage?.close();
+        protocol.close();
+      }
     }
-  }
-}, 90_000);
+  },
+  60_000,
+);

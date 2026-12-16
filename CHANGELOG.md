@@ -32,7 +32,7 @@ The version's section is also the source of the GitHub release notes.
 
 - Fullscreen buttons in embedded desktop web pages (not adopted popups), including video players, now work by default.
   Pages still cannot enter fullscreen without user activation by default. Removing or hiding the fullscreen view
-  restores the window's previous mode.
+  restores the window's previous mode, including on macOS during a native fullscreen transition.
 - Touchpad pinch magnifies a native desktop web view around the pointer without reflowing the page;
   two-finger scrolling pans the magnified view.
 

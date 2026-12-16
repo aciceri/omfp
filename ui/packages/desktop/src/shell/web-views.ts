@@ -668,7 +668,13 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
       }
       // Electron made the guest's preferences from its attributes; they are replaced whole, its session included.
       for (const key of Object.keys(preferences)) Reflect.deleteProperty(preferences, key);
-      Object.assign(preferences, guestPreferences(), { partition: GUEST_PARTITION });
+      Object.assign(preferences, guestPreferences(), {
+        partition: GUEST_PARTITION,
+        // Electron mirrors HTML fullscreen to the embedder. Let only the embedder resize the native window:
+        // on macOS, a second enter can queue behind AppKit's async enter, then strand a queued exit behind
+        // that no-op. The guest still gets element fullscreen and the usual enter/leave events.
+        disableHtmlFullscreenWindowResize: true,
+      });
       params.allowpopups = "true";
     });
     contents.on("did-attach-webview", (_event, guest) => {

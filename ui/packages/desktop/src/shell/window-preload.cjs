@@ -6,6 +6,7 @@
 //   bridge puts a `<webview>` in it, composited into omfp's page so that omfp's UI draws over it. A placeholder adopting
 //   a page's new window (UI-698, `data-popup`) gets the popup's native view instead, placed by the main process over
 //   the part of the placeholder that shows and frozen behind a capture while something covers it;
+// - `window.omfpGuestMedia` (UI-1708): the app's media prompt, never relayed through a guest;
 // - `window.omfpOwnMenus` (UI-1005), `window.omfpEdit(action)` (UI-1006) and `window.omfpOpenExternal(url)` (UI-380);
 // - the system accent as `--omfp-system-accent` (UI-512, macOS);
 // - `window.omfpDesktop` (UI-1232): `{ host, pid, title }` of the native window, which the page reports (PRT-460);
@@ -31,6 +32,15 @@ if (config) {
       (listener) => ipcRenderer.on("omfp:desktop", (_event, desktop) => listener(desktop)),
       (listener) => {
         ipcRenderer.on("omfp:shortcut", (_event, ...args) => listener(...args));
+      },
+      (listener) => {
+        ipcRenderer.on("omfp:media-prompt", (_event, prompt) => listener(prompt));
+      },
+      (ready) => ipcRenderer.send("omfp:media-ready", ready),
+      (id, allowed, remember) => {
+        if ((allowed || remember) && (!navigator.userActivation.isActive || document.fullscreenElement)) return false;
+        ipcRenderer.send("omfp:media-answer", id, allowed, remember);
+        return true;
       },
     ],
   });
@@ -66,7 +76,19 @@ function zoomKeys() {
 }
 
 /** Runs in omfp's page (its own world). */
-function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShortcut) {
+function bridge(
+  config,
+  send,
+  bind,
+  adopt,
+  edit,
+  openExternal,
+  onDesktop,
+  onShortcut,
+  onMedia,
+  mediaReady,
+  mediaAnswer,
+) {
   if (window.top !== window || window.__omfpWebViews) return;
   Object.defineProperty(window, "omfpOwnMenus", { value: true });
   Object.defineProperty(window, "omfpEdit", {
@@ -86,6 +108,37 @@ function bridge(config, send, bind, adopt, edit, openExternal, onDesktop, onShor
     if (document.documentElement) accent();
     else document.addEventListener("readystatechange", accent, { once: true });
   }
+
+  let mediaPrompt = null;
+  const mediaListeners = new Set();
+  onMedia((prompt) => {
+    mediaPrompt = prompt;
+    for (const listener of mediaListeners) listener(prompt);
+  });
+  Object.defineProperty(window, "omfpGuestMedia", {
+    value: Object.freeze({
+      subscribe(listener) {
+        mediaListeners.add(listener);
+        if (mediaListeners.size === 1) mediaReady(true);
+        listener(mediaPrompt);
+        return () => {
+          mediaListeners.delete(listener);
+          if (mediaListeners.size === 0) {
+            mediaPrompt = null;
+            mediaReady(false);
+          }
+        };
+      },
+      answer(id, allowed, remember) {
+        return (
+          mediaPrompt?.id === id &&
+          typeof allowed === "boolean" &&
+          typeof remember === "boolean" &&
+          mediaAnswer(id, allowed, remember)
+        );
+      },
+    }),
+  });
 
   const SELECTOR = "[data-omfp-web-view]";
   const NO_SETUP = '{"scripts":[],"channel":false,"windows":false}';

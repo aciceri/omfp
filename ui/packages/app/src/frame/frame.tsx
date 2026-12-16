@@ -76,6 +76,7 @@ import { CloseThreadDialog, DeleteWorkspaceDialog, ResetViewsDialog } from "./di
 import { FilePickerLine } from "./file-picker.tsx";
 import { FloatingFile } from "./floating-file.tsx";
 import { FloatingWidgets, RevealedWidget } from "./floating-widgets.tsx";
+import { GuestMediaDialog } from "./guest-media.tsx";
 import { Help } from "./help.tsx";
 import { InitErrors, InitLoader, useInit } from "./init.tsx";
 import { useAddWidget, widgetReferences } from "./layout.tsx";
@@ -470,6 +471,7 @@ export function Frame({
             <DeleteWorkspaceDialog />
             <ResetViewsDialog />
             <CloseThreadDialog />
+            <GuestMediaDialog />
             <Help bindings={bindings} now={now} />
             <Messages />
             <Describe bindings={bindings} />

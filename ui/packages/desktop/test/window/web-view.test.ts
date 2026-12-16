@@ -149,7 +149,7 @@ beforeAll(async () => {
         "--view",
         "web",
       ],
-      ["--remote-debugging-port=0", "--inspect=127.0.0.1:0"],
+      ["--remote-debugging-port=0", "--inspect=127.0.0.1:0", "--use-fake-device-for-media-stream"],
       // One shell for the file's tests.
       "300s",
     ),
@@ -297,18 +297,19 @@ test("the widget's scripts run first in the page's top frame, under its CSP, and
   page.close();
 }, 60_000);
 
-/** The shell's own BrowserWindow, independent of the compositor's sizing and the page's DOM state. */
-async function nativeWindow<T>(operation: string): Promise<T> {
+/** Evaluate in Electron's main process, where the inspector exposes `require`. */
+async function inspectMain<T>(expression: string): Promise<T> {
   const { result, exceptionDetails } = await main.send<{ result: { value: T }; exceptionDetails?: unknown }>(
     "Runtime.evaluate",
-    {
-      expression: `((win) => ${operation})(require("electron").BrowserWindow.getAllWindows()[0])`,
-      includeCommandLineAPI: true,
-      returnByValue: true,
-    },
+    { expression, includeCommandLineAPI: true, returnByValue: true },
   );
-  if (exceptionDetails) throw new Error(`native window: ${JSON.stringify(exceptionDetails)}`);
+  if (exceptionDetails) throw new Error(`main process: ${JSON.stringify(exceptionDetails)}`);
   return result.value;
+}
+
+/** The shell's own BrowserWindow, independent of the compositor's sizing and the page's DOM state. */
+function nativeWindow<T>(operation: string): Promise<T> {
+  return inspectMain(`((win) => ${operation})(require("electron").BrowserWindow.getAllWindows()[0])`);
 }
 
 const nativeFullscreen = () => nativeWindow<boolean>("win.isFullScreen()");
@@ -1021,6 +1022,120 @@ test("ui.desktop changes the web pages' permissions and the downloads folder at 
     }
   }
 }, 60_000);
+
+// spec: UI-1708
+test("guest media requests open omfp's modal, remember Allow, and obey an explicit webPermissions list", async () => {
+  const page = await guest();
+  const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
+  const origin = `http://127.0.0.1:${pages.port}`;
+  const geolocation = `navigator.permissions.query({ name: "geolocation" }).then((status) => status.state)`;
+  const startCapture = (kind: "audio" | "video") =>
+    page.evaluate(
+      `{
+      window.__mediaResult = undefined;
+      void navigator.mediaDevices.getUserMedia({ ${kind}: true }).then((stream) => {
+        const tracks = stream.getTracks();
+        tracks.forEach((track) => track.stop());
+        window.__mediaResult = tracks.map((track) => track.kind).join(",");
+      }, (error) => { window.__mediaResult = error.name; });
+    }`,
+      true,
+    );
+  const captureResult = () =>
+    until("the guest's media request to finish", () => page.evaluate<string>("window.__mediaResult"));
+  const capture = async (kind: "audio" | "video") => {
+    await startCapture(kind);
+    return captureResult();
+  };
+  const modal = `document.querySelector('[data-testid="guest-media-dialog"]')`;
+  const open = (device: string) =>
+    until(`the ${device} permission modal`, () =>
+      window.evaluate<boolean>(`${modal}?.textContent?.includes(${JSON.stringify(device)}) === true`),
+    );
+  const closed = () => until("the media permission modal to close", () => window.evaluate<boolean>(`!${modal}`));
+  const click = async (label: string) => {
+    const at = await until(`clickable ${label}`, () =>
+      window.evaluate<{ x: number; y: number } | false>(`(() => {
+      const target = [...(${modal}?.querySelectorAll('button,label') ?? [])].find(
+        (element) => element.textContent.trim() === ${JSON.stringify(label)});
+      if (!target || target.disabled) return false;
+      const box = target.getBoundingClientRect();
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      return target.contains(document.elementFromPoint(x, y)) && { x, y };
+    })()`),
+    );
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await window.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    }
+  };
+  const remembered = () =>
+    JSON.parse(readFileSync(join(home.path, "desktop", "electron", "site-media-permissions.json"), "utf8"));
+  let explicit = false;
+  try {
+    expect(await page.evaluate("location.origin")).toBe(origin);
+    expect(await page.evaluate("typeof window.omfpGuestMedia")).toBe("undefined");
+    await enterVideoFullscreen(page);
+    await startCapture("video");
+    await open("camera");
+    expect(await window.evaluate("document.fullscreenElement")).toBeNull();
+    expect(await window.evaluate<string>(`${modal}.textContent`)).toContain(origin);
+    expect(await window.evaluate<boolean>(`${modal}.querySelector('input[type="checkbox"]').checked`)).toBe(false);
+    await click("Block");
+    expect(await captureResult()).toBe("NotAllowedError");
+    await closed();
+    await startCapture("video");
+    await open("camera");
+    await click("Allow");
+    expect(await captureResult()).toBe("video");
+    await closed();
+    expect(await page.evaluate(`navigator.permissions.query({ name: "camera" }).then((status) => status.state)`)).toBe(
+      "denied",
+    );
+    await startCapture("video");
+    await open("camera");
+    await click("Remember for this site");
+    await click("Allow");
+    expect(await captureResult()).toBe("video");
+    await closed();
+    expect(await capture("video")).toBe("video");
+    expect(await window.evaluate<boolean>(`!${modal}`)).toBe(true);
+    expect(remembered()).toEqual({ [origin]: { camera: true } });
+
+    // The camera grant cannot answer a microphone request.
+    await startCapture("audio");
+    await open("microphone");
+    expect(await window.evaluate<string>(`${modal}.textContent`)).toContain(origin);
+    // Exercise the trusted navigation callback without tearing down the document holding the pending request.
+    await inspectMain(`(() => {
+      const guest = require("electron").webContents.getAllWebContents().find((contents) => contents.getType() === "webview");
+      guest.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    })()`);
+    expect(await captureResult()).toBe("NotAllowedError");
+    await closed();
+    expect(remembered()).toEqual({ [origin]: { camera: true } });
+
+    await startCapture("audio");
+    await open("microphone");
+    explicit = true;
+    await protocol.call("settings.set", { ui: { desktop: { webPermissions: ["geolocation"] } } });
+    await until("the explicit guest permissions", async () => (await page.evaluate(geolocation)) === "granted");
+    expect(await captureResult()).toBe("NotAllowedError");
+    await closed();
+    expect(await capture("video")).toBe("NotAllowedError");
+    expect(await window.evaluate<boolean>(`!${modal}`)).toBe(true);
+  } finally {
+    try {
+      if (explicit) {
+        await protocol.call("settings.set", { ui: { desktop: { webPermissions: null } } });
+        await until("the default guest permissions", async () => (await page.evaluate(geolocation)) === "denied");
+      }
+    } finally {
+      page.close();
+      protocol.close();
+    }
+  }
+}, 120_000);
 
 test("agents drive the widget's page through the daemon's relay", async () => {
   const relay = await until("the relay", () =>

@@ -91,7 +91,8 @@ stdenvNoCC.mkDerivation {
       <key>CFBundleIconFile</key><string>omfp</string>
       <key>CFBundlePackageType</key><string>APPL</string>
       <key>CFBundleShortVersionString</key><string>${version}</string>
-      <key>NSMicrophoneUsageDescription</key><string>omfp's live voice sessions use the microphone.</string>
+      <key>NSMicrophoneUsageDescription</key><string>omfp uses the microphone for live voice and for websites you allow.</string>
+      <key>NSCameraUsageDescription</key><string>omfp uses the camera for websites you allow.</string>
     </dict></plist>
     EOF
     png2icns "$app/Resources/omfp.icns" ui/packages/desktop/icons/icon.png

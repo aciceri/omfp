@@ -1,5 +1,5 @@
 /**
- * The pdf.js chunk of `PdfView` (UI-543..UI-546): loads the document, lays its pages out at the zoom's scale, and
+ * The pdf.js chunk of `PdfView` (UI-543..UI-546, UI-1709, UI-1710): loads the document, lays its pages out at the zoom's scale, and
  * renders each page — canvas and text layer — only while it is near the view. pdf.js's legacy build: its modern one
  * calls `Map.prototype.getOrInsertComputed`, which the WebKitGTK of `omfp desktop` and older browsers lack.
  */
@@ -34,17 +34,36 @@ const CSS_UNITS = PixelsPerInch.PDF_TO_CSS_UNITS;
 /** Pages rendered ahead of the view, as a fraction of its height on each side. */
 const AHEAD = "100% 0px";
 
+/** A US Letter page at 100%, in CSS pixels: the size of pages laid out before any could be read. */
+const LETTER = { width: 612 * CSS_UNITS, height: 792 * CSS_UNITS };
+
 /** A page's size at 100%, in CSS pixels. */
 interface Size {
   readonly width: number;
   readonly height: number;
 }
 
-type Loaded =
-  | { readonly url: string; readonly document: PDFDocumentProxy; readonly first: Size }
-  | { readonly url: string; readonly error: string };
+/**
+ * A loaded document: its pages' count and the size of its first, and the pdf.js document, `undefined` while it loads
+ * again after being shown again.
+ */
+interface Shown {
+  readonly url: string;
+  readonly document: PDFDocumentProxy | undefined;
+  readonly pages: number;
+  readonly first: Size;
+}
 
-/** The document at `url` with the size of its first page, or why it cannot be shown; `undefined` while it loads. */
+type Loaded = Shown | { readonly url: string; readonly error: string };
+
+/**
+ * The document at `url` with the size of its first page, or why it cannot be shown; `undefined` while it loads.
+ *
+ * Hidden in an `<Activity>` (a kept tab panel, UI-400, UI-402), the viewer keeps its state while its effects are
+ * cleaned up, which destroys the document: the state keeps the layout (pages, sizes) without the destroyed document,
+ * so the pages keep their zoom and position and wait for the document loaded when it shows again, rather than using
+ * the dead one (UI-1709). The update is deferred while hidden and applied before it shows.
+ */
 function useDocument(url: string): Loaded | undefined {
   const [loaded, setLoaded] = useState<Loaded | undefined>(undefined);
   useEffect(() => {
@@ -59,9 +78,22 @@ function useDocument(url: string): Loaded | undefined {
     let live = true;
     task.promise
       .then(async (document) => {
-        const { width, height } = (await document.getPage(1)).getViewport({ scale: CSS_UNITS });
+        if (!live) {
+          return;
+        }
+        // A first page that cannot be read says so in its box (`Page`); the others are laid out at a Letter's size.
+        const first = await document.getPage(1).then(
+          (page) => page.getViewport({ scale: CSS_UNITS }),
+          (error: unknown) => {
+            // No page at all: the document cannot be shown.
+            if (document.numPages < 1) {
+              throw error;
+            }
+            return LETTER;
+          },
+        );
         if (live) {
-          setLoaded({ url, document, first: { width, height } });
+          setLoaded({ url, document, pages: document.numPages, first: { width: first.width, height: first.height } });
         }
       })
       .catch((error: unknown) => {
@@ -71,6 +103,7 @@ function useDocument(url: string): Loaded | undefined {
       });
     return () => {
       live = false;
+      setLoaded((last) => (last !== undefined && "first" in last ? { ...last, document: undefined } : undefined));
       void task.destroy();
     };
   }, [url]);
@@ -89,7 +122,7 @@ export function PdfDocumentView({ url, labels }: { url: string; labels: PdfViewL
       </p>
     );
   }
-  return <Pages document={loaded.document} first={loaded.first} labels={labels} />;
+  return <Pages document={loaded.document} pages={loaded.pages} first={loaded.first} labels={labels} />;
 }
 
 /** The width of the content box of `element` (inside its padding), live. */
@@ -115,10 +148,13 @@ function useContentWidth(element: RefObject<HTMLElement | null>): number {
 
 function Pages({
   document,
+  pages,
   first,
   labels,
 }: {
-  document: PDFDocumentProxy;
+  /** `undefined` while it loads again. */
+  document: PDFDocumentProxy | undefined;
+  pages: number;
   first: Size;
   labels: PdfViewLabels;
 }): ReactNode {
@@ -128,16 +164,46 @@ function Pages({
   const [chosen, setChosen] = useState(1);
   const scale = fit ? fitScale(width, first.width) : chosen;
   const [current, setCurrent] = useState(1);
-  const pages = document.numPages;
 
-  // A new scale keeps the same part of the document at the top.
-  const shown = useRef(scale);
+  /**
+   * Where the scroller is and at which scale: kept on every scroll, before every zoom and once more as it hides
+   * (layout effects clean up before the panel is hidden, UI-1709), since a hidden scroller may lose its position.
+   */
+  const position = useRef({ top: 0, left: 0, scale });
+  /** A zoom asked for and not yet laid out: the scroller's offsets may already be clamped to the new layout. */
+  const zooming = useRef(false);
+  const keep = () => {
+    const element = scroller.current;
+    if (element !== null && element.clientHeight > 0 && !zooming.current) {
+      position.current = { top: element.scrollTop, left: element.scrollLeft, scale: position.current.scale };
+    }
+  };
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element !== null && shown.current !== scale) {
-      element.scrollTop *= scale / shown.current;
+    return () => {
+      if (element !== null && element.clientHeight > 0 && !zooming.current) {
+        position.current = { top: element.scrollTop, left: element.scrollLeft, scale: position.current.scale };
+      }
+    };
+  }, []);
+
+  // On a new scale, and when shown again: the kept position, scaled to the scale shown, so the same part of the
+  // document stays at the top (computed from the kept offsets, never from ones the new layout clamped).
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    zooming.current = false;
+    if (element === null) {
+      return;
     }
-    shown.current = scale;
+    const saved = position.current;
+    const top = (saved.top * scale) / saved.scale;
+    if (element.scrollTop !== top || element.scrollLeft !== saved.left) {
+      element.scrollTop = top;
+      element.scrollLeft = saved.left;
+    }
+    // The position asked for, not the one the layout may clamp it to: a scale measured right after (a width that
+    // changed while hidden) scales it again. A scroll event then reports where the scroller really is.
+    position.current = { top, left: saved.left, scale };
   }, [scale]);
 
   const onScroll = () => {
@@ -145,10 +211,20 @@ function Pages({
     if (element === null) {
       return;
     }
+    // Not while a zoom is pending (hidden in the same update): the offsets belong to neither scale.
+    if (!zooming.current) {
+      position.current = { top: element.scrollTop, left: element.scrollLeft, scale: position.current.scale };
+    }
     const tops = [...element.querySelectorAll<HTMLElement>("[data-page]")].map((page) => page.offsetTop);
     setCurrent(pageAt(tops, element.scrollTop + element.clientHeight / 3));
   };
+  /** Before the scale becomes `next`: keeps the position at the scale it was taken at. */
+  const zoomingTo = (next: number) => {
+    keep();
+    zooming.current = next !== scale;
+  };
   const zoomTo = (next: number) => {
+    zoomingTo(next);
     setFit(false);
     setChosen(next);
   };
@@ -171,9 +247,23 @@ function Pages({
           onPress={() => zoomTo(zoomIn(scale))}
           data-testid="pdf-zoom-in"
         />
-        <Button size="sm" variant="quiet" aria-pressed={fit} onPress={() => setFit(true)} data-testid="pdf-fit">
+        <Button
+          size="sm"
+          variant="quiet"
+          aria-pressed={fit}
+          onPress={() => {
+            zoomingTo(fitScale(width, first.width));
+            setFit(true);
+          }}
+          data-testid="pdf-fit"
+        >
           {labels.fitWidth}
         </Button>
+        {document === undefined ? (
+          <span className="omfp-pdf__notice" role="status" data-testid="pdf-loading">
+            {labels.loading}
+          </span>
+        ) : null}
         <span className="omfp-pdf__page-number" aria-live="polite" data-testid="pdf-page-number">
           {labels.page(current, pages)}
         </span>
@@ -197,6 +287,7 @@ function Pages({
             fallback={first}
             root={scroller}
             label={labels.pageLabel(index + 1)}
+            failed={labels.failed}
           />
         ))}
       </section>
@@ -228,38 +319,67 @@ function useNear(element: RefObject<HTMLElement | null>, root: RefObject<HTMLEle
 }
 
 interface PageProps {
-  readonly document: PDFDocumentProxy;
+  /** `undefined` while it loads again: the page keeps its size and waits. */
+  readonly document: PDFDocumentProxy | undefined;
   readonly number: number;
   readonly scale: number;
   /** The size until the page itself loads: the first page's. */
   readonly fallback: Size;
   readonly root: RefObject<HTMLElement | null>;
   readonly label: string;
+  /** What a page that cannot be read says. */
+  readonly failed: (error: string) => string;
 }
 
+/** What `document` gave for a page: the page, or why it cannot be read. */
+type PageLoad =
+  | { readonly document: PDFDocumentProxy; readonly page: PDFPageProxy }
+  | { readonly document: PDFDocumentProxy; readonly error: string };
+
 /** One page: its box at the scale always, its canvas and text only while near the view (released when far). */
-function Page({ document, number, scale, fallback, root, label }: PageProps): ReactNode {
+function Page({ document, number, scale, fallback, root, label, failed }: PageProps): ReactNode {
   const box = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const near = useNear(box, root);
-  const [page, setPage] = useState<PDFPageProxy | undefined>(undefined);
+  // Only what the current document gave counts: a page of a destroyed one cannot be drawn.
+  const [load, setLoad] = useState<PageLoad | undefined>(undefined);
+  // What a destroyed document gave is let go at once, so it can be collected (its size stays in `known`).
+  if (load !== undefined && load.document !== document) {
+    setLoad(undefined);
+  }
+  const current = document !== undefined && load?.document === document ? load : undefined;
+  const page = current !== undefined && "page" in current ? current.page : undefined;
+  const [drawFailure, setDrawFailure] = useState<string | undefined>(undefined);
+  const error = current !== undefined && "error" in current ? current.error : drawFailure;
+  // The page's size at 100% once known, kept while its document loads again.
+  const [known, setKnown] = useState<Size | undefined>(undefined);
   const [rendered, setRendered] = useState(false);
 
   useEffect(() => {
-    if (!near || page !== undefined) {
+    if (!near || document === undefined || current !== undefined) {
       return;
     }
     let live = true;
-    void document.getPage(number).then((loaded) => {
-      if (live) {
-        setPage(loaded);
-      }
-    });
+    document.getPage(number).then(
+      (loaded) => {
+        if (live) {
+          const { width, height } = loaded.getViewport({ scale: CSS_UNITS });
+          setLoad({ document, page: loaded });
+          setKnown({ width, height });
+        }
+      },
+      // Not when the document was destroyed meanwhile (the viewer unmounted or hidden): then nobody looks.
+      (reason: unknown) => {
+        if (live) {
+          setLoad({ document, error: reason instanceof Error ? reason.message : String(reason) });
+        }
+      },
+    );
     return () => {
       live = false;
     };
-  }, [document, near, number, page]);
+  }, [document, near, number, current]);
 
   useEffect(() => {
     const [surface, layer] = [canvas.current, text.current];
@@ -280,14 +400,15 @@ function Page({ document, number, scale, fallback, root, label }: PageProps): Re
     let live = true;
     Promise.all([task.promise, words.render()]).then(
       () => live && setRendered(true),
-      // Cancelled by a new scale or by leaving the view.
-      () => undefined,
+      // Not when cancelled (a new scale, leaving the view, hiding): the cleanup below has run, nobody looks.
+      (reason: unknown) => live && setDrawFailure(reason instanceof Error ? reason.message : String(reason)),
     );
     return () => {
       live = false;
       task.cancel();
       words.cancel();
       setRendered(false);
+      setDrawFailure(undefined);
       // Releases the canvas's memory while the page is out of view.
       surface.width = 0;
       surface.height = 0;
@@ -295,7 +416,7 @@ function Page({ document, number, scale, fallback, root, label }: PageProps): Re
     };
   }, [near, page, scale]);
 
-  const size = page === undefined ? fallback : page.getViewport({ scale: CSS_UNITS });
+  const size = known ?? fallback;
   const factor = scale * CSS_UNITS;
   const style = {
     inlineSize: `${size.width * scale}px`,
@@ -318,6 +439,11 @@ function Page({ document, number, scale, fallback, root, label }: PageProps): Re
     >
       <canvas ref={canvas} className="omfp-pdf__canvas" />
       <div ref={text} className="textLayer" />
+      {error === undefined ? null : (
+        <p className="omfp-pdf__notice" data-tone="error" data-testid="pdf-error">
+          {failed(error)}
+        </p>
+      )}
     </section>
   );
 }

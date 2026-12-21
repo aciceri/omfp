@@ -6,8 +6,20 @@
  */
 import { mock } from "bun:test";
 
-/** A document of `pages` pages, each `width` × `height` points; a string is the error loading it fails with. */
-export type FakeDocument = { readonly pages: number; readonly width: number; readonly height: number } | string;
+/**
+ * A document of `pages` pages, each `width` × `height` points, the pages of `broken` failing to load with their error;
+ * a string is the error loading the document fails with.
+ */
+export type FakeDocument =
+  | {
+      readonly pages: number;
+      readonly width: number;
+      readonly height: number;
+      readonly broken?: Readonly<Record<number, string>>;
+      /** Pages that load but fail to draw, with their error. */
+      readonly undrawable?: Readonly<Record<number, string>>;
+    }
+  | string;
 
 interface Viewport {
   readonly width: number;
@@ -20,6 +32,19 @@ export const fakePdfjs = {
   documents: new Map<string, FakeDocument>(),
   /** The options of every `getDocument`. */
   loads: [] as Record<string, unknown>[],
+  /** The page numbers every `getPage` asked for. */
+  pageLoads: [] as number[],
+  /** The pages whose drawing never ends unless cancelled. */
+  drawing: new Set<number>(),
+  /** The pages whose `getPage` waits for `release`. */
+  holding: new Set<number>(),
+  held: [] as (() => void)[],
+  /** Settles every held `getPage`. */
+  release(): void {
+    for (const settle of this.held.splice(0)) {
+      settle();
+    }
+  },
   /** The URLs of the loading tasks destroyed. */
   destroyed: [] as string[],
   /** Every page drawn: its number, the canvas size it was drawn at and the transform. */
@@ -31,6 +56,10 @@ export const fakePdfjs = {
     this.documents.clear();
     this.loads.length = 0;
     this.destroyed.length = 0;
+    this.pageLoads.length = 0;
+    this.holding.clear();
+    this.drawing.clear();
+    this.held.length = 0;
     this.renders.length = 0;
     this.textLayers.length = 0;
   },
@@ -38,7 +67,10 @@ export const fakePdfjs = {
 
 const CSS_UNITS = 96 / 72;
 
-function fakePage(number: number, document: Exclude<FakeDocument, string>) {
+/** What pdf.js throws when a destroyed document or page is used: its transport's message handler is gone. */
+const DESTROYED = "Cannot read properties of null (reading 'sendWithPromise')";
+
+function fakePage(number: number, document: Exclude<FakeDocument, string>, loaded: { destroyed: boolean }) {
   return {
     pageNumber: number,
     getViewport: ({ scale }: { scale: number }): Viewport => ({
@@ -56,8 +88,20 @@ function fakePage(number: number, document: Exclude<FakeDocument, string>) {
       viewport: Viewport;
       transform?: unknown;
     }) => {
+      if (loaded.destroyed) {
+        throw new TypeError(DESTROYED);
+      }
       fakePdfjs.renders.push({ page: number, canvasWidth: canvas.width, viewport, transform });
-      return { promise: Promise.resolve(), cancel: () => undefined };
+      const failure = document.undrawable?.[number];
+      if (failure !== undefined) {
+        return { promise: Promise.reject(new Error(failure)), cancel: () => undefined };
+      }
+      if (!fakePdfjs.drawing.has(number)) {
+        return { promise: Promise.resolve(), cancel: () => undefined };
+      }
+      // Still drawing: cancelling fails it, as pdf.js's `RenderingCancelledException` does.
+      const { promise, reject } = Promise.withResolvers<void>();
+      return { promise, cancel: () => reject(new Error(`Rendering cancelled, page ${number}`)) };
     },
   };
 }
@@ -89,18 +133,43 @@ mock.module("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   getDocument: (options: { url: string }) => {
     fakePdfjs.loads.push(options);
     const found = fakePdfjs.documents.get(options.url);
+    // Like pdf.js, a destroyed document (and its pages) throws on use instead of loading.
+    const loaded = { destroyed: false };
     const promise =
       found === undefined || typeof found === "string"
         ? Promise.reject(new Error(found ?? `Missing PDF "${options.url}".`))
         : Promise.resolve({
             numPages: found.pages,
-            getPage: (number: number) => Promise.resolve(fakePage(number, found)),
+            getPage: (number: number) => {
+              if (loaded.destroyed) {
+                throw new TypeError(DESTROYED);
+              }
+              fakePdfjs.pageLoads.push(number);
+              const settle = () => {
+                const broken = loaded.destroyed
+                  ? "Transport destroyed"
+                  : number < 1 || number > found.pages
+                    ? "Invalid page request."
+                    : found.broken?.[number];
+                return broken === undefined
+                  ? Promise.resolve(fakePage(number, found, loaded))
+                  : Promise.reject(new Error(broken));
+              };
+              if (!fakePdfjs.holding.has(number)) {
+                return settle();
+              }
+              // Held: settles on `release`, failing as pdf.js does if the document was destroyed meanwhile.
+              const { promise, resolve } = Promise.withResolvers<void>();
+              fakePdfjs.held.push(resolve);
+              return promise.then(settle);
+            },
           });
     // The viewer always handles it; this keeps an unawaited rejection from failing the run.
     promise.catch(() => undefined);
     return {
       promise,
       destroy: () => {
+        loaded.destroyed = true;
         fakePdfjs.destroyed.push(options.url);
         return Promise.resolve();
       },

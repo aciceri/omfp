@@ -1728,8 +1728,8 @@
     border: 0;
   }
 
-  /* UI-682: the placeholder the desktop window draws a web page over; a capture of the page shows in it while omfp's
-     own UI covers it. */
+  /* UI-682: the placeholder the desktop window draws a web page over; a capture and a live mirror of the page show in
+     it while omfp's own UI covers it, or while another window shows its kept page (UI-1722). */
   .omfp-web-view--native {
     position: relative;
     overflow: hidden;

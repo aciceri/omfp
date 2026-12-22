@@ -66,7 +66,19 @@ import {
   type Zoom,
 } from "./policy.ts";
 import { selfCommand, useProfile } from "./self.ts";
-import { GUEST_PARTITION, guestHost, Host, installWebViews, pageHost, zoomWindow } from "./web-views.ts";
+import {
+  fillsView,
+  GUEST_PARTITION,
+  guestHost,
+  Host,
+  installWebViews,
+  mirrorGranted,
+  noteCapture,
+  pageHost,
+  parked,
+  watchOwner,
+  zoomWindow,
+} from "./web-views.ts";
 
 /** How long a smoke window waits for the shell (TST-033). */
 const SMOKE_DEADLINE_MS = process.platform === "darwin" ? 180_000 : 60_000;
@@ -400,8 +412,24 @@ function pagePermissions(target: Session): void {
 function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
   const pending = new Set<BrowserWindow>();
   const pendingOrigins = new Set<string>();
-  target.setPermissionRequestHandler((contents, permission, callback, details) => {
+  target.setPermissionRequestHandler((contents, permission, answer, details) => {
+    // A kept page that captures camera or microphone closes rather than wait unseen once no window shows it (UI-1724).
+    const callback = (granted: boolean) => {
+      if (granted && permission === "media" && contents !== null && !contents.isDestroyed()) noteCapture(contents);
+      answer(granted);
+    };
+    // A window's live mirror of a native view (UI-1722): Chromium asks the captured page's session.
+    if (
+      permission === "display-capture" &&
+      details.isMainFrame &&
+      contents !== null &&
+      !contents.isDestroyed() &&
+      mirrorGranted(contents, true, "securityOrigin" in details ? details.securityOrigin : undefined)
+    )
+      return callback(true);
     const host = contents === null || contents.isDestroyed() ? undefined : guestHost(contents);
+    // A kept page no window shows gets nothing until one does: its last window's settings may be stale (UI-1724).
+    if (contents !== null && !contents.isDestroyed() && parked(contents)) return callback(false);
     const types = "mediaTypes" in details ? details.mediaTypes : undefined;
     if (contents?.isDestroyed()) return callback(false);
     if (permission === "media" && (contents === null || !host?.desktopPolicyReady)) return callback(false);
@@ -424,6 +452,8 @@ function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
         return callback(false);
       const saved = sites.decision(origin, devices);
       if (saved !== undefined) return callback(saved);
+      // A kept page no window shows has nobody to ask (UI-1724).
+      if (parked(contents) || host.window.isDestroyed()) return callback(false);
       const window = host.window;
       if (!window.isFocused() || pending.has(window) || pendingOrigins.has(origin)) return callback(false);
       pending.add(window);
@@ -439,6 +469,8 @@ function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
       contents.once("did-navigate", abort);
       contents.once("destroyed", abort);
       contents.once("render-process-gone", abort);
+      // Its page moving to another window or to none moots the prompt in this one (UI-1724).
+      const unwatch = watchOwner(contents, abort);
       void host
         .askForMedia(origin, undecided, controller.signal)
         .then(
@@ -448,6 +480,7 @@ function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
               controller.signal.aborted ||
               contents.isDestroyed() ||
               guestHost(contents) !== host ||
+              parked(contents) ||
               !host.desktopPolicyReady ||
               host.desktop.webPermissions !== undefined ||
               mediaOrigin(origin, contents.getURL(), true) !== origin
@@ -465,6 +498,7 @@ function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
           () => false,
         )
         .finally(() => {
+          unwatch();
           pending.delete(window);
           pendingOrigins.delete(origin);
           if (!contents.isDestroyed()) {
@@ -477,7 +511,7 @@ function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
         .then(callback);
       return;
     }
-    const composited = host !== undefined && contents?.getType() === "webview";
+    const composited = host !== undefined && contents !== null && fillsView(contents);
     const granted = allows(guestPermissionList(host?.desktop, composited), permission, types);
     if (granted && permission === "fullscreen" && composited && contents !== null)
       host.grantGuestFullscreen(contents, () => callback(true));
@@ -485,6 +519,14 @@ function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
   });
   target.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
     if (contents?.isDestroyed()) return false;
+    if (
+      permission === "display-capture" &&
+      details.isMainFrame &&
+      contents !== null &&
+      mirrorGranted(contents, false, details.securityOrigin)
+    )
+      return true;
+    if (contents !== null && parked(contents)) return false;
     const host = contents === null ? undefined : guestHost(contents);
     const types = details.mediaType === undefined ? undefined : [details.mediaType];
     if (permission === "media" && (contents === null || !host?.desktopPolicyReady)) return false;
@@ -501,7 +543,7 @@ function guestPermissions(target: Session, sites: SiteMediaPermissions): void {
       return origin !== undefined && devices !== undefined && sites.decision(origin, devices) === true;
     }
     return allows(
-      guestPermissionList(host?.desktop, host !== undefined && contents?.getType() === "webview"),
+      guestPermissionList(host?.desktop, host !== undefined && contents !== null && fillsView(contents)),
       permission,
       types,
     );

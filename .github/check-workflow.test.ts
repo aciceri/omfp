@@ -139,6 +139,12 @@ describe("check-workflow", () => {
         for (const found of Object.values(workflow.jobs)) delete found.permissions;
       },
       (workflow: Workflow) => {
+        for (const found of Object.values(workflow.jobs)) {
+          workflow.concurrency = found.concurrency;
+          delete found.concurrency;
+        }
+      },
+      (workflow: Workflow) => {
         for (const step of Object.values(workflow.jobs).flatMap((found) => found.steps ?? [])) step.run = "true";
       },
     ]) {

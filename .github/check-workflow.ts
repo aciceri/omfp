@@ -62,6 +62,7 @@ export interface Job {
   strategy?: { "fail-fast"?: boolean; matrix?: Record<string, unknown> };
   env?: Record<string, string>;
   permissions?: Record<string, string>;
+  concurrency?: { group?: string; "cancel-in-progress"?: string | boolean };
   steps?: Step[];
 }
 export interface Workflow {
@@ -313,6 +314,9 @@ function checkTitleEdit({ workflow, titleEdit }: Inputs, problems: string[]) {
     (job) =>
       job.if === TITLE_EDIT_IF &&
       job.permissions?.actions === "write" &&
+      // On the job: a description edit skips it, and must not cancel a recheck waiting for its run.
+      job.concurrency?.group === `ci-title-edit-${expression("github.event.pull_request.number")}` &&
+      titleEdit.concurrency === undefined &&
       (job.steps ?? []).some(
         (step) =>
           unguarded(step) &&

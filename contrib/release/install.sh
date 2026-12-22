@@ -58,29 +58,25 @@ physical() {
     (CDPATH='' cd -P -- "$1" && pwd -P) || die "cannot resolve $1"
 }
 
-# Stops when an omfp of the install folder `$1` runs. With /proc hiding other users' processes (`hidepid`), an install
-# this user does not own may have a daemon of another user that no scan sees: the install stops.
+# Stops when an omfp of the install folder `$1` runs.
 refuse_running() {
     [ -d "$1" ] || return 0
-    if [ ! -O "$1" ] && grep -qE '^[^ ]+ /proc proc [^ ]*hidepid=([12]|invisible|noaccess)' /proc/mounts 2> /dev/null; then
-        die "cannot tell whether omfp runs ($1 belongs to another user, whose processes /proc hides): stop it if it does, then run this again"
-    fi
     folder=$(physical "$1") || exit 1
     if running_from "$folder/"; then
         die "omfp from $1 is running: stop it (its tray's Quit, or the omfp daemon service), then run this again"
     fi
 }
 
-# Stops when an omfp of the app `$1` runs (macOS). Its physical folder, as a pattern of pgrep (an extended regular
-# expression, its special characters escaped), in any case (`-i`: macOS's volumes ignore case by default, so another
-# spelling names the same app); `-a` counts this shell's ancestors too (an omfp terminal running the install). pgrep
-# answers 1 for none, anything else leaves it open.
+# Stops when an omfp of the app `$1` runs (macOS). pgrep looks for its folder as given and as its physical path (a
+# process started through a link keeps the link's spelling), each as an extended regular expression with its special
+# characters escaped, in any case (macOS's volumes ignore case by default, so another spelling names the same app).
+# pgrep answers 1 for none, anything else leaves it open.
 refuse_running_app() {
     [ -d "$1" ] || return 0
     folder=$(physical "$1") || exit 1
-    pattern=$(printf '%s/Contents/\n' "$folder" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+    pattern=$(printf '%s/Contents/\n%s/Contents/\n' "$1" "$folder" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -s -d '|' -)
     status=0
-    pgrep -aif "$pattern" > /dev/null 2>&1 || status=$?
+    pgrep -if "$pattern" > /dev/null 2>&1 || status=$?
     case $status in
         0) die "omfp is running: quit it (its windows and its daemon), then run this again" ;;
         1) ;;

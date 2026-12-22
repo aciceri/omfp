@@ -331,7 +331,7 @@ describe("install.sh", () => {
   });
 
   // spec: ENV-073
-  test("on macOS, asks pgrep for the app by its physical folder, as a pattern in any case, ancestors included", async () => {
+  test("on macOS, asks pgrep for the app as given and by its physical folder, as a pattern in any case", async () => {
     const m = machine("Darwin", "arm64");
     const apps = join(m.home, "Apps (Work)");
     await asset(
@@ -343,14 +343,55 @@ describe("install.sh", () => {
     expect(install(m, { OMFP_APPLICATIONS: apps }).code).toBe(0);
     symlinkSync(apps, join(m.home, "link"));
     executable(join(m.stubs, "pgrep"), `#!/bin/sh\nprintf '%s|' "$@" >> "${m.root}/pgrep.log"\necho >> "${m.root}/pgrep.log"\nexit 1\n`);
-    for (const written of [`${apps}/`, join(m.home, "link")]) {
-      expect(install(m, { OMFP_APPLICATIONS: written }).code).toBe(0);
+    const written = [`${apps}/`, join(m.home, "link")];
+    for (const folder of written) {
+      expect(install(m, { OMFP_APPLICATIONS: folder }).code).toBe(0);
     }
-    // Every character special to an extended regular expression escaped, the folder's parentheses and dots included.
-    const pattern = `${realpathSync(apps)}/omfp.app/Contents/`.replace(/[.()]/g, "\\$&");
-    const asked = `-aif|${pattern}|`;
-    expect(readFileSync(join(m.root, "pgrep.log"), "utf8")).toBe(`${asked}\n`.repeat(4));
+    // Every character special to an extended regular expression escaped, the folder's parentheses and dots included;
+    // the folder as given and as its physical path, either matching.
+    const escaped = (folder: string) => `${folder}/omfp.app/Contents/`.replace(/[.()]/g, "\\$&");
+    const physical = escaped(realpathSync(apps));
+    const asked = written.flatMap((folder) => {
+      const line = `-if|${escaped(folder)}|${physical}|\n`;
+      return [line, line];
+    });
+    expect(readFileSync(join(m.root, "pgrep.log"), "utf8")).toBe(asked.join(""));
   });
+
+  // spec: ENV-073
+  test.skipIf(process.platform !== "linux" || Bun.which("pgrep") === null)(
+    "on macOS, finds the running app through the folder's link, its physical path or another case, by a real pgrep",
+    async () => {
+      const m = machine("Darwin", "arm64");
+      const apps = join(m.home, "Applications");
+      await asset(
+        m,
+        `omfp-${VERSION}-macos-arm64.zip`,
+        { "omfp.app/Contents/Resources/omfp/bin/omfp": "#!/bin/sh\necho omfp mac\n" },
+        false,
+      );
+      expect(install(m, { OMFP_APPLICATIONS: apps }).code).toBe(0);
+      symlinkSync(apps, join(m.home, "link"));
+      rmSync(join(m.stubs, "pgrep"));
+      const daemon = "omfp.app/Contents/Resources/omfp/bin/omfp-daemon";
+      // The install names the folder through a link: the app started through that link, or by its physical folder.
+      for (const [started, written] of [
+        [join(m.home, "link"), join(m.home, "link")],
+        [realpathSync(apps), join(m.home, "link")],
+        [realpathSync(apps).toUpperCase(), join(m.home, "link")],
+      ] as const) {
+        const running = Bun.spawn(["sh", "-c", "read -r line", join(started, daemon)], { stdin: "pipe" });
+        try {
+          const result = install(m, { OMFP_APPLICATIONS: written });
+          expect(result.code, started).not.toBe(0);
+          expect(result.stderr).toContain("omfp is running");
+        } finally {
+          running.kill();
+          await running.exited;
+        }
+      }
+    },
+  );
 
   // spec: ENV-073
   test("refuses a platform without a package", () => {

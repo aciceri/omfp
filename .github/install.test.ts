@@ -10,7 +10,9 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -199,12 +201,43 @@ describe("install.sh", () => {
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
     expect(install(m).code).toBe(0);
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("two"));
-    // xargs cannot run grep (its "command not found").
-    executable(join(m.stubs, "xargs"), "#!/bin/sh\nexit 127\n");
-    const result = install(m);
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain("cannot tell whether omfp runs");
-    expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+    const refused = (env: Record<string, string> = {}) => {
+      const result = install(m, env);
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("cannot tell whether omfp runs");
+      expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+    };
+    // No process folder, or an empty one: no list of processes to read.
+    refused({ OMFP_PROC: join(m.root, "no-proc") });
+    mkdirSync(join(m.root, "empty-proc"));
+    refused({ OMFP_PROC: join(m.root, "empty-proc") });
+    // xargs cannot run grep (its "command not found"), or fails itself (GNU's 1).
+    for (const status of [127, 1]) {
+      executable(join(m.stubs, "xargs"), `#!/bin/sh\nexit ${status}\n`);
+      refused();
+    }
+  });
+
+  // spec: ENV-073
+  test("finds a running omfp of a prefix written with a trailing slash or through a link", async () => {
+    const m = machine("Linux", "x86_64");
+    await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
+    const prefix = join(m.root, "prefix");
+    expect(install(m, { OMFP_PREFIX: prefix }).code).toBe(0);
+    symlinkSync(prefix, join(m.root, "link"));
+    // The launchers' own view of their folder: its physical path.
+    const daemon = join(realpathSync(prefix), "lib", "omfp", "bin", "omfp-daemon");
+    const running = Bun.spawn(["sh", "-c", "read -r line", daemon], { stdin: "pipe" });
+    try {
+      for (const written of [`${prefix}/`, `${prefix}/./`, join(m.root, "link")]) {
+        const result = install(m, { OMFP_PREFIX: written });
+        expect(result.code, written).not.toBe(0);
+        expect(result.stderr).toContain("is running");
+      }
+    } finally {
+      running.kill();
+      await running.exited;
+    }
   });
 
   // spec: ENV-073

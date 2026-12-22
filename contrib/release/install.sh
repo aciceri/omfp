@@ -32,14 +32,20 @@ die() {
 # Whether a process runs with `$1` in its command line (Linux). A few greps read every process's command line (a tr
 # and a grep per process took seconds on a busy machine): printf, built in, hands the list to xargs, which splits it
 # to fit the arguments' limit. This shell lists the processes before any grep starts, so a grep's own command line,
-# which holds `$1`, is not in the list. A grep finding nothing in a batch makes xargs answer 123; xargs failing to run
-# grep (124 to 127, a shell without xargs 127) leaves the question open, and the install stops.
+# which holds `$1`, is not in the list. A grep finding nothing in a batch makes xargs answer 123; any other failure
+# (xargs failing to run grep, no xargs at all) or no readable process folder leaves the question open, and the
+# install stops.
 running_from() {
     pattern=$1
     set -- "$proc"/[0-9]*/cmdline
+    # No process at all (the pattern stays as written): no readable process folder.
+    [ -r "$1" ] || die "cannot tell whether omfp runs (no processes in $proc): stop it if it does, then run this again"
     status=0
     found=$(printf '%s\n' "$@" | xargs grep -lsF -- "$pattern") || status=$?
-    [ "$status" -lt 124 ] || die "cannot tell whether omfp runs (xargs grep: $status): stop it if it does, then run this again"
+    case $status in
+        0 | 123) ;;
+        *) die "cannot tell whether omfp runs (xargs grep: $status): stop it if it does, then run this again" ;;
+    esac
     printf '%s\n' "$found" | grep -v "^$proc/$$/cmdline\$" | grep -q .
 }
 
@@ -82,7 +88,8 @@ case "$(uname -s)/$(uname -m)" in
     Linux/x86_64)
         name="omfp-$version-linux-x86_64"
         lib="$prefix/lib/omfp"
-        if running_from "$lib/"; then
+        # Its launchers name their folder as `pwd -P` does: a prefix with a trailing slash or a link names it otherwise.
+        if [ -d "$lib" ] && running_from "$(cd "$lib" && pwd -P)/"; then
             die "omfp from $lib is running: stop it (its tray's Quit, or the omfp daemon service), then run this again"
         fi
         download "$name.tar.gz"

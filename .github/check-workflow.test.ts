@@ -124,7 +124,13 @@ describe("check-workflow", () => {
     const rerun = `${TITLE_EDIT} must rerun required CI of the pull request's last CI run, once it finished, when its title is edited, and only then`;
     for (const change of [
       (workflow: Workflow) => {
-        workflow.on = { pull_request: { types: ["edited", "synchronize"] } };
+        workflow.on = { pull_request_target: { types: ["edited", "synchronize"] } };
+      },
+      (workflow: Workflow) => {
+        workflow.on = { pull_request: { types: ["edited"] } };
+      },
+      (workflow: Workflow) => {
+        for (const step of Object.values(workflow.jobs).flatMap((found) => found.steps ?? [])) step.if = "false";
       },
       (workflow: Workflow) => {
         for (const found of Object.values(workflow.jobs)) delete found.if;
@@ -138,6 +144,12 @@ describe("check-workflow", () => {
     ]) {
       expect(check(withTitleEdit(change))).toContain(rerun);
     }
+    const shared = withWorkflow((workflow) => {
+      workflow.concurrency = { group: "ci-${{ github.ref }}" };
+    });
+    expect(check(shared).some((problem) => problem.includes("must give a rerun a concurrency group of its own"))).toBe(
+      true,
+    );
   });
 
   // spec: TST-131

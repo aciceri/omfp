@@ -6,8 +6,10 @@
 # advisory macOS job may still run): the rerun waits for the run.
 name: CI on a title edit
 
+# `pull_request_target`: the base branch's workflow, with a token that can rerun jobs also for a fork's pull request.
+# It checks out nothing and runs no code of the pull request: it reads the event's numbers and calls the API.
 on:
-  pull_request:
+  pull_request_target:
     types: [edited]
 
 permissions:
@@ -21,8 +23,7 @@ concurrency:
 jobs:
   recheck:
     name: check the edited title again
-    # A fork's token cannot rerun jobs; its next push checks the title.
-    if: github.event.changes.title != null && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.changes.title != null
     runs-on: ubuntu-latest
     # Up to the macOS job's two hours, which `required CI` does not wait for.
     timeout-minutes: 150
@@ -33,14 +34,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
+          # A fork's runs name no pull request: they are known by the fork and the commit.
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PR))][0].id // empty")
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PR) or (.pull_requests == [] and .head_repository.full_name == \"$HEAD_REPO\"))][0].id // empty")
           [ -n "$run" ] || exit 0
-          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "required CI") | .status')
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "required CI")][0].status // empty')
           case "$state" in
             in_progress | completed) ;;
             *) exit 0 ;;
           esac
           gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 30 > /dev/null || true
-          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "required CI") | .id')
-          gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --job "$job"
+          # A push meanwhile runs CI again, which checks the title.
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)" = "$SHA" ] || exit 0
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "required CI")][0].id // empty')
+          # Never an empty --job: gh would rerun the whole run.
+          [[ "$job" =~ ^[0-9]+$ ]] || exit 1
+          gh run rerun --repo "$GITHUB_REPOSITORY" --job "$job"

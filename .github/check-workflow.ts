@@ -69,10 +69,12 @@ export interface Workflow {
   on?: {
     push?: { branches?: string[]; tags?: string[] };
     pull_request?: { types?: string[] } | null;
+    pull_request_target?: { types?: string[] } | null;
     workflow_dispatch?: unknown;
   };
   permissions?: Record<string, string>;
   env?: Record<string, string>;
+  concurrency?: { group?: string; "cancel-in-progress"?: string | boolean };
   jobs: Record<string, Job>;
 }
 export interface Action {
@@ -115,18 +117,25 @@ const PULL_REQUEST_EVENTS = ["opened", "synchronize", "reopened"];
 const TITLE_CHECK = "Check pull request title";
 const TITLE_READ = `PR_TITLE=$(gh api "$PR_URL" --jq .title)`;
 /** TST-132: the step of `ci-title-edit.yml` rerunning `required CI` of the pull request's last CI run, once it finished. */
-const TITLE_RERUN = `run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PR))][0].id // empty")
+const TITLE_RERUN = `run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PR) or (.pull_requests == [] and .head_repository.full_name == \\"$HEAD_REPO\\"))][0].id // empty")
 [ -n "$run" ] || exit 0
-state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "required CI") | .status')
+state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "required CI")][0].status // empty')
 case "$state" in
   in_progress | completed) ;;
   *) exit 0 ;;
 esac
 gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 30 > /dev/null || true
-job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "required CI") | .id')
-gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --job "$job"`;
-const TITLE_EDIT_IF =
-  "github.event.changes.title != null && github.event.pull_request.head.repo.full_name == github.repository";
+# A push meanwhile runs CI again, which checks the title.
+[ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)" = "$SHA" ] || exit 0
+job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "required CI")][0].id // empty')
+# Never an empty --job: gh would rerun the whole run.
+[[ "$job" =~ ^[0-9]+$ ]] || exit 1
+gh run rerun --repo "$GITHUB_REPOSITORY" --job "$job"`;
+const TITLE_EDIT_IF = "github.event.changes.title != null";
+/** TST-132: an old run's rerun has a concurrency group of its own, so it never cancels a newer push's CI. */
+const CONCURRENCY_GROUP = expression(
+  "github.run_attempt == '1' && format('ci-{0}', github.ref) || format('ci-rerun-{0}', github.run_id)",
+);
 const TITLE_CHECK_IF = "always() && github.event_name == 'pull_request'";
 
 /** TST-092: the step of the macOS job reporting a run by hand as a commit status of its commit, the state in `STATE`. */
@@ -294,22 +303,27 @@ function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
 }
 
 /** TST-132 */
-function checkTitleEdit({ titleEdit }: Inputs, problems: string[]) {
+function checkTitleEdit({ workflow, titleEdit }: Inputs, problems: string[]) {
+  if (workflow.concurrency?.group !== CONCURRENCY_GROUP) {
+    problems.push(`${WORKFLOW} must give a rerun a concurrency group of its own: ${CONCURRENCY_GROUP}`);
+  }
   const triggers = Object.keys(titleEdit.on ?? {});
-  const types = titleEdit.on?.pull_request?.types ?? [];
+  const types = titleEdit.on?.pull_request_target?.types ?? [];
   const reruns = Object.values(titleEdit.jobs).some(
     (job) =>
       job.if === TITLE_EDIT_IF &&
       job.permissions?.actions === "write" &&
       (job.steps ?? []).some(
         (step) =>
+          unguarded(step) &&
           step.run?.trim() === TITLE_RERUN &&
           step.env?.SHA === expression("github.event.pull_request.head.sha") &&
           step.env.PR === expression("github.event.pull_request.number") &&
+          step.env.HEAD_REPO === expression("github.event.pull_request.head.repo.full_name") &&
           step.env.GH_TOKEN === expression("github.token"),
       ),
   );
-  if (triggers.join() !== "pull_request" || types.join() !== "edited" || !reruns) {
+  if (triggers.join() !== "pull_request_target" || types.join() !== "edited" || !reruns) {
     problems.push(
       `${TITLE_EDIT} must rerun required CI of the pull request's last CI run, once it finished, when its title is edited, and only then`,
     );

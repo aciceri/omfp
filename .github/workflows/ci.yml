@@ -20,8 +20,10 @@ permissions:
 # always finishes (it may be the only one testing a CI change, and it fills the caches); of the pushes that arrive
 # meanwhile GitHub keeps only the newest pending, and as master is linear that run tests every change before it too.
 # A run by hand (the `ci/macos` label's, on the pull request's branch) has the branch's group, not the pull request's.
+# A rerun (ci-title-edit.yml's of `required CI`, or by hand) keeps its run's ref: it gets a group of its own, so an old
+# run's rerun never cancels the CI of a newer push (TST-132).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.run_attempt == '1' && format('ci-{0}', github.ref) || format('ci-rerun-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

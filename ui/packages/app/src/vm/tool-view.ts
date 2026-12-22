@@ -591,7 +591,10 @@ export function toolView(
     case "edit": {
       const edit = str(input.input);
       const files = editPreview(preview);
-      const path = patchPath(details.patch) ?? str(input.path) ?? editPath(edit) ?? files[0]?.path;
+      const given = str(input.path);
+      // A `local://` path reaches pi resolved: the card keeps the URI the model wrote.
+      const path =
+        (given?.includes("://") ? given : patchPath(details.patch)) ?? given ?? editPath(edit) ?? files[0]?.path;
       const diff = str(details.diff);
       return {
         kind: "edit",

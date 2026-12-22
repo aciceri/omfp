@@ -194,8 +194,10 @@ test("pi edit with a preview picks the same file as pi's own: a dangling link na
   writeFileSync(join(cwd, "a\u2019b.txt"), "step one\n");
   symlinkSync(join(cwd, "missing.txt"), join(cwd, "a'b.txt"));
   const input = { path: "a'b.txt", edits: [{ oldText: "one", newText: "two" }] };
-  await expect(createEditToolDefinition(cwd).execute("native", input, undefined, undefined, ctx)).rejects.toThrow();
-  await expect(previewingEdit(cwd).execute("preview", input, undefined, () => {}, ctx)).rejects.toThrow();
+  const failure = (run: Promise<unknown>) => run.then(String, (error: unknown) => String(error));
+  const native = await failure(createEditToolDefinition(cwd).execute("native", input, undefined, undefined, ctx));
+  expect(native).toBe("Error: Could not edit file: a'b.txt. Error code: ENOENT.");
+  expect(await failure(previewingEdit(cwd).execute("preview", input, undefined, () => {}, ctx))).toBe(native);
   expect(readFileSync(join(cwd, "a\u2019b.txt"), "utf8")).toBe("step one\n");
 });
 

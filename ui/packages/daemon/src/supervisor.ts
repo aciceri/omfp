@@ -108,11 +108,6 @@ export class Host {
     return this.current;
   }
 
-  /** Resolves once the worker of the last stop is gone (drained or past the deadline); at once when none was stopped. */
-  get gone(): Promise<void> {
-    return this.drained;
-  }
-
   /**
    * Starts the host and waits for its `init` to answer; a second call while starting waits for the same start. The
    * worker a `stop` let drain goes first: both would otherwise work on the same state (a thread's session file). A

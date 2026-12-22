@@ -57,6 +57,10 @@ function editPreview(buffer: Buffer, { path, edits }: EditToolInput, tools: Prev
   }
 }
 
+/** What `accessErrorText` of pi's edit shows for an entry that names nothing it can open (a dangling link), without the
+ * `ENOENT` code that would send pi to the path's other spellings. */
+const DANGLING = { toString: () => "Error code: ENOENT" };
+
 export function previewingEdit(cwd: string) {
   // pi inherits the native result renderer for a built-in override that omits it (docs/extensions.md). The normal
   // result retains pi's exact details; only the partial carries our own details.
@@ -70,11 +74,13 @@ export function previewingEdit(cwd: string) {
       const native = createEditToolDefinition(cwd, {
         operations: {
           // pi tries a path's other spellings when `access` rejects with ENOENT. As its own `lstat` probe, answer that
-          // only when nothing is there: a dangling link named as written fails instead of editing another file.
+          // only when nothing is there: a dangling link named as written fails, with the text pi's own edit gives,
+          // instead of editing another file. Other failures keep their code (`Error code: EACCES`).
           async access(path) {
             await lstat(path);
             await access(path, constants.R_OK | constants.W_OK).catch((error: unknown) => {
-              throw new Error(error instanceof Error ? error.message : String(error), { cause: error });
+              if (error instanceof Error && "code" in error && error.code === "ENOENT") throw DANGLING;
+              throw error;
             });
           },
           async readFile(path) {

@@ -105,13 +105,12 @@ function isFile(path: string): boolean {
   }
 }
 
-/** `file` made absolute as pi's `read` does (`@` stripped, `~` expanded) and `local://` mapped; outside it, none. */
+/** `file` made absolute as pi's `read` does (`~` expanded) and `local://` mapped; outside it, none. */
 function absolute(file: string, cwd: string, localDir: string): string | undefined {
   if (file.startsWith(LOCAL)) {
     const path = resolve(localDir, file.slice(LOCAL.length));
     return path === localDir || path.startsWith(localDir + sep) ? path : undefined;
   }
-  const bare = file.startsWith("@") ? file.slice(1) : file;
-  if (bare === "~" || bare.startsWith("~/")) return resolve(homedir(), bare.slice(2));
-  return resolve(cwd, bare);
+  if (file === "~" || file.startsWith("~/")) return resolve(homedir(), file.slice(2));
+  return resolve(cwd, file);
 }

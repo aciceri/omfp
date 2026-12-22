@@ -18,7 +18,7 @@ in `<data>/pi-agent/auth.json`, shared by every thread and window; it never read
   provider's page shows. `:logout <provider>` removes omfp's stored credentials of that provider.
 - An API key in the daemon's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, …) works too.
 
-New threads use Anthropic's Claude Opus 5.5 unless the daemon gets `--model <provider/id>`; each thread's header
+New threads use Anthropic's Claude Opus 5.6 unless the daemon gets `--model <provider/id>`; each thread's header
 switches its model. Whether your provider's terms allow this use of a plan is between you and your provider.
 
 ## Local and compatible models

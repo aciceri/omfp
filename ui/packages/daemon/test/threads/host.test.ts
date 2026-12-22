@@ -511,6 +511,17 @@ test("a first message names the thread, then a generated title replaces the plac
   expect(user.model.index.threads.get(set.id)).toMatchObject({ title: "Mine", titleSource: "set" });
 });
 
+// spec: DMN-1710
+test("a stopping thread host waits for its model runtime's credential writes before it goes", async () => {
+  const { daemon, user, workspaceId } = await setup(undefined, {
+    threadHost: new URL("./disposing-host.ts", import.meta.url),
+  });
+  await answered(user, workspaceId, "hello");
+  user.close();
+  await daemon.stop();
+  expect(existsSync(join(daemon.dataDir, "pi-agent", "disposed"))).toBe(true);
+});
+
 // spec: DMN-1071
 // spec: DMN-371
 // spec: DMN-372

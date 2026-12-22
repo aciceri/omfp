@@ -362,16 +362,17 @@ describe("composer", () => {
     expect(at("")).toBeUndefined();
   });
 
-  // spec: UI-732
-  test("picking a file inserts `@path ` as omp's TUI does, quoted with a space, keeping the text after the caret", () => {
+  // spec: UI-1711
+  test("picking a file inserts its plain path as pi's TUI does, quoted with a space, keeping the text after the caret", () => {
     const pick = (text: string, caret: number, path: string) => {
       const mention = fileMention(text, caret);
       return mention === undefined ? undefined : completeFile(text, mention, path);
     };
-    expect(pick("read @ma", 8, "src/main.rs")).toEqual({ text: "read @src/main.rs ", caret: 18 });
-    expect(pick("read @ma and more", 8, "src/main.rs")).toEqual({ text: "read @src/main.rs  and more", caret: 18 });
-    expect(pick("@not", 4, "docs/my notes.md")).toEqual({ text: '@"docs/my notes.md" ', caret: 20 });
-    expect(pick('@"rea', 5, "README.md")).toEqual({ text: '@"README.md" ', caret: 13 });
+    expect(pick("read @ma", 8, "src/main.rs")).toEqual({ text: "read src/main.rs ", caret: 17 });
+    expect(pick("read @ma and more", 8, "src/main.rs")).toEqual({ text: "read src/main.rs  and more", caret: 17 });
+    expect(pick("@not", 4, "docs/my notes.md")).toEqual({ text: '"docs/my notes.md" ', caret: 19 });
+    expect(pick('@"rea', 5, "README.md")).toEqual({ text: '"README.md" ', caret: 12 });
+    expect(pick("@da", 3, "!date")).toEqual({ text: "./!date ", caret: 8 });
   });
 
   // spec: UI-732

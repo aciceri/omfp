@@ -397,7 +397,7 @@ function checkAgents(value: unknown): AgentsSettings {
 function checkModel(value: unknown): string {
   const slash = typeof value === "string" ? value.indexOf("/") : -1;
   if (typeof value !== "string" || slash <= 0 || slash === value.length - 1) {
-    throw new TypeError('`agents.model` must be "<provider>/<id>", e.g. "anthropic/claude-opus-5-5"');
+    throw new TypeError('`agents.model` must be "<provider>/<id>", e.g. "anthropic/claude-opus-5-6"');
   }
   return value;
 }

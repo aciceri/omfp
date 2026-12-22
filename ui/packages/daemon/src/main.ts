@@ -20,7 +20,7 @@
  * It sets `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR=<data>/pi-agent` before any host starts (pi reads them where no
  * `agentDir` is passed; every host gets them, DMN-1274), starts the daemon, prints `ws://<host>:<port>/api/ws <token>`
  * on one line of stdout and the UI's URL with `#token=` on stderr, and
- * serves until SIGINT or SIGTERM. Without `--model` or `--faux`, new threads use `anthropic/claude-opus-5-5`.
+ * serves until SIGINT or SIGTERM. Without `--model` or `--faux`, new threads use `anthropic/claude-opus-5-6`.
  * `--allowed-origin` lets pages of that exact origin open a WebSocket besides the daemon's own; `--thread-host` and
  * `--workspace-host` replace the hosts' modules (tests run fakes); `--idle-timeout` is how long a thread's host that
  * nobody watches and has nothing to do keeps running (DMN-034; default 15, `0` never stops one).

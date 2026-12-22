@@ -17,7 +17,11 @@ The version's section is also the source of the GitHub release notes.
 
 ### Changed
 
-- Updated Pi to 1.10.0. GPT-6.3 Astra is available through OpenAI and OpenAI Codex with thinking always on.
+- Updated Pi to 1.11.0. GPT-6.3 Astra is available through OpenAI and OpenAI Codex with thinking always on; Claude
+  Opus 5.6 and Claude Sonnet 5.6 through Anthropic. New threads now use Claude Opus 5.6 by default.
+- Choosing a file from the composer's `@` completion inserts its plain path, without the `@`: Pi's file tools now
+  read a leading `@` as part of the file name.
+- A login whose provider recommends a sign-in method (Radius: the browser) uses it without asking first.
 - Codemode scripts no longer wait for MCP servers before starting. A call or lookup that names a connecting server
   can wait for its tools, including with omfp's default `direct` exposure. Pi extensions that relied on Codemode's
   `reachesTools` to register tools late must declare them with `pi.registerPendingNamespace()` instead.
@@ -31,6 +35,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits for
+  the new token to be saved.
 - A PDF tab selected again after another tab shows its pages at the same zoom and position instead of failing with
   `Cannot read properties of null (reading 'sendWithPromise')`. A PDF page that cannot be read or drawn says why,
   and the other pages stay readable.

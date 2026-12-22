@@ -1,5 +1,5 @@
 /**
- * The pdf.js chunk of `PdfView` (UI-543..UI-546, UI-1709, UI-1710): loads the document, lays its pages out at the zoom's scale, and
+ * The pdf.js chunk of `PdfView` (UI-543..UI-546, UI-1709, UI-1710, UI-1713): loads the document, lays its pages out at the zoom's scale, and
  * renders each page — canvas and text layer — only while it is near the view. pdf.js's legacy build: its modern one
  * calls `Map.prototype.getOrInsertComputed`, which the WebKitGTK of `omfp desktop` and older browsers lack.
  */
@@ -125,9 +125,105 @@ export function PdfDocumentView({ url, labels }: { url: string; labels: PdfViewL
   return <Pages document={loaded.document} pages={loaded.pages} first={loaded.first} labels={labels} />;
 }
 
-/** The width of the content box of `element` (inside its padding), live. */
-function useContentWidth(element: RefObject<HTMLElement | null>): number {
+/**
+ * A position in the pages: `into` CSS pixels below the top of page `page` (0-based), `height` high then, at `scale`;
+ * `left` as is. Below `height`, it is in the gap to the next page. Page `-1` is the padding above the first page:
+ * `into` is then the scroll offset itself, which no scale changes.
+ */
+interface Anchor {
+  readonly page: number;
+  readonly into: number;
+  readonly height: number;
+  readonly left: number;
+  readonly scale: number;
+}
+
+/**
+ * The page boxes of the scroller `element`, with their tops in its content and their heights, in fractional CSS
+ * pixels: as laid out (which `offsetTop` rounds to whole pixels, and which may differ from the heights asked for by a
+ * fraction of a pixel per page); else, nothing being laid out (a DOM without layout), from the heights the viewer gave
+ * them and the scroller's padding and gap.
+ */
+function pageBoxes(element: HTMLElement): { top: number; height: number }[] {
+  const pages = [...element.querySelectorAll<HTMLElement>("[data-page]")];
+  const style = getComputedStyle(element);
+  const laid = pages.map((page) => page.getBoundingClientRect());
+  if (laid.some((rect) => rect.height > 0)) {
+    // The border as drawn, which `clientTop` rounds to whole pixels (on a screen of 1.5 device pixels per pixel, a
+    // 1 px border is drawn 2/3 px wide).
+    const border = Number.parseFloat(style.borderTopWidth) || 0;
+    const origin = element.getBoundingClientRect().top + border - element.scrollTop;
+    return laid.map((rect) => ({ top: rect.top - origin, height: rect.height }));
+  }
+  const gap = Number.parseFloat(style.rowGap) || 0;
+  let top = Number.parseFloat(style.paddingTop) || 0;
+  return pages.map((page) => {
+    const height = Number.parseFloat(page.style.blockSize) || 0;
+    const box = { top, height };
+    top += height + gap;
+    return box;
+  });
+}
+
+/** Where `element` is scrolled to, at `scale`: the last page starting at or above its top, and how far into it. */
+function anchorOf(element: HTMLElement, scale: number): Anchor {
+  const top = element.scrollTop;
+  const boxes = pageBoxes(element);
+  const page = boxes.findLastIndex((box) => box.top <= top);
+  const box = boxes[page];
+  return { page, into: top - (box?.top ?? 0), height: box?.height ?? 0, left: element.scrollLeft, scale };
+}
+
+/**
+ * Whether `anchor`, taken at the scale laid out now, no longer is where the scroller is: pages above it, or its own
+ * page, changed size since (a page loaded at another size than the one it was laid out at until then).
+ */
+function moved(element: HTMLElement, anchor: Anchor): boolean {
+  const box = pageBoxes(element)[anchor.page];
+  return (
+    Math.abs(element.scrollTop - placeOf(element, anchor, anchor.scale).top) > 1 ||
+    (box !== undefined && Math.abs(box.height - anchor.height) > 1)
+  );
+}
+
+/**
+ * Takes the scroller's position into `position`: its horizontal part always, its vertical part unless it is `placed`
+ * (where the viewer put it, which `position` already holds exactly) and the pages around did not move since.
+ */
+function track(element: HTMLElement, position: { current: Anchor }, placed: { current: number | undefined }): void {
+  if (element.scrollTop !== placed.current || moved(element, position.current)) {
+    position.current = anchorOf(element, position.current.scale);
+    placed.current = undefined;
+  } else {
+    position.current = { ...position.current, left: element.scrollLeft };
+  }
+}
+
+/**
+ * The scroll offset of `anchor` at `scale` in the pages laid out now, and its new depth into its page: the part
+ * within the page scales, the part below it (the gap to the next page, which does not scale) does not.
+ */
+function placeOf(element: HTMLElement, anchor: Anchor, scale: number): { top: number; into: number; height: number } {
+  const box = pageBoxes(element)[anchor.page];
+  if (box === undefined) {
+    return { top: anchor.into, into: anchor.into, height: 0 };
+  }
+  // Below the page, as deep into the gap from its bottom as laid out now.
+  const into =
+    anchor.into <= anchor.height || anchor.height === 0
+      ? (anchor.into * scale) / anchor.scale
+      : box.height + anchor.into - anchor.height;
+  return { top: box.top + into, into, height: box.height };
+}
+
+/**
+ * The width of the content box of `element` (inside its padding), live; `changing` runs before a new width is taken,
+ * while the layout is still the old width's.
+ */
+function useContentWidth(element: RefObject<HTMLElement | null>, changing: () => void): number {
   const [width, setWidth] = useState(0);
+  const latest = useRef({ changing, width });
+  latest.current = { changing, width };
   useLayoutEffect(() => {
     const target = element.current;
     if (target === null) {
@@ -136,7 +232,11 @@ function useContentWidth(element: RefObject<HTMLElement | null>): number {
     const measure = () => {
       const style = getComputedStyle(target);
       const padding = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
-      setWidth(target.clientWidth - padding);
+      const next = target.clientWidth - padding;
+      if (next !== latest.current.width) {
+        latest.current.changing();
+      }
+      setWidth(next);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -159,36 +259,55 @@ function Pages({
   labels: PdfViewLabels;
 }): ReactNode {
   const scroller = useRef<HTMLElement>(null);
-  const width = useContentWidth(scroller);
+  // Shown (or mounted): until the scale effect below placed the scroller, its offsets may be forgotten (hidden).
+  const revealing = useRef(true);
+  useLayoutEffect(() => {
+    revealing.current = true;
+  }, []);
+  // Before a fit to a new width: the position as the old width lays it out, if the pages moved since it was taken.
+  // Not at the end of the scroller's reach: the resize may already have clamped it there (a taller viewer).
+  const width = useContentWidth(scroller, () => {
+    const element = scroller.current;
+    const end = element !== null && element.scrollTop >= element.scrollHeight - element.clientHeight - 1;
+    if (element !== null && element.clientHeight > 0 && !end && !revealing.current && !zooming.current) {
+      track(element, position, placed);
+    }
+  });
   const [fit, setFit] = useState(true);
   const [chosen, setChosen] = useState(1);
   const scale = fit ? fitScale(width, first.width) : chosen;
   const [current, setCurrent] = useState(1);
 
   /**
-   * Where the scroller is and at which scale: kept on every scroll, before every zoom and once more as it hides
-   * (layout effects clean up before the panel is hidden, UI-1709), since a hidden scroller may lose its position.
+   * Where the scroller is (the page at its top and how far into it) and at which scale: kept on every scroll, before
+   * every zoom and once more as it hides (layout effects clean up before the panel is hidden, UI-1709), since a hidden
+   * scroller may lose its position.
    */
-  const position = useRef({ top: 0, left: 0, scale });
+  const position = useRef<Anchor>({ page: -1, into: 0, height: 0, left: 0, scale });
+  /**
+   * The offset the viewer itself last scrolled to, as the browser rounded it: its scroll event, or a hide or zoom
+   * before it, keeps the exact position rather than the rounded one, so many small rescales (a resize) do not drift.
+   */
+  const placed = useRef<number | undefined>(undefined);
   /** A zoom asked for and not yet laid out: the scroller's offsets may already be clamped to the new layout. */
   const zooming = useRef(false);
   const keep = () => {
     const element = scroller.current;
     if (element !== null && element.clientHeight > 0 && !zooming.current) {
-      position.current = { top: element.scrollTop, left: element.scrollLeft, scale: position.current.scale };
+      track(element, position, placed);
     }
   };
   useLayoutEffect(() => {
     const element = scroller.current;
     return () => {
       if (element !== null && element.clientHeight > 0 && !zooming.current) {
-        position.current = { top: element.scrollTop, left: element.scrollLeft, scale: position.current.scale };
+        track(element, position, placed);
       }
     };
   }, []);
 
-  // On a new scale, and when shown again: the kept position, scaled to the scale shown, so the same part of the
-  // document stays at the top (computed from the kept offsets, never from ones the new layout clamped).
+  // On a new scale, and when shown again: the same point of the same page at the top, whatever the gaps between pages
+  // (UI-544, UI-1713), computed from the kept position, never from offsets the new layout clamped.
   useLayoutEffect(() => {
     const element = scroller.current;
     zooming.current = false;
@@ -196,14 +315,23 @@ function Pages({
       return;
     }
     const saved = position.current;
-    const top = (saved.top * scale) / saved.scale;
+    revealing.current = false;
+    const { top, into, height } = placeOf(element, saved, scale);
     if (element.scrollTop !== top || element.scrollLeft !== saved.left) {
       element.scrollTop = top;
       element.scrollLeft = saved.left;
     }
     // The position asked for, not the one the layout may clamp it to: a scale measured right after (a width that
-    // changed while hidden) scales it again. A scroll event then reports where the scroller really is.
-    position.current = { top, left: saved.left, scale };
+    // changed while hidden) places it again. A scroll event then reports where the scroller really is.
+    position.current = { page: saved.page, into, height, left: saved.left, scale };
+    // Only rounded by the browser: the exact position stays. Clamped (past the end of the pages): the next scroll
+    // event, zoom or hide takes where the scroller really is, unless a scale measured right after places it again
+    // first. Rounding is to half a device pixel, or up to a pixel far down (Chromium rounds offsets through single
+    // precision first); clamping leaves the scroller at an end of its reach.
+    const off = Math.abs(element.scrollTop - top);
+    const device = 0.5 / (window.devicePixelRatio > 0 ? window.devicePixelRatio : 1) + 1e-6;
+    const end = element.scrollTop <= 0 || element.scrollTop >= element.scrollHeight - element.clientHeight - 1;
+    placed.current = off <= device || (off <= 1 && !end) ? element.scrollTop : undefined;
   }, [scale]);
 
   const onScroll = () => {
@@ -213,7 +341,7 @@ function Pages({
     }
     // Not while a zoom is pending (hidden in the same update): the offsets belong to neither scale.
     if (!zooming.current) {
-      position.current = { top: element.scrollTop, left: element.scrollLeft, scale: position.current.scale };
+      track(element, position, placed);
     }
     const tops = [...element.querySelectorAll<HTMLElement>("[data-page]")].map((page) => page.offsetTop);
     setCurrent(pageAt(tops, element.scrollTop + element.clientHeight / 3));

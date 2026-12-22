@@ -16,6 +16,8 @@ export type FakeDocument =
       readonly width: number;
       readonly height: number;
       readonly broken?: Readonly<Record<number, string>>;
+      /** Pages of another size than `width` × `height`, in points. */
+      readonly sizes?: Readonly<Record<number, { readonly width: number; readonly height: number }>>;
       /** Pages that load but fail to draw, with their error. */
       readonly undrawable?: Readonly<Record<number, string>>;
     }
@@ -74,8 +76,8 @@ function fakePage(number: number, document: Exclude<FakeDocument, string>, loade
   return {
     pageNumber: number,
     getViewport: ({ scale }: { scale: number }): Viewport => ({
-      width: document.width * scale,
-      height: document.height * scale,
+      width: (document.sizes?.[number]?.width ?? document.width) * scale,
+      height: (document.sizes?.[number]?.height ?? document.height) * scale,
       scale,
     }),
     streamTextContent: () => ({ page: number }),

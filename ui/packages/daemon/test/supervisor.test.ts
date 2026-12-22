@@ -203,7 +203,10 @@ test("a stopped host drains before its worker goes; nothing it sends meanwhile r
 
 // spec: DMN-1710
 test("a draining host's calls to the kernel, waiting or new, fail at once instead of holding the drain", async () => {
-  const host = new Host(spec({ deadlineMs: 5_000 }), { attach: () => {} });
+  // The kernel never answers: the host's first call is still waiting when its drain starts.
+  const host = new Host(spec({ deadlineMs: 5_000 }), {
+    attach: (endpoint) => endpoint.handle("test.never", () => new Promise(() => {})),
+  });
   hosts.push(host);
   await host.start();
   await host.call("drainAsksKernel", null);

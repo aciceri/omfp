@@ -224,9 +224,11 @@ function withThreads(
       }
       const text = plainText(props.children);
       return (
-        <ThreadLink threadId={threadId} bare={text === threadId || text === props.href}>
-          {props.children}
-        </ThreadLink>
+        <InLink.Provider value={true}>
+          <ThreadLink threadId={threadId} bare={text === threadId || text === props.href}>
+            {props.children}
+          </ThreadLink>
+        </InLink.Provider>
       );
     },
   };

@@ -523,7 +523,7 @@ function plural(count: number, one: string, many: string): string {
 function patchPath(patch: unknown): string | undefined {
   if (typeof patch !== "string") return undefined;
   const header = /^\+\+\+ (.+)$/m.exec(patch)?.[1];
-  if (header === undefined || !/^file:/i.test(header)) return header;
+  if (header === undefined || !header.startsWith("file://")) return header;
   // pi names a `file:` URL's file by a URL too: the card opens its path.
   try {
     return decodeURIComponent(new URL(header).pathname);

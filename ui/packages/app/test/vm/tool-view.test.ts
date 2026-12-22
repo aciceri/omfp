@@ -248,6 +248,8 @@ describe("edit card", () => {
     expect(named("file:///d/a%27b.txt", "file:///d/a%E2%80%99b.txt")).toMatchObject({ path: "/d/a\u2019b.txt" });
     expect(named("local://plan.md", "/data/local/plan.md")).toMatchObject({ path: "local://plan.md" });
     expect(named("a\tb.md", "a\tb.md")).toMatchObject({ path: "a\tb.md" });
+    // Only `file://` is a URL to pi: a file named `file:notes.md` is that file.
+    expect(named("file:notes.md", "file:notes.md")).toMatchObject({ path: "file:notes.md" });
   });
 
   // spec: UI-050, UI-051, UI-052

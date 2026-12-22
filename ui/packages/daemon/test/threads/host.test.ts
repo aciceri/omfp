@@ -13,6 +13,7 @@ import type { DaemonOptions } from "../../src/index.ts";
 import { imageKey } from "../../src/kernel/thread-images.ts";
 import { captureLiveProcess, isSameLiveProcess, processesStillLive } from "../fixtures/process-identity.ts";
 import { type TestDaemon, until } from "../kernel/support.ts";
+import { appeared } from "./appeared.ts";
 import { SLOW_SUMMARY } from "./faux-ops.ts";
 import { cleanup, client, started, workspaceIds } from "./support.ts";
 
@@ -518,8 +519,16 @@ test("a stopping thread host waits for its model runtime's credential writes bef
   });
   await answered(user, workspaceId, "hello");
   user.close();
-  await daemon.stop();
-  expect(existsSync(join(daemon.dataDir, "pi-agent", "disposed"))).toBe(true);
+  const agentDir = join(daemon.dataDir, "pi-agent");
+  let stopped = false;
+  const stopping = daemon.stop().then(() => {
+    stopped = true;
+  });
+  await appeared(agentDir, "disposing");
+  expect([stopped, existsSync(join(agentDir, "disposed"))]).toEqual([false, false]);
+  writeFileSync(join(agentDir, "release"), "");
+  await stopping;
+  expect(existsSync(join(agentDir, "disposed"))).toBe(true);
 });
 
 // spec: DMN-1071

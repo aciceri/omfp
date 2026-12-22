@@ -131,10 +131,10 @@ describe("check-workflow", () => {
         step(workflow).if = "false";
       },
       (workflow: Workflow) => {
-        step(workflow).env = { PR_TITLE: "feat: fake title" };
+        step(workflow).env = { ...step(workflow).env, PR_TITLE: "feat: fake title" };
       },
       (workflow: Workflow) => {
-        step(workflow).env = { PR_TITLE: "${{ github.event.pull_request.title }}" };
+        step(workflow).env = { ...step(workflow).env, PR_TITLE: "${{ github.event.pull_request.title }}" };
       },
       (workflow: Workflow) => {
         workflow.on = { pull_request: { types: ["opened", "synchronize", "reopened", "edited"], paths: ["ui/**"] } };

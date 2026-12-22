@@ -27,13 +27,14 @@ die() {
     exit 1
 }
 
-# Whether a process runs with `$1` in its command line (Linux). One grep reads every process's command line (a tr
-# and a grep per process took seconds on a busy machine). This shell expands the list before grep starts, so grep's
-# own command line, which holds `$1`, is not in it.
+# Whether a process runs with `$1` in its command line (Linux). A few greps read every process's command line (a tr
+# and a grep per process took seconds on a busy machine): printf, built in, hands the list to xargs, which splits it
+# to fit the arguments' limit. This shell expands the list before any grep starts, so a grep's own command line, which
+# holds `$1`, is not in it.
 running_from() {
     pattern=$1
     set -- /proc/[0-9]*/cmdline
-    grep -lsF -- "$pattern" "$@" | grep -qv "^/proc/$$/cmdline\$"
+    printf '%s\n' "$@" | xargs grep -lsF -- "$pattern" | grep -qv "^/proc/$$/cmdline\$"
 }
 
 sha256() {

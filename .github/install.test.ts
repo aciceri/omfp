@@ -162,6 +162,31 @@ describe("install.sh", () => {
   });
 
   // spec: ENV-073
+  test("finds a running omfp however long the list of processes is for one command line", async () => {
+    const m = machine("Linux", "x86_64");
+    await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
+    expect(install(m).code).toBe(0);
+    const lib = join(m.home, ".local", "lib", "omfp");
+    const running = Bun.spawn(["sh", "-c", "sleep 30; true", join(lib, "bin", "omfp-daemon")]);
+    try {
+      // A small stack makes the arguments' limit small (a quarter of it), a large environment takes most of it: every
+      // process's command line in one grep's arguments would not fit.
+      const result = Bun.spawnSync(["sh", "-c", 'ulimit -s 256 && exec dash "$0"', m.script], {
+        env: {
+          HOME: m.home,
+          PATH: `${m.stubs}:${process.env.PATH}`,
+          OMFP_RELEASE_URL: `file://${m.release}`,
+          FILLER: "x".repeat(60_000),
+        },
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain(`omfp from ${lib} is running`);
+    } finally {
+      running.kill();
+    }
+  });
+
+  // spec: ENV-073
   test("installs omfp.app on macOS, its quarantine cleared, and links its command", async () => {
     const m = machine("Darwin", "arm64");
     const apps = join(m.home, "Applications");

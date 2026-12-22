@@ -121,7 +121,7 @@ describe("check-workflow", () => {
     expect(check(onEdits)).toContain(
       `${WORKFLOW} must run on opened, synchronized and reopened pull requests only, never on edits`,
     );
-    const rerun = `${TITLE_EDIT} must rerun required CI of the head's last finished CI run when a pull request's title is edited, and only then`;
+    const rerun = `${TITLE_EDIT} must rerun required CI of the pull request's last CI run, once it finished, when its title is edited, and only then`;
     for (const change of [
       (workflow: Workflow) => {
         workflow.on = { pull_request: { types: ["edited", "synchronize"] } };

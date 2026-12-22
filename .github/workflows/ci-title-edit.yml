@@ -1,8 +1,9 @@
-# TST-131, TST-132: an edited pull request title is checked again by rerunning only the `required CI` job of the last
-# finished CI run of the pull request's head; that job reads the title as it is now, and keeps the other jobs' results.
+# TST-131, TST-132: an edited pull request title is checked again by rerunning only the `required CI` job of the pull
+# request's last CI run on its head; that job reads the title as it is now, and keeps the other jobs' results.
 # ci.yml does not listen to `edited` itself: every edit of the description would cancel the running CI and start it
-# over (one concurrency group per pull request). A CI run still going needs nothing: its `required CI` job reads the
-# title when it gets there.
+# over (one concurrency group per pull request). A `required CI` job not started yet needs nothing: it reads the title
+# when it runs. One that started may have read the old title, and a job reruns only once its whole run finished (the
+# advisory macOS job may still run): the rerun waits for the run.
 name: CI on a title edit
 
 on:
@@ -12,22 +13,34 @@ on:
 permissions:
   contents: read
 
+# A later title edit takes over from one still waiting for the run: one rerun is enough.
+concurrency:
+  group: ci-title-edit-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   recheck:
     name: check the edited title again
     # A fork's token cannot rerun jobs; its next push checks the title.
     if: github.event.changes.title != null && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Up to the macOS job's two hours, which `required CI` does not wait for.
+    timeout-minutes: 150
     permissions:
       actions: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
-          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$SHA" --limit 1 --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId')
-          if [ -n "$run" ]; then
-            job=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "required CI") | .databaseId')
-            gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --job "$job"
-          fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PR))][0].id // empty")
+          [ -n "$run" ] || exit 0
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "required CI") | .status')
+          case "$state" in
+            in_progress | completed) ;;
+            *) exit 0 ;;
+          esac
+          gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 30 > /dev/null || true
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "required CI") | .id')
+          gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --job "$job"

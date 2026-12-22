@@ -22,8 +22,8 @@
  *   after failures or skips.
  * - TST-131: that aggregate also validates the squash commit's default subject (the pull request title), read from the
  *   API as it is now, without requiring a title on pushes or manual runs.
- * - TST-132: `ci.yml` does not run on pull request edits; `ci-title-edit.yml` reruns only `required CI` of the head's
- *   last finished CI run when a title of this repository's pull request is edited.
+ * - TST-132: `ci.yml` does not run on pull request edits; `ci-title-edit.yml` reruns only `required CI` of the pull
+ *   request's last CI run on its head, once that run finished, when a title of this repository's pull request is edited.
  * - TST-092: one job on a macOS runner runs `just test-desktop` and `just package` on pushes to master, by hand and on
  *   pull requests labeled `ci/macos` only; `ci.yml` runs by hand, and `ci-macos-label.yml` runs it on the branch of a
  *   pull request that gets that label (and only that one). In a run by hand that job reports itself as the commit
@@ -114,12 +114,17 @@ const REQUIRED_RUN = `jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"`;
 const PULL_REQUEST_EVENTS = ["opened", "synchronize", "reopened"];
 const TITLE_CHECK = "Check pull request title";
 const TITLE_READ = `PR_TITLE=$(gh api "$PR_URL" --jq .title)`;
-/** TST-132: the step of `ci-title-edit.yml` rerunning `required CI` of the head's last finished CI run. */
-const TITLE_RERUN = `run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$SHA" --limit 1 --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId')
-if [ -n "$run" ]; then
-  job=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "required CI") | .databaseId')
-  gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --job "$job"
-fi`;
+/** TST-132: the step of `ci-title-edit.yml` rerunning `required CI` of the pull request's last CI run, once it finished. */
+const TITLE_RERUN = `run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PR))][0].id // empty")
+[ -n "$run" ] || exit 0
+state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "required CI") | .status')
+case "$state" in
+  in_progress | completed) ;;
+  *) exit 0 ;;
+esac
+gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 30 > /dev/null || true
+job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "required CI") | .id')
+gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --job "$job"`;
 const TITLE_EDIT_IF =
   "github.event.changes.title != null && github.event.pull_request.head.repo.full_name == github.repository";
 const TITLE_CHECK_IF = "always() && github.event_name == 'pull_request'";
@@ -300,12 +305,13 @@ function checkTitleEdit({ titleEdit }: Inputs, problems: string[]) {
         (step) =>
           step.run?.trim() === TITLE_RERUN &&
           step.env?.SHA === expression("github.event.pull_request.head.sha") &&
+          step.env.PR === expression("github.event.pull_request.number") &&
           step.env.GH_TOKEN === expression("github.token"),
       ),
   );
   if (triggers.join() !== "pull_request" || types.join() !== "edited" || !reruns) {
     problems.push(
-      `${TITLE_EDIT} must rerun required CI of the head's last finished CI run when a pull request's title is edited, and only then`,
+      `${TITLE_EDIT} must rerun required CI of the pull request's last CI run, once it finished, when its title is edited, and only then`,
     );
   }
 }

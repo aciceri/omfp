@@ -20,7 +20,9 @@ import { join } from "node:path";
 
 const VERSION = "9.8.7";
 /** A Linux install reads every process's command line (one grep each): seconds on a machine running thousands. */
-const LINUX_INSTALL_MS = 60_000;
+const LINUX_INSTALL_MS = 120_000;
+/** A Linux install reads the host's /proc: the Linux machines are simulated on Linux hosts only. */
+const onLinux = test.skipIf(process.platform !== "linux");
 const SCRIPT = readFileSync(new URL("../contrib/release/install.sh", import.meta.url), "utf8");
 const dirs: string[] = [];
 afterAll(() => {
@@ -116,7 +118,7 @@ describe("install.sh", () => {
   });
 
   // spec: ENV-073
-  test("installs the Linux tarball under ~/.local, checked against SHA256SUMS, and replaces it on a rerun", async () => {
+  onLinux("installs the Linux tarball under ~/.local, checked against SHA256SUMS, and replaces it on a rerun", async () => {
     const m = machine("Linux", "x86_64");
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
     const first = install(m);
@@ -137,7 +139,7 @@ describe("install.sh", () => {
   }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
-  test("a download that does not match SHA256SUMS installs nothing and keeps the installed omfp", async () => {
+  onLinux("a download that does not match SHA256SUMS installs nothing and keeps the installed omfp", async () => {
     const m = machine("Linux", "x86_64");
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
     expect(install(m).code).toBe(0);
@@ -150,7 +152,7 @@ describe("install.sh", () => {
   }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
-  test("refuses while an omfp of the install runs", async () => {
+  onLinux("refuses while an omfp of the install runs", async () => {
     const m = machine("Linux", "x86_64");
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
     expect(install(m).code).toBe(0);
@@ -168,7 +170,7 @@ describe("install.sh", () => {
   }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
-  test("finds a running omfp of a prefix written with a trailing slash or through a link", async () => {
+  onLinux("finds a running omfp of a prefix written with a trailing slash or through a link", async () => {
     const m = machine("Linux", "x86_64");
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
     const prefix = join(m.root, "prefix");
@@ -188,6 +190,56 @@ describe("install.sh", () => {
       await running.exited;
     }
   }, LINUX_INSTALL_MS);
+
+  // spec: ENV-073
+  onLinux(
+    "stops when it cannot tell whether omfp runs, keeping the installed omfp",
+    async () => {
+      const m = machine("Linux", "x86_64");
+      await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
+      expect(install(m).code).toBe(0);
+      await asset(m, `${linuxName}.tar.gz`, linuxFiles("two"));
+      // No grep to run (a shell's "command not found").
+      executable(join(m.stubs, "grep"), "#!/bin/sh\nexit 127\n");
+      const result = install(m);
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("cannot tell whether omfp runs (grep: 127)");
+      expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+    },
+    LINUX_INSTALL_MS,
+  );
+
+  // spec: ENV-073
+  onLinux(
+    "checks again before it replaces the install: an omfp started while the package downloaded keeps its files",
+    async () => {
+      const m = machine("Linux", "x86_64");
+      await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
+      expect(install(m).code).toBe(0);
+      await asset(m, `${linuxName}.tar.gz`, linuxFiles("two"));
+      const lib = join(m.home, ".local", "lib", "omfp");
+      // curl downloads the package, then an omfp of the install starts: a shell waiting on a pipe, not holding the
+      // install's output open.
+      const fifo = join(m.root, "started.fifo");
+      expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+      const curl = Bun.which("curl");
+      if (curl === null) throw new Error("no curl");
+      executable(
+        join(m.stubs, "curl"),
+        `#!/bin/sh\n"${curl}" "$@" || exit $?\ncase "$*" in *.tar.gz*) sh -c 'read -r line < "$0"' "${fifo}" "${join(lib, "bin", "omfp-daemon")}" > /dev/null 2>&1 & ;; esac\n`,
+      );
+      try {
+        const result = install(m);
+        expect(result.code).not.toBe(0);
+        expect(result.stderr).toContain(`omfp from ${lib} is running`);
+        expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+      } finally {
+        // Ends the waiting shell.
+        writeFileSync(fifo, "\n");
+      }
+    },
+    LINUX_INSTALL_MS,
+  );
 
   // spec: ENV-073
   test("installs omfp.app on macOS, its quarantine cleared, and links its command", async () => {

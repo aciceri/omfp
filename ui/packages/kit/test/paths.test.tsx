@@ -134,13 +134,14 @@ describe("Markdown with onOpenPath", () => {
         data-testid="md"
         onOpenPath={(reference) => opened.push(reference)}
         text={
-          "[abs](/home/u/a.md#L3), [url](file:///home/u/my%20b.md), [far](file://host/c.md), " +
+          "[abs](/home/u/a.md#L3), [url](file:///home/u/my%20b.md), [hash](file:///tmp/report%23final%3F.md#L2), " +
+          "[far](file://host/c.md), " +
           "[notes](local://plan.md), [pr](pr://12), [top](#intro), [folder](/home/u/), [web](https://example.com)"
         }
       />,
     );
     const links = screen.getAllByTestId("path-link");
-    expect(links.map((link) => link.textContent)).toEqual(["abs", "url"]);
+    expect(links.map((link) => link.textContent)).toEqual(["abs", "url", "hash"]);
     const user = userEvent.setup();
     for (const link of links) {
       await user.click(link);
@@ -148,6 +149,7 @@ describe("Markdown with onOpenPath", () => {
     expect(opened).toEqual([
       { path: "/home/u/a.md", line: 3 },
       { path: "/home/u/my b.md", line: undefined },
+      { path: "/tmp/report#final?.md", line: 2 },
     ]);
     expect(screen.getAllByTestId("link-text").map((text) => text.textContent)).toEqual([
       "far",

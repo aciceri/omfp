@@ -96,7 +96,8 @@ export function absoluteLinkReference(href: string | undefined): PathReference |
   const line = /^L(\d+)/.exec(fragment ?? "")?.[1];
   let decoded: string;
   try {
-    decoded = decodeURI(path);
+    // Its fragment split off, every escape is the name's: `report%23final.md` is `report#final.md`.
+    decoded = decodeURIComponent(path);
   } catch {
     return undefined;
   }

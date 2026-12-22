@@ -548,7 +548,10 @@ test.each(["thread.stop", "threads.delete"] as const)(
     user.close();
     // The write is never released: only the drain's deadline ends the worker, and the daemon stop waits for it.
     await daemon.stop();
-    expect(performance.now() - draining).toBeGreaterThanOrEqual(DRAIN_MS - 50);
+    // drainMs, not the 10 s call deadline, ends the drain.
+    const took = performance.now() - draining;
+    expect(took).toBeGreaterThanOrEqual(DRAIN_MS - 50);
+    expect(took).toBeLessThan(10_000);
     expect(existsSync(join(agentDir, "disposed"))).toBe(false);
   },
 );

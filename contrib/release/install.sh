@@ -74,7 +74,9 @@ refuse_running() {
 refuse_running_app() {
     [ -d "$1" ] || return 0
     folder=$(physical "$1") || exit 1
-    pattern=$(printf '%s/Contents/\n%s/Contents/\n' "$1" "$folder" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -s -d '|' -)
+    given=$(printf '%s/Contents/\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g') || exit 1
+    folder=$(printf '%s/Contents/\n' "$folder" | sed 's/[][\.*^$+?(){}|]/\\&/g') || exit 1
+    pattern="$given|$folder"
     status=0
     pgrep -if "$pattern" > /dev/null 2>&1 || status=$?
     case $status in
@@ -117,7 +119,7 @@ path_note() {
 
 command -v curl > /dev/null 2>&1 || die "curl is needed"
 tmp=$(mktemp -d)
-# `staged`: the new install, unpacked beside the old one, until it takes its place.
+# `staged`: this run's folder for the new install, unpacked beside the old one until it takes its place.
 staged=
 trap 'rm -rf "$tmp"; [ -z "$staged" ] || rm -rf "$staged"' EXIT
 
@@ -131,13 +133,13 @@ case "$(uname -s)/$(uname -m)" in
         tar -xzf "$tmp/$name.tar.gz" -C "$tmp/unpacked"
         [ -x "$tmp/unpacked/$name/bin/omfp" ] || die "no $name/bin/omfp in $name.tar.gz"
         mkdir -p "$prefix/lib"
-        rm -rf "$lib.new"
-        staged=$lib.new
-        mv "$tmp/unpacked/$name" "$lib.new"
+        staged=$(mktemp -d "$prefix/lib/.omfp-new.XXXXXX")
+        mv "$tmp/unpacked/$name" "$staged/omfp"
         # Again right before the old one goes: an omfp started while the package downloaded.
         refuse_running "$lib"
         rm -rf "$lib"
-        mv "$lib.new" "$lib"
+        mv "$staged/omfp" "$lib"
+        rm -rf "$staged"
         staged=
         link_command omfp "$lib/bin/omfp"
         link_command omfp-daemon "$lib/bin/omfp-daemon"

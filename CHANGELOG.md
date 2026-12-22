@@ -31,6 +31,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- A PDF tab selected again after another tab shows its pages at the same zoom and position instead of failing with
+  `Cannot read properties of null (reading 'sendWithPromise')`. A PDF page that cannot be read or drawn says why,
+  and the other pages stay readable.
 - Fullscreen buttons in embedded desktop web pages (not adopted popups), including video players, now work by default.
   Pages still cannot enter fullscreen without user activation by default. Removing or hiding the fullscreen view
   restores the window's previous mode, including on macOS during a native fullscreen transition.

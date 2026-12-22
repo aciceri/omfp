@@ -4007,6 +4007,14 @@
     background: var(--omfp-surface-container);
   }
 
+  /* A page that cannot be read says why over its box. */
+  .omfp-pdf__page > .omfp-pdf__notice {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    padding: var(--omfp-s3);
+  }
+
   .omfp-pdf__canvas {
     display: block;
     inline-size: 100%;

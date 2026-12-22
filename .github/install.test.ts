@@ -184,7 +184,11 @@ describe("install.sh", () => {
     const daemon = join(realpathSync(prefix), "lib", "omfp", "bin", "omfp-daemon");
     const running = Bun.spawn(["sh", "-c", "read -r line", daemon], { stdin: "pipe" });
     try {
-      for (const written of [`${prefix}/`, `${prefix}/./`, join(m.root, "link")]) {
+      // A link to a folder's child, then `..`: the system resolves it to the folder, not to the link's own folder.
+      mkdirSync(join(prefix, "child"));
+      mkdirSync(join(m.root, "elsewhere"));
+      symlinkSync(join(prefix, "child"), join(m.root, "elsewhere", "child-link"));
+      for (const written of [`${prefix}/`, `${prefix}/./`, join(m.root, "link"), `${join(m.root, "elsewhere", "child-link")}/..`]) {
         const result = install(m, { OMFP_PREFIX: written });
         expect(result.code, written).not.toBe(0);
         expect(result.stderr).toContain("is running");
@@ -327,7 +331,7 @@ describe("install.sh", () => {
   });
 
   // spec: ENV-073
-  test("on macOS, asks pgrep for the app by its physical folder, as a pattern, ancestors included", async () => {
+  test("on macOS, asks pgrep for the app by its physical folder, as a pattern in any case, ancestors included", async () => {
     const m = machine("Darwin", "arm64");
     const apps = join(m.home, "Apps (Work)");
     await asset(
@@ -344,7 +348,7 @@ describe("install.sh", () => {
     }
     // Every character special to an extended regular expression escaped, the folder's parentheses and dots included.
     const pattern = `${realpathSync(apps)}/omfp.app/Contents/`.replace(/[.()]/g, "\\$&");
-    const asked = `-af|${pattern}|`;
+    const asked = `-aif|${pattern}|`;
     expect(readFileSync(join(m.root, "pgrep.log"), "utf8")).toBe(`${asked}\n`.repeat(4));
   });
 

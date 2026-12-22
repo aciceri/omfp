@@ -28,8 +28,9 @@ die() {
 }
 
 # Whether a process runs with `$1` in its command line (Linux). One grep per process reads its NUL-separated command
-# line as it is (a tr in front of each grep took twice as long on a busy machine). A grep error is a process that ended
-# meanwhile; no /proc, or no grep to run, leaves the question open, and the install stops.
+# line as it is (a tr in front of each grep took twice as long on a busy machine). A grep error on a process that ended
+# meanwhile is no answer about it; any other error, no /proc, or no grep to run leaves the question open, and the
+# install stops.
 running_from() {
     [ -r "/proc/$$/cmdline" ] || die "cannot tell whether omfp runs (no /proc): stop it if it does, then run this again"
     for cmdline in /proc/[0-9]*/cmdline; do
@@ -38,19 +39,32 @@ running_from() {
         grep -qsF -- "$1" "$cmdline" || status=$?
         case $status in
             0) return 0 ;;
-            1 | 2) ;;
+            1) ;;
+            2) [ ! -e "${cmdline%/cmdline}" ] || die "cannot tell whether omfp runs (cannot read $cmdline): stop it if it does, then run this again" ;;
             *) die "cannot tell whether omfp runs (grep: $status): stop it if it does, then run this again" ;;
         esac
     done
     return 1
 }
 
-# Stops when an omfp of the install folder `$1` runs. Its launchers name their folder as `pwd -P` does: a prefix with
-# a trailing slash or a link names it otherwise.
+# Stops when an omfp of the install folder `$1` runs, removing the folder `$2` (the new install, unpacked) first when
+# given. Its launchers name their folder as `pwd -P` does: a prefix with a trailing slash or a link names it otherwise.
 refuse_running() {
     if [ -d "$1" ] && running_from "$(cd "$1" && pwd -P)/"; then
+        [ -z "${2:-}" ] || rm -rf "$2"
         die "omfp from $1 is running: stop it (its tray's Quit, or the omfp daemon service), then run this again"
     fi
+}
+
+# Stops when an omfp of the app `$1` runs (macOS): pgrep answers 1 for none, anything else leaves it open.
+refuse_running_app() {
+    status=0
+    pgrep -f "$1/Contents/" > /dev/null 2>&1 || status=$?
+    case $status in
+        0) die "omfp is running: quit it (its windows and its daemon), then run this again" ;;
+        1) ;;
+        *) die "cannot tell whether omfp runs (pgrep: $status): quit it if it does, then run this again" ;;
+    esac
 }
 
 sha256() {
@@ -101,7 +115,7 @@ case "$(uname -s)/$(uname -m)" in
         rm -rf "$lib.new"
         mv "$tmp/unpacked/$name" "$lib.new"
         # Again right before the old one goes: an omfp started while the package downloaded.
-        refuse_running "$lib"
+        refuse_running "$lib" "$lib.new"
         rm -rf "$lib"
         mv "$lib.new" "$lib"
         link_command omfp "$lib/bin/omfp"
@@ -120,12 +134,12 @@ case "$(uname -s)/$(uname -m)" in
         fi
         mkdir -p "$dest" || die "cannot create $dest"
         [ -w "$dest" ] || die "cannot write to $dest: run it again with OMFP_APPLICATIONS=~/Applications"
-        if pgrep -f "$dest/omfp.app/Contents/" > /dev/null 2>&1; then
-            die "omfp is running: quit it (its windows and its daemon), then run this again"
-        fi
+        refuse_running_app "$dest/omfp.app"
         download "$name.zip"
         ditto -x -k "$tmp/$name.zip" "$tmp/unpacked"
         [ -d "$tmp/unpacked/omfp.app" ] || die "no omfp.app in $name.zip"
+        # Again right before the old one goes: an omfp started while the package downloaded.
+        refuse_running_app "$dest/omfp.app"
         rm -rf "$dest/omfp.app"
         ditto "$tmp/unpacked/omfp.app" "$dest/omfp.app"
         # A browser's download is quarantined and macOS refuses the unnotarized app; curl's is not, but a copy may be.

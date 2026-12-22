@@ -5,15 +5,19 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -199,12 +203,17 @@ describe("install.sh", () => {
       await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
       expect(install(m).code).toBe(0);
       await asset(m, `${linuxName}.tar.gz`, linuxFiles("two"));
-      // No grep to run (a shell's "command not found").
-      executable(join(m.stubs, "grep"), "#!/bin/sh\nexit 127\n");
-      const result = install(m);
-      expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("cannot tell whether omfp runs (grep: 127)");
-      expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+      // No grep to run (a shell's "command not found"), or one failing on processes that are still there.
+      for (const [status, says] of [
+        [127, "grep: 127"],
+        [2, "cannot read"],
+      ] as const) {
+        executable(join(m.stubs, "grep"), `#!/bin/sh\nexit ${status}\n`);
+        const result = install(m);
+        expect(result.code).not.toBe(0);
+        expect(result.stderr).toContain(`cannot tell whether omfp runs (${says}`);
+        expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+      }
     },
     LINUX_INSTALL_MS,
   );
@@ -233,9 +242,17 @@ describe("install.sh", () => {
         expect(result.code).not.toBe(0);
         expect(result.stderr).toContain(`omfp from ${lib} is running`);
         expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+        // The new install, unpacked, goes too.
+        expect(existsSync(`${lib}.new`)).toBe(false);
       } finally {
-        // Ends the waiting shell.
-        writeFileSync(fifo, "\n");
+        // Ends the waiting shell, if it started: a write to a pipe nobody reads fails at once instead of waiting.
+        try {
+          const fd = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
+          writeSync(fd, "\n");
+          closeSync(fd);
+        } catch {
+          // No reader: the install failed before it started.
+        }
       }
     },
     LINUX_INSTALL_MS,
@@ -258,6 +275,38 @@ describe("install.sh", () => {
       `-dr com.apple.quarantine ${join(apps, "omfp.app")}\n`,
     );
     expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp mac\n");
+  });
+
+  // spec: ENV-073
+  test("on macOS, stops while omfp runs, before and after the download, or when it cannot tell", async () => {
+    const m = machine("Darwin", "arm64");
+    const apps = join(m.home, "Applications");
+    const app = (mark: string) =>
+      asset(
+        m,
+        `omfp-${VERSION}-macos-arm64.zip`,
+        { "omfp.app/Contents/Resources/omfp/bin/omfp": `#!/bin/sh\necho omfp ${mark}\n` },
+        false,
+      );
+    await app("one");
+    expect(install(m, { OMFP_APPLICATIONS: apps }).code).toBe(0);
+    await app("two");
+    // pgrep's answers, one per call: running, failing (2), none then running (it started during the download).
+    for (const [answers, says] of [
+      ["0", "omfp is running"],
+      ["2", "cannot tell whether omfp runs (pgrep: 2)"],
+      ["1 0", "omfp is running"],
+    ] as const) {
+      writeFileSync(join(m.root, "pgrep.answers"), answers.split(" ").join("\n"));
+      executable(
+        join(m.stubs, "pgrep"),
+        `#!/bin/sh\nanswer=$(head -n 1 "${m.root}/pgrep.answers")\nsed -i.bak 1d "${m.root}/pgrep.answers"\nexit "\${answer:-1}"\n`,
+      );
+      const result = install(m, { OMFP_APPLICATIONS: apps });
+      expect(result.code, answers).not.toBe(0);
+      expect(result.stderr).toContain(says);
+      expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+    }
   });
 
   // spec: ENV-073

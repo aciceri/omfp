@@ -60,17 +60,19 @@ export interface Job {
   strategy?: { "fail-fast"?: boolean; matrix?: Record<string, unknown> };
   env?: Record<string, string>;
   permissions?: Record<string, string>;
+  concurrency?: { group?: string; "cancel-in-progress"?: string | boolean };
   steps?: Step[];
 }
 export interface Workflow {
   defaults?: RunDefaults;
   on?: {
     push?: { branches?: string[]; tags?: string[] };
-    pull_request?: { types?: string[] } | null;
+    pull_request?: { types?: string[]; paths?: string[]; branches?: string[] } | null;
     workflow_dispatch?: unknown;
   };
   permissions?: Record<string, string>;
   env?: Record<string, string>;
+  concurrency?: { group?: string; "cancel-in-progress"?: string | boolean };
   jobs: Record<string, Job>;
 }
 export interface Action {
@@ -112,6 +114,7 @@ const REQUIRED_RUN = `jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"`;
 const CI_EVENTS = ["opened", "synchronize", "reopened"];
 const TITLE_EVENTS = [...CI_EVENTS, "edited"];
 const TITLE_CHECK = "Check pull request title";
+const TITLE_READ = `PR_TITLE=$(gh api "$PR_URL" --jq .title)`;
 
 /** TST-092: the step of the macOS job reporting a run by hand as a commit status of its commit, the state in `STATE`. */
 const MACOS_STATUS_RUN =
@@ -223,7 +226,7 @@ function checkRecipes({ workflow, recipes, ci }: Inputs, ranBy: Map<string, stri
   }
 }
 
-/** TST-118: the one status branch protection requires, which every job of `just ci` blocks. */
+/** TST-118: the one status of CI branch protection requires (next to `PR title`), which every job of `just ci` blocks. */
 function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
   const gate = workflow.jobs[REQUIRED_GATE];
   if (gate === undefined) {
@@ -271,7 +274,13 @@ function checkTitle({ title }: Inputs, problems: string[]) {
   const [step, ...extra] = job?.steps ?? [];
   if (
     Object.keys(title.on ?? {}).join() !== "pull_request" ||
+    // A branch or path filter would leave a pull request without the required check.
+    Object.keys(title.on?.pull_request ?? {}).join() !== "types" ||
     events.join() !== TITLE_EVENTS.join() ||
+    // Every run reads the title as it is now; cancelling one could leave the head without its check.
+    title.concurrency !== undefined ||
+    job?.concurrency !== undefined ||
+    job?.permissions?.["pull-requests"] !== "read" ||
     jobs.length !== 1 ||
     job?.name !== "PR title" ||
     job.if !== undefined ||
@@ -281,8 +290,10 @@ function checkTitle({ title }: Inputs, problems: string[]) {
     step.name !== TITLE_CHECK ||
     !unguarded(step) ||
     step.shell !== "bash" ||
-    step.env?.PR_TITLE !== expression("github.event.pull_request.title") ||
-    !step.run?.trim()
+    step.env?.PR_TITLE !== undefined ||
+    step.env?.PR_URL !== expression("github.event.pull_request.url") ||
+    step.env.GH_TOKEN !== expression("github.token") ||
+    step.run?.trim().split("\n")[0] !== TITLE_READ
   ) {
     problems.push(
       `${TITLE} must check the pull request title in one job named \`PR title\`, on pull requests opened, pushed to, reopened and edited, without masking failure`,

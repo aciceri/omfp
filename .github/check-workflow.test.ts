@@ -1,5 +1,8 @@
 // Run by `just check-workflow` from the repository root (`bun test ./.github`).
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type Action,
   check,
@@ -64,6 +67,11 @@ describe("check-workflow", () => {
       (step) => step.name === "Check pull request title",
     )?.run;
     if (script === undefined) throw new Error("Missing pull request title check");
+    // The step reads the title with `gh api`: a stand-in prints the one under test, or fails.
+    const bin = mkdtempSync(join(tmpdir(), "omfp-gh-"));
+    writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ -z "$FAKE_FAIL" ] || exit 1\nprintf "%s\\n" "$FAKE_TITLE"\n', {
+      mode: 0o755,
+    });
     for (const [title, expected] of [
       ["feat: add a command", 0],
       ["fix(ci): preserve the build", 0],
@@ -82,11 +90,17 @@ describe("check-workflow", () => {
       ["", 1],
     ] as const) {
       const result = Bun.spawnSync(["bash", "-e", "-c", script], {
-        env: { ...process.env, PR_TITLE: title },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_TITLE: title, PR_URL: "https://x.test/pr" },
       });
       expect(result.exitCode, JSON.stringify(title)).toBe(expected);
       if (expected !== 0) expect(result.stdout.toString()).toContain("::error::");
     }
+    // The API failing fails the check.
+    const failing = Bun.spawnSync(["bash", "-e", "-c", script], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_TITLE: "feat: fine", FAKE_FAIL: "1" },
+    });
+    expect(failing.exitCode).not.toBe(0);
+    rmSync(bin, { recursive: true, force: true });
   });
 
   // spec: TST-132
@@ -118,6 +132,18 @@ describe("check-workflow", () => {
       },
       (workflow: Workflow) => {
         step(workflow).env = { PR_TITLE: "feat: fake title" };
+      },
+      (workflow: Workflow) => {
+        step(workflow).env = { PR_TITLE: "${{ github.event.pull_request.title }}" };
+      },
+      (workflow: Workflow) => {
+        workflow.on = { pull_request: { types: ["opened", "synchronize", "reopened", "edited"], paths: ["ui/**"] } };
+      },
+      (workflow: Workflow) => {
+        workflow.concurrency = { group: "ci-${{ github.ref }}", "cancel-in-progress": true };
+      },
+      (workflow: Workflow) => {
+        for (const found of Object.values(workflow.jobs)) delete found.permissions;
       },
     ]) {
       const title = structuredClone(repository.title);

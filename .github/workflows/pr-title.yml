@@ -10,22 +10,23 @@ on:
 permissions:
   contents: read
 
-# The newest title of the pull request wins.
-concurrency:
-  group: pr-title-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   title:
     name: PR title
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      pull-requests: read
     steps:
       - name: Check pull request title
         shell: bash
+        # The title as it is now, not the event's: a run that waited or a run again by hand checks the current one, so
+        # runs need no order and none is cancelled.
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.url }}
         run: |
+          PR_TITLE=$(gh api "$PR_URL" --jq .title)
           types='build|bump|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
           title_pattern="^($types)(\([^[:space:]()]+\))?!?: [^[:space:]].*$"
           if [[ "$PR_TITLE" =~ [[:cntrl:]] || ! "$PR_TITLE" =~ $title_pattern ]]; then

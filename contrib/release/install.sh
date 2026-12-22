@@ -27,15 +27,13 @@ die() {
     exit 1
 }
 
-# Whether a process runs with `$1` in its command line (Linux).
+# Whether a process runs with `$1` in its command line (Linux). One grep reads every process's command line (a tr
+# and a grep per process took seconds on a busy machine). This shell expands the list before grep starts, so grep's
+# own command line, which holds `$1`, is not in it.
 running_from() {
-    for cmdline in /proc/[0-9]*/cmdline; do
-        [ "$cmdline" = "/proc/$$/cmdline" ] && continue
-        if tr '\000' ' ' < "$cmdline" 2> /dev/null | grep -qF "$1"; then
-            return 0
-        fi
-    done
-    return 1
+    pattern=$1
+    set -- /proc/[0-9]*/cmdline
+    grep -lsF -- "$pattern" "$@" | grep -qv "^/proc/$$/cmdline\$"
 }
 
 sha256() {

@@ -49,7 +49,7 @@ async function noErrors(journey: Journey): Promise<void> {
   }
 }
 
-// spec: UI-1709, UI-400
+// spec: UI-1709, UI-400, UI-1713
 test(
   "a PDF tab selected again after another PDF tab shows its pages, after rapid switches too",
   async () => {
@@ -82,18 +82,25 @@ test(
     expect(kept).toEqual([zoom ?? "", 900]);
     await journey.screenshot("selected-again");
 
-    // Zoomed, then hidden in the same task, before the browser's scroll event: the zoomed position is kept.
-    const zoomed = (await journey.session.executeAsync(
+    // Zoomed, then hidden in the same task, before the browser's scroll event: the zoomed position is kept. The zoom
+    // keeps the same point of the same page at the top, though the gaps between pages do not scale (UI-1713).
+    const [zoomed, expected] = (await journey.session.executeAsync(
       `const [viewer, done] = arguments;
+       const scroller = document.querySelector(viewer + ' [data-testid=pdf-pages]');
+       const pages = [...scroller.querySelectorAll('[data-page]')];
+       const index = pages.findLastIndex((page) => page.offsetTop <= scroller.scrollTop);
+       const [into, height] = [scroller.scrollTop - pages[index].offsetTop, pages[index].offsetHeight];
        document.querySelector(viewer + ' [data-testid=pdf-zoom-in]').click();
        queueMicrotask(() => queueMicrotask(() => {
-         const top = document.querySelector(viewer + ' [data-testid=pdf-pages]').scrollTop;
+         const expected = pages[index].offsetTop + (into * pages[index].offsetHeight) / height;
+         const top = scroller.scrollTop;
          [...document.querySelectorAll('[data-testid=file-tab]')].find((tab) => tab.textContent.includes('b.pdf')).click();
-         done(top);
+         done([top, expected]);
        }));`,
       [viewer],
-    )) as number;
+    )) as [number, number];
     expect(zoomed).toBeGreaterThan(900);
+    expect(Math.abs(zoomed - expected)).toBeLessThanOrEqual(1);
     await journey.element(shown("b.pdf"));
     await journey.click("[data-testid=file-tab]", "a.pdf");
     await journey.element(shown("a.pdf"));

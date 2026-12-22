@@ -40,6 +40,8 @@ The version's section is also the source of the GitHub release notes.
 - Links in replies and Markdown that cannot open anything (`local://`, `pr://`, anchors, paths where nothing opens
   files) show as plain text instead of dead links. Links to absolute paths and `file:` URLs in replies open the file.
 - An edit card links to the file Pi actually edited when Pi matched another spelling of the path.
+- Zooming a long PDF, or resizing it to fit, keeps the same page and spot at the top instead of drifting by the
+  gaps between pages.
 - A PDF tab selected again after another tab shows its pages at the same zoom and position instead of failing with
   `Cannot read properties of null (reading 'sendWithPromise')`. A PDF page that cannot be read or drawn says why,
   and the other pages stay readable.

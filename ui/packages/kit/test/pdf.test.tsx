@@ -1,4 +1,4 @@
-/** L4: the kit's PDF viewer over a fake pdf.js (UI-543..UI-546, UI-1709, UI-1710), its zoom steps and its page indicator. */
+/** L4: the kit's PDF viewer over a fake pdf.js (UI-543..UI-546, UI-1709, UI-1710, UI-1713), its zoom steps and its page indicator. */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -54,12 +54,130 @@ function keptTabs(shown: "a" | "b"): ReactNode {
   );
 }
 
+/**
+ * Lays the scroller out as a browser would, which happy-dom does not: `width` × `height`, its pages one under the
+ * other with `gap` between them and `padding` around them (neither scales), its offset clamped to them.
+ */
+function layOut(
+  scroller: HTMLElement,
+  box: {
+    width: number;
+    height: number;
+    gap?: number;
+    padding?: number;
+    dpr?: number;
+    border?: number;
+    drift?: number;
+  },
+) {
+  const [gap, padding] = [box.gap ?? 0, box.padding ?? 0];
+  // `dpr`: as Chromium on a screen of that device pixel ratio: heights laid out in 1/64 px, boxes measured by
+  // `getBoundingClientRect`, offsets in device pixels, `offsetTop` and `scrollHeight` in whole CSS pixels; else all
+  // exact, and nothing measured (as happy-dom).
+  const dpr = box.dpr;
+  // Offsets go through single precision before they snap to device pixels, as in Chromium.
+  const device =
+    dpr === undefined ? (value: number) => value : (value: number) => Math.round(Math.fround(value) * dpr) / dpr;
+  // `border`: the scroller's top border as drawn (fractional on fractional ratios); `clientTop` rounds it.
+  const border = box.border ?? 0;
+  if (border > 0) {
+    scroller.style.borderTopWidth = `${border}px`;
+    Object.defineProperty(scroller, "clientTop", { configurable: true, value: Math.round(border) });
+  }
+  const whole = dpr === undefined ? (value: number) => value : Math.round;
+  const unit = dpr === undefined ? (value: number) => value : (value: number) => Math.floor(value * 64) / 64;
+  scroller.style.rowGap = `${gap}px`;
+  scroller.style.paddingTop = `${padding}px`;
+  let [width, height, offset] = [box.width, box.height, 0];
+  const pages = [...scroller.querySelectorAll<HTMLElement>("[data-page]")];
+  const heights = () => pages.map((page) => unit(Number.parseFloat(page.style.blockSize)));
+  const topOf = (index: number) =>
+    padding +
+    heights()
+      .slice(0, index)
+      .reduce((sum, pageHeight) => sum + pageHeight + gap, 0);
+  const rect = (top: number, height: number) => ({ top, height }) as DOMRect;
+  for (const [index, page] of pages.entries()) {
+    Object.defineProperty(page, "offsetTop", { configurable: true, get: () => whole(topOf(index)) });
+    if (dpr !== undefined) {
+      Object.defineProperty(page, "getBoundingClientRect", {
+        configurable: true,
+        value: () => rect(border + topOf(index) - offset, heights()[index] ?? 0),
+      });
+    }
+  }
+  if (dpr !== undefined) {
+    Object.defineProperty(scroller, "getBoundingClientRect", { configurable: true, value: () => rect(0, height) });
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: dpr });
+  }
+  Object.defineProperties(scroller, {
+    clientWidth: { configurable: true, get: () => width },
+    clientHeight: { configurable: true, get: () => height },
+    scrollHeight: { configurable: true, get: () => whole(topOf(pages.length) - gap + padding) },
+    scrollTop: {
+      configurable: true,
+      get: () => offset,
+      set: (next: number) => {
+        // `drift`: lands that far below where it is asked to, short of the ends (rounding far down a document).
+        const end = topOf(pages.length) - gap + padding - height;
+        const drifted = next > 0 && next < end - 1 ? next + (box.drift ?? 0) : next;
+        offset = device(Math.max(0, Math.min(drifted, end)));
+      },
+    },
+  });
+  return {
+    topOf,
+    /** A new size, which clamps the offset to the new reach, as a browser does at once. */
+    resize(nextWidth: number, nextHeight: number) {
+      [width, height] = [nextWidth, nextHeight];
+      offset = device(Math.max(0, Math.min(offset, topOf(pages.length) - gap + padding - height)));
+    },
+    /** What a browser does to a scroller it stops showing. */
+    forget() {
+      offset = 0;
+    },
+  };
+}
+
 /** How many pages of the viewer `id` are drawn. */
 function drawn(id: string): number {
   return within(screen.getByTestId(id))
     .queryAllByTestId("pdf-page")
     .filter((page) => page.dataset.rendered === "true").length;
 }
+
+/** A `ResizeObserver` whose callbacks run when `resized` says so (happy-dom's never run). */
+const resizes = {
+  callbacks: new Set<() => void>(),
+  Observer: class {
+    readonly #callback: () => void;
+
+    constructor(callback: () => void) {
+      this.#callback = callback;
+    }
+
+    observe(): void {
+      resizes.callbacks.add(this.#callback);
+    }
+
+    unobserve(): void {}
+
+    disconnect(): void {
+      resizes.callbacks.delete(this.#callback);
+    }
+  },
+  /** Every observer sees a new size. */
+  resized(): void {
+    act(() => {
+      for (const callback of resizes.callbacks) {
+        callback();
+      }
+    });
+  },
+};
+
+const happyDomResizeObserver = globalThis.ResizeObserver;
+const happyDomPixelRatio = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
 
 const happyDomObserver = globalThis.IntersectionObserver;
 
@@ -70,6 +188,14 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  globalThis.ResizeObserver = happyDomResizeObserver;
+  resizes.callbacks.clear();
+  // What `layOut` set for a screen's device pixel ratio: happy-dom's own again, for the test files that follow.
+  if (happyDomPixelRatio === undefined) {
+    delete (window as { devicePixelRatio?: number }).devicePixelRatio;
+  } else {
+    Object.defineProperty(window, "devicePixelRatio", happyDomPixelRatio);
+  }
   globalThis.IntersectionObserver = happyDomObserver;
 });
 
@@ -263,18 +389,7 @@ describe("PdfView", () => {
     await waitFor(() => expect(drawn("pdf-a")).toBe(3));
 
     // Zooming out shrinks the pages, and a browser clamps the offset to the smaller layout: the kept one is scaled.
-    const viewport = 600;
-    let offset = 0;
-    Object.defineProperty(scroller, "scrollTop", {
-      configurable: true,
-      get: () => offset,
-      set: (next: number) => {
-        const height = a
-          .getAllByTestId("pdf-page")
-          .reduce((sum, page) => sum + Number.parseFloat(page.style.blockSize), 0);
-        offset = Math.max(0, Math.min(next, height - viewport));
-      },
-    });
+    layOut(scroller, { width: 816, height: 600 });
     act(() => fireEvent.click(a.getByTestId("pdf-fit")));
     expect(a.getByTestId("pdf-zoom").textContent).toBe("100%");
     scroller.scrollTop = 2300;
@@ -299,22 +414,7 @@ describe("PdfView", () => {
     await waitFor(() => expect(drawn("pdf-a")).toBe(3));
     const a = within(screen.getByTestId("pdf-a"));
     const scroller = a.getByTestId("pdf-pages");
-    // A laid-out scroller of `width` × `height` whose offset a browser clamps to its pages.
-    let [width, height, offset] = [816, 600, 0];
-    Object.defineProperties(scroller, {
-      clientWidth: { configurable: true, get: () => width },
-      clientHeight: { configurable: true, get: () => height },
-      scrollTop: {
-        configurable: true,
-        get: () => offset,
-        set: (next: number) => {
-          const pages = a
-            .getAllByTestId("pdf-page")
-            .reduce((sum, page) => sum + Number.parseFloat(page.style.blockSize), 0);
-          offset = Math.max(0, Math.min(next, pages - height));
-        },
-      },
-    });
+    const layout = layOut(scroller, { width: 816, height: 600 });
     // Shown again, it measures the 816 px: Letter pages fit at 100%.
     rerender(keptTabs("b"));
     rerender(keptTabs("a"));
@@ -324,7 +424,8 @@ describe("PdfView", () => {
 
     rerender(keptTabs("b"));
     // Wider while hidden, and the browser forgot where the hidden scroller was.
-    [width, height, offset] = [1224, 900, 0];
+    layout.resize(1224, 900);
+    layout.forget();
     rerender(keptTabs("a"));
     expect(a.getByTestId("pdf-zoom").textContent).toBe("150%");
     expect(scroller.scrollTop).toBe(3600);
@@ -355,6 +456,406 @@ describe("PdfView", () => {
     await waitFor(() => expect(drawn("pdf-a")).toBe(2));
     expect(a.getAllByTestId("pdf-page").map((page) => page.dataset.rendered)).toEqual(["true", "false", "true"]);
     expect(a.queryAllByTestId("pdf-error").length).toBe(1);
+  });
+
+  // spec: UI-1713, UI-544, UI-1709
+  test("zooming and resizing, shown or hidden, keep the same point of the same page at the top, gaps aside", async () => {
+    fakePdfjs.documents.set("/a.pdf", { ...LETTER, pages: 40 });
+    fakePdfjs.documents.set("/b.pdf", { ...LETTER, pages: 1 });
+    const user = userEvent.setup();
+    const { rerender } = render(keptTabs("a"));
+    await waitFor(() => expect(within(screen.getByTestId("pdf-a")).getAllByTestId("pdf-page").length).toBe(40));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 408, height: 600, gap: 12, padding: 12 });
+    // Shown again, it measures the 408 px: Letter pages fit at 50%.
+    rerender(keptTabs("b"));
+    rerender(keptTabs("a"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("50%");
+    /** The page at the top (1-based) and how far into it, as the scroller is now. */
+    const where = () => {
+      const index = Array.from({ length: 40 }, (_, page) => layout.topOf(page)).findLastIndex(
+        (top) => top <= scroller.scrollTop,
+      );
+      return [index + 1, scroller.scrollTop - layout.topOf(index)];
+    };
+
+    // 200 px into page 31 at 50%: 400 px into it at 100% after a resize while hidden, though 30 gaps lie above.
+    scroller.scrollTop = layout.topOf(30) + 200;
+    fireEvent.scroll(scroller);
+    rerender(keptTabs("b"));
+    layout.resize(816, 600);
+    layout.forget();
+    rerender(keptTabs("a"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("100%");
+    expect(where()).toEqual([31, 400]);
+
+    // Zoomed in while shown, then back to fit at a narrower width while hidden: the same point again.
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("125%");
+    expect(where()).toEqual([31, 500]);
+    await user.click(a.getByTestId("pdf-fit"));
+    expect(where()).toEqual([31, 400]);
+    rerender(keptTabs("b"));
+    layout.resize(408, 600);
+    layout.forget();
+    rerender(keptTabs("a"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("50%");
+    expect(where()).toEqual([31, 200]);
+
+    // In the gap below a page, the depth into the gap does not scale.
+    scroller.scrollTop = layout.topOf(11) - 6;
+    fireEvent.scroll(scroller);
+    expect(where()).toEqual([11, 528 + 6]);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("75%");
+    expect(where()).toEqual([11, 792 + 6]);
+  });
+
+  // spec: UI-1713
+  test("a fitted PDF resized pixel by pixel keeps its point, though the browser rounds each offset", async () => {
+    fakePdfjs.documents.set("/a.pdf", { ...LETTER, pages: 40 });
+    fakePdfjs.documents.set("/b.pdf", { ...LETTER, pages: 1 });
+    const { rerender } = render(keptTabs("a"));
+    await waitFor(() => expect(within(screen.getByTestId("pdf-a")).getAllByTestId("pdf-page").length).toBe(40));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 600, gap: 12, padding: 12, dpr: 1 });
+    rerender(keptTabs("b"));
+    rerender(keptTabs("a"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("100%");
+    scroller.scrollTop = layout.topOf(23) + 200;
+    fireEvent.scroll(scroller);
+    // Each step measured as the panel shows again, then the scroll event of the viewer's own scrolling.
+    for (let width = 817; width <= 916; width += 1) {
+      rerender(keptTabs("b"));
+      layout.resize(width, 600);
+      rerender(keptTabs("a"));
+      fireEvent.scroll(scroller);
+    }
+    const into = scroller.scrollTop - layout.topOf(23);
+    expect(Math.abs(into - (200 * 916) / 816)).toBeLessThanOrEqual(1);
+  });
+
+  // spec: UI-1713
+  test("far down a long document, an offset rounded more than half a pixel off is not taken for clamping", async () => {
+    fakePdfjs.documents.set("/a.pdf", { ...LETTER, pages: 40 });
+    const user = userEvent.setup();
+    render(<PdfView url="/a.pdf" labels={LABELS} data-testid="pdf-a" />);
+    await waitFor(() => expect(within(screen.getByTestId("pdf-a")).getAllByTestId("pdf-page").length).toBe(40));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    // A browser rounding offsets through single precision far down: up to a pixel off, here 0.75 px.
+    const layout = layOut(scroller, { width: 816, height: 600, gap: 12, padding: 12, drift: 0.75 });
+    scroller.scrollTop = layout.topOf(29) + 200;
+    fireEvent.scroll(scroller);
+    const into = scroller.scrollTop - layout.topOf(29);
+    // Zoomed: rounded, not clamped, so the scroll event that follows keeps the exact point...
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    fireEvent.scroll(scroller);
+    // ...and zooming on starts from it, not from where the browser rounded it.
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    fireEvent.scroll(scroller);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("200%");
+    expect(scroller.scrollTop - layout.topOf(29)).toBe(into * 2 + 0.75);
+  });
+
+  // spec: UI-1713
+  test("on a screen of 1.5 device pixels per pixel, the border drawn 2/3 px wide does not shift the point", async () => {
+    fakePdfjs.documents.set("/a.pdf", LETTER);
+    fakePdfjs.documents.set("/b.pdf", { ...LETTER, pages: 1 });
+    const { rerender } = render(keptTabs("a"));
+    await waitFor(() => expect(drawn("pdf-a")).toBe(3));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 204, height: 300, gap: 12, padding: 12, dpr: 1.5, border: 2 / 3 });
+    rerender(keptTabs("b"));
+    rerender(keptTabs("a"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("25%");
+    scroller.scrollTop = layout.topOf(1) + 50;
+    fireEvent.scroll(scroller);
+    const into = scroller.scrollTop - layout.topOf(1);
+    rerender(keptTabs("b"));
+    layout.resize(1224, 300);
+    layout.forget();
+    rerender(keptTabs("a"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("150%");
+    expect(Math.abs(scroller.scrollTop - layout.topOf(1) - into * 6)).toBeLessThanOrEqual(0.5 / 1.5 + 1e-6);
+  });
+
+  // spec: UI-1713
+  test("pages above that load at another size move the point, and the next zoom starts from where it shows", async () => {
+    // Pages 2 and 3 are half as high, which the viewer learns only once they load: until then they are as page 1.
+    const half = { width: 612, height: 396 };
+    fakePdfjs.documents.set("/a.pdf", { ...LETTER, pages: 10, sizes: { 2: half, 3: half } });
+    fakePdfjs.holding.add(2);
+    fakePdfjs.holding.add(3);
+    const user = userEvent.setup();
+    render(<PdfView url="/a.pdf" labels={LABELS} data-testid="pdf-a" />);
+    await waitFor(() => expect(fakePdfjs.held.length).toBe(2));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 600, gap: 12, padding: 12 });
+    const where = () => {
+      const index = Array.from({ length: 10 }, (_, page) => layout.topOf(page)).findLastIndex(
+        (top) => top <= scroller.scrollTop,
+      );
+      return [index + 1, scroller.scrollTop - layout.topOf(index)];
+    };
+    scroller.scrollTop = layout.topOf(4) + 200;
+    fireEvent.scroll(scroller);
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    expect(where()).toEqual([5, 150]);
+    // Pages 2 and 3 load: what is shown moves down the document, without a scroll event.
+    fakePdfjs.holding.clear();
+    await act(async () => fakePdfjs.release());
+    const [page = 0, into = 0] = where();
+    expect(page).toBe(6);
+    // Zoomed in: from what is shown, not from page 5 where the viewer last put it.
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(where()).toEqual([page, (into * 100) / 75]);
+  });
+
+  // spec: UI-1713
+  test("a point in the gap below a page keeps its depth through many fits to another width", async () => {
+    fakePdfjs.documents.set("/a.pdf", { pages: 10, width: 595, height: 842 });
+    fakePdfjs.documents.set("/b.pdf", { ...LETTER, pages: 1 });
+    const { rerender } = render(keptTabs("a"));
+    await waitFor(() => expect(drawn("pdf-a")).toBe(10));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    // An A4 page is 793.33 px wide at 100%: these widths fit it at 25% and at 400%.
+    const [narrow, wide] = [(595 * 96) / 72 / 4, ((595 * 96) / 72) * 4];
+    const layout = layOut(scroller, { width: narrow, height: 300, gap: 12, padding: 12, dpr: 2 });
+    rerender(keptTabs("b"));
+    rerender(keptTabs("a"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("25%");
+    // 6.5 px above page 6, in the gap below page 5 (A4 pages are laid out a fraction of a pixel off at most scales).
+    scroller.scrollTop = layout.topOf(5) - 6.5;
+    fireEvent.scroll(scroller);
+    for (let trip = 0; trip < 20; trip += 1) {
+      for (const width of [wide, narrow]) {
+        rerender(keptTabs("b"));
+        layout.resize(width, 300);
+        rerender(keptTabs("a"));
+        fireEvent.scroll(scroller);
+      }
+    }
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("25%");
+    // Off by the last device pixel's rounding only.
+    expect(Math.abs(layout.topOf(5) - scroller.scrollTop - 6.5)).toBeLessThanOrEqual(0.25);
+  });
+
+  // spec: UI-1713
+  test("a visible resize that clamps the offset at the end first keeps the point the new fit scales", async () => {
+    globalThis.ResizeObserver = resizes.Observer as unknown as typeof ResizeObserver;
+    fakePdfjs.documents.set("/a.pdf", LETTER);
+    render(<PdfView url="/a.pdf" labels={LABELS} data-testid="pdf-a" />);
+    await waitFor(() => expect(drawn("pdf-a")).toBe(3));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 600, gap: 12, padding: 12 });
+    resizes.resized();
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("100%");
+    scroller.scrollTop = 2400;
+    fireEvent.scroll(scroller);
+    // Wider and taller: the browser clamps the offset to the old scale's shorter reach before the viewer hears of it.
+    layout.resize(1224, 900);
+    expect(scroller.scrollTop).toBe(2316);
+    resizes.resized();
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("150%");
+    expect(scroller.scrollTop - layout.topOf(2)).toBe((2400 - 2148) * 1.5);
+  });
+
+  // spec: UI-1713
+  test("the page at the top loading shorter moves the point to the next page, and zooms follow it there", async () => {
+    // Page 2 is half as high, which the viewer learns only once it loads.
+    fakePdfjs.documents.set("/a.pdf", { ...LETTER, pages: 5, sizes: { 2: { width: 612, height: 396 } } });
+    fakePdfjs.holding.add(2);
+    const user = userEvent.setup();
+    render(<PdfView url="/a.pdf" labels={LABELS} data-testid="pdf-a" />);
+    await waitFor(() => expect(fakePdfjs.held.length).toBe(1));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 600, gap: 12, padding: 12 });
+    const where = () => {
+      const index = Array.from({ length: 5 }, (_, page) => layout.topOf(page)).findLastIndex(
+        (top) => top <= scroller.scrollTop,
+      );
+      return [index + 1, scroller.scrollTop - layout.topOf(index)];
+    };
+    scroller.scrollTop = layout.topOf(1) + 700;
+    fireEvent.scroll(scroller);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(where()).toEqual([2, 875]);
+    // Page 2 loads at 660 px: its top stays, the offset too, which is now 203 px into page 3.
+    fakePdfjs.holding.clear();
+    await act(async () => fakePdfjs.release());
+    expect(where()).toEqual([3, 203]);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("200%");
+    const [page = 0, into = 0] = where();
+    expect(page).toBe(3);
+    expect(into).toBeCloseTo((203 * 200) / 125, 6);
+  });
+
+  // spec: UI-1713
+  test("a position in the padding above the first page stays where it is on any scale", async () => {
+    fakePdfjs.documents.set("/a.pdf", LETTER);
+    fakePdfjs.documents.set("/b.pdf", { ...LETTER, pages: 1 });
+    const user = userEvent.setup();
+    const { rerender } = render(keptTabs("a"));
+    await waitFor(() => expect(drawn("pdf-a")).toBe(3));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 600, gap: 12, padding: 12 });
+    rerender(keptTabs("b"));
+    rerender(keptTabs("a"));
+    // Laid out at the top, it stays at the top: zoomed out, and resized while hidden.
+    expect(scroller.scrollTop).toBe(0);
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    expect(scroller.scrollTop).toBe(0);
+    // Inside the padding, the offset itself does not scale.
+    scroller.scrollTop = 5;
+    fireEvent.scroll(scroller);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(scroller.scrollTop).toBe(5);
+    await user.click(a.getByTestId("pdf-fit"));
+    rerender(keptTabs("b"));
+    layout.resize(1224, 900);
+    layout.forget();
+    rerender(keptTabs("a"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("150%");
+    expect(scroller.scrollTop).toBe(5);
+  });
+
+  // spec: UI-1713
+  test("a zoom clamped at the end of the pages starts the next zoom from where the scroller really is", async () => {
+    fakePdfjs.documents.set("/a.pdf", LETTER);
+    const user = userEvent.setup();
+    render(<PdfView url="/a.pdf" labels={LABELS} data-testid="pdf-a" />);
+    await waitFor(() => expect(drawn("pdf-a")).toBe(3));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 900, gap: 12, padding: 12 });
+    const where = () => {
+      const index = [0, 1, 2].findLastIndex((page) => layout.topOf(page) <= scroller.scrollTop);
+      return [index + 1, scroller.scrollTop - layout.topOf(index)];
+    };
+    // At the end at 100%; zoomed out, the pages are too short for the same point: the scroller stops at their end.
+    scroller.scrollTop = 1_000_000;
+    fireEvent.scroll(scroller);
+    expect(where()).toEqual([3, 168]);
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    expect(where()).toEqual([2, 708]);
+    // Zoomed back in, before any scroll event: from page 2, as shown, not from the point it could not reach.
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(where()).toEqual([2, 944]);
+
+    // Clamped by less than a pixel is clamped too, not rounded: 470 px down at 50%, 241 at 25% is past the end (240).
+    layout.resize(816, 600);
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("50%");
+    scroller.scrollTop = 470;
+    fireEvent.scroll(scroller);
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    expect(scroller.scrollTop).toBe(240);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(scroller.scrollTop).toBe(468);
+  });
+
+  // spec: UI-1713
+  test("on a screen of half pixels, fractional page tops keep the exact point across a big zoom", async () => {
+    fakePdfjs.documents.set("/a.pdf", { pages: 3, width: 612, height: 793.5 });
+    const user = userEvent.setup();
+    render(<PdfView url="/a.pdf" labels={LABELS} data-testid="pdf-a" />);
+    await waitFor(() => expect(drawn("pdf-a")).toBe(3));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 300, gap: 12, padding: 12, dpr: 2 });
+    for (let click = 0; click < 3; click += 1) {
+      await user.click(a.getByTestId("pdf-zoom-out"));
+    }
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("25%");
+    // Page 2 starts at a half pixel, which `offsetTop` rounds.
+    expect(layout.topOf(1) % 1).toBe(0.5);
+    scroller.scrollTop = layout.topOf(1) + 50;
+    fireEvent.scroll(scroller);
+    for (let click = 0; click < 8; click += 1) {
+      await user.click(a.getByTestId("pdf-zoom-in"));
+    }
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("400%");
+    expect(scroller.scrollTop - layout.topOf(1)).toBe(800);
+
+    // Clamped by half a CSS pixel, one device pixel: clamped, not rounded. 472 px down at 50%, 242 at 25% is past
+    // the end (241.5); back at 50%, from there.
+    layout.resize(816, 600);
+    await user.click(a.getByTestId("pdf-fit"));
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("50%");
+    scroller.scrollTop = 472;
+    fireEvent.scroll(scroller);
+    await user.click(a.getByTestId("pdf-zoom-out"));
+    expect(scroller.scrollTop).toBe(241.5);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(scroller.scrollTop).toBe(471);
+  });
+
+  // spec: UI-1713
+  test("in a long document, pages laid out a fraction of a pixel off their size keep the exact point", async () => {
+    fakePdfjs.documents.set("/a.pdf", { pages: 200, width: 595, height: 842 });
+    const user = userEvent.setup();
+    render(<PdfView url="/a.pdf" labels={LABELS} data-testid="pdf-a" />);
+    await waitFor(() => expect(within(screen.getByTestId("pdf-a")).getAllByTestId("pdf-page").length).toBe(200));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 600, gap: 12, padding: 12, dpr: 2 });
+    for (let click = 0; click < 3; click += 1) {
+      await user.click(a.getByTestId("pdf-zoom-out"));
+    }
+    expect(a.getByTestId("pdf-zoom").textContent).toBe("25%");
+    // An A4 page at 25% is asked 280.67 px high, laid out 280.66: 1.5 px less over the 149 pages above page 150.
+    scroller.scrollTop = layout.topOf(149) + 50;
+    fireEvent.scroll(scroller);
+    // About 50 px into page 150, as the device pixels round it.
+    const into = scroller.scrollTop - layout.topOf(149);
+    for (let click = 0; click < 8; click += 1) {
+      await user.click(a.getByTestId("pdf-zoom-in"));
+    }
+    expect(Math.abs(scroller.scrollTop - layout.topOf(149) - into * 16)).toBeLessThanOrEqual(0.5);
+  });
+
+  // spec: UI-1713
+  test("scrolling only sideways after a zoom is kept by the next zoom and when shown again", async () => {
+    fakePdfjs.documents.set("/a.pdf", LETTER);
+    fakePdfjs.documents.set("/b.pdf", { ...LETTER, pages: 1 });
+    const user = userEvent.setup();
+    const { rerender } = render(keptTabs("a"));
+    await waitFor(() => expect(drawn("pdf-a")).toBe(3));
+    const a = within(screen.getByTestId("pdf-a"));
+    const scroller = a.getByTestId("pdf-pages");
+    const layout = layOut(scroller, { width: 816, height: 600, gap: 12, padding: 12 });
+    scroller.scrollTop = layout.topOf(1) + 100;
+    fireEvent.scroll(scroller);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    const top = scroller.scrollTop;
+    // Sideways only: the offset down is still the one the zoom put it at.
+    scroller.scrollLeft = 120;
+    fireEvent.scroll(scroller);
+    expect(scroller.scrollTop).toBe(top);
+    rerender(keptTabs("b"));
+    layout.forget();
+    scroller.scrollLeft = 0;
+    rerender(keptTabs("a"));
+    expect([scroller.scrollTop, scroller.scrollLeft]).toEqual([top, 120]);
+    scroller.scrollLeft = 160;
+    fireEvent.scroll(scroller);
+    await user.click(a.getByTestId("pdf-zoom-in"));
+    expect(scroller.scrollLeft).toBe(160);
   });
 
   // spec: UI-544

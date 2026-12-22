@@ -1,4 +1,12 @@
-import { type ComponentProps, type ComponentType, type HTMLAttributes, type ReactNode, useMemo } from "react";
+import {
+  type ComponentProps,
+  type ComponentType,
+  createContext,
+  type HTMLAttributes,
+  type ReactNode,
+  useContext,
+  useMemo,
+} from "react";
 import ReactMarkdown, {
   type Components,
   defaultUrlTransform,
@@ -138,6 +146,9 @@ const COMPONENTS = {
  * tag name), so a layer can render the one it wraps. */
 type MarkdownComponents = typeof COMPONENTS;
 
+/** Inside a Markdown link's text: inline code there is not a path link of its own (UI-1712). */
+const InLink = createContext(false);
+
 /** {@link COMPONENTS} where file paths open with `onOpen` (UI-116): inline code that reads as a path, and links to a
  * relative path (resolved against `linkBase` when given, UI-561). A fenced block's text ends with a line break, so it
  * never counts as inline code. */
@@ -148,27 +159,31 @@ function withPaths(onOpen: OpenPath, linkBase: string | undefined): MarkdownComp
     a: (props) => {
       const target = linkReference(props.href);
       // An absolute path is the machine's in a reply; a Markdown file's own `/` links mean something else (UI-1712).
-      const absolute =
-        linkBase === undefined || /^file:/i.test(props.href ?? "") ? absoluteLinkReference(props.href) : undefined;
+      const absolute = linkBase === undefined ? absoluteLinkReference(props.href) : undefined;
       const reference =
         target === undefined
           ? absolute
           : linkBase === undefined
             ? target
             : { path: resolvePath(linkBase, target.path), line: target.line };
-      if (reference === undefined) {
-        return <Link {...props} />;
-      }
+      // A path in the link's text is the link's, never a control of its own inside it.
       return (
-        <PathLink reference={reference} onOpen={onOpen}>
-          {props.children}
-        </PathLink>
+        <InLink.Provider value={true}>
+          {reference === undefined ? (
+            <Link {...props} />
+          ) : (
+            <PathLink reference={reference} onOpen={onOpen}>
+              {props.children}
+            </PathLink>
+          )}
+        </InLink.Provider>
       );
     },
     code: (props) => {
       const { children, className } = props;
+      const inLink = useContext(InLink);
       const reference =
-        typeof children === "string" && !children.includes("\n") && className === undefined
+        !inLink && typeof children === "string" && !children.includes("\n") && className === undefined
           ? pathReference(children)
           : undefined;
       if (reference === undefined) {

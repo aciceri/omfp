@@ -50,6 +50,15 @@ endpoint.handle("throwTop", () => {
   return "throwing soon";
 });
 
+endpoint.handle("drainAsksKernel", () => {
+  // As a tool waiting for the kernel, then asking again once its call failed (a woken `job_wait`).
+  const waiting = endpoint.call("test.never", null);
+  onDrain(endpoint, async () => {
+    await waiting.catch(() => endpoint.call("test.never", null)).catch(() => {});
+  });
+  return "asking";
+});
+
 endpoint.handle("drainSlowly", (params) => {
   onDrain(endpoint, async () => {
     endpoint.notify("late", "sent while draining");

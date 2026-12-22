@@ -372,12 +372,12 @@ const DRAINED = "host.drained";
 /**
  * Makes `drain` what the host does when the kernel stops it, before its worker is terminated; the host then exports
  * what its telemetry holds (nothing without telemetry), so the end of its traces goes with it. The kernel answers
- * nothing a draining host asks, so its calls still waiting fail at once: a tool waiting for one ends instead of holding
- * the drain until its deadline.
+ * nothing a draining host asks, so its calls, waiting or later, fail at once: a tool waiting for one (or a `job_wait`
+ * that asks again once woken) ends instead of holding the drain until its deadline.
  */
 export function onDrain(endpoint: Endpoint, drain: () => unknown): void {
   endpoint.onNotice(DRAIN, () => {
-    endpoint.failPending({ code: CLOSED, message: "the host is stopping" });
+    endpoint.refuseCalls({ code: CLOSED, message: "the host is stopping" });
     void Promise.resolve()
       .then(drain)
       .catch((error: unknown) => console.warn(`draining failed: ${String(error)}`))

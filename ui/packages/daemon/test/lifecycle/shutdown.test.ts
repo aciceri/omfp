@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { type JobState, PROTOCOL_VERSION, type ServerFrame } from "@omfp/protocol";
 import type { JobTopic } from "../../src/features/jobs/engine.ts";
 import type { CallContext } from "../../src/kernel/context.ts";
+import { DRAIN_MS, STOP_GRACE_MS } from "../../src/kernel/daemon.ts";
 import type { EventLog } from "../../src/kernel/event-log.ts";
 import type { ThreadRuntime } from "../../src/kernel/threads.ts";
 import { untilLog } from "../jobs/support.ts";
@@ -111,6 +112,12 @@ test("SIGTERM stops main.ts gracefully: its connections close and it exits 0", a
     expect(await within("the daemon to exit", daemon.exited)).toBe(0);
     expect((await raw.closed).code).toBe(1001);
   });
+});
+
+// spec: DMN-1713
+test("a stop may run past a thread host's drain before main.ts exits anyway", () => {
+  expect(STOP_GRACE_MS).toBe(25_000);
+  expect(STOP_GRACE_MS).toBeGreaterThan(DRAIN_MS);
 });
 
 // spec: DMN-1122

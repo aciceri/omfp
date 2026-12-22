@@ -26,14 +26,14 @@
  * nobody watches and has nothing to do keeps running (DMN-034; default 15, `0` never stops one).
  *
  * The first SIGINT or SIGTERM stops the daemon gracefully (DMN-1120, DMN-1071: no new connections, interrupted turns
- * marked, hosts stopped, store closed) and exits 0; a second signal, or a stop still running after 10 s, exits at once.
+ * marked, hosts stopped, store closed) and exits 0; a second signal, or a stop still running after 25 s, exits at once.
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { ModelChoice } from "./contracts.ts";
-import { startDaemon } from "./kernel/daemon.ts";
+import { STOP_GRACE_MS, startDaemon } from "./kernel/daemon.ts";
 import { secret } from "./kernel/ids.ts";
 import { writeStarterInit } from "./kernel/starter.ts";
 import { DEFAULT_MODEL } from "./pi/models.ts";
@@ -44,9 +44,6 @@ const USAGE =
   "[--workspace <dir>]… [--allowed-origin <origin>]… [--user-init <file>] [--token <token>] " +
   "[--model <provider/id> | --faux <module>] " +
   "[--thread-host <module>] [--workspace-host <module>] [--idle-timeout <minutes>]";
-
-/** How long a graceful stop may take before the process exits anyway (DMN-1122). */
-const STOP_GRACE_MS = 25_000;
 
 function fail(message: string): never {
   process.stderr.write(`${message}\n${USAGE}\n`);

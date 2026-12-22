@@ -522,8 +522,14 @@ function plural(count: number, one: string, many: string): string {
  */
 function patchPath(patch: unknown): string | undefined {
   if (typeof patch !== "string") return undefined;
-  const header = /^\+\+\+ ([^\t\n]+)/m.exec(patch)?.[1];
-  return header === undefined || header === "" ? undefined : header;
+  const header = /^\+\+\+ (.+)$/m.exec(patch)?.[1];
+  if (header === undefined || !/^file:/i.test(header)) return header;
+  // pi names a `file:` URL's file by a URL too: the card opens its path.
+  try {
+    return decodeURIComponent(new URL(header).pathname);
+  } catch {
+    return undefined;
+  }
 }
 
 export function toolView(
@@ -592,9 +598,11 @@ export function toolView(
       const edit = str(input.input);
       const files = editPreview(preview);
       const given = str(input.path);
-      // A `local://` path reaches pi resolved: the card keeps the URI the model wrote.
-      const path =
-        (given?.includes("://") ? given : patchPath(details.patch)) ?? given ?? editPath(edit) ?? files[0]?.path;
+      // A `local://` path reaches pi resolved: the card keeps the URI the model wrote. A name with a tab or a line
+      // break cannot be told from the patch's header: the card keeps it as given too.
+      const found =
+        given?.startsWith("local://") || /[\t\n\r]/.test(given ?? "") ? undefined : patchPath(details.patch);
+      const path = found ?? given ?? editPath(edit) ?? files[0]?.path;
       const diff = str(details.diff);
       return {
         kind: "edit",

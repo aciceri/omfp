@@ -237,6 +237,17 @@ describe("edit card", () => {
     const edit = toolView("edit", { path: "a'b.txt", edits: [] }, output, true);
     expect(edit).toMatchObject({ kind: "edit", path: "a\u2019b.txt" });
     expect(toolView("edit", { path: "a'b.txt", edits: [] }, undefined, false)).toMatchObject({ path: "a'b.txt" });
+    const named = (path: string, header: string) =>
+      toolView(
+        "edit",
+        { path, edits: [] },
+        { ...output, details: { ...output.details, patch: `+++ ${header}\n` } },
+        true,
+      );
+    // A file: URL's spelling opens as its path; a local:// URI and a name a header cannot hold stay as given.
+    expect(named("file:///d/a%27b.txt", "file:///d/a%E2%80%99b.txt")).toMatchObject({ path: "/d/a\u2019b.txt" });
+    expect(named("local://plan.md", "/data/local/plan.md")).toMatchObject({ path: "local://plan.md" });
+    expect(named("a\tb.md", "a\tb.md")).toMatchObject({ path: "a\tb.md" });
   });
 
   // spec: UI-050, UI-051, UI-052

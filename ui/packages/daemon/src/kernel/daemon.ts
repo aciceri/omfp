@@ -46,7 +46,9 @@ const SOCKET_BACKPRESSURE_BYTES = 2 ** 31 - 1;
 const UNAUTHENTICATED_CONNECTIONS = 64;
 
 /** Longer than pi-ai's 15 s for an OAuth refresh already started, which a thread host's drain waits for (DMN-1710). */
-const DRAIN_MS = 20_000;
+export const DRAIN_MS = 20_000;
+/** How long a graceful stop may take before the process exits anyway: past a thread host's drain (DMN-1713). */
+export const STOP_GRACE_MS = 25_000;
 const DEFAULT_TIMING: HostTiming = {
   deadlineMs: 10_000,
   drainMs: DRAIN_MS,

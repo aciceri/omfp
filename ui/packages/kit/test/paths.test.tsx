@@ -163,10 +163,34 @@ describe("Markdown with onOpenPath", () => {
   });
 
   // spec: UI-1712
-  test("a Markdown file's absolute links are not this machine's paths", () => {
-    render(<Markdown data-testid="md" onOpenPath={() => {}} linkBase="docs" text="[root](/README.md)" />);
+  test("a Markdown file's absolute and file: links are not this machine's paths", () => {
+    render(
+      <Markdown
+        data-testid="md"
+        onOpenPath={() => {}}
+        linkBase="docs"
+        text="[root](/README.md) [url](file:///tmp/other.md)"
+      />,
+    );
     expect(screen.queryByTestId("path-link")).toBeNull();
-    expect(screen.getByTestId("link-text").textContent).toBe("root");
+    expect(screen.getAllByTestId("link-text").map((text) => text.textContent)).toEqual(["root", "url"]);
+  });
+
+  // spec: UI-1712
+  test("inline code in a link's text is the link's, never a path control of its own", async () => {
+    const opened: PathReference[] = [];
+    render(
+      <Markdown
+        data-testid="md"
+        onOpenPath={(reference) => opened.push(reference)}
+        text="[`a.md`](file:///tmp/a.md#L7) and [`b.md`](local://plan.md)"
+      />,
+    );
+    const links = screen.getAllByTestId("path-link");
+    expect(links.map((link) => link.textContent)).toEqual(["a.md"]);
+    await userEvent.setup().click(links[0] as HTMLElement);
+    expect(opened).toEqual([{ path: "/tmp/a.md", line: 7 }]);
+    expect(screen.getByTestId("link-text").textContent).toBe("b.md");
   });
 
   // spec: UI-561

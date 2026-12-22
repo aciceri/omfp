@@ -20,8 +20,10 @@
  * - TST-076: the `dev-shell` job runs no recipe and every other Linux recipe job needs it.
  * - TST-118: one aggregate `required CI` job waits for every job of `just ci`, the mutation gate's shards included, even
  *   after failures or skips.
- * - TST-131: that aggregate also validates the squash commit's default subject (the pull request title), including on
- *   pull request edits, without requiring a title on pushes or manual runs.
+ * - TST-131: that aggregate also validates the squash commit's default subject (the pull request title), read from the
+ *   API as it is now, without requiring a title on pushes or manual runs.
+ * - TST-132: `ci.yml` does not run on pull request edits; `ci-title-edit.yml` reruns only `required CI` of the head's
+ *   last finished CI run when a title of this repository's pull request is edited.
  * - TST-092: one job on a macOS runner runs `just test-desktop` and `just package` on pushes to master, by hand and on
  *   pull requests labeled `ci/macos` only; `ci.yml` runs by hand, and `ci-macos-label.yml` runs it on the branch of a
  *   pull request that gets that label (and only that one). In a run by hand that job reports itself as the commit
@@ -91,6 +93,7 @@ export interface Inputs {
   ci: string[];
   release: Workflow;
   macosLabel: Workflow;
+  titleEdit: Workflow;
   workflows: Workflow[];
 }
 
@@ -98,6 +101,7 @@ export const WORKFLOW = ".github/workflows/ci.yml";
 export const SETUP = ".github/actions/dev-shell/action.yml";
 export const RELEASE = ".github/workflows/release.yml";
 export const MACOS_LABEL = ".github/workflows/ci-macos-label.yml";
+export const TITLE_EDIT = ".github/workflows/ci-title-edit.yml";
 const SETUP_USES = "./.github/actions/dev-shell";
 const RUN = /^nix develop -c just ([\w-]+)$/;
 /** The GitHub expression `${{ inner }}`. */
@@ -107,8 +111,17 @@ const SHELL_JOB = "dev-shell";
 const REQUIRED_GATE = "required";
 const REQUIRED_JOBS = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package", "mutants"];
 const REQUIRED_RUN = `jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"`;
-const TITLE_EVENTS = ["opened", "synchronize", "reopened", "edited"];
+const PULL_REQUEST_EVENTS = ["opened", "synchronize", "reopened"];
 const TITLE_CHECK = "Check pull request title";
+const TITLE_READ = `PR_TITLE=$(gh api "$PR_URL" --jq .title)`;
+/** TST-132: the step of `ci-title-edit.yml` rerunning `required CI` of the head's last finished CI run. */
+const TITLE_RERUN = `run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$SHA" --limit 1 --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId')
+if [ -n "$run" ]; then
+  job=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "required CI") | .databaseId')
+  gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --job "$job"
+fi`;
+const TITLE_EDIT_IF =
+  "github.event.changes.title != null && github.event.pull_request.head.repo.full_name == github.repository";
 const TITLE_CHECK_IF = "always() && github.event_name == 'pull_request'";
 
 /** TST-092: the step of the macOS job reporting a run by hand as a commit status of its commit, the state in `STATE`. */
@@ -254,20 +267,46 @@ function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
   ) {
     problems.push("job required must fail unless every blocking job succeeded");
   }
-  // TST-131: the title must reach Bash as data, and the step must block the aggregate if validation fails.
+  // TST-132: an edit would cancel the running CI and start it over.
   const events = workflow.on?.pull_request?.types ?? [];
-  if (!TITLE_EVENTS.every((event) => events.includes(event))) {
-    problems.push(`${WORKFLOW} must run on opened, synchronized, reopened and edited pull requests`);
+  if (events.join() !== PULL_REQUEST_EVENTS.join()) {
+    problems.push(`${WORKFLOW} must run on opened, synchronized and reopened pull requests only, never on edits`);
   }
+  // TST-131: the title, as it is now, must reach Bash as data, and the step must block the aggregate if validation fails.
   if (
     title?.name !== TITLE_CHECK ||
     title.if !== TITLE_CHECK_IF ||
     title.shell !== "bash" ||
-    title.env?.PR_TITLE !== expression("github.event.pull_request.title") ||
-    !title.run?.trim() ||
+    title.env?.PR_TITLE !== undefined ||
+    title.env?.PR_URL !== expression("github.event.pull_request.url") ||
+    title.env.GH_TOKEN !== expression("github.token") ||
+    title.run?.trim().split("\n")[0] !== TITLE_READ ||
+    gate.permissions?.["pull-requests"] !== "read" ||
     !propagates(title)
   ) {
     problems.push("job required must check the pull request title without masking failure");
+  }
+}
+
+/** TST-132 */
+function checkTitleEdit({ titleEdit }: Inputs, problems: string[]) {
+  const triggers = Object.keys(titleEdit.on ?? {});
+  const types = titleEdit.on?.pull_request?.types ?? [];
+  const reruns = Object.values(titleEdit.jobs).some(
+    (job) =>
+      job.if === TITLE_EDIT_IF &&
+      job.permissions?.actions === "write" &&
+      (job.steps ?? []).some(
+        (step) =>
+          step.run?.trim() === TITLE_RERUN &&
+          step.env?.SHA === expression("github.event.pull_request.head.sha") &&
+          step.env.GH_TOKEN === expression("github.token"),
+      ),
+  );
+  if (triggers.join() !== "pull_request" || types.join() !== "edited" || !reruns) {
+    problems.push(
+      `${TITLE_EDIT} must rerun required CI of the head's last finished CI run when a pull request's title is edited, and only then`,
+    );
   }
 }
 
@@ -506,6 +545,7 @@ export function check(inputs: Inputs): string[] {
   checkDisk(inputs, problems);
   checkShellJob(inputs, problems);
   checkMacos(inputs, problems);
+  checkTitleEdit(inputs, problems);
   checkRelease(inputs, problems);
   return [...new Set(problems)];
 }
@@ -522,6 +562,7 @@ export async function read(just: string): Promise<Inputs> {
     ci: (await $`${just} --evaluate ci_recipes`.text()).trim().split(/\s+/),
     release: await yaml<Workflow>(RELEASE),
     macosLabel: await yaml<Workflow>(MACOS_LABEL),
+    titleEdit: await yaml<Workflow>(TITLE_EDIT),
     workflows: await Promise.all(paths.map((path) => yaml<Workflow>(path))),
   };
 }

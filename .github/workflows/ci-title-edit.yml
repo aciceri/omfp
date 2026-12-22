@@ -1,0 +1,33 @@
+# TST-131, TST-132: an edited pull request title is checked again by rerunning only the `required CI` job of the last
+# finished CI run of the pull request's head; that job reads the title as it is now, and keeps the other jobs' results.
+# ci.yml does not listen to `edited` itself: every edit of the description would cancel the running CI and start it
+# over (one concurrency group per pull request). A CI run still going needs nothing: its `required CI` job reads the
+# title when it gets there.
+name: CI on a title edit
+
+on:
+  pull_request:
+    types: [edited]
+
+permissions:
+  contents: read
+
+jobs:
+  recheck:
+    name: check the edited title again
+    # A fork's token cannot rerun jobs; its next push checks the title.
+    if: github.event.changes.title != null && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$SHA" --limit 1 --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId')
+          if [ -n "$run" ]; then
+            job=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "required CI") | .databaseId')
+            gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --job "$job"
+          fi

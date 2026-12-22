@@ -1,5 +1,8 @@
 // Run by `just check-workflow` from the repository root (`bun test ./.github`).
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type Action,
   check,
@@ -7,6 +10,7 @@ import {
   MACOS_LABEL,
   RELEASE,
   read,
+  TITLE_EDIT,
   WORKFLOW,
   type Workflow,
 } from "./check-workflow.ts";
@@ -25,6 +29,13 @@ function withMacosLabel(edit: (workflow: Workflow) => void): Inputs {
   const macosLabel = structuredClone(repository.macosLabel);
   edit(macosLabel);
   return { ...repository, macosLabel };
+}
+
+/** The repository's inputs with `ci-title-edit.yml` changed by `edit` (on a copy). */
+function withTitleEdit(edit: (workflow: Workflow) => void): Inputs {
+  const titleEdit = structuredClone(repository.titleEdit);
+  edit(titleEdit);
+  return { ...repository, titleEdit };
 }
 
 /** The repository's inputs with `release.yml` changed by `edit` (on a copy). */
@@ -63,6 +74,9 @@ describe("check-workflow", () => {
       (step) => step.name === "Check pull request title",
     )?.run;
     if (script === undefined) throw new Error("Missing pull request title check");
+    // The step reads the title with `gh api`: a stand-in prints the one under test.
+    const bin = mkdtempSync(join(tmpdir(), "omfp-gh-"));
+    writeFileSync(join(bin, "gh"), '#!/bin/sh\nprintf "%s\\n" "$FAKE_TITLE"\n', { mode: 0o755 });
     for (const [title, expected] of [
       ["feat: add a command", 0],
       ["fix(ci): preserve the build", 0],
@@ -81,25 +95,70 @@ describe("check-workflow", () => {
       ["", 1],
     ] as const) {
       const result = Bun.spawnSync(["bash", "-e", "-c", script], {
-        env: { ...process.env, PR_TITLE: title },
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          FAKE_TITLE: title,
+          PR_URL: "https://example.test/pr",
+        },
       });
       expect(result.exitCode, JSON.stringify(title)).toBe(expected);
       if (expected !== 0) expect(result.stdout.toString()).toContain("::error::");
     }
+    rmSync(bin, { recursive: true, force: true });
+  });
+
+  // spec: TST-132
+  test("an edit never runs CI; a title edit reruns only required CI, which reads the current title", () => {
+    const onEdits = withWorkflow((workflow) => {
+      workflow.on = {
+        ...workflow.on,
+        pull_request: {
+          types: ["opened", "synchronize", "reopened", "edited"],
+        },
+      };
+    });
+    expect(check(onEdits)).toContain(
+      `${WORKFLOW} must run on opened, synchronized and reopened pull requests only, never on edits`,
+    );
+    const rerun = `${TITLE_EDIT} must rerun required CI of the head's last finished CI run when a pull request's title is edited, and only then`;
+    for (const change of [
+      (workflow: Workflow) => {
+        workflow.on = { pull_request: { types: ["edited", "synchronize"] } };
+      },
+      (workflow: Workflow) => {
+        for (const found of Object.values(workflow.jobs)) delete found.if;
+      },
+      (workflow: Workflow) => {
+        for (const found of Object.values(workflow.jobs)) delete found.permissions;
+      },
+      (workflow: Workflow) => {
+        for (const step of Object.values(workflow.jobs).flatMap((found) => found.steps ?? [])) step.run = "true";
+      },
+    ]) {
+      expect(check(withTitleEdit(change))).toContain(rerun);
+    }
   });
 
   // spec: TST-131
-  test("editing a title retriggers CI, and the required gate cannot skip or mask the check", () => {
-    const missingEdit = withWorkflow((workflow) => {
-      workflow.on = { ...workflow.on, pull_request: { types: ["opened", "synchronize", "reopened"] } };
-    });
-    expect(check(missingEdit)).toContain(
-      `${WORKFLOW} must run on opened, synchronized, reopened and edited pull requests`,
-    );
-
-    for (const change of [{ if: "false" }, { "continue-on-error": true }, { env: { PR_TITLE: "feat: fake title" } }]) {
+  test("the required gate cannot skip or mask the title check, nor take the event's stale title", () => {
+    for (const change of [
+      { if: "false" },
+      { "continue-on-error": true },
+      { env: { PR_TITLE: "feat: fake title" } },
+      {
+        env: {
+          GH_TOKEN: "${{ github.token }}",
+          PR_URL: "${{ github.event.pull_request.url }}",
+          PR_TITLE: "${{ github.event.pull_request.title }}",
+        },
+      },
+      { run: "PR_TITLE=feat\ntrue" },
+    ]) {
       const weakened = withWorkflow((workflow) => {
-        const step = job(workflow, "required").steps?.find((candidate) => candidate.name === "Check pull request title");
+        const step = job(workflow, "required").steps?.find(
+          (candidate) => candidate.name === "Check pull request title",
+        );
         Object.assign(step ?? {}, change);
       });
       expect(check(weakened)).toContain("job required must check the pull request title without masking failure");

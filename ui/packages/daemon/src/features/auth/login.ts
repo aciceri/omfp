@@ -3,7 +3,8 @@
  * daemon and stores the credential in omfp's `auth.json`. The flow reaches one window as `login_*` window requests —
  * the page to open (`login_url`), progress (`login_progress`), text to paste (`login_input`, answered with
  * `windows.answer`, retired by `login_input_closed` if the callback wins, PRT-627) — and every window sees it on
- * the `index` topic's `login`, including the provider's sign-in notice (PRT-629). One login runs at a time: a new
+ * the `index` topic's `login`, including the provider's sign-in notice (PRT-629). A choice with a default takes it
+ * without asking (DMN-1711). One login runs at a time: a new
  * `auth.login`, `auth.login_cancel`, closing the window that shows it or the daemon stopping cancel it, and the cancelled
  * call fails with `conflict`.
  */
@@ -152,6 +153,8 @@ export class Logins {
         }
       },
       prompt: async (prompt: AuthPrompt) => {
+        // The flow's recommended choice (a browser sign-in over a device code) is taken without asking (DMN-1711).
+        if (prompt.type === "select" && prompt.default !== undefined) return prompt.default;
         const message =
           prompt.type === "select"
             ? `${prompt.message} (${prompt.options.map((option) => `${option.id}: ${option.label}`).join(", ")})`

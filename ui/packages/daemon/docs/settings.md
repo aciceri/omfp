@@ -8,7 +8,7 @@ ctx.settings({
   ui: { theme: "nord", skin: "boring", density: "compact" },   // the user's init file only
   daemon: { deleteArchivedAfter: "30d" },                       // the user's init file only
   threads: { autoResume: true },                                // the user's init file only
-  agents: { model: "anthropic/claude-opus-5-5", maxDepth: 3, retry: { maxRetries: 5 } }, // per workspace
+  agents: { model: "anthropic/claude-opus-5-6", maxDepth: 3, retry: { maxRetries: 5 } }, // per workspace
 });
 ```
 

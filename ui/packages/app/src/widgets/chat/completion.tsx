@@ -140,8 +140,8 @@ export function useCompletions({
 }
 
 /**
- * Picks the workspace-relative `path` for `mention` (UI-732): the text area gets the completed text and the caret after
- * the inserted `@path ` first, so React, finding the same value, leaves the caret there. Returns the new text and caret.
+ * Picks the workspace-relative `path` for `mention` (UI-1711): the text area gets the completed text and the caret after
+ * the inserted path first, so React, finding the same value, leaves the caret there. Returns the new text and caret.
  */
 function insertFile(
   input: HTMLTextAreaElement | null,

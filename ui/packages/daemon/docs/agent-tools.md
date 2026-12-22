@@ -158,7 +158,7 @@ or background jobs get no "continue working" reminder. Call `task_wait` only whe
 ## Codemode discovery
 
 In a `codemode` script, `return await api("omfp_call")` shows the tool's signature without running the tool.
-See [Pi's discovery syntax](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/codemode.md#find-tools).
+See [Pi's discovery syntax](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/codemode.md#find-tools).
 
 A script can start while MCP servers are connecting. A call or lookup that names a pending server waits for that
 server's tools, including with the default `direct` exposure. Unrelated calls and lookups do not wait. Pi extensions

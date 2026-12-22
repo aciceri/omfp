@@ -13,6 +13,7 @@ import type { DaemonOptions } from "../../src/index.ts";
 import { imageKey } from "../../src/kernel/thread-images.ts";
 import { captureLiveProcess, isSameLiveProcess, processesStillLive } from "../fixtures/process-identity.ts";
 import { type TestDaemon, until } from "../kernel/support.ts";
+import { appeared } from "./appeared.ts";
 import { SLOW_SUMMARY } from "./faux-ops.ts";
 import { cleanup, client, started, workspaceIds } from "./support.ts";
 
@@ -510,6 +511,50 @@ test("a first message names the thread, then a generated title replaces the plac
   await until(user, "its answer", (model) => model.thread(set.id)?.state.transcript.length === 2);
   expect(user.model.index.threads.get(set.id)).toMatchObject({ title: "Mine", titleSource: "set" });
 });
+
+// spec: DMN-1710
+test("stopping the daemon waits for the model runtime's credential writes before the host goes", async () => {
+  const { daemon, user, workspaceId } = await setup(undefined, {
+    threadHost: new URL("./disposing-host.ts", import.meta.url),
+  });
+  await answered(user, workspaceId, "hello");
+  const agentDir = join(daemon.dataDir, "pi-agent");
+  user.close();
+  let stopped = false;
+  const stopping = daemon.stop().then(() => {
+    stopped = true;
+  });
+  await appeared(agentDir, "disposing");
+  expect([stopped, existsSync(join(agentDir, "disposed"))]).toEqual([false, false]);
+  writeFileSync(join(agentDir, "release"), "");
+  await stopping;
+  expect(existsSync(join(agentDir, "disposed"))).toBe(true);
+});
+
+// spec: DMN-1710
+test.each(["thread.stop", "threads.delete"] as const)(
+  "after %s, a daemon stop waits for the thread host's drain, held by a credential write, up to drainMs",
+  async (method) => {
+    const DRAIN_MS = 1_500;
+    const { daemon, user, workspaceId } = await setup(undefined, {
+      threadHost: new URL("./disposing-host.ts", import.meta.url),
+      timing: { ...REAL.timing, deadlineMs: 10_000, drainMs: DRAIN_MS },
+    });
+    const thread = await answered(user, workspaceId, "hello");
+    const agentDir = join(daemon.dataDir, "pi-agent");
+    const draining = performance.now();
+    await user.call(method, { threadId: thread.id });
+    await appeared(agentDir, "disposing");
+    user.close();
+    // The write is never released: only the drain's deadline ends the worker, and the daemon stop waits for it.
+    await daemon.stop();
+    // drainMs, not the 10 s call deadline, ends the drain.
+    const took = performance.now() - draining;
+    expect(took).toBeGreaterThanOrEqual(DRAIN_MS - 50);
+    expect(took).toBeLessThan(10_000);
+    expect(existsSync(join(agentDir, "disposed"))).toBe(false);
+  },
+);
 
 // spec: DMN-1071
 // spec: DMN-371

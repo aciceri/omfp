@@ -45,7 +45,17 @@ const SOCKET_BACKPRESSURE_BYTES = 2 ** 31 - 1;
 /** Connections that may wait for their `system.hello` at once; further upgrades get `503` (PRT-001). */
 const UNAUTHENTICATED_CONNECTIONS = 64;
 
-const DEFAULT_TIMING: HostTiming = { deadlineMs: 10_000, heartbeatMs: 2_000, maxRestarts: 3, restartWindowMs: 60_000 };
+/** Longer than pi-ai's 15 s for an OAuth refresh already started, which a thread host's drain waits for (DMN-1710). */
+export const DRAIN_MS = 20_000;
+/** How long a graceful stop may take before the process exits anyway: past a thread host's drain (DMN-1713). */
+export const STOP_GRACE_MS = 25_000;
+const DEFAULT_TIMING: HostTiming = {
+  deadlineMs: 10_000,
+  drainMs: DRAIN_MS,
+  heartbeatMs: 2_000,
+  maxRestarts: 3,
+  restartWindowMs: 60_000,
+};
 
 /** How to run a daemon. */
 export interface DaemonOptions {
@@ -151,7 +161,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
       workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
       userHost: options.userHost ?? new URL("../hosts/user.ts", import.meta.url),
-      timing: { ...DEFAULT_TIMING, ...options.timing },
+      timing: {
+        ...DEFAULT_TIMING,
+        ...options.timing,
+        // A caller's own deadline (a test's) bounds its drains too, unless it names a drain.
+        drainMs: options.timing?.drainMs ?? options.timing?.deadlineMs ?? DRAIN_MS,
+      },
       log: options.log ?? (() => {}),
     });
     kernel.install([...FEATURES, ...(options.features ?? [])]);

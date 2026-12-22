@@ -88,9 +88,16 @@ export class TelemetryHub {
     void flushed.finally(() => this.#flushing.delete(flushed));
   }
 
-  /** Asks every host to export what it holds and waits for the stopping hosts' last exports, {@link FLUSH_MS} at most. */
+  /**
+   * Asks every host to export what it holds and waits for the stopping hosts' last exports, {@link FLUSH_MS} at most.
+   * Without telemetry it still waits for the stopping hosts to be gone: a thread host stopped before the daemon (a
+   * stop, restart, move or delete) may still be saving a credential (DMN-1710).
+   */
   async flushHosts(): Promise<void> {
-    if (this.#config === undefined) return;
+    if (this.#config === undefined) {
+      await Promise.all(this.#flushing);
+      return;
+    }
     // A host that cannot answer in time is going away: what it holds is lost either way, the others still flush.
     await Promise.all([
       ...[...this.#hosts.keys()].map((endpoint) => endpoint.call(FLUSH_METHOD, null, FLUSH_MS).catch(() => {})),

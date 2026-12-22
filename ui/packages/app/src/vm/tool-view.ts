@@ -516,6 +516,22 @@ function plural(count: number, one: string, many: string): string {
  * 0), `ended` whether the call ended (succeeded or failed), `preview` omp's latest `tool_stream_update` of a call not
  * ended (an `edit`'s diff preview, UI-055).
  */
+/**
+ * The file pi's `edit` changed, from its patch's `+++` header: the spelling it found (UI-050), which may differ from
+ * the path the model gave (`a'b.txt` for `a’b.txt`, Unicode spaces).
+ */
+function patchPath(patch: unknown): string | undefined {
+  if (typeof patch !== "string") return undefined;
+  const header = /^\+\+\+ (.+)$/m.exec(patch)?.[1];
+  if (header === undefined || !header.startsWith("file://")) return header;
+  // pi names a `file:` URL's file by a URL too: the card opens its path.
+  try {
+    return decodeURIComponent(new URL(header).pathname);
+  } catch {
+    return undefined;
+  }
+}
+
 export function toolView(
   name: string,
   args: unknown,
@@ -581,7 +597,12 @@ export function toolView(
     case "edit": {
       const edit = str(input.input);
       const files = editPreview(preview);
-      const path = str(input.path) ?? editPath(edit) ?? files[0]?.path;
+      const given = str(input.path);
+      // A `local://` path reaches pi resolved: the card keeps the URI the model wrote. A name with a tab or a line
+      // break cannot be told from the patch's header: the card keeps it as given too.
+      const found =
+        given?.startsWith("local://") || /[\t\n\r]/.test(given ?? "") ? undefined : patchPath(details.patch);
+      const path = found ?? given ?? editPath(edit) ?? files[0]?.path;
       const diff = str(details.diff);
       return {
         kind: "edit",

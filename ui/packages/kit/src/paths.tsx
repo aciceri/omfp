@@ -72,6 +72,39 @@ export function linkReference(href: string | undefined): PathReference | undefin
 }
 
 /**
+ * The path of a Markdown link to an absolute file, as pi writes links to files (UI-1712): `/home/u/a.md#L3`, or a
+ * `file:` URL of this machine (`file:///home/u/a.md`); never a protocol-relative URL or a folder.
+ */
+export function absoluteLinkReference(href: string | undefined): PathReference | undefined {
+  let target = href ?? "";
+  if (/^file:/i.test(target)) {
+    let url: URL;
+    try {
+      url = new URL(target);
+    } catch {
+      return undefined;
+    }
+    if (url.host !== "" && url.host !== "localhost") {
+      return undefined;
+    }
+    target = url.pathname + url.hash;
+  }
+  if (!target.startsWith("/") || target.startsWith("//")) {
+    return undefined;
+  }
+  const [path = "", fragment] = target.split("#", 2);
+  const line = /^L(\d+)/.exec(fragment ?? "")?.[1];
+  let decoded: string;
+  try {
+    // Its fragment split off, every escape is the name's: `report%23final.md` is `report#final.md`.
+    decoded = decodeURIComponent(path);
+  } catch {
+    return undefined;
+  }
+  return namesFile(decoded) ? { path: decoded, line: line === undefined ? undefined : Number(line) } : undefined;
+}
+
+/**
  * `target`, a path relative to the folder `base` (a Markdown file's folder, `""` for the root), as one path: empty and
  * `.` segments dropped, `..` folding the segment before it (kept when there is none, past the root).
  */

@@ -1,4 +1,12 @@
-import { type ComponentProps, type ComponentType, type HTMLAttributes, type ReactNode, useMemo } from "react";
+import {
+  type ComponentProps,
+  type ComponentType,
+  createContext,
+  type HTMLAttributes,
+  type ReactNode,
+  useContext,
+  useMemo,
+} from "react";
 import ReactMarkdown, {
   type Components,
   defaultUrlTransform,
@@ -12,6 +20,7 @@ import { remarkMath } from "./math/syntax.ts";
 import { MathFormula } from "./math.tsx";
 import { MermaidDiagram } from "./mermaid.tsx";
 import {
+  absoluteLinkReference,
   absoluteSource,
   linkReference,
   type OpenPath,
@@ -88,16 +97,25 @@ function FencedBlock({ node, className, ...props }: ComponentProps<"pre"> & Extr
   return <pre {...props} className={cx("omfp-code omfp-code--block", className)} data-lang={fence} />;
 }
 
-/** Links open in a new tab without leaking the referrer, a thread link (UI-045) is its text; fenced code with a
+/**
+ * What a browser tab opens: a web or mail address. Other link targets lead nowhere there (a path without
+ * `onOpenPath`, a scheme the URL filter emptied: `local://`, `pr://`, `file:`), so they show as text (UI-1712).
+ */
+const OPENABLE = /^(?:https?|mailto):/i;
+
+/** Links open in a new tab without leaking the referrer, other links are their text (UI-1712), a thread link (UI-045)
+ * is its text; fenced code with a
  * language is highlighted (UI-090), a closed `mermaid` fence drawn (UI-981); math is typeset (UI-850); a table sits in a
  * region that scrolls sideways when it is wider than the text (UI-369), focusable so the keyboard can scroll it;
  * everything else keeps react-markdown's elements. */
 const COMPONENTS = {
   a: ({ node: _node, ...props }) =>
-    threadLinkId(props.href) === undefined ? (
+    threadLinkId(props.href) !== undefined ? (
+      <span data-testid="thread-link-text">{props.children}</span>
+    ) : OPENABLE.test(props.href ?? "") ? (
       <a {...props} target="_blank" rel="noreferrer" />
     ) : (
-      <span data-testid="thread-link-text">{props.children}</span>
+      <span data-testid="link-text">{props.children}</span>
     ),
   pre: FencedBlock,
   table: ({ node: _node, ...props }) => (
@@ -128,6 +146,9 @@ const COMPONENTS = {
  * tag name), so a layer can render the one it wraps. */
 type MarkdownComponents = typeof COMPONENTS;
 
+/** Inside a Markdown link's text: inline code there is not a path link of its own (UI-1712). */
+const InLink = createContext(false);
+
 /** {@link COMPONENTS} where file paths open with `onOpen` (UI-116): inline code that reads as a path, and links to a
  * relative path (resolved against `linkBase` when given, UI-561). A fenced block's text ends with a line break, so it
  * never counts as inline code. */
@@ -137,23 +158,32 @@ function withPaths(onOpen: OpenPath, linkBase: string | undefined): MarkdownComp
     ...COMPONENTS,
     a: (props) => {
       const target = linkReference(props.href);
+      // An absolute path is the machine's in a reply; a Markdown file's own `/` links mean something else (UI-1712).
+      const absolute = linkBase === undefined ? absoluteLinkReference(props.href) : undefined;
       const reference =
-        target === undefined || linkBase === undefined
-          ? target
-          : { path: resolvePath(linkBase, target.path), line: target.line };
-      if (reference === undefined) {
-        return <Link {...props} />;
-      }
+        target === undefined
+          ? absolute
+          : linkBase === undefined
+            ? target
+            : { path: resolvePath(linkBase, target.path), line: target.line };
+      // A path in the link's text is the link's, never a control of its own inside it.
       return (
-        <PathLink reference={reference} onOpen={onOpen}>
-          {props.children}
-        </PathLink>
+        <InLink.Provider value={true}>
+          {reference === undefined ? (
+            <Link {...props} />
+          ) : (
+            <PathLink reference={reference} onOpen={onOpen}>
+              {props.children}
+            </PathLink>
+          )}
+        </InLink.Provider>
       );
     },
     code: (props) => {
       const { children, className } = props;
+      const inLink = useContext(InLink);
       const reference =
-        typeof children === "string" && !children.includes("\n") && className === undefined
+        !inLink && typeof children === "string" && !children.includes("\n") && className === undefined
           ? pathReference(children)
           : undefined;
       if (reference === undefined) {
@@ -194,9 +224,11 @@ function withThreads(
       }
       const text = plainText(props.children);
       return (
-        <ThreadLink threadId={threadId} bare={text === threadId || text === props.href}>
-          {props.children}
-        </ThreadLink>
+        <InLink.Provider value={true}>
+          <ThreadLink threadId={threadId} bare={text === threadId || text === props.href}>
+            {props.children}
+          </ThreadLink>
+        </InLink.Provider>
       );
     },
   };
@@ -212,9 +244,10 @@ function plainText(children: ReactNode): string | undefined {
     : undefined;
 }
 
-/** react-markdown's URL filter (no `javascript:` links, UI-040), keeping the links to a thread (UI-045). */
+/** react-markdown's URL filter (no `javascript:` links, UI-040), keeping the links to a thread (UI-045) and `file:`
+ * links, which open as paths or show as text (UI-1712). */
 const urlTransform: UrlTransform = (url, key) =>
-  key === "href" && threadLinkId(url) !== undefined ? url : defaultUrlTransform(url);
+  key === "href" && (threadLinkId(url) !== undefined || /^file:/i.test(url)) ? url : defaultUrlTransform(url);
 
 /** A Markdown image whose source is a file path (UI-562, UI-572). */
 export interface MarkdownImageProps {

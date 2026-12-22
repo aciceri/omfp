@@ -5,7 +5,7 @@
  */
 
 import { constants } from "node:fs";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, lstat, readFile, writeFile } from "node:fs/promises";
 import {
   createEditToolDefinition,
   type EditToolDetails,
@@ -57,6 +57,10 @@ function editPreview(buffer: Buffer, { path, edits }: EditToolInput, tools: Prev
   }
 }
 
+/** What `accessErrorText` of pi's edit shows for an entry that names nothing it can open (a dangling link), without the
+ * `ENOENT` code that would send pi to the path's other spellings. */
+const DANGLING = { toString: () => "Error code: ENOENT" };
+
 export function previewingEdit(cwd: string) {
   // pi inherits the native result renderer for a built-in override that omits it (docs/extensions.md). The normal
   // result retains pi's exact details; only the partial carries our own details.
@@ -69,7 +73,16 @@ export function previewingEdit(cwd: string) {
       // The read callback runs inside that queue after the native access check. Give pi the untouched buffer.
       const native = createEditToolDefinition(cwd, {
         operations: {
-          access: (path) => access(path, constants.R_OK | constants.W_OK),
+          // pi tries a path's other spellings when `access` rejects with ENOENT. As its own `lstat` probe, answer that
+          // only when nothing is there: a dangling link named as written fails, with the text pi's own edit gives,
+          // instead of editing another file. Other failures keep their code (`Error code: EACCES`).
+          async access(path) {
+            await lstat(path);
+            await access(path, constants.R_OK | constants.W_OK).catch((error: unknown) => {
+              if (error instanceof Error && "code" in error && error.code === "ENOENT") throw DANGLING;
+              throw error;
+            });
+          },
           async readFile(path) {
             const buffer = await readFile(path);
             if (!signal?.aborted) {

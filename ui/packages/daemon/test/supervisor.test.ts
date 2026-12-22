@@ -201,6 +201,21 @@ test("a stopped host drains before its worker goes; nothing it sends meanwhile r
   expect(late).toEqual([]);
 });
 
+// spec: DMN-1710
+test("a draining host's calls to the kernel, waiting or new, fail at once instead of holding the drain", async () => {
+  // The kernel never answers: the host's first call is still waiting when its drain starts.
+  const host = new Host(spec({ deadlineMs: 5_000 }), {
+    attach: (endpoint) => endpoint.handle("test.never", () => new Promise(() => {})),
+  });
+  hosts.push(host);
+  await host.start();
+  await host.call("drainAsksKernel", null);
+  const stopping = performance.now();
+  await host.stop();
+  // Its drain ended on its own, well before the 5 s deadline would have ended it.
+  expect(performance.now() - stopping).toBeLessThan(2_500);
+});
+
 test("a host started again while its previous worker drains starts once that worker is gone", async () => {
   const host = new Host(spec({ deadlineMs: 5_000 }), { attach: () => {} });
   hosts.push(host);

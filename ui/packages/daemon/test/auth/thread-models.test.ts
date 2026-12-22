@@ -95,10 +95,10 @@ test("a model needs a credential; a credential written while the session runs ma
     JSON.stringify({ anthropic: { type: "api_key", key: "sk-test" } }),
   );
   const state = (await kernel.call(ModelHostMethods.set, choice)) as ModelChoiceState;
-  expect(state.model).toEqual({ id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "anthropic" });
-  expect(session.model?.id).toBe("claude-opus-5-5");
+  expect(state.model).toEqual({ id: "claude-opus-5-6", name: "Claude Opus 5.6", provider: "anthropic" });
+  expect(session.model?.id).toBe("claude-opus-5-6");
   const after = (await kernel.call(ModelHostMethods.list, null)) as { models: { id: string }[] };
-  expect(after.models.map(({ id }) => id)).toContain("claude-opus-5-5");
+  expect(after.models.map(({ id }) => id)).toContain("claude-opus-5-6");
   session.dispose();
 });
 

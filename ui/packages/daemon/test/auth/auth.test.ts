@@ -17,12 +17,24 @@ const notice = {
 };
 
 /** What the fake flow did, with optional notice and simulated browser callback. */
-let flow: { code?: string; showNotice?: boolean; browser?: { callback: AbortController; exchanged: Promise<void> } } =
-  {};
+let flow: {
+  code?: string;
+  method?: string;
+  choose?: boolean;
+  showNotice?: boolean;
+  browser?: { callback: AbortController; exchanged: Promise<void> };
+} = {};
 
 const oauth: OAuthAuth = {
   name: "Fake (OAuth)",
   async login(interaction) {
+    if (flow.choose) {
+      const options = [
+        { id: "browser", label: "Browser" },
+        { id: "device-code", label: "Device code" },
+      ];
+      flow.method = await interaction.prompt({ type: "select", message: "Sign in with", options, default: "browser" });
+    }
     if (flow.showNotice) interaction.notify({ type: "info", ...notice });
     interaction.notify({ type: "auth_url", url: "https://fake.test/authorize", instructions: "Sign in" });
     interaction.notify({ type: "progress", message: "Waiting for the code" });
@@ -174,6 +186,21 @@ test("a login runs its flow in the calling window and stores the credential in o
     remainingSource: null,
   });
   expect(JSON.parse(readFileSync(authFile(), "utf8"))).not.toHaveProperty(PROVIDER);
+});
+
+// spec: DMN-1711
+test("a login's choice with a default takes it without asking the window", async () => {
+  flow.choose = true;
+  const login = socket.request("auth.login", { providerId: PROVIDER });
+  const input = await socket.next(
+    "the login input",
+    (frame) => frame.type === "window_request" && frame.request.kind === "login_input",
+  );
+  expect(input).toMatchObject({ request: { message: "Paste the code" } });
+  const requestId = input.type === "window_request" ? input.id : "";
+  resultOf(await socket.request("windows.answer", { requestId, answer: { kind: "login_input", value: "7" } }));
+  resultOf(await login);
+  expect(flow.method).toBe("browser");
 });
 
 // spec: PRT-629

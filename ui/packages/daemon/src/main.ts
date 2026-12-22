@@ -20,20 +20,20 @@
  * It sets `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR=<data>/pi-agent` before any host starts (pi reads them where no
  * `agentDir` is passed; every host gets them, DMN-1274), starts the daemon, prints `ws://<host>:<port>/api/ws <token>`
  * on one line of stdout and the UI's URL with `#token=` on stderr, and
- * serves until SIGINT or SIGTERM. Without `--model` or `--faux`, new threads use `anthropic/claude-opus-5-5`.
+ * serves until SIGINT or SIGTERM. Without `--model` or `--faux`, new threads use `anthropic/claude-opus-5-6`.
  * `--allowed-origin` lets pages of that exact origin open a WebSocket besides the daemon's own; `--thread-host` and
  * `--workspace-host` replace the hosts' modules (tests run fakes); `--idle-timeout` is how long a thread's host that
  * nobody watches and has nothing to do keeps running (DMN-034; default 15, `0` never stops one).
  *
  * The first SIGINT or SIGTERM stops the daemon gracefully (DMN-1120, DMN-1071: no new connections, interrupted turns
- * marked, hosts stopped, store closed) and exits 0; a second signal, or a stop still running after 10 s, exits at once.
+ * marked, hosts stopped, store closed) and exits 0; a second signal, or a stop still running after 25 s, exits at once.
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { ModelChoice } from "./contracts.ts";
-import { startDaemon } from "./kernel/daemon.ts";
+import { STOP_GRACE_MS, startDaemon } from "./kernel/daemon.ts";
 import { secret } from "./kernel/ids.ts";
 import { writeStarterInit } from "./kernel/starter.ts";
 import { DEFAULT_MODEL } from "./pi/models.ts";
@@ -44,9 +44,6 @@ const USAGE =
   "[--workspace <dir>]… [--allowed-origin <origin>]… [--user-init <file>] [--token <token>] " +
   "[--model <provider/id> | --faux <module>] " +
   "[--thread-host <module>] [--workspace-host <module>] [--idle-timeout <minutes>]";
-
-/** How long a graceful stop may take before the process exits anyway (DMN-1122). */
-const STOP_GRACE_MS = 10_000;
 
 function fail(message: string): never {
   process.stderr.write(`${message}\n${USAGE}\n`);

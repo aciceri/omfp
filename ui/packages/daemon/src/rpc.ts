@@ -82,6 +82,7 @@ export class Endpoint {
   private readonly handlers = new Map<string, Handler>();
   private readonly notices = new Map<string, NoticeHandler>();
   private closed: RpcError | undefined;
+  private refused: RpcError | undefined;
 
   constructor(private readonly port: Port) {}
 
@@ -97,7 +98,8 @@ export class Endpoint {
 
   /** Calls the other side's `method`; rejects with `DEADLINE` after `deadlineMs` when given. */
   call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
-    if (this.closed) return Promise.reject(new RpcFailure(this.closed.code, this.closed.message));
+    const refused = this.closed ?? this.refused;
+    if (refused) return Promise.reject(new RpcFailure(refused.code, refused.message));
     if (UNTRACED.has(method)) return this.send(method, params, deadlineMs, undefined);
     const span = tracer().startSpan(method, { kind: SpanKind.CLIENT, attributes: rpcAttributes(method) });
     const sent = this.send(method, params, deadlineMs, carrier(trace.setSpan(context.active(), span)));
@@ -159,6 +161,12 @@ export class Endpoint {
   /** Fails every pending call with `error` and refuses later ones. */
   close(error: RpcError = { code: CLOSED, message: "the other side is gone" }): void {
     this.closed = error;
+    this.refuseCalls(error);
+  }
+
+  /** Fails every pending call and every later one with `error`; notices and answers still go out. */
+  refuseCalls(error: RpcError): void {
+    this.refused = error;
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer);
       pending.reject(new RpcFailure(error.code, error.message));

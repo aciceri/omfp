@@ -97,11 +97,13 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   });
   // A stopped thread (stop, archive, delete, restart) ends its commands first: their processes outlive the worker.
   // A turn the stop cuts then ends, interrupted, so the drain's last export has it. Voice logs already received
-  // by this worker can now append to the settled session before it goes.
+  // by this worker can now append to the settled session before it goes. Disposing the model runtime waits for an
+  // OAuth refresh in progress to save its rotated token, which terminating the worker would otherwise lose.
   onDrain(endpoint, async () => {
     session.abortBash();
     await session.abort();
     await voiceLogs;
+    await session.modelRuntime.dispose();
     telemetry.interrupt();
   });
   return ready;

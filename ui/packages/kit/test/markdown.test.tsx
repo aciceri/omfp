@@ -153,6 +153,13 @@ describe("thread links", () => {
     expect(screen.getAllByTestId("path-link").map((link) => link.dataset.omfpPath)).toEqual(["docs/notes.md"]);
   });
 
+  // spec: UI-045, UI-1712
+  test("inline code in a thread link's text is the link's, never a path control of its own", () => {
+    render(<Markdown threadLink={ThreadProbe} onOpenPath={() => {}} text="[`src/a.ts`](omfp://thread/01CODE)" />);
+    expect(screen.getByTestId("thread-probe").textContent).toBe("src/a.ts");
+    expect(screen.queryByTestId("path-link")).toBeNull();
+  });
+
   // spec: UI-046
   test("without threadLink, a link to a thread is its text, never a dead link", () => {
     const root = renderMarkdown("Done in [the fix](omfp://thread/01FIX).");

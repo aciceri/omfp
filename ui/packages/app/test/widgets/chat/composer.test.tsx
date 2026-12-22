@@ -293,8 +293,8 @@ describe("composer", () => {
     expect(input().value).toBe("hello");
   });
 
-  // spec: UI-732
-  test("`@` asks find_file fuzzily once typing pauses; Tab inserts the workspace-relative `@path `", async () => {
+  // spec: UI-732, UI-1711
+  test("`@` asks find_file fuzzily once typing pauses; Tab inserts the workspace-relative path", async () => {
     const clock = new ManualClock(1_000);
     const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
     await userEvent.click(input());
@@ -311,11 +311,11 @@ describe("composer", () => {
         .map((item) => item.textContent),
     ).toEqual(["@src/main.rs", "@docs/manual.md"]);
     await userEvent.keyboard("{Tab}");
-    expect(input().value).toBe("look at @src/main.rs ");
+    expect(input().value).toBe("look at src/main.rs ");
     expect(screen.queryByTestId("file-suggestions")).toBeNull();
     await userEvent.keyboard("please{Enter}");
     expect(client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
-      { threadId: THREAD, text: "look at @src/main.rs please" },
+      { threadId: THREAD, text: "look at src/main.rs please" },
     ]);
   });
 
@@ -350,7 +350,7 @@ describe("composer", () => {
     expect(input().value).toBe("@sma");
   });
 
-  // spec: UI-732, UI-060
+  // spec: UI-732, UI-060, UI-1711
   test("`/` commands keep their menu, `@` inside a word asks for nothing, `@` after a command's space completes files", async () => {
     const clock = new ManualClock(1_000);
     const { client } = renderThread(<ComposerWidget />, withCommands(), clock);
@@ -370,7 +370,7 @@ describe("composer", () => {
     expect(within(menu).getAllByTestId("file-suggestion")[0]?.textContent).toBe("@README.md");
     expect(screen.queryByTestId("slash-suggestions")).toBeNull();
     await userEvent.keyboard("{Tab}");
-    expect(input().value).toBe("/security mail me@exa @README.md ");
+    expect(input().value).toBe("/security mail me@exa README.md ");
   });
   // spec: UI-1274
   test("active work is named and timed above the composer, with the one Abort action", async () => {

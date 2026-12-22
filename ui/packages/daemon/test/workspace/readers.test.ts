@@ -204,6 +204,7 @@ describe("the thread host's choice of reader", () => {
   writeFileSync(join(root, "b.ZIP"), "");
   writeFileSync(join(root, "c.zip"), "");
   writeFileSync(join(root, "c.zip:odd"), "");
+  writeFileSync(join(root, "@scoped.zip"), "");
   writeFileSync(join(local, "kept.zip"), "");
   mkdirSync(join(root, "dir.zip"));
   const READERS: DeclaredReader[] = [
@@ -215,11 +216,13 @@ describe("the thread host's choice of reader", () => {
   // spec: DMN-1242
   test("a path is a file with a declared extension, then what follows its colon", () => {
     expect(readers.match("a.tar.gz", root, local)).toEqual({ reader: "archive", path: join(root, "a.tar.gz") });
-    expect(readers.match("@b.ZIP:x:y", root, local)).toEqual({
+    expect(readers.match("b.ZIP:x:y", root, local)).toEqual({
       reader: "archive",
       path: join(root, "b.ZIP"),
       selector: "x:y",
     });
+    // A leading `@` is part of the name, as in pi's own `read`.
+    expect(readers.match("@scoped.zip", root, local)).toEqual({ reader: "archive", path: join(root, "@scoped.zip") });
     expect(readers.match(`${join(root, "b.ZIP")}:`, "/", local)).toEqual({
       reader: "archive",
       path: join(root, "b.ZIP"),

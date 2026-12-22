@@ -175,6 +175,7 @@ export { MermaidDiagram, type MermaidDiagramProps } from "./mermaid.tsx";
 export { type MotionLevel, motionLevel, useMotionLevel } from "./motion.ts";
 export { type PathCompletion, PathField, type PathFieldProps } from "./path-field.tsx";
 export {
+  absoluteLinkReference,
   linkReference,
   type OpenPath,
   PathLink,

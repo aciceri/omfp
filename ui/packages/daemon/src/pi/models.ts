@@ -12,7 +12,7 @@ import type { AvailableModel } from "@omfp/protocol";
 import type { DeclaredModelProvider } from "../contracts.ts";
 
 /** The model of a new thread when the daemon is started without `--model` (D-35). */
-export const DEFAULT_MODEL = { provider: "anthropic", id: "claude-opus-5-5" } as const;
+export const DEFAULT_MODEL = { provider: "anthropic", id: "claude-opus-5-6" } as const;
 
 // Pi's agent state requires a model. A blocked session must not leave a routable default there, even if a
 // sender bypasses the RPC guards (DMN-1693, DMN-1707, DMN-1701). Accept every thinking level so Pi's bootstrap

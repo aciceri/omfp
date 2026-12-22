@@ -217,6 +217,8 @@
               pkgs.dbus
               # The AppImage's squashfs (`just package-appimage`)
               pkgs.squashfsTools
+              # pgrep, which the release's install.sh asks on macOS, run for real by its tests on Linux
+              pkgs.procps
             ];
 
             env = {

@@ -20,10 +20,8 @@
  * - TST-076: the `dev-shell` job runs no recipe and every other Linux recipe job needs it.
  * - TST-118: one aggregate `required CI` job waits for every job of `just ci`, the mutation gate's shards included, even
  *   after failures or skips.
- * - TST-131: that aggregate also validates the squash commit's default subject (the pull request title), read from the
- *   API as it is now, without requiring a title on pushes or manual runs.
- * - TST-132: `ci.yml` does not run on pull request edits; `ci-title-edit.yml` reruns only `required CI` of the pull
- *   request's last CI run on its head, once that run finished, when a title of this repository's pull request is edited.
+ * - TST-132: `pr-title.yml`, whose one job is the `PR title` check, validates the squash commit's default subject (the
+ *   pull request title) on pull requests opened, pushed to, reopened and edited; `ci.yml` does not run on edits.
  * - TST-092: one job on a macOS runner runs `just test-desktop` and `just package` on pushes to master, by hand and on
  *   pull requests labeled `ci/macos` only; `ci.yml` runs by hand, and `ci-macos-label.yml` runs it on the branch of a
  *   pull request that gets that label (and only that one). In a run by hand that job reports itself as the commit
@@ -62,7 +60,6 @@ export interface Job {
   strategy?: { "fail-fast"?: boolean; matrix?: Record<string, unknown> };
   env?: Record<string, string>;
   permissions?: Record<string, string>;
-  concurrency?: { group?: string; "cancel-in-progress"?: string | boolean };
   steps?: Step[];
 }
 export interface Workflow {
@@ -70,12 +67,10 @@ export interface Workflow {
   on?: {
     push?: { branches?: string[]; tags?: string[] };
     pull_request?: { types?: string[] } | null;
-    pull_request_target?: { types?: string[] } | null;
     workflow_dispatch?: unknown;
   };
   permissions?: Record<string, string>;
   env?: Record<string, string>;
-  concurrency?: { group?: string; "cancel-in-progress"?: string | boolean };
   jobs: Record<string, Job>;
 }
 export interface Action {
@@ -96,7 +91,7 @@ export interface Inputs {
   ci: string[];
   release: Workflow;
   macosLabel: Workflow;
-  titleEdit: Workflow;
+  title: Workflow;
   workflows: Workflow[];
 }
 
@@ -104,7 +99,7 @@ export const WORKFLOW = ".github/workflows/ci.yml";
 export const SETUP = ".github/actions/dev-shell/action.yml";
 export const RELEASE = ".github/workflows/release.yml";
 export const MACOS_LABEL = ".github/workflows/ci-macos-label.yml";
-export const TITLE_EDIT = ".github/workflows/ci-title-edit.yml";
+export const TITLE = ".github/workflows/pr-title.yml";
 const SETUP_USES = "./.github/actions/dev-shell";
 const RUN = /^nix develop -c just ([\w-]+)$/;
 /** The GitHub expression `${{ inner }}`. */
@@ -114,30 +109,9 @@ const SHELL_JOB = "dev-shell";
 const REQUIRED_GATE = "required";
 const REQUIRED_JOBS = ["check", "test-ts", "test-contract", "test-e2e", "test-desktop", "package", "mutants"];
 const REQUIRED_RUN = `jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"`;
-const PULL_REQUEST_EVENTS = ["opened", "synchronize", "reopened"];
+const CI_EVENTS = ["opened", "synchronize", "reopened"];
+const TITLE_EVENTS = [...CI_EVENTS, "edited"];
 const TITLE_CHECK = "Check pull request title";
-const TITLE_READ = `PR_TITLE=$(gh api "$PR_URL" --jq .title)`;
-/** TST-132: the step of `ci-title-edit.yml` rerunning `required CI` of the pull request's last CI run, once it finished. */
-const TITLE_RERUN = `run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA" --jq "[.workflow_runs[] | select(any(.pull_requests[]; .number == $PR) or (.pull_requests == [] and .head_repository.full_name == \\"$HEAD_REPO\\"))][0].id // empty")
-[ -n "$run" ] || exit 0
-state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "required CI")][0].status // empty')
-case "$state" in
-  in_progress | completed) ;;
-  *) exit 0 ;;
-esac
-gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 30 > /dev/null || true
-# A push meanwhile runs CI again, which checks the title.
-[ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)" = "$SHA" ] || exit 0
-job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "required CI")][0].id // empty')
-# Never an empty --job: gh would rerun the whole run.
-[[ "$job" =~ ^[0-9]+$ ]] || exit 1
-gh run rerun --repo "$GITHUB_REPOSITORY" --job "$job"`;
-const TITLE_EDIT_IF = "github.event.changes.title != null";
-/** TST-132: an old run's rerun has a concurrency group of its own, so it never cancels a newer push's CI. */
-const CONCURRENCY_GROUP = expression(
-  "github.run_attempt == '1' && format('ci-{0}', github.ref) || format('ci-rerun-{0}', github.run_id)",
-);
-const TITLE_CHECK_IF = "always() && github.event_name == 'pull_request'";
 
 /** TST-092: the step of the macOS job reporting a run by hand as a commit status of its commit, the state in `STATE`. */
 const MACOS_STATUS_RUN =
@@ -266,7 +240,7 @@ function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
   if (gate.if !== "always()") {
     problems.push("job required must run with `always()`");
   }
-  const [guard, title, ...extra] = gate.steps ?? [];
+  const [guard, ...extra] = gate.steps ?? [];
   if (
     gate["runs-on"] !== "ubuntu-latest" ||
     !propagates(gate) ||
@@ -284,52 +258,34 @@ function checkRequiredGate({ workflow }: Inputs, problems: string[]) {
   }
   // TST-132: an edit would cancel the running CI and start it over.
   const events = workflow.on?.pull_request?.types ?? [];
-  if (events.join() !== PULL_REQUEST_EVENTS.join()) {
+  if (events.join() !== CI_EVENTS.join()) {
     problems.push(`${WORKFLOW} must run on opened, synchronized and reopened pull requests only, never on edits`);
-  }
-  // TST-131: the title, as it is now, must reach Bash as data, and the step must block the aggregate if validation fails.
-  if (
-    title?.name !== TITLE_CHECK ||
-    title.if !== TITLE_CHECK_IF ||
-    title.shell !== "bash" ||
-    title.env?.PR_TITLE !== undefined ||
-    title.env?.PR_URL !== expression("github.event.pull_request.url") ||
-    title.env.GH_TOKEN !== expression("github.token") ||
-    title.run?.trim().split("\n")[0] !== TITLE_READ ||
-    gate.permissions?.["pull-requests"] !== "read" ||
-    !propagates(title)
-  ) {
-    problems.push("job required must check the pull request title without masking failure");
   }
 }
 
-/** TST-132 */
-function checkTitleEdit({ workflow, titleEdit }: Inputs, problems: string[]) {
-  if (workflow.concurrency?.group !== CONCURRENCY_GROUP) {
-    problems.push(`${WORKFLOW} must give a rerun a concurrency group of its own: ${CONCURRENCY_GROUP}`);
-  }
-  const triggers = Object.keys(titleEdit.on ?? {});
-  const types = titleEdit.on?.pull_request_target?.types ?? [];
-  const reruns = Object.values(titleEdit.jobs).some(
-    (job) =>
-      job.if === TITLE_EDIT_IF &&
-      job.permissions?.actions === "write" &&
-      // On the job: a description edit skips it, and must not cancel a recheck waiting for its run.
-      job.concurrency?.group === `ci-title-edit-${expression("github.event.pull_request.number")}` &&
-      titleEdit.concurrency === undefined &&
-      (job.steps ?? []).some(
-        (step) =>
-          unguarded(step) &&
-          step.run?.trim() === TITLE_RERUN &&
-          step.env?.SHA === expression("github.event.pull_request.head.sha") &&
-          step.env.PR === expression("github.event.pull_request.number") &&
-          step.env.HEAD_REPO === expression("github.event.pull_request.head.repo.full_name") &&
-          step.env.GH_TOKEN === expression("github.token"),
-      ),
-  );
-  if (triggers.join() !== "pull_request_target" || types.join() !== "edited" || !reruns) {
+/** TST-132: the `PR title` check, required by the master ruleset next to `required CI`. */
+function checkTitle({ title }: Inputs, problems: string[]) {
+  const events = title.on?.pull_request?.types ?? [];
+  const jobs = Object.values(title.jobs);
+  const [job] = jobs;
+  const [step, ...extra] = job?.steps ?? [];
+  if (
+    Object.keys(title.on ?? {}).join() !== "pull_request" ||
+    events.join() !== TITLE_EVENTS.join() ||
+    jobs.length !== 1 ||
+    job?.name !== "PR title" ||
+    job.if !== undefined ||
+    !propagates(job) ||
+    step === undefined ||
+    extra.length > 0 ||
+    step.name !== TITLE_CHECK ||
+    !unguarded(step) ||
+    step.shell !== "bash" ||
+    step.env?.PR_TITLE !== expression("github.event.pull_request.title") ||
+    !step.run?.trim()
+  ) {
     problems.push(
-      `${TITLE_EDIT} must rerun required CI of the pull request's last CI run, once it finished, when its title is edited, and only then`,
+      `${TITLE} must check the pull request title in one job named \`PR title\`, on pull requests opened, pushed to, reopened and edited, without masking failure`,
     );
   }
 }
@@ -569,7 +525,7 @@ export function check(inputs: Inputs): string[] {
   checkDisk(inputs, problems);
   checkShellJob(inputs, problems);
   checkMacos(inputs, problems);
-  checkTitleEdit(inputs, problems);
+  checkTitle(inputs, problems);
   checkRelease(inputs, problems);
   return [...new Set(problems)];
 }
@@ -586,7 +542,7 @@ export async function read(just: string): Promise<Inputs> {
     ci: (await $`${just} --evaluate ci_recipes`.text()).trim().split(/\s+/),
     release: await yaml<Workflow>(RELEASE),
     macosLabel: await yaml<Workflow>(MACOS_LABEL),
-    titleEdit: await yaml<Workflow>(TITLE_EDIT),
+    title: await yaml<Workflow>(TITLE),
     workflows: await Promise.all(paths.map((path) => yaml<Workflow>(path))),
   };
 }

@@ -6,8 +6,8 @@ name: CI
 on:
   push:
     branches: [master]
-  # TST-132: not `edited`. Every edit of a pull request's description would cancel the running CI and start it over
-  # (one concurrency group per pull request); a title edit reruns only `required CI` (ci-title-edit.yml).
+  # TST-132: not `edited`. Every edit of a pull request, its description too, would cancel the running CI and start it
+  # over (one concurrency group per pull request); the title has a workflow of its own (pr-title.yml).
   pull_request:
     types: [opened, synchronize, reopened]
   # TST-092: what the `ci/macos` label of a pull request starts (ci-macos-label.yml), the `macos` job included.
@@ -20,10 +20,8 @@ permissions:
 # always finishes (it may be the only one testing a CI change, and it fills the caches); of the pushes that arrive
 # meanwhile GitHub keeps only the newest pending, and as master is linear that run tests every change before it too.
 # A run by hand (the `ci/macos` label's, on the pull request's branch) has the branch's group, not the pull request's.
-# A rerun (ci-title-edit.yml's of `required CI`, or by hand) keeps its run's ref: it gets a group of its own, so an old
-# run's rerun never cancels the CI of a newer push (TST-132).
 concurrency:
-  group: ${{ github.run_attempt == '1' && format('ci-{0}', github.ref) || format('ci-rerun-{0}', github.run_id) }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -176,30 +174,10 @@ jobs:
   required:
     name: required CI
     if: always()
-    needs:
-      [check, test-ts, test-contract, test-e2e, test-desktop, package, mutants]
+    needs: [check, test-ts, test-contract, test-e2e, test-desktop, package, mutants]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
     steps:
       - name: Verify blocking jobs
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"
-      # TST-131: GitHub uses the PR title for squash commits, outside the local commit-msg hook. The title as it is now,
-      # not the event's: ci-title-edit.yml reruns this job when the title changes (TST-132).
-      - name: Check pull request title
-        if: always() && github.event_name == 'pull_request'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_URL: ${{ github.event.pull_request.url }}
-        run: |
-          PR_TITLE=$(gh api "$PR_URL" --jq .title)
-          types='build|bump|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
-          title_pattern="^($types)(\([^[:space:]()]+\))?!?: [^[:space:]].*$"
-          if [[ "$PR_TITLE" =~ [[:cntrl:]] || ! "$PR_TITLE" =~ $title_pattern ]]; then
-            echo '::error::Use a Conventional Commit pull request title, for example "fix(ci): preserve the build".'
-            exit 1
-          fi

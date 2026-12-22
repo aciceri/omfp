@@ -1,0 +1,35 @@
+# TST-132: the pull request title, which GitHub uses as the squash commit's subject, outside the local commit-msg hook,
+# must follow Conventional Commits. A workflow of its own whose `PR title` check the master ruleset requires next to
+# `required CI`: an edit runs this alone, in seconds, never the CI (ci.yml does not listen to `edited`).
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check pull request title
+        shell: bash
+        # The title as it is now, not the event's: a run that waited or a run again by hand checks the current one, so
+        # runs need no order and none is cancelled.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.url }}
+        run: |
+          PR_TITLE=$(gh api "$PR_URL" --jq .title)
+          types='build|bump|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+          title_pattern="^($types)(\([^[:space:]()]+\))?!?: [^[:space:]].*$"
+          if [[ "$PR_TITLE" =~ [[:cntrl:]] || ! "$PR_TITLE" =~ $title_pattern ]]; then
+            echo '::error::Use a Conventional Commit pull request title, for example "fix(ci): preserve the build".'
+            exit 1
+          fi

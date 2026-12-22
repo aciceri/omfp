@@ -1,5 +1,8 @@
 // Run by `just check-workflow` from the repository root (`bun test ./.github`).
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type Action,
   check,
@@ -7,6 +10,7 @@ import {
   MACOS_LABEL,
   RELEASE,
   read,
+  TITLE,
   WORKFLOW,
   type Workflow,
 } from "./check-workflow.ts";
@@ -57,12 +61,17 @@ describe("check-workflow", () => {
     expect(check(repository)).toEqual([]);
   });
 
-  // spec: TST-131
-  test("required CI validates the PR title using the same types as the commit hook", () => {
-    const script = job(repository.workflow, "required").steps?.find(
+  // spec: TST-132
+  test("the PR title check validates titles using the same types as the commit hook", () => {
+    const script = Object.values(repository.title.jobs)[0]?.steps?.find(
       (step) => step.name === "Check pull request title",
     )?.run;
     if (script === undefined) throw new Error("Missing pull request title check");
+    // The step reads the title with `gh api`: a stand-in prints the one under test, or fails.
+    const bin = mkdtempSync(join(tmpdir(), "omfp-gh-"));
+    writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ -z "$FAKE_FAIL" ] || exit 1\nprintf "%s\\n" "$FAKE_TITLE"\n', {
+      mode: 0o755,
+    });
     for (const [title, expected] of [
       ["feat: add a command", 0],
       ["fix(ci): preserve the build", 0],
@@ -81,28 +90,65 @@ describe("check-workflow", () => {
       ["", 1],
     ] as const) {
       const result = Bun.spawnSync(["bash", "-e", "-c", script], {
-        env: { ...process.env, PR_TITLE: title },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_TITLE: title, PR_URL: "https://x.test/pr" },
       });
       expect(result.exitCode, JSON.stringify(title)).toBe(expected);
       if (expected !== 0) expect(result.stdout.toString()).toContain("::error::");
     }
+    // The API failing fails the check.
+    const failing = Bun.spawnSync(["bash", "-e", "-c", script], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_TITLE: "feat: fine", FAKE_FAIL: "1" },
+    });
+    expect(failing.exitCode).not.toBe(0);
+    rmSync(bin, { recursive: true, force: true });
   });
 
-  // spec: TST-131
-  test("editing a title retriggers CI, and the required gate cannot skip or mask the check", () => {
-    const missingEdit = withWorkflow((workflow) => {
-      workflow.on = { ...workflow.on, pull_request: { types: ["opened", "synchronize", "reopened"] } };
+  // spec: TST-132
+  test("an edit never runs CI; the PR title check runs on edits and cannot be skipped or masked", () => {
+    const onEdits = withWorkflow((workflow) => {
+      workflow.on = { ...workflow.on, pull_request: { types: ["opened", "synchronize", "reopened", "edited"] } };
     });
-    expect(check(missingEdit)).toContain(
-      `${WORKFLOW} must run on opened, synchronized, reopened and edited pull requests`,
+    expect(check(onEdits)).toContain(
+      `${WORKFLOW} must run on opened, synchronized and reopened pull requests only, never on edits`,
     );
-
-    for (const change of [{ if: "false" }, { "continue-on-error": true }, { env: { PR_TITLE: "feat: fake title" } }]) {
-      const weakened = withWorkflow((workflow) => {
-        const step = job(workflow, "required").steps?.find((candidate) => candidate.name === "Check pull request title");
-        Object.assign(step ?? {}, change);
-      });
-      expect(check(weakened)).toContain("job required must check the pull request title without masking failure");
+    const weak = `${TITLE} must check the pull request title in one job named \`PR title\`, on pull requests opened, pushed to, reopened and edited, without masking failure`;
+    const step = (workflow: Workflow) => {
+      const found = Object.values(workflow.jobs)[0]?.steps?.[0];
+      if (found === undefined) throw new Error(`no step in ${TITLE}`);
+      return found;
+    };
+    for (const change of [
+      (workflow: Workflow) => {
+        workflow.on = { pull_request: { types: ["opened", "synchronize", "reopened"] } };
+      },
+      (workflow: Workflow) => {
+        for (const found of Object.values(workflow.jobs)) found.name = "renamed";
+      },
+      (workflow: Workflow) => {
+        for (const found of Object.values(workflow.jobs)) found["continue-on-error"] = true;
+      },
+      (workflow: Workflow) => {
+        step(workflow).if = "false";
+      },
+      (workflow: Workflow) => {
+        step(workflow).env = { ...step(workflow).env, PR_TITLE: "feat: fake title" };
+      },
+      (workflow: Workflow) => {
+        step(workflow).env = { ...step(workflow).env, PR_TITLE: "${{ github.event.pull_request.title }}" };
+      },
+      (workflow: Workflow) => {
+        workflow.on = { pull_request: { types: ["opened", "synchronize", "reopened", "edited"], paths: ["ui/**"] } };
+      },
+      (workflow: Workflow) => {
+        workflow.concurrency = { group: "ci-${{ github.ref }}", "cancel-in-progress": true };
+      },
+      (workflow: Workflow) => {
+        for (const found of Object.values(workflow.jobs)) delete found.permissions;
+      },
+    ]) {
+      const title = structuredClone(repository.title);
+      change(title);
+      expect(check({ ...repository, title })).toContain(weak);
     }
   });
 

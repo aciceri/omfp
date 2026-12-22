@@ -27,11 +27,12 @@ die() {
     exit 1
 }
 
-# Whether a process runs with `$1` in its command line (Linux).
+# Whether a process runs with `$1` in its command line (Linux). One grep per process reads its NUL-separated command
+# line as it is (a tr in front of each grep took twice as long on a busy machine).
 running_from() {
     for cmdline in /proc/[0-9]*/cmdline; do
         [ "$cmdline" = "/proc/$$/cmdline" ] && continue
-        if tr '\000' ' ' < "$cmdline" 2> /dev/null | grep -qF "$1"; then
+        if grep -qsF -- "$1" "$cmdline"; then
             return 0
         fi
     done
@@ -77,7 +78,8 @@ case "$(uname -s)/$(uname -m)" in
     Linux/x86_64)
         name="omfp-$version-linux-x86_64"
         lib="$prefix/lib/omfp"
-        if running_from "$lib/"; then
+        # Its launchers name their folder as `pwd -P` does: a prefix with a trailing slash or a link names it otherwise.
+        if [ -d "$lib" ] && running_from "$(cd "$lib" && pwd -P)/"; then
             die "omfp from $lib is running: stop it (its tray's Quit, or the omfp daemon service), then run this again"
         fi
         download "$name.tar.gz"

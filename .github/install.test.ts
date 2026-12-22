@@ -10,13 +10,17 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const VERSION = "9.8.7";
+/** A Linux install reads every process's command line (one grep each): seconds on a machine running thousands. */
+const LINUX_INSTALL_MS = 60_000;
 const SCRIPT = readFileSync(new URL("../contrib/release/install.sh", import.meta.url), "utf8");
 const dirs: string[] = [];
 afterAll(() => {
@@ -130,7 +134,7 @@ describe("install.sh", () => {
     expect(run()).toBe("omfp two\n");
     expect(existsSync(join(lib, "stale"))).toBe(false);
     expect(existsSync(`${lib}.new`)).toBe(false);
-  });
+  }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
   test("a download that does not match SHA256SUMS installs nothing and keeps the installed omfp", async () => {
@@ -143,7 +147,7 @@ describe("install.sh", () => {
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain(`${linuxName}.tar.gz does not match the release's SHA256SUMS`);
     expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
-  });
+  }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
   test("refuses while an omfp of the install runs", async () => {
@@ -151,15 +155,39 @@ describe("install.sh", () => {
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
     expect(install(m).code).toBe(0);
     const lib = join(m.home, ".local", "lib", "omfp");
-    const running = Bun.spawn(["sh", "-c", "sleep 30; true", join(lib, "bin", "omfp-daemon")]);
+    // A shell waiting on its input, with the daemon's path in its command line: no child of its own to leave behind.
+    const running = Bun.spawn(["sh", "-c", "read -r line", join(lib, "bin", "omfp-daemon")], { stdin: "pipe" });
     try {
       const result = install(m);
       expect(result.code).not.toBe(0);
       expect(result.stderr).toContain(`omfp from ${lib} is running`);
     } finally {
       running.kill();
+      await running.exited;
     }
-  });
+  }, LINUX_INSTALL_MS);
+
+  // spec: ENV-073
+  test("finds a running omfp of a prefix written with a trailing slash or through a link", async () => {
+    const m = machine("Linux", "x86_64");
+    await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
+    const prefix = join(m.root, "prefix");
+    expect(install(m, { OMFP_PREFIX: prefix }).code).toBe(0);
+    symlinkSync(prefix, join(m.root, "link"));
+    // The launchers' own view of their folder: its physical path.
+    const daemon = join(realpathSync(prefix), "lib", "omfp", "bin", "omfp-daemon");
+    const running = Bun.spawn(["sh", "-c", "read -r line", daemon], { stdin: "pipe" });
+    try {
+      for (const written of [`${prefix}/`, `${prefix}/./`, join(m.root, "link")]) {
+        const result = install(m, { OMFP_PREFIX: written });
+        expect(result.code, written).not.toBe(0);
+        expect(result.stderr).toContain("is running");
+      }
+    } finally {
+      running.kill();
+      await running.exited;
+    }
+  }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
   test("installs omfp.app on macOS, its quarantine cleared, and links its command", async () => {

@@ -1,13 +1,16 @@
 # What `just ci` runs locally, split into parallel jobs (docs/specs/06-testing.md, TST-070..TST-076). Every recipe
 # job runs inside the flake's dev shell as `nix develop -c just <recipe>`; `just check-workflow` keeps this file and
-# `just ci` in step. The final `required CI` job is the only status branch protection requires (TST-118).
+# `just ci` in step. The final `required CI` job is the one status of CI branch protection requires (TST-118), next to
+# `PR title` (pr-title.yml, TST-132).
 name: CI
 
 on:
   push:
     branches: [master]
+  # TST-132: not `edited`. Every edit of a pull request, its description too, would cancel the running CI and start it
+  # over (one concurrency group per pull request); the title has a workflow of its own (pr-title.yml).
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   # TST-092: what the `ci/macos` label of a pull request starts (ci-macos-label.yml), the `macos` job included.
   workflow_dispatch:
 
@@ -179,16 +182,3 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"
-      # TST-131: GitHub uses the PR title for squash commits, outside the local commit-msg hook.
-      - name: Check pull request title
-        if: always() && github.event_name == 'pull_request'
-        shell: bash
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          types='build|bump|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
-          title_pattern="^($types)(\([^[:space:]()]+\))?!?: [^[:space:]].*$"
-          if [[ "$PR_TITLE" =~ [[:cntrl:]] || ! "$PR_TITLE" =~ $title_pattern ]]; then
-            echo '::error::Use a Conventional Commit pull request title, for example "fix(ci): preserve the build".'
-            exit 1
-          fi

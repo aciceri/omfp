@@ -214,6 +214,23 @@ describe("install.sh", () => {
         expect(result.stderr).toContain(`cannot tell whether omfp runs (${says}`);
         expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
       }
+      // A shell that does not expand globs lists no process.
+      rmSync(join(m.stubs, "grep"));
+      const unlisted = Bun.spawnSync(["dash", "-f", m.script], {
+        env: { HOME: m.home, PATH: `${m.stubs}:${process.env.PATH}`, OMFP_RELEASE_URL: `file://${m.release}` },
+      });
+      expect(unlisted.exitCode).not.toBe(0);
+      expect(unlisted.stderr.toString()).toContain("cannot tell whether omfp runs (cannot list the processes");
+      // Failing right before the replacement: the old install stays, the unpacked new one goes.
+      const lib = join(m.home, ".local", "lib", "omfp");
+      const grep = Bun.which("grep");
+      if (grep === null) throw new Error("no grep");
+      executable(join(m.stubs, "grep"), `#!/bin/sh\n[ ! -d "${lib}.new" ] || exit 2\nexec "${grep}" "$@"\n`);
+      const late = install(m);
+      expect(late.code).not.toBe(0);
+      expect(late.stderr).toContain("cannot tell whether omfp runs (cannot read");
+      expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
+      expect(existsSync(`${lib}.new`)).toBe(false);
     },
     LINUX_INSTALL_MS,
   );
@@ -307,6 +324,28 @@ describe("install.sh", () => {
       expect(result.stderr).toContain(says);
       expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
     }
+  });
+
+  // spec: ENV-073
+  test("on macOS, asks pgrep for the app by its physical folder, as a pattern, ancestors included", async () => {
+    const m = machine("Darwin", "arm64");
+    const apps = join(m.home, "Apps (Work)");
+    await asset(
+      m,
+      `omfp-${VERSION}-macos-arm64.zip`,
+      { "omfp.app/Contents/Resources/omfp/bin/omfp": "#!/bin/sh\necho omfp mac\n" },
+      false,
+    );
+    expect(install(m, { OMFP_APPLICATIONS: apps }).code).toBe(0);
+    symlinkSync(apps, join(m.home, "link"));
+    executable(join(m.stubs, "pgrep"), `#!/bin/sh\nprintf '%s|' "$@" >> "${m.root}/pgrep.log"\necho >> "${m.root}/pgrep.log"\nexit 1\n`);
+    for (const written of [`${apps}/`, join(m.home, "link")]) {
+      expect(install(m, { OMFP_APPLICATIONS: written }).code).toBe(0);
+    }
+    // Every character special to an extended regular expression escaped, the folder's parentheses and dots included.
+    const pattern = `${realpathSync(apps)}/omfp.app/Contents/`.replace(/[.()]/g, "\\$&");
+    const asked = `-af|${pattern}|`;
+    expect(readFileSync(join(m.root, "pgrep.log"), "utf8")).toBe(`${asked}\n`.repeat(4));
   });
 
   // spec: ENV-073

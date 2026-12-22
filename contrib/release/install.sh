@@ -32,9 +32,13 @@ die() {
 # meanwhile is no answer about it; any other error, no /proc, or no grep to run leaves the question open, and the
 # install stops.
 running_from() {
-    [ -r "/proc/$$/cmdline" ] || die "cannot tell whether omfp runs (no /proc): stop it if it does, then run this again"
+    # The list holds this shell too: else /proc is missing or hides processes (or the shell does not expand globs).
+    seen_self=
     for cmdline in /proc/[0-9]*/cmdline; do
-        [ "$cmdline" = "/proc/$$/cmdline" ] && continue
+        if [ "$cmdline" = "/proc/$$/cmdline" ]; then
+            seen_self=1
+            continue
+        fi
         status=0
         grep -qsF -- "$1" "$cmdline" || status=$?
         case $status in
@@ -44,22 +48,26 @@ running_from() {
             *) die "cannot tell whether omfp runs (grep: $status): stop it if it does, then run this again" ;;
         esac
     done
+    [ -n "$seen_self" ] || die "cannot tell whether omfp runs (cannot list the processes in /proc): stop it if it does, then run this again"
     return 1
 }
 
-# Stops when an omfp of the install folder `$1` runs, removing the folder `$2` (the new install, unpacked) first when
-# given. Its launchers name their folder as `pwd -P` does: a prefix with a trailing slash or a link names it otherwise.
+# Stops when an omfp of the install folder `$1` runs. Its launchers name their folder as `pwd -P` does: a prefix with
+# a trailing slash or a link names it otherwise.
 refuse_running() {
     if [ -d "$1" ] && running_from "$(cd "$1" && pwd -P)/"; then
-        [ -z "${2:-}" ] || rm -rf "$2"
         die "omfp from $1 is running: stop it (its tray's Quit, or the omfp daemon service), then run this again"
     fi
 }
 
-# Stops when an omfp of the app `$1` runs (macOS): pgrep answers 1 for none, anything else leaves it open.
+# Stops when an omfp of the app `$1` runs (macOS). Its folder as `pwd -P` names it, as a pattern of pgrep (an extended
+# regular expression, its special characters escaped); `-a` counts this shell's ancestors too (an omfp terminal running
+# the install). pgrep answers 1 for none, anything else leaves it open.
 refuse_running_app() {
+    [ -d "$1" ] || return 0
+    pattern=$(printf '%s/Contents/\n' "$(cd "$1" && pwd -P)" | sed 's/[][\.*^$+?(){}|]/\\&/g')
     status=0
-    pgrep -f "$1/Contents/" > /dev/null 2>&1 || status=$?
+    pgrep -af "$pattern" > /dev/null 2>&1 || status=$?
     case $status in
         0) die "omfp is running: quit it (its windows and its daemon), then run this again" ;;
         1) ;;
@@ -100,7 +108,9 @@ path_note() {
 
 command -v curl > /dev/null 2>&1 || die "curl is needed"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+# `staged`: the new install, unpacked beside the old one, until it takes its place.
+staged=
+trap 'rm -rf "$tmp"; [ -z "$staged" ] || rm -rf "$staged"' EXIT
 
 case "$(uname -s)/$(uname -m)" in
     Linux/x86_64)
@@ -113,11 +123,13 @@ case "$(uname -s)/$(uname -m)" in
         [ -x "$tmp/unpacked/$name/bin/omfp" ] || die "no $name/bin/omfp in $name.tar.gz"
         mkdir -p "$prefix/lib"
         rm -rf "$lib.new"
+        staged=$lib.new
         mv "$tmp/unpacked/$name" "$lib.new"
         # Again right before the old one goes: an omfp started while the package downloaded.
-        refuse_running "$lib" "$lib.new"
+        refuse_running "$lib"
         rm -rf "$lib"
         mv "$lib.new" "$lib"
+        staged=
         link_command omfp "$lib/bin/omfp"
         link_command omfp-daemon "$lib/bin/omfp-daemon"
         echo "omfp $version is in $lib: run \`omfp daemon\` and open the URL it prints."

@@ -13,7 +13,8 @@
 #   writable, else ~/Applications (`OMFP_APPLICATIONS` names another folder), its quarantine attribute cleared (the app
 #   is not notarized), and its `omfp` command linked into ~/.local/bin.
 #
-# It refuses while that omfp runs. `OMFP_RELEASE_URL` replaces the release's download URL (tests). `package-linux.sh`
+# It refuses while that omfp runs, and when it cannot tell. `OMFP_RELEASE_URL` replaces the release's download URL and
+# `OMFP_PROC` the process folder /proc (tests). `package-linux.sh`
 # writes it with the version. POSIX sh, ASCII only: in a single-byte locale a shell would take the bytes of a
 # non-ASCII character after `$version` as part of the variable's name.
 set -eu
@@ -21,6 +22,7 @@ set -eu
 version=@VERSION@
 base=${OMFP_RELEASE_URL:-https://github.com/aciceri/omfp/releases/download/v$version}
 prefix=${OMFP_PREFIX:-$HOME/.local}
+proc=${OMFP_PROC:-/proc}
 
 die() {
     echo "omfp install: $*" >&2
@@ -29,12 +31,16 @@ die() {
 
 # Whether a process runs with `$1` in its command line (Linux). A few greps read every process's command line (a tr
 # and a grep per process took seconds on a busy machine): printf, built in, hands the list to xargs, which splits it
-# to fit the arguments' limit. This shell expands the list before any grep starts, so a grep's own command line, which
-# holds `$1`, is not in it.
+# to fit the arguments' limit. This shell lists the processes before any grep starts, so a grep's own command line,
+# which holds `$1`, is not in the list. A grep finding nothing in a batch makes xargs answer 123; xargs failing to run
+# grep (124 to 127, a shell without xargs 127) leaves the question open, and the install stops.
 running_from() {
     pattern=$1
-    set -- /proc/[0-9]*/cmdline
-    printf '%s\n' "$@" | xargs grep -lsF -- "$pattern" | grep -qv "^/proc/$$/cmdline\$"
+    set -- "$proc"/[0-9]*/cmdline
+    status=0
+    found=$(printf '%s\n' "$@" | xargs grep -lsF -- "$pattern") || status=$?
+    [ "$status" -lt 124 ] || die "cannot tell whether omfp runs (xargs grep: $status): stop it if it does, then run this again"
+    printf '%s\n' "$found" | grep -v "^$proc/$$/cmdline\$" | grep -q .
 }
 
 sha256() {

@@ -151,15 +151,27 @@ describe("install.sh", () => {
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
     expect(install(m).code).toBe(0);
     const lib = join(m.home, ".local", "lib", "omfp");
-    const running = Bun.spawn(["sh", "-c", "sleep 30; true", join(lib, "bin", "omfp-daemon")]);
+    // A shell waiting on its input, with the daemon's path in its command line: no child of its own to leave behind.
+    const running = Bun.spawn(["sh", "-c", "read -r line", join(lib, "bin", "omfp-daemon")], { stdin: "pipe" });
     try {
       const result = install(m);
       expect(result.code).not.toBe(0);
       expect(result.stderr).toContain(`omfp from ${lib} is running`);
     } finally {
       running.kill();
+      await running.exited;
     }
   });
+
+  /** A stand-in of /proc with `count` processes, the last running `command`. */
+  function processes(m: Machine, count: number, command: string): string {
+    const proc = join(m.root, "proc");
+    for (let pid = 100_000; pid < 100_000 + count; pid++) {
+      mkdirSync(join(proc, String(pid)), { recursive: true });
+      writeFileSync(join(proc, String(pid), "cmdline"), pid === 100_000 + count - 1 ? `sh\0${command}\0` : "sleep\0");
+    }
+    return proc;
+  }
 
   // spec: ENV-073
   test("finds a running omfp however long the list of processes is for one command line", async () => {
@@ -167,23 +179,32 @@ describe("install.sh", () => {
     await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
     expect(install(m).code).toBe(0);
     const lib = join(m.home, ".local", "lib", "omfp");
-    const running = Bun.spawn(["sh", "-c", "sleep 30; true", join(lib, "bin", "omfp-daemon")]);
-    try {
-      // A small stack makes the arguments' limit small (a quarter of it), a large environment takes most of it: every
-      // process's command line in one grep's arguments would not fit.
-      const result = Bun.spawnSync(["sh", "-c", 'ulimit -s 256 && exec dash "$0"', m.script], {
-        env: {
-          HOME: m.home,
-          PATH: `${m.stubs}:${process.env.PATH}`,
-          OMFP_RELEASE_URL: `file://${m.release}`,
-          FILLER: "x".repeat(60_000),
-        },
-      });
-      expect(result.exitCode).not.toBe(0);
-      expect(result.stderr.toString()).toContain(`omfp from ${lib} is running`);
-    } finally {
-      running.kill();
-    }
+    // 6000 paths of some 60 bytes: past the arguments' limit of a 256 KiB stack (128 KiB, Linux's floor).
+    const proc = processes(m, 6000, join(lib, "bin", "omfp-daemon"));
+    const result = Bun.spawnSync(["sh", "-c", 'ulimit -s 256 && exec dash "$0"', m.script], {
+      env: {
+        HOME: m.home,
+        PATH: `${m.stubs}:${process.env.PATH}`,
+        OMFP_RELEASE_URL: `file://${m.release}`,
+        OMFP_PROC: proc,
+      },
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr.toString()).toContain(`omfp from ${lib} is running`);
+  });
+
+  // spec: ENV-073
+  test("stops when it cannot tell whether omfp runs, keeping the installed omfp", async () => {
+    const m = machine("Linux", "x86_64");
+    await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
+    expect(install(m).code).toBe(0);
+    await asset(m, `${linuxName}.tar.gz`, linuxFiles("two"));
+    // xargs cannot run grep (its "command not found").
+    executable(join(m.stubs, "xargs"), "#!/bin/sh\nexit 127\n");
+    const result = install(m);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("cannot tell whether omfp runs");
+    expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
   });
 
   // spec: ENV-073

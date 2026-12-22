@@ -405,12 +405,12 @@ export function fileMention(text: string, caret: number): FileMention | undefine
 /**
  * The text after picking the workspace-relative `path` for `mention`, with the caret after it (UI-1711): the plain
  * path as pi's TUI inserts it, without the `@` (pi's file tools take a leading `@` as part of the name), `"path" ` when
- * the path has a space or the mention was quoted, and `./!…` for a path that would read as a `!command`; the text
+ * the path has whitespace (Unicode too: the composer trims what it sends) or the mention was quoted, and `./!…` for a path that would read as a `!command`; the text
  * after the caret stays.
  */
 export function completeFile(text: string, mention: FileMention, path: string): { text: string; caret: number } {
   const plain = path.startsWith("!") ? `./${path}` : path;
-  const inserted = mention.quoted || plain.includes(" ") ? `"${plain}" ` : `${plain} `;
+  const inserted = mention.quoted || /\s/u.test(plain) ? `"${plain}" ` : `${plain} `;
   return {
     text: `${text.slice(0, mention.start)}${inserted}${text.slice(mention.end)}`,
     caret: mention.start + inserted.length,

@@ -373,6 +373,8 @@ describe("composer", () => {
     expect(pick("@not", 4, "docs/my notes.md")).toEqual({ text: '"docs/my notes.md" ', caret: 19 });
     expect(pick('@"rea', 5, "README.md")).toEqual({ text: '"README.md" ', caret: 12 });
     expect(pick("@da", 3, "!date")).toEqual({ text: "./!date ", caret: 8 });
+    // The composer trims what it sends: a leading Unicode space must not uncover a `!command`.
+    expect(pick("@da", 3, "\u3000!date")).toEqual({ text: '"\u3000!date" ', caret: 9 });
   });
 
   // spec: UI-732

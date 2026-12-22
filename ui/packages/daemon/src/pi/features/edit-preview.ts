@@ -5,7 +5,7 @@
  */
 
 import { constants } from "node:fs";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, lstat, readFile, writeFile } from "node:fs/promises";
 import {
   createEditToolDefinition,
   type EditToolDetails,
@@ -69,7 +69,14 @@ export function previewingEdit(cwd: string) {
       // The read callback runs inside that queue after the native access check. Give pi the untouched buffer.
       const native = createEditToolDefinition(cwd, {
         operations: {
-          access: (path) => access(path, constants.R_OK | constants.W_OK),
+          // pi tries a path's other spellings when `access` rejects with ENOENT. As its own `lstat` probe, answer that
+          // only when nothing is there: a dangling link named as written fails instead of editing another file.
+          async access(path) {
+            await lstat(path);
+            await access(path, constants.R_OK | constants.W_OK).catch((error: unknown) => {
+              throw new Error(error instanceof Error ? error.message : String(error), { cause: error });
+            });
+          },
           async readFile(path) {
             const buffer = await readFile(path);
             if (!signal?.aborted) {

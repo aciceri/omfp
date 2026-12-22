@@ -2,7 +2,7 @@
 // the test: it answers `omfp_eval` and folds the host's notices with the `@omfp/core` reducer.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createEditToolDefinition, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
@@ -184,6 +184,19 @@ test("pi edit previews the same bytes as its result even if the file is saved at
   expect(result).toEqual(native);
   expect(readFileSync(file, "utf8")).toBe(expectedContent);
   expect(expectedContent).toBe("\uFEFFstep two\r\nkeep me\n");
+});
+
+// spec: UI-055
+test("pi edit with a preview picks the same file as pi's own: a dangling link named as written wins", async () => {
+  const { cwd } = sandbox.init(SCRIPT);
+  const ctx = { cwd } as ExtensionToolContext;
+  // A curly apostrophe is another spelling pi tries for a straight one.
+  writeFileSync(join(cwd, "a\u2019b.txt"), "step one\n");
+  symlinkSync(join(cwd, "missing.txt"), join(cwd, "a'b.txt"));
+  const input = { path: "a'b.txt", edits: [{ oldText: "one", newText: "two" }] };
+  await expect(createEditToolDefinition(cwd).execute("native", input, undefined, undefined, ctx)).rejects.toThrow();
+  await expect(previewingEdit(cwd).execute("preview", input, undefined, () => {}, ctx)).rejects.toThrow();
+  expect(readFileSync(join(cwd, "a\u2019b.txt"), "utf8")).toBe("step one\n");
 });
 
 // spec: UI-055

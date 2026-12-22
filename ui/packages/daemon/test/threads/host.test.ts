@@ -513,23 +513,30 @@ test("a first message names the thread, then a generated title replaces the plac
 });
 
 // spec: DMN-1710
-test("a stopping thread host waits for its model runtime's credential writes before it goes", async () => {
-  const { daemon, user, workspaceId } = await setup(undefined, {
-    threadHost: new URL("./disposing-host.ts", import.meta.url),
-  });
-  await answered(user, workspaceId, "hello");
-  user.close();
-  const agentDir = join(daemon.dataDir, "pi-agent");
-  let stopped = false;
-  const stopping = daemon.stop().then(() => {
-    stopped = true;
-  });
-  await appeared(agentDir, "disposing");
-  expect([stopped, existsSync(join(agentDir, "disposed"))]).toEqual([false, false]);
-  writeFileSync(join(agentDir, "release"), "");
-  await stopping;
-  expect(existsSync(join(agentDir, "disposed"))).toBe(true);
-});
+test.each(["the daemon", "the thread, then the daemon"])(
+  "stopping %s waits for the model runtime's credential writes before the host goes",
+  async (what) => {
+    const { daemon, user, workspaceId } = await setup(undefined, {
+      threadHost: new URL("./disposing-host.ts", import.meta.url),
+    });
+    const thread = await answered(user, workspaceId, "hello");
+    const agentDir = join(daemon.dataDir, "pi-agent");
+    if (what !== "the daemon") {
+      await user.call("thread.stop", { threadId: thread.id });
+      await appeared(agentDir, "disposing");
+    }
+    user.close();
+    let stopped = false;
+    const stopping = daemon.stop().then(() => {
+      stopped = true;
+    });
+    await appeared(agentDir, "disposing");
+    expect([stopped, existsSync(join(agentDir, "disposed"))]).toEqual([false, false]);
+    writeFileSync(join(agentDir, "release"), "");
+    await stopping;
+    expect(existsSync(join(agentDir, "disposed"))).toBe(true);
+  },
+);
 
 // spec: DMN-1071
 // spec: DMN-371

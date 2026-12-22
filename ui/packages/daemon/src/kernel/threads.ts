@@ -396,10 +396,14 @@ export class ThreadRuntime {
     return new Promise((resolve) => this.#settleWaiters.push(resolve));
   }
 
-  /** Terminates the thread's host, if any runs, once it ended its shell commands; resolves when it is gone. */
+  /**
+   * Terminates the thread's host, if any runs, once it ended its shell commands; resolves when it is gone. A host
+   * already stopped resolves once its drain ended, so a daemon shutdown waits for it (DMN-1710).
+   */
   stop(): Promise<void> {
     const host = this.#host;
-    if (host === undefined || host.state === "stopped") return Promise.resolve();
+    if (host === undefined) return Promise.resolve();
+    if (host.state === "stopped") return host.gone;
     const stopped = host.stop();
     this.#process({ state: "stopped" });
     return stopped;

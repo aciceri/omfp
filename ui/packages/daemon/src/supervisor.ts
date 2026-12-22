@@ -22,7 +22,7 @@
 import { isObject } from "@omfp/core";
 import { context, type Link, ROOT_CONTEXT, type Span, trace } from "@opentelemetry/api";
 import type { HostStandby } from "./host-standby.ts";
-import { DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
+import { CLOSED, DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
 import { serveTelemetry, type TelemetryHub } from "./telemetry/hosts.ts";
 import { flushTelemetry } from "./telemetry/sdk.ts";
 import { activeHosts, countError, endSpan, failureOf, tracer } from "./telemetry/signals.ts";
@@ -376,10 +376,13 @@ const DRAINED = "host.drained";
 
 /**
  * Makes `drain` what the host does when the kernel stops it, before its worker is terminated; the host then exports
- * what its telemetry holds (nothing without telemetry), so the end of its traces goes with it.
+ * what its telemetry holds (nothing without telemetry), so the end of its traces goes with it. The kernel answers
+ * nothing a draining host asks, so its calls still waiting fail at once: a tool waiting for one ends instead of holding
+ * the drain until its deadline.
  */
 export function onDrain(endpoint: Endpoint, drain: () => unknown): void {
   endpoint.onNotice(DRAIN, () => {
+    endpoint.failPending({ code: CLOSED, message: "the host is stopping" });
     void Promise.resolve()
       .then(drain)
       .catch((error: unknown) => console.warn(`draining failed: ${String(error)}`))

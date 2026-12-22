@@ -159,6 +159,11 @@ export class Endpoint {
   /** Fails every pending call with `error` and refuses later ones. */
   close(error: RpcError = { code: CLOSED, message: "the other side is gone" }): void {
     this.closed = error;
+    this.failPending(error);
+  }
+
+  /** Fails every pending call with `error`; later calls go out as before. */
+  failPending(error: RpcError): void {
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer);
       pending.reject(new RpcFailure(error.code, error.message));

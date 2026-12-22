@@ -35,8 +35,11 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
-- Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits for
-  the new token to be saved.
+- Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up
+  to 20 s for the new token to be saved. A daemon stop now forces its exit after 25 s instead of 10 s.
+- Links in replies and Markdown that cannot open anything (`local://`, `pr://`, anchors, paths where nothing opens
+  files) show as plain text instead of dead links. Links to absolute paths and `file:` URLs in replies open the file.
+- An edit card links to the file Pi actually edited when Pi matched another spelling of the path.
 - A PDF tab selected again after another tab shows its pages at the same zoom and position instead of failing with
   `Cannot read properties of null (reading 'sendWithPromise')`. A PDF page that cannot be read or drawn says why,
   and the other pages stay readable.

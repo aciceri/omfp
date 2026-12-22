@@ -47,6 +47,11 @@ export interface HostSpec {
   init: unknown | (() => unknown);
   /** Deadline of calls without their own, and of the heartbeat (ms). */
   deadlineMs: number;
+  /**
+   * How long a stopped host may drain (ms), `deadlineMs` if unset: a thread host's drain waits for an OAuth refresh in
+   * progress, which pi-ai lets run 15 s (DMN-1710).
+   */
+  drainMs?: number;
   /** Interval between two pings (ms). */
   heartbeatMs: number;
   /** Restarts allowed within `restartWindowMs` before the host is left `failed`. */
@@ -197,7 +202,7 @@ export class Host {
     const { promise: drained, resolve } = Promise.withResolvers<void>();
     draining.onNotice(DRAINED, () => resolve());
     // A host that does not drain in time is terminated all the same.
-    const gone = deadline(drained, this.spec.deadlineMs, `${this.spec.name} did not drain`)
+    const gone = deadline(drained, this.spec.drainMs ?? this.spec.deadlineMs, `${this.spec.name} did not drain`)
       .catch(() => {})
       .finally(() => worker.terminate());
     this.drained = gone;

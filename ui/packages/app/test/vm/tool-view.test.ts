@@ -224,6 +224,21 @@ describe("edit card", () => {
     ]);
   });
 
+  // spec: UI-050
+  test("success: the card names the file pi's edit found, which may be another spelling than the model's", () => {
+    const output = {
+      text: "Successfully replaced 1 block(s) in a\u2019b.txt.",
+      images: [],
+      details: {
+        diff: "-1 one\n+1 two",
+        patch: "--- a\u2019b.txt\n+++ a\u2019b.txt\n@@ -1,1 +1,1 @@\n-one\n+two\n",
+      },
+    };
+    const edit = toolView("edit", { path: "a'b.txt", edits: [] }, output, true);
+    expect(edit).toMatchObject({ kind: "edit", path: "a\u2019b.txt" });
+    expect(toolView("edit", { path: "a'b.txt", edits: [] }, undefined, false)).toMatchObject({ path: "a'b.txt" });
+  });
+
   // spec: UI-050, UI-051, UI-052
   test("error: a refused edit keeps its input and omp's reason", () => {
     const failed = card("edit_tool_calls", "call_edit_2");

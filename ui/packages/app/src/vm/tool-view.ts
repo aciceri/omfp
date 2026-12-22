@@ -516,6 +516,16 @@ function plural(count: number, one: string, many: string): string {
  * 0), `ended` whether the call ended (succeeded or failed), `preview` omp's latest `tool_stream_update` of a call not
  * ended (an `edit`'s diff preview, UI-055).
  */
+/**
+ * The file pi's `edit` changed, from its patch's `+++` header: the spelling it found (UI-050), which may differ from
+ * the path the model gave (`a'b.txt` for `a’b.txt`, Unicode spaces).
+ */
+function patchPath(patch: unknown): string | undefined {
+  if (typeof patch !== "string") return undefined;
+  const header = /^\+\+\+ ([^\t\n]+)/m.exec(patch)?.[1];
+  return header === undefined || header === "" ? undefined : header;
+}
+
 export function toolView(
   name: string,
   args: unknown,
@@ -581,7 +591,7 @@ export function toolView(
     case "edit": {
       const edit = str(input.input);
       const files = editPreview(preview);
-      const path = str(input.path) ?? editPath(edit) ?? files[0]?.path;
+      const path = patchPath(details.patch) ?? str(input.path) ?? editPath(edit) ?? files[0]?.path;
       const diff = str(details.diff);
       return {
         kind: "edit",

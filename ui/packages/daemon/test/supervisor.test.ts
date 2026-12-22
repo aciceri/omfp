@@ -201,6 +201,17 @@ test("a stopped host drains before its worker goes; nothing it sends meanwhile r
   expect(late).toEqual([]);
 });
 
+// spec: DMN-1710
+test("a host's drain may outlast its call deadline up to drainMs", async () => {
+  const host = new Host(spec({ deadlineMs: 300, drainMs: 5_000 }), { attach: () => {} });
+  hosts.push(host);
+  await host.start();
+  await host.call("drainSlowly", 600);
+  const stopping = performance.now();
+  await host.stop();
+  expect(performance.now() - stopping).toBeGreaterThanOrEqual(590);
+});
+
 test("a host started again while its previous worker drains starts once that worker is gone", async () => {
   const host = new Host(spec({ deadlineMs: 5_000 }), { attach: () => {} });
   hosts.push(host);

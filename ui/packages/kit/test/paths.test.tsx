@@ -118,11 +118,53 @@ describe("Markdown with onOpenPath", () => {
     ]);
   });
 
-  // spec: UI-040, UI-116
+  // spec: UI-040, UI-116, UI-1712
   test("without onOpenPath paths stay text", () => {
     render(<Markdown data-testid="md" text="See `src/lib.rs` and [a](docs/a.md)." />);
     expect(screen.queryByTestId("path-link")).toBeNull();
-    expect(screen.getByTestId("md").querySelector("a")?.getAttribute("href")).toBe("docs/a.md");
+    expect(screen.getByTestId("md").querySelector("a")).toBeNull();
+    expect(screen.getByTestId("link-text").textContent).toBe("a");
+  });
+
+  // spec: UI-1712
+  test("a reply's absolute and file: links open their file; links that lead nowhere are their text", async () => {
+    const opened: PathReference[] = [];
+    render(
+      <Markdown
+        data-testid="md"
+        onOpenPath={(reference) => opened.push(reference)}
+        text={
+          "[abs](/home/u/a.md#L3), [url](file:///home/u/my%20b.md), [far](file://host/c.md), " +
+          "[notes](local://plan.md), [pr](pr://12), [top](#intro), [folder](/home/u/), [web](https://example.com)"
+        }
+      />,
+    );
+    const links = screen.getAllByTestId("path-link");
+    expect(links.map((link) => link.textContent)).toEqual(["abs", "url"]);
+    const user = userEvent.setup();
+    for (const link of links) {
+      await user.click(link);
+    }
+    expect(opened).toEqual([
+      { path: "/home/u/a.md", line: 3 },
+      { path: "/home/u/my b.md", line: undefined },
+    ]);
+    expect(screen.getAllByTestId("link-text").map((text) => text.textContent)).toEqual([
+      "far",
+      "notes",
+      "pr",
+      "top",
+      "folder",
+    ]);
+    const anchors = [...screen.getByTestId("md").querySelectorAll("a")];
+    expect(anchors.map((anchor) => anchor.getAttribute("href"))).toEqual(["https://example.com"]);
+  });
+
+  // spec: UI-1712
+  test("a Markdown file's absolute links are not this machine's paths", () => {
+    render(<Markdown data-testid="md" onOpenPath={() => {}} linkBase="docs" text="[root](/README.md)" />);
+    expect(screen.queryByTestId("path-link")).toBeNull();
+    expect(screen.getByTestId("link-text").textContent).toBe("root");
   });
 
   // spec: UI-561

@@ -46,7 +46,7 @@ const USAGE =
   "[--thread-host <module>] [--workspace-host <module>] [--idle-timeout <minutes>]";
 
 /** How long a graceful stop may take before the process exits anyway (DMN-1122). */
-const STOP_GRACE_MS = 10_000;
+const STOP_GRACE_MS = 25_000;
 
 function fail(message: string): never {
   process.stderr.write(`${message}\n${USAGE}\n`);

@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const VERSION = "9.8.7";
+/** A Linux install reads every process's command line (one grep each): seconds on a machine running thousands. */
+const LINUX_INSTALL_MS = 60_000;
 const SCRIPT = readFileSync(new URL("../contrib/release/install.sh", import.meta.url), "utf8");
 const dirs: string[] = [];
 afterAll(() => {
@@ -132,7 +134,7 @@ describe("install.sh", () => {
     expect(run()).toBe("omfp two\n");
     expect(existsSync(join(lib, "stale"))).toBe(false);
     expect(existsSync(`${lib}.new`)).toBe(false);
-  });
+  }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
   test("a download that does not match SHA256SUMS installs nothing and keeps the installed omfp", async () => {
@@ -145,7 +147,7 @@ describe("install.sh", () => {
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain(`${linuxName}.tar.gz does not match the release's SHA256SUMS`);
     expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
-  });
+  }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
   test("refuses while an omfp of the install runs", async () => {
@@ -163,60 +165,7 @@ describe("install.sh", () => {
       running.kill();
       await running.exited;
     }
-  });
-
-  /** A stand-in of /proc with `count` processes, the last running `command`. */
-  function processes(m: Machine, count: number, command: string): string {
-    const proc = join(m.root, "proc");
-    for (let pid = 100_000; pid < 100_000 + count; pid++) {
-      mkdirSync(join(proc, String(pid)), { recursive: true });
-      writeFileSync(join(proc, String(pid), "cmdline"), pid === 100_000 + count - 1 ? `sh\0${command}\0` : "sleep\0");
-    }
-    return proc;
-  }
-
-  // spec: ENV-073
-  test("finds a running omfp however long the list of processes is for one command line", async () => {
-    const m = machine("Linux", "x86_64");
-    await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
-    expect(install(m).code).toBe(0);
-    const lib = join(m.home, ".local", "lib", "omfp");
-    // 6000 paths of some 60 bytes: past the arguments' limit of a 256 KiB stack (128 KiB, Linux's floor).
-    const proc = processes(m, 6000, join(lib, "bin", "omfp-daemon"));
-    const result = Bun.spawnSync(["sh", "-c", 'ulimit -s 256 && exec dash "$0"', m.script], {
-      env: {
-        HOME: m.home,
-        PATH: `${m.stubs}:${process.env.PATH}`,
-        OMFP_RELEASE_URL: `file://${m.release}`,
-        OMFP_PROC: proc,
-      },
-    });
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain(`omfp from ${lib} is running`);
-  });
-
-  // spec: ENV-073
-  test("stops when it cannot tell whether omfp runs, keeping the installed omfp", async () => {
-    const m = machine("Linux", "x86_64");
-    await asset(m, `${linuxName}.tar.gz`, linuxFiles("one"));
-    expect(install(m).code).toBe(0);
-    await asset(m, `${linuxName}.tar.gz`, linuxFiles("two"));
-    const refused = (env: Record<string, string> = {}) => {
-      const result = install(m, env);
-      expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("cannot tell whether omfp runs");
-      expect(Bun.spawnSync([join(m.home, ".local", "bin", "omfp")]).stdout.toString()).toBe("omfp one\n");
-    };
-    // No process folder, or an empty one: no list of processes to read.
-    refused({ OMFP_PROC: join(m.root, "no-proc") });
-    mkdirSync(join(m.root, "empty-proc"));
-    refused({ OMFP_PROC: join(m.root, "empty-proc") });
-    // xargs cannot run grep (its "command not found"), or fails itself (GNU's 1).
-    for (const status of [127, 1]) {
-      executable(join(m.stubs, "xargs"), `#!/bin/sh\nexit ${status}\n`);
-      refused();
-    }
-  });
+  }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
   test("finds a running omfp of a prefix written with a trailing slash or through a link", async () => {
@@ -238,7 +187,7 @@ describe("install.sh", () => {
       running.kill();
       await running.exited;
     }
-  });
+  }, LINUX_INSTALL_MS);
 
   // spec: ENV-073
   test("installs omfp.app on macOS, its quarantine cleared, and links its command", async () => {

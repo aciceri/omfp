@@ -13,8 +13,7 @@
 #   writable, else ~/Applications (`OMFP_APPLICATIONS` names another folder), its quarantine attribute cleared (the app
 #   is not notarized), and its `omfp` command linked into ~/.local/bin.
 #
-# It refuses while that omfp runs, and when it cannot tell. `OMFP_RELEASE_URL` replaces the release's download URL and
-# `OMFP_PROC` the process folder /proc (tests). `package-linux.sh`
+# It refuses while that omfp runs. `OMFP_RELEASE_URL` replaces the release's download URL (tests). `package-linux.sh`
 # writes it with the version. POSIX sh, ASCII only: in a single-byte locale a shell would take the bytes of a
 # non-ASCII character after `$version` as part of the variable's name.
 set -eu
@@ -22,31 +21,22 @@ set -eu
 version=@VERSION@
 base=${OMFP_RELEASE_URL:-https://github.com/aciceri/omfp/releases/download/v$version}
 prefix=${OMFP_PREFIX:-$HOME/.local}
-proc=${OMFP_PROC:-/proc}
 
 die() {
     echo "omfp install: $*" >&2
     exit 1
 }
 
-# Whether a process runs with `$1` in its command line (Linux). A few greps read every process's command line (a tr
-# and a grep per process took seconds on a busy machine): printf, built in, hands the list to xargs, which splits it
-# to fit the arguments' limit. This shell lists the processes before any grep starts, so a grep's own command line,
-# which holds `$1`, is not in the list. A grep finding nothing in a batch makes xargs answer 123; any other failure
-# (xargs failing to run grep, no xargs at all) or no readable process folder leaves the question open, and the
-# install stops.
+# Whether a process runs with `$1` in its command line (Linux). One grep per process reads its NUL-separated command
+# line as it is (a tr in front of each grep took twice as long on a busy machine).
 running_from() {
-    pattern=$1
-    set -- "$proc"/[0-9]*/cmdline
-    # No process at all (the pattern stays as written): no readable process folder.
-    [ -r "$1" ] || die "cannot tell whether omfp runs (no processes in $proc): stop it if it does, then run this again"
-    status=0
-    found=$(printf '%s\n' "$@" | xargs grep -lsF -- "$pattern") || status=$?
-    case $status in
-        0 | 123) ;;
-        *) die "cannot tell whether omfp runs (xargs grep: $status): stop it if it does, then run this again" ;;
-    esac
-    printf '%s\n' "$found" | grep -v "^$proc/$$/cmdline\$" | grep -q .
+    for cmdline in /proc/[0-9]*/cmdline; do
+        [ "$cmdline" = "/proc/$$/cmdline" ] && continue
+        if grep -qsF -- "$1" "$cmdline"; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 sha256() {

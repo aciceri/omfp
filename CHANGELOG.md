@@ -17,6 +17,8 @@ The version's section is also the source of the GitHub release notes.
   The thread keys step through local and remote threads alike, in the order shown.
   Select a local thread or draft in the sidebar to return to this machine; the sidebar stays reachable on phones and
   while the other machine is offline.
+- `:login` and the provider picker also take API keys, for providers without a browser login: `:login google` asks for a
+  Gemini API key.
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.

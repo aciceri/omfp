@@ -5,26 +5,8 @@
  * `closed`) become the caller's code. Also the small param checks of the methods, answering `bad_request`.
  */
 
-import type { ErrorBody, ErrorCode } from "@omfp/protocol";
+import { type ErrorBody, type ErrorCode, isErrorCode } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
-
-const ERROR_CODES: Record<ErrorCode, true> = {
-  unauthorized: true,
-  bad_request: true,
-  not_found: true,
-  conflict: true,
-  already_resolved: true,
-  limit_reached: true,
-  version_mismatch: true,
-  thread_failed: true,
-  git_error: true,
-  internal: true,
-  omp_error: true,
-};
-
-function isErrorCode(code: string): code is ErrorCode {
-  return Object.hasOwn(ERROR_CODES, code);
-}
 
 /**
  * An error answered with exactly this body, `details` included (e.g. the thread a failed first prompt created). It is

@@ -13,7 +13,18 @@ import { Browser } from "../../../browser/src/browser.ts";
 import { Cdp as BrowserCdp } from "../../../browser/src/cdp.ts";
 import { type Daemon, startDaemon } from "../../../daemon/src/kernel/daemon.ts";
 import { Connection } from "../../src/remote.ts";
-import { type Cdp, cdp, isolated, LINUX, onVirtualDisplay, shellCommand, temporary, until, WEB } from "./harness.ts";
+import {
+  type Cdp,
+  cdp,
+  isolated,
+  LINUX,
+  onVirtualDisplay,
+  shellCommand,
+  temporary,
+  until,
+  userClick,
+  WEB,
+} from "./harness.ts";
 
 onVirtualDisplay();
 
@@ -744,12 +755,71 @@ test("the widget follows the page's navigations and loads, and moves it back and
 // spec: UI-696, UI-698, UI-1610, UI-1611
 test("new windows go to the widget, and a popup keeps its opener in a view the widget adopts", async () => {
   const page = await guest();
-  await page.evaluate(`document.getElementById("blank").click()`, true);
+  await userClick(page, "#blank");
   const blank = await logged("open", ends("url", "/three"));
   expect(field(blank, "userGesture")).toBe(true);
   expect(field(blank, "popup")).toBeUndefined();
   expect(await page.evaluate("location.pathname")).not.toBe("/three");
-  await page.evaluate(`document.getElementById("popup").click()`, true);
+  // A script's windows without a user's gesture: to the widget, said so, and never a popup (UI-696, UI-698).
+  const scripted = (await log()).length;
+  await page.evaluate(`void window.open("/four"); void window.open("/five", "login", "popup,width=400,height=300")`);
+  const four = await logged("open", ends("url", "/four"), scripted);
+  const five = await logged("open", ends("url", "/five"), scripted);
+  expect([field(four, "userGesture"), field(five, "userGesture"), field(five, "popup")]).toEqual([
+    false,
+    false,
+    undefined,
+  ]);
+  // One click is one gesture: a window on its press uses it, another on its release has none.
+  await page.evaluate(`(() => {
+    const button = document.createElement("button");
+    button.id = "twice";
+    button.textContent = "twice";
+    button.onmousedown = () => window.open("/six");
+    button.onclick = () => window.open("/seven", "seven", "popup,width=400,height=300");
+    document.body.prepend(button);
+  })()`);
+  const twice = (await log()).length;
+  await userClick(page, "#twice");
+  const six = await logged("open", ends("url", "/six"), twice);
+  const seven = await logged("open", ends("url", "/seven"), twice);
+  expect([field(six, "userGesture"), field(seven, "userGesture"), field(seven, "popup")]).toEqual([
+    true,
+    false,
+    undefined,
+  ]);
+  // A cross-origin frame's popup, its input unseen by the shell, is taken as asked: a popup still.
+  const frame = await attach((target) => target.type === "iframe" && target.url.endsWith("/frame"), "the frame");
+  try {
+    // The frame large enough for its button, in view, its button in view inside it, both laid out anew.
+    const [left, top] = await page.evaluate<[number, number]>(`(async () => {
+      const box = document.getElementById("frame");
+      box.style.width = "400px";
+      box.style.height = "300px";
+      box.scrollIntoView({ block: "center" });
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const rect = box.getBoundingClientRect();
+      return [rect.left + box.clientLeft, rect.top + box.clientTop];
+    })()`);
+    const [x, y] = await frame.evaluate<[number, number]>(`(async () => {
+      const button = document.getElementById("popup");
+      button.scrollIntoView({ block: "center" });
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const box = button.getBoundingClientRect();
+      return [box.left + box.width / 2, box.top + box.height / 2];
+    })()`);
+    const framed = (await log()).length;
+    for (const type of ["mousePressed", "mouseReleased"])
+      await page.send("Input.dispatchMouseEvent", { type, x: left + x, y: top + y, button: "left", clickCount: 1 });
+    const fromFrame = await logged("open", (value) => typeof field(value, "popup") === "string", framed);
+    expect(field(fromFrame, "userGesture")).toBe(true);
+    await until("the frame's popup open", () => frame.evaluate<boolean>("!!window.popped && !window.popped.closed"));
+    await press("drop-popup");
+    await until("the frame's popup closed", () => frame.evaluate<boolean>("window.popped.closed"));
+  } finally {
+    frame.close();
+  }
+  await userClick(page, "#popup");
   const request = await logged("open", (value) => typeof field(value, "popup") === "string");
   expect(String(field(request, "url"))).toEndWith("/two");
   expect(await page.evaluate(`document.getElementById("out").textContent`)).toBe("popup returned a window");
@@ -782,7 +852,7 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   await press("drop-popup");
   // Another one, whose `WebView` goes away: its page closes with it, and its opener sees it closed.
   const mark = (await log()).length;
-  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await userClick(page, "#popup");
   await logged("popup-navigate", ends("url", "/two"), mark);
   await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the second popup").then((p) =>
     p.close(),
@@ -801,7 +871,7 @@ test("a popup's posts wait for the WebView that adopts it, which finds text in i
   const page = await guest();
   await press("hold");
   const mark = (await log()).length;
-  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await userClick(page, "#popup");
   await logged("open", (value) => typeof field(value, "popup") === "string", mark);
   // The popup's scripts ran, and posted their hello, before any `WebView` took it.
   const popup = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the held popup");
@@ -833,14 +903,22 @@ test("a popup taking the place of another shows there, and a new setup makes a n
   const page = await guest();
   const visible = (target: Cdp) => target.evaluate<boolean>(`document.visibilityState === "visible"`);
   let mark = (await log()).length;
-  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await userClick(page, "#popup");
   await logged("popup-navigate", ends("url", "/two"), mark);
   const first = await attach((target) => target.type === "page" && target.url.endsWith("/two"), "the first popup");
   await until("the first popup shown", () => visible(first));
   first.close();
   // Another popup of the page: the same `WebView` adopts it in the same place.
   mark = (await log()).length;
-  await page.evaluate(`void (window.second = window.open("/two?second", "other", "popup,width=400,height=300"))`, true);
+  // (A button the user clicks: a popup needs a user's gesture, UI-698.)
+  await page.evaluate(`(() => {
+    const button = document.createElement("button");
+    button.id = "second";
+    button.textContent = "second";
+    button.onclick = () => { window.second = window.open("/two?second", "other", "popup,width=400,height=300"); };
+    document.body.prepend(button);
+  })()`);
+  await userClick(page, "#second");
   await logged("popup-navigate", ends("url", "/two?second"), mark);
   await until("the first popup closed", () => page.evaluate<boolean>("window.popped.closed"));
   const second = await attach((target) => target.type === "page" && target.url.endsWith("/two?second"), "the second");
@@ -1206,7 +1284,7 @@ test("a daemon's relay shows only the pages of the windows on that daemon", asyn
 test("a popup closes with the window's document: a reload leaves none over the new page", async () => {
   const page = await guest();
   const mark = (await log()).length;
-  await page.evaluate(`document.getElementById("popup").click()`, true);
+  await userClick(page, "#popup");
   await logged("popup-navigate", ends("url", "/two"), mark);
   page.close();
   const popupPage = async () =>

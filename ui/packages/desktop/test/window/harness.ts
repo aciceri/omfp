@@ -377,3 +377,18 @@ export async function cdp(url: string): Promise<Cdp> {
     close: () => socket.close(),
   };
 }
+
+/**
+ * Clicks `selector` in `page` as the user would (the browser's own mouse input, at its center): unlike a script's
+ * `click()`, it gives the page a user's gesture the shell sees (UI-696).
+ */
+export async function userClick(page: Cdp, selector: string): Promise<void> {
+  const [x, y] = await page.evaluate<[number, number]>(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    element.scrollIntoView({ block: "center", inline: "center" });
+    const box = element.getBoundingClientRect();
+    return [box.left + box.width / 2, box.top + box.height / 2];
+  })()`);
+  for (const type of ["mousePressed", "mouseReleased"])
+    await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+}

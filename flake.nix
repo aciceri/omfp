@@ -54,8 +54,9 @@
         }:
         let
           pkgs = import inputs.nixpkgs { inherit system; };
-          # The desktop shell (D-25): nixpkgs' Electron, which runs ui/packages/desktop as it is.
-          inherit (pkgs) electron;
+          # The desktop shell (D-25): Electron, which runs ui/packages/desktop as it is, at a version with the known
+          # security fixes (nix/electron.nix).
+          electron = pkgs.callPackage ./nix/electron.nix { };
 
           # bun2nix with nix-community/bun2nix#110 (open, commit 0456acb): 2.1.2 refuses the `lockfileVersion: 2` of
           # Bun 1.4 although the `packages` layout is unchanged. Drop the patch once the PR is released.

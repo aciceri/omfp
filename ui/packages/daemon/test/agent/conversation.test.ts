@@ -10,6 +10,7 @@ import type { Does } from "../../src/capability.ts";
 import { type KernelCall, KernelMethodsForThreads, ThreadNotices } from "../../src/contracts.ts";
 import { AgentMethods } from "../../src/features/agents/contract.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../src/features/approvals.ts";
+import { NativeConversation } from "../../src/native/conversation.ts";
 import { RpcFailure } from "../../src/rpc.ts";
 import { Host } from "../../src/supervisor.ts";
 import { conversationWith, PiSandbox } from "../thread/support.ts";
@@ -129,10 +130,33 @@ const refusal = async (answer: Promise<unknown>): Promise<string | undefined> =>
     (error: unknown) => (error instanceof RpcFailure ? error.code : String(error)),
   );
 
-/** Both that answer a conversation: every rule below is held to each. */
+async function withNative(): Promise<Agent> {
+  const events: ThreadEvent[] = [];
+  const arrived = new Signals<ThreadEvent>();
+  const gate = Promise.withResolvers<void>();
+  const conversation = new NativeConversation(
+    {
+      async run(input, turn) {
+        turn.accept();
+        if (input.text === "hang") {
+          turn.signal.addEventListener("abort", () => gate.resolve(), { once: true });
+          await gate.promise;
+        }
+      },
+    },
+    (event) => {
+      events.push(event);
+      arrived.push(event);
+    },
+  );
+  return { conversation, events, next: () => arrived.next(), opening: "hang", release: gate.resolve };
+}
+
+/** Run exactly the same conversation contract against each implementation. */
 const AGENTS = [
   ["pi", withPi],
   ["the host without pi", withoutPi],
+  ["the native harness controller", withNative],
 ] as const;
 
 // spec: DMN-1723

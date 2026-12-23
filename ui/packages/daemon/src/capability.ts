@@ -1,15 +1,10 @@
 /**
- * Capabilities (DMN-1722): what one side of a host's port may ask of the other, said once. A capability is a record
- * of requests; each has its name on the port, the type of what is asked and the decoder of what is answered. From
- * that record come the interface of whatever implements it (`Does`), the handlers of the side that answers (`serve`)
- * and the functions of the side that asks (`asking`), so neither side names a method as a text or casts an answer.
- *
- * A capability says what is asked and by what rules, in omfp's terms, in each request's comment. How it is done is in
- * what implements it, and a capability names none of that. What is asked is typed and not parsed: the kernel made it.
- * What is answered is parsed: the answering side runs code the kernel does not own.
+ * One declaration per host operation (DMN-1722, DMN-1724). Each side decodes the data it receives. The kernel
+ * and its workers share a build and a private port. No request survives replacement of either endpoint.
  */
 
 import { decode } from "@omfp/core";
+import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { type Endpoint, RpcFailure } from "./rpc.ts";
 
 /** One request: `Ask` is what is asked, `answer` decodes what is answered. */
@@ -17,24 +12,24 @@ export interface Request<Ask, Answer> {
   readonly name: string;
   readonly answer: decode.Decoder<Answer>;
   /** How long the asker waits for the answer, when not as long as for any call of the port. */
-  readonly deadlineMs?: number;
-  /** Never there: carries the type of what is asked. */
-  readonly asks?: (asked: Ask) => void;
+  readonly deadlineMs: number | undefined;
+  readonly input: decode.Decoder<Ask>;
 }
 
 export function request<Ask, Answer>(
   name: string,
+  input: decode.Decoder<Ask>,
   answer: decode.Decoder<Answer>,
   deadlineMs?: number,
 ): Request<Ask, Answer> {
-  return deadlineMs === undefined ? { name, answer } : { name, answer, deadlineMs };
+  return Object.freeze({ name, input, answer, deadlineMs });
 }
 
 /** The answer of a request that answers nothing. */
 export const nothing: decode.Decoder<null> = (value) => (value === null || value === undefined ? null : decode.fail());
 
 /** Requests by the names their two sides call them in code. */
-export type Capability = Readonly<Record<string, Request<never, unknown>>>;
+export type Capability = Readonly<Record<string, Request<unknown, unknown>>>;
 
 /** What implements `C`, and what asks it from afar: one function for each request. */
 export type Does<C extends Capability> = {
@@ -43,12 +38,55 @@ export type Does<C extends Capability> = {
 
 /** Answers the requests of `capability` that arrive on `endpoint` with `does`. */
 export function serve<C extends Capability>(endpoint: Pick<Endpoint, "handle">, capability: C, does: Does<C>): void {
-  // `Does<C>` gives every request of `C` its function; what is asked was typed by the same record where it was sent.
-  const functions: Readonly<Record<string, (asked: unknown) => Promise<unknown>>> = does;
-  for (const [key, { name }] of Object.entries(capability)) {
-    const answer = functions[key];
-    if (answer !== undefined) endpoint.handle(name, answer);
+  for (const key of Object.keys(capability)) {
+    const operation = capability[key];
+    const answer = does[key];
+    if (!operation || !answer) throw new Error(`Missing host handler for ${key}. The host cannot serve this contract.`);
+    const { name, input } = operation;
+    endpoint.handle(name, (raw) => answer(receive(input, raw, name, "request")));
   }
+}
+
+/** Structured clones arrive owned by this endpoint. Only bounded data may escape into a handler or caller. */
+function receive<T>(read: decode.Decoder<T>, raw: unknown, name: string, side: "request" | "reply"): T {
+  try {
+    checkData(raw, false);
+    const value = read(raw);
+    checkData(value, true);
+    return value;
+  } catch (error) {
+    if (!(error instanceof decode.Invalid)) throw error;
+    if (side === "request")
+      throw new RpcFailure(
+        "bad_request",
+        `${name} needs a valid request. No work started. Check the arguments and try again.`,
+      );
+    throw new RpcFailure(
+      "internal",
+      `${name} returned an invalid reply. The action may have run. Check the thread before retrying.`,
+      EFFECT_UNKNOWN,
+    );
+  }
+}
+
+/** Limit even opaque data on the port. A cloned graph may contain cycles, sparse arrays or non-JSON objects. */
+function checkData(root: unknown, freeze: boolean): void {
+  let left = 1_000_000;
+  function visit(value: unknown, depth: number): void {
+    if (--left < 0 || depth > 128) decode.fail();
+    if (!freeze && value === undefined) return;
+    if (value === null || typeof value === "boolean" || typeof value === "string" || Number.isFinite(value)) return;
+    if (typeof value !== "object") decode.fail();
+    if (Array.isArray(value)) {
+      if (value.length > left) decode.fail();
+      for (const item of value) visit(item, depth + 1);
+    } else {
+      if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) decode.fail();
+      for (const key of Object.keys(value)) visit(Reflect.get(value, key), depth + 1);
+    }
+    if (freeze) Object.freeze(value);
+  }
+  visit(root, 0);
 }
 
 /** `capability` as functions asking through `call`: each sends its request by name and parses what is answered. */
@@ -57,18 +95,9 @@ export function asking<C extends Capability>(
   call: (name: string, asked: unknown, deadlineMs?: number) => Promise<unknown>,
 ): Does<C> {
   const ask =
-    ({ name, answer, deadlineMs }: Request<never, unknown>) =>
+    ({ name, answer, deadlineMs }: Request<unknown, unknown>) =>
     async (asked: unknown): Promise<unknown> => {
-      const answered = await call(name, asked, deadlineMs);
-      try {
-        return answer(answered);
-      } catch (error) {
-        if (!(error instanceof decode.Invalid)) throw error;
-        throw new RpcFailure(
-          "internal",
-          `${name} was answered with a value that is not what this request is answered with`,
-        );
-      }
+      return receive(answer, await call(name, asked, deadlineMs), name, "reply");
     };
   // One function for each request of `C`, each answering what its request's decoder made.
   return Object.fromEntries(Object.entries(capability).map(([key, each]) => [key, ask(each)])) as Does<C>;

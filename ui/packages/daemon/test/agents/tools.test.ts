@@ -190,7 +190,7 @@ test("notify.send notifies the user's window and refuses bad params", async () =
   await expect(a.client.call("notify.send", { title: "x".repeat(101), body: "b" })).rejects.toThrow("at most 100");
 });
 
-// spec: AGT-343, PRT-370, DMN-1025
+// spec: AGT-343, PRT-370, DMN-1025, DMN-1724
 test("ask shows its form as an interaction that interaction.respond answers once", async () => {
   const a = await started();
   const thread = await newThread(a);
@@ -200,6 +200,10 @@ test("ask shows its form as an interaction that interaction.respond answers once
   const [request] = stateOf(a, thread).interactions;
   expect(request).toMatchObject({ method: "form", html });
   const interactionId = request?.id ?? "";
+  await expect(
+    a.client.call("interaction.respond", { threadId: thread, interactionId, response: { data: {}, cancelled: true } }),
+  ).rejects.toThrow(/response/);
+  expect(stateOf(a, thread).interactions[0]?.id).toBe(interactionId);
   await a.client.call("interaction.respond", {
     threadId: thread,
     interactionId,

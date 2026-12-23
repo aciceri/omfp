@@ -6,6 +6,8 @@
  * the tool's own events. A dialog whose host is gone can no longer be answered: it is closed as cancelled.
  */
 
+import { decode } from "@omfp/core";
+import { response as dialogResponse } from "../agent/conversation.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
@@ -21,8 +23,8 @@ export function install(k: KernelContext): void {
     const params = new Params("interaction.respond", raw);
     const thread = k.threads.require(params.string("threadId"));
     const interactionId = params.string("interactionId");
-    const response = params.raw("response");
-    if (typeof response !== "object" || response === null || Array.isArray(response)) {
+    const response = decode.decodeOrUndefined(dialogResponse, params.raw("response"));
+    if (response === undefined) {
       throw params.invalid(
         "`response` must be an object: `{ value }`, `{ confirmed }`, `{ cancelled: true }`, `{ answers }` or `{ data }`",
       );
@@ -36,7 +38,7 @@ export function install(k: KernelContext): void {
     }
     const answer: InteractionAnswer = {
       interactionId,
-      response: response as InteractionAnswer["response"],
+      response,
       resolution: { by: "client", client: call.client },
     };
     await thread.conversation.answer(answer);

@@ -14,6 +14,7 @@ export type {
   SessionInfo,
   ThreadEvent,
 } from "./event.ts";
+export { resolution } from "./event.ts";
 export { isObject, type JsonObject, type JsonValue } from "./json.ts";
 export { reduce, replay } from "./reducer.ts";
 export {

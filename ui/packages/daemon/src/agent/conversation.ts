@@ -12,9 +12,9 @@
  * the names they had on the port before they were a capability, which are the names of their spans (DMN-1263).
  */
 
-import { decode } from "@omfp/core";
+import { decode, isObject, resolution } from "@omfp/core";
+import type { InteractionResponse } from "@omfp/protocol";
 import { nothing, request } from "../capability.ts";
-import type { InteractionAnswer } from "../features/agents/contract.ts";
 
 const { arrayOf, oneOf, optional, str, struct } = decode;
 
@@ -29,23 +29,35 @@ export const LONG_CALL_DEADLINE_MS = 10 * 60_000;
 export const Image = struct({ type: oneOf(["image"]), data: str, mimeType: str });
 export type Image = decode.Of<typeof Image>;
 
-/** When the agent is to take up what is said. */
-export type When =
-  /** As a turn of its own: refused while a turn runs. */
-  | "alone"
-  /** Within the running turn, as soon as the agent takes input; as a turn of its own when none runs. */
-  | "soon"
-  /** After the running turn; as a turn of its own when none runs. */
-  | "after"
-  /** Within the running turn, as `soon`; refused when none runs (PRT-622). */
-  | "into-turn";
+/** Alone starts a turn. Soon and after can wait. Into-turn refuses idle agents. */
+const When = oneOf(["alone", "soon", "after", "into-turn"]);
+export type When = decode.Of<typeof When>;
+const Said = struct({ text: str, images: optional(arrayOf(Image)), when: When });
+export type Said = Readonly<Omit<decode.Of<typeof Said>, "images"> & { images?: readonly Image[] }>;
 
-/** Something the user says to the agent. */
-export interface Said {
-  readonly text: string;
-  readonly images?: readonly Image[];
-  readonly when: When;
+/** The protocol has five alternatives. An ambiguous answer must never confirm a command (DMN-1719). */
+export function response(raw: unknown): InteractionResponse {
+  if (!isObject(raw)) return decode.fail();
+  const keys = ["value", "confirmed", "cancelled", "answers", "data"].filter((key) => Object.hasOwn(raw, key));
+  if (keys.length !== 1) return decode.fail();
+  switch (keys[0]) {
+    case "confirmed":
+      return { confirmed: raw.confirmed === true };
+    case "cancelled":
+      return raw.cancelled === true ? { cancelled: true } : decode.fail();
+    case "value":
+      return { value: str(raw.value) };
+    case "answers":
+      return { answers: arrayOf(decode.json)(raw.answers) };
+    case "data":
+      return { data: decode.object(raw.data) };
+    default:
+      return decode.fail();
+  }
 }
+
+const InteractionAnswer = struct({ interactionId: str, response, resolution });
+export type InteractionAnswer = decode.Of<typeof InteractionAnswer>;
 
 /** That the agent took what was said. */
 export const Taken = struct({
@@ -66,9 +78,9 @@ export const Conversation = {
    * agent cannot take it now (`alone` while a turn runs, no model it can use), and with `conflict` when it is for the
    * running turn only and none runs.
    */
-  say: request<Said, Taken>("thread.prompt", Taken, LONG_CALL_DEADLINE_MS),
+  say: request<Said, Taken>("thread.prompt", Said, Taken, LONG_CALL_DEADLINE_MS),
   /** Ends the turn under way, and the user's own command if one runs, and takes back what waited for the turn. */
-  stop: request<null, Withdrawn>("session.abort", Withdrawn, LONG_CALL_DEADLINE_MS),
+  stop: request("session.abort", nothing, Withdrawn, LONG_CALL_DEADLINE_MS),
   /** The user answered what the agent asked (an `interaction` event); `already_resolved` when it no longer waits. */
-  answer: request<InteractionAnswer, null>("thread.interaction_respond", nothing),
+  answer: request("thread.interaction_respond", InteractionAnswer, nothing),
 };

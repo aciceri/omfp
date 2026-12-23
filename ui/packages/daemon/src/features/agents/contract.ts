@@ -7,8 +7,9 @@
  * are `@omfp/protocol`'s.
  */
 
-import type { Resolution } from "@omfp/core";
-import type { CardAnswer, InteractionResponse } from "@omfp/protocol";
+import type { CardAnswer } from "@omfp/protocol";
+
+export type { InteractionAnswer } from "../../agent/conversation.ts";
 
 /** Kernel methods for agents (`kernel.call` of a thread host; any other principal gets `unauthorized`, PRT-451). */
 export const AgentMethods = {
@@ -98,13 +99,6 @@ export interface AgentContext {
   agentsFiles: string[];
   /** The prompt `ctx.agents.context` adds, if any. */
   prompt?: string;
-}
-
-/** The answer to a dialog, as a conversation's `answer` takes it (`agent/conversation.ts`). */
-export interface InteractionAnswer {
-  interactionId: string;
-  response: InteractionResponse;
-  resolution: Resolution;
 }
 
 /** Params of `thread.card_answer`. */

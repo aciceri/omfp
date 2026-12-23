@@ -52,10 +52,21 @@ test("a failure without details crosses the port without them, an unexpected err
 test("a malformed frame is refused whole, and the call it names still waits", async () => {
   const caller = new Endpoint({ postMessage: () => {} });
   const waiting = caller.call("anything", null);
-  // The call's id is 1: a failed result for it without an error, then other frames lacking what their kind carries.
-  for (const frame of [{ rpc: "result", id: 1, ok: false }, { rpc: "notice" }, { rpc: "call", id: "1", method: 5 }]) {
+  // The call's id is 1. Each frame lacks one thing its kind carries, the rest being right: a frame is refused for any
+  // one of them, not only when all are wrong.
+  for (const frame of [
+    { rpc: "result", id: 1, ok: false },
+    { rpc: "result", id: 1, ok: false, error: { code: "conflict" } },
+    { rpc: "result", id: 1, ok: false, error: { message: "taken" } },
+    { rpc: "result", id: "1", ok: true, value: null },
+    { rpc: "notice" },
+    { rpc: "call", id: "1", method: "anything" },
+    { rpc: "call", id: 1, method: 5 },
+  ]) {
     expect(() => caller.receive(frame)).toThrow(`malformed "${frame.rpc}" frame`);
   }
+  // A frame that is one is taken, and says so.
+  expect(caller.receive({ rpc: "notice", name: "nobody listens", payload: null })).toBe(true);
   expect(caller.receive("no frame of this protocol")).toBe(false);
   caller.receive({ rpc: "result", id: 1, ok: true, value: "late" });
   expect(await waiting).toBe("late");

@@ -107,6 +107,8 @@ export function Welcome(): ReactNode {
         <div className="omfp-welcome__keys" data-testid="welcome-keys">
           <p>
             {text.keysBefore}
+            <code data-testid="welcome-keys-example">{text.keysExample}</code>
+            {text.keysIn}
             <code data-testid="welcome-keys-file">{keys.file}</code>
             {text.keysAfter}
           </p>

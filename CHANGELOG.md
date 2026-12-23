@@ -9,6 +9,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- `:login` and the provider picker also take API keys, for providers without a browser login: `:login google` asks for a
+  Gemini API key.
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
@@ -46,6 +48,7 @@ The version's section is also the source of the GitHub release notes.
 - On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
+- The first run's welcome shows an API key's entry in `auth.json` as the JSON it has to be, not as a `NAME=…` line.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up
   to 20 s for the new token to be saved. A daemon stop now forces its exit after 25 s instead of 10 s.
 - Links in replies and Markdown that cannot open anything (`local://`, `pr://`, anchors, paths where nothing opens

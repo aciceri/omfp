@@ -16,6 +16,8 @@ in `<data>/pi-agent/auth.json`, shared by every thread and window; it never read
 
 - `:login` opens the provider picker (`:login anthropic` skips it); finish in the browser, or paste the code the
   provider's page shows. `:logout <provider>` removes omfp's stored credentials of that provider.
+- Providers without a browser login ask for an API key instead: `:login google` takes a Gemini API key from
+  [Google AI Studio](https://aistudio.google.com/apikey). The provider bills its use, apart from any plan you have.
 - An API key in the daemon's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, …) works too.
 
 New threads use Anthropic's Claude Opus 5.6 unless the daemon gets `--model <provider/id>`; each thread's header

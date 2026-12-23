@@ -858,6 +858,8 @@ export const shell = {
     cancel: "Cancel",
     /** The progress toast while `auth.login` runs (UI-383). */
     progress: (name: string) => `Logging in to ${name}… finish in your browser`,
+    /** The same while it asks for an API key (UI-1726). */
+    progressKey: (name: string) => `Logging in to ${name}…`,
     cancelLogin: "Cancel",
     cancelLoginLabel: (name: string) => `Cancel the login to ${name}`,
     /** The opened-URL toast of a login (UI-380). */
@@ -880,7 +882,10 @@ export const shell = {
     title: "Welcome to omfp",
     why: "pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
     logIn: "Log in to a provider",
-    keysBefore: "Or put an API key, one per line like ANTHROPIC_API_KEY=… (or OPENAI_API_KEY, GEMINI_API_KEY, …), in ",
+    keysBefore: "Or add an API key, like ",
+    /** An entry of the file, which is JSON. */
+    keysExample: '{ "google": { "type": "api_key", "key": "…" } }',
+    keysIn: ", to ",
     keysAfter: ", then:",
     checkAgain: "Check again",
     stillNone: "Still no model pi can use.",

@@ -147,9 +147,9 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "auth.models":
     'The models pi can use with the credentials omfp stores, without any thread (PRT-140). Each entry supplies `provider` and `id`: use `threads.create { model: "<provider>/<id>", workspace: ... }`, or `thread.set_model { threadId: ..., provider: "<provider>", modelId: "<id>" }`.',
   "auth.providers":
-    "The providers pi can log in to with OAuth and whether a credential authenticates each (omfp's stored login or key, or an environment variable) (PRT-129).",
+    "The providers omfp can log in to, with OAuth or, with a `keyName`, an API key, and whether a credential authenticates each (omfp's stored login or key, or an environment variable) (PRT-633).",
   "auth.login":
-    "Logs in to a provider with pi's OAuth flow, run by the daemon; the flow (the URL to open, progress, a code to paste) goes to the calling window as `login_*` window requests (PRT-130, PRT-131).",
+    "Logs in to a provider with pi's OAuth flow, run by the daemon, or the API key the user types; the flow (the URL to open, progress, a code to paste, the key) goes to the calling window as `login_*` window requests (PRT-130, PRT-131, PRT-634).",
   "auth.login_cancel": "Cancels the running login, if any; its `auth.login` fails (PRT-132).",
   "auth.logout": "Removes every credential omfp stored for a provider (PRT-133).",
 };

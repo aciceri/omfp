@@ -10,8 +10,9 @@ exact versions there (D-23, D-29); upgrading them is a change of its own, with t
 ## Dev shell
 
 `nix develop` gives: Bun (runtime, package manager, test runner), Biome, bun2nix, `fd` and `ripgrep` (pi's `find` and
-`grep` tools run them from `PATH`), git, just, jq, actionlint, Chromium and chromedriver (the journeys), Xvfb,
-`dbus-daemon` and Electron (the desktop shell).
+`grep` tools run them from `PATH`), git, just, jq, actionlint, Chromium and chromedriver (the journeys; on macOS
+chromedriver alone, which drives the installed Google Chrome of the same major version), Xvfb, `dbus-daemon` and
+Electron (the desktop shell).
 
 | ID | Requirement |
 | --- | --- |

@@ -62,6 +62,8 @@ The version's section is also the source of the GitHub release notes.
 
 - Updated Electron to 45.8.2, with the Chromium fixes released since 45.4.1, and Bun to 1.4.5, which fixes a
   use-after-free in HTTP/3 header decoding.
+- Updated the JavaScript dependencies with known advisories: DOMPurify, ws, semver, domutils and css-what;
+  standardwebhooks no longer brings the affected `@stablelib/ed25519`.
 
 ## 0.5.3 — 2026-12-12
 

@@ -549,13 +549,28 @@ export type ErrorBody = {
 };
 
 /** Error codes; a closed set. */
-export type ErrorCode =
-  | "unauthorized" | "bad_request" | "not_found" | "conflict" | "already_resolved" | "limit_reached" | "version_mismatch" | "thread_failed" | "git_error" | "internal"
-  /**
-   * The agent side refused or failed (the name is the omp era's, kept on the wire): pi refused a prompt or a model
-   * change, a login failed, a plugin's call failed (the live voice).
-   */
-  | "omp_error";
+/** Every error code, written once: the type of a code and the check of one both come from this list. */
+export const ERROR_CODES = [
+  "unauthorized",
+  "bad_request",
+  "not_found",
+  "conflict",
+  "already_resolved",
+  "limit_reached",
+  "version_mismatch",
+  "thread_failed",
+  "internal",
+  // The agent side refused or failed (the name is the omp era's, kept on the wire): pi refused a prompt or a model
+  // change, a login failed, a plugin's call failed (the live voice).
+  "omp_error",
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** Whether `code` is an error code of the protocol. */
+export function isErrorCode(code: unknown): code is ErrorCode {
+  return ERROR_CODES.some((known) => known === code);
+}
 
 /** A file found by `workspaces.find_file` (DMN-1472). */
 export type FileCandidate = {

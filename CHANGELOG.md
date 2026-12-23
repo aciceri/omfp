@@ -18,6 +18,9 @@ The version's section is also the source of the GitHub release notes.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
 
+- The home-manager module runs the daemon on macOS too, under [SystemL](https://github.com/cognivore/systeml). Without
+  SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
+
 ### Changed
 
 - An adopted desktop popup covered by omfp's UI (a picker, a dialog) now shows a live mirror of itself instead of a
@@ -40,6 +43,7 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up

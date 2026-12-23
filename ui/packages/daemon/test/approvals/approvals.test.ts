@@ -103,6 +103,16 @@ test("`write` asks before bash: a denial blocks the call, an approval runs it", 
   ).toBe("ran: yes");
 });
 
+// spec: DMN-1719
+test("only an answer that confirms allows the call: any other value of `confirmed` is a denial", async () => {
+  setMode("write");
+  for (const confirmed of ["no", "true", 1, null]) {
+    expect(await run("echo maybe", () => ({ confirmed }))).toBe(
+      "blocked: Denied: the user did not allow this tool call.",
+    );
+  }
+});
+
 // spec: DMN-954
 test("`always-ask-cached` can allow a tool for the rest of the session", async () => {
   setMode("always-ask-cached");

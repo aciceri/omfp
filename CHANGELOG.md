@@ -58,6 +58,8 @@ The version's section is also the source of the GitHub release notes.
 
 - On a phone without the bottom bar (`phoneBar: false`, or no flavor), the cells beside the chat are now reachable as tabs.
 - On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
+- An older omfp no longer runs on data a newer one has migrated: it refuses to start and says so, leaving the data
+  as it is.
 - Outside `yolo`, an agent is now asked before `mcp.test`, `mcp.tools` and `workspaces.check` (they start MCP servers
   or load init files) and before a card that brings its own code; a question for a protocol call shows its params.
 - A session whose saved messages hold content in a shape omfp does not know no longer breaks the thread's state: the

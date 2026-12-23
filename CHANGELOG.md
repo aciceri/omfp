@@ -58,6 +58,8 @@ The version's section is also the source of the GitHub release notes.
 
 - On a phone without the bottom bar (`phoneBar: false`, or no flavor), the cells beside the chat are now reachable as tabs.
 - On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
+- A thread's or workspace's host that keeps crashing is no longer started again by every use of it: after three
+  restarts within a minute it stays failed, says why, and is tried again once a minute has passed.
 - One workspace can no longer stop the whole daemon: a widget declared at a path the daemon may not look at, or any
   message of a host the daemon cannot take, now fails at most that workspace's or thread's host, which restarts.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such

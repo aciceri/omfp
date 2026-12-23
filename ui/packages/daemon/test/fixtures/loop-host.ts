@@ -28,6 +28,9 @@ endpoint.handle("setEnv", (params) => {
   return null;
 });
 
+// Ends the worker at once, as a crash does.
+endpoint.handle("die", () => process.exit(1));
+
 endpoint.handle("spin", () => {
   for (;;) {
     // a synchronous loop that never yields

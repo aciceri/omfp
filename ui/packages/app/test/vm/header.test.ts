@@ -1,7 +1,7 @@
 /** L1: the thread header's view-model (port of the Dioxus `vm/header.rs` tests). */
 
 import { describe, expect, test } from "bun:test";
-import { emptyThreadState, replay, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { emptyThreadState, replay, type ThreadEvent, type ThreadState, type TranscriptEntry } from "@omfp/core";
 import {
   compactionsEnded,
   costLabel,
@@ -48,17 +48,21 @@ function details(): ThreadDetails {
   };
 }
 
-function withCosts(...costs: number[]): ThreadState {
-  const state = emptyThreadState();
-  state.transcript = [
+/** `state` with `entries` after its transcript. */
+const followed = (state: ThreadState, ...entries: TranscriptEntry[]): ThreadState => ({
+  ...state,
+  transcript: [...state.transcript, ...entries],
+});
+
+const withCosts = (...costs: number[]): ThreadState =>
+  followed(
+    emptyThreadState(),
     { message_id: null, message: { role: "user", content: "hi" } },
     ...costs.map((total) => ({
       message_id: null,
       message: { role: "assistant" as const, content: [], usage: { cost: { total } } },
     })),
-  ];
-  return state;
-}
+  );
 
 describe("header", () => {
   // spec: UI-030, UI-011
@@ -169,8 +173,7 @@ describe("header", () => {
     expect(formatCost(threadCost(withCosts(0.0125, 0.0125)).session)).toBe("$0.0250");
     expect(formatCost(12.5)).toBe("$12.50");
     // Only subagents' results carry their spend.
-    const bash = withCosts(0.5);
-    bash.transcript.push({
+    const bash = followed(withCosts(0.5), {
       message_id: null,
       message: { role: "toolResult", toolName: "bash", details: { usage: { cost: { total: 3 } } } },
     });
@@ -179,8 +182,8 @@ describe("header", () => {
 
   // spec: UI-692
   test("subagents cost what the results their thread read report: messages and task_wait results", () => {
-    const state = withCosts(0.125);
-    state.transcript.push(
+    const state = followed(
+      withCosts(0.125),
       {
         message_id: null,
         message: {

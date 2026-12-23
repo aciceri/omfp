@@ -2,6 +2,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  type AssistantMessage,
   emptyThreadState,
   type JsonObject,
   type JsonValue,
@@ -9,6 +10,7 @@ import {
   reduce,
   type ThreadEvent,
   type ThreadState,
+  type TranscriptEntry,
 } from "../src/index.ts";
 import { canonical, conversation, deepFreeze, event, pi, update, userMessage } from "./helpers.ts";
 
@@ -304,12 +306,10 @@ describe("properties", () => {
       let last: QueueState = { steering: [], follow_up: [] };
       for (let step = random.below(40); step > 0; step -= 1) {
         if (random.below(2) === 0) {
-          const queue: QueueState = {
-            steering: Array.from({ length: random.below(4) }, () => random.string(PRINTABLE, 0, 12)),
-            follow_up: Array.from({ length: random.below(4) }, () => random.string(PRINTABLE, 0, 12)),
-          };
-          state = reduce(state, pi({ type: "queue_update", steering: queue.steering, followUp: queue.follow_up }));
-          last = queue;
+          const steering = Array.from({ length: random.below(4) }, () => random.string(PRINTABLE, 0, 12));
+          const followUp = Array.from({ length: random.below(4) }, () => random.string(PRINTABLE, 0, 12));
+          state = reduce(state, pi({ type: "queue_update", steering, followUp }));
+          last = { steering, follow_up: followUp };
         } else {
           state = reduce(state, random.pick(OTHER_EVENTS));
         }
@@ -342,6 +342,21 @@ describe("properties", () => {
         message,
       ]);
     }
+  });
+
+  // spec: ARC-012
+  test("what reads a thread's state cannot write it: the type checker refuses each write", () => {
+    const write = (state: ThreadState, entry: TranscriptEntry, message: AssistantMessage): void => {
+      // @ts-expect-error: a field of the state is read-only,
+      state.settled = false;
+      // @ts-expect-error: and so is a list in it,
+      state.transcript.push(entry);
+      // @ts-expect-error: an entry of a list,
+      entry.message_id = null;
+      // @ts-expect-error: and the blocks of a message.
+      message.content?.push({ type: "text", text: "" });
+    };
+    void write;
   });
 
   // spec: ARC-006, ARC-011, TST-010

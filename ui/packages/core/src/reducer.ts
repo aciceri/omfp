@@ -420,7 +420,7 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
 }
 
 /** The runs of `tools` whose call is in `messages` or that still run, and the calls those runs made (PRT-454). */
-function keptRuns(tools: ToolRun[], messages: readonly AgentMessage[]): ToolRun[] {
+function keptRuns(tools: readonly ToolRun[], messages: readonly AgentMessage[]): readonly ToolRun[] {
   const calls = new Set<string>();
   for (const message of messages) {
     // A message is taken on its role alone (`agentMessage`): its content is read as what it may be, block by block.

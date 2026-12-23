@@ -182,7 +182,7 @@ function paragraph(message: AgentMessage, results: Map<string, ToolResultMessage
   }
 }
 
-type UserMessageContent = string | UserContent[] | undefined;
+type UserMessageContent = string | readonly UserContent[] | undefined;
 
 function contentText(content: UserMessageContent): string {
   if (typeof content === "string") return content;

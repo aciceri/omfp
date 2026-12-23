@@ -430,7 +430,7 @@ test("a message's images reach the model with its text, a first message of image
     "user: again",
     "assistant: you said again and showed image/png",
   ]);
-  const first = user.model.thread(thread.id)?.state.transcript[0]?.message as { content: unknown[] };
+  const first = user.model.thread(thread.id)?.state.transcript[0]?.message as { content: readonly unknown[] };
   // The topic carries the image by reference (DMN-1697).
   const { data, ...rest } = PNG;
   const hash = imageKey(rest.mimeType, data);

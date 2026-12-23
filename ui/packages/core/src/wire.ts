@@ -81,7 +81,7 @@ export type UserContent = TextContent | ImageContent;
 
 export interface AssistantMessage {
   role?: "assistant";
-  content?: AssistantContent[];
+  content?: readonly AssistantContent[];
   api?: string;
   provider?: string;
   model?: string;
@@ -95,7 +95,7 @@ export interface AssistantMessage {
 
 export interface UserMessage {
   role: "user";
-  content?: string | UserContent[];
+  content?: string | readonly UserContent[];
   timestamp?: number;
   [key: string]: unknown;
 }
@@ -104,7 +104,7 @@ export interface ToolResultMessage {
   role: "toolResult";
   toolCallId?: string;
   toolName?: string;
-  content?: UserContent[];
+  content?: readonly UserContent[];
   isError?: boolean;
   timestamp?: number;
   [key: string]: unknown;
@@ -270,8 +270,8 @@ export interface ToolExecutionEndEvent extends ToolEventFields {
 }
 
 export interface QueueUpdateEvent {
-  steering: string[];
-  followUp: string[];
+  steering: readonly string[];
+  followUp: readonly string[];
 }
 
 const compactionReason = oneOf<CompactionReason>(["manual", "threshold", "overflow"]);
@@ -360,10 +360,10 @@ export interface SlashSubcommand {
 export interface AvailableSlashCommand {
   name: string;
   source: SlashCommandSource;
-  aliases?: string[];
+  aliases?: readonly string[];
   description?: string;
   input?: { hint?: string };
-  subcommands?: SlashSubcommand[];
+  subcommands?: readonly SlashSubcommand[];
 }
 
 export const availableSlashCommand = record<AvailableSlashCommand>({
@@ -383,12 +383,12 @@ export interface TodoItem {
   content: string;
   status: TodoStatus;
   details?: string;
-  notes?: string[];
+  notes?: readonly string[];
 }
 
 export interface TodoPhase {
   name: string;
-  tasks: TodoItem[];
+  tasks: readonly TodoItem[];
 }
 
 export const todoPhase = record<TodoPhase>({
@@ -419,14 +419,14 @@ export type SelectionMarker = "radio" | "checkbox";
 export interface SelectUiRequest {
   id: string;
   title: string;
-  options: string[];
-  optionDetails?: SelectOptionDetail[];
+  options: readonly string[];
+  optionDetails?: readonly SelectOptionDetail[];
   /** Index into `options` to focus first. */
   initialIndex?: number;
   /** Marker style for the first `markableCount` options. */
   selectionMarker?: SelectionMarker;
   /** For `checkbox`: indices into `options` currently checked; authoritative. */
-  checkedIndices?: number[];
+  checkedIndices?: readonly number[];
   /** Leading options that get a marker; trailing ones are actions. All options when absent and `selectionMarker` set. */
   markableCount?: number;
   /** Milliseconds before the agent side gives up waiting. */
@@ -465,7 +465,7 @@ export interface AskOption {
 export interface AskQuestion {
   id: string;
   question: string;
-  options: AskOption[];
+  options: readonly AskOption[];
   header?: string;
   multi: boolean;
   /** Index into `options` of the recommended choice. */
@@ -474,14 +474,14 @@ export interface AskQuestion {
 
 export interface AskUiRequest {
   id: string;
-  questions: AskQuestion[];
+  questions: readonly AskQuestion[];
   timeout?: number;
 }
 
 /** Answer to one `ask` question: exact option labels, plus optional free text. */
 export interface AskAnswer {
   id: string;
-  selectedOptions: string[];
+  selectedOptions: readonly string[];
   customInput?: string;
 }
 
@@ -513,7 +513,7 @@ export interface SetStatusUiRequest {
 export interface SetWidgetUiRequest {
   id: string;
   widgetKey: string;
-  widgetLines?: string[];
+  widgetLines?: readonly string[];
   widgetPlacement?: WidgetPlacement;
 }
 

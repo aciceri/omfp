@@ -22,38 +22,38 @@ import type {
   WidgetPlacement,
 } from "./wire.ts";
 
-/** Everything a client shows about a thread. Built only by `reduce`. */
+/** Everything a client shows about a thread. Built only by `reduce`; read-only for all, a new value for every change. */
 export interface ThreadState {
   /** Lifecycle of the session host (last `process` event). */
-  process: ProcessState;
+  readonly process: ProcessState;
   /** Session bound by the last `history` event. */
-  session: SessionInfo | null;
+  readonly session: SessionInfo | null;
   /** `false` from pi's `agent_start` until its `agent_settled`, or until the process leaves `running`/`starting`. */
-  settled: boolean;
+  readonly settled: boolean;
   /** Finished messages in order: the last `history`, then every `message_end` (DMN-043). */
-  transcript: TranscriptEntry[];
+  readonly transcript: readonly TranscriptEntry[];
   /** Assistant message being rebuilt from `message_update` deltas; cleared by its `message_end`. */
-  streaming: StreamingMessage | null;
+  readonly streaming: StreamingMessage | null;
   /** Tool runs in order of first appearance. */
-  tools: ToolRun[];
+  readonly tools: readonly ToolRun[];
   /** Queue chips: always pi's last `queue_update` (TST-011c). */
-  queue: QueueState;
+  readonly queue: QueueState;
   /** Pending dialogs (`select`, `confirm`, `input`, `editor`, `ask`, `form`) in arrival order (DMN-050..052). */
-  interactions: DialogRequest[];
+  readonly interactions: readonly DialogRequest[];
   /** State set by presentation-only requests (DMN-053). */
-  presentation: Presentation;
+  readonly presentation: Presentation;
   /** Slash commands from the last `commands` event. */
-  commands: AvailableSlashCommand[];
+  readonly commands: readonly AvailableSlashCommand[];
   /** The todo list: the phases of the transcript's last `todo` result that committed some (PRT-057). */
-  todo_phases: TodoPhase[];
+  readonly todo_phases: readonly TodoPhase[];
   /** Noteworthy events outside the transcript, shown as inline rows (UI-043). */
-  notices: Notice[];
+  readonly notices: readonly Notice[];
   /** The last file the agent asked a window to open (`open_file` event, DMN-060); the window it names opens each
    * request once. */
-  open_file: OpenFileRequest | null;
+  readonly open_file: OpenFileRequest | null;
   /** The last notification the agent asked a window to show (`notify` event, DMN-125, PRT-065); the window it names
    * shows each request once. */
-  notify: NotifyRequest | null;
+  readonly notify: NotifyRequest | null;
 }
 
 /** One finished transcript message. */
@@ -62,18 +62,18 @@ export interface TranscriptEntry {
    * An assistant message's id, shared by its streaming and finished forms: its pi `timestamp` (when its request
    * started), as a string. `null` for other messages.
    */
-  message_id: string | null;
-  message: AgentMessage;
+  readonly message_id: string | null;
+  readonly message: AgentMessage;
 }
 
 /** The assistant message currently streaming. */
 export interface StreamingMessage {
-  message_id: string | null;
+  readonly message_id: string | null;
   /**
    * Content rebuilt so far from pi's `message_update` deltas. A tool-call block's arguments are complete only after
    * its `toolcall_end`; until then the block's `partialArgs` key holds the argument JSON received so far.
    */
-  message: AssistantMessage;
+  readonly message: AssistantMessage;
 }
 
 /** Progress of a {@link ToolRun}. `pending` (announced before the run starts) is set by no pi event. */
@@ -81,25 +81,25 @@ export type ToolStatus = "pending" | "running" | "succeeded" | "failed";
 
 /** One tool execution, keyed by pi's `toolCallId`. */
 export interface ToolRun {
-  tool_call_id: string;
-  tool_name: string;
-  args: JsonValue | null;
-  intent: string | null;
-  status: ToolStatus;
+  readonly tool_call_id: string;
+  readonly tool_name: string;
+  readonly args: JsonValue | null;
+  readonly intent: string | null;
+  readonly status: ToolStatus;
   /** Latest `tool_execution_update` partial result. */
-  partial_result: JsonValue | null;
+  readonly partial_result: JsonValue | null;
   /** The latest in-flight edit diff or error from a `tool_execution_update` (UI-055), cleared on completion. */
-  preview: JsonValue | null;
+  readonly preview: JsonValue | null;
   /** Final result from `tool_execution_end`. */
-  result: JsonValue | null;
+  readonly result: JsonValue | null;
   /** The background job the call became (PRT-100): the `details.async` of its results, kept across
    * `tool_execution_end` and the `tool_execution_update`s that follow it. */
-  background: BackgroundJob | null;
+  readonly background: BackgroundJob | null;
   /**
    * The call that made this one (`parentToolCallId`, PRT-454): a tool calling tools, e.g. a `codemode` script. Absent
    * for a call of the model.
    */
-  parent_tool_call_id?: string;
+  readonly parent_tool_call_id?: string;
 }
 
 /** `details.async.state` of a job's result. */
@@ -107,47 +107,47 @@ export type JobState = "running" | "completed" | "failed" | "cancelled";
 
 /** A tool call running on as a background job (PRT-100). */
 export interface BackgroundJob {
-  job_id: string;
-  state: JobState;
+  readonly job_id: string;
+  readonly state: JobState;
   /** Text of the job's latest result: its output so far, then its final output. */
-  output: string | null;
+  readonly output: string | null;
   /** `details.exitCode` of the job's latest result, once it reports one. */
-  exit_code: number | null;
+  readonly exit_code: number | null;
 }
 
 /** Queue chips, as sent by pi's `queue_update`. */
 export interface QueueState {
-  steering: string[];
-  follow_up: string[];
+  readonly steering: readonly string[];
+  readonly follow_up: readonly string[];
 }
 
 /** State set by presentation requests of pi's extension UI (DMN-053). */
 export interface Presentation {
   /** `setStatus` texts by status key; a request without text removes the key. */
-  statuses: Record<string, string>;
+  readonly statuses: Readonly<Record<string, string>>;
   /** `setWidget` lines by widget key; a request without lines removes the key. */
-  widgets: Record<string, Widget>;
+  readonly widgets: Readonly<Record<string, Widget>>;
   /** Last `setTitle`. */
-  title: string | null;
+  readonly title: string | null;
   /** Last `set_editor_text`. */
-  editor_text: string | null;
+  readonly editor_text: string | null;
   /** Last `open_url`. */
-  open_url: OpenUrlUiRequest | null;
+  readonly open_url: OpenUrlUiRequest | null;
   /** Every `notify`, in order. */
-  notifications: NotifyUiRequest[];
+  readonly notifications: readonly NotifyUiRequest[];
 }
 
 /** Lines of one `setWidget` widget. */
 export interface Widget {
-  lines: string[];
-  placement: WidgetPlacement | null;
+  readonly lines: readonly string[];
+  readonly placement: WidgetPlacement | null;
 }
 
 /** A noteworthy event outside the transcript. */
 export interface Notice {
   /** Number of transcript entries when the event arrived: the row goes after that many messages. */
-  position: number;
-  frame: NoticeFrame;
+  readonly position: number;
+  readonly frame: NoticeFrame;
 }
 
 /** The events kept as {@link Notice}s; `unknown` holds an event the reducer cannot interpret (DMN-042), as received. */

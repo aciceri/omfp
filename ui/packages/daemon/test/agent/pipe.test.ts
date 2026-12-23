@@ -1,0 +1,73 @@
+// The actual child process and byte stream (DMN-1730).
+import { expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Channel, openPipe, profileEnvironment } from "../../src/native/pipe.ts";
+import { Signals } from "../workspace/harness.ts";
+
+async function withPipe(check: (channel: Channel, inbox: Signals<unknown>, cwd: string) => Promise<void>) {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "omfp-native-")));
+  const inbox = new Signals<unknown>();
+  const command = [process.execPath, fileURLToPath(new URL("../fixtures/native-pipe.ts", import.meta.url))];
+  const channel = openPipe(
+    {
+      cwd,
+      command,
+      env: profileEnvironment("codex", cwd, { PATH: "/usr/bin", OMFP_TEST_SHOULD_STAY_PRIVATE: "hidden" }),
+    },
+    (v) => inbox.push(v),
+    512,
+  );
+  try {
+    await check(channel, inbox, cwd);
+  } finally {
+    await channel.close();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+// spec: DMN-1730
+test("only the chosen account reaches a native process and records survive a split UTF-8 character", async () => {
+  const environment = {
+    HOME: "/other",
+    CODEX_HOME: "/other",
+    CLAUDE_CONFIG_DIR: "/else",
+    PATH: "/bin",
+    ANTHROPIC_API_KEY: "test-only",
+    OPENAI_API_KEY: "test-only",
+  };
+  const rules = profileEnvironment("claude", "/home/selected", environment);
+  expect(rules).toMatchObject({ HOME: "/home/selected", CLAUDE_CONFIG_DIR: "/home/selected/.claude" });
+  expect(rules).not.toHaveProperty("CODEX_HOME");
+  expect(JSON.stringify(rules)).not.toContain("test-only");
+  await withPipe(async (channel, inbox, cwd) => {
+    channel.send({ op: "inspect" });
+    channel.send({ op: "split" });
+    expect(await inbox.next()).toEqual({ home: cwd, auth: null, cwd });
+    expect(await inbox.next()).toEqual({ reply: "☀" });
+    await channel.close();
+    expect(() => channel.send({ op: "split" })).toThrow("closed");
+  });
+});
+
+// spec: DMN-1730
+test("oversize input never writes, and malformed, oversized or truncated output retires just its child", async () => {
+  for (const [op, reason] of [
+    ["bad", "invalid"],
+    ["large", "oversize"],
+    ["truncated", "truncated"],
+    ["exit", "exit"],
+  ] as const) {
+    await withPipe(async (channel, inbox) => {
+      expect(() => channel.send({ text: "x".repeat(513) })).toThrow("too large");
+      channel.send({ op });
+      const outcome = await channel.closed;
+      expect(outcome.reason).toBe(reason);
+      if (op === "exit") expect(outcome.code).toBe(12);
+      expect(inbox.pending).toBe(0);
+      expect(JSON.stringify(outcome)).not.toContain("private");
+    });
+  }
+});

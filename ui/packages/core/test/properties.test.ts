@@ -332,9 +332,31 @@ describe("properties", () => {
     }
   });
 
-  // spec: ARC-006, TST-010
+  // spec: ARC-011
+  test("a history message whose content is no list of blocks is kept as it came, and nothing is thrown", () => {
+    const contents: JsonValue[] = [5, {}, [null], "text", [{ type: "toolCall" }], [{ type: "toolCall", id: 7 }]];
+    for (const content of contents) {
+      const message: JsonValue = { role: "assistant", content };
+      const history = event({ kind: "history", session: { session_id: "s1", resumed: false }, messages: [message] });
+      expect(reduce(emptyThreadState(), history).transcript.map((entry) => entry.message as JsonValue)).toEqual([
+        message,
+      ]);
+    }
+  });
+
+  // spec: ARC-006, ARC-011, TST-010
   test("reduce never throws on corrupted events and never mutates its inputs", () => {
-    const pool = corpus() as unknown as JsonValue[];
+    // The corpus, and a history with messages: corrupting one reaches what the reducer reads of a message.
+    const history = {
+      kind: "history",
+      session: { session_id: "s1", resumed: false },
+      messages: [
+        { role: "user", content: "run it" },
+        { role: "assistant", content: [{ type: "toolCall", id: "call-1", name: "bash", arguments: {} }] },
+        { role: "toolResult", toolCallId: "call-1", content: [{ type: "text", text: "done" }] },
+      ],
+    };
+    const pool = [...corpus(), history] as unknown as JsonValue[];
     for (let seed = 0; seed < CASES; seed += 1) {
       const random = new Random(seed);
       let state = emptyThreadState();

@@ -53,6 +53,7 @@ import {
   keyLabel,
   MODEL_CHANGING,
   type Modifiers,
+  mayHaveRun,
   type OmfpHost,
   queueKeys,
   queueModifier,
@@ -1078,12 +1079,11 @@ export const Composer = memo(function Composer({
       (error: unknown) => {
         ended();
         setDraft((previous) => restoreFailedPrompt(previous, sent));
-        // Why it failed, back in the draft (UI-1080); a command omp refused says which.
-        reportError(
-          slash.command === undefined
-            ? text.notSent(errorMessage(error))
-            : text.slash.failed(slash.command, errorMessage(error)),
-        );
+        // Why it failed, back in the draft (UI-1080); a command omp refused says which. An answer that was lost or
+        // never came is no refusal: the message may have been sent (UI-1727).
+        const why = errorMessage(error);
+        const said = mayHaveRun(error) ? text.maybeSent(why) : text.notSent(why);
+        reportError(slash.command === undefined ? said : text.slash.failed(slash.command, why));
       },
     );
   };

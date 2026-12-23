@@ -85,6 +85,7 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | ID | Requirement |
 | --- | --- |
 | PRT-010 | Every request MUST have a client-chosen `id`, unique per connection; the response echoes it. Responses MAY arrive out of request order. |
+| PRT-635 | **An effect that is not known**: an error for a request the daemon passed to a host that then answered too late or went away MUST carry `details: { effect: "unknown" }`: what was asked may have been done. An error for a request that was never passed on (refused, or its host not running) MUST NOT carry it. A client treats a response it never got (the connection dropped after the request was sent) the same way. |
 
 ## Topics, snapshots and catch-up
 

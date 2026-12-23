@@ -100,7 +100,7 @@ export interface KernelOptions {
 
 /** One running kernel. */
 export class Kernel implements KernelContext {
-  readonly methods = new Methods();
+  readonly methods = new Methods((line) => this.log(line));
   readonly windows = new Windows();
   readonly http = new Routes();
   readonly topics = new Topics((name, frame) => this.windows.transient(name, frame));

@@ -126,7 +126,7 @@ test("without telemetry, frames carry no trace context", async () => {
 // spec: DMN-1262
 test("a method call is a server span with its caller; a failure counts in omfp.errors", async () => {
   const out = await on();
-  const methods = new Methods();
+  const methods = new Methods(() => {});
   const heard: [string, unknown][] = [];
   methods.onCalled((name, _params, _call, error) => heard.push([name, error === undefined ? "ok" : "failed"]));
   methods.define("threads.list", () => trace.getActiveSpan()?.spanContext().spanId);

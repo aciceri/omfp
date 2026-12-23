@@ -233,6 +233,33 @@ test("a feature's migrations run once each, appended statements later", async ()
   expect(rows).toEqual([1, 2]);
 });
 
+// spec: DMN-1721
+test("a defect thrown in a method is logged once with the method and where it was thrown; a refusal is not", async () => {
+  const lines: string[] = [];
+  const broken: Feature = {
+    install(k) {
+      k.methods.define("probe.defect", () => {
+        throw new TypeError("no such list");
+      });
+      k.methods.define("probe.refusal", () => {
+        throw new RpcFailure("conflict", "taken");
+      });
+    },
+  };
+  const test = await started({ features: [broken], log: (line) => lines.push(line) });
+  const socket = await RawSocket.ready(test.daemon);
+  expect(await socket.request("probe.refusal", {})).toMatchObject({ ok: false, error: { code: "conflict" } });
+  expect(await socket.request("probe.defect", {})).toMatchObject({
+    ok: false,
+    error: { code: "internal", message: "no such list" },
+  });
+  socket.close();
+  const logged = lines.filter((line) => line.includes("probe."));
+  expect(logged.length).toBe(1);
+  expect(logged[0]).toStartWith("probe.defect failed on a defect: TypeError: no such list");
+  expect(logged[0]).toContain("features.test.ts");
+});
+
 // spec: DMN-1720
 test("a daemon refuses a store that a newer one wrote, naming the feature and both steps", async () => {
   const migrating = (statements: string[]): Feature => ({ install: (k) => k.store.migrate("probe", statements) });

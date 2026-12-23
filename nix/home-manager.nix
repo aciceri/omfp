@@ -3,6 +3,8 @@
 # package changes the unit's ExecStart, so home-manager's switch restarts the daemon onto it.
 # ENV-081: on macOS the same unit runs under SystemL, a systemd-compatible user service manager whose home-manager
 # module makes `systemd.user.services` work there; without it home-manager drops the unit silently, so this refuses.
+# ENV-084: there it also copies `omfp.app` to `~/Applications`: Spotlight does not follow home-manager's links into the
+# store.
 { self }:
 {
   config,
@@ -16,6 +18,8 @@ let
   # (`omfp desktop`, `omfp call`): the unit's environment would otherwise lack the variables the session sets.
   xdg = config.xdg or { };
   inherit (pkgs.stdenv.hostPlatform) isDarwin;
+  omfpApp = "${cfg.package}/Applications/omfp.app";
+  applications = "${config.home.homeDirectory}/Applications";
   # SystemL has macOS's bare PATH, not the session's, and the agents' commands inherit the daemon's.
   darwinPath = lib.concatStringsSep ":" [
     "${config.home.profileDirectory}/bin"
@@ -73,6 +77,36 @@ in
       }
     ];
     home.packages = [ cfg.package ];
+    # With `targets.darwin.copyApps` home-manager copies every app itself. The entry is what `lib.hm.dag.entryAfter`
+    # makes. `copied-from` in the copy names its original: without it the app is somebody else's and stays.
+    home.activation.omfpApp = lib.mkIf (isDarwin && !(config.targets.darwin.copyApps.enable or false)) {
+      before = [ ];
+      after = [
+        "installPackages"
+        "linkGeneration"
+      ];
+      data = ''
+        omfpApp=${lib.escapeShellArg omfpApp}
+        omfpApps=${lib.escapeShellArg applications}
+        omfpFrom=Contents/Resources/copied-from
+        if [ ! -d "$omfpApp" ]; then
+          verboseEcho "omfp: this package has no omfp.app"
+        elif [ -e "$omfpApps/omfp.app" ] && [ ! -L "$omfpApps/omfp.app/$omfpFrom" ]; then
+          warnEcho "omfp: $omfpApps/omfp.app was not installed by home-manager; leaving it as it is"
+        elif [ "$(readlink "$omfpApps/omfp.app/$omfpFrom")" != "$omfpApp" ]; then
+          run mkdir -p "$omfpApps"
+          run rm -rf "$omfpApps/.omfp-new.app" "$omfpApps/.omfp-old.app"
+          run cp -R "$omfpApp" "$omfpApps/.omfp-new.app"
+          run chmod -R u+w "$omfpApps/.omfp-new.app"
+          run ln -s "$omfpApp" "$omfpApps/.omfp-new.app/$omfpFrom"
+          if [ -e "$omfpApps/omfp.app" ]; then
+            run mv "$omfpApps/omfp.app" "$omfpApps/.omfp-old.app"
+          fi
+          run mv "$omfpApps/.omfp-new.app" "$omfpApps/omfp.app"
+          run rm -rf "$omfpApps/.omfp-old.app"
+        fi
+      '';
+    };
     systemd.user.services.omfp = {
       Unit = {
         Description = "omfp daemon";

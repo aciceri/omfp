@@ -24,7 +24,7 @@ import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { HostHandlers, UserHost } from "./context.ts";
 import { hostFailure } from "./errors.ts";
 import { Peers } from "./peers.ts";
-import { EMPTY_REGISTRY, type HostTiming } from "./workspaces.ts";
+import { EMPTY_REGISTRY, type HostTiming, parseRegistry } from "./workspaces.ts";
 
 /** How the user host runs. */
 export interface UserHosting {
@@ -68,7 +68,7 @@ export class UserHostRuntime implements UserHost {
       {
         attach: (endpoint) => {
           endpoint.onNotice(WorkspaceNotices.peers, (payload) => this.peers.update(payload as PeerTarget[]));
-          endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.#set(payload as Registry));
+          endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.#set(parseRegistry(payload)));
           // Looked up at each call: a feature may answer a method after the host started (a feature's install can
           // start it).
           for (const method of Object.values(KernelMethodsForHosts)) {

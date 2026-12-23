@@ -33,7 +33,7 @@ test("--shard takes i/n with 1 ≤ i ≤ n and nothing else", () => {
   for (const wrong of ["0/2", "3/2", "1", "a/b", "1/2/3", ""]) expect(parseShard(wrong)).toBeUndefined();
 });
 
-// spec: TST-121
+// spec: TST-121, TST-134, TST-135
 test("the gate fails a module under its floor or whose tests fail unmutated, and names each survivor", async () => {
   const repository = mkdtempSync(join(tmpdir(), "omfp-mutate-gate-"));
   try {
@@ -58,15 +58,17 @@ test("the gate fails a module under its floor or whose tests fail unmutated, and
     // Half of clamp's mutants survive: 50% passes a floor of 50 and fails one of 51.
     expect(await run([{ ...target("clamp.ts", 1), tests: ["clamp.test.ts"], min: 50 }])).toBe(true);
     expect(lines).toEqual([
-      "clamp.ts: 50% of 2 mutants killed, 1 survived (min 50%)",
+      "clamp.ts: 50% of 2 mutants: 1 killed, 0 timed out, 1 survived (min 50%)",
       "  survived: clamp.ts:1  > → >=  | export const clamp = (n: number) => (n > 10 ? 10 : n);",
     ]);
     lines.length = 0;
     expect(await run([{ ...target("clamp.ts", 1), tests: ["clamp.test.ts"], min: 51 }])).toBe(false);
-    expect(lines[0]).toBe("clamp.ts: 50% of 2 mutants killed, 1 survived (min 51%) FAIL");
+    expect(lines[0]).toBe("clamp.ts: 50% of 2 mutants: 1 killed, 0 timed out, 1 survived (min 51%) FAIL");
     lines.length = 0;
     expect(await run([{ ...target("plain.ts", 1), tests: ["plain.test.ts"], min: 0 }])).toBe(false);
-    expect(lines).toEqual(["plain.ts: the tests fail without any mutant (bun test plain.test.ts) FAIL"]);
+    expect(lines).toEqual([
+      "plain.ts: the tests fail without any mutant, up to 1 at a time (bun test plain.test.ts) FAIL",
+    ]);
   } finally {
     rmSync(repository, { recursive: true, force: true });
   }

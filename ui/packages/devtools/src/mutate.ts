@@ -1,9 +1,12 @@
 /**
  * Mutation testing with Bun (TST-121), in place of `cargo-mutants`: mutates the operators of one TypeScript source
- * (equality, comparison, logical, arithmetic, update, `!`, `true`/`false`), runs `bun test <tests>` once per mutant,
- * and fails when a mutant survives, i.e. every test still passed. Each job runs in a throwaway copy of `ui/` (its
- * `node_modules` linked, the rest of the repository linked beside it) where the mutant replaces the file, so the
- * repository is never written and workers the tests start load the mutant too.
+ * (equality, comparison, logical, arithmetic, update, `!`, `true`/`false`), runs `bun test --bail <tests>` once per
+ * mutant, to its first failing test (TST-135), and fails when a mutant survives, i.e. every test still passed. Each job
+ * runs in a throwaway copy of `ui/` (its `node_modules` linked, the rest of the repository linked beside it) where the
+ * mutant replaces the file, so the repository is never written and workers the tests start load the mutant too.
+ *
+ * Before any mutant, the unmutated tests run once in every job's copy, all at once (TST-134): tests that fail under the
+ * load the mutants will run in say nothing about a mutant, and would count as a kill of each.
  *
  * A mutant that does not transpile, or transpiles to the same JavaScript as the original (a `!` non-null assertion, an
  * operator inside a type), is no mutant and is left out, and so are `<`/`>` not spaced on both sides (a type's angle
@@ -98,8 +101,14 @@ export function mutants(source: string, loader: "ts" | "tsx" | "js" | "jsx" = "t
   return found;
 }
 
-/** How one mutant's run ended. */
+/** How one mutant's run ended: a test failed, every test passed, or the run was stopped at its time limit. */
 export type Outcome = "killed" | "survived" | "timeout";
+
+/** How many of `outcomes` are of each kind. */
+export function tally(outcomes: Outcome[]): Record<Outcome, number> {
+  const count = (kind: Outcome) => outcomes.filter((outcome) => outcome === kind).length;
+  return { killed: count("killed"), survived: count("survived"), timeout: count("timeout") };
+}
 
 interface Options {
   /** The `ui/` folder the tests run in. */
@@ -133,10 +142,10 @@ function sandbox(root: string): string {
   return join(copy, basename(root));
 }
 
-/** Runs the tests once in `root`; `undefined` exit code on timeout. */
+/** Runs the tests once in `root`, to their first failure; `undefined` exit code on timeout. */
 async function runTests(options: Options, root: string): Promise<{ code: number | undefined; ms: number }> {
   const started = performance.now();
-  const child = Bun.spawn([process.execPath, "test", ...options.tests], {
+  const child = Bun.spawn([process.execPath, "test", "--bail", ...options.tests], {
     cwd: root,
     stdout: "ignore",
     stderr: "ignore",
@@ -152,9 +161,9 @@ async function runTests(options: Options, root: string): Promise<{ code: number 
 }
 
 /**
- * Runs the tests without a mutant, then every mutant of `options.file`, `options.jobs` at a time, each job in a
- * sandbox of its own; `undefined` when the clean run fails. The timeout of a mutant's run is `options.timeoutMs`, or
- * three times the clean run's and at least 10 s when it is 0.
+ * Runs the tests without a mutant in every job's sandbox at once, then every mutant of `options.file`, `options.jobs`
+ * at a time, each job in a sandbox of its own; `undefined` when one of the clean runs fails. The timeout of a mutant's
+ * run is `options.timeoutMs`, or three times the slowest clean run's and at least 10 s when it is 0.
  */
 export async function mutate(
   options: Options,
@@ -167,11 +176,12 @@ export async function mutate(
     sandbox(options.root),
   );
   try {
-    const [first = options.root] = sandboxes;
-    const clean = await runTests({ ...options, timeoutMs: options.timeoutMs || 600_000 }, first);
-    if (clean.code !== 0) return undefined;
-    // A mutant may loop forever: by default allow it three times the clean run, never less than 10 s.
-    const timed = { ...options, timeoutMs: options.timeoutMs || Math.max(10_000, 3 * clean.ms) };
+    const patient = { ...options, timeoutMs: options.timeoutMs || 600_000 };
+    const clean = await Promise.all(sandboxes.map((root) => runTests(patient, root)));
+    if (clean.some((run) => run.code !== 0)) return undefined;
+    // A mutant may loop forever: by default allow it three times the slowest clean run, never less than 10 s.
+    const slowest = Math.max(...clean.map((run) => run.ms));
+    const timed = { ...options, timeoutMs: options.timeoutMs || Math.max(10_000, 3 * slowest) };
     let next = 0;
     const job = async (root: string) => {
       const path = join(root, options.file);
@@ -218,13 +228,10 @@ if (import.meta.main) {
     console.log(`survived: ${file}:${mutant.line}  ${shown}  | ${lines[mutant.line - 1]?.trim()}`);
   });
   if (result === undefined) {
-    console.error(`the tests fail without any mutant: bun test ${tests.join(" ")}`);
+    console.error(`the tests fail without any mutant, up to ${options.jobs} at a time: bun test ${tests.join(" ")}`);
     process.exit(1);
   }
-  const count = (outcome: Outcome) => result.outcomes.filter((each) => each === outcome).length;
-  console.log(
-    `${result.mutants.length} mutants: ${count("killed")} killed, ${count("timeout")} timed out, ` +
-      `${count("survived")} survived`,
-  );
-  process.exitCode = count("survived") === 0 ? 0 : 1;
+  const { killed, timeout, survived } = tally(result.outcomes);
+  console.log(`${result.mutants.length} mutants: ${killed} killed, ${timeout} timed out, ${survived} survived`);
+  process.exitCode = survived === 0 ? 0 : 1;
 }

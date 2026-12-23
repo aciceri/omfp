@@ -2,7 +2,8 @@
  * The mutation gate (TST-121, `just mutants-gate`): every mutant of each module below runs that module's tests
  * (`mutate.ts`), and a module fails when its score, the share of its mutants the tests kill (a timeout counts as
  * killed), falls under its floor. A floor of 100 means no surviving mutant; lower floors are where the tests are not
- * strong enough yet, and only ever go up. Prints each module's score and survivors; exits 1 when a module fails.
+ * strong enough yet, and only ever go up. Prints each module's score, how many of its mutants a failing test killed,
+ * how many ran out of time and how many survived (TST-135), then its survivors; exits 1 when a module fails.
  *
  * `--shard i/n` runs only the `i`-th of `n` disjoint shares of the modules (`shard`), which together are all of them:
  * CI runs each share as a job of its own (`just mutants-gate-shard i n`). Four mutants run at a time, one per CPU of a
@@ -15,7 +16,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { mutate } from "./mutate.ts";
+import { mutate, tally } from "./mutate.ts";
 
 /**
  * A module under the gate: its source and tests (relative to `ui/`), its minimum score in percent, and how many
@@ -126,7 +127,8 @@ export function parseShard(spec: string): { index: number; count: number } | und
 
 /**
  * Mutates each of `targets` (paths relative to `root`, `jobs` mutants at a time) and prints through `log` its score
- * and survivors; resolves whether every module reached its floor and its tests passed without a mutant.
+ * and survivors; resolves whether every module reached its floor and its tests passed without a mutant, as many at a
+ * time as its mutants run (TST-134).
  */
 export async function gate(
   targets: Target[],
@@ -138,17 +140,19 @@ export async function gate(
     const lines = readFileSync(join(root, target.file), "utf8").split("\n");
     const result = await mutate({ root, file: target.file, tests: target.tests, jobs, timeoutMs: 0 });
     if (result === undefined) {
-      log(`${target.file}: the tests fail without any mutant (bun test ${target.tests.join(" ")}) FAIL`);
+      log(
+        `${target.file}: the tests fail without any mutant, up to ${jobs} at a time (bun test ${target.tests.join(" ")}) FAIL`,
+      );
       failed = true;
       continue;
     }
     const percent = score(result.outcomes);
     const passed = percent >= target.min;
     failed ||= !passed;
-    const survivors = result.outcomes.filter((outcome) => outcome === "survived").length;
+    const { killed, timeout, survived } = tally(result.outcomes);
     log(
-      `${target.file}: ${Math.floor(percent * 100) / 100}% of ${result.mutants.length} mutants killed, ` +
-        `${survivors} survived (min ${target.min}%)${passed ? "" : " FAIL"}`,
+      `${target.file}: ${Math.floor(percent * 100) / 100}% of ${result.mutants.length} mutants: ${killed} killed, ` +
+        `${timeout} timed out, ${survived} survived (min ${target.min}%)${passed ? "" : " FAIL"}`,
     );
     for (const [index, mutant] of result.mutants.entries()) {
       if (result.outcomes[index] !== "survived") continue;

@@ -19,7 +19,11 @@ export function lost(stage: string, exit?: Exit) {
   );
 }
 
-export function requests(invocation: Invocation, incoming: (frame: Incoming) => void) {
+export function requests(
+  invocation: Invocation,
+  incoming: (frame: Incoming) => void,
+  protocol: "app-server" | "jsonrpc" = "app-server",
+) {
   const pending = new Map<number, Pending>();
   let next = 1;
   const pipe = openPipe(invocation, (frame) => {
@@ -70,7 +74,7 @@ export function requests(invocation: Invocation, incoming: (frame: Incoming) => 
       }, timeoutMs);
       pending.set(id, call);
       try {
-        pipe.send({ id, method, params });
+        pipe.send({ id, method, params, ...(protocol === "jsonrpc" && { jsonrpc: "2.0" }) });
         return await call.promise;
       } finally {
         pending.delete(id);

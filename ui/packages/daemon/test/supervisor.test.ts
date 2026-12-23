@@ -194,6 +194,107 @@ test("a host that keeps failing is left failed", async () => {
   expect(host.state).toBe("failed");
 });
 
+// spec: DMN-1717
+test("a host left failed is refused to calls, with why, until its restarts' window has room again", async () => {
+  let now = 0;
+  const { host, starts, exits } = supervised({ maxRestarts: 1, restartWindowMs: 1_000, now: () => now });
+  await host.start();
+  await starts.next();
+  for (const willRestart of [true, false]) {
+    await rejection(host.call("die", null));
+    expect((await exits.next()).willRestart).toBe(willRestart);
+    if (willRestart) await starts.next();
+  }
+  expect(host.state).toBe("failed");
+  // Calls and starts within the window start nothing: they are told the host keeps failing, and why it last did.
+  for (const refused of [host.call("echo", 1), host.start(), host.call("echo", 2)]) {
+    const failure = await rejection(refused);
+    expect([failure.code, host.state]).toEqual([HOST_RESTARTED, "failed"]);
+    expect(failure.message).toBe("test-host keeps failing and is not started again yet: test-host exited");
+  }
+  now = 1_000;
+  expect(await host.call("echo", "after the window")).toBe("after the window");
+  expect(await starts.next()).toEqual({ tag: "t", started: 1 });
+});
+
+/** Uniform integers from a seed (mulberry32), so that a failing history can be run again. */
+function random(seed: number): (below: number) => number {
+  let state = seed;
+  return (below) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return (((mixed ^ (mixed >>> 14)) >>> 0) % below) | 0;
+  };
+}
+
+// spec: DMN-1717, TST-133
+test("generated histories of crashes, calls, stops and passing time keep the host to its restart budget", async () => {
+  const MAX = 2;
+  const WINDOW = 1_000;
+  for (let seed = 0; seed < 12; seed++) {
+    const pick = random(seed);
+    let now = 0;
+    let started = 0;
+    const starts = new Signals<unknown>();
+    const exits = new Signals<Exit>();
+    const host = new Host(spec({ maxRestarts: MAX, restartWindowMs: WINDOW, now: () => now }), {
+      attach: () => {},
+      started: (value) => {
+        started++;
+        starts.push(value);
+      },
+      exited: (exit, willRestart) => exits.push({ exit, willRestart }),
+    });
+    hosts.push(host);
+    // The model: when the host was restarted within the window, and where it is in its life. Nothing else decides.
+    let restarts: number[] = [];
+    let state: Host["state"] = "stopped";
+    let spawned = 0;
+    let awaited = 0;
+    const history: string[] = [];
+    const room = () => {
+      restarts = restarts.filter((at) => now - at < WINDOW);
+      return restarts.length < MAX;
+    };
+    for (let step = 0; step < 14; step++) {
+      const command = (["call", "crash", "pass", "stop"] as const)[pick(4)] ?? "call";
+      history.push(command);
+      const said = `seed ${seed}, after: ${history.join(" ")}`;
+      if (command === "pass") {
+        now += 400;
+      } else if (command === "stop") {
+        await host.stop();
+        state = "stopped";
+      } else if (state === "failed" && !room()) {
+        // Refused: no worker is spawned for it.
+        expect((await rejection(host.call("echo", step))).message, said).toContain("keeps failing");
+      } else {
+        if (state !== "running") spawned++;
+        state = "running";
+        if (command === "call") {
+          expect(await host.call("echo", step), said).toBe(step);
+        } else {
+          await rejection(host.call("die", null));
+          const restarted = room();
+          expect((await exits.next()).willRestart, said).toBe(restarted);
+          if (restarted) {
+            restarts.push(now);
+            spawned++;
+          } else {
+            state = "failed";
+          }
+        }
+      }
+      // Every worker the model expects started, and by now no other did.
+      for (; awaited < spawned; awaited++) await starts.next();
+      expect([host.state, started], said).toEqual([state, spawned]);
+    }
+    await host.stop();
+    expect(started, `seed ${seed}, at its end: ${history.join(" ")}`).toBe(spawned);
+  }
+});
+
 test("a start after a stop during the previous start spawns a new host", async () => {
   const { host, starts } = supervised();
   const first = host.start();

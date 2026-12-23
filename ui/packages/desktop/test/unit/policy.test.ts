@@ -5,6 +5,7 @@ import { parseDesktopArgs } from "../../src/shell/options.ts";
 import {
   allows,
   browserLine,
+  cannotOpen,
   connectBase,
   DEFAULT_DESKTOP,
   desktopConfig,
@@ -253,6 +254,17 @@ test("the owner's token never reaches the log of a window that failed to load", 
     "Error: ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:7420/#token=<token>'",
   );
   expect(redacted(url, undefined)).toBe(url);
+});
+
+// spec: UI-1728
+test("a URL the system cannot open is logged without its fragment, where the owner's token travels", () => {
+  const url = "http://127.0.0.1:7420/#token=s3cret";
+  expect(cannotOpen(url, new Error(`Failed to open ${url}`))).toBe(
+    "omfp desktop: cannot open http://127.0.0.1:7420/#<not logged>: Error: Failed to open http://127.0.0.1:7420/#<not logged>",
+  );
+  expect(cannotOpen("https://example.com/a", "no handler")).toBe(
+    "omfp desktop: cannot open https://example.com/a: no handler",
+  );
 });
 
 // spec: UI-283

@@ -89,8 +89,9 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   DMN-1645..DMN-1649, UI-1300..UI-1302 and UI-1306..UI-1314 belonged to the removed Claude voice backend.
   UI-534 was the Codex panel's last-line-only view, replaced by its scrollable transcript. DMN-1698 and DMN-1702
   blocked all retired built-in choices, before same-family successors were supported. TST-131 checked the pull request
-  title inside `required CI`, rerun on every edit; a `PR title` check of its own replaces it. The spec-trace fails on a
-  retired ID defined or cited.
+  title inside `required CI`, rerun on every edit; a `PR title` check of its own replaces it. ENV-034 named the
+  cache's own key alone as trusted; its replacement names the key of the cache's upstream too. The spec-trace fails on
+  a retired ID defined or cited.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,
   limits) and may name public API. It leaves out source paths and internal identifiers (code doc comments hold them),

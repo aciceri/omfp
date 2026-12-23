@@ -1,0 +1,63 @@
+// The narrow Agent SDK surface exercised by the native adapter (DMN-1732).
+import { isObject } from "@omfp/core";
+
+type Options = {
+  cwd: string;
+  sessionId?: string;
+  resume?: string;
+  permissionMode: string;
+  allowDangerouslySkipPermissions?: boolean;
+  model?: string;
+  canUseTool(name: string, input: unknown, params: unknown): Promise<{ behavior: string }>;
+};
+export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Options }) {
+  const session_id = options.sessionId ?? options.resume;
+  if (!session_id || Boolean(options.sessionId) === Boolean(options.resume))
+    throw new Error("Missing session identity");
+  const interrupted = Promise.withResolvers<void>();
+  async function* events() {
+    for await (const input of prompt) {
+      if (
+        !isObject(input) ||
+        input.session_id !== session_id ||
+        !isObject(input.message) ||
+        !Array.isArray(input.message.content)
+      )
+        throw new Error("Missing user content");
+      const text = input.message.content[0]?.text;
+      yield { type: "system", subtype: "init", session_id, cwd: options.cwd, permissionMode: options.permissionMode };
+      if (text === "lost") return;
+      if (text === "wait") await interrupted.promise;
+      const reply =
+        text === "permission"
+          ? (await options.canUseTool("Bash", { command: "pwd" }, { signal: new AbortController().signal })).behavior
+          : options.resume
+            ? "resumed"
+            : "started";
+      const id = options.model === "wrong" ? "other" : session_id;
+      yield {
+        type: "assistant",
+        session_id: id,
+        uuid: crypto.randomUUID(),
+        message: { content: [{ type: "text", text: reply }] },
+      };
+      yield { type: "result", subtype: "success", session_id: id, result: reply };
+    }
+  }
+  return Object.assign(events(), {
+    initializationResult: async () => ({ commands: [], models: [] }),
+    setPermissionMode: async (mode: string) => {
+      if (
+        mode !== options.permissionMode ||
+        options.model === "managed" ||
+        (mode === "bypassPermissions" && !options.allowDangerouslySkipPermissions)
+      )
+        throw new Error("private diagnostic");
+    },
+    interrupt: async () => {
+      interrupted.resolve();
+      return { still_queued: [] };
+    },
+    close: () => interrupted.resolve(),
+  });
+}

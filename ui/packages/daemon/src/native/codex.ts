@@ -6,16 +6,12 @@ import { isObject, type ThreadEvent } from "@omfp/core";
 import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Session, Turn } from "./conversation.ts";
-import type { Invocation } from "./pipe.ts";
+import type { NativeOptions } from "./pipe.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
 
 type Message = Parameters<Session["run"]>[0];
 type Publish = (event: ThreadEvent) => void;
 type Call = ReturnType<typeof requests>;
-export interface NativeOptions extends Invocation {
-  readonly access: "supervised" | "full";
-  readonly model?: string;
-}
 type Finished = "completed" | "interrupted" | "failed" | "lost";
 
 function inputs({ text, images }: Message) {

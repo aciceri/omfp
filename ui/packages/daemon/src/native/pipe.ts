@@ -12,6 +12,11 @@ export interface Invocation {
   readonly env: Readonly<Record<string, string>>;
 }
 
+export interface NativeOptions extends Invocation {
+  readonly access: "supervised" | "full";
+  readonly model?: string;
+}
+
 /** Explicitly select a CLI home. Ambient provider keys, tokens and daemon settings never select an account. */
 export function profileEnvironment(
   kind: "claude" | "codex",

@@ -1,0 +1,304 @@
+/**
+ * One local Claude Agent SDK query per thread (DMN-1732). The SDK and executable belong to the configured
+ * profile. The SDK owns conversation history and native tools. Raw SDK exceptions never leave this worker.
+ */
+import { pathToFileURL } from "node:url";
+import { isObject, type ThreadEvent } from "@omfp/core";
+import type { InteractionAnswer } from "../agent/conversation.ts";
+import { RpcFailure } from "../rpc.ts";
+import type { Session, Turn } from "./conversation.ts";
+import type { NativeOptions } from "./pipe.ts";
+import { lost } from "./requests.ts";
+
+type Message = Parameters<Session["run"]>[0];
+type Publish = (event: ThreadEvent) => void;
+
+interface Query {
+  initializationResult(): Promise<unknown>;
+  setPermissionMode(mode: string): Promise<void>;
+  interrupt(): Promise<unknown>;
+  next(): Promise<IteratorResult<unknown>>;
+  close(): void;
+}
+function isQuery(value: unknown): value is Query {
+  return (
+    isObject(value) &&
+    ["initializationResult", "setPermissionMode", "interrupt", "next", "close"].every(
+      (key) => typeof value[key] === "function",
+    )
+  );
+}
+
+type Input = { readonly message: Message; readonly uuid: string };
+class Prompts {
+  #slot = Promise.withResolvers<Input | undefined>();
+  constructor(private readonly sessionId: string) {}
+  put(input?: Input) {
+    this.#slot.resolve(input);
+  }
+  async *stream() {
+    for (;;) {
+      const value = await this.#slot.promise;
+      this.#slot = Promise.withResolvers<Input | undefined>();
+      if (!value) return;
+      const {
+        message: { text, images },
+        uuid,
+      } = value;
+      const content = [
+        ...(text ? [{ type: "text", text }] : []),
+        ...(images ?? []).map((image) => ({
+          type: "image",
+          source: { type: "base64", media_type: image.mimeType, data: image.data },
+        })),
+      ];
+      yield {
+        type: "user",
+        message: { role: "user", content },
+        session_id: this.sessionId,
+        uuid,
+        parent_tool_use_id: null,
+      };
+    }
+  }
+}
+
+const deny = () => ({
+  behavior: "deny",
+  message: "This tool needs an explicit permission that is unavailable for this turn.",
+});
+class Questions {
+  readonly #pending = new Map<string, (approved: boolean) => void>();
+  constructor(private readonly publish: Publish) {}
+  async ask(name: string, input: unknown, context: unknown) {
+    if (
+      this.#pending.size >= 16 ||
+      !isObject(input) ||
+      !isObject(context) ||
+      !(context.signal instanceof AbortSignal) ||
+      context.signal.aborted
+    )
+      return deny();
+    const summary = JSON.stringify(input);
+    if (summary.length > 8192) return deny();
+    const id = crypto.randomUUID();
+    const answer = Promise.withResolvers<boolean>();
+    this.#pending.set(id, answer.resolve);
+    const abort = () => this.#drop(id);
+    context.signal.addEventListener("abort", abort, { once: true });
+    this.publish({
+      kind: "interaction",
+      request: { method: "confirm", id, title: `Allow Claude to use ${name}?`, message: summary },
+    });
+    try {
+      return (await answer.promise) ? { behavior: "allow", updatedInput: input } : deny();
+    } finally {
+      context.signal.removeEventListener("abort", abort);
+    }
+  }
+  answer({ interactionId: id, response, resolution }: InteractionAnswer) {
+    const resolve = this.#pending.get(id);
+    if (!resolve)
+      throw new RpcFailure("already_resolved", "That Claude approval has ended. Check for a newer question.");
+    this.#pending.delete(id);
+    this.publish({ kind: "interaction_resolved", id, resolution });
+    resolve("confirmed" in response && response.confirmed === true);
+  }
+  #drop(id: string) {
+    const resolve = this.#pending.get(id);
+    if (!resolve) return;
+    this.#pending.delete(id);
+    this.publish({ kind: "interaction_cancelled", id });
+    resolve(false);
+  }
+  clear() {
+    for (const id of this.#pending.keys()) this.#drop(id);
+  }
+}
+
+function output(turn: Turn, frame: Record<string, unknown>, tools: Map<string, string>) {
+  if (frame.parent_tool_use_id != null) return;
+  if (frame.type === "stream_event" && isObject(frame.event)) {
+    const event = frame.event;
+    if (event.type === "message_start")
+      turn.emit({
+        type: "message_start",
+        message: { role: "assistant", content: [], provider: "claude", timestamp: Date.now() },
+      });
+    if (
+      event.type === "content_block_delta" &&
+      isObject(event.delta) &&
+      event.delta.type === "text_delta" &&
+      typeof event.delta.text === "string"
+    ) {
+      turn.emit({
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: event.delta.text },
+      });
+    }
+  }
+  if (!isObject(frame.message) || !Array.isArray(frame.message.content)) return;
+  const blocks = frame.message.content.filter(isObject);
+  if (frame.type === "assistant") {
+    const content = blocks.flatMap((block) =>
+      block.type === "text" && typeof block.text === "string" ? [{ type: "text" as const, text: block.text }] : [],
+    );
+    for (const block of blocks) {
+      if (
+        block.type !== "tool_use" ||
+        typeof block.id !== "string" ||
+        typeof block.name !== "string" ||
+        tools.has(block.id)
+      )
+        continue;
+      if (tools.size >= 4096) throw lost("tool limit");
+      tools.set(block.id, block.name);
+      turn.emit({ type: "tool_execution_start", toolName: block.name, toolCallId: block.id });
+    }
+    turn.emit({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content,
+        provider: "claude",
+        timestamp: Date.now(),
+        stopReason: tools.size ? "toolUse" : "stop",
+      },
+    });
+  }
+  if (frame.type === "user") {
+    for (const block of blocks) {
+      const toolCallId = block.tool_use_id;
+      if (block.type !== "tool_result" || typeof toolCallId !== "string") continue;
+      const toolName = tools.get(toolCallId);
+      if (!toolName) continue;
+      tools.delete(toolCallId);
+      turn.emit({
+        type: "tool_execution_end",
+        toolName,
+        toolCallId,
+        isError: block.is_error === true,
+        ...(typeof block.content === "string" ? { result: { content: [{ type: "text", text: block.content }] } } : {}),
+      });
+    }
+  }
+}
+
+export async function openClaude(
+  options: NativeOptions & { readonly sdk: string },
+  resume: string | undefined,
+  publish: Publish,
+) {
+  const id = resume ?? crypto.randomUUID();
+  const full = options.access === "full";
+  const mode = full ? "bypassPermissions" : "default";
+  const questions = new Questions(publish);
+  const prompts = new Prompts(id);
+  let active: Turn | undefined;
+  let query: Query;
+  let candidate: unknown;
+  try {
+    const sdk: unknown = await import(pathToFileURL(options.sdk).href);
+    if (!isObject(sdk) || typeof sdk.query !== "function") throw lost("SDK export");
+    candidate = sdk.query({
+      prompt: prompts.stream(),
+      options: {
+        cwd: options.cwd,
+        env: { ...options.env },
+        pathToClaudeCodeExecutable: options.command[0],
+        permissionMode: mode,
+        ...(full ? { allowDangerouslySkipPermissions: true } : {}),
+        ...(resume ? { resume } : { sessionId: id }),
+        ...(options.model ? { model: options.model } : {}),
+        settingSources: ["user", "project", "local"],
+        includePartialMessages: true,
+        canUseTool: async (name: string, input: unknown, context: unknown) =>
+          full || !active || active.signal.aborted ? deny() : questions.ask(name, input, context),
+      },
+    });
+    if (!isQuery(candidate)) throw lost("SDK query");
+    query = candidate;
+    const init = await query.initializationResult();
+    if (!isObject(init) || !Array.isArray(init.commands)) throw lost("SDK initialization");
+    // Ask the installed CLI to apply this mode before releasing any input.
+    await query.setPermissionMode(mode);
+  } catch {
+    prompts.put();
+    if (isQuery(candidate)) candidate.close();
+    throw new RpcFailure(
+      "unsupported",
+      "Claude Code could not prepare this session and its access mode. No prompt was sent. Check the installed Agent SDK, CLI and profile settings.",
+    );
+  }
+  return {
+    id,
+    async close() {
+      questions.clear();
+      prompts.put();
+      query.close();
+    },
+    async answer(request: InteractionAnswer) {
+      questions.answer(request);
+    },
+    async run(message: Message, turn: Turn) {
+      const uuid = crypto.randomUUID();
+      const interrupted = Promise.withResolvers<never>();
+      let deadline: Timer | undefined;
+      const interrupt = () => {
+        questions.clear();
+        const fail = () => {
+          if (active !== turn) return;
+          interrupted.reject(lost("Claude interrupt"));
+          query.close();
+        };
+        deadline = setTimeout(fail, 12_000);
+        void query.interrupt().then((receipt) => {
+          if (isObject(receipt) && Array.isArray(receipt.still_queued) && receipt.still_queued.includes(uuid)) fail();
+        }, fail);
+      };
+      const tools = new Map<string, string>();
+      active = turn;
+      try {
+        turn.accept();
+        prompts.put({ message, uuid });
+        turn.signal.addEventListener("abort", interrupt, { once: true });
+        const read = async () => {
+          for (;;) {
+            const { done, value } = await query.next();
+            if (done || !isObject(value) || typeof value.type !== "string") throw lost("Claude result");
+            if (value.session_id !== undefined && value.session_id !== id) throw lost("Claude identity");
+            if (
+              value.type === "system" &&
+              value.subtype === "init" &&
+              (value.cwd !== options.cwd || value.permissionMode !== mode)
+            )
+              throw lost("Claude settings");
+            if (value.type === "result") {
+              if (value.session_id !== id) throw lost("Claude result identity");
+              if (value.subtype !== "success" || value.is_error === true)
+                turn.emit({
+                  type: "message_end",
+                  message: {
+                    role: "assistant",
+                    content: [],
+                    timestamp: Date.now(),
+                    stopReason: "error",
+                    errorMessage:
+                      "Claude Code stopped before completing the request. Check the session and its account before retrying.",
+                  },
+                });
+              return;
+            }
+            output(turn, value, tools);
+          }
+        };
+        await Promise.race([read(), interrupted.promise]);
+      } finally {
+        clearTimeout(deadline);
+        turn.signal.removeEventListener("abort", interrupt);
+        questions.clear();
+        active = undefined;
+      }
+    },
+  };
+}

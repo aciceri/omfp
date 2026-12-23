@@ -1,0 +1,105 @@
+// A deterministic app-server peer. Exercise the real child process, not a mocked call method (DMN-1731).
+import { isObject } from "@omfp/core";
+
+const id = "thread-native";
+let turnId = "",
+  serial = 0;
+function send(value: unknown) {
+  console.log(JSON.stringify(value));
+}
+function event(method: string, fields: Record<string, unknown>) {
+  send({ method, params: { threadId: id, turnId, ...fields } });
+}
+function finish(text: string, status = "completed") {
+  const item = { type: "agentMessage", id: "message", text };
+  event("item/started", { item });
+  event("item/agentMessage/delta", { itemId: "message", delta: text });
+  event("item/completed", { item });
+  event("item/completed", { item });
+  event("turn/completed", { turn: { id: turnId, status } });
+}
+let initialized = false;
+for await (const line of console) {
+  const frame: unknown = JSON.parse(line);
+  if (!isObject(frame)) throw new Error("Missing frame");
+  const result = (value: unknown) => send({ id: frame.id, result: value });
+  const params = isObject(frame.params) ? frame.params : {};
+  if (frame.id === "permission" && isObject(frame.result)) {
+    finish(String(frame.result.decision));
+    continue;
+  }
+  switch (frame.method) {
+    case "initialize":
+      result({ userAgent: "fixture/1" });
+      break;
+    case "initialized":
+      initialized = true;
+      break;
+    case "thread/resume":
+    case "thread/start": {
+      if (!initialized || (frame.method === "thread/resume" && params.threadId !== id))
+        throw new Error("Wrong startup");
+      const full = params.sandbox === "danger-full-access";
+      const wrong = process.argv.includes("wrong");
+      result({
+        thread: { id: wrong ? "other" : id, cwd: params.cwd },
+        cwd: params.cwd,
+        model: "fixture",
+        modelProvider: "fixture",
+        approvalPolicy: params.approvalPolicy,
+        sandbox: { type: full && !process.argv.includes("downgrade") ? "dangerFullAccess" : "workspaceWrite" },
+      });
+      break;
+    }
+    case "turn/start": {
+      const text = Array.isArray(params.input) && isObject(params.input[0]) ? params.input[0].text : undefined;
+      if (params.threadId !== id || typeof text !== "string") throw new Error("Wrong thread or inputs");
+      if (text === "refuse") {
+        send({ id: frame.id, error: { code: -32602, message: "sensitive diagnostic" } });
+        break;
+      }
+      turnId = String(++serial);
+      event("turn/completed", { turn: { id: "old", status: "completed" } });
+      event("item/completed", {
+        threadId: "another",
+        item: { type: "agentMessage", id: "cross", text: "cross-thread" },
+      });
+      result({ turn: { id: turnId, status: "inProgress" } });
+      if (text === "hang") break;
+      if (text === "lost") {
+        process.exit(17);
+        break;
+      }
+      if (text === "approve") {
+        send({
+          id: "permission",
+          method: "item/commandExecution/requestApproval",
+          params: { threadId: id, turnId, itemId: "i", command: "pwd" },
+        });
+        break;
+      }
+      if (text === "failed") {
+        event("turn/completed", { turn: { id: turnId, status: "failed", error: { message: "sensitive diagnostic" } } });
+        break;
+      }
+      event("item/started", { item: { type: "commandExecution", id: "pwd", command: "pwd" } });
+      event("item/completed", {
+        item: { type: "commandExecution", id: "pwd", command: "pwd", status: "completed", aggregatedOutput: "ok" },
+      });
+      finish(`reply ${text}`);
+      break;
+    }
+    case "turn/steer":
+      if (params.expectedTurnId !== turnId) throw new Error("steering stale");
+      result({ turnId });
+      break;
+    case "turn/interrupt":
+      if (params.threadId !== id || params.turnId !== turnId) throw new Error("aborting wrong turn");
+      result({});
+      event("turn/completed", { turn: { id: "previous", status: "interrupted" } });
+      finish("interrupted", "interrupted");
+      break;
+    default:
+      if (frame.id !== undefined) throw new Error("Unexpected request");
+  }
+}

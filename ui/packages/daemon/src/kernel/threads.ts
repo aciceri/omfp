@@ -20,15 +20,14 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { emptyThreadState, isObject, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
+import { Conversation } from "../agent/conversation.ts";
+import { asking } from "../capability.ts";
 import {
   type EvalParams,
   type KernelCall,
   KernelMethodsForThreads,
   type ModelChoice,
-  type PromptAccepted,
-  type PromptParams,
   type ThreadInit,
-  ThreadMethods,
   ThreadNotices,
 } from "../contracts.ts";
 import type { HostStandby } from "../host-standby.ts";
@@ -55,13 +54,7 @@ export interface ThreadWatch {
 /** Events of a thread kept for replay. */
 const THREAD_CAPACITY = 4096;
 
-/**
- * The deadline of a call of a thread's host that waits on a model, the agent's settling or a user's command (a prompt's
- * acceptance, which may run an extension command or refresh a login; a compaction; a navigation with a summary; an
- * abort; a login check; an MCP reconnect): ten minutes, where the host's usual deadline is seconds. A dead host is
- * caught by its heartbeat, not by this deadline.
- */
-export const LONG_CALL_DEADLINE_MS = 10 * 60_000;
+export { LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
 
 /** What a thread needs from the kernel. */
 export interface ThreadContext {
@@ -349,11 +342,8 @@ export class ThreadRuntime {
     return host;
   }
 
-  /** Sends a prompt to the thread's host, started first when needed. */
-  async prompt(params: PromptParams): Promise<PromptAccepted> {
-    // Accepting may first run an extension command or refresh the model's login.
-    return (await this.call(ThreadMethods.prompt, params, LONG_CALL_DEADLINE_MS)) as PromptAccepted;
-  }
+  /** The conversation with the thread's agent (`agent/conversation.ts`), its host started first when needed. */
+  readonly conversation = asking(Conversation, (name, asked, deadlineMs) => this.call(name, asked, deadlineMs));
 
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {

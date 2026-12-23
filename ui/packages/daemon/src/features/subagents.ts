@@ -38,8 +38,7 @@ import { isObject, type JsonObject, type ThreadEvent, type ThreadState } from "@
 import type { ChildAgent } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
-import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../kernel/threads.ts";
-import { SessionOps } from "../pi/features/session-ops/api.ts";
+import type { ThreadRuntime } from "../kernel/threads.ts";
 import {
   type Delivery,
   type RunningChildren,
@@ -407,7 +406,7 @@ class Subagents {
     await Promise.all(
       started.map(async ({ thread, child }) => {
         try {
-          child.promptId = (await promptThread(this.k, thread, { text: child.task })).promptId;
+          child.promptId = (await promptThread(this.k, thread, { text: child.task, when: "alone" })).promptId;
           child.begun = true;
           this.#check(child, thread);
         } catch (error) {
@@ -574,7 +573,7 @@ class Subagents {
     if (child.requests >= stopAt) {
       const why = `stopped after ${child.requests} model requests: its budget was ${budget}`;
       this.#end(child, thread, "aborted", why);
-      thread.call(SessionOps.abort, null, LONG_CALL_DEADLINE_MS).catch((error: unknown) => {
+      thread.conversation.stop(null).catch((error: unknown) => {
         this.k.log(`thread ${thread.id}: cannot abort the run past its budget: ${String(error)}`);
       });
     } else if (!child.noticed && child.requests >= noticeAt) {
@@ -582,7 +581,7 @@ class Subagents {
       const text =
         `You have made ${child.requests} model requests; your budget is ${budget}. Wrap up now: finish in as few ` +
         "steps as you can and give your final answer.";
-      thread.prompt({ text, behavior: "steer" }).catch((error: unknown) => {
+      thread.conversation.say({ text, when: "soon" }).catch((error: unknown) => {
         this.k.log(`thread ${thread.id}: cannot tell it to wrap up: ${String(error)}`);
       });
     }

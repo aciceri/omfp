@@ -21,6 +21,9 @@ function waitsOf(host: ThreadHostContext): { dialogs: Dialogs; cards: Cards } {
   return found;
 }
 
+/** A conversation's `answer` with pi: the dialog of its extension UI that waits for it. */
+export const answer = (host: ThreadHostContext, answered: InteractionAnswer) => waitsOf(host).dialogs.respond(answered);
+
 export const tools: ThreadFeature = {
   name: "tools",
   extension(pi, host) {
@@ -31,8 +34,7 @@ export const tools: ThreadFeature = {
     pi.on("session_start", () => dialogs.install(host.session().extensionRunner));
   },
   attach(host) {
-    const { dialogs, cards } = waitsOf(host);
-    host.endpoint.handle(ThreadHostMethods.respond, (params) => dialogs.respond(params as InteractionAnswer));
+    const { cards } = waitsOf(host);
     host.endpoint.handle(ThreadHostMethods.cardAnswer, (params) => cards.answer(params as CardAnswerToHost));
   },
 };

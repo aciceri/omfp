@@ -39,7 +39,7 @@ export function install(k: KernelContext): void {
       response: response as InteractionAnswer["response"],
       resolution: { by: "client", client: call.client },
     };
-    await thread.call(ThreadHostMethods.respond, answer);
+    await thread.conversation.answer(answer);
     return {};
   });
 

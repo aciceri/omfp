@@ -31,11 +31,10 @@ export function installAgentMethods(k: KernelContext): void {
     const images = promptImages(params);
     const onlyWhileRunning = behavior === "steer" && params.optionalBoolean("onlyWhileRunning") === true;
     if (onlyWhileRunning && thread.hostState !== "running") throw new RpcFailure("conflict", "thread is not running");
-    await thread.prompt({
+    await thread.conversation.say({
       text,
       ...(images === undefined ? {} : { images }),
-      behavior,
-      ...(onlyWhileRunning ? { onlyWhileRunning } : {}),
+      when: onlyWhileRunning ? "into-turn" : behavior === "steer" ? "soon" : "after",
     });
     admitMessage(k, thread, text, call);
     return {};
@@ -44,7 +43,8 @@ export function installAgentMethods(k: KernelContext): void {
   k.methods.define("thread.follow_up", queue("followUp"));
   k.methods.define("thread.abort", async (raw) => {
     const [thread] = threadOf("thread.abort", raw);
-    return await thread.call(SessionOps.abort, null, LONG_CALL_DEADLINE_MS);
+    const { soon, after } = await thread.conversation.stop(null);
+    return { steering: soon, followUp: after };
   });
   k.methods.define("thread.queue.remove", async (raw) => {
     const [thread, params] = threadOf("thread.queue.remove", raw);

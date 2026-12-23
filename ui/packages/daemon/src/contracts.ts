@@ -4,7 +4,6 @@
  * supervised `Worker` (`supervisor.ts`). The protocol windows speak is `@omfp/protocol`; nothing here reaches a window.
  */
 
-import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ThreadEvent, ThreadState } from "@omfp/core";
 import type { AgentQueueMode, JobDefinition, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
 import type { DeclaredSettings } from "./workspace/settings.ts";
@@ -101,12 +100,8 @@ export interface ThreadReady {
   resumed: boolean;
 }
 
-/** Kernel → thread host: calls. */
+/** Kernel → thread host: calls, beside the capabilities of an agent (`agent/conversation.ts`). */
 export const ThreadMethods = {
-  /** `{ text, behavior? }` → `PromptAccepted`: answers once pi accepted the prompt, before the run ends. */
-  prompt: "thread.prompt",
-  /** `null` → `null`: aborts the running turn, if any. */
-  abort: "thread.abort",
   /** `{ turns: VoiceLogTurn[] }` → `null`: records a voice transcript without a model run (DMN-1669). */
   recordVoiceLog: "thread.voice_log",
 } as const;
@@ -115,24 +110,6 @@ export const ThreadMethods = {
 export interface VoiceLogTurn {
   role: "user" | "assistant";
   text: string;
-}
-
-/** Params of `thread.prompt`. */
-export interface PromptParams {
-  text: string;
-  /** The message's images (pi resizes them to the model's limits). */
-  images?: ImageContent[];
-  /** While the agent runs: steer the current run, or queue a follow-up (pi's `streamingBehavior`). */
-  behavior?: "steer" | "followUp";
-  /** PRT-622: queue a literal steer while the agent runs; refuse instead of starting another turn. */
-  onlyWhileRunning?: true;
-}
-
-/** Result of `thread.prompt`. */
-export interface PromptAccepted {
-  promptId: string;
-  /** pi handled it without a run of the agent (an extension command such as `/mcp`, an input hook's answer). */
-  handled?: true;
 }
 
 /** Thread host → kernel: notices. */

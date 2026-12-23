@@ -13,9 +13,7 @@ import {
   type EvalResult,
   type KernelCall,
   KernelMethodsForThreads,
-  type PromptAccepted,
   type ThreadInit,
-  ThreadMethods,
   ThreadNotices,
   type ThreadReady,
 } from "../../src/contracts.ts";
@@ -24,7 +22,7 @@ import { type ApprovalDecision, DECIDE_METHOD } from "../../src/features/approva
 import { previewingEdit } from "../../src/pi/features/edit-preview.ts";
 import { Host } from "../../src/supervisor.ts";
 import { EVAL_CALL } from "../fixtures/faux-eval.ts";
-import { decodeEvent, PiSandbox, summary, transcript } from "./support.ts";
+import { conversationWith, decodeEvent, PiSandbox, summary, transcript } from "./support.ts";
 
 const SCRIPT = fileURLToPath(new URL("../fixtures/faux-eval.ts", import.meta.url));
 
@@ -121,7 +119,7 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
     messages: [],
   });
 
-  const accepted = (await first.host.call(ThreadMethods.prompt, { text: "What is 1 + 1?" })) as PromptAccepted;
+  const accepted = await conversationWith(first.host).say({ text: "What is 1 + 1?", when: "alone" });
   expect(typeof accepted.promptId).toBe("string");
   await first.settled;
   for (const event of first.events) decodeEvent(event);
@@ -241,7 +239,8 @@ test("pi edit calls preview a diff or matching error in their live card before s
   );
   await run.host.start();
   await run.ready;
-  await run.host.call(ThreadMethods.prompt, {
+  await conversationWith(run.host).say({
+    when: "alone",
     text: JSON.stringify({
       calls: [
         { name: "edit", args: { path: "local://plan.txt", edits: [replacement] } },

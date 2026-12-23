@@ -74,7 +74,7 @@ test("at start the turns the last run interrupted are resumed with their notice 
     client: null,
     parent: { threadId: busy.id, readOnly: false },
   });
-  await child.prompt({ text: "hello" });
+  await child.conversation.say({ text: "hello", when: "alone" });
   await answered(first.k, child, 2);
   for (const thread of [busy, child]) thread.push({ kind: "pi", event: { type: "agent_start" } });
   await first.test.daemon.stop();
@@ -129,7 +129,7 @@ test("a crashed host's turn is resumed once it runs again, at most the limit of 
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);
   thread.push({ kind: "pi", event: { type: "agent_start" } });
-  await thread.prompt({ text: "crash" });
+  await thread.conversation.say({ text: "crash", when: "alone" });
   await untilThread(life.k, thread, "the first resume", (t) => answeredNotice(t, CRASH_RESUME_NOTICE));
   expect(thread.row.interruptedAt).toBeNull();
   const notices = () => transcript(thread).filter((line) => line === `user: ${CRASH_RESUME_NOTICE}`).length;

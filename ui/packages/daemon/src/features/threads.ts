@@ -29,10 +29,9 @@
 
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { ImageContent } from "@earendil-works/pi-ai";
-import type { ThreadState } from "@omfp/core";
-import type { PromptBehavior, PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
-import type { PromptAccepted, PromptParams } from "../contracts.ts";
+import { decode, type ThreadState } from "@omfp/core";
+import type { PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
+import { Image, type Said, type Taken } from "../agent/conversation.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
@@ -57,7 +56,7 @@ const MODELS_CURRENT = "models.current";
 const PLACEHOLDER_WORDS = 6;
 const PLACEHOLDER_CHARS = 48;
 
-type PromptListener = (thread: ThreadRuntime, accepted: PromptAccepted) => void;
+type PromptListener = (thread: ThreadRuntime, accepted: Taken) => void;
 
 /** The listeners of {@link onPromptAccepted}, per kernel. */
 const promptListeners = new WeakMap<KernelContext, Set<PromptListener>>();
@@ -79,7 +78,7 @@ export function onPromptAccepted(k: KernelContext, listener: PromptListener): ()
 }
 
 /** Tells the {@link onPromptAccepted} listeners that `thread`'s host accepted a prompt (once it is admitted). */
-export function promptAccepted(k: KernelContext, thread: ThreadRuntime, accepted: PromptAccepted): void {
+export function promptAccepted(k: KernelContext, thread: ThreadRuntime, accepted: Taken): void {
   for (const listener of promptListeners.get(k) ?? []) listener(thread, accepted);
 }
 
@@ -129,11 +128,11 @@ export function checkChildDepth(parent: ThreadRuntime): void {
 export async function promptThread(
   k: KernelContext,
   thread: ThreadRuntime,
-  params: PromptParams,
+  said: Said,
   call?: CallContext,
-): Promise<PromptAccepted> {
-  const accepted = await thread.prompt(params);
-  admitMessage(k, thread, params.text, call);
+): Promise<Taken> {
+  const accepted = await thread.conversation.say(said);
+  admitMessage(k, thread, said.text, call);
   promptAccepted(k, thread, accepted);
   return accepted;
 }
@@ -295,7 +294,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       throw error;
     }
     try {
-      await promptThread(k, thread, images === undefined ? { text } : { text, images }, call);
+      await promptThread(k, thread, { text, ...(images === undefined ? {} : { images }), when: "alone" }, call);
     } catch (error) {
       // The thread exists: say which one, so the client can send the prompt again (DMN-211).
       const body = toErrorBody(error);
@@ -386,10 +385,10 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
     recordPrompt(k, call, thread, text);
     return { agentInvoked: false, promptId: crypto.randomUUID() };
   }
-  const sent: PromptParams = {
+  const sent: Said = {
     text,
     ...(images === undefined ? {} : { images }),
-    ...(behavior === undefined ? {} : { behavior: behavior as PromptBehavior }),
+    when: behavior === undefined ? "alone" : behavior === "steer" ? "soon" : "after",
   };
   const { promptId, handled } = await promptThread(k, thread, sent, call);
   return { agentInvoked: handled !== true, promptId };
@@ -431,24 +430,16 @@ function serveImage(k: KernelContext, request: Request, rest: string): Response 
   return new Response(request.method === "HEAD" ? null : Buffer.from(image.data, "base64"), { headers });
 }
 
+const PromptImages = decode.arrayOf(decode.where(Image, (made) => made.mimeType.startsWith("image/")));
+
 /** The images of a message (`images`: `{ type: "image", data, mimeType }` each, base64 data); `undefined` for none. */
-export function promptImages(params: Params): ImageContent[] | undefined {
+export function promptImages(params: Params): Image[] | undefined {
   const images = params.raw("images");
   if (images === undefined || images === null) return undefined;
   if (!Array.isArray(images)) throw params.invalid("`images` must be an array");
-  for (const image of images) {
-    const { type, data, mimeType } = (typeof image === "object" && image !== null ? image : {}) as Record<
-      string,
-      unknown
-    >;
-    if (
-      type !== "image" ||
-      typeof data !== "string" ||
-      typeof mimeType !== "string" ||
-      !mimeType.startsWith("image/")
-    ) {
-      throw params.invalid('each of `images` must be `{ type: "image", data: <base64>, mimeType: "image/…" }`');
-    }
+  const made = decode.decodeOrUndefined(PromptImages, images);
+  if (made === undefined) {
+    throw params.invalid('each of `images` must be `{ type: "image", data: <base64>, mimeType: "image/…" }`');
   }
-  return images.length === 0 ? undefined : (images as ImageContent[]);
+  return made.length === 0 ? undefined : made;
 }

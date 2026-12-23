@@ -50,7 +50,7 @@ async function restartedWithChild(enabled: boolean): Promise<{ life: Lifecycle; 
        VALUES (?, ?, 'call_1', 'alpha', ?, 'look around', ?)`,
     )
     .run(child.id, parent.id, JSON.stringify({ name: "task", prompt: "", tools: null }), Date.now());
-  await child.prompt({ text: "hello" });
+  await child.conversation.say({ text: "hello", when: "alone" });
   await answered(first.k, child, 2);
   // Both mid-turn when the daemon stops: their turns are marked interrupted.
   for (const thread of [parent, child]) thread.push({ kind: "pi", event: { type: "agent_start" } });

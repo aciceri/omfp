@@ -6,17 +6,11 @@
 import { afterEach, beforeEach } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { replay, type ThreadEvent, type ThreadState } from "@omfp/core";
-import {
-  type KernelCall,
-  KernelMethodsForThreads,
-  type ThreadInit,
-  ThreadMethods,
-  ThreadNotices,
-} from "../../src/contracts.ts";
+import { type KernelCall, KernelMethodsForThreads, type ThreadInit, ThreadNotices } from "../../src/contracts.ts";
 import { type AgentContext, AgentMethods } from "../../src/features/agents/contract.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../src/features/approvals.ts";
 import { Host } from "../../src/supervisor.ts";
-import { decodeEvent, PiSandbox } from "../thread/support.ts";
+import { conversationWith, decodeEvent, PiSandbox } from "../thread/support.ts";
 
 const SCRIPT = fileURLToPath(new URL("./faux-tools.ts", import.meta.url));
 
@@ -85,7 +79,7 @@ export async function thread(init: ThreadInit, callKernel?: (method: string, par
     events,
     async prompt(text: string): Promise<ThreadState> {
       settled = Promise.withResolvers<void>();
-      await host.call(ThreadMethods.prompt, { text });
+      await conversationWith(host).say({ text, when: "alone" });
       await settled.promise;
       for (const event of events) decodeEvent(event);
       return replay(events);

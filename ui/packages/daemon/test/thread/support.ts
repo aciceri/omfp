@@ -26,7 +26,10 @@ import {
   toolExecutionStartEvent,
   toolExecutionUpdateEvent,
 } from "../../../core/src/wire.ts";
+import { Conversation } from "../../src/agent/conversation.ts";
+import { asking } from "../../src/capability.ts";
 import type { ThreadInit } from "../../src/contracts.ts";
+import type { Host } from "../../src/supervisor.ts";
 import { DEFAULT_MAX_DEPTH } from "../../src/workspace/settings.ts";
 
 /** The decoder of each pi event type the host forwards. */
@@ -47,6 +50,10 @@ const PI_EVENTS: Record<string, Decoder<unknown>> = {
 };
 
 /** Decodes `event` with the reducer's own decoders; throws when any part does not decode. */
+/** The conversation with the agent of the thread host `host`, as the kernel has it. */
+export const conversationWith = (host: Host) =>
+  asking(Conversation, (name, asked, deadlineMs) => host.call(name, asked, deadlineMs));
+
 export function decodeEvent(event: ThreadEvent): void {
   switch (event.kind) {
     case "history":

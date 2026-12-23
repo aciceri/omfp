@@ -37,14 +37,13 @@ import {
   type JobRun,
   type JobStop,
   type Registry,
-  ThreadMethods,
   WorkspaceMethods,
 } from "../../contracts.ts";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { toErrorBody } from "../../kernel/errors.ts";
 import type { EventLog } from "../../kernel/event-log.ts";
 import { ulid } from "../../kernel/ids.ts";
-import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
+import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { tracer } from "../../telemetry/signals.ts";
 import { isApprovalMode, rememberApprovalMode } from "../approvals.ts";
@@ -920,7 +919,7 @@ export class DeclaredJobs {
       await context.with(trace.setSpan(context.active(), span), async () => {
         await thread.start();
         if (created) await this.#applySettings(space, name, thread, prompt);
-        await thread.prompt({ text: prompt.text });
+        await thread.conversation.say({ text: prompt.text, when: "alone" });
       });
     } catch (error) {
       endJobSpan(span, "failed", toErrorBody(error).message);
@@ -1047,8 +1046,7 @@ export class DeclaredJobs {
         this.#engine.kill(runId, running.stopReason);
       } else if (running.kind === "prompt") {
         const thread = running.info.threadId === null ? undefined : this.#k.threads.get(running.info.threadId ?? "");
-        if (thread !== undefined && thread.hostState === "running")
-          await thread.call(ThreadMethods.abort, null, LONG_CALL_DEADLINE_MS);
+        if (thread !== undefined && thread.hostState === "running") await thread.conversation.stop(null);
       } else {
         await this.#k.workspaces.call(space.id, WorkspaceMethods.jobStop, { runId } satisfies JobStop);
       }

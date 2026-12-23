@@ -18,6 +18,7 @@
 import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AvailableSlashCommand } from "@omfp/core";
+import type { Withdrawn } from "../../agent/conversation.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { historyEvent, type PiMessage } from "../adapter.ts";
 import { contextUsage } from "../context-usage.ts";
@@ -26,7 +27,6 @@ import { isModelBlocked, requireUsableModel } from "./models.ts";
 import {
   type NavigateRequest,
   type QueueEdit,
-  type RestoredQueue,
   type SessionFacts,
   SessionOps,
   TITLE_INSTRUCTIONS,
@@ -60,15 +60,6 @@ export const sessionOps: ThreadFeature = {
       if (event.type !== "queue_update" || noted === undefined) return;
       resizeNotes(noted.steering, event.steering.length);
       resizeNotes(noted.followUp, event.followUp.length);
-    });
-    endpoint.handle(SessionOps.abort, async (): Promise<RestoredQueue> => {
-      const session = host.session();
-      const { steering, followUp } = takeQueue(session);
-      await session.abort();
-      // The user's own `!command` is no run of the agent: pi aborts it apart (DMN-1190).
-      session.abortBash();
-      const restored = ({ text, images }: Queued) => (images === undefined ? { text } : { text, images });
-      return { steering: steering.map(restored), followUp: followUp.map(restored) };
     });
     endpoint.handle(SessionOps.queueRemove, async (params) => {
       const { message, queue } = params as QueueEdit;
@@ -184,6 +175,16 @@ export async function queueLiteralSteer(
   // Pin the literal note to its slot before another message can be added.
   if (session.getSteeringMessages().length > length) noteQueued(session, "steering", images, true);
   await queued;
+}
+
+/** A conversation's `stop` with pi: its queue cleared, its run and the user's own command aborted. */
+export async function stop(session: AgentSession): Promise<Withdrawn> {
+  const { steering, followUp } = takeQueue(session);
+  await session.abort();
+  // The user's own `!command` is no run of the agent: pi aborts it apart (DMN-1190).
+  session.abortBash();
+  const restored = ({ text, images }: Queued) => (images === undefined ? { text } : { text, images });
+  return { soon: steering.map(restored), after: followUp.map(restored) };
 }
 
 /** Clears `session`'s queue and answers its messages with their notes, in order. */

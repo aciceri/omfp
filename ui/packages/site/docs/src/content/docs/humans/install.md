@@ -14,8 +14,10 @@ On Linux and on macOS with Apple silicon: `nix profile install github:aciceri/om
 window, the daemon and the web UI, on `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`; `.#omfp-headless` is the
 daemon and the web UI alone, for servers. On macOS the package also holds `Applications/omfp.app`: in
 `environment.systemPackages` of nix-darwin it shows up in `/Applications/Nix Apps`, in `home.packages` of home-manager
-in `~/Applications/Home Manager Apps`, so Spotlight and Launchpad find it. The app is ad-hoc signed: macOS asks for the
-microphone again after each update.
+in `~/Applications/Home Manager Apps`. Open it from there, or run `omfp desktop` in a terminal. When home-manager links
+that folder into the Nix store, Spotlight may not list the app; `targets.darwin.copyApps.enable` (with
+`targets.darwin.linkApps.enable = false`) copies it instead. The app is ad-hoc signed: macOS asks for the microphone
+again after each update.
 
 ## Without Nix
 

@@ -29,6 +29,7 @@ exact versions there (D-23, D-29); upgrading them is a change of its own, with t
 | ENV-080 | With home-manager's XDG directories on (`xdg.enable`), the home-manager module's unit MUST set `XDG_DATA_HOME` and `XDG_CONFIG_HOME` to `xdg.dataHome` and `xdg.configHome`, so that the daemon keeps its places (DMN-1410) where the session's `omfp` looks for them; without them it sets neither XDG variable. |
 | ENV-081 | On macOS the home-manager module's unit runs under SystemL, a systemd-compatible user service manager whose home-manager module makes `systemd.user.services` work there. The unit MUST set `PATH` to the profile's, the user's and the system's program directories, since SystemL has macOS's bare one. Without SystemL (`systemd.user.enable` off), and with `services.omfp.tray` on, the configuration MUST fail with a message that says what to do, instead of installing no service. |
 | ENV-082 | On macOS the desktop package's `Applications/omfp.app` MUST be Electron's bundle renamed: its executable, `CFBundleName` and `CFBundleDisplayName` are `omfp`, and `bin/omfp desktop` runs the same bundle, so that the Dock, the menu bar and permission dialogs name omfp and not Electron. |
+| ENV-083 | A copy of the desktop package's `Applications/omfp.app` outside the Nix store MUST work like the original: its `Resources/omfp/bin/omfp` runs that package's omfp. |
 
 ## Release packages
 

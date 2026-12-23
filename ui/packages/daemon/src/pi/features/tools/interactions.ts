@@ -80,7 +80,8 @@ export class Dialogs {
         value(await this.open({ method: "select", title, options }, opts?.signal, opts?.timeout)),
       confirm: async (title: string, message: string, opts?: ExtensionUIDialogOptions) => {
         const response = await this.open({ method: "confirm", title, message }, opts?.signal, opts?.timeout);
-        return response !== undefined && "confirmed" in response && response.confirmed;
+        // Only `true` confirms: the answer is whatever a window sent (DMN-1719).
+        return response !== undefined && "confirmed" in response && response.confirmed === true;
       },
       input: async (title: string, placeholder?: string, opts?: ExtensionUIDialogOptions) =>
         value(

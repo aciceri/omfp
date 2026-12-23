@@ -16,7 +16,8 @@
  * denied or unanswered question blocks the call with the reason the agent reads.
  */
 
-import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isObject } from "@omfp/core";
 import { CALL_TOOL, READS_OWN_THREAD, READS_OWN_WORKSPACE, UNASKED_METHODS } from "../../features/agents/catalog.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../features/approvals.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
@@ -47,12 +48,14 @@ const FILE_TOOLS: Record<string, true> = { edit: true, write: true };
 const ALLOW = "Allow";
 const DENY = "Deny";
 
+/** The most of an `omfp_call`'s params a question shows. */
+const ASKED_PARAMS = 2_000;
+
 /**
- * What the call does, as the user reads it: the command, the path, or the code (a `codemode` script, an
- * `omfp_eval`), after the tool's name.
+ * What the call does, as the user reads it (DMN-1719): the command, the path, or the code (a `codemode` script, an
+ * `omfp_eval`, a card's), after the tool's name; a protocol call's method with its params.
  */
-function describe(event: ToolCallEvent): string {
-  const input = event.input;
+export function asked(tool: string, input: Record<string, unknown>): string {
   const detail =
     "command" in input && typeof input.command === "string"
       ? input.command
@@ -61,10 +64,15 @@ function describe(event: ToolCallEvent): string {
         : "code" in input && typeof input.code === "string"
           ? input.code
           : "";
-  if (event.toolName === CALL_TOOL && "method" in input && typeof input.method === "string") {
-    return `${event.toolName}: ${input.method}`;
+  if (tool === CALL_TOOL && "method" in input && typeof input.method === "string") {
+    const params = JSON.stringify(input.params ?? {});
+    const shown =
+      params.length > ASKED_PARAMS
+        ? `${params.slice(0, ASKED_PARAMS)}… (${params.length} characters of params)`
+        : params;
+    return `${tool}: ${input.method} ${shown}`;
   }
-  return detail === "" ? event.toolName : `${event.toolName}: ${detail}`;
+  return detail === "" ? tool : `${tool}: ${detail}`;
 }
 
 /** The method of an `omfp_call`; `undefined` for other tools. */
@@ -75,7 +83,9 @@ function calledMethod(tool: string, input: unknown): string | undefined {
 
 /** Whether `mode` asks before calling `tool` with `input`. */
 export function modeAsks(mode: ApprovalDecision["mode"], tool: string, input: unknown): boolean {
-  if (mode === "yolo" || Object.hasOwn(READ_ONLY_TOOLS, tool)) return false;
+  if (mode === "yolo") return false;
+  // A card that brings its own code runs it in the user's window: that is no reading (DMN-1718).
+  if (Object.hasOwn(READ_ONLY_TOOLS, tool)) return tool === "omfp_card" && isObject(input) && input.code !== undefined;
   const method = calledMethod(tool, input);
   if (
     method !== undefined &&
@@ -112,7 +122,7 @@ export const approvals: ThreadFeature = {
             allowedIn = mode;
           }
           if (decision === "deny") return { block: true, reason: `Denied: ${reason ?? "refused"}.` };
-          const what = describe(event);
+          const what = asked(event.toolName, event.input);
           const dialog = ctx.signal === undefined ? {} : { signal: ctx.signal };
           if (typeof decision === "object") {
             record(mode, true);

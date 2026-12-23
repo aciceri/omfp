@@ -40,6 +40,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- Outside `yolo`, an agent is now asked before `mcp.test`, `mcp.tools` and `workspaces.check` (they start MCP servers
+  or load init files) and before a card that brings its own code; a question for a protocol call shows its params.
 - A session whose saved messages hold content in a shape omfp does not know no longer breaks the thread's state: the
   message is kept as it is.
 - A thread's or workspace's host that keeps crashing is no longer started again by every use of it: after three

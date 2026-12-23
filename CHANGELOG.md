@@ -18,6 +18,9 @@ The version's section is also the source of the GitHub release notes.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
 
+- The home-manager module runs the daemon on macOS too, under [SystemL](https://github.com/cognivore/systeml). Without
+  SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
+
 ### Changed
 
 - An adopted desktop popup covered by omfp's UI (a picker, a dialog) now shows a live mirror of itself instead of a

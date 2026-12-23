@@ -103,6 +103,19 @@ systemd user service:
   };
   ```
 
+- **home-manager on macOS**: macOS has no systemd, so the same module needs
+  [SystemL](https://github.com/cognivore/systeml), which runs systemd user services there. Import both modules:
+
+  ```nix
+  imports = [
+    systeml.homeManagerModules.default
+    omfp.homeManagerModules.default
+  ];
+  services.omfp.enable = true;   # `tray` is for Linux
+  ```
+
+  The daemon finds the agents' tools in your home-manager profile, `~/.local/bin`, Homebrew and the system's folders;
+  add others with `systemd.user.services.omfp.Service.Environment`.
 - **NixOS without home-manager**: `systemd.packages = [ omfp.packages.${pkgs.system}.omfp ];` and
   `systemd.user.services.omfp.wantedBy = [ "default.target" ];`. A profile install:
   `systemctl --user link ~/.nix-profile/lib/systemd/user/omfp.service && systemctl --user enable --now omfp`.

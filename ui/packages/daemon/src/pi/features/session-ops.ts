@@ -17,7 +17,7 @@
 
 import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { type AvailableSlashCommand, compactionResult } from "@omfp/core";
+import { type AvailableSlashCommand, compactionResult, wireEvent } from "@omfp/core";
 import type { Withdrawn } from "../../agent/conversation.ts";
 import { type QueueEdit, type SessionFacts, Sessions, TITLE_TIMEOUT_MS } from "../../agent/operations.ts";
 import { serve } from "../../capability.ts";
@@ -270,7 +270,7 @@ async function bash(host: ThreadHostContext, params: { command: string; excludeF
     });
   }
   const message = {
-    role: "bashExecution",
+    role: "bashExecution" as const,
     command: params.command,
     output: result.output,
     exitCode: result.exitCode,
@@ -280,7 +280,7 @@ async function bash(host: ThreadHostContext, params: { command: string; excludeF
     timestamp: Date.now(),
     excludeFromContext,
   };
-  host.emit({ kind: "pi", event: { type: "message_end", message } as never });
+  host.emit(wireEvent({ type: "message_end", message }));
   const { exitCode, ...output } = result;
   return exitCode === undefined ? output : { ...output, exitCode };
 }

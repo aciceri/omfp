@@ -18,13 +18,21 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { emptyThreadState, isObject, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
+import {
+  activity,
+  emptyThreadState,
+  isObject,
+  type ProcessState,
+  reduce,
+  type ThreadEvent,
+  type ThreadState,
+} from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
 import { Conversation } from "../agent/conversation.ts";
 import type { Harness } from "../agent/harness.ts";
 import { complete, offered } from "../agent/offer.ts";
 import { Operations } from "../agent/operations.ts";
-import { asking } from "../capability.ts";
+import { asking, readNotice } from "../capability.ts";
 import { type EvalParams, type KernelCall, KernelMethodsForThreads, ThreadNotices } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
@@ -451,7 +459,7 @@ export class ThreadRuntime {
       },
       {
         attach: (endpoint) => {
-          endpoint.onNotice(ThreadNotices.event, (payload) => this.push(payload as ThreadEvent));
+          endpoint.onNotice(ThreadNotices.event, (payload) => this.push(readNotice(payload)));
           endpoint.handle(KernelMethodsForThreads.eval, (params) => this.#workspace.eval(params as EvalParams));
           endpoint.handle(KernelMethodsForThreads.call, (params) => {
             const { method, params: callParams } = params as KernelCall;
@@ -489,15 +497,15 @@ export class ThreadRuntime {
       if (event.state.state !== "running") this.#waitingCards.clear();
       return;
     }
-    if (event.kind !== "pi") return;
-    const { event: pi } = event;
-    if (pi.type === "tool_execution_update" && pi.toolName === "omfp_card") {
-      const partial = pi.partialResult;
+    const step = activity(event);
+    if (step === undefined) return;
+    if (step.type === "tool_execution_update" && step.toolName === "omfp_card") {
+      const partial = step.partialResult;
       if (isObject(partial) && isObject(partial.details) && partial.details.status === "waiting") {
-        this.#waitingCards.add(pi.toolCallId);
+        this.#waitingCards.add(step.toolCallId);
       }
-    } else if (pi.type === "tool_execution_end") {
-      this.#waitingCards.delete(pi.toolCallId);
+    } else if (step.type === "tool_execution_end") {
+      this.#waitingCards.delete(step.toolCallId);
     }
   }
 }

@@ -1,10 +1,11 @@
 /**
- * The thread reducer (ARC-006, D-04): a total, pure function from (state, event) to state over pi's session events and
+ * The thread reducer (ARC-006, D-04): a total, pure function from (state, event) to state over agent activity and
  * the daemon's (`event.ts`). It never mutates its inputs and never throws on a JSON-decoded event; unchanged parts of
  * the state are shared with the previous state.
  */
 
-import { arrayOf, type Decoder, decodeOrUndefined, Invalid, oneOf } from "./decode.ts";
+import { type AgentEvent, agentEvent } from "./activity.ts";
+import { arrayOf, decodeOrUndefined, oneOf } from "./decode.ts";
 import { notifyRequest, openFileRequest, processState, resolution, sessionInfo, type ThreadEvent } from "./event.ts";
 import { isObject, type JsonValue, withKey, withoutKey } from "./json.ts";
 import type {
@@ -23,24 +24,14 @@ import {
   type AgentMessage,
   agentMessage,
   assistantContent,
-  autoRetryEndEvent,
-  autoRetryStartEvent,
   availableSlashCommand,
-  compactionEndEvent,
-  compactionStartEvent,
   type DialogRequest,
   dialogRequest,
   extensionError,
-  messageEvent,
-  messageUpdateEvent,
   type PresentationRequest,
   presentationRequest,
-  queueUpdateEvent,
   type TodoPhase,
   todoPhase,
-  toolExecutionEndEvent,
-  toolExecutionStartEvent,
-  toolExecutionUpdateEvent,
 } from "./wire.ts";
 
 /** pi events the daemon does not forward, or that change no visible state. */
@@ -56,16 +47,6 @@ const IGNORED_EVENTS: Record<string, true> = {
   summarization_retry_attempt_start: true,
   summarization_retry_finished: true,
   bash_execution_update: true,
-};
-
-/** pi events kept as notices, with the decoder of their payload. */
-type NoticeType = "compaction_start" | "compaction_end" | "auto_retry_start" | "auto_retry_end";
-
-const NOTICE_EVENTS: { [T in NoticeType]: Decoder<Extract<NoticeFrame, { type: T }>["data"]> } = {
-  compaction_start: compactionStartEvent,
-  compaction_end: compactionEndEvent,
-  auto_retry_start: autoRetryStartEvent,
-  auto_retry_end: autoRetryEndEvent,
 };
 
 function notice(state: ThreadState, frame: NoticeFrame): ThreadState {
@@ -192,8 +173,10 @@ function assistantId(message: AgentMessage): string | null {
   return message.role === "assistant" && typeof message.timestamp === "number" ? String(message.timestamp) : null;
 }
 
-function applyMessageUpdate(state: ThreadState, event: Record<string, unknown>): ThreadState {
-  const { assistantMessageEvent: update } = messageUpdateEvent(event);
+function applyMessageUpdate(
+  state: ThreadState,
+  { assistantMessageEvent: update }: Extract<AgentEvent, { type: "message_update" }>,
+): ThreadState {
   if (update.type === "start" || update.type === "done" || update.type === "error") {
     return state;
   }
@@ -202,8 +185,7 @@ function applyMessageUpdate(state: ThreadState, event: Record<string, unknown>):
   return next === state.streaming ? state : { ...state, streaming: next };
 }
 
-function endMessage(state: ThreadState, event: Record<string, unknown>): ThreadState {
-  const { message } = messageEvent(event);
+function endMessage(state: ThreadState, { message }: Extract<AgentEvent, { type: "message_end" }>): ThreadState {
   const assistant = message.role === "assistant";
   // The finished form of the streaming reply keeps its id; a reply nobody streamed takes its own.
   const id = assistant ? (state.streaming?.message_id ?? assistantId(message)) : null;
@@ -245,15 +227,15 @@ function withoutBlocked(phases: unknown): unknown {
   });
 }
 
-/** Applies a pi event of known `type`; throws {@link Invalid} when it does not decode. */
-function applyPiEvent(state: ThreadState, type: string, event: Record<string, unknown>): ThreadState {
-  switch (type) {
+/** Every harness uses this one fold. Both persistence and presentation use checked activity (ARC-013). */
+export function applyActivity(state: ThreadState, event: AgentEvent): ThreadState {
+  switch (event.type) {
     case "agent_start":
       return { ...state, settled: false };
     case "agent_settled":
       return { ...state, settled: true };
     case "message_start": {
-      const { message } = messageEvent(event);
+      const { message } = event;
       return message.role === "assistant"
         ? { ...state, streaming: { message_id: assistantId(message), message } }
         : state;
@@ -263,7 +245,7 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
     case "message_end":
       return endMessage(state, event);
     case "tool_execution_start": {
-      const start = toolExecutionStartEvent(event);
+      const start = event;
       return updateTool(state, start.toolCallId, start.toolName, start.parentToolCallId, "running", (run) => ({
         ...run,
         status: "running",
@@ -271,7 +253,7 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
       }));
     }
     case "tool_execution_update": {
-      const update = toolExecutionUpdateEvent(event);
+      const update = event;
       return updateTool(state, update.toolCallId, update.toolName, update.parentToolCallId, "running", (run) => {
         const args = update.args ?? run.args;
         const preview = run.tool_name === "edit" ? editPreview(update.partialResult, args) : null;
@@ -287,7 +269,7 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
       });
     }
     case "tool_execution_end": {
-      const end = toolExecutionEndEvent(event);
+      const end = event;
       return updateTool(state, end.toolCallId, end.toolName, end.parentToolCallId, "running", (run) => ({
         ...run,
         result: end.result ?? null,
@@ -299,32 +281,31 @@ function applyPiEvent(state: ThreadState, type: string, event: Record<string, un
       }));
     }
     case "queue_update": {
-      const queue = queueUpdateEvent(event);
+      const queue = event;
       return { ...state, queue: { steering: queue.steering, follow_up: queue.followUp } };
     }
-  }
-  if (Object.hasOwn(NOTICE_EVENTS, type)) {
-    const noticeType = type as NoticeType;
-    // The cast pairs `noticeType` with the payload its own decoder produced.
-    return notice(state, { type: noticeType, data: NOTICE_EVENTS[noticeType](event) } as NoticeFrame);
-  }
-  if (Object.hasOwn(IGNORED_EVENTS, type)) {
-    return state;
-  }
-  throw new Invalid("unknown pi event");
-}
-
-function applyPi(state: ThreadState, event: unknown): ThreadState {
-  const type = isObject(event) ? event.type : undefined;
-  if (isObject(event) && typeof type === "string") {
-    try {
-      return applyPiEvent(state, type, event);
-    } catch (error) {
-      if (!(error instanceof Invalid)) {
-        throw error;
-      }
+    case "compaction_start": {
+      const { type, ...data } = event;
+      return notice(state, { type, data });
+    }
+    case "compaction_end": {
+      const { type, ...data } = event;
+      return notice(state, { type, data });
+    }
+    case "auto_retry_start": {
+      const { type, ...data } = event;
+      return notice(state, { type, data });
+    }
+    case "auto_retry_end": {
+      const { type, ...data } = event;
+      return notice(state, { type, data });
     }
   }
+}
+function applyWireActivity(state: ThreadState, event: unknown): ThreadState {
+  if (isObject(event) && typeof event.type === "string" && Object.hasOwn(IGNORED_EVENTS, event.type)) return state;
+  const parsed = decodeOrUndefined(agentEvent, event);
+  if (parsed !== undefined) return applyActivity(state, parsed);
   // An event the reducer cannot interpret is shown as such (DMN-042).
   return notice(state, { type: "unknown", data: event as JsonValue });
 }
@@ -340,7 +321,7 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
   }
   switch (value.kind) {
     case "pi":
-      return value.event === undefined ? state : applyPi(state, value.event);
+      return value.event === undefined ? state : applyWireActivity(state, value.event);
     case "history": {
       const session = decodeOrUndefined(sessionInfo, value.session);
       const messages = decodeOrUndefined(arrayOf(agentMessage), value.messages);

@@ -15,7 +15,7 @@
 import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { ThreadEvent } from "@omfp/core";
+import { activity, type ThreadEvent } from "@omfp/core";
 import type {
   CreatedBy,
   JobCounts,
@@ -996,17 +996,17 @@ export class DeclaredJobs {
         resolve({ ok: false, reason: "the thread's agent stopped before the prompt ended" });
         return;
       }
-      if (event.kind !== "pi") return;
-      const pi = event.event;
-      if (pi.type === "agent_start") {
+      const step = activity(event);
+      if (!step) return;
+      if (step.type === "agent_start") {
         started = true;
-      } else if (pi.type === "message_end" && pi.message.role === "assistant") {
-        const reply = pi.message;
+      } else if (step.type === "message_end" && step.message.role === "assistant") {
+        const reply = step.message;
         failure = reply.stopReason === "error" ? (reply.errorMessage ?? "the model failed") : undefined;
-      } else if (pi.type === "agent_settled" && started) {
+      } else if (step.type === "agent_settled" && started) {
         stop();
         resolve(
-          pi.aborted
+          step.aborted
             ? { ok: false, reason: "aborted" }
             : failure === undefined
               ? { ok: true }

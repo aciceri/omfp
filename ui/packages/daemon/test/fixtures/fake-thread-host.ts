@@ -25,7 +25,7 @@
 import type { PiEvent, ThreadEvent } from "@omfp/core";
 import { Conversation, type Said } from "../../src/agent/conversation.ts";
 import { readyWithOperations } from "../../src/agent/offer.ts";
-import { Jobs, Voice } from "../../src/agent/operations.ts";
+import { Jobs, Sessions, Voice } from "../../src/agent/operations.ts";
 import { serve } from "../../src/capability.ts";
 import {
   type EvalResult,
@@ -140,6 +140,8 @@ async function run(text: string): Promise<void> {
 }
 
 serve(endpoint, Voice, { recordVoiceLog: () => null });
+// Exercise the title policy's allocation and disposal without calling a model.
+serve(endpoint, { title: Sessions.title }, { title: () => ({ title: null }) });
 // Make real delivery observable to the reaper test, including its job identity.
 serve(
   endpoint,

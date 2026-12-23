@@ -34,7 +34,7 @@
  */
 
 import { dirname, join } from "node:path";
-import { isObject, type JsonObject, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { activity, isObject, type JsonObject, type ThreadEvent, type ThreadState, wireEvent } from "@omfp/core";
 import type { ChildAgent } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
@@ -530,7 +530,8 @@ class Subagents {
   /** An event of any thread: as a parent its deliveries may go on, as a child it may have progressed or ended. */
   #heard(thread: ThreadRuntime, event: ThreadEvent): void {
     if (this.#closing) return;
-    const settledNow = event.kind === "pi" && event.event.type === "agent_settled";
+    const step = activity(event);
+    const settledNow = step?.type === "agent_settled";
     const gone = event.kind === "process" && (event.state.state === "stopped" || event.state.state === "failed");
     if (settledNow || gone) this.#sending.delete(thread.id);
     // A host that went away takes its waiting `task_wait` calls with it.
@@ -538,17 +539,16 @@ class Subagents {
     if (settledNow || (event.kind === "process" && event.state.state === "running")) this.#flush(thread);
     const child = this.children.get(thread.id);
     if (child === undefined || child.status !== null) return;
-    const pi = event.kind === "pi" ? event.event : undefined;
-    if (pi?.type === "tool_execution_start" && pi.parentToolCallId === undefined) {
+    if (step?.type === "tool_execution_start" && step.parentToolCallId === undefined) {
       child.toolCount++;
-      child.currentToolIntent = toolIntent(pi.toolName, pi.args);
+      child.currentToolIntent = toolIntent(step.toolName, step.args);
       this.#updateCard(child.parentId, child.toolCallId);
-    } else if (pi?.type === "tool_execution_end" && pi.parentToolCallId === undefined) {
+    } else if (step?.type === "tool_execution_end" && step.parentToolCallId === undefined) {
       child.lastIntent = child.currentToolIntent ?? child.lastIntent;
       child.currentToolIntent = undefined;
       this.#updateCard(child.parentId, child.toolCallId);
-    } else if (pi?.type === "message_end" && pi.message.role === "assistant") {
-      this.#spent(child, thread, pi.message.stopReason === "toolUse");
+    } else if (step?.type === "message_end" && step.message.role === "assistant") {
+      this.#spent(child, thread, step.message.stopReason === "toolUse");
       if (child.status !== null) return;
     }
     this.#check(child, thread);
@@ -700,9 +700,8 @@ class Subagents {
     const parent = this.k.threads.get(parentId);
     if (parent === undefined || !parent.state.tools.some((run) => run.tool_call_id === toolCallId)) return;
     const members = this.#members(parentId, toolCallId);
-    parent.push({
-      kind: "pi",
-      event: {
+    parent.push(
+      wireEvent({
         type: "tool_execution_update",
         toolCallId,
         toolName: "task",
@@ -717,8 +716,8 @@ class Subagents {
           ],
           details: cardDetails(members),
         },
-      },
-    });
+      }),
+    );
   }
 }
 

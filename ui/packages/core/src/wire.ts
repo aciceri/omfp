@@ -1,14 +1,26 @@
 /**
- * The payloads of the reducer's events (`event.ts`) in their JSON form: pi's messages and session events
- * (`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` 1.11.0) and the daemon's dialog and presentation
- * payloads.
+ * The payloads of the reducer's events (`event.ts`) in their JSON form (ARC-013). Message fields retain v1 names.
+ * Adapters map their native payloads here. Only the consumed fields have common meaning.
  *
  * Two kinds of records. Closed structs (events, dialog requests) decode their declared fields and drop every other
  * key: the reducer keeps them through the decoders below. Open records (messages, content blocks, streaming updates)
  * keep unknown keys: the reducer keeps them as received, so their types end in an index signature.
  */
 
-import { arrayOf, bool, type Decoder, fail, int, json, oneOf, optional, record, str, withDefault } from "./decode.ts";
+import {
+  arrayOf,
+  bool,
+  type Decoder,
+  fail,
+  int,
+  json,
+  num,
+  oneOf,
+  optional,
+  record,
+  str,
+  withDefault,
+} from "./decode.ts";
 import { isObject, type JsonObject, type JsonValue } from "./json.ts";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -265,6 +277,7 @@ export interface ToolExecutionUpdateEvent extends ToolEventFields {
 }
 
 export interface ToolExecutionEndEvent extends ToolEventFields {
+  durationMs?: number;
   result?: JsonValue;
   isError: boolean;
 }
@@ -323,6 +336,7 @@ export const toolExecutionUpdateEvent = record<ToolExecutionUpdateEvent>({
 });
 
 export const toolExecutionEndEvent = record<ToolExecutionEndEvent>({
+  durationMs: optional(num),
   toolCallId: str,
   toolName: str,
   parentToolCallId: optional(str),

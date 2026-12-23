@@ -3,7 +3,7 @@
  * and its workers share a build and a private port. No request survives replacement of either endpoint.
  */
 
-import { decode } from "@omfp/core";
+import { decode, workerEvent } from "@omfp/core";
 import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { type Endpoint, RpcFailure } from "./rpc.ts";
 
@@ -54,7 +54,7 @@ export function serve<C extends Capability>(
 }
 
 /** Structured clones arrive owned by this endpoint. Only bounded data may escape into a handler or caller. */
-function receive<T>(read: decode.Decoder<T>, raw: unknown, name: string, side: "request" | "reply"): T {
+function receive<T>(read: decode.Decoder<T>, raw: unknown, name: string, side: "request" | "reply" | "notice"): T {
   try {
     checkData(raw, false);
     const value = read(raw);
@@ -62,6 +62,11 @@ function receive<T>(read: decode.Decoder<T>, raw: unknown, name: string, side: "
     return value;
   } catch (error) {
     if (!(error instanceof decode.Invalid)) throw error;
+    if (side === "notice")
+      throw new RpcFailure(
+        "internal",
+        "A thread worker sent an invalid event. The worker must stop. Check the thread before resuming.",
+      );
     if (side === "request")
       throw new RpcFailure(
         "bad_request",
@@ -73,6 +78,11 @@ function receive<T>(read: decode.Decoder<T>, raw: unknown, name: string, side: "
       EFFECT_UNKNOWN,
     );
   }
+}
+
+/** One-way private notices also cross a lifetime boundary. A bad notice retires only its worker. */
+export function readNotice(raw: unknown) {
+  return receive(workerEvent, raw, "thread.event", "notice");
 }
 
 /** Limit even opaque data on the port. A cloned graph may contain cycles, sparse arrays or non-JSON objects. */

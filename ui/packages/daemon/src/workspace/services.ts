@@ -11,7 +11,7 @@
 
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import type { ThreadEvent } from "@omfp/core";
+import { type ThreadEvent, type ThreadUpdate, updateOf } from "@omfp/core";
 import type {
   JobDefinition,
   JobPrompt,
@@ -672,8 +672,20 @@ export class ThreadsService extends Service {
    * disposed; rejects `not_found` for an unknown thread. A workspace host follows its own workspace's threads only
    * (`unauthorized`).
    */
-  async follow(threadId: string, listener: (event: ThreadEvent) => void): Promise<FollowedThreadHandle> {
-    if (typeof listener !== "function") throw new TypeError(`threads.follow(${threadId}): the listener is no function`);
+  follow(threadId: string, listener: (event: ThreadEvent) => void): Promise<FollowedThreadHandle>;
+  follow(
+    threadId: string,
+    listener: (event: ThreadUpdate) => void,
+    options: { readonly version: 2 },
+  ): Promise<FollowedThreadHandle>;
+  async follow(
+    threadId: string,
+    ...args: [(event: ThreadEvent) => void] | [(event: ThreadUpdate) => void, { readonly version: 2 }]
+  ): Promise<FollowedThreadHandle> {
+    if (args.length !== 1 && (args.length !== 2 || args[1]?.version !== 2))
+      throw new TypeError("threads.follow supports the original events or version 2. No listener was installed.");
+    const listener: (event: ThreadEvent) => void = args.length === 1 ? args[0] : (event) => args[0](updateOf(event));
+    if (typeof args[0] !== "function") throw new TypeError(`threads.follow(${threadId}): the listener is no function`);
     const followId = `f${++this.counter.count}`;
     this.follows.set(followId, listener);
     const stop = this.ctx.effect(

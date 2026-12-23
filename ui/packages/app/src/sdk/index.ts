@@ -117,6 +117,7 @@ export type {
 export {
   compactionsEnded,
   costLabel,
+  decodeHarnesses,
   decodeModels,
   decodeSession,
   decodeThinkingLevels,

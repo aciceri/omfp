@@ -4,13 +4,27 @@
  * state (UI-026); the saved model a failed start could not use (UI-751); an approval mode other than `yolo` (UI-1052).
  */
 
-import type { ThreadState } from "@omfp/core";
+import { decode, type ThreadState } from "@omfp/core";
 import { compactNumber } from "@omfp/kit";
-import type { AvailableModel, ThreadSession, ThreadSummary } from "@omfp/protocol";
+import { type AvailableModel, HarnessCatalog, type ThreadSession, type ThreadSummary } from "@omfp/protocol";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { needsLogin } from "./login.ts";
 import { displayTitle, isArchived, type ThreadStatus, threadStatus } from "./threads.ts";
+
+/** Reject an incomplete profile rather than displaying it as an account choice (PRT-639). */
+export function decodeHarnesses(value: unknown) {
+  const catalog = decode.decodeOrUndefined(HarnessCatalog, value);
+  if (!catalog) return;
+  const offers = new Set(catalog.profiles.map((p) => p.offer));
+  if (offers.size !== catalog.profiles.length) return;
+  for (const profile of catalog.profiles) {
+    Object.freeze(profile.identity);
+    Object.freeze(profile);
+  }
+  Object.freeze(catalog.profiles);
+  return Object.freeze(catalog);
+}
 
 /** A model as `thread.models` and `thread.state` describe it (the fields the header uses). */
 export type ModelInfo = Readonly<AvailableModel>;

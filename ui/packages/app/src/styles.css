@@ -659,7 +659,7 @@
   .omfp-threads__account {
     display: inline-block;
     max-inline-size: 8em;
-    margin-inline-end: 0.5em;
+    margin-inline-end: var(--omfp-s2);
     overflow: hidden;
     text-overflow: ellipsis;
     font-weight: 600;

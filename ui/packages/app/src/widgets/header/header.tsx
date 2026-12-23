@@ -8,8 +8,7 @@
  * model is not among the usable ones, it says so and offers them and Log in; only a pick changes it (UI-751).
  */
 
-import { decode } from "@omfp/core";
-import { HarnessCatalog, type HarnessIdentity, type ThreadSummary } from "@omfp/protocol";
+import type { HarnessIdentity, ThreadSummary } from "@omfp/protocol";
 import {
   Button,
   ChatHeader,
@@ -36,6 +35,7 @@ import {
   DRAFT_CREATING,
   DRAFT_THREAD,
   type DraftThread,
+  decodeHarnesses,
   decodeModels,
   decodeSession,
   decodeThinkingLevels,
@@ -158,7 +158,7 @@ function ProfilePicker({ draft, creating, supported }: { draft: DraftThread; cre
   const [, setDraft] = useWindowState(DRAFT_THREAD);
   const { workspaceId, harness } = draft;
   const { data, error, refresh } = useCall("harnesses.list", supported ? { workspaceId } : null);
-  const catalog = decode.decodeOrUndefined(HarnessCatalog, data);
+  const catalog = decodeHarnesses(data);
   const profiles = catalog?.profiles ?? [];
   const stale = harness !== undefined && !profiles.some((p) => p.offer === harness.offer);
   const failed = error !== undefined || (data !== undefined && !catalog);

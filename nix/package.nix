@@ -1,5 +1,5 @@
 # ENV-069, ENV-041: the installable `omfp`: the `omfp` command of the daemon package (ui/packages/desktop/src/cli.ts on
-# Bun) with nixpkgs' Electron for `omfp desktop` and `omfp daemon --tray` (the desktop shell, D-25), and the
+# Bun) with the flake's Electron for `omfp desktop` and `omfp daemon --tray` (the desktop shell, D-25), and the
 # TypeScript daemon `omfp-daemon` with its web bundle beside it, which `omfp desktop` starts in the background and
 # `omfp daemon` runs. On Linux the desktop entry, the icon and the systemd user unit; on macOS `Applications/omfp.app`.
 {

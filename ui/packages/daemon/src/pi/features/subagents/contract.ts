@@ -21,12 +21,6 @@ export const SubagentKernelMethods = {
   running: "subagents.running",
 } as const;
 
-/** Kernel → thread host: calls. */
-export const SubagentHostMethods = {
-  /** `Delivery` → `null`: the results of ended children, as a message that starts a turn (AGT-382). */
-  deliver: "subagents.deliver",
-} as const;
-
 /** `customType` of the message delivering children's results to their parent's session (AGT-382, AGT-387). */
 export const RESULT_MESSAGE = "subagent_result";
 

@@ -10,7 +10,7 @@
 import { isObject, type PiEvent } from "@omfp/core";
 import type { JobOutput } from "@omfp/protocol";
 import type { KernelContext } from "../../kernel/context.ts";
-import { BACKGROUND_ENDED, type BackgroundEnded, JOB_MESSAGE, JOB_WAIT_TOOL, RESULT_CHARS } from "./contract.ts";
+import { type BackgroundEnded, JOB_MESSAGE, JOB_WAIT_TOOL, RESULT_CHARS } from "./contract.ts";
 import type { Job, JobEngine } from "./engine.ts";
 
 /** How often a running job's tool run is updated at most. */
@@ -113,7 +113,7 @@ export function followAgentJobs(
     const tell = () => {
       // Its host stopped or another one runs since (a stop drops the unread ends): the agent reads it when it asks.
       if (thread.hostState !== "running" || unread.get(thread.id)?.has(job.id) !== true) return;
-      thread.call(BACKGROUND_ENDED, ended).catch((error: unknown) => {
+      thread.agent.ended(ended).catch((error: unknown) => {
         k.log(`thread ${thread.id}: cannot tell its agent job ${job.id} ended: ${String(error)}`);
         read(thread.id, [job.id]);
       });

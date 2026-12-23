@@ -16,14 +16,6 @@ import type { PiMcp } from "./pi-mcp.ts";
 /** A server an init file declared. */
 export type DeclaredMcpServer = Registry["mcp"][number];
 
-/** Kernel→thread host methods of the MCP thread feature. */
-export const McpThreadMethods = {
-  /** `{}` → `ThreadMcpState`: the session's servers as it connected them. */
-  servers: "mcp.servers",
-  /** `{ name? }` → `ThreadMcpState`: reconnects one enabled server, or each, in the running session. */
-  reconnect: "mcp.reconnect",
-} as const;
-
 /** What a thread's session knows of one server it connects. */
 export interface ThreadServerState {
   state: McpState;

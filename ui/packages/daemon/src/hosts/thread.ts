@@ -14,16 +14,15 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ThreadEvent } from "@omfp/core";
 import { Conversation, type Said, type Taken } from "../agent/conversation.ts";
+import { Voice } from "../agent/operations.ts";
 import { serve } from "../capability.ts";
 import {
   type KernelCall,
   KernelMethodsForThreads,
   type ThreadEventNotice,
   type ThreadInit,
-  ThreadMethods,
   ThreadNotices,
   type ThreadReady,
-  type VoiceLogTurn,
 } from "../contracts.ts";
 import { extensionErrorEvent, historyEvent, piEvent, promptFailureEvent } from "../pi/adapter.ts";
 import type { ThreadHostContext } from "../pi/feature.ts";
@@ -88,14 +87,16 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   // Accept every finalized call into this worker before waiting for pi to settle. The drain can then persist
   // the whole queue after aborting the current run, without needing any more requests from the user host.
   let voiceLogs = Promise.resolve();
-  endpoint.handle(ThreadMethods.recordVoiceLog, (params) => {
-    const write = voiceLogs.then(() => recordVoiceLog(session, (params as { turns: VoiceLogTurn[] }).turns));
-    // A failed append must not poison subsequent calls; its own caller still receives the failure.
-    voiceLogs = write.then(
-      () => undefined,
-      () => undefined,
-    );
-    return write;
+  serve(endpoint, Voice, {
+    recordVoiceLog: ({ turns }) => {
+      const write = voiceLogs.then(() => recordVoiceLog(session, turns));
+      // A failed append must not poison subsequent calls; its own caller still receives the failure.
+      voiceLogs = write.then(
+        () => undefined,
+        () => undefined,
+      );
+      return write;
+    },
   });
   // A stopped thread (stop, archive, delete, restart) ends its commands first: their processes outlive the worker.
   // A turn the stop cuts then ends, interrupted, so the drain's last export has it. Voice logs already received

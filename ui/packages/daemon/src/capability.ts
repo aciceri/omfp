@@ -32,12 +32,18 @@ export const nothing: decode.Decoder<null> = (value) => (value === null || value
 export type Capability = Readonly<Record<string, Request<unknown, unknown>>>;
 
 /** What implements `C`, and what asks it from afar: one function for each request. */
-export type Does<C extends Capability> = {
-  readonly [K in keyof C]: C[K] extends Request<infer Ask, infer Answer> ? (asked: Ask) => Promise<Answer> : never;
+export type Does<C extends Capability, Local extends boolean = false> = {
+  readonly [K in keyof C]: C[K] extends Request<infer Ask, infer Answer>
+    ? (asked: Ask) => Promise<Answer> | (Local extends true ? Answer : never)
+    : never;
 };
 
 /** Answers the requests of `capability` that arrive on `endpoint` with `does`. */
-export function serve<C extends Capability>(endpoint: Pick<Endpoint, "handle">, capability: C, does: Does<C>): void {
+export function serve<C extends Capability>(
+  endpoint: Pick<Endpoint, "handle">,
+  capability: C,
+  does: Does<C, true>,
+): void {
   for (const key of Object.keys(capability)) {
     const operation = capability[key];
     const answer = does[key];
@@ -71,22 +77,37 @@ function receive<T>(read: decode.Decoder<T>, raw: unknown, name: string, side: "
 
 /** Limit even opaque data on the port. A cloned graph may contain cycles, sparse arrays or non-JSON objects. */
 function checkData(root: unknown, freeze: boolean): void {
+  // A session tree can be thousands of entries deep. Bound the total work and pending storage, not its height.
+  const leaving = Symbol();
+  const ancestors = new Set<unknown>();
+  const pending: unknown[] = [root];
   let left = 1_000_000;
-  function visit(value: unknown, depth: number): void {
-    if (--left < 0 || depth > 128) decode.fail();
-    if (!freeze && value === undefined) return;
-    if (value === null || typeof value === "boolean" || typeof value === "string" || Number.isFinite(value)) return;
-    if (typeof value !== "object") decode.fail();
+  while (pending.length) {
+    const value = pending.pop();
+    if (value === leaving) {
+      ancestors.delete(pending.pop());
+      continue;
+    }
+    if (!freeze && value === undefined) continue;
+    if (value === null || typeof value === "boolean" || typeof value === "string" || Number.isFinite(value)) continue;
+    if (typeof value !== "object" || ancestors.has(value)) decode.fail();
+    ancestors.add(value);
+    pending.push(value, leaving);
     if (Array.isArray(value)) {
-      if (value.length > left) decode.fail();
-      for (const item of value) visit(item, depth + 1);
+      left -= value.length;
+      if (left < 0) decode.fail();
+      for (const item of value) pending.push(item);
     } else {
       if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) decode.fail();
-      for (const key of Object.keys(value)) visit(Reflect.get(value, key), depth + 1);
+      for (const key of Object.keys(value)) {
+        if (--left < 0) decode.fail();
+        // Structured clones retain absent optional SDK fields (for example a tree node's label).
+        const field: unknown = Reflect.get(value, key);
+        if (field !== undefined) pending.push(field);
+      }
     }
     if (freeze) Object.freeze(value);
   }
-  visit(root, 0);
 }
 
 /** `capability` as functions asking through `call`: each sends its request by name and parses what is answered. */

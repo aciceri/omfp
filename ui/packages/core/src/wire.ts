@@ -276,7 +276,7 @@ export interface QueueUpdateEvent {
 
 const compactionReason = oneOf<CompactionReason>(["manual", "threshold", "overflow"]);
 
-const compactionResult = record<CompactionResult>({
+export const compactionResult = record<CompactionResult>({
   summary: str,
   firstKeptEntryId: str,
   tokensBefore: int,

@@ -36,7 +36,6 @@ import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
-import { BASH_CALL_DEADLINE_MS, SessionOps } from "../pi/features/session-ops/api.ts";
 import { checkToolList } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
@@ -48,9 +47,6 @@ import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts
 import { callingThread, installManagement, optionalApprovalMode } from "./threads/manage.ts";
 import { considerTitle } from "./titles.ts";
 import { createWorkspace } from "./workspaces.ts";
-
-/** The thread host's call answering model, thinking level and context usage (`pi/features/models.ts`). */
-const MODELS_CURRENT = "models.current";
 
 /** Words and characters of a first message that make a thread's placeholder title (DMN-1070). */
 const PLACEHOLDER_WORDS = 6;
@@ -381,7 +377,7 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
     if (images !== undefined) throw params.invalid("a `!command` takes no images");
     // The user's `!command`, run in the session as pi's interactive mode runs it; no turn of the agent.
     // It answers once the command ended, however long it runs.
-    await thread.call(SessionOps.bash, { command, excludeFromContext: bash[1] === "!!" }, BASH_CALL_DEADLINE_MS);
+    await thread.agent.bash({ command, excludeFromContext: bash[1] === "!!" });
     recordPrompt(k, call, thread, text);
     return { agentInvoked: false, promptId: crypto.randomUUID() };
   }
@@ -399,11 +395,11 @@ async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState>
   const thread = k.threads.require(new Params("thread.state", raw).string("threadId"));
   await thread.hydrate();
   await thread.start();
-  const choice = await thread.call(MODELS_CURRENT, null).catch((error: unknown) => {
+  const choice = await thread.agent.current(null).catch((error: unknown) => {
     k.log(`thread ${thread.id}: cannot read its model: ${String(error)}`);
     return undefined;
   });
-  return typeof choice === "object" && choice !== null ? { ...thread.state, ...choice } : thread.state;
+  return choice === undefined ? thread.state : { ...thread.state, ...choice };
 }
 
 /**

@@ -17,21 +17,16 @@
 
 import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { AvailableSlashCommand } from "@omfp/core";
+import { type AvailableSlashCommand, compactionResult } from "@omfp/core";
 import type { Withdrawn } from "../../agent/conversation.ts";
+import { type QueueEdit, type SessionFacts, Sessions, TITLE_TIMEOUT_MS } from "../../agent/operations.ts";
+import { serve } from "../../capability.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { historyEvent, type PiMessage } from "../adapter.ts";
 import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { isModelBlocked, requireUsableModel } from "./models.ts";
-import {
-  type NavigateRequest,
-  type QueueEdit,
-  type SessionFacts,
-  SessionOps,
-  TITLE_INSTRUCTIONS,
-  TITLE_TIMEOUT_MS,
-} from "./session-ops/api.ts";
+import { TITLE_INSTRUCTIONS } from "./session-ops/api.ts";
 
 /** A title is a few words. */
 const TITLE_MAX_TOKENS = 64;
@@ -61,57 +56,44 @@ export const sessionOps: ThreadFeature = {
       resizeNotes(noted.steering, event.steering.length);
       resizeNotes(noted.followUp, event.followUp.length);
     });
-    endpoint.handle(SessionOps.queueRemove, async (params) => {
-      const { message, queue } = params as QueueEdit;
-      await editQueue(host.session(), queue, message, () => {});
-      return { removed: true };
-    });
-    endpoint.handle(SessionOps.queuePromote, async (params) => {
-      const { message } = params as QueueEdit;
-      await editQueue(host.session(), "followUp", message, (queued, taken) => queued.steering.push(taken));
-      return { promoted: true };
-    });
-    endpoint.handle(SessionOps.compact, async (params) => {
-      requireUsableModel(host);
-      const { instructions } = (params ?? {}) as { instructions?: string };
-      return await host.session().compact(instructions);
-    });
-    endpoint.handle(SessionOps.tree, () => {
-      const manager = host.session().sessionManager;
-      return { tree: manager.getTree(), leafId: manager.getLeafId() };
-    });
-    endpoint.handle(SessionOps.navigate, async (params) => {
-      const { entryId, summarize, instructions } = params as NavigateRequest;
-      if (summarize === true) requireUsableModel(host);
-      const session = host.session();
-      requireEntry(session, entryId);
-      const result = await session.navigateTree(entryId, {
-        ...(summarize === undefined ? {} : { summarize }),
-        ...(instructions === undefined ? {} : { customInstructions: instructions }),
-      });
-      if (!result.cancelled && result.aborted !== true) sendHistory(host);
-      return {
-        cancelled: result.cancelled,
-        ...(result.aborted === undefined ? {} : { aborted: result.aborted }),
-        ...(result.editorText === undefined ? {} : { editorText: result.editorText }),
-      };
-    });
-    endpoint.handle(SessionOps.label, (params) => {
-      const { entryId, label } = params as { entryId: string; label?: string };
-      const session = host.session();
-      requireEntry(session, entryId);
-      const trimmed = label?.trim();
-      session.sessionManager.appendLabelChange(entryId, trimmed === "" ? undefined : trimmed);
-      return null;
-    });
-    endpoint.handle(SessionOps.commands, () => ({ commands: commands() }));
-    endpoint.handle(SessionOps.bash, (params) =>
-      bash(host, params as { command: string; excludeFromContext?: boolean }),
-    );
-    endpoint.handle(SessionOps.facts, () => facts(host));
-    endpoint.handle(SessionOps.title, async (params) => {
-      const { context } = params as { context: string };
-      return { title: (await generateTitle(host, context)) ?? null };
+    serve(endpoint, Sessions, {
+      queueRemove: async ({ message, queue }) => {
+        await editQueue(host.session(), queue, message, () => {});
+        return { removed: true };
+      },
+      queuePromote: async ({ message }) => {
+        await editQueue(host.session(), "followUp", message, (queued, taken) => queued.steering.push(taken));
+        return { promoted: true };
+      },
+      compact: async ({ instructions }) => {
+        requireUsableModel(host);
+        return compactionResult(await host.session().compact(instructions));
+      },
+      tree: () => {
+        const manager = host.session().sessionManager;
+        return { tree: manager.getTree(), leafId: manager.getLeafId() };
+      },
+      navigate: async ({ entryId, summarize, instructions }) => {
+        if (summarize === true) requireUsableModel(host);
+        const session = host.session();
+        requireEntry(session, entryId);
+        const result = await session.navigateTree(entryId, {
+          ...(summarize === undefined ? {} : { summarize }),
+          ...(instructions === undefined ? {} : { customInstructions: instructions }),
+        });
+        if (!result.cancelled && result.aborted !== true) sendHistory(host);
+        return result;
+      },
+      label: ({ entryId, label }) => {
+        const session = host.session();
+        requireEntry(session, entryId);
+        session.sessionManager.appendLabelChange(entryId, label?.trim() || undefined);
+        return null;
+      },
+      commands: () => ({ commands: commands() }),
+      bash: (params) => bash(host, params),
+      facts: () => facts(host),
+      title: async ({ context }) => ({ title: (await generateTitle(host, context)) ?? null }),
     });
     host.emit({ kind: "commands", commands: commands() });
   },
@@ -299,7 +281,8 @@ async function bash(host: ThreadHostContext, params: { command: string; excludeF
     excludeFromContext,
   };
   host.emit({ kind: "pi", event: { type: "message_end", message } as never });
-  return result;
+  const { exitCode, ...output } = result;
+  return exitCode === undefined ? output : { ...output, exitCode };
 }
 
 function facts(host: ThreadHostContext): SessionFacts {

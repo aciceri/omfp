@@ -37,12 +37,6 @@ export const AgentMethods = {
   readFile: "agents.read_file",
 } as const;
 
-/** The method a thread host answers for the kernel's `card.answer`. */
-export const ThreadHostMethods = {
-  /** `{ toolCallId, answer: CardAnswer }` → `null`: ends a waiting `omfp_card`; `already_resolved` when none waits. */
-  cardAnswer: "thread.card_answer",
-} as const;
-
 /** A thread's transcript (`thread://<id>`) or the caller's child threads (`thread://`), read-only, for `read`. */
 export const THREAD_SCHEME = "thread://";
 /** A background job of the caller's agent (`job://<id-or-name>`) or the list of them (`job://`), read-only, for `read`. */

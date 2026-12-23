@@ -10,27 +10,14 @@
 
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { AvailableModels, ContextUsage } from "@omfp/protocol";
+import { type ModelChoiceState, Models } from "../../agent/operations.ts";
+import { serve } from "../../capability.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { isBuiltinModelProvider } from "../../workspace/model-providers.ts";
 import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { newestFamilySuccessor } from "../model-family.ts";
 import { modelInfo, UNAVAILABLE_MODEL, usableModels } from "../models.ts";
-
-/** Kernel → thread host calls of this feature. */
-export const ModelHostMethods = {
-  /** `null` → `AvailableModels`: the models the session can switch to. */
-  list: "models.list",
-  /** `{ provider, modelId }` → `ModelChoiceState`. */
-  set: "models.set",
-  /** `null` → `{ levels }`: the thinking levels of the current model. */
-  levels: "models.levels",
-  /** `{ level }` → `ModelChoiceState`. */
-  setThinking: "models.set_thinking",
-  /** `null` → model, thinking level and live context usage for `thread.state`. */
-  current: "models.current",
-} as const;
 
 /** Thread host → kernel: the thread's stored choice, `StoredModelChoice | null`. */
 export const STORED_CHOICE_METHOD = "models.thread_choice";
@@ -51,12 +38,6 @@ export interface StoredModelChoice {
   thinkingLevel: string | null;
 }
 
-/** The session's model (`null` without one) and thinking level. */
-export interface ModelChoiceState {
-  model: { id: string; name: string; provider: string } | null;
-  thinkingLevel: string;
-}
-
 /** The choice this host could not restore. Cleared on a successful replacement. */
 const blockedModels = new WeakMap<ThreadHostContext, { id: string; thinkingLevel: string | null }>();
 
@@ -75,32 +56,26 @@ export function requireUsableModel(host: ThreadHostContext): void {
 export const models: ThreadFeature = {
   name: "models",
   async attach(host) {
-    const endpoint = host.endpoint;
-    endpoint.handle(ModelHostMethods.list, async (): Promise<AvailableModels> => {
-      return { models: await usableModels(host.session().modelRuntime) };
-    });
-    endpoint.handle(ModelHostMethods.set, async (params) => {
-      const { provider, modelId } = params as { provider: string; modelId: string };
-      await setModel(host, provider, modelId);
-      const level = blockedModels.get(host)?.thinkingLevel;
-      if (typeof level === "string" && isLevel(level)) host.session().setThinkingLevel(level);
-      blockedModels.delete(host);
-      return current(host);
-    });
-    endpoint.handle(ModelHostMethods.levels, () => ({
-      levels: isModelBlocked(host) ? [] : host.session().getAvailableThinkingLevels(),
-    }));
-    endpoint.handle(ModelHostMethods.setThinking, (params) => {
-      const { level } = params as { level: string };
-      const session = host.session();
-      if (!isLevel(level)) throw new RpcFailure("bad_request", `unknown thinking level ${level}`);
-      requireUsableModel(host);
-      session.setThinkingLevel(level);
-      return current(host);
-    });
-    endpoint.handle(ModelHostMethods.current, (): ModelChoiceState & { contextUsage?: ContextUsage } => {
-      const usage = isModelBlocked(host) ? undefined : contextUsage(host.session());
-      return { ...current(host), ...(usage === undefined ? {} : { contextUsage: usage }) };
+    serve(host.endpoint, Models, {
+      list: async () => ({ models: await usableModels(host.session().modelRuntime) }),
+      set: async ({ provider, modelId }) => {
+        await setModel(host, provider, modelId);
+        const level = blockedModels.get(host)?.thinkingLevel;
+        if (typeof level === "string" && isLevel(level)) host.session().setThinkingLevel(level);
+        blockedModels.delete(host);
+        return current(host);
+      },
+      levels: () => ({ levels: isModelBlocked(host) ? [] : host.session().getAvailableThinkingLevels() }),
+      setThinking: ({ level }) => {
+        if (!isLevel(level)) throw new RpcFailure("bad_request", `unknown thinking level ${level}`);
+        requireUsableModel(host);
+        host.session().setThinkingLevel(level);
+        return current(host);
+      },
+      current: () => {
+        const usage = isModelBlocked(host) ? undefined : contextUsage(host.session());
+        return { ...current(host), ...(usage === undefined ? {} : { contextUsage: usage }) };
+      },
     });
     await restore(host);
   },

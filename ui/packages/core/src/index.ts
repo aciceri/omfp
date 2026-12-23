@@ -33,3 +33,4 @@ export {
   type Widget,
 } from "./state.ts";
 export type * from "./wire.ts";
+export { availableSlashCommand, compactionResult } from "./wire.ts";

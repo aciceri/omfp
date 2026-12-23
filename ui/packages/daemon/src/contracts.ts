@@ -100,12 +100,6 @@ export interface ThreadReady {
   resumed: boolean;
 }
 
-/** Kernel → thread host: calls, beside the capabilities of an agent (`agent/conversation.ts`). */
-export const ThreadMethods = {
-  /** `{ turns: VoiceLogTurn[] }` → `null`: records a voice transcript without a model run (DMN-1669). */
-  recordVoiceLog: "thread.voice_log",
-} as const;
-
 /** A finalized spoken turn in a Live transcript; neither role carries any instruction authority. */
 export interface VoiceLogTurn {
   role: "user" | "assistant";

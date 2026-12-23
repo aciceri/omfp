@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { emptyThreadState, isObject, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
 import { Conversation } from "../agent/conversation.ts";
+import { Operations, Voice } from "../agent/operations.ts";
 import { asking } from "../capability.ts";
 import {
   type EvalParams,
@@ -344,6 +345,10 @@ export class ThreadRuntime {
 
   /** The conversation with the thread's agent (`agent/conversation.ts`), its host started first when needed. */
   readonly conversation = asking(Conversation, (name, asked, deadlineMs) => this.call(name, asked, deadlineMs));
+
+  readonly agent = asking(Operations, (name, value, deadline) =>
+    name === Voice.recordVoiceLog.name ? this.callRunning(name, value, deadline) : this.call(name, value, deadline),
+  );
 
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {

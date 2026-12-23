@@ -1,7 +1,7 @@
 /**
  * Answers to what a thread's agent waits for (DMN-050..DMN-052, PRT-224): `interaction.respond` answers a pending
  * dialog (the `ask` tool's form, a pi extension's `ctx.ui` select/confirm/input/editor), `card.answer` a waiting
- * `omfp_card` call. Both go to the thread's host (`ThreadHostMethods`), which holds the waiting promise: the first
+ * `omfp_card` call. Both go to the thread's host (`agent/operations.ts`), which holds the waiting promise: the first
  * answer wins there, later ones are `already_resolved`. The host emits `interaction_resolved` itself, in order with
  * the tool's own events. A dialog whose host is gone can no longer be answered: it is closed as cancelled.
  */
@@ -12,7 +12,7 @@ import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { RpcFailure } from "../rpc.ts";
-import { type CardAnswerToHost, type InteractionAnswer, ThreadHostMethods } from "./agents/contract.ts";
+import type { CardAnswerToHost, InteractionAnswer } from "./agents/contract.ts";
 
 export function install(k: KernelContext): void {
   k.methods.define("interaction.respond", async (raw, call) => {
@@ -62,7 +62,7 @@ export function install(k: KernelContext): void {
       toolCallId,
       answer: kind === "submit" ? { kind, value: answer.raw("value") ?? null } : { kind },
     };
-    await thread.call(ThreadHostMethods.cardAnswer, toHost);
+    await thread.agent.cardAnswer(toHost);
     return {};
   });
 }

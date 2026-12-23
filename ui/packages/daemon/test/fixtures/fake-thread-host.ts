@@ -24,13 +24,13 @@
 
 import type { PiEvent, ThreadEvent } from "@omfp/core";
 import { Conversation, type Said } from "../../src/agent/conversation.ts";
+import { Voice } from "../../src/agent/operations.ts";
 import { serve } from "../../src/capability.ts";
 import {
   type EvalResult,
   type KernelCall,
   KernelMethodsForThreads,
   type ThreadInit,
-  ThreadMethods,
   ThreadNotices,
   type ThreadReady,
 } from "../../src/contracts.ts";
@@ -133,7 +133,7 @@ async function run(text: string): Promise<void> {
   pi({ type: "agent_settled", aborted: false });
 }
 
-endpoint.handle(ThreadMethods.recordVoiceLog, () => null);
+serve(endpoint, Voice, { recordVoiceLog: () => null });
 /** Whether a `hang` is under way: the fake's turn that stays open, until a `stop`. */
 let running = false;
 /** What was said for that turn, as a `stop` gives it back. */

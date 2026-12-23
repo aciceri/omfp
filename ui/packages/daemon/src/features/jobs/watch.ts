@@ -8,7 +8,7 @@
 
 import type { KernelContext } from "../../kernel/context.ts";
 import { backgroundJob } from "./agents.ts";
-import { BACKGROUND_NOTICE, type BackgroundNotice, type JobReady, NOTICE_LINE_CHARS } from "./contract.ts";
+import { type BackgroundNotice, type JobReady, NOTICE_LINE_CHARS } from "./contract.ts";
 import type { Job, JobEngine } from "./engine.ts";
 import { LinePattern } from "./pattern.ts";
 
@@ -241,7 +241,7 @@ export class JobNotices {
       stopped,
       ...(slow ? { slowMs: watch.limits.patternMs } : {}),
     };
-    thread.call(BACKGROUND_NOTICE, notice).catch((error: unknown) => {
+    thread.agent.notice(notice).catch((error: unknown) => {
       this.k.log(`thread ${thread.id}: cannot tell its agent lines of job ${job.id}: ${String(error)}`);
     });
   }

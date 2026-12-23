@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { McpThreadMethods, type ThreadMcpState, type ThreadServerState } from "../../src/features/mcp/servers.ts";
+import { Servers } from "../../src/agent/operations.ts";
+import type { ThreadMcpState, ThreadServerState } from "../../src/features/mcp/servers.ts";
 import { historyEvent } from "../../src/pi/adapter.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { createMcpFeature, type McpReconnectTimer } from "../../src/pi/features/mcp.ts";
@@ -104,7 +105,7 @@ test("the agent calls a tool of the workspace's server and the host reports the 
     "toolResult: echo: hi",
     "assistant: The server said echo: hi.",
   ]);
-  expect(await kernel.call(McpThreadMethods.servers, {})).toEqual({
+  expect(await kernel.call(Servers.servers.name, {})).toEqual({
     fixture: { state: "connected", tools: 2 },
   } satisfies ThreadMcpState);
 });
@@ -175,7 +176,7 @@ test.each([["2026-07-28"], ["auto"]] as const)(
       writeMcpConfig(sandbox.root, { fixture: { url: `http://127.0.0.1:${server.port}/mcp`, protocol } });
       const { session, kernel, transcript } = await started();
       await within("the server to receive discovery", discovering.promise);
-      const duringDiscovery = await kernel.call(McpThreadMethods.servers, {});
+      const duringDiscovery = await kernel.call(Servers.servers.name, {});
       replyToDiscover.resolve();
 
       await session.prompt("Echo hi");
@@ -188,7 +189,7 @@ test.each([["2026-07-28"], ["auto"]] as const)(
       ]);
       expect(transcript()).toContain("toolResult: echo: hi");
       expect(duringDiscovery).toEqual({ fixture: { state: "connecting" } });
-      expect(await kernel.call(McpThreadMethods.servers, {})).toEqual({ fixture: { state: "connected", tools: 2 } });
+      expect(await kernel.call(Servers.servers.name, {})).toEqual({ fixture: { state: "connected", tools: 2 } });
     } finally {
       replyToDiscover.resolve();
       await server.stop(true);
@@ -278,13 +279,13 @@ test("reconnecting a server connects it again in the running session; an unknown
   const { session, kernel } = await started();
   await session.prompt("Echo hi");
 
-  expect(await kernel.call(McpThreadMethods.reconnect, { name: "fixture" })).toEqual({
+  expect(await kernel.call(Servers.reconnect.name, { name: "fixture" })).toEqual({
     fixture: { state: "connected", tools: 2 },
   });
-  await expect(kernel.call(McpThreadMethods.reconnect, { name: "missing" })).rejects.toMatchObject({
+  await expect(kernel.call(Servers.reconnect.name, { name: "missing" })).rejects.toMatchObject({
     code: "not_found",
   });
-  expect(await kernel.call(McpThreadMethods.reconnect, {})).toEqual({ fixture: { state: "connected", tools: 2 } });
+  expect(await kernel.call(Servers.reconnect.name, {})).toEqual({ fixture: { state: "connected", tools: 2 } });
 });
 
 // spec: DMN-1650
@@ -295,7 +296,7 @@ test("a server that cannot start is reported failed with its error and its stder
   });
   const { kernel } = await started();
 
-  const states = (await kernel.call(McpThreadMethods.reconnect, {})) as ThreadMcpState;
+  const states = (await kernel.call(Servers.reconnect.name, {})) as ThreadMcpState;
   expect(states.broken?.state).toBe("failed");
   expect(states.broken?.error).toBeString();
   expect(states.crash?.state).toBe("failed");
@@ -322,7 +323,7 @@ test("keeps the legacy rejection when pi tries a fresh stateless process, but no
   expect(
     await reported(kernel, "fixture", (state) => state?.error?.endsWith("fixture: reject-discovery") === true, 0),
   ).toEqual({ state: "failed", error: "unsupported client capabilities\nfixture: reject-discovery" });
-  expect(await kernel.call(McpThreadMethods.reconnect, { name: "fixture" })).toEqual({
+  expect(await kernel.call(Servers.reconnect.name, { name: "fixture" })).toEqual({
     fixture: { state: "connected", tools: 2 },
   });
 });
@@ -335,7 +336,7 @@ test("a server the session started is connecting until it answers, never configu
   });
   const { kernel } = await started();
 
-  expect(await kernel.call(McpThreadMethods.servers, {})).toEqual({ silent: { state: "connecting" } });
+  expect(await kernel.call(Servers.servers.name, {})).toEqual({ silent: { state: "connecting" } });
 });
 
 // spec: DMN-1650, DMN-1651
@@ -377,7 +378,7 @@ async function reported(
   let last: ThreadMcpState = {};
   const settled = async () => {
     for (;;) {
-      last = (await kernel.call(McpThreadMethods.servers, {})) as ThreadMcpState;
+      last = (await kernel.call(Servers.servers.name, {})) as ThreadMcpState;
       const state = last[name];
       if (state !== undefined && check(state) && (pending === undefined || timer.pending.length === pending))
         return state;

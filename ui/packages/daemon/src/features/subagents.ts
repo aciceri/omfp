@@ -44,7 +44,6 @@ import {
   type RunningChildren,
   type StartAnswer,
   type StartItem,
-  SubagentHostMethods,
   SubagentKernelMethods,
   type UserAgentsDir,
   type WaitAnswer,
@@ -658,7 +657,7 @@ class Subagents {
       text: pending.map(resultText).join("\n\n"),
       details: records.length === 1 && records[0] !== undefined ? records[0] : { results: records },
     };
-    parent.call(SubagentHostMethods.deliver, delivery).catch((error: unknown) => {
+    parent.agent.deliver(delivery).catch((error: unknown) => {
       this.k.log(`thread ${parent.id}: cannot deliver its subagents' results: ${String(error)}`);
       this.#sending.delete(parent.id);
       this.#delivered(pending, false);

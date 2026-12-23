@@ -684,6 +684,52 @@ describe("model", () => {
     expect(chunkBounded?.dropped).toBe(1 + TERMINAL_BYTES_LIMIT);
   });
 
+  // spec: PRT-637
+  test("a snapshot is taken only when every field its shape names has that type, however deep", () => {
+    const run = { id: "01RUN", workspaceId: "01W", trigger: "manual", startedAt: 5, status: "running" };
+    const view = {
+      name: "deploy",
+      job: { trigger: "manual", missed: "skip", restart: "always", enabled: true },
+      status: "idle",
+    };
+    const job = { id: "01JOB", workspaceId: "01W", command: "make", startedAt: 5, status: { state: "running" } };
+    const exited = { state: "exited", endedAt: 9, code: "1" };
+    const jobs = (changed: object) => ({ jobs: [{ ...view, ...changed }] });
+    const refused: [string, unknown][] = [
+      [jobsTopic("01W"), jobs({ status: "exploded" })],
+      [jobsTopic("01W"), jobs({ job: { ...view.job, restart: "sometimes" } })],
+      [jobsTopic("01W"), jobs({ job: { ...view.job, prompt: { text: "go", thread: "another" } } })],
+      [jobsTopic("01W"), jobs({ run: { ...run, status: "exploded" } })],
+      [jobsTopic("01W"), jobs({ lastRun: { ...run, trigger: "whim" } })],
+      [jobsTopic("01W"), jobs({ run: { ...run, startedBy: { kind: "nobody" } } })],
+      [jobsTopic("01W"), jobs({ run: { ...run, startedBy: { kind: "thread" } } })],
+      [jobTopic("01JOB"), { job, lines: [{ stream: "stdin", text: "" }], dropped: 0 }],
+      [jobTopic("01JOB"), { job: { ...job, status: exited }, lines: [], dropped: 0 }],
+      [
+        terminalTopic("01T"),
+        { terminal: { ...job, cwd: "/w", cols: 80, rows: 24, status: exited }, scrollback: [], dropped: 0 },
+      ],
+    ];
+    for (const [topic, state] of refused) {
+      const model = new Model();
+      model.track(topic);
+      const result = model.applySubscribed(topic, snapshot("e1", 1, state));
+      expect(result.ok === false && result.error.kind, JSON.stringify(state)).toBe("snapshot");
+    }
+    // With those fields right the state is taken, without what no shape names.
+    const model = new Model();
+    model.track(jobsTopic("01W"));
+    const taken = {
+      jobs: [{ ...view, run: { ...run, startedBy: { kind: "thread", threadId: "01T" }, more: 1 } }],
+      more: 2,
+    };
+    expect(model.applySubscribed(jobsTopic("01W"), snapshot("e1", 1, taken)).ok).toBe(true);
+    expect(model.workspaceJobs.get("01W")?.state as unknown).toEqual({
+      jobs: [{ ...view, run: { ...run, startedBy: { kind: "thread", threadId: "01T" } } }],
+      error: null,
+    });
+  });
+
   // spec: PRT-200
   test("a jobs topic replaces its state on jobs_set, a job by name on job_updated, and keeps run events", () => {
     const model = new Model();

@@ -3,6 +3,16 @@
 // method or type it describes. Biome leaves its formatting alone (ui/biome.json), as the generator wrote it.
 
 import type { ProcessState } from "@omfp/core";
+import type {
+  CreatedBy,
+  JobInfo,
+  JobStream,
+  JobsState,
+  JobView,
+  RunInfo,
+  TerminalInfo,
+  TerminalStatus,
+} from "./jobs.ts";
 
 /** Protocol version announced in `system.hello` (PRT-004). */
 export const PROTOCOL_VERSION = 1;
@@ -452,27 +462,6 @@ export type CreateWorkspaceParams = {
   name?: string | null;
 };
 
-/**
- * The principal behind a created entity: the user, the agent of a thread, or an MCP client outside omfp,
- * named by the provenance's `client`.
- */
-export type CreatedBy =
-  | {
-    kind: "user";
-  }
-  | {
-    kind: "thread";
-    threadId: string;
-  }
-  | {
-    kind: "mcp";
-  }
-  /** A run of the declared job `job` of the entity's workspace (PRT-209). */
-  | {
-    job: string;
-    kind: "job";
-  };
-
 /** Daemon-wide values that apply without a restart (PRT-231); an absent value is the default. */
 export type DaemonSettings = {
   /**
@@ -865,25 +854,6 @@ export type JobCounts = {
   total: number;
 };
 
-/**
- * A job an init file or eval declares (`ctx.jobs.define`, DMN-990) with its defaults filled in (PRT-200); a job of
- * code (`run`) has neither `command` nor `prompt`.
- */
-export type JobDefinition = {
-  /** `sh -c` command; at most one of `command` and `prompt`. */
-  command?: string | null;
-  /** Folder of a command run, relative to the workspace folder. */
-  cwd?: string | null;
-  description?: string | null;
-  enabled: boolean;
-  missed: MissedPolicy;
-  prompt?: JobPrompt | null;
-  restart: RestartPolicy;
-  /** The cron expression of a `schedule` job. */
-  schedule?: string | null;
-  trigger: JobTrigger;
-};
-
 /** Change on a `job/<id>` topic, whose state is a `JobState` (PRT-041). */
 export type JobEvent =
   /** One more output line. */
@@ -899,22 +869,6 @@ export type JobEvent =
     kind: "job_exited";
     signal?: number | null;
   };
-
-/** A shell command the daemon runs for a workspace (DMN-080). */
-export type JobInfo = {
-  /** Run as `sh -c <command>` in the workspace folder. */
-  command: string;
-  id: string;
-  startedAt: number;
-  status: JobStatus;
-  workspaceId: string;
-};
-
-/** One output line of a job, without its line break. */
-export type JobLine = {
-  stream: JobStream;
-  text: string;
-};
 
 /** `jobs.run` params (PRT-204): one declared job of a workspace. */
 export type JobNameParams = {
@@ -946,31 +900,10 @@ export type JobOutputParams = {
   maxChars?: number | null;
 };
 
-/** The prompt a prompt job sends (DMN-992). */
-export type JobPrompt = {
-  approvalMode?: string | null;
-  /** The thread a run creates is disposable, as `threads.create`'s `ephemeral` (DMN-1403); not with `reuse`. */
-  ephemeral?: boolean | null;
-  model?: string | null;
-  text: string;
-  thinkingLevel?: string | null;
-  thread: PromptThread;
-  /** The tool list of the thread a run creates, as `threads.create`'s `tools` (DMN-1320); absent: every tool. */
-  tools?: string[] | null;
-};
-
 /** Params naming one job. */
 export type JobRef = {
   jobId: string;
 };
-
-/** How a run ended, or that it still runs (DMN-330). */
-export type JobRunStatus =
-  | "running" | "succeeded" | "failed" | "killed"
-  /** Not started: the job still ran, or its reused thread was busy (`reason`). */
-  | "skipped"
-  /** Still running when the daemon stopped. */
-  | "interrupted";
 
 /** `jobs.runs` result (PRT-203): newest first. */
 export type JobRuns = {
@@ -989,63 +922,6 @@ export type JobRunsParams = {
   limit?: number | null;
   workspaceId: string;
 };
-
-/** State of a `job/<id>` topic (PRT-041). */
-export type JobState = {
-  /** How many older lines were left out. */
-  dropped: number;
-  job: JobInfo;
-  /** The newest lines, at most 1 MiB of text, oldest first. */
-  lines: JobLine[];
-};
-
-/** A job's process state (DMN-080). */
-export type JobStatus =
-  | {
-    state: "running";
-  }
-  /** The shell exited and both outputs closed. */
-  | {
-    /** Exit code; `null` when a signal ended it. */
-    code?: number | null;
-    endedAt: number;
-    /** The signal that ended it, if any. */
-    signal?: number | null;
-    state: "exited";
-  };
-
-/** Which output of a job a line comes from. */
-export type JobStream = "stdout" | "stderr";
-
-/** When a declared job runs (DMN-990). */
-export type JobTrigger =
-  /** Only when asked. */
-  | "manual"
-  /** At the times of its cron `schedule` (DMN-323). */
-  | "schedule"
-  /** Kept running (DMN-326). */
-  | "service";
-
-/** A declared job with its state (PRT-200). */
-export type JobView = {
-  job: JobDefinition;
-  /** The newest finished run that was not skipped. */
-  lastRun?: RunInfo | null;
-  name: string;
-  /** The next time of a schedule or a waiting service's restart (Unix ms). */
-  nextAt?: number | null;
-  /** The running run. */
-  run?: RunInfo | null;
-  status: JobViewStatus;
-};
-
-/** Where a declared job stands (PRT-200). */
-export type JobViewStatus =
-  | "disabled" | "idle" | "running"
-  /** A service between restarts (`nextAt`). */
-  | "waiting"
-  /** A service killed through the protocol, or one that ended under `on-failure` without failing. */
-  | "stopped";
 
 /** Change on a `jobs/<workspaceId>` topic, whose state is a `JobsState` (PRT-200). */
 export type JobsEvent =
@@ -1070,17 +946,6 @@ export type JobsEvent =
     kind: "run_ended";
     run: RunInfo;
   };
-
-/** State of a `jobs/<workspaceId>` topic (PRT-200). */
-export type JobsState = {
-  /**
-   * What is wrong with the declarations, one line each: an init file that failed to load (`<file>: <message>`), an
-   * invalid schedule (`jobs.<name>.schedule: <reason>`); `null` when nothing is.
-   */
-  error?: string | null;
-  /** The jobs the workspace declares, by name. */
-  jobs: JobView[];
-};
 
 /** One key binding over the defaults (UI-097): the user's `ctx.keys.bind` (DMN-1272) or a `settings.set` one. */
 export type KeymapEntry = {
@@ -1306,12 +1171,6 @@ export type SteerParams = MessageParams & {
   onlyWhileRunning?: boolean;
 };
 
-/** What a schedule does with times the daemon missed (DMN-325). */
-export type MissedPolicy =
-  | "skip"
-  /** One catch-up run, however many times were missed. */
-  | "run";
-
 /** How much the UI animates (UI-145); `prefers-reduced-motion: reduce` caps it at `none`. */
 export type Motion =
   /** Every effect of the motion catalogue (default). */
@@ -1522,13 +1381,6 @@ export type PromptResult = {
   promptId: string;
 };
 
-/** Which thread a prompt run sends to (DMN-992). */
-export type PromptThread =
-  /** A new thread per run. */
-  | "new"
-  /** The job's own thread, made on first use. */
-  | "reuse";
-
 /** Who created an entity. */
 export type Provenance = {
   /** `client` of the creating connection's `system.hello`. */
@@ -1687,9 +1539,6 @@ export type RespondParams = {
   threadId: string;
 };
 
-/** When a service starts again after its run ended (DMN-326). */
-export type RestartPolicy = "always" | "on-failure";
-
 /** Why a window did not run a command (PRT-124). */
 export type RunFailure =
   /** No command answers to the name in the global scope. */
@@ -1708,36 +1557,6 @@ export type RunInWindowParams = {
   windowId?: number | null;
   workspaceId?: string | null;
 };
-
-/** One run of a job (DMN-330); its id is a job id (`job/<id>`, `jobs.kill`). */
-export type RunInfo = {
-  /** The command a command run ran (its output is `job/<id>`); `null` for a prompt run. */
-  command?: string | null;
-  endedAt?: number | null;
-  exitCode?: number | null;
-  id: string;
-  /** The declared job; `null` for a transient run. */
-  job?: string | null;
-  /** Why it was skipped or could not start. */
-  reason?: string | null;
-  signal?: number | null;
-  startedAt: number;
-  /** Who asked; `null` for the scheduler and the supervisor. */
-  startedBy?: CreatedBy | null;
-  status: JobRunStatus;
-  /** A prompt run's thread. */
-  threadId?: string | null;
-  trigger: RunTrigger;
-  workspaceId: string;
-};
-
-/** What started a run (DMN-330). */
-export type RunTrigger =
-  | "manual" | "schedule" | "service"
-  /** A catch-up run for missed times (DMN-325). */
-  | "missed"
-  /** A transient run of `jobs.start`. */
-  | "start";
 
 /** `threads.search` params (DMN-076). */
 export type SearchThreadsParams = {
@@ -1949,20 +1768,6 @@ export type TerminalEvent =
     kind: "exited";
   };
 
-/** An interactive PTY session (TRM-100). */
-export type TerminalInfo = {
-  cols: number;
-  /** Run as `sh -c <command>` attached to a PTY. */
-  command: string;
-  /** Absolute working directory selected under the workspace. */
-  cwd: string;
-  id: string;
-  rows: number;
-  startedAt: number;
-  status: TerminalStatus;
-  workspaceId: string;
-};
-
 /** `terminals.input` params (TRM-101): raw bytes encoded as base64 for JSON transport. */
 export type TerminalInputParams = {
   data: string;
@@ -2002,27 +1807,6 @@ export type TerminalScreenParams = {
   /** Long-poll duration in milliseconds; at most 30 seconds. */
   waitMs?: number | null;
 };
-
-/** State of a `terminal/<id>` topic (TRM-100, TRM-103). */
-export type TerminalState = {
-  /** Raw bytes dropped from the bounded scrollback. */
-  dropped: number;
-  /** Base64-encoded PTY bytes, oldest first; the client feeds these to its emulator. */
-  scrollback: string[];
-  terminal: TerminalInfo;
-};
-
-/** The process state of a daemon-owned PTY session (TRM-100). */
-export type TerminalStatus =
-  | {
-    state: "running";
-  }
-  /** The shell exited; PTY output is still available in the topic snapshot. */
-  | {
-    code?: number | null;
-    endedAt: number;
-    state: "exited";
-  };
 
 /** The user's theme: CSS applied after the built-in tokens (DMN-1273). */
 export type Theme = {

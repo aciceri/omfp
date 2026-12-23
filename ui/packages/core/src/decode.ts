@@ -36,11 +36,16 @@ export const bool: Decoder<boolean> = (value) => (typeof value === "boolean" ? v
 export const int: Decoder<number> = (value) =>
   Number.isSafeInteger(value) && typeof value === "number" ? value : fail();
 
+/** What `decoder` makes, when `holds` of it. */
+export function where<T>(decoder: Decoder<T>, holds: (made: T) => boolean): Decoder<T> {
+  return (value) => {
+    const made = decoder(value);
+    return holds(made) ? made : fail();
+  };
+}
+
 /** An `i32`. */
-export const i32: Decoder<number> = (value) => {
-  const decoded = int(value);
-  return decoded >= -0x8000_0000 && decoded <= 0x7fff_ffff ? decoded : fail();
-};
+export const i32 = where(int, (made) => made >= -0x8000_0000 && made <= 0x7fff_ffff);
 
 /** A finite number (`f64`). */
 export const num: Decoder<number> = (value) => (typeof value === "number" && Number.isFinite(value) ? value : fail());
@@ -67,6 +72,15 @@ export interface Optional<T> {
 
 export function optional<T>(decoder: Decoder<T>): Optional<T> {
   return { optional: decoder };
+}
+
+/** A field that may be absent or `null`, as `optional`, but whose `null` is kept: the two are told apart. */
+export interface Maybe<T> extends Optional<T> {
+  readonly keepsNull: true;
+}
+
+export function maybe<T>(decoder: Decoder<T>): Maybe<T> {
+  return { optional: decoder, keepsNull: true };
 }
 
 /** A field with a `serde(default = …)`: absent takes `fallback`. */
@@ -101,6 +115,8 @@ export function record<T>(spec: Spec<T>): Decoder<T> {
       } else if ("optional" in field) {
         if (raw !== undefined && raw !== null) {
           out[key] = field.optional(raw);
+        } else if (raw === null && "keepsNull" in field) {
+          out[key] = null;
         }
       } else {
         out[key] = raw === undefined ? field.fallback : field.decoder(raw);
@@ -108,5 +124,34 @@ export function record<T>(spec: Spec<T>): Decoder<T> {
     }
     // The spec's type ties every key of `T` to its decoder, so `out` holds a `T`.
     return out as T;
+  };
+}
+
+/** What a decoder makes. */
+export type Of<D> = D extends Decoder<infer T> ? T : never;
+
+type Field = Decoder<unknown> | Optional<unknown> | Defaulted<unknown>;
+type Made<F> = F extends Maybe<infer T> ? T | null : F extends Optional<infer T> | Defaulted<infer T> ? T : Of<F>;
+type Left<S> = { [K in keyof S]: S[K] extends Optional<unknown> ? K : never }[keyof S];
+
+/** The struct the fields `S` decode: an {@link optional} field may be left out, a {@link maybe} one also `null`. */
+export type Struct<S> = { [K in Exclude<keyof S, Left<S>>]: Made<S[K]> } & { [K in Left<S>]?: Made<S[K]> };
+
+/** {@link record} for a struct said once: its type comes from its fields, as {@link Of} of the decoder. */
+export function struct<S extends Readonly<Record<string, Field>>>(fields: S): Decoder<Struct<S>> {
+  // `Struct<S>` is the type of what `record` makes of the fields `S`.
+  return record(fields as never) as Decoder<Struct<S>>;
+}
+
+/** A union whose alternatives differ in the text of their field `key`: decodes with the one that text names. */
+export function tagged<A extends Readonly<Record<string, Decoder<unknown>>>>(
+  key: string,
+  alternatives: A,
+): Decoder<Of<A[keyof A]>> {
+  return (value) => {
+    const tag = isObject(value) ? value[key] : undefined;
+    const alternative = typeof tag === "string" && Object.hasOwn(alternatives, tag) ? alternatives[tag] : undefined;
+    // Each alternative makes its own member of the union.
+    return alternative === undefined ? fail() : (alternative(value) as Of<A[keyof A]>);
   };
 }

@@ -4,6 +4,7 @@
  */
 
 export { validateAskAnswers } from "./ask.ts";
+export * as decode from "./decode.ts";
 export type {
   NotifyRequest,
   OpenFileRequest,

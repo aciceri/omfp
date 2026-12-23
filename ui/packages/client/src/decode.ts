@@ -1,32 +1,33 @@
 /**
  * Validation of what the daemon sends: server frames, the `system.hello` and `subscribe` results, and topic snapshots.
  * A value that passes has the shape of its TypeScript type down to the fields the client and the reducer branch on;
- * nested omp wire objects are left to the reducer, which accepts any JSON.
+ * nested omp wire objects are left to the reducer, which accepts any JSON. What `@omfp/protocol` says once, as a
+ * decoder with its type (jobs, runs, terminals), is decoded by it whole (PRT-637).
  */
 
-import { isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { decode, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
 import {
+  Base64,
   type ErrorBody,
   type HelloResult,
   type IndexEvent,
   type IndexSnapshot,
   isErrorCode,
   type JobEvent,
-  type JobInfo,
-  type JobState,
+  JobLine,
+  JobState,
   type JobsEvent,
-  type JobsState,
-  type JobView,
+  JobsState,
+  JobView,
   type LoginActivity,
   type ParsedTopic,
   parseTopic,
-  type RunInfo,
+  RunInfo,
   type ServerFrame,
   type Settings,
   type SubscribeResult,
   type TerminalEvent,
-  type TerminalInfo,
-  type TerminalState,
+  TerminalState,
   type Theme,
   type TopicEvent,
   type TransientEvent,
@@ -48,12 +49,18 @@ function valid<T>(value: T): Decoded<T> {
   return { ok: true, value };
 }
 
-function isSeq(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+/** Whether `value` has `shape`. */
+const has = (shape: decode.Decoder<unknown>, value: unknown): boolean =>
+  decode.decodeOrUndefined(shape, value) !== undefined;
+
+/** `value` as its `shape` decodes it, or that it is not the `expected`. */
+function decoded<T>(shape: decode.Decoder<T>, value: unknown, expected: string): Decoded<T> {
+  const made = decode.decodeOrUndefined(shape, value);
+  return made === undefined ? invalid(`expected ${expected}`) : valid(made);
 }
 
-function isPositiveU16(value: unknown): value is number {
-  return isSeq(value) && value > 0 && value <= 65_535;
+function isSeq(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isNullish(value: unknown): value is null | undefined {
@@ -74,12 +81,6 @@ function isNullableObject(value: unknown): boolean {
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-
-function isBase64(value: unknown): value is string {
-  return typeof value === "string" && BASE64.test(value);
 }
 
 function hasId(value: unknown): boolean {
@@ -258,26 +259,22 @@ const VIEWS_EVENTS: Record<ViewsEvent["kind"], (event: Record<string, unknown>) 
   widget_stored: (event) => typeof event.instance === "string" && typeof event.key === "string" && "value" in event,
 };
 
-function isJobStream(value: unknown): boolean {
-  return value === "stdout" || value === "stderr";
-}
-
 const JOB_EVENTS: Record<JobEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  job_output: (event) => isJobStream(event.stream) && typeof event.text === "string",
+  job_output: (event) => has(JobLine, event),
   job_exited: (event) =>
     typeof event.endedAt === "number" && isOptionalNumber(event.code) && isOptionalNumber(event.signal),
 };
 
 const TERMINAL_EVENTS: Record<TerminalEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  output: (event) => isBase64(event.data),
+  output: (event) => has(Base64, event.data),
   exited: (event) => typeof event.endedAt === "number" && isOptionalNumber(event.code),
 };
 
 const JOBS_EVENTS: Record<JobsEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  jobs_set: (event) => isJobViewList(event.jobs) && isOptionalString(event.error),
-  job_updated: (event) => isJobView(event.job),
-  run_started: (event) => isRunInfo(event.run),
-  run_ended: (event) => isRunInfo(event.run),
+  jobs_set: (event) => has(JobsState, event),
+  job_updated: (event) => has(JobView, event.job),
+  run_started: (event) => has(RunInfo, event.run),
+  run_ended: (event) => has(RunInfo, event.run),
 };
 
 const EVENT_TABLES: Record<ParsedTopic["kind"], Record<string, (event: Record<string, unknown>) => boolean>> = {
@@ -597,117 +594,20 @@ export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   });
 }
 
-function isJobInfo(value: unknown): value is JobInfo {
-  if (
-    !isObject(value) ||
-    typeof value.id !== "string" ||
-    typeof value.workspaceId !== "string" ||
-    typeof value.command !== "string" ||
-    typeof value.startedAt !== "number" ||
-    !isObject(value.status)
-  ) {
-    return false;
-  }
-  const { status } = value;
-  return (
-    status.state === "running" ||
-    (status.state === "exited" &&
-      typeof status.endedAt === "number" &&
-      isOptionalNumber(status.code) &&
-      isOptionalNumber(status.signal))
+/** Decodes the state of a `job/<id>` snapshot (PRT-041, PRT-637). */
+export const decodeJobState = (value: unknown): Decoded<JobState> =>
+  decoded(JobState, value, "`{ job: { id, workspaceId, command, startedAt, status }, lines, dropped }`");
+
+/** Decodes the state of a `terminal/<id>` snapshot (TRM-100, TRM-103, PRT-637). */
+export const decodeTerminalState = (value: unknown): Decoded<TerminalState> =>
+  decoded(
+    TerminalState,
+    value,
+    "`{ terminal: { id, workspaceId, command, cwd, cols, rows, startedAt, status }, scrollback, dropped }`",
   );
-}
 
-/** Decodes the state of a `job/<id>` snapshot (PRT-041). */
-export function decodeJobState(value: unknown): Decoded<JobState> {
-  if (
-    !isObject(value) ||
-    !isJobInfo(value.job) ||
-    !isSeq(value.dropped) ||
-    !Array.isArray(value.lines) ||
-    !value.lines.every((line) => isObject(line) && isJobStream(line.stream) && typeof line.text === "string")
-  ) {
-    return invalid("expected `{ job: { id, workspaceId, command, startedAt, status }, lines, dropped }`");
-  }
-  // Every field checked above.
-  return valid(value as JobState);
-}
-
-function isTerminalInfo(value: unknown): value is TerminalInfo {
-  if (
-    !isObject(value) ||
-    typeof value.id !== "string" ||
-    typeof value.workspaceId !== "string" ||
-    typeof value.command !== "string" ||
-    typeof value.cwd !== "string" ||
-    !isPositiveU16(value.cols) ||
-    !isPositiveU16(value.rows) ||
-    typeof value.startedAt !== "number" ||
-    !isObject(value.status)
-  ) {
-    return false;
-  }
-  return (
-    value.status.state === "running" ||
-    (value.status.state === "exited" && typeof value.status.endedAt === "number" && isOptionalNumber(value.status.code))
-  );
-}
-
-/** Decodes the state of a `terminal/<id>` snapshot (TRM-100, TRM-103). */
-export function decodeTerminalState(value: unknown): Decoded<TerminalState> {
-  if (
-    !isObject(value) ||
-    !isTerminalInfo(value.terminal) ||
-    !isSeq(value.dropped) ||
-    !Array.isArray(value.scrollback) ||
-    !value.scrollback.every(isBase64)
-  ) {
-    return invalid(
-      "expected `{ terminal: { id, workspaceId, command, cwd, cols, rows, startedAt, status }, scrollback, dropped }`",
-    );
-  }
-  return valid(value as TerminalState);
-}
-
-function isRunInfo(value: unknown): value is RunInfo {
-  return (
-    isObject(value) &&
-    typeof value.id === "string" &&
-    typeof value.workspaceId === "string" &&
-    isOptionalString(value.job) &&
-    typeof value.trigger === "string" &&
-    typeof value.startedAt === "number" &&
-    typeof value.status === "string" &&
-    isOptionalNumber(value.endedAt) &&
-    isOptionalString(value.threadId) &&
-    isOptionalString(value.reason) &&
-    isOptionalNumber(value.exitCode) &&
-    isOptionalNumber(value.signal) &&
-    (value.startedBy === undefined || isNullableObject(value.startedBy))
-  );
-}
-
-function isJobView(value: unknown): value is JobView {
-  return (
-    isObject(value) &&
-    typeof value.name === "string" &&
-    typeof value.status === "string" &&
-    isObject(value.job) &&
-    typeof value.job.trigger === "string" &&
-    typeof value.job.enabled === "boolean" &&
-    [value.run, value.lastRun].every((run) => isNullish(run) || isRunInfo(run)) &&
-    isOptionalNumber(value.nextAt)
-  );
-}
-
-function isJobViewList(value: unknown): value is JobView[] {
-  return Array.isArray(value) && value.every(isJobView);
-}
-
-/** Decodes the state of a `jobs/<workspaceId>` snapshot (PRT-200); `error` defaults to `null`. */
+/** Decodes the state of a `jobs/<workspaceId>` snapshot (PRT-200, PRT-637); `error` defaults to `null`. */
 export function decodeJobsState(value: unknown): Decoded<JobsState> {
-  if (!isObject(value) || !isJobViewList(value.jobs) || !isOptionalString(value.error)) {
-    return invalid("expected `{ jobs: { name, job, status, run, lastRun, nextAt }[], error }`");
-  }
-  return valid({ jobs: value.jobs, error: value.error ?? null });
+  const state = decoded(JobsState, value, "`{ jobs: { name, job, status, run, lastRun, nextAt }[], error }`");
+  return state.ok ? valid({ ...state.value, error: state.value.error ?? null }) : state;
 }

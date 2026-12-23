@@ -5,13 +5,16 @@ import type { Workflow } from "./check-workflow.ts";
 /** A file of the repository, by its path from the root. */
 const text = (path: string) => Bun.file(new URL(`../${path}`, import.meta.url)).text();
 
-// spec: ENV-034
-test("the flake's nixConfig names the project's binary cache", async () => {
-  const nixConfig = /^ {2}nixConfig = \{\n([\s\S]*?)\n {2}\};$/m.exec(await text("flake.nix"))?.[1];
+// spec: ENV-085
+test("the flake's nixConfig names the project's binary cache and exactly the keys it signs with", async () => {
+  const nixConfig = /^ {2}nixConfig = \{\n([\s\S]*?)\n {2}\};$/m.exec(await text("flake.nix"))?.[1] ?? "";
   expect(nixConfig).toContain('extra-substituters = [ "https://omfp.cachix.org" ];');
-  expect(nixConfig).toMatch(
-    /extra-trusted-public-keys = \[\s*"omfp\.cachix\.org-1:WcxTiZMXSYmi9k6fxowUuIMmszu9aWymk2djl9kXjHc="\s*\];/,
-  );
+  // A key too few and Nix ignores the paths it signs; a key too many and users are asked to trust a stranger.
+  const trusted = /extra-trusted-public-keys = \[([^\]]*)\];/.exec(nixConfig)?.[1] ?? "";
+  expect([...trusted.matchAll(/"([^"]*)"/g)].map((key) => key[1])).toEqual([
+    "omfp.cachix.org-1:WcxTiZMXSYmi9k6fxowUuIMmszu9aWymk2djl9kXjHc=",
+    "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=",
+  ]);
 });
 
 // spec: ENV-050

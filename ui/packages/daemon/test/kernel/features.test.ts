@@ -233,6 +233,32 @@ test("a feature's migrations run once each, appended statements later", async ()
   expect(rows).toEqual([1, 2]);
 });
 
+// spec: DMN-1720
+test("a daemon refuses a store that a newer one wrote, naming the feature and both steps", async () => {
+  const migrating = (statements: string[]): Feature => ({ install: (k) => k.store.migrate("probe", statements) });
+  const first = await started({
+    features: [migrating(["CREATE TABLE probe (n INTEGER)", "INSERT INTO probe VALUES (1)"])],
+  });
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+  // The same data folder, and a daemon that knows one statement of the two that ran.
+  const refusal: unknown = await testDaemon({ features: [migrating(["CREATE TABLE probe (n INTEGER)"])] }, first).then(
+    (daemon) => running.push(daemon),
+    (error: unknown) => error,
+  );
+  expect(refusal instanceof Error && refusal.message).toBe(
+    "this omfp is older than its data: `probe` of the store is at step 2, and this omfp knows 1; start the omfp that " +
+      "wrote the data, or give this one another data folder (--data)",
+  );
+  // The newer daemon still starts on it: the refusal changed nothing.
+  running.push(
+    await testDaemon(
+      { features: [migrating(["CREATE TABLE probe (n INTEGER)", "INSERT INTO probe VALUES (1)"])] },
+      first,
+    ),
+  );
+});
+
 // spec: DMN-1271
 test("on a first start, the workspaces root's visible directories come first, then the command line's", async () => {
   const probeDaemon = await started();

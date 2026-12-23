@@ -3,7 +3,7 @@
  * what the window must forget. Failures land in the {@link ERRORS} slot the frame shows.
  */
 
-import { CallError } from "@omfp/client";
+import { CallError, effectUnknown } from "@omfp/client";
 import { compactNumber } from "@omfp/kit";
 import { type CloseJobs, INDEX_TOPIC, type RunInfo } from "@omfp/protocol";
 import { useMemo } from "react";
@@ -95,6 +95,11 @@ export function errorMessage(error: unknown): string {
   }
   const tail = error instanceof CallError ? stderrTail(error) : undefined;
   return tail === undefined ? error.message : `${error.message}\n${tail}`;
+}
+
+/** Whether what the failed call asked for may have been done all the same (UI-1727): never say "not sent" then. */
+export function mayHaveRun(error: unknown): boolean {
+  return error instanceof CallError && effectUnknown(error.failure);
 }
 
 /** The daemon's own message of a failed call, without its code; any other error's message. */

@@ -40,6 +40,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- A message whose answer was lost (a dropped connection, a thread that did not answer in time) is no longer reported
+  as `Message not sent`: the window says it may have been sent and to look at the thread first.
 - An older omfp no longer runs on data a newer one has migrated: it refuses to start and says so, leaving the data
   as it is.
 - Outside `yolo`, an agent is now asked before `mcp.test`, `mcp.tools` and `workspaces.check` (they start MCP servers

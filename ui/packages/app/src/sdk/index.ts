@@ -330,6 +330,7 @@ export {
   currentWorkspaceId,
   daemonMessage,
   errorMessage,
+  mayHaveRun,
   removeWorkspace,
   reportError,
   reportSuccess,

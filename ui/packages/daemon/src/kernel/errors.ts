@@ -52,8 +52,10 @@ export function toErrorBody(error: unknown): ErrorBody {
 
 /** A failure of a host call as an error of the protocol: protocol codes pass, the supervisor's become `code`. */
 export function hostFailure(error: unknown, code: ErrorCode): RpcFailure {
-  if (error instanceof RpcFailure && isErrorCode(error.code)) return error;
-  return new RpcFailure(code, error instanceof Error ? error.message : String(error));
+  if (!(error instanceof RpcFailure))
+    return new RpcFailure(code, error instanceof Error ? error.message : String(error));
+  // The supervisor's own failure keeps its details: whether what was asked may have been done (PRT-635).
+  return isErrorCode(error.code) ? error : new RpcFailure(code, error.message, error.details);
 }
 
 /** Reads the params of one method, failing with `bad_request` naming the method. */

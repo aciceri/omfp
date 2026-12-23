@@ -249,6 +249,7 @@ export const chat = {
     restoreCommand: "Restore this thread's last Ctrl-C-cleared draft, including images and pastes (normal-mode u)",
     /** A message `thread.prompt` refused, back in the draft (UI-1080). */
     notSent: (error: string) => `Message not sent: ${error}`,
+    maybeSent: (error: string) => `Message may have been sent: ${error}. Look at the thread before you send it again.`,
     /** The readline keys' command titles (UI-760). */
     lineKeys: {
       "composer.lineStart": "Move to the start of the line",

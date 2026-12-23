@@ -11,6 +11,7 @@
  */
 
 import { isObject } from "@omfp/core";
+import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { type Context, context, propagation, ROOT_CONTEXT, SpanKind, trace } from "@opentelemetry/api";
 import { endSpan, failureOf, tracer } from "./telemetry/signals.ts";
 
@@ -119,7 +120,7 @@ export class Endpoint {
         ? undefined
         : setTimeout(() => {
             this.pending.delete(id);
-            reject(new RpcFailure(DEADLINE, `${method} did not answer within ${deadlineMs} ms`));
+            reject(new RpcFailure(DEADLINE, `${method} did not answer within ${deadlineMs} ms`, EFFECT_UNKNOWN));
           }, deadlineMs);
     this.pending.set(id, { resolve, reject, timer });
     const frame: RpcFrame = { rpc: "call", id, method, params };
@@ -170,12 +171,15 @@ export class Endpoint {
     this.refuseCalls(error);
   }
 
-  /** Fails every pending call and every later one with `error`; notices and answers still go out. */
+  /**
+   * Fails every pending call and every later one with `error`; notices and answers still go out. A pending call was
+   * sent: what it asked for may have been done (PRT-635). A later one is never sent.
+   */
   refuseCalls(error: RpcError): void {
     this.refused = error;
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer);
-      pending.reject(new RpcFailure(error.code, error.message));
+      pending.reject(new RpcFailure(error.code, error.message, EFFECT_UNKNOWN));
       this.pending.delete(id);
     }
   }

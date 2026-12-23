@@ -2,7 +2,7 @@
 // on the other side (an agent's `kernel.call`, the kernel calling a host) can recover from it.
 
 import { expect, test } from "bun:test";
-import { ProtocolError, toErrorBody } from "../../src/kernel/errors.ts";
+import { hostFailure, ProtocolError, toErrorBody } from "../../src/kernel/errors.ts";
 import { Endpoint, RpcFailure } from "../../src/rpc.ts";
 
 /** Two endpoints wired to each other, as the kernel and a host are through a worker's port. */
@@ -59,4 +59,26 @@ test("a malformed frame is refused whole, and the call it names still waits", as
   expect(caller.receive("no frame of this protocol")).toBe(false);
   caller.receive({ rpc: "result", id: 1, ok: true, value: "late" });
   expect(await waiting).toBe("late");
+});
+
+// spec: PRT-635
+test("a call that was sent and not answered fails with its effect unknown; one never sent does not", async () => {
+  const unanswered = new Endpoint({ postMessage: () => {} });
+  const late: unknown = await unanswered.call("slow", null, 5).catch((error: unknown) => error);
+  const cut = unanswered.call("cut", null).catch((error: unknown) => error);
+  unanswered.close();
+  const never: unknown = await unanswered.call("after", null).catch((error: unknown) => error);
+  for (const [failure, details] of [
+    [late, { effect: "unknown" }],
+    [await cut, { effect: "unknown" }],
+    [never, undefined],
+  ] as const) {
+    expect(failure instanceof RpcFailure && failure.details).toEqual(details);
+  }
+  // As a window gets a thread's failed call: the mark stays under the thread's code.
+  expect(toErrorBody(hostFailure(late, "thread_failed"))).toEqual({
+    code: "thread_failed",
+    message: "slow did not answer within 5 ms",
+    details: { effect: "unknown" },
+  });
 });

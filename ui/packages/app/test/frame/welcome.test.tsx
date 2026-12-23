@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Frame } from "../../src/frame/frame.tsx";
 import { SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
@@ -72,12 +72,14 @@ describe("the first run", () => {
     const [asked] = test.client.callsTo("auth.status");
     expect(asked?.params).toEqual({});
     await act(async () => {
-      asked?.resolve({ models: 0, keysFile: "/home/me/.omfp/omp/agent/.env" });
+      asked?.resolve({ models: 0, keysFile: "/home/me/.local/share/omfp/pi-agent/auth.json" });
       await Promise.resolve();
     });
     const keys = screen.getByTestId("welcome-keys");
-    expect(keys.textContent).toContain("ANTHROPIC_API_KEY");
-    expect(screen.getByTestId("welcome-keys-file").textContent).toBe("/home/me/.omfp/omp/agent/.env");
+    // The file is JSON: the example is an entry pi reads.
+    const example = /\{.*\}/.exec(within(keys).getByTestId("welcome-keys-example").textContent ?? "")?.[0] ?? "";
+    expect(JSON.parse(example)).toEqual({ google: { type: "api_key", key: "…" } });
+    expect(screen.getByTestId("welcome-keys-file").textContent).toBe("/home/me/.local/share/omfp/pi-agent/auth.json");
     expect(screen.queryAllByTestId("welcome-keys-none").length).toBe(0);
     const check = screen.getByTestId("welcome-keys-check");
     expect(check.textContent).toBe("Check again");
@@ -87,7 +89,7 @@ describe("the first run", () => {
     expect(recheck?.params).toEqual({ recheck: true });
     expect(screen.getByTestId("welcome-keys-check").dataset.pending).toBe("true");
     await act(async () => {
-      recheck?.resolve({ models: 0, keysFile: "/home/me/.omfp/omp/agent/.env" });
+      recheck?.resolve({ models: 0, keysFile: "/home/me/.local/share/omfp/pi-agent/auth.json" });
       await Promise.resolve();
     });
     expect(screen.getByTestId("welcome-keys-none").textContent).toBe("Still no model pi can use.");

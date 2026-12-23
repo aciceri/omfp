@@ -15,7 +15,7 @@ exact versions there (D-23, D-29); upgrading them is a change of its own, with t
 | ID | Requirement |
 | --- | --- |
 | ENV-001 | Every tool needed by `just ci` MUST come from the dev shell; nothing is installed with `cargo install`, `npm` or downloaded by tools at run time. The JavaScript dependencies of `ui/` come from Nix too: `bun2nix` turns `ui/bun.lock` into `ui/bun.nix` (`just gen-bun-nix`, committed; `just check-bun-nix`, run by `just ui-install`, fails when it is stale), Nix builds Bun's install cache from it (`OMFP_BUN_CACHE`), and `just ui-install` runs `bun install --frozen-lockfile --offline` against that cache. |
-| ENV-034 | The flake's `nixConfig` MUST name the project's binary cache (`https://omfp.cachix.org`, key `omfp.cachix.org-1:WcxTiZMXSYmi9k6fxowUuIMmszu9aWymk2djl9kXjHc=`) as `extra-substituters`/`extra-trusted-public-keys`; Nix asks the user to accept it (or `--accept-flake-config`). |
+| ENV-085 | The flake's `nixConfig` MUST name the project's binary cache (`https://omfp.cachix.org`) as `extra-substituters` and, as `extra-trusted-public-keys`, exactly the keys its paths are signed with: its own (`omfp.cachix.org-1:WcxTiZMXSYmi9k6fxowUuIMmszu9aWymk2djl9kXjHc=`) and that of its upstream cache nix-community (`nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=`), so that Nix ignores none of them; Nix asks the user to accept it (or `--accept-flake-config`). |
 | ENV-040 | `nix develop` MUST work on `aarch64-darwin`. The desktop shell MUST link for macOS 14.0 (`otool -l`: `LC_BUILD_VERSION` `minos 14.0`), the floor of WKWebView's data store identifiers; the Info.plist's `LSMinimumSystemVersion` is 14.5, the first WebKit with the `light-dark()` the themes use. |
 
 ## Packages

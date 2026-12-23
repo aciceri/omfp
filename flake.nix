@@ -1,11 +1,15 @@
 {
   description = "omfp: web and desktop GUI for coding agents (TypeScript daemon on the pi SDK, Electron desktop shell)";
 
-  # ENV-034: the project's binary cache (CI pushes the dev shell and the packages); Nix asks before using it.
+  # ENV-085: the project's binary cache (CI pushes the dev shell and the packages); Nix asks before using it. The cache
+  # has nix-community's as its upstream: a path that one holds is not stored again, omfp.cachix.org answers with
+  # nix-community's entry and signature. So both keys are named, as `cachix use omfp` names them; with the first alone
+  # Nix ignores every such path ("not signed by any of the keys in 'trusted-public-keys'") and builds it.
   nixConfig = {
     extra-substituters = [ "https://omfp.cachix.org" ];
     extra-trusted-public-keys = [
       "omfp.cachix.org-1:WcxTiZMXSYmi9k6fxowUuIMmszu9aWymk2djl9kXjHc="
+      "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
     ];
   };
 

@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createRef } from "react";
+import { Activity, createRef } from "react";
 import {
   actOnWebView,
   WEB_FRAME_SANDBOX,
@@ -218,6 +218,16 @@ describe("WebView", () => {
     expect(loads).toBe(1);
   });
 
+  // spec: UI-1720
+  test("in a frame, an instanceKey changes nothing: each window has its own frame, which close leaves alone", () => {
+    const handle = createRef<WebViewHandle>();
+    render(<WebView ref={handle} url="https://example.com/" instanceKey="web:tab-1" />);
+    expect(frame().getAttribute("src")).toBe("https://example.com/");
+    expect(frame().hasAttribute("data-instance-key")).toBe(false);
+    act(() => handle.current?.close());
+    expect(frame().getAttribute("src")).toBe("https://example.com/");
+  });
+
   // spec: UI-687
   test("in a frame, onMessage gets what its own page posts to the window, not what another window does", () => {
     const messages: unknown[] = [];
@@ -271,9 +281,11 @@ describe("WebView in a window that draws web pages (UI-682)", () => {
   const commands: unknown[][] = [];
   const posts: unknown[][] = [];
   const edits: unknown[][] = [];
+  const closes: unknown[][] = [];
   beforeAll(() =>
     Object.assign(globalThis, {
       __omfpWebViews: {
+        close: (...args: unknown[]) => closes.push(args),
         command: (...args: unknown[]) => commands.push(args),
         post: (...args: unknown[]) => posts.push(args),
         edit: (...args: unknown[]) => edits.push(args),
@@ -478,5 +490,72 @@ describe("WebView in a window that draws web pages (UI-682)", () => {
     placeholder.dispatchEvent(new CustomEvent("omfp-web-view-focus", { detail: { focused: "yes" } }));
     placeholder.dispatchEvent(new CustomEvent("omfp-web-view-focus", { detail: { focused: false } }));
     expect(focus).toEqual([true, false]);
+  });
+
+  // spec: UI-1720, UI-1724
+  test("names its kept page by its instanceKey, and the handle's close closes it through the window", () => {
+    const handle = createRef<WebViewHandle>();
+    const { rerender } = render(<WebView ref={handle} url="https://example.com/" instanceKey="web:tab-1" />);
+    const placeholder = screen.getByTestId("web-view-native");
+    const id = placeholder.getAttribute("data-omfp-web-view");
+    expect(placeholder.getAttribute("data-instance-key")).toBe("web:tab-1");
+    act(() => handle.current?.close());
+    expect(closes).toEqual([[id]]);
+    // Another key, another placeholder: nothing of the last page reaches this one, nor the handle's calls that page.
+    rerender(<WebView ref={handle} url="https://example.com/" instanceKey="web:tab-2" />);
+    const next = placeholder.getAttribute("data-omfp-web-view");
+    expect(next === id).toBe(false);
+    act(() => handle.current?.close());
+    expect(closes).toEqual([[id], [next]]);
+    // An empty key is none: the view is the placeholder's own.
+    rerender(<WebView ref={handle} url="https://example.com/" instanceKey="" />);
+    expect(placeholder.hasAttribute("data-instance-key")).toBe(false);
+  });
+
+  // spec: UI-1723, UI-1724
+  test("a hidden view's WebView catches up on where its page went, its loads and its closing when it shows again", async () => {
+    const navigations: string[] = [];
+    let closes = 0;
+    let loads = 0;
+    const view = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <WebView
+          url="https://example.com/"
+          instanceKey="web:tab-9"
+          onNavigate={(location) => navigations.push(location.url)}
+          onLoad={() => {
+            loads += 1;
+          }}
+          onClose={() => {
+            closes += 1;
+          }}
+        />
+      </Activity>
+    );
+    const { rerender } = render(view("visible"));
+    const placeholder = screen.getByTestId("web-view-native");
+    rerender(view("hidden"));
+    // While hidden, the window keeps what it reports on the placeholder (and its events reach no listener).
+    const at = (url: string) => ({ url, canGoBack: true, canGoForward: false });
+    placeholder.dataset.omfpWebViewEvents = JSON.stringify([
+      { seq: 1, kind: "navigate", detail: at("https://example.com/next") },
+      { seq: 2, kind: "load", detail: null },
+      { seq: 3, kind: "navigate", detail: at("https://example.com/") },
+      { seq: 4, kind: "load", detail: null },
+    ]);
+    placeholder.dataset.omfpWebViewClosed = "";
+    placeholder.dispatchEvent(new CustomEvent("omfp-web-view-close"));
+    expect([navigations.length, loads, closes]).toEqual([0, 0, 0]);
+    await act(async () => rerender(view("visible")));
+    // Every navigation and load it missed, in order, back to a page it had heard of included.
+    expect(navigations).toEqual(["https://example.com/next", "https://example.com/"]);
+    expect([loads, closes]).toEqual([2, 1]);
+    // An event replayed already that comes again live is not called twice.
+    placeholder.dispatchEvent(new CustomEvent("omfp-web-view-load", { detail: { seq: 4 } }));
+    expect(loads).toBe(2);
+    // Shown again, nothing new: nothing again.
+    await act(async () => rerender(view("hidden")));
+    await act(async () => rerender(view("visible")));
+    expect([navigations.length, loads, closes]).toEqual([2, 2, 1]);
   });
 });

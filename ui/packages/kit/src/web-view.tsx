@@ -4,7 +4,7 @@
  * `__omfpWebViews`, a sandboxed frame elsewhere — with what a widget needs to build a browser around it (where the page
  * went, its loads, its new windows and popups, its closing, reload, back, forward), to talk with the page (scripts run
  * in it, messages either way), hand it the keyboard and take it back, and reserve shortcuts while it has focus
- * (UI-1611). Also `webFrameUrl`, the check of the URLs a
+ * (UI-1611), and keep one page for every window under an `instanceKey` (UI-1720). Also `webFrameUrl`, the check of the URLs a
  * web view may show, and what omfp's menu over a native view's page needs (UI-1007): `webViewMenuOf`, the right click
  * the window reports, and `actOnWebView`, what an item does to the page.
  */
@@ -198,6 +198,11 @@ export interface WebViewHandle {
    * restyle every page.
    */
   insertCSS(css: string): Promise<void>;
+  /**
+   * Closes the page kept under the view's `instanceKey` now, in every window (UI-1724): each of its `WebView`s gets
+   * `onClose`. Without an `instanceKey`, and in a frame, it does nothing.
+   */
+  close(): void;
 }
 
 /** How {@link WebViewHandle.find} looks. */
@@ -281,6 +286,19 @@ export interface WebViewProps extends Omit<HTMLAttributes<HTMLElement>, "title" 
    * anew. Frames run none: a page of another origin cannot be scripted.
    */
   scripts?: readonly string[] | undefined;
+  /**
+   * The page's identity across windows (UI-1720..UI-1725, native views only): every `WebView` given the same key on
+   * the windows of one daemon shows one page — the same document, scroll, form, media and script state — instead of
+   * one each. The visible one of the focused window shows it; the others show a live mirror of it, and focusing their
+   * window brings the page there without reloading it. Its navigations and loads reach every `WebView` with the key;
+   * its messages, new windows, focus changes, menu and shortcuts only the one showing it. The page loads the first
+   * `url`; later `url` changes load only from the one showing it. Once no `WebView` has the key the page waits muted
+   * for `ui.desktop.popupWait` (10 s), then closes; the handle's `close` closes it at once. Make keys unique among your
+   * widgets (e.g. `${instance}:${tab.id}`), at most 16 KiB; give a new key for a fresh page. Keys are per daemon
+   * address: the same daemon reached as `localhost` and `127.0.0.1` keeps two sets. A frame ignores it: each window has its
+   * own.
+   */
+  instanceKey?: string | undefined;
   texts?: Partial<WebViewTexts>;
   ref?: Ref<WebViewHandle>;
 }
@@ -296,6 +314,14 @@ function command(id: string, name: "reload" | "back" | "forward" | "focus" | "bl
   const send = name === "stopFind" ? bridge()?.stopFind : bridge()?.command;
   if (typeof send === "function") {
     send(id, name);
+  }
+}
+
+/** Asks the window's script to close the page kept for placeholder `id` (UI-1724). */
+function closeKept(id: string): void {
+  const send = bridge()?.close;
+  if (typeof send === "function") {
+    send(id);
   }
 }
 
@@ -416,6 +442,7 @@ export function WebView({
   shortcuts,
   onShortcut,
   scripts,
+  instanceKey,
   texts,
   ref,
   className,
@@ -423,7 +450,17 @@ export function WebView({
 }: WebViewProps): ReactNode {
   const words = { ...WEB_VIEW_TEXTS, ...texts };
   const native = hasNativeWebViews();
-  const id = useId();
+  const own = useId();
+  // A placeholder per binding (UI-1720): a new key is a new placeholder, so that nothing the window still reports of
+  // the last key's page reaches this one, nor anything the handle asks the other way.
+  // (React's state, not a ref: a render React throws away changes nothing.)
+  const [binding, setBinding] = useState({ key: instanceKey, count: 0 });
+  let bound = binding;
+  if (binding.key !== instanceKey) {
+    bound = { key: instanceKey, count: binding.count + 1 };
+    setBinding(bound);
+  }
+  const id = bound.count === 0 ? own : `${own}${bound.count}`;
   const checked = viewUrl(url, native, popup);
   const [reloads, setReloads] = useState(0);
   // The latest callbacks, so that a new function each render neither re-adds the listeners nor misses an event.
@@ -497,61 +534,117 @@ export function WebView({
       insertCSS: async (css: string) => {
         if (native) await ask(id, "insertCSS", css);
       },
+      close: () => {
+        if (native) closeKept(id);
+      },
     }),
     [native, id, checkFrameFocus],
   );
   // The placeholder's listeners, from its mount to its unmount: the window's script dispatches its view's events there.
-  const listen = useCallback((element: HTMLDivElement | null) => {
-    if (element === null) {
-      return;
-    }
-    const navigated = (event: Event) => {
-      const location = locationOf(event);
-      if (location !== undefined) {
-        callbacks.current.onNavigate?.(location);
-      }
-    };
-    const loaded = () => callbacks.current.onLoad?.();
-    const message = (event: Event) => {
-      if (event instanceof CustomEvent && typeof event.detail === "object" && event.detail !== null) {
-        callbacks.current.onMessage?.(Reflect.get(event.detail, "data"));
-      }
-    };
-    const opened = (event: Event) => {
-      const request = windowRequestOf(event);
-      if (request !== undefined) {
-        callbacks.current.onOpenWindow?.(request);
-      }
-    };
-    const closed = () => callbacks.current.onClose?.();
-    const focused = (event: Event) => {
-      const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
-      const value: unknown = typeof detail === "object" && detail !== null ? Reflect.get(detail, "focused") : undefined;
-      if (typeof value === "boolean") {
-        callbacks.current.onFocusChange?.(value);
-      }
-    };
-    element.addEventListener("omfp-web-view-navigate", navigated);
-    element.addEventListener("omfp-web-view-load", loaded);
-    element.addEventListener("omfp-web-view-message", message);
-    element.addEventListener("omfp-web-view-open", opened);
-    element.addEventListener("omfp-web-view-focus", focused);
-    const shortcut = (event: Event) => {
-      const id: unknown = event instanceof CustomEvent ? event.detail : undefined;
-      if (typeof id === "string") callbacks.current.onShortcut?.(id);
-    };
-    element.addEventListener("omfp-web-view-shortcut", shortcut);
-    element.addEventListener("omfp-web-view-close", closed);
-    return () => {
-      element.removeEventListener("omfp-web-view-navigate", navigated);
-      element.removeEventListener("omfp-web-view-load", loaded);
-      element.removeEventListener("omfp-web-view-message", message);
-      element.removeEventListener("omfp-web-view-open", opened);
-      element.removeEventListener("omfp-web-view-focus", focused);
-      element.removeEventListener("omfp-web-view-close", closed);
-      element.removeEventListener("omfp-web-view-shortcut", shortcut);
-    };
+  // What the listeners last heard of the page: a hidden view's (React's `Activity`) are away, and on their return
+  // they catch up from what the window kept on the placeholder (UI-1723, UI-1724).
+  // Per placeholder (a new key's has heard nothing yet), the current one's as of the last commit.
+  const placeholderId = useRef(id);
+  useLayoutEffect(() => {
+    placeholderId.current = id;
+  });
+  const heardOf = useRef(new Map<string, { seq: number; closed: boolean }>());
+  const heard = useCallback(() => {
+    const known = heardOf.current.get(placeholderId.current);
+    if (known !== undefined) return known;
+    const fresh = { seq: 0, closed: false };
+    heardOf.current.clear();
+    heardOf.current.set(placeholderId.current, fresh);
+    return fresh;
   }, []);
+  const listen = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (element === null) {
+        return;
+      }
+      // Whether an event numbered by the window is new to this WebView (a replayed one may come again live, or not).
+      const fresh = (event: Event): boolean => {
+        const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+        const seq: unknown = typeof detail === "object" && detail !== null ? Reflect.get(detail, "seq") : undefined;
+        if (typeof seq !== "number") return true;
+        if (seq <= heard().seq) return false;
+        heard().seq = seq;
+        return true;
+      };
+      const navigated = (event: Event) => {
+        const location = locationOf(event);
+        if (location !== undefined && fresh(event)) {
+          callbacks.current.onNavigate?.(location);
+        }
+      };
+      const loaded = (event: Event) => {
+        if (fresh(event)) callbacks.current.onLoad?.();
+      };
+      const message = (event: Event) => {
+        if (event instanceof CustomEvent && typeof event.detail === "object" && event.detail !== null) {
+          callbacks.current.onMessage?.(Reflect.get(event.detail, "data"));
+        }
+      };
+      const opened = (event: Event) => {
+        const request = windowRequestOf(event);
+        if (request !== undefined) {
+          callbacks.current.onOpenWindow?.(request);
+        }
+      };
+      const closed = () => {
+        heard().closed = true;
+        callbacks.current.onClose?.();
+      };
+      const focused = (event: Event) => {
+        const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+        const value: unknown =
+          typeof detail === "object" && detail !== null ? Reflect.get(detail, "focused") : undefined;
+        if (typeof value === "boolean") {
+          callbacks.current.onFocusChange?.(value);
+        }
+      };
+      element.addEventListener("omfp-web-view-navigate", navigated);
+      element.addEventListener("omfp-web-view-load", loaded);
+      element.addEventListener("omfp-web-view-message", message);
+      element.addEventListener("omfp-web-view-open", opened);
+      element.addEventListener("omfp-web-view-focus", focused);
+      const shortcut = (event: Event) => {
+        const id: unknown = event instanceof CustomEvent ? event.detail : undefined;
+        if (typeof id === "string") callbacks.current.onShortcut?.(id);
+      };
+      element.addEventListener("omfp-web-view-shortcut", shortcut);
+      element.addEventListener("omfp-web-view-close", closed);
+      // After the commit, once the callbacks are this render's.
+      queueMicrotask(() => {
+        if (!element.isConnected) return;
+        let events: unknown;
+        try {
+          events = JSON.parse(element.dataset.omfpWebViewEvents ?? "[]");
+        } catch {
+          events = [];
+        }
+        for (const recorded of Array.isArray(events) ? events : []) {
+          const seq: unknown = Reflect.get(Object(recorded), "seq");
+          if (typeof seq !== "number" || seq <= heard().seq) continue;
+          const kind: unknown = Reflect.get(Object(recorded), "kind");
+          const detail = { ...Object(Reflect.get(Object(recorded), "detail")), seq };
+          if (kind === "navigate") navigated(new CustomEvent("omfp-web-view-navigate", { detail }));
+          else if (kind === "load") loaded(new CustomEvent("omfp-web-view-load", { detail }));
+        }
+        if (element.dataset.omfpWebViewClosed !== undefined && !heard().closed) closed();
+      });
+      return () => {
+        element.removeEventListener("omfp-web-view-navigate", navigated);
+        element.removeEventListener("omfp-web-view-load", loaded);
+        element.removeEventListener("omfp-web-view-message", message);
+        element.removeEventListener("omfp-web-view-open", opened);
+        element.removeEventListener("omfp-web-view-focus", focused);
+        element.removeEventListener("omfp-web-view-close", closed);
+        element.removeEventListener("omfp-web-view-shortcut", shortcut);
+      };
+    },
+    [heard],
+  );
   // A frame's messages: those its own page posted to the window (UI-687). Its focus: the window loses it when the
   // frame takes it, and the frame is then the active element (only once the move settled, in some engines); the
   // window or one of its elements takes it back (UI-688).
@@ -617,6 +710,7 @@ export function WebView({
         data-omfp-web-view={id}
         data-url={checked.href}
         data-popup={popup}
+        data-instance-key={instanceKey === "" ? undefined : instanceKey}
         data-shortcuts={onShortcut !== undefined && shortcuts?.length ? JSON.stringify(shortcuts) : undefined}
         data-setup={JSON.stringify({
           scripts: scripts ?? [],

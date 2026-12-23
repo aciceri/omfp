@@ -12,11 +12,16 @@ The version's section is also the source of the GitHub release notes.
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
+- Desktop `WebView` widgets can show one page in every window with `instanceKey`: the focused window shows it, moving it
+  there without reloading (a video plays on), and the other windows show a live mirror of it. `close()` on the handle
+  closes such a page at once.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
 
 ### Changed
 
+- An adopted desktop popup covered by omfp's UI (a picker, a dialog) now shows a live mirror of itself instead of a
+  still capture.
 - Updated Pi to 1.11.0. GPT-6.3 Astra is available through OpenAI and OpenAI Codex with thinking always on; Claude
   Opus 5.6 and Claude Sonnet 5.6 through Anthropic. New threads now use Claude Opus 5.6 by default.
 - Choosing a file from the composer's `@` completion inserts its plain path, without the `@`: Pi's file tools now

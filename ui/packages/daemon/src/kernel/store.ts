@@ -119,7 +119,10 @@ export class Store {
     return this.#db;
   }
 
-  /** Runs the statements of `feature` not run yet, in order, one transaction each. */
+  /**
+   * Runs the statements of `feature` not run yet, in order, one transaction each. A store further along than the
+   * statements given was written by a newer omfp: it is refused untouched (DMN-1720).
+   */
   migrate(feature: string, statements: readonly string[]): void {
     const row = this.#db
       .query<{ applied: number }, { feature: string }>(
@@ -130,7 +133,14 @@ export class Store {
       "INSERT INTO feature_migrations (feature, applied) VALUES ($feature, $applied) " +
         "ON CONFLICT (feature) DO UPDATE SET applied = $applied",
     );
-    for (let step = row?.applied ?? 0; step < statements.length; step++) {
+    const applied = row?.applied ?? 0;
+    if (applied > statements.length) {
+      throw new Error(
+        `this omfp is older than its data: \`${feature}\` of the store is at step ${applied}, and this omfp knows ` +
+          `${statements.length}; start the omfp that wrote the data, or give this one another data folder (--data)`,
+      );
+    }
+    for (let step = applied; step < statements.length; step++) {
       const statement = statements[step] ?? "";
       this.#db.transaction(() => {
         this.#db.run(statement);

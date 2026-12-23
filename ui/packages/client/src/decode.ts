@@ -7,26 +7,22 @@
 
 import { decode, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
 import {
-  Base64,
   type ErrorBody,
   type HelloResult,
   type IndexEvent,
   type IndexSnapshot,
   isErrorCode,
-  type JobEvent,
-  JobLine,
+  JobEvent,
   JobState,
-  type JobsEvent,
+  JobsEvent,
   JobsState,
-  JobView,
   type LoginActivity,
   type ParsedTopic,
   parseTopic,
-  RunInfo,
   type ServerFrame,
   type Settings,
   type SubscribeResult,
-  type TerminalEvent,
+  TerminalEvent,
   TerminalState,
   type Theme,
   type TopicEvent,
@@ -49,10 +45,6 @@ function valid<T>(value: T): Decoded<T> {
   return { ok: true, value };
 }
 
-/** Whether `value` has `shape`. */
-const has = (shape: decode.Decoder<unknown>, value: unknown): boolean =>
-  decode.decodeOrUndefined(shape, value) !== undefined;
-
 /** `value` as its `shape` decodes it, or that it is not the `expected`. */
 function decoded<T>(shape: decode.Decoder<T>, value: unknown, expected: string): Decoded<T> {
   const made = decode.decodeOrUndefined(shape, value);
@@ -69,10 +61,6 @@ function isNullish(value: unknown): value is null | undefined {
 
 function isOptionalString(value: unknown): value is string | null | undefined {
   return isNullish(value) || typeof value === "string";
-}
-
-function isOptionalNumber(value: unknown): boolean {
-  return isNullish(value) || typeof value === "number";
 }
 
 function isNullableObject(value: unknown): boolean {
@@ -259,38 +247,24 @@ const VIEWS_EVENTS: Record<ViewsEvent["kind"], (event: Record<string, unknown>) 
   widget_stored: (event) => typeof event.instance === "string" && typeof event.key === "string" && "value" in event,
 };
 
-const JOB_EVENTS: Record<JobEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  job_output: (event) => has(JobLine, event),
-  job_exited: (event) =>
-    typeof event.endedAt === "number" && isOptionalNumber(event.code) && isOptionalNumber(event.signal),
-};
+/** An event checked against its topic's table: as it came, its checked fields being all the client branches on. */
+const checked = (table: Record<string, (event: Record<string, unknown>) => boolean>) => (event: unknown) =>
+  checkKind(table, event) ? (event as TopicEvent) : undefined;
 
-const TERMINAL_EVENTS: Record<TerminalEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  output: (event) => has(Base64, event.data),
-  exited: (event) => typeof event.endedAt === "number" && isOptionalNumber(event.code),
-};
-
-const JOBS_EVENTS: Record<JobsEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  jobs_set: (event) => has(JobsState, event),
-  job_updated: (event) => has(JobView, event.job),
-  run_started: (event) => has(RunInfo, event.run),
-  run_ended: (event) => has(RunInfo, event.run),
-};
-
-const EVENT_TABLES: Record<ParsedTopic["kind"], Record<string, (event: Record<string, unknown>) => boolean>> = {
-  index: INDEX_EVENTS,
-  thread: THREAD_EVENTS,
-  views: VIEWS_EVENTS,
-  job: JOB_EVENTS,
-  jobs: JOBS_EVENTS,
-  terminal: TERMINAL_EVENTS,
+/** The event of each kind of topic, or `undefined`; a job's, a workspace's jobs' and a terminal's by their shape. */
+const EVENTS: Record<ParsedTopic["kind"], (event: unknown) => TopicEvent | undefined> = {
+  index: checked(INDEX_EVENTS),
+  thread: checked(THREAD_EVENTS),
+  views: checked(VIEWS_EVENTS),
+  job: (event) => decode.decodeOrUndefined(JobEvent, event),
+  jobs: (event) => decode.decodeOrUndefined(JobsEvent, event),
+  terminal: (event) => decode.decodeOrUndefined(TerminalEvent, event),
 };
 
 /** Decodes the `event` of a frame on `topic`: its kind must belong to the topic's kind. */
 function decodeTopicEvent(topic: ParsedTopic, event: unknown): Decoded<TopicEvent> {
-  const table = EVENT_TABLES[topic.kind];
-  // Checked against the topic's event table.
-  return checkKind(table, event) ? valid(event as TopicEvent) : invalid(`not a ${topic.kind} event`);
+  const made = EVENTS[topic.kind](event);
+  return made === undefined ? invalid(`not a ${topic.kind} event`) : valid(made);
 }
 
 /** Decodes the `event` of a transient frame (PRT-054): a plugin's `signal`, only on a thread topic. */

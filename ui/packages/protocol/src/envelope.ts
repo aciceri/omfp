@@ -8,16 +8,14 @@ import type { ThreadEvent } from "@omfp/core";
 import type {
   ErrorBody,
   IndexEvent,
-  JobEvent,
-  JobsEvent,
   MethodName,
   ParamsOf,
-  TerminalEvent,
   Topic,
   TransientEvent,
   ViewsEvent,
   WindowRequest,
 } from "./generated.ts";
+import type { JobEvent, JobsEvent, TerminalEvent } from "./jobs.ts";
 
 /** A client request (PRT-010); `id` is chosen by the client, unique per connection, and echoed by the response. */
 export type Request<M extends MethodName = MethodName> = {

@@ -716,6 +716,14 @@ describe("model", () => {
       const result = model.applySubscribed(topic, snapshot("e1", 1, state));
       expect(result.ok === false && result.error.kind, JSON.stringify(state)).toBe("snapshot");
     }
+    // The events of those topics go by their shapes too.
+    const frame = (topic: string, event: unknown) =>
+      decodeServerFrame({ type: "event", topic, epoch: "e1", seq: 2, event });
+    expect(frame(jobsTopic("01W"), { kind: "run_started", run }).ok).toBe(true);
+    expect(frame(jobsTopic("01W"), { kind: "run_started", run: { ...run, status: "exploded" } }).ok).toBe(false);
+    expect(frame(jobsTopic("01W"), { kind: "job_updated", job: { ...view, status: "exploded" } }).ok).toBe(false);
+    expect(frame(jobTopic("01JOB"), { kind: "job_exited", endedAt: 9, code: "1" }).ok).toBe(false);
+    expect(frame(terminalTopic("01T"), { kind: "output", data: "not base64!" }).ok).toBe(false);
     // With those fields right the state is taken, without what no shape names.
     const model = new Model();
     model.track(jobsTopic("01W"));

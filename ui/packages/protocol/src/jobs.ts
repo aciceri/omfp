@@ -1,5 +1,6 @@
 /**
- * The shapes of jobs, their runs and terminals, each said once: a decoder, and the type of what it decodes (PRT-637).
+ * The shapes of jobs, their runs and terminals, and of the events of their topics, each said once: a decoder, and the
+ * type of what it decodes (PRT-637).
  * The daemon builds these values by their type; a window takes them only through their decoder, which checks every
  * field named here and drops what is not.
  */
@@ -259,3 +260,34 @@ export const JobsState = struct({
   jobs: arrayOf(JobView),
 });
 export type JobsState = Of<typeof JobsState>;
+
+/** Change on a `job/<id>` topic, whose state is a `JobState` (PRT-041). */
+export const JobEvent = tagged("kind", {
+  /** One more output line. */
+  job_output: struct({ kind: oneOf(["job_output"]), stream: JobStream, text: str }),
+  /** The shell exited and both outputs closed. */
+  job_exited: struct({ code: maybe(num), endedAt: num, kind: oneOf(["job_exited"]), signal: maybe(num) }),
+});
+export type JobEvent = Of<typeof JobEvent>;
+
+/** Change on a `terminal/<id>` topic (TRM-100). */
+export const TerminalEvent = tagged("kind", {
+  /** Raw PTY bytes, base64-encoded for JSON transport. */
+  output: struct({ data: Base64, kind: oneOf(["output"]) }),
+  /** The PTY child exited. */
+  exited: struct({ code: maybe(num), endedAt: num, kind: oneOf(["exited"]) }),
+});
+export type TerminalEvent = Of<typeof TerminalEvent>;
+
+/** Change on a `jobs/<workspaceId>` topic, whose state is a `JobsState` (PRT-200). */
+export const JobsEvent = tagged("kind", {
+  /** The whole state: a file was applied or refused. */
+  jobs_set: struct({ error: maybe(str), jobs: arrayOf(JobView), kind: oneOf(["jobs_set"]) }),
+  /** One job changed, or appeared; replace it by name. */
+  job_updated: struct({ job: JobView, kind: oneOf(["job_updated"]) }),
+  /** A run started; the job's state comes with `job_updated`. */
+  run_started: struct({ kind: oneOf(["run_started"]), run: RunInfo }),
+  /** A run ended; the job's state comes with `job_updated`. */
+  run_ended: struct({ kind: oneOf(["run_ended"]), run: RunInfo }),
+});
+export type JobsEvent = Of<typeof JobsEvent>;

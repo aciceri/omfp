@@ -6,7 +6,6 @@ import type { ProcessState } from "@omfp/core";
 import type {
   CreatedBy,
   JobInfo,
-  JobStream,
   JobsState,
   JobView,
   RunInfo,
@@ -854,22 +853,6 @@ export type JobCounts = {
   total: number;
 };
 
-/** Change on a `job/<id>` topic, whose state is a `JobState` (PRT-041). */
-export type JobEvent =
-  /** One more output line. */
-  | {
-    kind: "job_output";
-    stream: JobStream;
-    text: string;
-  }
-  /** The shell exited and both outputs closed. */
-  | {
-    code?: number | null;
-    endedAt: number;
-    kind: "job_exited";
-    signal?: number | null;
-  };
-
 /** `jobs.run` params (PRT-204): one declared job of a workspace. */
 export type JobNameParams = {
   job: string;
@@ -922,30 +905,6 @@ export type JobRunsParams = {
   limit?: number | null;
   workspaceId: string;
 };
-
-/** Change on a `jobs/<workspaceId>` topic, whose state is a `JobsState` (PRT-200). */
-export type JobsEvent =
-  /** The whole state: a file was applied or refused. */
-  | {
-    error?: string | null;
-    jobs: JobView[];
-    kind: "jobs_set";
-  }
-  /** One job changed, or appeared; replace it by name. */
-  | {
-    job: JobView;
-    kind: "job_updated";
-  }
-  /** A run started; the job's state comes with `job_updated`. */
-  | {
-    kind: "run_started";
-    run: RunInfo;
-  }
-  /** A run ended; the job's state comes with `job_updated`. */
-  | {
-    kind: "run_ended";
-    run: RunInfo;
-  };
 
 /** One key binding over the defaults (UI-097): the user's `ctx.keys.bind` (DMN-1272) or a `settings.set` one. */
 export type KeymapEntry = {
@@ -1753,20 +1712,6 @@ export type TerminalCursor = {
   row: number;
   visible: boolean;
 };
-
-/** Change on a `terminal/<id>` topic (TRM-100). */
-export type TerminalEvent =
-  /** Raw PTY bytes, base64-encoded for JSON transport. */
-  | {
-    data: string;
-    kind: "output";
-  }
-  /** The PTY child exited. */
-  | {
-    code?: number | null;
-    endedAt: number;
-    kind: "exited";
-  };
 
 /** `terminals.input` params (TRM-101): raw bytes encoded as base64 for JSON transport. */
 export type TerminalInputParams = {

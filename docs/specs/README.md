@@ -83,7 +83,8 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   activity previews. DMN-1606, DMN-1611, DMN-1632 and DMN-1642..DMN-1644 applied to the Claude voice mode without
   the router and are retired. DMN-1340, DMN-1341 and DMN-1420 were the MCP status, probe and reconnect rules for legacy
   initialization; their replacements also cover stateless discovery. UI-384 required a separate login cancellation
-  call from the paste dialog; its replacement cancels through the scoped answer only. DMN-1603, DMN-1608..DMN-1610,
+  call from the paste dialog; its replacement cancels through the scoped answer only. DMN-220 and
+  PRT-129 logged in with OAuth only; their replacements also ask for API keys. DMN-1603, DMN-1608..DMN-1610,
   DMN-1612, DMN-1616..DMN-1617, DMN-1619..DMN-1621, DMN-1625..DMN-1630, DMN-1633..DMN-1641,
   DMN-1645..DMN-1649, UI-1300..UI-1302 and UI-1306..UI-1314 belonged to the removed Claude voice backend.
   UI-534 was the Codex panel's last-line-only view, replaced by its scrollable transcript. DMN-1698 and DMN-1702

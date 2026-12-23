@@ -858,6 +858,8 @@ export const shell = {
     cancel: "Cancel",
     /** The progress toast while `auth.login` runs (UI-383). */
     progress: (name: string) => `Logging in to ${name}… finish in your browser`,
+    /** The same while it asks for an API key (UI-1726). */
+    progressKey: (name: string) => `Logging in to ${name}…`,
     cancelLogin: "Cancel",
     cancelLoginLabel: (name: string) => `Cancel the login to ${name}`,
     /** The opened-URL toast of a login (UI-380). */

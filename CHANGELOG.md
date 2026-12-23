@@ -9,6 +9,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- `:login` and the provider picker also take API keys, for providers without a browser login: `:login google` asks for a
+  Gemini API key.
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.

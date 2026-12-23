@@ -109,6 +109,9 @@ screen and model picker open the provider picker. `:login anthropic` skips the p
 a new tab; if a dialog asks for a code or callback URL, paste it there. A running thread can use a saved login on
 its next prompt or model change without a restart. `:logout <provider>` removes omfp's stored credentials.
 
+A provider without a browser login asks for its API key: `:login google` takes a Gemini API key. The picker lists these
+after the browser logins, with the key's name.
+
 Instead of a login, an API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, …) works in the daemon's
 environment (restart the daemon) or in that file; the first-run welcome says where.
 

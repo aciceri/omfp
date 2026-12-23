@@ -202,7 +202,7 @@ export type ApprovalMode =
   /** Runs every tool without asking (the default). */
   | "yolo";
 
-/** One provider of `auth.providers` (PRT-129): one pi-ai can log in to with OAuth. */
+/** One provider of `auth.providers` (PRT-633): one omfp can log in to, with OAuth or an API key. */
 export type AuthProvider = {
   /** A credential authenticates it: a login or key omfp stored, or a key from the environment. */
   authenticated: boolean;
@@ -210,11 +210,13 @@ export type AuthProvider = {
   available: boolean;
   /** pi's provider id, e.g. `anthropic`, `openai-codex`: what `auth.login` takes. */
   id: string;
+  /** What the API key its login asks for is called, e.g. `Gemini API key`; absent when it logs in with OAuth. */
+  keyName?: string;
   /** What the user reads, e.g. `Anthropic (Claude Pro/Max)`. */
   name: string;
 };
 
-/** `auth.providers` result (PRT-129): the providers pi can log in to with OAuth, in pi's order. */
+/** `auth.providers` result (PRT-633): the providers omfp can log in to, in pi's order, the ones with OAuth first. */
 export type AuthProviders = {
   providers: AuthProvider[];
 };
@@ -2598,6 +2600,8 @@ export type WindowRequest =
     name: string;
     placeholder?: string | null;
     providerId: string;
+    /** The text is a secret, an API key (PRT-634): the window masks it. */
+    secret?: true;
   }
   /** Close the matching login input without answering it (PRT-627). */
   | {

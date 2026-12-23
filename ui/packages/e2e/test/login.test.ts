@@ -1,4 +1,4 @@
-// The first run's login (UI-500, DMN-220): a daemon with no model shows the welcome; logging in to a fake OAuth
+// The first run's login (UI-500, DMN-1714): a daemon with no model shows the welcome; logging in to a fake OAuth
 // provider through the login picker (the code pasted in the window) makes a model usable and the welcome goes.
 
 import { afterAll, afterEach, beforeAll, test } from "bun:test";

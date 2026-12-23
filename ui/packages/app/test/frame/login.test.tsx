@@ -377,6 +377,43 @@ describe("logging in", () => {
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([]);
   });
 
+  // spec: UI-1726
+  test("an API key is typed masked, and the progress toast sends nobody to a browser", async () => {
+    const test = setup();
+    const google = { providerId: "google", name: "Google" };
+    run(test, "login");
+    const picker = await screen.findByTestId("login-picker");
+    const [providers] = test.client.callsTo("auth.providers");
+    await settle(() =>
+      providers?.resolve({
+        providers: [{ id: "google", name: "Google", keyName: "Gemini API key", available: true, authenticated: false }],
+      }),
+    );
+    expect(within(picker).getByTestId("login-provider-meta").textContent).toBe("googleGemini API key");
+    await test.user.click(within(picker).getByTestId("login-provider"));
+    expect(test.client.callsTo("auth.login").map((call) => call.params)).toEqual([{ providerId: "google" }]);
+    expect(screen.getByTestId("login-progress").textContent).toContain("finish in your browser");
+    request(test, "k1", {
+      kind: "login_input",
+      ...google,
+      message: "Enter Gemini API key",
+      placeholder: null,
+      secret: true,
+    });
+    const dialog = await screen.findByTestId("login-input-dialog");
+    const field = within(dialog).getByLabelText("Enter Gemini API key");
+    expect([field.getAttribute("type"), field.getAttribute("autocomplete")]).toEqual(["password", "off"]);
+    expect(within(dialog).queryAllByTestId("login-page").length).toBe(0);
+    expect(screen.getByTestId("login-progress").textContent).not.toContain("browser");
+    await test.user.type(field, " typed-key {Enter}");
+    expect(answers(test)).toEqual([{ requestId: "k1", answer: { kind: "login_input", value: "typed-key" } }]);
+
+    // A code to paste stays readable.
+    run(test, "login anthropic");
+    request(test, "i1", { kind: "login_input", ...ANTHROPIC, message: "Paste the code", placeholder: null });
+    expect((await screen.findByTestId("login-input")).getAttribute("type")).toBe("text");
+  });
+
   // spec: UI-1607
   test("a sign-in notice stays visible through progress and in the paste dialog, with safe links only", async () => {
     const test = setup();

@@ -414,7 +414,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.compact,
     description: titles.compactDescription,
     aliases: ["compact"],
-    enabled: () => live() && supports(host, "thread.compact"),
+    enabled: () => live() && supports(host, "thread.compact", selected),
     run: (args) => onSelected((threadId) => actions.compact(threadId, args.join(" ")))(),
   });
   useCommand({

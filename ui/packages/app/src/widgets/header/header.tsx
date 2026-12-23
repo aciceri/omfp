@@ -55,6 +55,7 @@ import {
   splitModel,
   statusLabel,
   strings,
+  supports,
   type ThreadDetails,
   type ThreadStatus,
   threadJob,
@@ -133,7 +134,7 @@ function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
 function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
   const [view, refreshSession] = useHeaderView(summary);
   const [modelOpen, setModelOpen] = useState(false);
-  usePickModel(view, () => setModelOpen(true));
+  usePickModel(summary.id, view, () => setModelOpen(true));
   return (
     <ChatHeader
       className="omfp-thread-header"
@@ -169,7 +170,7 @@ export function ThreadMoreButton({ summary, shown }: { summary: ThreadSummary; s
   const [view, refreshSession] = useHeaderView(summary);
   const [moreOpen, setMoreOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
-  usePickModel(view, () => {
+  usePickModel(summary.id, view, () => {
     setMoreOpen(true);
     setModelOpen(true);
   });
@@ -233,12 +234,13 @@ function useHeaderView(summary: ThreadSummary): [HeaderView, () => void] {
 }
 
 /** `thread.pickModel` (`:model`, omp's `/model`, UI-980): `open` shows the model list; without a model, logs in. */
-function usePickModel(view: HeaderView, open: () => void): void {
+function usePickModel(threadId: string, view: HeaderView, open: () => void): void {
   const host = useHost();
   useCommand({
     id: "thread.pickModel",
     title: strings.shell.commands.pickModel,
     aliases: ["model"],
+    enabled: () => supports(host, "thread.set_model", threadId) && supports(host, "thread.models", threadId),
     run: () => {
       if (view.noModels) {
         requestLogin(host);
@@ -341,6 +343,8 @@ function useThreadDetails(
   const [saved, setSaved] = useState<string | undefined>(undefined);
   const [authRevision] = useWindowState(AUTH_REVISION);
   // The daemon's count of usable models (PRT-141) follows the logins of every window.
+  const modelsOffered = useSupports("thread.models", threadId);
+  const levelsOffered = useSupports("thread.thinking_levels", threadId);
   const usableCount = useSnapshot((snapshot) => snapshot.index.models);
   const report = useReportError();
   const running = process === "running";
@@ -357,12 +361,14 @@ function useThreadDetails(
     let live = true;
     const request =
       running && threadId !== undefined
-        ? fetchDetails(call, threadId)
-        : usableModels(host, call, `${authRevision}:${usableCount}`).then((models) => ({
-            ...NO_DETAILS,
-            models,
-            modelsLoaded: true,
-          }));
+        ? fetchDetails(call, threadId, modelsOffered, levelsOffered)
+        : !modelsOffered
+          ? Promise.resolve(NO_DETAILS)
+          : usableModels(host, call, `${authRevision}:${usableCount}`).then((models) => ({
+              ...NO_DETAILS,
+              models,
+              modelsLoaded: true,
+            }));
     void request.then(
       (fetched) => {
         if (live) {
@@ -378,7 +384,7 @@ function useThreadDetails(
     return () => {
       live = false;
     };
-  }, [host, call, threadId, running, authRevision, usableCount, report]);
+  }, [host, call, threadId, running, authRevision, usableCount, report, modelsOffered, levelsOffered]);
   useEffect(() => {
     // Read again on every login or logout, turn boundary and compaction: omp sends no event with the context usage.
     void authRevision;
@@ -433,15 +439,20 @@ function useThreadDetails(
 }
 
 /** The models and thinking levels of a running thread; its session has a read of its own. */
-async function fetchDetails(call: SdkClient["call"], threadId: string): Promise<ThreadDetails> {
+async function fetchDetails(
+  call: SdkClient["call"],
+  threadId: string,
+  modelsOffered: boolean,
+  levelsOffered: boolean,
+): Promise<ThreadDetails> {
   const [models, levels] = await Promise.allSettled([
-    call("thread.models", { threadId }),
-    call("thread.thinking_levels", { threadId }),
+    modelsOffered ? call("thread.models", { threadId }) : undefined,
+    levelsOffered ? call("thread.thinking_levels", { threadId }) : undefined,
   ]);
   return {
     session: undefined,
     models: models.status === "fulfilled" ? decodeModels(models.value) : [],
-    modelsLoaded: models.status === "fulfilled",
+    modelsLoaded: modelsOffered && models.status === "fulfilled",
     thinkingLevels: levels.status === "fulfilled" ? decodeThinkingLevels(levels.value) : [],
     saved: undefined,
   };
@@ -675,6 +686,9 @@ function ModelSelect({
   const call = useCall();
   const report = useReportError();
   const [changing, setChanging] = useWindowState(MODEL_CHANGING);
+  const list = useSupports("thread.models", threadId);
+  const change = useSupports("thread.set_model", threadId);
+  if (!list || !change) return null;
   const pending = changing.includes(threadId);
   const onModel = (key: Key | null) => {
     const model = splitModel(String(key ?? ""));
@@ -780,6 +794,9 @@ function UnavailableModel({ view }: { view: HeaderView }): ReactNode {
 function ThinkingSelect({ threadId, view, onChanged }: SessionProps): ReactNode {
   const call = useCall();
   const change = useSessionChange(onChanged);
+  const list = useSupports("thread.thinking_levels", threadId);
+  const set = useSupports("thread.set_thinking", threadId);
+  if (!list || !set) return null;
   const onThinking = (key: Key | null) => {
     const level = String(key ?? "");
     if (view.thinkingLevels.includes(level) && level !== view.thinking) {
@@ -962,7 +979,7 @@ function ConversationActions({ threadId, onDone }: { threadId: string; onDone: (
  * when the daemon has no `thread.compact`. */
 function Compaction({ threadId, onDone }: { threadId: string; onDone: () => void }): ReactNode {
   const actions = useThreadActions();
-  const supported = useSupports("thread.compact");
+  const supported = useSupports("thread.compact", threadId);
   const [focus, setFocus] = useState("");
   const labels = strings.shell.compaction;
   if (!supported) {

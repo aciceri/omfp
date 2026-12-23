@@ -20,7 +20,7 @@ import { DEFAULT_BINDINGS } from "../../support/fixtures.ts";
 import type { FakeClient } from "../../support/host.tsx";
 import { PointerMedia } from "../../support/pointer.ts";
 import { installResizeObserver, resize } from "../../support/resize.ts";
-import { candidates, eventsUntil, fixtureEvents, isEvent } from "./fixtures.ts";
+import { candidates, eventsUntil, fixtureEvents, isEvent, summary } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
 
 let removeKeymap: (() => void) | undefined;
@@ -147,6 +147,19 @@ describe("composer", () => {
         .getAllByTestId("slash-suggestion")
         .map((item) => item.textContent),
     ).toEqual(["/zebra Stripes"]);
+  });
+
+  // spec: UI-1730
+  test("a native slash command stays on its thread even if Pi would run it in the window", async () => {
+    const test = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    test.client.index({ threads: [{ ...summary(THREAD), agentMethods: [] }] });
+    test.flush();
+    await userEvent.click(input());
+    await userEvent.keyboard("/compact keep the plan{Enter}");
+    expect(test.client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
+      { threadId: THREAD, text: "/compact keep the plan" },
+    ]);
+    expect(test.client.callsTo("thread.commands")).toHaveLength(0);
   });
 
   // spec: UI-998, UI-060

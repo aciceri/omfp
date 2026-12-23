@@ -82,6 +82,7 @@ import {
   useComposerParts,
   useHost,
   useReportError,
+  useSupports,
   useThread,
   useThreadActions,
   useThreadSummary,
@@ -982,14 +983,16 @@ export const Composer = memo(function Composer({
   }, [focusRequest, threadId, setFocusRequest]);
   const mode = sendMode(busy, queueHeld);
   const other = alternative(mode);
-  const commands = useThreadCommands(threadId, known, draft.text.startsWith("/"));
+  // Native harnesses interpret their slash commands. Pi's local routes apply to its command interface only.
+  const routes = useSupports("thread.commands", threadId);
+  const commands = useThreadCommands(threadId, known, routes && draft.text.startsWith("/"));
   const history = usePromptHistory(threadId, draft, setDraft, inputRef);
   useSlashLineCommands(threadId, commands, setDraft, inputRef);
   const { insert, pastes, word, onSelect, keyDown, field } = useComposerInput({
     draft,
     setDraft,
     inputRef,
-    commands: slashSuggestions(draft.text, commands),
+    commands: routes ? slashSuggestions(draft.text, commands) : [],
     workspaceId: useThreadSummary(threadId)?.workspaceId,
     threadId,
     onCommand: (suggestion) => setDraft((previous) => ({ ...previous, text: complete(suggestion) })),
@@ -1044,7 +1047,7 @@ export const Composer = memo(function Composer({
     }
     const message = expandPastes(draft.text, draft.pastes).trim();
     // omp's TUI-only commands are routed to omfp's equivalents or refused, never sent (UI-976, UI-977).
-    const slash = slashAction(message, commands);
+    const slash = slashAction(routes ? message : "", commands);
     if (slash.type === "refuse") {
       reportError(slash.message);
       return;

@@ -874,6 +874,27 @@ describe("copying and exporting from the header", () => {
   });
 });
 
+// spec: UI-1730
+test("a conversation-only agent never opens a Pi model picker or requests Pi controls, and a new offer takes effect", async () => {
+  const basic = thread("t1", "checkout", "w1", { process: { state: "running" }, agentMethods: [] });
+  const test = setup(basic);
+  const dialog = await openMore(test.user);
+  expect(within(dialog).queryByTestId("compact-context") === null).toBe(true);
+  for (const id of ["model-select", "thinking-select", "no-models"])
+    expect(screen.queryByTestId(id) === null, id).toBe(true);
+  for (const method of ["thread.models", "thread.thinking_levels", "auth.models"] as const)
+    expect(test.client.callsTo(method)).toHaveLength(0);
+  test.client.index({
+    workspaces: [workspace("w1")],
+    threads: [{ ...basic, agentMethods: ["thread.compact", "thread.models", "thread.set_model"] }],
+  });
+  test.flush();
+  await screen.findByTestId("compact-context");
+  await screen.findByTestId("model-select");
+  expect(test.client.callsTo("thread.models")).toHaveLength(1);
+  expect(test.client.callsTo("thread.thinking_levels")).toHaveLength(0);
+});
+
 describe("compacting from the header", () => {
   // spec: UI-912, UI-910, UI-1245
   test("the ⋯ popover compacts with the focus typed, closes and says how big the context was", async () => {

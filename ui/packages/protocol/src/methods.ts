@@ -1,9 +1,12 @@
 /**
- * The description of every protocol method (AGT-347), one line each, for the method catalogue: carried over
- * from the Rust daemon's method table (its doc comments), now maintained here next to `@omfp/protocol`'s `METHODS`.
+ * The table of the protocol's methods: every method's name with its description in one line (AGT-347), in the
+ * order the catalogue lists them. A method of `Methods` without an entry here, or an entry for no method, does not
+ * compile, so the names are written once.
  */
 
-export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
+import type { MethodName } from "./generated.ts";
+
+export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
   "system.hello": "Authenticates the connection and negotiates the protocol version.",
   subscribe: "Starts delivery of a topic.",
   unsubscribe: "Stops delivery of a topic.",
@@ -125,10 +128,6 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "workspaces.list": "Every workspace as on the `index` topic.",
   "workspaces.mcp_servers":
     "The MCP servers configured for a workspace, where each comes from, not started (`configured`; `mcp.test` tries them, PRT-430).",
-  "thread.mcp_servers":
-    "The MCP servers of a thread's workspace as its running session connected them (`connecting`, `connected` with the tool count, `failed` with the error and a stdio server's stderr; a dropped server is reconnected on its own, waits doubling from 1 s to 30 s); a stopped thread's `configured`, never started (PRT-431).",
-  "thread.mcp_reconnect":
-    "Reconnects one MCP server (`name`) or each in the thread's session, started first when stopped, and answers their states (PRT-432).",
   "workspace.call":
     "Calls a method the workspace's init files or evals define (`ctx.methods.define`) with `params` (PRT-331).",
   "user.call":
@@ -137,6 +136,10 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Evaluates the init files of the workspace (every workspace without `workspaceId`) again, and the user's init file in the user host (dropping the runtime changes of `settings.set`), and answers what loaded and what failed (PRT-330, DMN-1206).",
   "workspaces.check":
     "Checks the workspace's init files and widgets without touching what runs: one type-check of the init files and of the widgets, window modules and live widgets (with the files they import, against omfp/sdk, omfp/kit and React's types), a dry run in a throwaway host, every declared widget and every live mounted widget (named by its mount id) rendered out of sight in a window showing the workspace with its errors, or a single skip if no such window is open; answers a Markdown report (AGT-342, AGT-485, AGT-522, AGT-523, DMN-1431).",
+  "thread.mcp_servers":
+    "The MCP servers of a thread's workspace as its running session connected them (`connecting`, `connected` with the tool count, `failed` with the error and a stdio server's stderr; a dropped server is reconnected on its own, waits doubling from 1 s to 30 s); a stopped thread's `configured`, never started (PRT-431).",
+  "thread.mcp_reconnect":
+    "Reconnects one MCP server (`name`) or each in the thread's session, started first when stopped, and answers their states (PRT-432).",
   "mcp.test":
     "Starts the workspace's enabled MCP servers (or `name`) afresh from the daemon, stdio and HTTP, waits for `initialize` and `tools/list` (`timeoutSeconds`, default the entry's `timeout`, else 60), stops them and answers each `connected` with its tool names or `failed` with the error and stderr tail (PRT-500).",
   "mcp.tools": "The tools of a workspace's remote MCP server, listed by the daemon itself, no thread needed (PRT-434).",
@@ -153,3 +156,9 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "auth.login_cancel": "Cancels the running login, if any; its `auth.login` fails (PRT-132).",
   "auth.logout": "Removes every credential omfp stored for a provider (PRT-133).",
 };
+
+/**
+ * Every method name, in table order: the keys above, which `Object.keys` cannot type. Marked pure, so that a bundle
+ * using neither (the web app) carries no description.
+ */
+export const METHODS = /* @__PURE__ */ Object.keys(METHOD_DESCRIPTIONS) as readonly MethodName[];

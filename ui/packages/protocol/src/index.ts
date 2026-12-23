@@ -3,10 +3,12 @@
  *
  * - `generated.ts`: params, results, DTOs, topic events and errors, maintained by hand since the cutover to the
  *   TypeScript daemon, with the `Methods` table (method name → params and result types).
+ * - `methods.ts`: every method's name and one-line description, the one list of the names.
  * - `envelope.ts`: request, response, event, `resync_required` and transient frames.
  * - `topic.ts`: topic names.
  */
 
 export * from "./envelope.ts";
 export * from "./generated.ts";
+export * from "./methods.ts";
 export * from "./topic.ts";

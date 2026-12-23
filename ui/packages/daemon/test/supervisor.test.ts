@@ -238,7 +238,9 @@ test("generated histories of crashes, calls, stops and passing time keep the hos
     let started = 0;
     const starts = new Signals<unknown>();
     const exits = new Signals<Exit>();
-    const host = new Host(spec({ maxRestarts: MAX, restartWindowMs: WINDOW, now: () => now }), {
+    // No history is about a slow host: on a busy machine a worker may well take longer than the other tests' 300 ms.
+    const patient = { deadlineMs: 20_000, heartbeatMs: 20_000 };
+    const host = new Host(spec({ ...patient, maxRestarts: MAX, restartWindowMs: WINDOW, now: () => now }), {
       attach: () => {},
       started: (value) => {
         started++;
@@ -293,7 +295,7 @@ test("generated histories of crashes, calls, stops and passing time keep the hos
     await host.stop();
     expect(started, `seed ${seed}, at its end: ${history.join(" ")}`).toBe(spawned);
   }
-});
+}, 60_000);
 
 test("a start after a stop during the previous start spawns a new host", async () => {
   const { host, starts } = supervised();

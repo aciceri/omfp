@@ -10,7 +10,18 @@ import { join } from "node:path";
 import type { Server, Subprocess } from "bun";
 import { type Daemon, startDaemon } from "../../../daemon/src/kernel/daemon.ts";
 import { Connection } from "../../src/remote.ts";
-import { type Cdp, cdp, isolated, LINUX, onVirtualDisplay, shellCommand, temporary, until, WEB } from "./harness.ts";
+import {
+  type Cdp,
+  cdp,
+  isolated,
+  LINUX,
+  onVirtualDisplay,
+  shellCommand,
+  temporary,
+  until,
+  userClick,
+  WEB,
+} from "./harness.ts";
 
 onVirtualDisplay();
 
@@ -94,11 +105,18 @@ beforeAll(async () => {
   const data = join(home.path, "desktop");
   args = ["desktop", "--connect", base, "--token", daemon.token, "--data-dir", data, "--thread", thread.id];
   args.push("--view", "web");
-  shell = Bun.spawn(shellCommand(args, ["--remote-debugging-port=0", "--inspect=127.0.0.1:0"], "300s"), {
-    env: isolated(home.path),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  shell = Bun.spawn(
+    shellCommand(
+      args,
+      ["--remote-debugging-port=0", "--inspect=127.0.0.1:0", "--use-fake-device-for-media-stream"],
+      "300s",
+    ),
+    {
+      env: isolated(home.path),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   let inspector: string | undefined;
   void (async () => {
     const decoder = new TextDecoder();
@@ -459,6 +477,57 @@ test("a page no WebView has waits muted for one, then closes", async () => {
   }
 }, 60_000);
 
+// spec: UI-1724
+test("a page no WebView has gets no permission until one takes it again", async () => {
+  const query = async () => {
+    const page = await keptPage();
+    try {
+      return await page.evaluate<string>(
+        `navigator.permissions.query({ name: "clipboard-write" }).then((status) => status.state)`,
+      );
+    } finally {
+      page.close();
+    }
+  };
+  expect(await query()).toBe("granted");
+  await press(0, "mount");
+  await press(1, "mount");
+  await until("the page waiting in no window", async () => (await where()).window === -1);
+  expect(await query()).not.toBe("granted");
+  await press(0, "mount");
+  await until("the page back", async () => (await where()).window === 0);
+  expect(await query()).toBe("granted");
+}, 60_000);
+
+// spec: UI-1724
+test("a page granted the camera closes at once when no WebView has it", async () => {
+  const protocol = await Connection.open({ url: daemon.url, token: daemon.token }, "omfp/desktop-test");
+  try {
+    await protocol.call("settings.set", {
+      ui: { desktop: { popupWait: 30, webPermissions: ["camera", "clipboard-sanitized-write"] } },
+    });
+    const page = await keptPage();
+    try {
+      await until("the camera given", () =>
+        page.evaluate<boolean>(
+          `navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => { window.camera = stream; return true; }, () => false)`,
+        ),
+      );
+    } finally {
+      page.close();
+    }
+    const parked = Date.now();
+    await press(0, "mount");
+    await press(1, "mount");
+    await until("the page closed", async () => (await where()).pages === 0, 10_000);
+    // Well before `ui.desktop.popupWait` (30 s): at once.
+    expect(Date.now() - parked).toBeLessThan(10_000);
+  } finally {
+    await protocol.call("settings.set", { ui: { desktop: { popupWait: 2, webPermissions: null } } });
+    protocol.close();
+  }
+}, 60_000);
+
 // spec: UI-1725
 test("a kept page's fullscreen fills its window, and leaves it when the page moves to another window", async () => {
   await focus(0);
@@ -567,7 +636,7 @@ test("a popup kept under a key of its own moves between windows with its opener"
   await until("the opener in the first window", async () => (await where()).window === 0);
   const opener = await keptPage();
   try {
-    await opener.evaluate(`document.getElementById("popup").click()`, true);
+    await userClick(opener, "#popup");
     const popupTarget = await until("the popup page", async () =>
       (await targets()).find((entry) => entry.url.endsWith("/popup")),
     );

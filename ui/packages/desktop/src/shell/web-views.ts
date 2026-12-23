@@ -243,6 +243,20 @@ function shortcutKeys(setup: string): Shortcut[] {
 }
 
 const guests = new Map<number, Guest>();
+/** When each widget page last got a user's input that activates it (a click, a key, a tap), as Chromium counts it. */
+const activations = new Map<number, number>();
+// One per gesture: a press of a button or a key, the end of a touch (not its release, its character, its tap too).
+const ACTIVATING = new Set(["mouseDown", "rawKeyDown", "touchEnd"]);
+/** How long a user's input lets a page open a window, as Chromium's transient activation. */
+const ACTIVATION_MS = 5_000;
+
+/** Whether page `contents` had a user's input just before, which opening this window uses up (UI-696). */
+function gestured(contents: WebContents): boolean {
+  const at = activations.get(contents.id);
+  if (at === undefined || performance.now() - at > ACTIVATION_MS) return false;
+  activations.delete(contents.id);
+  return true;
+}
 const hosts = new Map<number, Host>();
 /** Popups waiting for a placeholder, by token, whichever window of their daemon takes them. */
 const waiting = new Map<string, Native>();
@@ -810,7 +824,13 @@ export class Host {
 
   /** A guest's new window (UI-696, UI-698): the widget's to open, a popup with opener, or in the view itself. */
   open(contents: WebContents, guest: Guest, details: Electron.HandlerDetails): Electron.WindowOpenHandlerResponse {
-    if (details.disposition === "new-window") {
+    // Electron does not say whether a user's gesture asked for it: the page's own recent input does (UI-696). The
+    // input of a cross-origin frame does not show here: its request (its referrer of another origin) is taken as asked.
+    const frame = URL.parse(details.referrer.url)?.origin;
+    const top = URL.parse(contents.getURL())?.origin;
+    const fromFrame = frame !== undefined && frame !== "null" && top !== undefined && frame !== top;
+    const gesture = gestured(contents) || fromFrame;
+    if (details.disposition === "new-window" && gesture) {
       let token = "";
       setImmediate(() => {
         const now = guests.get(contents.id);
@@ -829,8 +849,8 @@ export class Host {
         },
       };
     }
-    // Electron does not say whether a gesture asked for it: links and their middle clicks are taken as asked.
-    if (guest.id) this.report("opened", guest.id, details.url, true);
+    // A link, or a script's window without a user's gesture (no popup then: UI-698): the widget's to open.
+    if (guest.id) this.report("opened", guest.id, details.url, gesture);
     return { action: "deny" };
   }
 
@@ -1540,6 +1560,13 @@ function watchGuest(contents: WebContents, origin: string, host?: Host): void {
     return guest.host.open(contents, guest, details);
   });
   contents.on("before-input-event", (event, input) => guests.get(contents.id)?.host.shortcut(contents, event, input));
+  // The user's input reaching the page, in any of its frames: what lets it open a window as asked (UI-696).
+  contents.on("input-event", (_event, input) => {
+    if (ACTIVATING.has(input.type)) activations.set(contents.id, performance.now());
+  });
+  // A new document starts without the last one's.
+  contents.on("did-navigate", () => activations.delete(contents.id));
+  contents.once("destroyed", () => activations.delete(contents.id));
   if (host !== undefined) {
     host.watchGuestFullscreen(contents);
     return;

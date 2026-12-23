@@ -1,30 +1,38 @@
-# ENV-066, ENV-080: the home-manager module evaluated with stand-ins for the home-manager options it sets (`home.packages`,
-# `systemd.user.services`), so `just package` catches a broken module without home-manager as a flake input. The
-# result is the unit the module asks for, as JSON.
+# ENV-066, ENV-080, ENV-081: the home-manager module evaluated with stand-ins for the home-manager options it reads and
+# sets (`home`, `systemd.user`, `assertions`), so `just package` catches a broken module without home-manager as a flake
+# input. Every system checks the Linux and the macOS unit. The result is the units the module asks for, as JSON.
 {
   lib,
-  pkgs,
   writeText,
   module,
   package,
 }:
 let
-  evaluate =
-    settings: extra:
+  evaluateOn =
+    system: settings: extra:
     (lib.evalModules {
       modules = [
         module
         {
           options = {
-            home.packages = lib.mkOption { type = lib.types.listOf lib.types.package; };
+            assertions = lib.mkOption { type = lib.types.listOf lib.types.anything; };
+            home = {
+              packages = lib.mkOption { type = lib.types.listOf lib.types.package; };
+              homeDirectory = lib.mkOption { default = "/home/me"; };
+              profileDirectory = lib.mkOption { default = "/home/me/.nix-profile"; };
+            };
             xdg = lib.mkOption {
               type = lib.types.attrsOf lib.types.anything;
               default = { };
             };
-            systemd.user.services = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
+            systemd.user = {
+              enable = lib.mkOption { default = lib.hasSuffix "-linux" system; };
+              services = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
+            };
           };
           config = {
-            _module.args.pkgs = pkgs;
+            # All the module reads of it when `package` is given.
+            _module.args.pkgs.stdenv.hostPlatform = lib.systems.elaborate system;
             services.omfp = {
               enable = true;
               inherit package;
@@ -35,6 +43,12 @@ let
         }
       ];
     }).config;
+  evaluate = evaluateOn "x86_64-linux";
+  failures =
+    config: map (failed: failed.message) (lib.filter (check: !check.assertion) config.assertions);
+  macos = evaluateOn "aarch64-darwin" { } { systemd.user.enable = true; };
+  macosWithoutSystemL = evaluateOn "aarch64-darwin" { } { };
+  macosTray = evaluateOn "aarch64-darwin" { tray = true; } { systemd.user.enable = true; };
   headless = (evaluate { } { }).systemd.user.services.omfp;
   xdg =
     (evaluate { } {
@@ -79,6 +93,17 @@ assert tray.Service.OOMPolicy == "continue";
 assert tray.Service.Environment == [ "OMFP_SYSTEMD_SERVICE=1" ];
 assert tray.Unit.PartOf == [ "graphical-session.target" ];
 assert tray.Install.WantedBy == [ "graphical-session.target" ];
+assert failures (evaluate { tray = true; } { }) == [ ];
+assert failures macos == [ ];
+assert
+  macos.systemd.user.services.omfp.Service.Environment == [
+    "OMFP_SYSTEMD_SERVICE=1"
+    "PATH=/home/me/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/home/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  ];
+assert lib.length (failures macosWithoutSystemL) == 1;
+assert lib.hasInfix "SystemL" (lib.head (failures macosWithoutSystemL));
+assert lib.length (failures macosTray) == 1;
+assert lib.hasInfix "services.omfp.tray" (lib.head (failures macosTray));
 writeText "omfp-home-manager-unit.json" (
   builtins.toJSON {
     inherit
@@ -87,5 +112,6 @@ writeText "omfp-home-manager-unit.json" (
       tray
       xdg
       ;
+    macos = macos.systemd.user.services.omfp;
   }
 )

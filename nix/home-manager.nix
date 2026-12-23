@@ -1,6 +1,8 @@
 # ENV-066: the home-manager module (`homeManagerModules.default`): `omfp daemon` as the systemd user service
 # `omfp.service`, with the settings of the unit the packages ship (ENV-067, contrib/systemd/omfp.service). Every new
 # package changes the unit's ExecStart, so home-manager's switch restarts the daemon onto it.
+# ENV-081: on macOS the same unit runs under SystemL, a systemd-compatible user service manager whose home-manager
+# module makes `systemd.user.services` work there; without it home-manager drops the unit silently, so this refuses.
 { self }:
 {
   config,
@@ -13,10 +15,23 @@ let
   # DMN-1410: with home-manager's XDG directories, the daemon keeps its places where the session's omfp looks for them
   # (`omfp desktop`, `omfp call`): the unit's environment would otherwise lack the variables the session sets.
   xdg = config.xdg or { };
+  inherit (pkgs.stdenv.hostPlatform) isDarwin;
+  # SystemL has macOS's bare PATH, not the session's, and the agents' commands inherit the daemon's.
+  darwinPath = lib.concatStringsSep ":" [
+    "${config.home.profileDirectory}/bin"
+    "/nix/var/nix/profiles/default/bin"
+    "${config.home.homeDirectory}/.local/bin"
+    "/opt/homebrew/bin"
+    "/usr/local/bin"
+    "/usr/bin"
+    "/bin"
+    "/usr/sbin"
+    "/sbin"
+  ];
 in
 {
   options.services.omfp = {
-    enable = lib.mkEnableOption "the omfp daemon as a systemd user service";
+    enable = lib.mkEnableOption "the omfp daemon as a systemd user service (on macOS under SystemL)";
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.omfp;
@@ -43,6 +58,20 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = isDarwin -> config.systemd.user.enable;
+        message = ''
+          services.omfp runs the daemon as a systemd user service, and macOS has no systemd: import SystemL's
+          home-manager module (github:cognivore/systeml, homeManagerModules.default), which runs such services there,
+          or install the package alone with home.packages and start the daemon with `omfp desktop`.
+        '';
+      }
+      {
+        assertion = isDarwin -> !cfg.tray;
+        message = "services.omfp.tray is for Linux: macOS has no graphical-session.target to start it. Leave it off.";
+      }
+    ];
     home.packages = [ cfg.package ];
     systemd.user.services.omfp = {
       Unit = {
@@ -68,6 +97,7 @@ in
         Environment = [
           "OMFP_SYSTEMD_SERVICE=1"
         ]
+        ++ lib.optional isDarwin "PATH=${darwinPath}"
         ++ lib.optionals (xdg.enable or false) [
           "XDG_DATA_HOME=${xdg.dataHome}"
           "XDG_CONFIG_HOME=${xdg.configHome}"

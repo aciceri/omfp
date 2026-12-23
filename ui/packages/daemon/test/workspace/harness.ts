@@ -18,6 +18,7 @@ import {
   type Registry,
   type ToolCall,
   type ToolCancel,
+  type ToolCatalog,
   type ToolDecision,
   type ToolRun,
   type ToolUpdate,
@@ -191,6 +192,10 @@ export class Workspace {
 
   jobStop(runId: string): Promise<unknown> {
     return this.running().call(WorkspaceMethods.jobStop, { runId } satisfies JobStop);
+  }
+
+  async toolCatalog(): Promise<ToolCatalog> {
+    return (await this.running().call(WorkspaceMethods.toolCatalog, null)) as ToolCatalog;
   }
 
   toolRun(run: ToolRun): Promise<unknown> {

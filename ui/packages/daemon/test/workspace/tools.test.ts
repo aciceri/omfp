@@ -65,6 +65,31 @@ async function declared(ws: Workspace): Promise<void> {
   await ws.registry.when((registry) => registry.tools.length === 5);
 }
 
+// spec: DMN-1736
+test("tool discovery, schema and activation survive a live edit, including replacing the same body twice", async () => {
+  const ws = workspace();
+  await declared(ws);
+  const { activation, tools } = await ws.toolCatalog();
+  expect(tools.find((t) => t.name === "greet")?.parameters).toHaveProperty("required", ["who"]);
+  const request = { ...run("greet", "first", { who: "Ada" }), activation };
+  expect(await ws.toolRun(request)).toMatchObject({ details: { who: "Ada" } });
+  expect((await rejection(ws.toolRun({ ...request, args: { who: 1 } }))).code).toBe("bad_request");
+  const change =
+    'ctx.agents.tool({name:"greet",description:"new",parameters:{type:"object"},run(){globalThis.called=true;return {content:[]}}})';
+  await ws.eval(change, "rule");
+  const next = await ws.toolCatalog();
+  expect(next.activation).not.toBe(activation);
+  expect((await rejection(ws.toolRun(request))).code).toBe("conflict");
+  await ws.eval(change, "rule");
+  expect((await rejection(ws.toolRun({ ...request, activation: next.activation }))).code).toBe("conflict");
+  await ws.eval("return 1", "rule");
+  expect((await rejection(ws.toolRun(request))).code).toBe("conflict");
+  expect(await ws.eval("return globalThis.called??false")).toMatchObject({ output: "false" });
+  expect(await ws.toolRun({ ...request, activation: (await ws.toolCatalog()).activation })).toMatchObject({
+    details: { who: "Ada" },
+  });
+});
+
 // spec: DMN-1210
 test("the registry lists each tool's declaration, without its code", async () => {
   const ws = workspace();

@@ -227,6 +227,7 @@ export const WorkspaceMethods = {
    * one); its partial results come as `workspace.tool_update` notices before. A run that throws fails the call with
    * its message; a cancelled run fails with `aborted` at once.
    */
+  toolCatalog: "workspace.tool_catalog",
   toolRun: "workspace.tool_run",
   /** `ToolCancel` → `null`: aborts the run's signal; a cancel that comes before its run keeps it from running. */
   toolCancel: "workspace.tool_cancel",
@@ -337,8 +338,15 @@ export interface ToolResult {
   details?: unknown;
 }
 
+/** A coherent view of workspace tools and hooks in one worker generation (DMN-1736). */
+export interface ToolCatalog {
+  readonly activation: string;
+  readonly tools: readonly DeclaredTool[];
+}
+
 /** Params of `workspace.tool_run`; the kernel picks `runId`. */
 export interface ToolRun {
+  readonly activation?: string;
   runId: string;
   name: string;
   threadId: string;

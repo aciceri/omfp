@@ -59,6 +59,8 @@ export function installReload(
   };
 
   k.threads.onEvent((thread, event) => {
+    // Native agents keep their own sessions and discover workspace tools on demand (DMN-1736).
+    if (thread.row.harness) return;
     if (event.kind === "process") {
       const state = event.state.state;
       if (state === "starting") {

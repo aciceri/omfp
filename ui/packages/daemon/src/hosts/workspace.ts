@@ -90,6 +90,10 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.handle(WorkspaceMethods.toolBefore, (params) => decideTool(declarations, params as ToolCall));
   endpoint.handle(WorkspaceMethods.jobRun, (params) => runs.start(params as JobRun));
   endpoint.handle(WorkspaceMethods.jobStop, (params) => runs.stop((params as JobStop).runId));
+  endpoint.handle(WorkspaceMethods.toolCatalog, () => ({
+    activation: declarations.activation,
+    tools: declarations.tools.sorted().map(([, entry]) => entry.value.declared),
+  }));
   endpoint.handle(WorkspaceMethods.toolRun, (params) => tools.run(params as ToolRun));
   endpoint.handle(WorkspaceMethods.toolCancel, (params) => tools.cancel(params as ToolCancel));
   endpoint.handle(WorkspaceMethods.toolReadOnly, (params) => readOnlyCall(declarations, params as ToolCall));

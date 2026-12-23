@@ -55,7 +55,7 @@ import {
 import { currentJobCallSignal } from "./runs.ts";
 import { checkSearchProvider, type SearchProvider, type SearchProviderDefinition } from "./search-providers.ts";
 import { checkSettings, type DeclaredSettings, type SettingsDeclaration } from "./settings.ts";
-import { type AgentTool, type AgentToolDefinition, checkTool } from "./tools.ts";
+import { type AgentToolDefinition, declaredTool } from "./tools.ts";
 import { type AgentUri, type AgentUriDefinition, checkUri } from "./uris.ts";
 import type { VcsProvider } from "./vcs.ts";
 
@@ -374,13 +374,8 @@ export class AgentsService extends DeclaringService {
    * the workspace's tools when their session starts; disposing the declaration aborts its running calls.
    */
   tool<T extends TSchema>(definition: AgentToolDefinition<T>): () => Promise<void> {
-    const declared = checkTool(definition as AgentToolDefinition);
-    const tool: AgentTool = {
-      declared,
-      run: definition.run as AgentTool["run"],
-      readOnly: typeof definition.readOnly === "function" ? (definition.readOnly as AgentTool["readOnly"]) : undefined,
-      runs: new Set(),
-    };
+    const tool = declaredTool(definition);
+    const { declared } = tool;
     const origin = this.origin();
     return this.ctx.effect(() => {
       const remove = this.registrar.declarations.tools.add(declared.name, tool, origin.label);

@@ -145,7 +145,15 @@ export class Stacks<T> {
 export class Declarations {
   /** Every stack tells the host that what it declares changed. */
   private readonly renew = () => this.changed();
-  readonly methods = new Stacks<MethodHandler<never>>(this.renew);
+  #activation: string = crypto.randomUUID();
+  private readonly activate = () => {
+    this.#activation = crypto.randomUUID();
+    this.changed();
+  };
+  get activation() {
+    return this.#activation;
+  }
+  readonly methods = new Stacks<MethodHandler<never>>(this.activate);
   readonly views = new Stacks<ViewSpec>(this.renew);
   readonly widgets = new Stacks<string>(this.renew);
   readonly keys = new Stacks<WorkspaceBinding>(this.renew);
@@ -154,9 +162,9 @@ export class Declarations {
   readonly agents = new Stacks<AgentsContext>(this.renew);
   readonly agentPrompts = new Stacks<string>(this.renew);
   readonly slots = new Stacks<string>(this.renew);
-  readonly toolHooks = new Stacks<ToolHook>(this.renew);
+  readonly toolHooks = new Stacks<ToolHook>(this.activate);
   readonly mcp = new Stacks<Record<string, unknown>>(this.renew);
-  readonly tools = new Stacks<AgentTool>(this.renew);
+  readonly tools = new Stacks<AgentTool>(this.activate);
   readonly searchProviders = new Stacks<SearchProvider>(this.renew);
   readonly uris = new Stacks<AgentUri>(this.renew);
   readonly readers = new Stacks<AgentReader>(this.renew);

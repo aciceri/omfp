@@ -209,6 +209,13 @@
               pkgs.dash
             ]
             ++ config.pre-commit.settings.enabledPackages
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+              # `just test-e2e` with the Mac's own Google Chrome (nixpkgs has no Chromium here), whose major version must
+              # match; without this, a quarantined chromedriver on the user's PATH opens a Gatekeeper dialog. setsid is
+              # util-linux's.
+              pkgs.chromedriver
+              pkgs.util-linux
+            ]
             ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               # Web UI E2E over WebDriver (versions aligned in nixpkgs)
               pkgs.chromium

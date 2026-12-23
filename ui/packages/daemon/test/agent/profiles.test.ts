@@ -1,0 +1,118 @@
+// Profile selection is local to the daemon and to an exact workspace (DMN-1733).
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadProfiles, readBinding, resolveProfile } from "../../src/native/profiles.ts";
+
+function fixture() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-profiles-")));
+  const project = join(root, "project");
+  const home = join(root, "home");
+  const work = join(root, "work");
+  for (const path of [project, home, work]) mkdirSync(path);
+  const a = {
+    id: "Work",
+    account: "business",
+    kind: "claude",
+    sdk: "/local/sdk.mjs",
+    command: ["/local/claude"],
+    home: work,
+    login: "a@example.invalid",
+    workspaces: [project],
+    access: "supervised",
+    tools: "native",
+    slots: 1,
+  };
+  const b = {
+    ...a,
+    id: "Home",
+    account: "personal",
+    home,
+    login: "b@example.invalid",
+    access: "full",
+    tools: "omfp",
+    slots: 2,
+  };
+  return {
+    root,
+    project,
+    a,
+    b,
+    write(profiles: unknown[], version = 1) {
+      writeFileSync(join(root, "harnesses.json"), JSON.stringify({ version, node: "alpha", profiles }));
+    },
+    [Symbol.dispose]() {
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+// spec: DMN-1733
+test("only eligible accounts appear, and the window gets neither launch data nor login", () => {
+  using f = fixture();
+  expect(loadProfiles(f.root, f.project)).toEqual([]);
+  f.write([f.a, f.b]);
+  expect(loadProfiles(f.root, f.a.home)).toEqual([]);
+  const [work, personal] = loadProfiles(f.root, f.project);
+  expect(work?.binding.identity).toEqual({
+    id: "Work",
+    kind: "claude",
+    account: "business",
+    node: "alpha",
+    access: "supervised",
+    tools: "native",
+    checksLogin: true,
+  });
+  if (!work || !personal) throw new Error("Both approved profiles must be selectable");
+  expect(personal.binding.identity.account).toBe("personal");
+  expect(JSON.stringify(work.binding)).not.toContain(f.root);
+  expect(JSON.stringify(work.binding)).not.toContain(f.a.login);
+  expect(Object.isFrozen(work.binding.identity)).toBe(true);
+  expect(Object.isFrozen(work.command)).toBe(true);
+  expect(resolveProfile(f.root, f.project, readBinding(JSON.stringify(work.binding)))).toEqual(work);
+  expect(() => readBinding('{"kind":"pi"}')).toThrow(/binding/);
+});
+
+// spec: DMN-1733
+test("ambiguous grants, shared account homes, unsafe commands and unknown configuration fail closed", () => {
+  using f = fixture();
+  for (const profiles of [
+    [f.a, f.a],
+    [f.a, { ...f.b, home: f.a.home }],
+    [{ ...f.a, command: ["relative"] }],
+    [{ ...f.a, command: ["/x", "ignored"] }],
+    [{ ...f.a, access: "yolo" }],
+    [{ ...f.a, slots: 0 }],
+    [{ ...f.a, root: "*" }],
+    [{ ...f.a, workspaces: [] }],
+    [{ ...f.a, sdk: undefined }],
+  ]) {
+    f.write(profiles);
+    expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+  }
+  f.write([f.a], 2);
+  expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+});
+
+// spec: DMN-1733
+test("a saved thread cannot follow a renamed account, an edited grant or a removed folder", () => {
+  using f = fixture();
+  f.write([f.a, f.b]);
+  const original = loadProfiles(f.root, f.project)[0];
+  if (!original) throw new Error("Work should be eligible");
+  for (const edit of [
+    { login: f.b.login },
+    { account: "other" },
+    { access: "full" },
+    { tools: "omfp" },
+    { home: f.b.home },
+    { command: ["/another"] },
+    { workspaces: [f.a.home] },
+  ]) {
+    f.write([{ ...f.a, ...edit }]);
+    expect(() => resolveProfile(f.root, f.project, original.binding)).toThrow(/original/);
+  }
+  f.write([{ ...f.a, slots: 3 }]);
+  expect(resolveProfile(f.root, f.project, original.binding).slots).toBe(3);
+});

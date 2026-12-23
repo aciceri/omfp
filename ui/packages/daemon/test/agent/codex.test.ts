@@ -10,7 +10,7 @@ import { NativeConversation } from "../../src/native/conversation.ts";
 import { profileEnvironment } from "../../src/native/pipe.ts";
 import { Signals } from "../workspace/harness.ts";
 
-async function setup(full = false, resume?: string, variant = "normal") {
+async function setup(full = false, resume?: string, variant = "normal", login = "approved@example.invalid") {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-thread-")));
   const events: ThreadEvent[] = [];
   const settled = new Signals<boolean>();
@@ -26,6 +26,7 @@ async function setup(full = false, resume?: string, variant = "normal") {
       {
         command: [process.execPath, fileURLToPath(new URL("../fixtures/codex-peer.ts", import.meta.url)), variant],
         cwd: root,
+        login,
         env: profileEnvironment("codex", root),
         access: full ? "full" : "supervised",
       },
@@ -82,6 +83,9 @@ test("Codex keeps the native thread on resume, filters old turns and duplicates,
   } finally {
     await again.close();
   }
+  await expect(setup(true, session.id, "normal", "another@example.invalid")).rejects.toMatchObject({
+    code: "unauthorized",
+  });
   await expect(setup(true, session.id, "wrong")).rejects.toMatchObject({ code: "conflict" });
   await expect(setup(true, undefined, "downgrade")).rejects.toMatchObject({ code: "unsupported" });
 });

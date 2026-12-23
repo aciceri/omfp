@@ -7,13 +7,14 @@ import { isObject, type ThreadEvent } from "@omfp/core";
 import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Session, Turn } from "./conversation.ts";
-import type { NativeOptions } from "./pipe.ts";
+import { admission, type NativeOptions } from "./pipe.ts";
 import { lost } from "./requests.ts";
 
 type Message = Parameters<Session["run"]>[0];
 type Publish = (event: ThreadEvent) => void;
 
 interface Query {
+  accountInfo?(): Promise<unknown>;
   initializationResult(): Promise<unknown>;
   setPermissionMode(mode: string): Promise<void>;
   interrupt(): Promise<unknown>;
@@ -196,6 +197,7 @@ export async function openClaude(
   const prompts = new Prompts(id);
   let active: Turn | undefined;
   let query: Query;
+  const check = admission(options, async () => query.accountInfo?.());
   let candidate: unknown;
   try {
     const sdk: unknown = await import(pathToFileURL(options.sdk).href);
@@ -222,9 +224,11 @@ export async function openClaude(
     if (!isObject(init) || !Array.isArray(init.commands)) throw lost("SDK initialization");
     // Ask the installed CLI to apply this mode before releasing any input.
     await query.setPermissionMode(mode);
-  } catch {
+    await check();
+  } catch (error) {
     prompts.put();
     if (isQuery(candidate)) candidate.close();
+    if (error instanceof RpcFailure && (error.code === "unauthorized" || error.code === "conflict")) throw error;
     throw new RpcFailure(
       "unsupported",
       "Claude Code could not prepare this session and its access mode. No prompt was sent. Check the installed Agent SDK, CLI and profile settings.",
@@ -241,6 +245,7 @@ export async function openClaude(
       questions.answer(request);
     },
     async run(message: Message, turn: Turn) {
+      await check(turn.signal);
       const uuid = crypto.randomUUID();
       const interrupted = Promise.withResolvers<never>();
       let deadline: Timer | undefined;

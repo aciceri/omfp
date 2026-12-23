@@ -35,6 +35,9 @@ for await (const line of console) {
     case "initialized":
       initialized = true;
       break;
+    case "account/read":
+      result({ account: { type: "chatgpt", email: "approved@example.invalid" } });
+      break;
     case "thread/resume":
     case "thread/start": {
       if (!initialized || (frame.method === "thread/resume" && params.threadId !== id))

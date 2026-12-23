@@ -45,6 +45,7 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
     }
   }
   return Object.assign(events(), {
+    accountInfo: async () => ({ email: "approved@example.invalid" }),
     initializationResult: async () => ({ commands: [], models: [] }),
     setPermissionMode: async (mode: string) => {
       if (

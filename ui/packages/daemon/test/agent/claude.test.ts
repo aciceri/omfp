@@ -6,7 +6,7 @@ import { openClaude } from "../../src/native/claude.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
 import { Signals } from "../workspace/harness.ts";
 
-async function setup(access: "full" | "supervised", resume?: string, model = "ok") {
+async function setup(access: "full" | "supervised", resume?: string, model = "ok", login = "approved@example.invalid") {
   const events: ThreadEvent[] = [];
   const settled = new Signals<boolean>();
   const pending = new Signals<string>();
@@ -24,6 +24,7 @@ async function setup(access: "full" | "supervised", resume?: string, model = "ok
       env: {},
       access,
       model,
+      login,
     },
     resume,
     emit,
@@ -53,6 +54,9 @@ test("the Agent SDK starts and resumes a native UUID and cancels an active turn 
   } finally {
     await later.session.close();
   }
+  await expect(setup("supervised", undefined, "ok", "another@example.invalid")).rejects.toMatchObject({
+    code: "unauthorized",
+  });
   await expect(setup("full", undefined, "managed")).rejects.toMatchObject({ code: "unsupported" });
 });
 

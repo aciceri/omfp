@@ -15,6 +15,33 @@ export interface Invocation {
 export interface NativeOptions extends Invocation {
   readonly access: "supervised" | "full";
   readonly model?: string;
+  readonly login?: string;
+  readonly authorize?: () => void;
+}
+
+/** A local label selects a profile. Only the installed agent can report its active sign-in (DMN-1733). */
+export function admission(options: NativeOptions, account: () => Promise<unknown>) {
+  return async (signal?: AbortSignal) => {
+    if (options.login !== undefined) {
+      let active: unknown;
+      try {
+        active = await account();
+      } catch {
+        active = undefined;
+      }
+      if (!isObject(active) || active.email !== options.login)
+        throw new RpcFailure(
+          "unauthorized",
+          "The native agent could not confirm the configured sign-in. No prompt was sent. Sign in with the expected account in this profile.",
+        );
+    }
+    if (signal?.aborted)
+      throw new RpcFailure(
+        "conflict",
+        "The turn stopped before dispatch. Nothing was sent. Send a new message when ready.",
+      );
+    options.authorize?.();
+  };
 }
 
 /** Explicitly select a CLI home. Ambient provider keys, tokens and daemon settings never select an account. */

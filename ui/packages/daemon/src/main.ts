@@ -12,7 +12,7 @@
  * Its default places (`places.ts`, DMN-1410): data `$XDG_DATA_HOME/omfp` (else `~/.local/share/omfp`), workspaces
  * root `~/.omfp` (every visible directory in it is a workspace, plus each `--workspace`; created if missing), config
  * folder `$XDG_CONFIG_HOME/omfp` (else `~/.config/omfp`: `theme.css`, and the user init file `init.ts` unless
- * `--user-init` names another: the settings are declared there with `ctx.settings`, no other config file is read; on
+ * `--user-init` names another: the settings are declared there with `ctx.settings`, native profiles are read separately from `harnesses.json`; on
  * the first run, when it is missing and `--user-init` names none, the starter `init.ts` loading the default flavor and
  * the browser plugin is written there, `kernel/starter.ts`), listening on `127.0.0.1:7420`. The token is `--token`, else the one kept in
  * `<data>/token` (made on the first start), so the UI's URL stays the same across restarts.

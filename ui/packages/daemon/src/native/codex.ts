@@ -6,7 +6,7 @@ import { isObject, type ThreadEvent } from "@omfp/core";
 import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Session, Turn } from "./conversation.ts";
-import type { NativeOptions } from "./pipe.ts";
+import { admission, type NativeOptions } from "./pipe.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
 
 type Message = Parameters<Session["run"]>[0];
@@ -222,6 +222,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     },
   );
   void rpc.closed.then(() => active?.end("lost"));
+  const check = admission(options, async () => (await rpc.ask("account/read", { refreshToken: false })).account);
   const full = options.access === "full";
   const policy = full ? "never" : "on-request";
   let id: string;
@@ -231,6 +232,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       capabilities: { experimentalApi: false, requestAttestation: false },
     });
     rpc.send({ method: "initialized" });
+    await check();
     const info = await rpc.ask(resume ? "thread/resume" : "thread/start", {
       ...(resume ? { threadId: resume, excludeTurns: true } : {}),
       cwd: options.cwd,
@@ -271,6 +273,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     id,
     close: rpc.close,
     async run(input: Message, turn: Turn) {
+      await check(turn.signal);
       const running = new Running(rpc, id, full, turn, publish);
       active = running;
       const interrupt = () => running.interrupt();
@@ -303,6 +306,9 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     async steer(input: Message) {
       const expectedTurnId = active?.id;
       if (!expectedTurnId) throw new RpcFailure("conflict", "No active Codex turn. Send the message as a new prompt.");
+      await check();
+      if (active?.id !== expectedTurnId)
+        throw new RpcFailure("conflict", "The Codex turn ended before steering. Send a new prompt.");
       const result = await rpc.ask("turn/steer", { threadId: id, input: inputs(input), expectedTurnId });
       if (result.turnId !== expectedTurnId) throw lost("steer");
     },

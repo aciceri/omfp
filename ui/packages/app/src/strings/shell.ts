@@ -1,5 +1,7 @@
 /** Texts of the frame and the shell widgets (threads, header, workspace, dialogs, command line). */
 
+import type { HarnessIdentity } from "@omfp/protocol";
+
 /** What a command of a scope says where it does not run (UI-352, UI-407). */
 const scopedCommand = (name: string, scope: string) => `${name} runs only with the focus in the ${scope} scope`;
 
@@ -138,6 +140,24 @@ export const shell = {
     cancel: "Cancel",
     model: "Model",
     modelPlaceholder: "Model…",
+    profile: "Harness and account",
+    pi: "Pi",
+    profileName: (p: HarnessIdentity) =>
+      [
+        p.id,
+        p.kind === "claude" ? "Claude Code" : "Codex",
+        p.account,
+        p.node,
+        p.access === "full" ? "Full YOLO" : "Supervised",
+      ].join(" · "),
+    profileInfo: (p: HarnessIdentity) =>
+      [
+        p.tools === "omfp" ? "OMFP tools" : "Native tools only",
+        p.checksLogin ? "Login check required" : "Login unchecked",
+        p.access === "full" ? "Unattended access as the local user" : "Harness permissions",
+      ].join(" · "),
+    staleProfile: "Unavailable. Choose a current profile.",
+    profileError: "Cannot read the harness list. Refresh the profiles before choosing an account.",
     searchModels: "Search models",
     thinking: "Thinking level",
     thinkingPlaceholder: "Thinking…",

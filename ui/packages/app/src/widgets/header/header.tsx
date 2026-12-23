@@ -8,7 +8,8 @@
  * model is not among the usable ones, it says so and offers them and Log in; only a pick changes it (UI-751).
  */
 
-import type { ThreadSummary } from "@omfp/protocol";
+import { decode } from "@omfp/core";
+import { HarnessCatalog, type HarnessIdentity, type ThreadSummary } from "@omfp/protocol";
 import {
   Button,
   ChatHeader,
@@ -105,8 +106,8 @@ export function HeaderWidget(_props: WidgetProps): ReactNode {
 }
 
 function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
-  const [details] = useThreadDetails(undefined, undefined);
   const [, setDraft] = useWindowState(DRAFT_THREAD);
+  const supported = useSnapshot((s) => s.methods?.has("harnesses.list") === true && s.methods.has("harnesses.create"));
   // The thread is created with the model chosen so far: no change while `threads.create` is on its way (UI-023).
   const [creating] = useWindowState(DRAFT_CREATING);
   return (
@@ -114,18 +115,109 @@ function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
       <ChatTitle data-testid="thread-title" placeholder>
         {strings.shell.untitled}
       </ChatTitle>
-      <ModelPicker
-        model={draft.model}
-        models={details.models.map(modelOption)}
-        noModels={details.modelsLoaded && details.models.length === 0}
-        disabled={creating}
-        onSelectionChange={(key) => {
-          if (key !== null) {
-            setDraft((current) => (current === undefined ? current : { ...current, model: String(key) }));
+      {(supported || draft.harness) && (
+        <ProfilePicker key={draft.workspaceId} draft={draft} creating={creating} supported={supported} />
+      )}
+      {draft.harness === undefined && (
+        <DraftModel
+          model={draft.model}
+          creating={creating}
+          select={(model) =>
+            setDraft((current) => (current && !current.harness ? { workspaceId: current.workspaceId, model } : current))
           }
-        }}
-      />
+        />
+      )}
     </ChatHeader>
+  );
+}
+
+function DraftModel({
+  model,
+  creating,
+  select,
+}: {
+  model: string | undefined;
+  creating: boolean;
+  select: (model: string) => void;
+}) {
+  const [details] = useThreadDetails(undefined, undefined);
+  return (
+    <ModelPicker
+      model={model}
+      models={details.models.map(modelOption)}
+      noModels={details.modelsLoaded && details.models.length === 0}
+      disabled={creating}
+      onSelectionChange={(key) => {
+        if (key !== null) select(String(key));
+      }}
+    />
+  );
+}
+
+function ProfilePicker({ draft, creating, supported }: { draft: DraftThread; creating: boolean; supported: boolean }) {
+  const [, setDraft] = useWindowState(DRAFT_THREAD);
+  const { workspaceId, harness } = draft;
+  const { data, error, refresh } = useCall("harnesses.list", supported ? { workspaceId } : null);
+  const catalog = decode.decodeOrUndefined(HarnessCatalog, data);
+  const profiles = catalog?.profiles ?? [];
+  const stale = harness !== undefined && !profiles.some((p) => p.offer === harness.offer);
+  const failed = error !== undefined || (data !== undefined && !catalog);
+  if (!profiles.length && !harness && !failed) return null;
+  return (
+    <Select
+      label={text.profile}
+      hideLabel
+      data-testid="harness-select"
+      className="omfp-thread-header__profile"
+      isDisabled={creating}
+      items={[
+        { id: "pi", label: text.pi, ...(failed && { meta: text.profileError }) },
+        ...(stale
+          ? [
+              {
+                id: harness.offer,
+                label: text.profileName(harness.identity),
+                meta: text.staleProfile,
+                isDisabled: true,
+              },
+            ]
+          : []),
+        ...profiles.map((p) => ({
+          id: p.offer,
+          label: text.profileName(p.identity),
+          meta: text.profileInfo(p.identity),
+        })),
+      ]}
+      selectedKey={harness?.offer ?? "pi"}
+      onOpenChange={(open) => {
+        if (open && supported) refresh();
+      }}
+      onSelectionChange={(key) => {
+        const selected = profiles.find((profile) => profile.offer === key);
+        if (key !== "pi" && !selected) return;
+        setDraft((current) =>
+          current?.workspaceId !== workspaceId
+            ? current
+            : selected
+              ? { workspaceId, harness: selected }
+              : { workspaceId },
+        );
+      }}
+    />
+  );
+}
+
+function ProfileChip({ profile }: { profile: HarnessIdentity }) {
+  const name = text.profileName(profile);
+  return (
+    <Chip
+      className="omfp-thread-header__profile"
+      data-testid="harness-account"
+      {...(profile.access === "full" && { tone: "warning" as const })}
+      title={`${name} · ${text.profileInfo(profile)}`}
+    >
+      {name}
+    </Chip>
   );
 }
 
@@ -146,7 +238,7 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
       <HeaderState status={view.status} failure={view.failure} />
       {/* Only while background work runs: the one way to it now that the default view has no Background tab. */}
       <BackgroundBadge threadId={summary.id} />
-      <ApprovalsChip view={view} />
+      {summary.harness ? <ProfileChip profile={summary.harness} /> : <ApprovalsChip view={view} />}
       <ToolsChip summary={summary} />
       <ModelSelect
         threadId={summary.id}
@@ -315,7 +407,11 @@ function More({
             <ThinkingSelect threadId={threadId} view={view} onChanged={onChanged} />
             {/* Where the popover stands in for the header (a phone's mode line), it shows the approval mode and the
                 tools mark too (UI-1241). */}
-            {model !== undefined && <ApprovalsChip view={view} />}
+            {summary.harness ? (
+              <ProfileChip profile={summary.harness} />
+            ) : (
+              model !== undefined && <ApprovalsChip view={view} />
+            )}
             {model !== undefined && <ToolsChip summary={summary} />}
             <Chips summary={summary} onDone={close} />
             <div className="omfp-thread-header__actions">

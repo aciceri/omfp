@@ -327,7 +327,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.approvals,
     description: titles.approvalsDescription,
     aliases: ["approvals"],
-    enabled: live,
+    enabled: () => live() && summary()?.harness === undefined,
     args: (before) => (before.length === 0 ? [...APPROVAL_MODES] : []),
     run: ([mode] = []) =>
       onSelected(async (threadId) => {

@@ -301,7 +301,12 @@ function openDraft(host: OmfpHost, workspaceId: string): void {
     window.set(VIEW_CHOICES, dropDraftView);
   }
   // A new object each time: the draft's composer takes the focus again.
-  window.set(DRAFT_THREAD, { ...current, workspaceId });
+  window.set(
+    DRAFT_THREAD,
+    current?.harness !== undefined && current.workspaceId !== workspaceId
+      ? { workspaceId }
+      : { ...current, workspaceId },
+  );
   window.set(SELECTED_THREAD, undefined);
 }
 
@@ -332,12 +337,23 @@ async function createFromDraft(
   }
   window.set(DRAFT_CREATING, true);
   try {
-    const thread = await client.call("threads.create", {
-      workspace: { id: draft.workspaceId },
+    const input = {
       ...(prompt === "" ? {} : { prompt }),
       ...(images.length === 0 ? {} : { images: [...images] }),
-      ...(draft.model === undefined ? {} : { model: draft.model }),
-    });
+    };
+    const thread =
+      draft.harness === undefined
+        ? await client.call("threads.create", {
+            workspace: { id: draft.workspaceId },
+            ...input,
+            ...(draft.model === undefined ? {} : { model: draft.model }),
+          })
+        : await client.call("harnesses.create", {
+            workspaceId: draft.workspaceId,
+            offer: draft.harness.offer,
+            access: draft.harness.identity.access,
+            ...input,
+          });
     created?.(thread.id);
     // The thread keeps the tabs its draft selected (UI-372) and the view chosen on it (UI-367).
     window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, thread.id));

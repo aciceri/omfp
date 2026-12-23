@@ -48,6 +48,62 @@ function setup() {
 }
 
 describe("draft thread", () => {
+  // spec: UI-1731, PRT-639
+  test("a native draft selects one account and sends no Pi model or fallback on a stale offer", async () => {
+    const { client, host, user } = setup();
+    const identity = {
+      id: "Work",
+      kind: "claude",
+      node: "laptop",
+      account: "office",
+      access: "full",
+      tools: "native",
+      checksLogin: true,
+    } as const;
+    const offer = "a".repeat(64);
+    act(() => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
+    const label = await screen.findByTestId("harness-select");
+    await user.click(within(label).getByRole("button"));
+    await user.click(await screen.findByRole("option", { name: /Work.*office.*laptop.*Full YOLO/i }));
+    expect(screen.queryByTestId("model-select")).toBeNull();
+    expect(host.window.get(DRAFT_THREAD)?.harness?.identity).toEqual(identity);
+    await user.type(screen.getByTestId("composer-input"), "work prompt{Enter}");
+    expect(client.callsTo("harnesses.create").map((c) => c.params)).toEqual([
+      { workspaceId: "w1", offer, access: "full", prompt: "work prompt" },
+    ]);
+    act(() => client.callsTo("harnesses.create")[0]?.reject(new Error("This offer expired.")));
+    await waitFor(() => expect(host.window.get(ERRORS).length).toBeGreaterThan(0));
+    expect(host.window.get(DRAFT_MESSAGE).text).toBe("work prompt");
+    expect(host.window.get(DRAFT_THREAD)?.harness?.offer).toBe(offer);
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+  });
+
+  // spec: UI-1731
+  test("a saved thread shows the node, account, agent and access without Pi controls", async () => {
+    const { client, host, flush } = setup();
+    const identity = {
+      id: "Desk",
+      kind: "codex" as const,
+      node: "mac",
+      account: "home",
+      access: "supervised" as const,
+      tools: "omfp" as const,
+      checksLogin: false,
+    };
+    act(() => {
+      client.index({
+        workspaces: [workspace("w1", [])],
+        threads: [{ ...thread("t1", "title", "w1"), harness: identity, agentMethods: [] }],
+      });
+      flush();
+      host.window.set(SELECTED_THREAD, "t1");
+    });
+    const chip = await screen.findByTestId("harness-account");
+    expect(chip.textContent).toMatch(/Desk.*Codex.*home.*mac.*Supervised/);
+    expect(chip.title).toContain("unchecked");
+    expect(screen.queryByTestId("model-select")).toBeNull();
+    expect(client.callsTo("thread.models")).toHaveLength(0);
+  });
   // spec: UI-023, UI-030
   test("it shows an empty conversation, a placeholder title with the model beside it, and a focused composer", async () => {
     setup();

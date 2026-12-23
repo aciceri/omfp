@@ -656,6 +656,24 @@
     flex: none;
   }
 
+  .omfp-threads__account {
+    display: inline-block;
+    max-inline-size: 8em;
+    margin-inline-end: 0.5em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+    vertical-align: bottom;
+  }
+
+  .omfp-thread-header__profile {
+    max-inline-size: min(45vw, 37rem);
+    min-inline-size: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
   /* The model's brain button (UI-030) stands at the title row's end, before `⋯`. */
   .omfp-chat-header__top > .omfp-thread-header__model {
     flex: none;

@@ -152,6 +152,36 @@ test("calls in flight fail with host_restarted when another call restarts the ho
   expect((await rejection(waiting)).code).toBe(HOST_RESTARTED);
 });
 
+// spec: DMN-1715
+test("a message of a host the kernel cannot handle fails that host with the reason, and the kernel goes on", async () => {
+  const starts = new Signals<unknown>();
+  const exits = new Signals<Exit>();
+  const host = new Host(spec(), {
+    attach: (endpoint) =>
+      endpoint.onNotice("declared", () => {
+        throw new Error("no list of methods");
+      }),
+    started: (value) => starts.push(value),
+    exited: (exit, willRestart) => exits.push({ exit, willRestart }),
+  });
+  hosts.push(host);
+  await host.start();
+  await starts.next();
+  // A notice whose handler throws, then a frame that is none: each ends the host that sent it and nothing else.
+  for (const [message, reason] of [
+    [{ rpc: "notice", name: "declared", payload: {} }, "no list of methods"],
+    [{ rpc: "result", id: 1, ok: false }, 'malformed "result" frame'],
+  ] as const) {
+    // The call that made the host post it was still in flight: it ends with its host.
+    expect((await rejection(host.call("post", message))).code).toBe(HOST_RESTARTED);
+    const { exit, willRestart } = await exits.next();
+    expect([exit.reason, willRestart]).toEqual(["error", true]);
+    expect(exit.message).toContain(reason);
+    await starts.next();
+    expect(await host.call("echo", "after")).toBe("after");
+  }
+});
+
 test("a host that keeps failing is left failed", async () => {
   const { host, starts, exits } = supervised({ maxRestarts: 1 });
   await host.start();

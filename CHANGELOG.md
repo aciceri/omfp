@@ -40,6 +40,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- One workspace can no longer stop the whole daemon: a widget declared at a path the daemon may not look at, or any
+  message of a host the daemon cannot take, now fails at most that workspace's or thread's host, which restarts.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up

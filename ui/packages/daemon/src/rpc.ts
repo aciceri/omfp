@@ -10,6 +10,7 @@
  * heartbeat (`ping`) and `telemetry.flush` are never traced.
  */
 
+import { isObject } from "@omfp/core";
 import { type Context, context, propagation, ROOT_CONTEXT, SpanKind, trace } from "@opentelemetry/api";
 import { endSpan, failureOf, tracer } from "./telemetry/signals.ts";
 
@@ -134,25 +135,30 @@ export class Endpoint {
     this.port.postMessage(carried === undefined ? frame : { ...frame, trace: carried });
   }
 
-  /** Feeds one message of the port; returns `false` when it is no frame of this protocol. */
+  /**
+   * Feeds one message of the port; returns `false` when it is no frame of this protocol. A frame lacking what its kind
+   * carries, or a notice its handler cannot take, throws before any call is settled (DMN-1715): whoever feeds the
+   * port decides what that costs the sender.
+   */
   receive(message: unknown): boolean {
-    if (!isFrame(message)) return false;
-    switch (message.rpc) {
+    const frame = parseFrame(message);
+    if (frame === undefined) return false;
+    switch (frame.rpc) {
       case "call":
-        void this.answer(message.id, message.method, message.params, message.trace);
+        void this.answer(frame.id, frame.method, frame.params, frame.trace);
         return true;
       case "result": {
-        const pending = this.pending.get(message.id);
+        const pending = this.pending.get(frame.id);
         if (!pending) return true;
-        this.pending.delete(message.id);
+        this.pending.delete(frame.id);
         clearTimeout(pending.timer);
-        if (message.ok) pending.resolve(message.value);
-        else pending.reject(new RpcFailure(message.error.code, message.error.message, message.error.details));
+        if (frame.ok) pending.resolve(frame.value);
+        else pending.reject(new RpcFailure(frame.error.code, frame.error.message, frame.error.details));
         return true;
       }
       case "notice": {
-        const handler = this.notices.get(message.name);
-        if (handler !== undefined) context.with(extracted(message.trace), () => handler(message.payload));
+        const handler = this.notices.get(frame.name);
+        if (handler !== undefined) context.with(extracted(frame.trace), () => handler(frame.payload));
         return true;
       }
     }
@@ -235,6 +241,31 @@ export function toRpcError(error: unknown): RpcError {
   return { code: "internal", message: String(error) };
 }
 
-function isFrame(message: unknown): message is RpcFrame {
-  return typeof message === "object" && message !== null && "rpc" in message;
+/** The frame `message` is, its fields taken one by one; `undefined` when it is no frame of this protocol. */
+function parseFrame(message: unknown): RpcFrame | undefined {
+  if (!isObject(message) || !("rpc" in message)) return undefined;
+  const { rpc, id, method, params, ok, value, error, name, payload } = message;
+  const trace = isObject(message.trace) ? { trace: strings(message.trace) } : {};
+  if (rpc === "call" && typeof id === "number" && typeof method === "string")
+    return { rpc, id, method, params, ...trace };
+  if (rpc === "notice" && typeof name === "string") return { rpc, name, payload, ...trace };
+  if (rpc === "result" && typeof id === "number" && ok === true) return { rpc, id, ok, value };
+  if (rpc === "result" && typeof id === "number" && ok === false && isObject(error)) {
+    const { code, message: text, details } = error;
+    if (typeof code === "string" && typeof text === "string") {
+      return { rpc, id, ok, error: details === undefined ? { code, message: text } : { code, message: text, details } };
+    }
+  }
+  throw new RpcFailure(
+    "bad_request",
+    `malformed "${String(rpc)}" frame of a host port: a call carries a numeric id and a method, a result a numeric id ` +
+      `and, failed, its error's code and message, a notice a name; this one carries ${Object.keys(message).join(", ")}`,
+  );
+}
+
+/** The entries of `record` that are strings. */
+function strings(record: Record<string, unknown>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(record).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  );
 }

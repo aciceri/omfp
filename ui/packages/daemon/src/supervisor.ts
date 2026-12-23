@@ -232,7 +232,14 @@ export class Host {
     worker.addEventListener("message", (event) => {
       const frame: unknown = event.data;
       const drained = isObject(frame) && frame.rpc === "notice" && frame.name === DRAINED;
-      if (worker === this.worker || drained) endpoint.receive(frame);
+      if (worker !== this.worker && !drained) return;
+      try {
+        endpoint.receive(frame);
+      } catch (error) {
+        // What a host sends is the host's own: a message the kernel cannot take ends that host, never the kernel.
+        if (generation !== this.generation) return;
+        this.fail({ reason: "error", message: `its message was refused: ${failureOf(error).message}` });
+      }
     });
     worker.addEventListener("error", (event) => {
       event.preventDefault();

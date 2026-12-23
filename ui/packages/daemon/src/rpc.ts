@@ -88,6 +88,11 @@ export class Endpoint {
 
   constructor(private readonly port: Port) {}
 
+  /** Whether this endpoint installed a handler before announcing readiness. */
+  handles(method: string): boolean {
+    return this.handlers.has(method);
+  }
+
   /** Answers the other side's calls of `method`. */
   handle(method: string, handler: Handler): void {
     this.handlers.set(method, handler);

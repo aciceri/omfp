@@ -21,7 +21,8 @@ import { join } from "node:path";
 import { emptyThreadState, isObject, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
 import { Conversation } from "../agent/conversation.ts";
-import { Operations, Voice } from "../agent/operations.ts";
+import { complete, offered } from "../agent/offer.ts";
+import { Operations } from "../agent/operations.ts";
 import { asking } from "../capability.ts";
 import {
   type EvalParams,
@@ -54,6 +55,15 @@ export interface ThreadWatch {
 
 /** Events of a thread kept for replay. */
 const THREAD_CAPACITY = 4096;
+
+// These replies and notices belong to a live agent. Never wake a replacement to accept them.
+const liveOnly = new Set([
+  Operations.recordVoiceLog.name,
+  Operations.ended.name,
+  Operations.notice.name,
+  Operations.cardAnswer.name,
+  Conversation.answer.name,
+]);
 
 export { LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
 
@@ -93,6 +103,10 @@ export class ThreadRuntime {
   /** The images of the topic, which its events carry by reference (DMN-1697). */
   readonly #images: ThreadImages;
   #host: Host | undefined;
+  #offer = complete;
+  offers(key: keyof typeof Operations): boolean {
+    return this.#offer.has(key);
+  }
   /** What the summary showed of the state at the last `changed`. */
   #shown: Shown;
   #hydration: Promise<void> | undefined;
@@ -262,6 +276,7 @@ export class ThreadRuntime {
     const { process, settled, attention } = this.#stateShown();
     return {
       id: this.id,
+      ...(this.#offer === complete ? {} : { agentMethods: this.#offer.methods }),
       title: this.row.title,
       titleSource: this.row.titleSource,
       workspaceId: this.row.workspaceId,
@@ -346,12 +361,11 @@ export class ThreadRuntime {
   /** The conversation with the thread's agent (`agent/conversation.ts`), its host started first when needed. */
   readonly conversation = asking(Conversation, (name, asked, deadlineMs) => this.call(name, asked, deadlineMs));
 
-  readonly agent = asking(Operations, (name, value, deadline) =>
-    name === Voice.recordVoiceLog.name ? this.callRunning(name, value, deadline) : this.call(name, value, deadline),
-  );
+  readonly agent = asking(Operations, (name, value, deadline) => this.call(name, value, deadline));
 
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    if (liveOnly.has(method)) return this.callRunning(method, params, deadlineMs);
     return this.#callHost(await this.start(), method, params, deadlineMs);
   }
 
@@ -363,6 +377,12 @@ export class ThreadRuntime {
   }
 
   async #callHost(host: Host, method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    if (host !== this.#host || host.state !== "running")
+      throw new RpcFailure(
+        "conflict",
+        "The thread stopped before dispatch. Nothing changed. Start the thread and try again.",
+      );
+    this.#offer.require(method);
     this.#calls++;
     this.#used();
     try {
@@ -460,6 +480,9 @@ export class ThreadRuntime {
             const { method, params: callParams } = params as KernelCall;
             return this.context.callKernel(this, method, callParams);
           });
+        },
+        accept: (value) => {
+          this.#offer = offered(value);
         },
         started: () => {
           // A new process: positions of the previous one cannot be resumed.

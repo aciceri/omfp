@@ -126,6 +126,7 @@ export const WIRE_NAMES: Readonly<
       "thread_failed",
       "internal",
       "omp_error",
+      "unsupported",
     ],
   },
 };

@@ -232,7 +232,7 @@ export class JobNotices {
     if (lines.length === 0 && !slow) return;
     const thread = job.startedBy === undefined ? undefined : this.k.threads.get(job.startedBy);
     // A thread whose host does not run is not started for a line: its agent reads the job when it asks.
-    if (thread === undefined || thread.hostState !== "running") return;
+    if (thread === undefined || thread.hostState !== "running" || !thread.offers("notice")) return;
     const notice: BackgroundNotice = {
       jobId: job.id,
       ...(job.name === undefined ? {} : { name: job.name }),

@@ -553,6 +553,7 @@ export const ERROR_CODES = [
   // The agent side refused or failed (the name is the omp era's, kept on the wire): pi refused a prompt or a model
   // change, a login failed, a plugin's call failed (the live voice).
   "omp_error",
+  "unsupported",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -706,6 +707,8 @@ export type ForkParams = {
 
 /** `system.hello`: first frame of every connection (PRT-001). */
 export type HelloParams = {
+  /** Accept the per-agent unsupported error (PRT-638). */
+  agentVersion?: 1;
   /** Accept image URLs instead of inline data in thread topics (DMN-1697). */
   imageUrls?: boolean;
   /** Client name, recorded as provenance, e.g. `omfp/web`. */
@@ -1829,6 +1832,8 @@ export type ThreadSession = {
 
 /** What the thread list shows about a thread. */
 export type ThreadSummary = {
+  /** Optional agent operations this thread offers. Absent for legacy peers (PRT-638). */
+  agentMethods?: readonly string[];
   /**
    * The background jobs the thread's agent started that run, then the newest of those that ended, at most 3, in the
    * order they started (PRT-354); absent when there is none.

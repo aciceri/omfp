@@ -14,6 +14,7 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ThreadEvent } from "@omfp/core";
 import { Conversation, type Said, type Taken } from "../agent/conversation.ts";
+import { readyWithOperations } from "../agent/offer.ts";
 import { Voice } from "../agent/operations.ts";
 import { serve } from "../capability.ts";
 import {
@@ -109,7 +110,7 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
     await session.modelRuntime.dispose();
     telemetry.interrupt();
   });
-  return ready;
+  return readyWithOperations(endpoint, ready);
 });
 
 /** How pi takes up a message meant for a turn that runs: its steering queue, or its follow-ups. */

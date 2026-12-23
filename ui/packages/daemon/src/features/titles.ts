@@ -122,7 +122,8 @@ export function titledThreads(k: KernelContext): string[] {
  */
 export function considerTitle(k: KernelContext, thread: ThreadRuntime, message: string, unnamed: boolean): void {
   const threads = policies.get(k);
-  if (threads === undefined || message.trim() === "" || thread.row.titleSource === "set") return;
+  if (!thread.offers("title") || threads === undefined || message.trim() === "" || thread.row.titleSource === "set")
+    return;
   let policy = threads.get(thread.id);
   if (policy === undefined) {
     policy = new RollingTitle();

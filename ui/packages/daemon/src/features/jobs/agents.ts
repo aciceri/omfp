@@ -104,7 +104,7 @@ export function followAgentJobs(
     pending.delete(job.id);
     const thread = job.startedBy === undefined ? undefined : k.threads.get(job.startedBy);
     // A thread whose host does not run is not started for it: its agent reads the job when it asks.
-    const told = thread !== undefined && thread.hostState === "running";
+    const told = thread !== undefined && thread.hostState === "running" && thread.offers("ended");
     // Unread before its tool run's update: whoever that update wakes sees the end on its way.
     if (told) unread.set(thread.id, (unread.get(thread.id) ?? new Set()).add(job.id));
     update(job);

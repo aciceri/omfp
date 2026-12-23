@@ -24,6 +24,7 @@
 
 import type { PiEvent, ThreadEvent } from "@omfp/core";
 import { Conversation, type Said } from "../../src/agent/conversation.ts";
+import { readyWithOperations } from "../../src/agent/offer.ts";
 import { Voice } from "../../src/agent/operations.ts";
 import { serve } from "../../src/capability.ts";
 import {
@@ -62,7 +63,11 @@ const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadRea
     const history = await sessionHistory(init.sessionDir);
     if (history !== undefined) {
       endpoint.notify(ThreadNotices.event, history);
-      return { sessionId: history.session.session_id, sessionFile: history.session.session_file ?? "", resumed: true };
+      return readyWithOperations(endpoint, {
+        sessionId: history.session.session_id,
+        sessionFile: history.session.session_file ?? "",
+        resumed: true,
+      });
     }
   }
   const ready: ThreadReady = {
@@ -76,7 +81,7 @@ const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadRea
     messages: [],
   };
   endpoint.notify(ThreadNotices.event, history);
-  return ready;
+  return readyWithOperations(endpoint, ready);
 });
 
 function pi(event: PiEvent): void {

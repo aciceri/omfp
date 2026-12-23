@@ -75,6 +75,20 @@ function hasId(value: unknown): boolean {
   return isObject(value) && typeof value.id === "string";
 }
 
+function hasThread(value: unknown): boolean {
+  if (!isObject(value) || typeof value.id !== "string") return false;
+  const methods = value.agentMethods;
+  if (methods === undefined) return true;
+  if (
+    !Array.isArray(methods) ||
+    methods.length > 128 ||
+    !methods.every((m: unknown) => typeof m === "string" && m.length > 0 && m.length <= 128)
+  )
+    return false;
+  Object.freeze(methods);
+  return true;
+}
+
 function decodeErrorBody(value: unknown): Decoded<ErrorBody> {
   if (!isObject(value) || !isErrorCode(value.code) || typeof value.message !== "string") {
     return invalid("`error` needs a known `code` and a string `message`");
@@ -134,7 +148,7 @@ function loginActivity(value: unknown): LoginActivity | null {
 const INDEX_EVENTS: Record<IndexEvent["kind"], (event: Record<string, unknown>) => boolean> = {
   workspace_upserted: (event) => hasId(event.workspace),
   workspace_removed: (event) => typeof event.workspaceId === "string",
-  thread_upserted: (event) => hasId(event.thread),
+  thread_upserted: (event) => hasThread(event.thread),
   thread_removed: (event) => typeof event.threadId === "string",
   theme_changed: (event) => isTheme(event.theme),
   settings_changed: (event) => isSettings(event.settings),
@@ -471,7 +485,10 @@ export function decodeSubscribeResult(value: unknown): Decoded<SubscribeResult> 
 export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
   if (
     !isObject(value) ||
-    ![value.workspaces, value.threads].every((list) => Array.isArray(list) && list.every(hasId))
+    !Array.isArray(value.workspaces) ||
+    !value.workspaces.every(hasId) ||
+    !Array.isArray(value.threads) ||
+    !value.threads.every(hasThread)
   ) {
     return invalid("expected `workspaces` and `threads`, each a list of objects with an `id`");
   }

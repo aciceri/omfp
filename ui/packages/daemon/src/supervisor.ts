@@ -79,6 +79,8 @@ export interface HostExit {
 export interface HostHooks {
   /** Wires the endpoint's handlers before `init` is sent (the host's calls to the kernel, its notices). */
   attach(endpoint: Endpoint): void;
+  /** Check this generation's reply before publishing it as running. */
+  accept?(value: unknown): void;
   /** The host started (again): `init` answered with `value`. */
   started?(value: unknown, restarts: number): void;
   /** The host went away and is being restarted (`willRestart`) or left failed. */
@@ -275,6 +277,7 @@ export class Host {
       const init = typeof this.spec.init === "function" ? await this.spec.init() : this.spec.init;
       if (generation !== this.generation) throw this.cancelled();
       value = await endpoint.call("init", init, this.spec.deadlineMs);
+      if (generation === this.generation) this.hooks.accept?.(value);
     } catch (error) {
       endSpan(span, failureOf(error));
       if (generation === this.generation) {

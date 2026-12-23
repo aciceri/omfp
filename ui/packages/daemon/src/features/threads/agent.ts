@@ -96,7 +96,7 @@ export function installAgentMethods(k: KernelContext): void {
   });
   k.methods.define("thread.commands", async (raw) => {
     const [thread] = threadOf("thread.commands", raw);
-    if (thread.hostState !== "running") return { commands: thread.state.commands };
+    if (thread.hostState !== "running" || !thread.offers("commands")) return { commands: thread.state.commands };
     return thread.agent.commands(null);
   });
   k.methods.define("thread.session", async (raw): Promise<ThreadSession> => {
@@ -130,7 +130,7 @@ export function installAgentMethods(k: KernelContext): void {
 /** `thread.session`: the thread's facts, with the session's own (model, usage) while its host runs (DMN-1067). */
 async function session(thread: ThreadRuntime): Promise<ThreadSession> {
   const state = thread.state;
-  const facts = thread.hostState === "running" ? await thread.agent.facts(null) : undefined;
+  const facts = thread.hostState === "running" && thread.offers("facts") ? await thread.agent.facts(null) : undefined;
   const sessionId = facts?.sessionId ?? state.session?.session_id;
   const sessionFile = facts?.sessionFile ?? state.session?.session_file;
   return {

@@ -395,6 +395,7 @@ async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState>
   const thread = k.threads.require(new Params("thread.state", raw).string("threadId"));
   await thread.hydrate();
   await thread.start();
+  if (!thread.offers("current")) return thread.state;
   const choice = await thread.agent.current(null).catch((error: unknown) => {
     k.log(`thread ${thread.id}: cannot read its model: ${String(error)}`);
     return undefined;

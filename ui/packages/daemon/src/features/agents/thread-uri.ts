@@ -54,7 +54,10 @@ async function facts(k: KernelContext, thread: ThreadRuntime, withParent: boolea
   const { row, state } = thread;
   const run = childRun(k, thread.id);
   const now = Date.now();
-  const live = thread.hostState === "running" ? await thread.agent.facts(null).catch(() => undefined) : undefined;
+  const live =
+    thread.hostState === "running" && thread.offers("facts")
+      ? await thread.agent.facts(null).catch(() => undefined)
+      : undefined;
   const replies = state.transcript.filter((entry) => entry.message.role === "assistant").length;
   const requests = run?.requests ?? (replies > 0 ? replies : undefined);
   const cost = live?.usage.cost ?? (replies > 0 ? usage(state).cost : undefined);

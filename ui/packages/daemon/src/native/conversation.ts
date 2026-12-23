@@ -55,6 +55,14 @@ type Flight = {
   accepted: boolean;
 };
 
+export function refusedBeforeSend(error: unknown): error is RpcFailure {
+  return (
+    error instanceof RpcFailure &&
+    error.details === undefined &&
+    ["bad_request", "conflict", "omp_error", "unsupported", "unauthorized", "limit_reached"].includes(error.code)
+  );
+}
+
 export class NativeConversation implements Does<typeof Conversation> {
   #active: Flight | undefined;
   #waiting = empty();
@@ -177,11 +185,7 @@ export class NativeConversation implements Does<typeof Conversation> {
       await this.session.run(message, turn);
       if (!flight.accepted) throw new Error("The agent ended a turn without its acceptance receipt.");
     } catch (error) {
-      const refused =
-        error instanceof RpcFailure &&
-        error.details === undefined &&
-        !flight.accepted &&
-        ["bad_request", "conflict", "omp_error", "unsupported", "unauthorized", "limit_reached"].includes(error.code);
+      const refused = !flight.accepted && refusedBeforeSend(error);
       const failure = refused
         ? error
         : new RpcFailure(

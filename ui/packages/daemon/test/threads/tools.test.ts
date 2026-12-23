@@ -3,7 +3,7 @@
 // and a `!command` taken as a message by a thread whose list has no `bash`.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CallError } from "../../../client/src/index.ts";
@@ -101,7 +101,7 @@ test("a refused list keeps the new workspace made for it once another thread ado
     );
     expect(refused?.message).toContain("unknown tool `bsh`");
     const workspace = (await user.call("workspaces.list", {})).workspaces.find((known) => known.name === "adopted");
-    expect(workspace?.path).toBe(join(root, "adopted"));
+    expect(workspace?.path).toBe(realpathSync(join(root, "adopted")));
     expect(existsSync(join(root, "adopted"))).toBe(true);
     const threads = (await user.call("threads.list", {})).threads.filter((t) => t.workspaceId === workspace?.id);
     expect(threads.map((thread) => thread.title)).toEqual(["adopted at init"]);

@@ -192,6 +192,7 @@ export interface IndexTopic {
 
 /** A thread to create. */
 export interface NewThread {
+  readonly harness?: NonNullable<ThreadRow["harness"]>;
   workspaceId: string;
   /** A set title; without one the thread is untitled until its first message names it. */
   title?: string;

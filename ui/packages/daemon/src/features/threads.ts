@@ -41,6 +41,7 @@ import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import { createdChoice, creationAgents, rememberCreatedChoice, rememberWorkspaceChoice } from "./auth/models.ts";
+import { installHarnesses } from "./harnesses.ts";
 import { recordPrompt } from "./history.ts";
 import { installAgentMethods } from "./threads/agent.ts";
 import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts";
@@ -141,6 +142,11 @@ export function install(k: KernelContext): void {
     return thread.log;
   });
   k.http.route(k.http.imageBase, (request, rest) => serveImage(k, request, rest));
+  installHarnesses(k, (spec, params, call) => {
+    const text = params.optionalString("prompt") ?? "";
+    const images = promptImages(params);
+    return firstPrompt(k, k.threads.create(spec), call, text, images);
+  });
   k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
   k.methods.define("thread.state", (params) => threadState(k, params));
@@ -278,6 +284,17 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   rememberCreatedChoice(k, thread.id, choice);
   // What the call left unset: the workspace's default model and thinking level, kept with the thread (DMN-1362).
   rememberWorkspaceChoice(k, thread.id, agents);
+  return firstPrompt(k, thread, call, text, images, () => rollbackWorkspace(created));
+}
+
+async function firstPrompt(
+  k: KernelContext,
+  thread: ThreadRuntime,
+  call: CallContext,
+  text: string,
+  images: Image[] | undefined,
+  rollback?: () => Promise<void>,
+) {
   if (text !== "" || images !== undefined) {
     try {
       await thread.start();
@@ -286,7 +303,7 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       const folder = dirname(thread.sessionDir);
       k.threads.remove(thread.id);
       await rm(folder, { recursive: true, force: true });
-      await rollbackWorkspace(created);
+      await rollback?.();
       throw error;
     }
     try {
@@ -332,7 +349,7 @@ export async function threadTools(
  * `bash`.
  */
 export function userBashAllowed(thread: ThreadRuntime): boolean {
-  return thread.row.tools === null || thread.row.tools.includes("bash");
+  return thread.offers("bash") && (thread.row.tools === null || thread.row.tools.includes("bash"));
 }
 
 /**

@@ -3,6 +3,7 @@
 // method or type it describes. Biome leaves its formatting alone (ui/biome.json), as the generator wrote it.
 
 import type { ProcessState } from "@omfp/core";
+import type { HarnessCatalog, HarnessIdentity } from "./harness.ts";
 import type {
   CreatedBy,
   JobInfo,
@@ -1832,6 +1833,8 @@ export type ThreadSession = {
 
 /** What the thread list shows about a thread. */
 export type ThreadSummary = {
+  /** An independent native profile, fixed when the thread was created (PRT-639). Absent on Pi. */
+  harness?: HarnessIdentity;
   /** Optional agent operations this thread offers. Absent for legacy peers (PRT-638). */
   agentMethods?: readonly string[];
   /**
@@ -2519,6 +2522,11 @@ export interface Methods {
   "workspaces.find_file": { params: FindFileParams; result: FileCandidates };
   "workspaces.write_file": { params: WriteFileParams; result: FileWritten };
   "workspaces.reorder": { params: ReorderWorkspaceParams; result: Empty };
+  "harnesses.list": { params: { workspaceId: string }; result: HarnessCatalog };
+  "harnesses.create": {
+    params: Pick<CreateThreadParams, "title" | "prompt" | "images"> & { workspaceId: string; offer: string; access: HarnessIdentity["access"] };
+    result: ThreadSummary;
+  };
   "threads.create": { params: CreateThreadParams; result: ThreadSummary };
   "threads.update": { params: UpdateThreadParams; result: ThreadSummary };
   "threads.reorder": { params: ReorderThreadParams; result: Empty };

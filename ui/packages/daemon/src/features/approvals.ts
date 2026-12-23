@@ -55,6 +55,8 @@ export function rememberApprovalMode(k: KernelContext, threadId: string, mode: A
 
 /** The approval mode of a thread: its stored one, else `yolo`. */
 export function approvalMode(k: KernelContext, threadId: string): ApprovalMode {
+  const native = k.threads.get(threadId)?.row.harness;
+  if (native) return native.identity.access === "full" ? "yolo" : "always-ask";
   const row = k.store.db
     .query<{ mode: string }, [string]>("SELECT mode FROM thread_approvals WHERE thread_id = ?")
     .get(threadId);

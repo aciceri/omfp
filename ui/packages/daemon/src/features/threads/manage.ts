@@ -44,6 +44,11 @@ export function installManagement(k: KernelContext): void {
     const thread = k.threads.require(params.string("threadId"));
     const title = params.optionalString("title");
     const mode = optionalApprovalMode(params, call);
+    if (mode !== undefined && thread.row.harness)
+      throw new RpcFailure(
+        "unsupported",
+        "This native thread uses its profile's access. Nothing changed. Choose another profile for a new thread.",
+      );
     if (title !== undefined) k.threads.update(thread.id, { title: title.trim(), titleSource: "set" });
     if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
     return thread.summary();
@@ -230,6 +235,11 @@ function reorder(k: KernelContext, threadId: string, workspaceId?: string, befor
   const thread = k.threads.require(threadId);
   const from = thread.row.workspaceId;
   const to = workspaceId ?? from;
+  if (from !== to && thread.row.harness)
+    throw new RpcFailure(
+      "unsupported",
+      "A native session is pinned to one workspace. Nothing moved. Start a new thread in the other workspace.",
+    );
   k.workspaces.require(to);
   const order = siblings(k, to).filter((sibling) => sibling.id !== threadId);
   let at = order.length;
@@ -273,6 +283,11 @@ export function forkTitle(source: string): string {
 async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
   const params = new Params("threads.fork", raw);
   const source = k.threads.require(params.string("threadId"));
+  if (source.row.harness)
+    throw new RpcFailure(
+      "unsupported",
+      "This native session cannot be forked. Nothing was copied. Start a new thread with selected context.",
+    );
   const entryId = params.optionalString("entryId");
   const file = await newestSessionFile(source.sessionDir);
   if (file === undefined) throw new RpcFailure("bad_request", `thread ${source.id} has no conversation to fork yet`);

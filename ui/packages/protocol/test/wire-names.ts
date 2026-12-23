@@ -25,6 +25,8 @@ export const WIRE_NAMES: Readonly<
       "workspaces.find_file",
       "workspaces.write_file",
       "workspaces.reorder",
+      "harnesses.list",
+      "harnesses.create",
       "threads.create",
       "threads.update",
       "threads.reorder",

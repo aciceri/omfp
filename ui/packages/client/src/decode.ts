@@ -8,6 +8,7 @@
 import { decode, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
 import {
   type ErrorBody,
+  HarnessIdentity,
   type HelloResult,
   type IndexEvent,
   type IndexSnapshot,
@@ -77,6 +78,11 @@ function hasId(value: unknown): boolean {
 
 function hasThread(value: unknown): boolean {
   if (!isObject(value) || typeof value.id !== "string") return false;
+  if (value.harness !== undefined) {
+    const checked = decode.decodeOrUndefined(HarnessIdentity, value.harness);
+    if (!checked || value.agentMethods === undefined) return false;
+    value.harness = Object.freeze(checked);
+  }
   const methods = value.agentMethods;
   if (methods === undefined) return true;
   if (

@@ -206,6 +206,11 @@ export class ThreadRuntime {
     };
   }
 
+  /** Only on initial creation. An existing row must never recreate missing history. */
+  initialize() {
+    this.context.harness.create?.(this.sessionDir);
+  }
+
   /** The thread's own session directory. */
   get sessionDir(): string {
     return join(this.context.dataDir, "threads", this.id, "sessions");
@@ -272,6 +277,7 @@ export class ThreadRuntime {
     const { process, settled, attention } = this.#stateShown();
     return {
       id: this.id,
+      ...(this.row.harness && { harness: this.row.harness.identity }),
       ...(this.#offer === complete ? {} : { agentMethods: this.#offer.methods }),
       title: this.row.title,
       titleSource: this.row.titleSource,
@@ -357,6 +363,7 @@ export class ThreadRuntime {
 
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    this.context.harness.initial.require(method);
     if (liveOnly.has(method)) return this.callRunning(method, params, deadlineMs);
     return this.#callHost(await this.start(), method, params, deadlineMs);
   }
@@ -460,6 +467,7 @@ export class ThreadRuntime {
       {
         attach: (endpoint) => {
           endpoint.onNotice(ThreadNotices.event, (payload) => this.push(readNotice(payload)));
+          if (this.row.harness) return;
           endpoint.handle(KernelMethodsForThreads.eval, (params) => this.#workspace.eval(params as EvalParams));
           endpoint.handle(KernelMethodsForThreads.call, (params) => {
             const { method, params: callParams } = params as KernelCall;
@@ -467,7 +475,13 @@ export class ThreadRuntime {
           });
         },
         accept: (value) => {
-          this.#offer = offered(value);
+          const available = offered(value);
+          if (this.row.harness && available === complete)
+            throw new RpcFailure(
+              "internal",
+              "A native host must report its operations. No prompt was sent. Check the worker version.",
+            );
+          this.#offer = available;
         },
         started: () => {
           // A new process: positions of the previous one cannot be resumed.

@@ -6,13 +6,15 @@ import type { ThreadEvent } from "@omfp/core";
 import type { AgentScope, ThreadInit } from "../contracts.ts";
 import type { HostStandby } from "../host-standby.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
+import type { NativeInit } from "../native/launch.ts";
 import type { offer } from "./offer.ts";
 
 export interface Harness {
   readonly entry: URL | string;
   readonly standby?: HostStandby;
   readonly initial: ReturnType<typeof offer>;
+  create?(dir: string): void;
   history(dir: string): Promise<Extract<ThreadEvent, { kind: "history" }> | undefined>;
   /** Check installation before spawning. Rebuild the input at each restart. */
-  prepare(): (scope: AgentScope, thread: ThreadRuntime) => ThreadInit;
+  prepare(): (scope: AgentScope, thread: ThreadRuntime) => ThreadInit | NativeInit;
 }

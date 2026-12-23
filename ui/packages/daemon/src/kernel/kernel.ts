@@ -15,6 +15,7 @@ import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspa
 import type { Harness } from "../agent/harness.ts";
 import { type KernelCall, KernelMethodsForHosts, type ModelChoice } from "../contracts.ts";
 import { HostStandby } from "../host-standby.ts";
+import { nativeHarness } from "../native/launch.ts";
 import { type PiOptions, piHarness } from "../pi/launch.ts";
 import { narrowTools } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -363,7 +364,7 @@ export class Kernel implements KernelContext {
   #thread(row: ThreadRow, workspace: WorkspaceRuntime): ThreadRuntime {
     return new ThreadRuntime(row, {
       dataDir: this.paths.dataDir,
-      harness: this.#pi,
+      harness: row.harness ? nativeHarness(row.id, row.harness, this.paths.configDir) : this.#pi,
       imageBase: this.http.imageBase,
       timing: this.config.timing,
       workspace,
@@ -451,6 +452,7 @@ export class Kernel implements KernelContext {
         const now = Date.now();
         const row: ThreadRow = {
           id: ulid(now),
+          ...(spec.harness && { harness: spec.harness }),
           workspaceId: workspace.id,
           // Untitled until its first admitted message names it (DMN-1070).
           title,
@@ -469,8 +471,9 @@ export class Kernel implements KernelContext {
           tools: narrowTools(spec.tools ?? null, parent?.row.tools ?? null),
           ephemeral: spec.ephemeral === true,
         };
-        this.#store.insertThread(row);
         const thread = this.#thread(row, workspace);
+        thread.initialize();
+        this.#store.insertThread(row);
         this.#threads.set(row.id, thread);
         this.index.upsertThread(thread.summary());
         this.index.upsertWorkspace(this.workspaces.dto(workspace));

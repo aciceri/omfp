@@ -100,7 +100,7 @@ export function openJournal(owner: Owner) {
         .map((row) => JSON.parse(row.message) as unknown);
       const history = readNotice({
         kind: "history",
-        session: { session_id: session, session_file: file, resumed: true },
+        session: { session_id: session, session_file: `omfp:thread/${owner.threadId}`, resumed: true },
         messages,
       });
       if (history.kind !== "history")

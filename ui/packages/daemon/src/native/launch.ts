@@ -1,0 +1,28 @@
+/** A native thread owns a single profile for its lifetime (DMN-1735). No shared standby or model lookup. */
+import type { Harness } from "../agent/harness.ts";
+import { offer } from "../agent/offer.ts";
+import type { AgentScope } from "../contracts.ts";
+import { createJournal, openJournal } from "./journal.ts";
+import { type Binding, resolveProfile } from "./profiles.ts";
+
+export interface NativeInit extends AgentScope {
+  readonly binding: Binding;
+  readonly configDir: string | undefined;
+}
+
+export function nativeHarness(threadId: string, binding: Binding, configDir: string | undefined): Harness {
+  const owner = (sessionDir: string) => ({ threadId, sessionDir, revision: binding.revision });
+  return {
+    entry: new URL("../hosts/native.ts", import.meta.url),
+    initial: offer([]),
+    create: (dir) => createJournal(owner(dir)),
+    async history(dir) {
+      using journal = openJournal(owner(dir));
+      return journal.history();
+    },
+    prepare: () => (scope) => {
+      resolveProfile(configDir, scope.cwd, binding);
+      return { ...scope, configDir, binding };
+    },
+  };
+}

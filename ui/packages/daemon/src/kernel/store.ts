@@ -1,7 +1,7 @@
 /**
  * The kernel's persistent store: one SQLite file (`bun:sqlite`) in the data directory holding the workspaces the
  * daemon has seen (their first sighting is their `createdAt`) and the threads with their title, provenance, placement
- * and times. Thread transcripts are not here: they live in each thread's pi session files.
+ * and times. Thread transcripts are not here: they live in each harness's session directory.
  *
  * Features keep their own tables in the same file: `migrate(feature, statements)` runs, in order, the statements of
  * `feature` it has not run yet (one transaction each, counted in `feature_migrations`), so a feature appends statements
@@ -10,6 +10,8 @@
 
 import { Database } from "bun:sqlite";
 import type { CreatedBy, ForkOrigin, TitleSource } from "@omfp/protocol";
+
+import { type Binding, readBinding } from "../native/profiles.ts";
 
 /** A stored workspace. */
 export interface WorkspaceRow {
@@ -26,6 +28,7 @@ export interface WorkspaceRow {
 
 /** A stored thread. */
 export interface ThreadRow {
+  readonly harness?: Binding;
   id: string;
   workspaceId: string;
   title: string;
@@ -86,16 +89,19 @@ const KERNEL_MIGRATIONS = [
   "ALTER TABLE threads ADD COLUMN tools TEXT",
   // 1 for a disposable thread (DMN-1400).
   "ALTER TABLE threads ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0",
+  // NULL identifies every pre-profile thread as Pi. Never replace an unknown binding with that default.
+  "ALTER TABLE threads ADD COLUMN harness TEXT",
 ];
 
 const THREAD_COLUMNS = `id, workspace_id AS workspaceId, title, title_source AS titleSource, client,
   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt, position, archived_at AS archivedAt,
   interrupted_at AS interruptedAt, forked_from AS forkedFrom, parent_thread_id AS parentThreadId,
-  read_only AS readOnly, depth, tools, ephemeral`;
+  read_only AS readOnly, depth, tools, ephemeral, harness`;
 
 /** A thread as SQLite returns it: `createdBy`, `forkedFrom` and `tools` are JSON text, `readOnly` and `ephemeral` 0
  * or 1. */
-type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly" | "tools" | "ephemeral"> & {
+type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly" | "tools" | "ephemeral" | "harness"> & {
+  harness: string | null;
   createdBy: string;
   forkedFrom: string | null;
   readOnly: number;
@@ -176,8 +182,9 @@ export class Store {
     return this.#db
       .query<StoredThread, []>(`SELECT ${THREAD_COLUMNS} FROM threads ORDER BY created_at, id`)
       .all()
-      .map((row) => ({
+      .map(({ harness, ...row }) => ({
         ...row,
+        ...(harness === null ? {} : { harness: readBinding(harness) }),
         createdBy: JSON.parse(row.createdBy) as CreatedBy,
         forkedFrom: row.forkedFrom === null ? null : (JSON.parse(row.forkedFrom) as ForkOrigin),
         readOnly: row.readOnly !== 0,
@@ -190,12 +197,13 @@ export class Store {
     this.#db
       .query(
         `INSERT INTO threads (id, workspace_id, title, title_source, client, created_by, created_at, updated_at,
-           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth, tools, ephemeral)
+           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth, tools, ephemeral, harness)
          VALUES ($id, $workspaceId, $title, $titleSource, $client, $createdBy, $createdAt, $updatedAt, $position,
-           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth, $tools, $ephemeral)`,
+           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth, $tools, $ephemeral, $harness)`,
       )
       .run({
         ...row,
+        harness: row.harness === undefined ? null : JSON.stringify(row.harness),
         createdBy: JSON.stringify(row.createdBy),
         forkedFrom: row.forkedFrom === null ? null : JSON.stringify(row.forkedFrom),
         readOnly: row.readOnly ? 1 : 0,

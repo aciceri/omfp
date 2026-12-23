@@ -45,6 +45,7 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- A window the daemon refuses for its protocol version now says that reloading it loads the app that fits the daemon.
 - The desktop shell no longer writes the access token to its log when the system cannot open the daemon's page in a
   browser.
 - A message whose answer was lost (a dropped connection, a thread that did not answer in time) is no longer reported

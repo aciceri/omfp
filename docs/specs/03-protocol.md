@@ -78,6 +78,7 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | PRT-001 | The first client frame MUST be `system.hello`. Any other frame before a successful hello MUST close the connection with WebSocket close code 4401, and so does a hello that has not completed within 10 s (DMN-184). |
 | PRT-002 | The token MUST travel in the `system.hello` payload, never in the URL. Comparison MUST be constant-time. |
 | PRT-004 | `protocol` is an integer. If the client's version is not supported the daemon MUST answer with error `version_mismatch` listing the supported versions, then close. |
+| PRT-636 | **A protocol version keeps its names**: while `protocol` is the same number, no method and no error code of it may go or come to mean something else: a client that speaks that number may rely on each. Removing or renaming one MUST come with a new `protocol` number. The names of every version are recorded with the protocol's tests, which fail when the names differ from the record of the current version. |
 | PRT-005 | The hello response MUST include the daemon's version (the workspace version of `ui/package.json`, ENV-071), the agent runtime's version (`pi <version>`), and warnings. |
 
 ## Envelope

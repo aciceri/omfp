@@ -112,7 +112,8 @@ export const shell = {
     reconnecting: (seconds: number, attempt: number) =>
       `Connection lost. Reconnecting in ${seconds} s (attempt ${attempt})…`,
     unauthenticated: "The daemon rejected the access token. Open the link printed by `omfp daemon`.",
-    versionMismatch: (message: string) => `The daemon speaks another protocol version: ${message}`,
+    versionMismatch: (message: string) =>
+      `The daemon speaks another protocol version: ${message}. Reload this window: the daemon serves the app that fits it.`,
     closed: "Disconnected from the daemon.",
     awaitingOne: "1 thread awaits input",
     awaitingMany: (count: number) => `${count} threads await input`,

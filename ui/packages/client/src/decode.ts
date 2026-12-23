@@ -7,10 +7,10 @@
 import { isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
 import {
   type ErrorBody,
-  type ErrorCode,
   type HelloResult,
   type IndexEvent,
   type IndexSnapshot,
+  isErrorCode,
   type JobEvent,
   type JobInfo,
   type JobState,
@@ -46,24 +46,6 @@ function invalid<T>(error: string): Decoded<T> {
 
 function valid<T>(value: T): Decoded<T> {
   return { ok: true, value };
-}
-
-const ERROR_CODES = {
-  unauthorized: true,
-  bad_request: true,
-  not_found: true,
-  conflict: true,
-  already_resolved: true,
-  limit_reached: true,
-  version_mismatch: true,
-  thread_failed: true,
-  omp_error: true,
-  git_error: true,
-  internal: true,
-} satisfies Record<ErrorCode, true>;
-
-function isErrorCode(value: unknown): value is ErrorCode {
-  return typeof value === "string" && Object.hasOwn(ERROR_CODES, value);
 }
 
 function isSeq(value: unknown): value is number {

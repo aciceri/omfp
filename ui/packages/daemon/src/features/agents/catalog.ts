@@ -8,10 +8,9 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { METHODS } from "@omfp/protocol";
+import { METHOD_DESCRIPTIONS, METHODS } from "@omfp/protocol";
 import { CONNECTION_ONLY } from "../../kernel/principals.ts";
 import { RpcFailure } from "../../rpc.ts";
-import { METHOD_DESCRIPTIONS } from "./descriptions.ts";
 
 /** Host URI listing the methods; `<METHODS_URL>/<name>` reads one. */
 export const METHODS_URL = "omfp://protocol/methods";
@@ -75,7 +74,7 @@ export function notForAgents(method: string): string | undefined {
 /** `omfp://protocol/methods` (Markdown): the protocol's methods, in table order, that `defined` says this daemon has. */
 export function listMethods(defined: (method: string) => boolean): string {
   const lines = METHODS.filter((method) => defined(method) && notForAgents(method) === undefined).map((method) =>
-    `- \`${method}\` — ${METHOD_DESCRIPTIONS[method] ?? ""}`.trimEnd(),
+    `- \`${method}\` — ${METHOD_DESCRIPTIONS[method]}`.trimEnd(),
   );
   return [
     "# omfp protocol methods",
@@ -94,7 +93,8 @@ export function listMethods(defined: (method: string) => boolean): string {
 export function describeMethod(name: string, defined: (method: string) => boolean): string {
   const refused = notForAgents(name);
   if (refused !== undefined) throw new RpcFailure("bad_request", refused);
-  if (!(METHODS as readonly string[]).includes(name) || !defined(name)) {
+  const method = METHODS.find((known) => known === name);
+  if (method === undefined || !defined(name)) {
     throw new RpcFailure(
       "not_found",
       `unknown omfp protocol method \`${name}\`; ${METHODS_URL} lists the methods ${CALL_TOOL} accepts`,
@@ -103,7 +103,7 @@ export function describeMethod(name: string, defined: (method: string) => boolea
   const declarations = protocolDeclarations();
   const signature = methodSignature(name);
   const shown = new Set<string>();
-  const sections: string[] = [`# \`${name}\``, "", METHOD_DESCRIPTIONS[name] ?? "", ""];
+  const sections: string[] = [`# \`${name}\``, "", METHOD_DESCRIPTIONS[method], ""];
   for (const [part, type] of [
     ["Params", signature?.params],
     ["Result", signature?.result],

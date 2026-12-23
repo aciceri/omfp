@@ -6,9 +6,11 @@
  * - `methods.ts`: every method's name and one-line description, the one list of the names.
  * - `envelope.ts`: request, response, event, `resync_required` and transient frames.
  * - `topic.ts`: topic names.
+ * - `views.ts`: the reducer of a `views/<id>` topic.
  */
 
 export * from "./envelope.ts";
 export * from "./generated.ts";
 export * from "./methods.ts";
 export * from "./topic.ts";
+export * from "./views.ts";

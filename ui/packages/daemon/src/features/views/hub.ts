@@ -52,7 +52,7 @@
 
 import { existsSync, type FSWatcher, watch } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import type { ViewsEvent, ViewsState, WidgetInfo, WorkspaceBinding } from "@omfp/protocol";
+import { applyViews, type ViewsEvent, type ViewsState, type WidgetInfo, type WorkspaceBinding } from "@omfp/protocol";
 import { type InitError, type Registry, WorkspaceNotices } from "../../contracts.ts";
 import type { KernelContext } from "../../kernel/context.ts";
 import type { EventLog } from "../../kernel/event-log.ts";
@@ -670,30 +670,6 @@ function javascript(body: string | Blob, offline = false): Response {
 
 function notFound(): Response {
   return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
-}
-
-/** Folds a `views/<id>` event into its state (PRT-040). */
-export function applyViews(state: ViewsState, event: ViewsEvent): ViewsState {
-  switch (event.kind) {
-    case "views_manifest":
-      return { ...state, manifest: event.manifest ?? null, declared: event.declared ?? null };
-    case "views_widgets":
-      return { ...state, widgets: event.widgets };
-    case "views_methods":
-      return { ...state, methods: event.methods };
-    case "views_keymap":
-      return { ...state, keymap: event.keymap };
-    case "views_init":
-      return { ...state, init: event.init ?? null };
-    case "widget_stored": {
-      const keys = { ...state.stored[event.instance] };
-      if (event.value === null) delete keys[event.key];
-      else keys[event.key] = event.value;
-      const stored = { ...state.stored, [event.instance]: keys };
-      if (Object.keys(keys).length === 0) delete stored[event.instance];
-      return { ...state, stored };
-    }
-  }
 }
 
 /** The events turning `state` into `fresh` (without the stored values). */

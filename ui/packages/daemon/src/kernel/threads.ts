@@ -1,10 +1,10 @@
 /**
  * One thread in the kernel: its row, the event log of its `thread/<id>` topic (the `ThreadEvent`s its host sends,
  * folded by the `@omfp/core` reducer, its images by reference: `thread-images.ts`, DMN-1697), and its supervised thread
- * host (`hosts/thread.ts`, one pi session), started on demand. The kernel owns the `process` events: `starting` before
+ * host (`hosts/thread.ts`, one agent session), started on demand. The kernel owns the `process` events: `starting` before
  * a start, `running` once the host's `init` answered, `failed` (then `starting` again when the supervisor restarts it)
  * when it went away, `stopped` on `thread.stop`. Every successful start begins a new epoch of the topic. Before its
- * host ever ran, the topic is hydrated once from the thread's newest session file (`history.ts`). The host's
+ * host ever ran, the topic is hydrated once from the harness's saved history. The host's
  * `kernel.workspace_eval` calls go to the thread's workspace host. Whenever the reducer changes what the thread's
  * `ThreadSummary` shows (process, settled, needs attention: a pending dialog or an `omfp_card` call waiting for its
  * answer, DMN-911), the kernel hears it to update the index.
@@ -21,25 +21,16 @@ import { join } from "node:path";
 import { emptyThreadState, isObject, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
 import { Conversation } from "../agent/conversation.ts";
+import type { Harness } from "../agent/harness.ts";
 import { complete, offered } from "../agent/offer.ts";
 import { Operations } from "../agent/operations.ts";
 import { asking } from "../capability.ts";
-import {
-  type EvalParams,
-  type KernelCall,
-  KernelMethodsForThreads,
-  type ModelChoice,
-  type ThreadInit,
-  ThreadNotices,
-} from "../contracts.ts";
-import type { HostStandby } from "../host-standby.ts";
+import { type EvalParams, type KernelCall, KernelMethodsForThreads, ThreadNotices } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
-import { hostSettings } from "../workspace/settings.ts";
 import { hostFailure } from "./errors.ts";
 import { EventLog } from "./event-log.ts";
-import { sessionHistory } from "./history.ts";
 import { secret } from "./ids.ts";
 import type { ThreadRow } from "./store.ts";
 import { type KeptImage, ThreadImages } from "./thread-images.ts";
@@ -70,13 +61,10 @@ export { LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
 /** What a thread needs from the kernel. */
 export interface ThreadContext {
   dataDir: string;
-  model: ModelChoice | undefined;
+  harness: Harness;
   /** `/images/<key>`: where the images of threads' topics are served (DMN-1697). */
   imageBase: string;
-  entry: URL | string;
   timing: HostTiming;
-  /** The kernel's opt-in thread worker standby (DMN-1447). */
-  standby: HostStandby;
   workspace: WorkspaceRuntime;
   /** The thread's summary may have changed. */
   changed(thread: ThreadRuntime): void;
@@ -93,8 +81,6 @@ export interface ThreadContext {
   parts(thread: ThreadRuntime): Partial<ThreadSummary>;
   /** Waits for daemon-wide declarations before taking a host init snapshot (DMN-1690). */
   readyForHost(): Promise<void>;
-  /** The host init fields features add (`ThreadRegistry.extendInit`). */
-  initParts(thread: ThreadRuntime): Partial<ThreadInit>;
 }
 
 /** One thread. */
@@ -103,7 +89,7 @@ export class ThreadRuntime {
   /** The images of the topic, which its events carry by reference (DMN-1697). */
   readonly #images: ThreadImages;
   #host: Host | undefined;
-  #offer = complete;
+  #offer: Harness["initial"];
   offers(key: keyof typeof Operations): boolean {
     return this.#offer.has(key);
   }
@@ -133,6 +119,7 @@ export class ThreadRuntime {
     readonly row: ThreadRow,
     private readonly context: ThreadContext,
   ) {
+    this.#offer = context.harness.initial;
     this.#log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#images = new ThreadImages(`${context.imageBase}/${row.id}`);
     this.#shown = this.#stateShown();
@@ -211,7 +198,7 @@ export class ThreadRuntime {
     };
   }
 
-  /** The thread's own pi session directory. */
+  /** The thread's own session directory. */
   get sessionDir(): string {
     return join(this.context.dataDir, "threads", this.id, "sessions");
   }
@@ -223,7 +210,8 @@ export class ThreadRuntime {
   hydrate(): Promise<void> {
     if (this.#hydration === undefined) {
       this.#hydrating = true;
-      this.#hydration = sessionHistory(this.sessionDir)
+      this.#hydration = this.context.harness
+        .history(this.sessionDir)
         .then(
           (history) => {
             if (history !== undefined && this.#log.state.session === null) this.push(history);
@@ -339,11 +327,7 @@ export class ThreadRuntime {
     if (this.#host?.state === "running") return this.#host;
     await this.context.readyForHost();
     if (this.#closed !== undefined) throw this.#closed;
-    const model = this.context.model;
-    if (model === undefined) {
-      throw new RpcFailure("thread_failed", "no model configured: start the daemon with --model or --faux");
-    }
-    const host = this.#host ?? this.#createHost(model);
+    const host = this.#host ?? this.#createHost();
     this.#host = host;
     if (host.state === "running") return host;
     const alreadyStarting = host.state === "starting";
@@ -437,39 +421,32 @@ export class ThreadRuntime {
     this.#lastUsed = this.context.now();
   }
 
-  #createHost(model: ModelChoice): Host {
+  #createHost(): Host {
+    const harness = this.context.harness;
+    const prepare = harness.prepare();
     const sessionDir = this.sessionDir;
     mkdirSync(sessionDir, { recursive: true });
-    // Read at every start of the host: a reloaded init file's `agents.maxDepth`, `agents.codemode`,
-    // `agents.compaction`, `agents.retry` and `agents.queue` reach the next start (AGT-411, AGT-412, AGT-434, AGT-435,
-    // DMN-1361), which a change
-    // brings about once the thread is idle (`features/settings.ts`).
-    const init = async (): Promise<ThreadInit> => {
-      // Supervisor retries also initialize a fresh worker, without going through ThreadRuntime.start.
+    const init = async () => {
       await this.context.readyForHost();
-      return {
-        threadId: this.id,
-        workspaceId: this.row.workspaceId,
-        cwd: this.#workspace.path,
-        sessionDir,
-        agentDir: join(this.context.dataDir, "pi-agent"),
-        model,
-        ...hostSettings(this.#workspace.settings().agents),
-        depth: this.row.depth,
-        localDir: join(sessionDir, "local"),
-        // Stored with the thread: every start of its host, a restart or a new daemon's, keeps it (AGT-503).
-        ...(this.row.tools === null ? {} : { tools: this.row.tools }),
-        ...this.context.initParts(this),
-        initDeadlineAt: Date.now() + this.context.timing.deadlineMs,
-      };
+      return prepare(
+        {
+          threadId: this.id,
+          workspaceId: this.row.workspaceId,
+          cwd: this.#workspace.path,
+          sessionDir,
+          depth: this.row.depth,
+          initDeadlineAt: Date.now() + this.context.timing.deadlineMs,
+        },
+        this,
+      );
     };
     return new Host(
       {
         name: `thread/${this.id}`,
-        entry: this.context.entry,
+        entry: harness.entry,
         init,
         ...this.context.timing,
-        standby: this.context.standby,
+        ...(harness.standby === undefined ? {} : { standby: harness.standby }),
         telemetry: this.context.telemetry,
       },
       {

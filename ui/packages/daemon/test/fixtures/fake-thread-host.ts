@@ -25,7 +25,7 @@
 import type { PiEvent, ThreadEvent } from "@omfp/core";
 import { Conversation, type Said } from "../../src/agent/conversation.ts";
 import { readyWithOperations } from "../../src/agent/offer.ts";
-import { Voice } from "../../src/agent/operations.ts";
+import { Jobs, Voice } from "../../src/agent/operations.ts";
 import { serve } from "../../src/capability.ts";
 import {
   type EvalResult,
@@ -35,7 +35,8 @@ import {
   ThreadNotices,
   type ThreadReady,
 } from "../../src/contracts.ts";
-import { sessionHistory } from "../../src/kernel/history.ts";
+import { JOB_MESSAGE } from "../../src/features/jobs/contract.ts";
+import { sessionHistory } from "../../src/pi/history.ts";
 import { RpcFailure } from "../../src/rpc.ts";
 import { serveHost } from "../../src/supervisor.ts";
 
@@ -139,6 +140,27 @@ async function run(text: string): Promise<void> {
 }
 
 serve(endpoint, Voice, { recordVoiceLog: () => null });
+// Make real delivery observable to the reaper test, including its job identity.
+serve(
+  endpoint,
+  { ended: Jobs.ended },
+  {
+    ended: ({ jobId }) => {
+      pi({
+        type: "message_end",
+        message: {
+          role: "custom",
+          customType: JOB_MESSAGE,
+          display: true,
+          content: `job ended ${jobId}`,
+          details: { jobId },
+          timestamp: 3,
+        },
+      });
+      return null;
+    },
+  },
+);
 /** Whether a `hang` is under way: the fake's turn that stays open, until a `stop`. */
 let running = false;
 /** What was said for that turn, as a `stop` gives it back. */

@@ -12,8 +12,10 @@ import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
-import { type KernelCall, KernelMethodsForHosts, type ModelChoice, type ThreadInit } from "../contracts.ts";
+import type { Harness } from "../agent/harness.ts";
+import { type KernelCall, KernelMethodsForHosts, type ModelChoice } from "../contracts.ts";
 import { HostStandby } from "../host-standby.ts";
+import { type PiOptions, piHarness } from "../pi/launch.ts";
 import { narrowTools } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { TelemetryHub } from "../telemetry/hosts.ts";
@@ -134,12 +136,13 @@ export class Kernel implements KernelContext {
   /** Summary fields of features (`ThreadRegistry.extend`). */
   readonly #summaryParts: ((thread: ThreadRuntime) => Partial<ThreadSummary>)[] = [];
   /** Host init fields of features (`ThreadRegistry.extendInit`). */
-  readonly #initParts: ((thread: ThreadRuntime) => Partial<ThreadInit>)[] = [];
+  readonly #initParts: ((thread: ThreadRuntime) => PiOptions)[] = [];
   readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
   readonly #hostExitListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #hostStartListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
   readonly #threadStandby: HostStandby;
+  readonly #pi: Harness;
   /** A plugin awaiting its kernel call can be the init that a cold thread start would wait for. */
   readonly #pluginCall = new AsyncLocalStorage<{ pending: boolean }>();
   #started = false;
@@ -149,6 +152,12 @@ export class Kernel implements KernelContext {
     this.paths = config.paths;
     this.options = config.daemon;
     this.#threadStandby = new HostStandby(config.threadHost, config.timing.deadlineMs);
+    this.#pi = piHarness(
+      { entry: config.threadHost, standby: this.#threadStandby },
+      config.paths.dataDir,
+      config.model,
+      (thread) => Object.assign({}, ...this.#initParts.map((part) => part(thread))),
+    );
     mkdirSync(join(config.paths.dataDir, "pi-agent"), { recursive: true });
     this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"));
     this.store = this.#store;
@@ -354,17 +363,14 @@ export class Kernel implements KernelContext {
   #thread(row: ThreadRow, workspace: WorkspaceRuntime): ThreadRuntime {
     return new ThreadRuntime(row, {
       dataDir: this.paths.dataDir,
-      model: this.config.model,
+      harness: this.#pi,
       imageBase: this.http.imageBase,
-      entry: this.config.threadHost,
       timing: this.config.timing,
-      standby: this.#threadStandby,
       workspace,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
       now: () => this.options.clock?.now() ?? Date.now(),
       parts: (thread) => Object.assign({}, ...this.#summaryParts.map((part) => part(thread))),
-      initParts: (thread) => Object.assign({}, ...this.#initParts.map((part) => part(thread))),
       readyForHost: async () => {
         if (this.#pluginCall.getStore()?.pending !== true) await this.user.ready();
       },

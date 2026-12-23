@@ -175,7 +175,7 @@ test("the thread offers what its host installed and rejects absent operations fo
     client.subscribe(INDEX_TOPIC);
     await client.call("thread.state", params);
     await until(client, "running thread", (model) => model.index.threads.get(thread.id)?.process.state === "running");
-    // This worker offers only the conversation and voice logging. A caller cannot add an operation to it.
+    // This worker offers no optional window controls. A caller cannot add an operation to it.
     expect(client.model.index.threads.get(thread.id)?.agentMethods).toEqual([]);
     const request = { ...params, agentMethods: ["thread.compact"] };
     expect(await fresh.request("thread.compact", request)).toMatchObject({

@@ -20,8 +20,8 @@ export type ModelChoice =
    */
   | { faux: string };
 
-/** Init data of a thread host. */
-export interface ThreadInit {
+/** Facts the kernel assigns to every worker generation (DMN-1727). */
+export interface AgentScope {
   /** Wall-clock deadline of the kernel's init RPC, when sent by the supervisor. */
   initDeadlineAt?: number;
   threadId: string;
@@ -30,6 +30,12 @@ export interface ThreadInit {
   cwd: string;
   /** The thread's own session directory: its newest session is resumed, else a new one is created there. */
   sessionDir: string;
+  /** The thread's depth: 0 without a parent, 1 for a child (AGT-420). */
+  depth: number;
+}
+
+/** Pi-specific input for its thread host. */
+export interface ThreadInit extends AgentScope {
   /** pi's agent directory of this daemon (credentials, settings); never the user's `~/.pi/agent`. */
   agentDir: string;
   model: ModelChoice;
@@ -48,8 +54,6 @@ export interface ThreadInit {
   retry: SessionRetry;
   /** How pi delivers queued steers and follow-ups: the workspace's `agents.queue` when the host starts (DMN-1361). */
   queue: SessionQueue;
-  /** The thread's depth: 0 without a parent, 1 for a child (AGT-420). */
-  depth: number;
   /** The `local://` folder (DMN-1020): its own, or for a child its topmost parent's, which it shares (AGT-422). */
   localDir: string;
   /** The agent kind of a child `task` started (AGT-422); absent for any other thread. */

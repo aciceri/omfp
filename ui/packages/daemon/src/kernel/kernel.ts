@@ -98,6 +98,14 @@ export interface KernelOptions {
   log: (line: string) => void;
 }
 
+/** Adds `listener` to `listeners`; what it answers removes it again. */
+function listening<Listener>(listeners: Set<Listener>, listener: Listener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 /** One running kernel. */
 export class Kernel implements KernelContext {
   readonly methods = new Methods((line) => this.log(line));
@@ -504,12 +512,7 @@ export class Kernel implements KernelContext {
         }
         return visited.map((thread) => thread.id);
       },
-      onStopped: (listener) => {
-        this.#stoppedListeners.add(listener);
-        return () => {
-          this.#stoppedListeners.delete(listener);
-        };
-      },
+      onStopped: (listener) => listening(this.#stoppedListeners, listener),
       extend: (part) => {
         this.#summaryParts.push(part);
       },
@@ -538,12 +541,7 @@ export class Kernel implements KernelContext {
         if (target !== source) this.index.upsertWorkspace(this.workspaces.dto(target));
         return thread;
       },
-      onEvent: (listener) => {
-        this.#threadListeners.add(listener);
-        return () => {
-          this.#threadListeners.delete(listener);
-        };
-      },
+      onEvent: (listener) => listening(this.#threadListeners, listener),
       onThreadEvent: (threadId, listener) => {
         let listeners = this.#threadEventListeners.get(threadId);
         if (listeners === undefined) {
@@ -636,30 +634,10 @@ export class Kernel implements KernelContext {
       },
       publish: (id) => this.index.upsertWorkspace(registry.dto(registry.require(id))),
       call: (id, method, params, deadlineMs) => registry.require(id).callHost(method, params, deadlineMs),
-      onNotice: (listener) => {
-        this.#noticeListeners.add(listener);
-        return () => {
-          this.#noticeListeners.delete(listener);
-        };
-      },
-      onRemoved: (listener) => {
-        removedListeners.add(listener);
-        return () => {
-          removedListeners.delete(listener);
-        };
-      },
-      onHostExited: (listener) => {
-        this.#hostExitListeners.add(listener);
-        return () => {
-          this.#hostExitListeners.delete(listener);
-        };
-      },
-      onHostStarted: (listener) => {
-        this.#hostStartListeners.add(listener);
-        return () => {
-          this.#hostStartListeners.delete(listener);
-        };
-      },
+      onNotice: (listener) => listening(this.#noticeListeners, listener),
+      onRemoved: (listener) => listening(removedListeners, listener),
+      onHostExited: (listener) => listening(this.#hostExitListeners, listener),
+      onHostStarted: (listener) => listening(this.#hostStartListeners, listener),
     };
     return registry;
   }

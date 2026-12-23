@@ -9,3 +9,4 @@ D-29). Everything that is not kernel ships as a replaceable default or as an exa
 | ID | Requirement |
 | --- | --- |
 | ARC-006 | A thread's visible state MUST derive from the `@omfp/core` reducer applied to its sequence of pi events (D-26). |
+| ARC-011 | The reducer MUST NOT throw on any JSON value given as an event: a message of a `history` is kept on its role alone, and whatever its content is, tool calls are read only from blocks that are tool calls. |

@@ -58,6 +58,8 @@ The version's section is also the source of the GitHub release notes.
 
 - On a phone without the bottom bar (`phoneBar: false`, or no flavor), the cells beside the chat are now reachable as tabs.
 - On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
+- A session whose saved messages hold content in a shape omfp does not know no longer breaks the thread's state: the
+  message is kept as it is.
 - A thread's or workspace's host that keeps crashing is no longer started again by every use of it: after three
   restarts within a minute it stays failed, says why, and is tried again once a minute has passed.
 - One workspace can no longer stop the whole daemon: a widget declared at a path the daemon may not look at, or any

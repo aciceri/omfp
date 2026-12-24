@@ -33,7 +33,11 @@ const { bounded, exact, optional, struct, where, str } = decode;
 const text = where(str, (value) => value.length <= 1_048_576);
 const nonempty = where(text, (value) => value.trim() !== "");
 const name = where(nonempty, (value) => value.length <= 4096);
-const tools = bounded(name, 4096);
+
+export { name as ChildName };
+
+// Leave room for an equally large prompt and JSON escaping in a saved role.
+const tools = where(bounded(name, 4096), (list) => list.reduce((n, tool) => n + tool.length, 0) <= 1_048_576);
 /** A stored null keeps the session defaults. An empty list grants no tools. */
 export const ChildAgent = exact(
   struct({

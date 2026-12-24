@@ -36,7 +36,7 @@ import type {
 } from "./context.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog } from "./event-log.ts";
-import { ulid, workspaceId } from "./ids.ts";
+import { ulid, validThreadId, workspaceId } from "./ids.ts";
 import { checkWorkspaceCall } from "./principals.ts";
 import { Methods, Topics } from "./registry.ts";
 import { Routes } from "./routes.ts";
@@ -438,7 +438,7 @@ export class Kernel implements KernelContext {
         const parent = spec.parent === undefined ? undefined : this.threads.require(spec.parent.threadId);
         const now = Date.now();
         const id = spec.reservation?.threadId ?? ulid(now);
-        if (spec.reservation && (!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(id) || this.#threads.has(id)))
+        if (spec.reservation && (!validThreadId(id) || this.#threads.has(id)))
           throw new RpcFailure(
             "conflict",
             "The reserved thread ID is invalid or in use. No thread was created. Check its owner.",

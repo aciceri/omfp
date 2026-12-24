@@ -102,17 +102,35 @@ test("the port refused the request before dispatch, or refused the reply after t
   let calls = 0;
   callee.handle("write", () => (++calls === 1 ? () => {} : calls));
   const unsent = await caller.call("write", () => {}, 50).catch(toErrorBody);
-  expect(unsent).toEqual({ code: "internal", message: expect.stringContaining("not sent") });
+  expect(unsent).toEqual({
+    code: "internal",
+    message: "write was not sent. The worker port could not copy the message. Check the request before retrying.",
+  });
   expect(calls).toBe(0);
   const sent = await caller.call("write", null, 50).catch(toErrorBody);
   expect(sent).toEqual({
     code: "internal",
-    message: expect.stringContaining("before retrying"),
+    message:
+      "The reply to write was lost. The worker port could not copy the message. Check the outcome before retrying.",
     details: { effect: "unknown" },
   });
   expect(calls).toBe(1);
   expect(await caller.call("write", null, 50)).toBe(2);
   caller.close(); // No pending promise from the rejected clone can be left to fail here.
+});
+
+// spec: DMN-1788, PRT-635
+test("a port refusing a valid request does not report a copy error or expose native error text", async () => {
+  const endpoint = new Endpoint({
+    postMessage() {
+      throw new DOMException("private frame data", "InvalidStateError");
+    },
+  });
+  expect(await endpoint.call("write", null, 50).catch(toErrorBody)).toEqual({
+    code: "internal",
+    message: "write was not sent. The worker port refused the message. Check the request before retrying.",
+  });
+  endpoint.close();
 });
 
 // spec: DMN-1788, PRT-635

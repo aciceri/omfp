@@ -30,7 +30,11 @@ for (const [kind, answer] of [
         prompt: "start",
       });
       expect(saved.harness).toEqual(profile.identity);
-      expect(saved.agentMethods).toEqual(["thread.queue.remove", "thread.queue.promote"]);
+      expect(saved.agentMethods).toEqual([
+        "thread.queue.remove",
+        "thread.queue.promote",
+        ...(kind === "codex" ? ["thread.steer"] : []),
+      ]);
       const threadId = saved.id;
       c.subscribe(threadTopic(threadId));
       await until(
@@ -79,7 +83,7 @@ for (const [kind, answer] of [
   }, 20000);
 }
 
-// spec: DMN-1068, DMN-1251, DMN-1772
+// spec: DMN-1068, DMN-1251, DMN-1772, PRT-649
 test.each(["claude", "codex"])(
   "a %s turn keeps queued images with the first matching draft across promotion and removal",
   async (kind) => {
@@ -103,7 +107,17 @@ test.each(["claude", "codex"])(
       const duplicate = { threadId, text: "same" };
       await c.call("thread.follow_up", { ...duplicate, images: [image] });
       await c.call("thread.follow_up", duplicate);
-      await c.call("thread.steer", { threadId, text: "early" });
+      const steering = kind === "codex";
+      const issued = { threadId, text: "early" };
+      if (!steering)
+        await expect(c.call("thread.steer", { ...issued, onlyWhileRunning: true })).rejects.toMatchObject({
+          failure: { error: { code: "unsupported" } },
+        });
+      await c.call("thread.prompt", { ...issued, behavior: "steer" });
+      const state = await c.call("thread.state", { threadId });
+      expect(JSON.stringify(state)).toContain("early");
+      if (steering) expect(state).toMatchObject({ queue: { steering: [] }, settled: false });
+      else expect(state).toMatchObject({ queue: { steering: ["early"] }, settled: false });
       await c.call("thread.follow_up", { threadId, text: "last" });
       expect(await c.call("thread.queue.promote", { threadId, message: "same" })).toEqual({ promoted: true });
       expect(await c.call("thread.queue.remove", { threadId, message: "same" })).toEqual({ removed: true });
@@ -112,10 +126,10 @@ test.each(["claude", "codex"])(
       });
       await until(c, "the edited queue", (m) => {
         const queue = m.thread(threadId)?.state.queue;
-        return queue?.steering.join(",") === "early,same" && queue.follow_up.join(",") === "last";
+        return queue?.steering.join(",") === (steering ? "same" : "early,same") && queue.follow_up.join(",") === "last";
       });
       expect(await c.call("thread.abort", { threadId })).toEqual({
-        steering: [{ text: "early" }, { text: "same", images: [image] }],
+        steering: [...(steering ? [] : [{ text: "early" }]), { text: "same", images: [image] }],
         followUp: [{ text: "last" }],
       });
       expect(await c.call("thread.abort", { threadId })).toEqual({ steering: [], followUp: [] });

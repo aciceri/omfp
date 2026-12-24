@@ -19,6 +19,7 @@ test("only installed operations belong to this startup, independent of later ins
   expect(() => absent.require(Sessions.tree.name)).toThrow("Nothing changed");
   present.require(Sessions.tree.name);
   expect(present.has("compact")).toBe(false);
+  expect(() => offered({ operations: [], takesDuringTurn: "yes" })).toThrow("invalid");
   expect(present.has("tree")).toBe(true);
   expect(offered(ready).has("tree")).toBe(true);
   for (const operations of [null, ["invalid"], [Sessions.tree.name, Sessions.tree.name], Array(23).fill("a")]) {

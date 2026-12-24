@@ -104,7 +104,11 @@ serveHost<NativeInit>(async (endpoint, init) => {
         messages: [],
       },
     );
-    return readyWithOperations(endpoint, { sessionId: session.id, sessionFile, resumed: resume !== undefined });
+    return readyWithOperations(
+      endpoint,
+      { sessionId: session.id, sessionFile, resumed: resume !== undefined },
+      "steer" in session && typeof session.steer === "function",
+    );
   } catch (error) {
     journal[Symbol.dispose]();
     await bridge?.close();

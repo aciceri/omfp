@@ -1340,6 +1340,8 @@ const ComposerActions = memo(function ComposerActions({
   const sendDisabled = !canSend || readingImages || changing.includes(threadId);
   const short = keyless || tight;
   const labels = short ? text.sendShort : text.send;
+  const live = useSupports("thread.steer", threadId);
+  const label = (item: SendMode) => (item === "steer" && !live ? (short ? text.nextShort : text.next) : labels[item]);
   return (
     <ComposerBar
       hints={
@@ -1358,7 +1360,7 @@ const ComposerActions = memo(function ComposerActions({
           isDisabled={sendDisabled}
           onPress={() => onSend(other)}
         >
-          {labels[other]}
+          {label(other)}
         </Button>
       )}
       <Button
@@ -1371,7 +1373,7 @@ const ComposerActions = memo(function ComposerActions({
         data-mode={mode}
         isDisabled={sendDisabled}
       >
-        {labels[mode]}
+        {label(mode)}
       </Button>
     </ComposerBar>
   );

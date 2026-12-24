@@ -581,6 +581,26 @@ describe("composer", () => {
     });
   });
 
+  // spec: UI-1742
+  test("the busy composer distinguishes a priority draft from live steering", async () => {
+    const test = renderThread(<ComposerWidget />, busyEvents());
+    const set = (agentMethods: string[]) => {
+      test.client.index({ threads: [{ ...summary(THREAD), agentMethods }] });
+      test.flush();
+    };
+    set(["thread.queue.promote"]);
+    expect(screen.getByTestId("send").textContent).toBe("Queue nextenter");
+    await userEvent.click(input());
+    await userEvent.keyboard("Please focus here{Enter}");
+    expect(test.client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "Please focus here",
+      behavior: "steer",
+    });
+    set(["thread.steer"]);
+    expect(screen.getByTestId("send").textContent).toBe("Steer nowenter");
+  });
+
   // spec: UI-061, UI-148, UI-172
   test("while busy, sending steers; ctrl+enter, shift+enter and ctrl+q queue a follow-up; the button says which", async () => {
     const { client } = renderThread(<ComposerWidget />, busyEvents());

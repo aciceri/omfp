@@ -208,6 +208,8 @@ export const chat = {
     placeholderBusy: "Steer the agent (ctrl+enter queues, ctrl+c interrupts)",
     /** A touch screen has none of those keys (UI-1273). */
     placeholderBusyTouch: "Steer the agent, or queue a follow-up",
+    next: "Queue next",
+    nextShort: "Next",
     send: { prompt: "Send", "follow-up": "Queue follow-up", steer: "Steer now" },
     /** The send buttons' short labels on a touch screen (UI-1273) and in a tight composer (UI-481), all on one row. */
     sendShort: { prompt: "Send", "follow-up": "Queue", steer: "Steer" },

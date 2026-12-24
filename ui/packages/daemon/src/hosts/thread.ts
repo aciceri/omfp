@@ -110,7 +110,7 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
     await session.modelRuntime.dispose();
     telemetry.interrupt();
   });
-  return readyWithOperations(endpoint, ready);
+  return readyWithOperations(endpoint, ready, true);
 });
 
 /** How pi takes up a message meant for a turn that runs: its steering queue, or its follow-ups. */

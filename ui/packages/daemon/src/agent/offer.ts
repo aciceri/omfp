@@ -37,17 +37,18 @@ const controls = {
 
 const names = Object.values(Operations).map(({ name }) => name);
 const known = new Set(names);
-export function readyWithOperations(endpoint: Endpoint, ready: ThreadReady) {
-  return { ...ready, operations: names.filter((name) => endpoint.handles(name)) };
+export function readyWithOperations(endpoint: Endpoint, ready: ThreadReady, takesDuringTurn = false) {
+  return { ...ready, takesDuringTurn, operations: names.filter((name) => endpoint.handles(name)) };
 }
 
-export function offer(operations: readonly string[]) {
+export function offer(operations: readonly string[], takesDuringTurn = false) {
   const active = new Set(operations);
   const methods: MethodName[] = [];
   for (const key of Object.keys(controls) as Operation[]) {
     const method = controls[key];
     if (method !== null && active.has(Operations[key].name)) methods.push(method);
   }
+  if (takesDuringTurn) methods.push("thread.steer");
   return Object.freeze({
     methods: Object.freeze(methods),
     has: (key: Operation) => active.has(Operations[key].name),
@@ -61,7 +62,7 @@ export function offer(operations: readonly string[]) {
   });
 }
 
-export const complete = offer(names);
+export const complete = offer(names, true);
 
 /** A managed session accepts live replies and reports its state. Its owner alone can start or change it (DMN-1771). */
 export function managed(available: ReturnType<typeof offer>) {
@@ -72,8 +73,9 @@ export function managed(available: ReturnType<typeof offer>) {
 /** Older custom thread hosts did not report handlers. An explicit empty offer never inherits that default. */
 export function offered(reply: unknown) {
   if (!isObject(reply) || !("operations" in reply)) return complete;
-  const list = reply.operations;
+  const { operations: list, takesDuringTurn } = reply;
   if (
+    (takesDuringTurn !== undefined && typeof takesDuringTurn !== "boolean") ||
     !Array.isArray(list) ||
     list.length > names.length ||
     !list.every((v: unknown) => typeof v === "string" && known.has(v)) ||
@@ -84,5 +86,5 @@ export function offered(reply: unknown) {
       "The agent must report each known operation at most once. Its list was invalid. The worker cannot take requests. Check the host version.",
     );
   }
-  return offer(list);
+  return offer(list, takesDuringTurn === true);
 }

@@ -30,11 +30,12 @@ function draft(input: Said): Waiting {
   if (images) Object.freeze(images);
   return Object.freeze({ text: input.text, ...(images === undefined ? {} : { images }) });
 }
-function user(input: Waiting): Output {
+function user(input: Waiting, steering = false): Output {
   return {
     type: "message_end",
     message: {
       role: "user",
+      ...(steering && { steering: true }),
       timestamp: Date.now(),
       content: input.images?.length ? [{ type: "text", text: input.text }, ...input.images] : input.text,
     },
@@ -82,7 +83,7 @@ export class NativeConversation implements Does<typeof Conversation> {
     const active = this.#active;
     const message = draft(input);
     const taken = Object.freeze({ promptId: crypto.randomUUID() });
-    if (input.when === "into-turn") {
+    if (input.when === "into-turn" || (input.when === "soon" && active?.accepted && this.session.steer)) {
       if (!active?.accepted)
         throw new RpcFailure("conflict", "No active turn took this message. Send it as a new prompt.");
       if (!this.session.steer)
@@ -94,7 +95,7 @@ export class NativeConversation implements Does<typeof Conversation> {
           "The turn ended while steering. Check its history before sending again.",
           EFFECT_UNKNOWN,
         );
-      this.publish(wireEvent(user(message)));
+      this.publish(wireEvent(user(message, true)));
     } else if (active) {
       if (input.when === "alone")
         throw new RpcFailure("omp_error", "A turn already runs. Nothing was sent. Queue the message or wait.");

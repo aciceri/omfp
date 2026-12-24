@@ -4,6 +4,7 @@ import { SwarmPlan, swarmStatus } from "@omfp/protocol";
 import { enroll, permitWorker } from "./enrolled.ts";
 import { configured, waitFor } from "./profiles.ts";
 import { client, removeDir } from "./support.ts";
+import { wire } from "./wire.ts";
 
 async function pair() {
   const source = configured(),
@@ -13,16 +14,18 @@ async function pair() {
     [{ ...destination.claude, id: "Home", account: "personal", model: "personal", login: "personal@example.invalid" }],
     "home",
   );
-  const home = await destination.launch();
-  const work = await source.launch();
+  let home = await destination.launch();
+  let work = await source.launch();
+  const link = wire(() => home.daemon.port);
   const grant = permitWorker(home, "work", "home", "Home", "personal");
-  const outgoing = grant.outgoing(home, work.workspaces[0]);
+  const outgoing = { ...grant.outgoing(home, work.workspaces[0]), origin: link.origin };
   enroll(work, [outgoing], []);
-  const ui = client(work.daemon),
+  let ui = client(work.daemon),
     other = client(home.daemon);
   const close = async () => {
     ui.close();
     other.close();
+    await link.close();
     await Promise.all([home.stop(), work.stop()]);
     removeDir(home);
     removeDir(work);
@@ -50,7 +53,33 @@ async function pair() {
         { id: "return", goal: "check", parent: "owner", on: "Work" },
       ],
     });
-    return { ui, other, work, home, source, destination, outgoing, plan, [Symbol.asyncDispose]: close };
+    return {
+      get ui() {
+        return ui;
+      },
+      get other() {
+        return other;
+      },
+      get work() {
+        return work;
+      },
+      get home() {
+        return home;
+      },
+      outgoing,
+      plan,
+      link,
+      async restart() {
+        ui.close();
+        other.close();
+        await Promise.all([home.stop(), work.stop()]);
+        home = await destination.launch();
+        work = await source.launch();
+        ui = client(work.daemon);
+        other = client(home.daemon);
+      },
+      [Symbol.asyncDispose]: close,
+    };
   } catch (error) {
     await close();
     throw error;
@@ -107,3 +136,53 @@ test("a remote account cannot be opened as a local thread or used after either e
   expect((await other.call("threads.list", {})).threads).toHaveLength(0);
   expect((await ui.call("threads.list", {})).threads).toHaveLength(0);
 }, 25000);
+
+// spec: DMN-1758
+test("stop during disconnection survives restart at both ends and a late success cannot wake the child", async () => {
+  await using f = await pair();
+  const { plan, link } = f;
+  link.hold();
+  const { runId } = await f.ui.call("swarms.start", {
+    ...plan,
+    tasks: [
+      { id: "parent", goal: "delegate", on: "Home" },
+      { id: "late", goal: "never", parent: "parent", on: "Work" },
+    ],
+  });
+  await link.delivered();
+  link.disconnect();
+  const stopped = await f.ui.call("swarms.control", { runId, action: "stop" });
+  expect(swarmStatus(stopped)).toBe("stopping");
+  await link.refused();
+  link.release();
+  expect((await f.ui.call("swarms.get", { runId })).jobs.map((j) => j.step.kind)).toEqual(["stopping", "stopped"]);
+  await f.restart();
+  expect(swarmStatus(await f.ui.call("swarms.get", { runId }))).toBe("stopping");
+  link.reconnect();
+  const confirmed = await waitFor(f.ui, runId, (v) => swarmStatus(v) === "stopped");
+  expect(confirmed.jobs.map((j) => j.step.kind)).toEqual(["stopped", "stopped"]);
+  expect(confirmed.jobs[1]?.attempt).toBe(0);
+  expect((await f.ui.call("threads.list", {})).threads).toHaveLength(0);
+  expect((await f.other.call("threads.list", {})).threads).toHaveLength(1);
+  expect(link.actions().filter((a) => a === "send")).toHaveLength(1);
+  expect(link.actions().filter((a) => a === "stop").length).toBeGreaterThan(1);
+}, 30000);
+
+// spec: DMN-1758
+test("both ends can restart with an unobserved reply and the original request is sent only once", async () => {
+  await using f = await pair();
+  const { plan, link } = f;
+  link.hold();
+  const request = { ...plan, tasks: [{ id: "report", goal: "report once", on: "Home" }] };
+  const { runId } = await f.ui.call("swarms.start", request);
+  await link.delivered();
+  link.disconnect();
+  await f.restart();
+  link.release();
+  link.reconnect();
+  const result = await waitFor(f.ui, runId, (v) => swarmStatus(v) === "done");
+  expect(result.jobs[0]?.step).toMatchObject({ kind: "done", text: "started" });
+  expect(await f.ui.call("swarms.start", request)).toEqual(result);
+  expect(link.actions().filter((a) => a === "send")).toHaveLength(1);
+  expect((await f.other.call("threads.list", {})).threads).toHaveLength(1);
+}, 30000);

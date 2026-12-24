@@ -71,7 +71,7 @@ export function readExports(webDir: string | undefined): Exports | undefined {
 }
 
 /** Which imports besides the import map a module may have. */
-type Imports = "relative" | "import-map-only";
+type Imports = typeof resolveRelative | "import-map-only";
 
 /** What to compile. */
 interface Source {
@@ -98,7 +98,7 @@ export function compileFile(path: string, display: string, exports: Exports | un
       }),
     );
   }
-  return compile({ path, display, text, imports: "relative" }, exports);
+  return compile({ path, display, text, imports: resolveRelative }, exports);
 }
 
 /** Compiles a card's one-file widget (PRT-225). */
@@ -127,7 +127,7 @@ const BUILD = {
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
 } satisfies Partial<Bun.BuildConfig>;
 
-async function compile(source: Source, exports: Exports | undefined): Promise<string> {
+export async function compile(source: Readonly<Source>, exports: Exports | undefined): Promise<string> {
   const { path, display, text } = source;
   const loader = extname(path) === ".jsx" ? "jsx" : extname(path) === ".tsx" ? "tsx" : "ts";
   let scanned: { path: string; kind: string }[] | undefined;
@@ -188,7 +188,7 @@ function specifierError(source: Source, specifier: string): string | undefined {
     return `cannot import "${specifier}": a card is one file and imports only ${allowed}`;
   }
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
-    return resolveRelative(source.path, specifier) === undefined
+    return source.imports(source.path, specifier) === undefined
       ? `cannot import "${specifier}": no such file`
       : undefined;
   }

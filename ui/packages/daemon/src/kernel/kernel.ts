@@ -298,6 +298,7 @@ export class Kernel implements KernelContext {
       row.name !== null && !this.#nameTaken(row.name) ? row.name : uniqueName(basename(row.path), this.#nameTaken);
     const workspace = new WorkspaceRuntime(row, name, this.#workspaces.size, {
       entry: this.config.workspaceHost,
+      ...(this.options.webDir !== undefined && { webDir: this.options.webDir }),
       timing: this.config.timing,
       dataDir: this.paths.dataDir,
       userInit: this.paths.userInit,

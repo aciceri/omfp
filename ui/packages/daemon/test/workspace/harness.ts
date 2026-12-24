@@ -125,13 +125,14 @@ export class Workspace {
   }
 
   /** Starts the host and returns what its first `init` answered. */
-  async start(options: { userInit?: boolean; deadlineMs?: number } = {}): Promise<WorkspaceReady> {
+  async start(options: { userInit?: boolean; deadlineMs?: number; webDir?: string } = {}): Promise<WorkspaceReady> {
     const init: WorkspaceInit = {
       workspaceId: "ws-1",
       path: this.path,
       cacheDir: join(this.root, "cache"),
       pluginsDir: join(this.root, "plugins"),
       evalTimeoutMs: 200,
+      ...(options.webDir && { webDir: options.webDir }),
       ...(options.userInit ? { userInit: this.userInit } : {}),
     };
     const host = new Host(

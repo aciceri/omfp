@@ -38,6 +38,7 @@ export type HostTiming = Pick<HostSpec, "deadlineMs" | "drainMs" | "heartbeatMs"
 
 /** How every workspace host of a daemon runs. */
 export interface WorkspaceHosting {
+  readonly webDir?: string;
   entry: URL | string;
   timing: HostTiming;
   /**
@@ -120,6 +121,7 @@ export class WorkspaceRuntime {
       entry,
       timing,
       dataDir,
+      webDir,
       userInit,
       models = true,
       log,
@@ -132,6 +134,7 @@ export class WorkspaceRuntime {
   ) {
     this.#folders = topLevelFolders(row.path);
     const init: WorkspaceInit = {
+      ...(webDir !== undefined && { webDir }),
       ...(models ? {} : { models }),
       workspaceId: row.id,
       path: row.path,

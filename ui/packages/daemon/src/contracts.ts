@@ -150,6 +150,8 @@ export const KernelRequests = Object.freeze({
 
 /** Init data of a workspace host. */
 export interface WorkspaceInit {
+  /** The window bundle's import-map exports for a staged widget (DMN-1798). */
+  readonly webDir?: string;
   /** Ignore user model declarations when their runtime is absent (DMN-1764). */
   readonly models?: boolean;
   workspaceId: string;

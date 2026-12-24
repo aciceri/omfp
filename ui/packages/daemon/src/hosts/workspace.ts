@@ -69,8 +69,13 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.onNotice(HostNotices.lifecycle, (payload) => emitLifecycle(root, payload as HostLifecycle));
   endpoint.onNotice(HostNotices.threadEvent, (payload) => threads.deliver(payload as ThreadEventOf));
   const evaluator = new Evaluator(root, origins, init.evalTimeoutMs ?? DEFAULT_EVAL_TIMEOUT_MS, init.path);
-  const staged = new StagedPlugins(root, origins, init.path, declarations, (code, origin, ctx) =>
-    evaluator.stage(code, origin, ctx),
+  const staged = new StagedPlugins(
+    root,
+    origins,
+    init.path,
+    declarations,
+    (code, origin, ctx) => evaluator.stage(code, origin, ctx),
+    init.webDir,
   );
   endpoint.handle(WorkspaceMethods.prepare, (raw) => staged.prepare(raw));
   endpoint.handle(WorkspaceMethods.activate, (raw) => staged.activate(typeof raw === "string" ? raw : ""));

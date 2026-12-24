@@ -180,9 +180,15 @@ omfp stops the connection. Update Codex and reopen the same thread. See the
 
 A local agent with the bridge can call `omfp_catalog`, then `omfp_call` with the activation it just read.
 If a tool changed, fetch the catalog again. In a managed turn the catalog includes `task` and `task_wait`.
-With `omfp_eval`, a named plugin can stage a new method, tool, widget or view. Failed preparation
-leaves the old registrations active. Explicit live evaluation requires full access and replaces the old
-plugin first. Neither form can undo arbitrary filesystem changes. Save lasting changes in `.omfp/init.ts`.
+With `omfp_eval`, a named plugin can stage a new method, tool, widget or view. Before replacing a
+widget, omfp compiles its entry and relative script imports, checks for a default export and checks the
+files again at activation. The preview allows 64 files, 1 MiB of source and 1,024 relative imports per
+proposal. A failed or stale preview leaves the previous registrations active. Use a new file for a
+candidate. Existing files are live, and a change to one is visible even if the proposal fails. Only
+the window can test the actual rendering.
+
+Explicit live evaluation requires full access and replaces the old plugin first. Neither form can undo
+arbitrary filesystem changes. Save lasting changes in `.omfp/init.ts`.
 
 ## Continue or hand off
 

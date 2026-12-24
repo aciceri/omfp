@@ -79,11 +79,14 @@ let nextSeq = 0;
 export class Stacks<T> {
   private readonly stacks = new Map<string, Placed<T>[]>();
 
-  constructor(private readonly changed: () => void) {}
+  constructor(
+    private readonly changed: () => void,
+    private readonly modulePath?: (value: T) => string,
+  ) {}
 
   /** Declares `key` on top of its earlier declarations; the returned function removes this declaration only. */
   add(key: string, value: T, origin: string): () => void {
-    return registration(() => this.#place(key, value, origin));
+    return registration(() => this.#place(key, value, origin), this.modulePath?.(value));
   }
 
   #place(key: string, value: T, origin: string) {
@@ -163,7 +166,7 @@ export class Declarations {
   }
   readonly methods = new Stacks<MethodHandler<never>>(this.activate);
   readonly views = new Stacks<ViewSpec>(this.activate);
-  readonly widgets = new Stacks<string>(this.activate);
+  readonly widgets = new Stacks<string>(this.activate, (path) => path);
   readonly keys = new Stacks<WorkspaceBinding>(this.renew);
   readonly jobs = new Stacks<Job>(this.renew);
   readonly windowModules = new Stacks<string>(this.renew);

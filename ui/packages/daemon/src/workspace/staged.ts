@@ -5,6 +5,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { decode } from "@omfp/core";
 import type { Context, Fiber } from "cordis";
+import { preview } from "../features/widgets/preview.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Declarations, Origins } from "./registry.ts";
 
@@ -13,20 +14,20 @@ type Install = () => Remove;
 const capture = new AsyncLocalStorage<Batch>();
 
 /** Cordis retains the disposer even if the registration has not yet been published. */
-export function registration(install: Install): Remove {
+export function registration(install: Install, module?: string): Remove {
   const current = capture.getStore();
-  return current ? current.add(install) : install();
+  return current ? current.add(install, module) : install();
 }
 
 class Batch {
   #phase: "building" | "ready" | "live" | "retired" = "building";
-  readonly #entries = new Map<Install, Remove | undefined>();
-  add(install: Install) {
+  readonly #entries = new Map<Install, { readonly module: string | undefined; remove?: Remove }>();
+  add(install: Install, module: string | undefined) {
     if (this.#phase !== "building" || this.#entries.size >= 256)
       throw new Error("A proposal must declare at most 256 entries before it is ready.");
-    this.#entries.set(install, undefined);
+    this.#entries.set(install, { module });
     return () => {
-      this.#entries.get(install)?.();
+      this.#entries.get(install)?.remove?.();
       this.#entries.delete(install);
     };
   }
@@ -51,18 +52,23 @@ class Batch {
       }) satisfies Context["call"],
     });
   }
-  ready() {
+  ready(webDir?: string) {
+    if (this.#phase !== "building") throw stale();
     this.#phase = "ready";
+    return preview(
+      Array.from(this.#entries.values()).flatMap((item) => item.module ?? []),
+      webDir,
+    );
   }
   activate() {
     if (this.#phase !== "ready") throw stale();
     // Only Stacks.add and its inverse run here. No plugin code and no await until every key has switched.
-    for (const install of this.#entries.keys()) this.#entries.set(install, install());
+    for (const [install, entry] of this.#entries) entry.remove = install();
     this.#phase = "live";
   }
   retire() {
     this.#phase = "retired";
-    for (const remove of this.#entries.values()) remove?.();
+    for (const entry of this.#entries.values()) entry.remove?.();
     this.#entries.clear();
   }
 }
@@ -85,6 +91,7 @@ interface Live {
   readonly forget: () => void;
 }
 interface Candidate extends Live {
+  readonly current: (() => boolean) | undefined;
   readonly name: string;
   readonly output: string;
   readonly activation: string;
@@ -109,6 +116,7 @@ export class StagedPlugins {
     private readonly dir: string,
     private readonly registry: Declarations,
     private readonly run: (code: string, origin: string, ctx: unknown) => Promise<unknown>,
+    private readonly webDir?: string,
   ) {}
   async prepare(raw: unknown) {
     const proposal = decode.decodeOrUndefined(Proposal, raw);
@@ -139,19 +147,18 @@ export class StagedPlugins {
     this.#building++;
     let timer: Timer | undefined;
     try {
-      await Promise.race([
-        Promise.resolve(fiber),
+      const current = await Promise.race([
+        Promise.resolve(fiber).then(() => batch.ready(this.webDir)),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error("Plugin preparation timed out.")), 6000);
         }),
       ]);
       if (activation !== this.registry.activation) throw stale();
-      batch.ready();
       const id = crypto.randomUUID();
       const expiry = setTimeout(() => {
         this.discard(id);
       }, 10000);
-      this.#pending.set(id, { batch, name, fiber, output, activation, forget, timer: expiry });
+      this.#pending.set(id, { current, batch, name, fiber, output, activation, forget, timer: expiry });
       return { id };
     } catch (error) {
       batch.retire();
@@ -185,7 +192,7 @@ export class StagedPlugins {
   }
   async activate(id: string) {
     const candidate = this.#take(id);
-    if (candidate.activation !== this.registry.activation) {
+    if (candidate.activation !== this.registry.activation || candidate.current?.() === false) {
       await retire(candidate);
       throw stale();
     }

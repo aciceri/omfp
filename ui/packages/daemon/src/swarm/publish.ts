@@ -3,7 +3,7 @@ import { type Commit, Publication, Tested } from "@omfp/protocol";
 
 export interface Integration {
   tip(): Promise<Commit>;
-  problem(operation: "push" | "inspect", cause: unknown): void;
+  problem(operation: "push" | "inspect" | "checks" | "cleanup", cause: unknown): void;
   prepare(from: Commit, patches: readonly Commit[]): Promise<Commit | undefined>;
   check(commit: Commit): Promise<boolean>;
   /** Start a conditional update synchronously, before yielding to a stop. */

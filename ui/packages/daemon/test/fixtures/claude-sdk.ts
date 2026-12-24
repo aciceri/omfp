@@ -1,6 +1,7 @@
 // The narrow Agent SDK surface exercised by the native adapter (DMN-1732).
 import { isObject } from "@omfp/core";
 
+import { patchResponse } from "../swarm/repository.ts";
 import { connectTools } from "./tool-client.ts";
 
 type Options = {
@@ -33,13 +34,14 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       if (text === "lost") return;
       if (text === "wait") await interrupted.promise;
       const reply =
-        typeof text === "string" && text.startsWith("tool:") && tools
+        (typeof text === "string" ? patchResponse(options.cwd, text) : undefined) ??
+        (typeof text === "string" && text.startsWith("tool:") && tools
           ? await tools.invoke(text.slice(5))
           : text === "permission"
             ? (await options.canUseTool("Bash", { command: "pwd" }, { signal: new AbortController().signal })).behavior
             : options.resume
               ? "resumed"
-              : "started";
+              : "started");
       const id = options.model === "wrong" ? "other" : session_id;
       yield {
         type: "assistant",

@@ -45,3 +45,16 @@ export function repository() {
     },
   };
 }
+
+/** A deterministic native harness response. Only fixtures with an allocated Git branch execute it. */
+export function patchResponse(cwd: string, text: string) {
+  const input = /^(write|review) (panel|queue)\n/.exec(text);
+  if (!input?.[2]) return;
+  const branch = git(cwd, "branch", "--show-current");
+  if (!branch.startsWith("omfp/")) throw new Error("The agent didn't receive a task checkout.");
+  const file = input[2];
+  if (input[1] === "write") return commit(cwd, file, file);
+  const head = git(cwd, "rev-parse", "HEAD");
+  if (!text.includes(head) || git(cwd, "show", `HEAD:${file}`) !== file) return "Review mismatch";
+  return `APPROVE ${head}`;
+}

@@ -1,5 +1,6 @@
 // A deterministic app-server peer. Exercise the real child process, not a mocked call method (DMN-1731).
 import { isObject } from "@omfp/core";
+import { patchResponse } from "../swarm/repository.ts";
 import { connectTools } from "./tool-client.ts";
 
 let tools: Awaited<ReturnType<typeof connectTools>>;
@@ -97,7 +98,7 @@ for await (const line of console) {
       event("item/completed", {
         item: { type: "commandExecution", id: "pwd", command: "pwd", status: "completed", aggregatedOutput: "ok" },
       });
-      finish(`reply ${text}`);
+      finish(patchResponse(process.cwd(), text) ?? `reply ${text}`);
       break;
     }
     case "turn/steer":

@@ -7,6 +7,7 @@ import { type Commit, GitBranch, ProfileName, SwarmTarget } from "@omfp/protocol
 import { secret } from "../kernel/ids.ts";
 import { field, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
+import type { Delivery } from "./book.ts";
 import { remoteHead } from "./git.ts";
 
 const { where, exact, struct, bounded } = decode;
@@ -29,6 +30,10 @@ const rule = exact(
 );
 type Rule = decode.Of<typeof rule>;
 const Config = exact(struct({ version: where(decode.int, (n) => n === 1), targets: bounded(rule, 64) }));
+const channel = (r: Rule) =>
+  createHash("sha256")
+    .update(JSON.stringify([r.destination, r.branch]))
+    .digest("hex");
 const digest = (target: Rule) => createHash("sha256").update(JSON.stringify(target)).digest("hex");
 function changed(): never {
   throw new RpcFailure(
@@ -93,7 +98,7 @@ export class Targets {
   admit(cwd: string, choice: SwarmTarget) {
     const rule = this.#match(cwd, choice);
     if (this.#offer(rule, choice.base).offer !== choice.offer) changed();
-    return digest(rule);
+    return Object.freeze({ revision: digest(rule), lock: channel(rule) });
   }
   #match(cwd: string, choice: SwarmTarget) {
     return (
@@ -101,9 +106,9 @@ export class Targets {
       changed()
     );
   }
-  resolve(cwd: string, choice: SwarmTarget, revision: string) {
+  resolve(cwd: string, choice: SwarmTarget, grant: Delivery) {
     const target = this.#match(cwd, choice);
-    if (digest(target) !== revision) changed();
+    if (digest(target) !== grant.revision || channel(target) !== grant.lock) changed();
     return target;
   }
 }

@@ -153,11 +153,17 @@ export function install(k: KernelContext): void {
     // notify it.
     const toolCallId = params.optionalString("toolCallId");
     const startedBy = call.principal.kind === "agent" ? call.principal.threadId : undefined;
+    const agent = startedBy ? k.threads.get(startedBy) : undefined;
+    if (startedBy && (!agent || (agent.row.swarmId && (!agent.authorized || agent.row.workspaceId !== workspace.id))))
+      throw new RpcFailure(
+        "unauthorized",
+        "A managed job needs a current turn in this workspace. No job started. Check the run.",
+      );
     const name = params.optionalString("name")?.trim() || undefined;
     const notify = pattern(params, "notify");
     const info = engine.start({
       workspaceId: workspace.id,
-      folder: workspace.path,
+      folder: agent?.permit?.directory ?? workspace.path,
       command: params.string("command"),
       ...(replaces === undefined ? {} : { replaces }),
       ...(startedBy === undefined ? {} : { startedBy }),

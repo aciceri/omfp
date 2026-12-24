@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { SwarmPlan, type SwarmView, swarmStatus, threadTopic } from "@omfp/protocol";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Commit, SwarmPlan, type SwarmView, swarmStatus, threadTopic } from "@omfp/protocol";
+import { git, repository } from "../swarm/repository.ts";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
 
@@ -197,6 +200,69 @@ test("one slot carries a Codex coordinator, Claude and Pi writers and two dynami
     removeDir(t);
   }
 }, 30000);
+
+// spec: DMN-1749, PRT-643, AGT-538
+test("Git delivery across Pi, Codex and Claude checks both reviews and moves one target", async () => {
+  using r = repository();
+  const f = configured();
+  const t = await f.launch(true);
+  const c = client(t.daemon);
+  try {
+    const cwd = t.workspaces[0];
+    if (!cwd) throw new Error("This test needs the first enrolled workspace.");
+    git(cwd, "init", "--initial-branch=main");
+    git(cwd, "config", "user.name", "Test");
+    git(cwd, "config", "user.email", "test@example.invalid");
+    git(cwd, "config", "commit.gpgsign", "false");
+    const config = join(t.dir, "integrations.json");
+    const write = (suite: string) =>
+      writeFileSync(
+        config,
+        JSON.stringify({ version: 1, targets: [{ ...r.target, name: "team", suite, workspace: cwd }] }),
+      );
+    write("fast");
+    const plan = await planFor(c);
+    const params = { workspaceId: plan.workspaceId };
+    const [target] = await c.call("swarms.targets", params);
+    if (!target) throw new Error("The server did not advertise its target.");
+    expect(target.base).toBe(r.base);
+    const input = SwarmPlan({
+      ...plan,
+      target,
+      pool: [...plan.pool, { name: "pi", offer: "pi" }],
+      tasks: [
+        { id: "lead", goal: "report", on: "pi" },
+        { id: "queue", goal: "write queue", parent: "lead", on: "Work", role: "writer" },
+        { id: "panel", goal: "write panel", parent: "lead", on: "Home", role: "writer" },
+        { id: "queue-check", goal: "review queue", parent: "queue", on: "Home", role: "reviewer" },
+        { id: "panel-check", goal: "review panel", parent: "panel", on: "Work", role: "reviewer" },
+      ],
+    });
+    write("different");
+    await expect(c.call("swarms.start", input)).rejects.toThrow();
+    expect((await c.call("threads.list", {})).threads).toHaveLength(0);
+    write("fast");
+    const { runId } = await c.call("swarms.start", input);
+    const settled = await waitFor(c, runId, (v) => swarmStatus(v) !== "running");
+    expect(settled.jobs.map((j) => j.step.kind)).toEqual(["done", "done", "done", "done", "done"]);
+    expect(settled.jobs[1]?.commit).toBe(settled.jobs[3]?.commit);
+    expect(settled.jobs[2]?.commit).toBe(settled.jobs[4]?.commit);
+    expect(settled.jobs[1]?.commit).not.toBe(settled.jobs[2]?.commit);
+    expect(settled.publication).toEqual({
+      kind: "confirmed",
+      from: r.base,
+      commit: Commit(git(r.target.destination, "rev-parse", "HEAD")),
+    });
+    expect(swarmStatus(settled)).toBe("done");
+    expect(git(r.target.destination, "ls-tree", "--name-only", "HEAD")).toBe("base\npanel\nqueue");
+    expect(git(cwd, "worktree", "list", "--porcelain").match(/^branch refs\/heads\/omfp\//gm)).toHaveLength(5);
+    expect((await c.call("swarms.start", input)).runId).toBe(runId);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 45000);
 
 // spec: DMN-1744
 test("a Pi hook question in an unattended swarm records a blocker and starts no unaccounted child", async () => {

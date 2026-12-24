@@ -17,7 +17,7 @@ import { onDrain, serveHost } from "../supervisor.ts";
 
 serveHost<NativeInit>(async (endpoint, init) => {
   const { configDir, cwd, binding, sessionDir, threadId } = init;
-  const authorize = () => resolveProfile(configDir, cwd, binding);
+  const authorize = () => resolveProfile(configDir, init.project, binding);
   const profile = authorize();
   const { kind, access, tools } = binding.identity;
   const journal = openJournal({ threadId, sessionDir, revision: binding.revision });

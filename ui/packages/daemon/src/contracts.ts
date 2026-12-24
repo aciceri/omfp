@@ -26,7 +26,7 @@ export interface AgentScope {
   initDeadlineAt?: number;
   threadId: string;
   workspaceId: string;
-  /** The workspace folder: the session's cwd. */
+  /** The session's cwd, either its assigned checkout or the workspace folder. */
   cwd: string;
   /** The thread's own session directory: its newest session is resumed, else a new one is created there. */
   sessionDir: string;

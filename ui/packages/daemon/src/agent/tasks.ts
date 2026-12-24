@@ -11,6 +11,7 @@ const task = Type.Object(
     id,
     goal: Type.String({ minLength: 1, maxLength: 8192 }),
     on: Type.Optional(id),
+    role: Type.Optional(Type.Union([Type.Literal("writer"), Type.Literal("reviewer")])),
     after: Type.Optional(Type.Array(id, { maxItems: 16, uniqueItems: true })),
   },
   exact,
@@ -19,7 +20,7 @@ const end = "When ready, end your turn to free capacity. Child results start one
 export const taskTools = [
   {
     name: "task",
-    description: `Schedule children. Give each a unique ID. Optionally pin on a selected pool name or wait after earlier sibling IDs. ${end}`,
+    description: `Schedule children. Give each a unique ID. Optionally pin on a selected pool name or wait after earlier sibling IDs. In a checked Git run each writer needs a reviewer child. ${end}`,
     parameters: Type.Object({ tasks: Type.Array(task, { minItems: 1, maxItems: 16 }) }, exact),
   },
   {
@@ -31,6 +32,7 @@ export const taskTools = [
 export const taskMethod = "swarm.task";
 export interface Permit {
   readonly signal: AbortSignal;
+  readonly directory?: string;
   readonly pool: readonly string[];
   current(): boolean;
   requireInput?(): void;

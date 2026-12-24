@@ -43,6 +43,7 @@ export class Git implements Integration {
     target: Target,
     private readonly signal: AbortSignal,
     readonly problem: Integration["problem"],
+    private readonly authorize?: () => void,
   ) {
     this.#ref = `refs/heads/${target.branch}`;
     this.#target = Object.freeze({ ...target, check: Object.freeze([...target.check]) });
@@ -53,9 +54,11 @@ export class Git implements Integration {
     return text;
   }
   tip() {
+    this.authorize?.();
     return remoteHead(this.cwd, this.#target, this.signal);
   }
   async fetch() {
+    this.authorize?.();
     await this.#git(this.cwd, [
       "fetch",
       "--no-tags",
@@ -66,6 +69,7 @@ export class Git implements Integration {
     ]);
   }
   async checkout(thread: string, start: Commit, resume: boolean) {
+    this.authorize?.();
     if (!/^[A-Z0-9]{26}$/.test(thread)) throw gitProblem("checkout", "expected a reserved thread ID");
     const dir = join(this.scratch, thread);
     const branch = `omfp/${thread}`;
@@ -130,6 +134,7 @@ export class Git implements Integration {
   }
   async check(commit: Commit) {
     return this.#temporary(commit, async (dir) => {
+      this.authorize?.();
       const result = await execute(dir, this.signal, this.#target.check, "checks");
       if (result.exit !== 0) {
         this.problem("checks", gitProblem("checks", "exit", result.exit));
@@ -139,6 +144,7 @@ export class Git implements Integration {
     });
   }
   async push({ from, commit }: Tested) {
+    this.authorize?.();
     await this.#git(this.cwd, [
       "push",
       "--porcelain",

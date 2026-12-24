@@ -8,6 +8,7 @@ import { type Binding, resolveProfile } from "./profiles.ts";
 
 export interface NativeInit extends AgentScope {
   readonly binding: Binding;
+  readonly project: string;
   readonly configDir: string | undefined;
 }
 
@@ -22,9 +23,10 @@ export function nativeHarness(threadId: string, binding: Binding, configDir: str
       using journal = openJournal(owner(dir));
       return journal.history();
     },
-    prepare: () => (scope) => {
-      resolveProfile(configDir, scope.cwd, binding);
-      return { ...scope, configDir, binding };
+    prepare: () => (scope, thread) => {
+      const project = thread.workspace.path;
+      resolveProfile(configDir, project, binding);
+      return { ...scope, configDir, binding, project };
     },
   };
 }

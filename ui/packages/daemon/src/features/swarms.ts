@@ -41,7 +41,7 @@ export function installSwarms(k: KernelContext, offers: Offers) {
     const { workspaceId } = input(call, decode.exact(decode.struct({ workspaceId: SwarmWorkspace })), raw);
     return targets.list(k.workspaces.require(workspaceId).path);
   });
-  const dispatch = new Dispatcher(book, localFleet(k), k.options.clock ?? systemClock, (cause) => {
+  const dispatch = new Dispatcher(book, localFleet(k, targets), k.options.clock ?? systemClock, (cause) => {
     const code = cause instanceof RpcFailure ? cause.code : "internal";
     k.log(`Swarm dispatch failed (${code}). Check the saved run and outstanding receipts before resuming.`);
   });
@@ -58,32 +58,32 @@ export function installSwarms(k: KernelContext, offers: Offers) {
   });
   k.methods.define("swarms.start", async (raw, call) => {
     const plan = input(call, SwarmPlan, raw);
-    if (plan.target)
-      throw new RpcFailure(
-        "unsupported",
-        "This daemon cannot yet run a checked delivery. No work started. Select an ordinary swarm.",
-      );
+    const choice = plan.target;
     const workspace = k.workspaces.require(plan.workspaceId);
     await workspace.started();
-    return dispatch.start(plan, () => {
-      const limit = workspace.settings().agents?.maxDepth ?? DEFAULT_MAX_DEPTH;
-      if (plan.depth > limit)
-        throw new RpcFailure(
-          "limit_reached",
-          `This workspace permits ${limit} levels below the coordinator. No swarm started. Choose a shallower plan.`,
-        );
-      const allowed = plan.pool.some((p) => p.offer !== "pi") ? offers(plan.workspaceId, call) : [];
-      return plan.pool.map(({ name, offer }): Enrollment => {
-        if (offer === "pi") return { member: { name, kind: "pi" } };
-        const profile = allowed.find((p) => p.offer === offer)?.binding;
-        if (!profile || profile.identity.access !== plan.access)
+    return dispatch.start(
+      plan,
+      () => {
+        const limit = workspace.settings().agents?.maxDepth ?? DEFAULT_MAX_DEPTH;
+        if (plan.depth > limit)
           throw new RpcFailure(
-            "conflict",
-            "A selected profile or its access changed. No swarm started. Refresh the accounts and choose again.",
+            "limit_reached",
+            `This workspace permits ${limit} levels below the coordinator. No swarm started. Choose a shallower plan.`,
           );
-        return { member: { kind: "native", name, identity: profile.identity }, revision: profile.revision };
-      });
-    });
+        const allowed = plan.pool.some((p) => p.offer !== "pi") ? offers(plan.workspaceId, call) : [];
+        return plan.pool.map(({ name, offer }): Enrollment => {
+          if (offer === "pi") return { member: { name, kind: "pi" } };
+          const profile = allowed.find((p) => p.offer === offer)?.binding;
+          if (!profile || profile.identity.access !== plan.access)
+            throw new RpcFailure(
+              "conflict",
+              "A selected profile or its access changed. No swarm started. Refresh the accounts and choose again.",
+            );
+          return { member: { kind: "native", name, identity: profile.identity }, revision: profile.revision };
+        });
+      },
+      choice ? () => targets.admit(workspace.path, choice) : undefined,
+    );
   });
   k.methods.define("swarms.get", (raw, call) => book.get(input(call, read, raw).runId).view);
   k.methods.define("swarms.list", (raw, call) => {

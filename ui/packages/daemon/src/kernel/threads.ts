@@ -343,6 +343,7 @@ export class ThreadRuntime {
   async start(): Promise<Host> {
     if (this.#closed !== undefined) throw this.#closed;
     if (this.#host?.state === "running") return this.#host;
+    if (!this.authorized) throw this.#reserved();
     await this.context.readyForHost();
     if (this.#closed !== undefined) throw this.#closed;
     const host = this.#host ?? this.#createHost();
@@ -479,11 +480,12 @@ export class ThreadRuntime {
     mkdirSync(sessionDir, { recursive: true });
     const init = async () => {
       await this.context.readyForHost();
+      if (!this.authorized) throw this.#reserved();
       return prepare(
         {
           threadId: this.id,
           workspaceId: this.row.workspaceId,
-          cwd: this.#workspace.path,
+          cwd: this.#permit?.directory ?? this.#workspace.path,
           sessionDir,
           depth: this.row.depth,
           initDeadlineAt: Date.now() + this.context.timing.deadlineMs,

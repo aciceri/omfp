@@ -16,8 +16,10 @@ import { refusedBeforeSend } from "../native/conversation.ts";
 import { type LocalProfile, machine } from "../native/profiles.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Receipt } from "./book.ts";
+import { checkouts } from "./checkout.ts";
 import type { Fleet } from "./dispatch.ts";
 import { type Capacity, current, inbox, type Outcome, type Ticket } from "./schedule.ts";
+import type { Targets } from "./targets.ts";
 
 function usage(identity: HarnessIdentity | undefined, node = "local") {
   return Object.freeze(
@@ -125,6 +127,7 @@ async function turn(
   view: SwarmView,
   ticket: Ticket,
   permit: Permit,
+  brief: string,
 ): Promise<Outcome> {
   const { signal } = permit;
   const ended = Promise.withResolvers<Outcome>();
@@ -156,7 +159,8 @@ async function turn(
   });
   signal.addEventListener("abort", interrupted, { once: true });
   try {
-    const text = message(view, ticket);
+    const request = message(view, ticket);
+    const text = brief ? `${request}\n\n${brief}` : request;
     const accepted = await thread.dispatch(view.runId, scoped, { text, when: "alone" });
     admitMessage(k, thread, text);
     promptAccepted(k, thread, accepted);
@@ -184,9 +188,22 @@ async function halt(k: KernelContext, runId: string, at: SwarmPosition) {
   return !jobs?.running(thread.id).length;
 }
 
-export function localFleet(k: KernelContext): Fleet {
+export function localFleet(k: KernelContext, targets: Targets): Fleet {
+  const checkout = checkouts(k, targets);
   return {
-    available: (entry) => available(k, entry),
+    integration: checkout.integration,
+    available: (entry) => {
+      const seats = available(k, entry);
+      if (entry.delivery) {
+        try {
+          checkout.project(entry);
+        } catch (error) {
+          if (!(error instanceof RpcFailure)) throw error;
+          return Object.freeze(seats.map((s) => Object.freeze({ ...s, slots: 0 })));
+        }
+      }
+      return seats;
+    },
     otherUsage: () =>
       k.threads
         .list()
@@ -197,9 +214,11 @@ export function localFleet(k: KernelContext): Fleet {
       const workspace = k.workspaces.get(entry.view.workspaceId);
       await workspace?.started();
       if (!permit.current()) return { kind: "refused", reason: "grant" };
-      const thread = acquire(k, entry, ticket);
-      if (!thread) return { kind: "refused", reason: "unavailable" };
-      return turn(k, thread, entry.view, ticket, permit);
+      return checkout.run(entry, ticket, permit, async (scope, brief) => {
+        const thread = acquire(k, entry, ticket);
+        if (!thread) return { kind: "refused", reason: "unavailable" };
+        return turn(k, thread, entry.view, ticket, scope, brief);
+      });
     },
     halt: (entry, at) => halt(k, entry.view.runId, at),
   };

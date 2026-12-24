@@ -474,6 +474,53 @@ test("Git delivery across Pi, Codex and Claude checks both reviews and moves one
   }
 }, 45000);
 
+// spec: AGT-549
+test.each(["form", "hook"])(
+  "a full-access %s question drains only this turn’s jobs before yielding its slot",
+  async (via) => {
+    const f = configured();
+    if (via === "hook") f.hooks();
+    const t = await f.launch(true);
+    const c = client(t.daemon);
+    try {
+      const plan = await planFor(c, 1);
+      const other = await c.call("threads.create", {
+        workspace: { id: plan.workspaceId },
+        prompt: "build in background",
+      });
+      c.subscribe(threadTopic(other.id));
+      await until(
+        c,
+        "the unrelated job to start",
+        (m) => {
+          const state = m.thread(other.id)?.state;
+          return state?.settled === true && lastAssistantText(state) === "build started";
+        },
+        12000,
+      );
+      const { runId } = await c.call("swarms.start", {
+        ...plan,
+        pool: [...plan.pool, { name: "pi", offer: "pi" }],
+        tasks: [{ id: "lead", goal: `build then ask via ${via}`, on: "pi" }],
+      });
+      const blocked = await waitFor(c, runId, (v) => swarmStatus(v) !== "running");
+      expect(blocked.jobs[0]?.step).toMatchObject({ kind: "blocked", reason: "question" });
+      const { threads } = await c.call("threads.list", {});
+      const jobs = (id?: string) => threads.find((t) => t.id === id)?.agentJobs;
+      expect(jobs(blocked.jobs[0]?.step.at?.threadId)).toMatchObject([{ name: "build", state: "cancelled" }]);
+      expect(jobs(other.id)).toMatchObject([{ name: "build", state: "running" }]);
+      const stopped = await c.call("swarms.control", { runId, action: "stop" });
+      expect(stopped.jobs[0]?.step.kind).toBe("stopped");
+    } finally {
+      writeFileSync(join(t.dir, "alpha", "go-build"), "");
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  },
+  30000,
+);
+
 // spec: DMN-1744
 test("a Pi hook question in an unattended swarm records a blocker and starts no unaccounted child", async () => {
   const f = configured();

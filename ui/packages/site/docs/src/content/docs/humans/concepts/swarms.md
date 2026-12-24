@@ -220,7 +220,7 @@ matters for your project.
 
 | In the window | What to do |
 | --- | --- |
-| A question | **Send guidance** to that task. The next turn uses its original conversation. |
+| A question | In Full YOLO, the daemon withholds the action and cancels that turn’s background jobs before it frees the slot. Check for partial work, then **Send guidance**. The next turn uses the original conversation. |
 | Paused | **Resume** permits new dispatches. Pause lets work already in progress finish. |
 | Stopping | **Stop branch** cancels a child and its descendants. **Stop swarm** covers the whole run. Keep both daemons reachable until cancellations are acknowledged. A stop cannot undo commands already run. |
 | Outcome unknown | Inspect the original thread, checkout and service. A missing reply can follow a completed action. Resolve that uncertainty before starting replacement work. |

@@ -85,6 +85,29 @@ test("a finished job past the kept history lingers while its leftover runs, and 
   await within("the child to die", died);
 });
 
+// spec: AGT-549
+test("a drain with a held output cannot confirm a free slot after the deadline", async () => {
+  const { jobs, folder } = setup();
+  // A separate group holds the pipe for five seconds, beyond the three-second drain deadline.
+  const child =
+    'const child = Bun.spawn(["sleep","5"], { detached: true, stdout: "inherit" }); console.log("ready"); await child.exited';
+  const ready = Promise.withResolvers<void>();
+  const ended = Promise.withResolvers<void>();
+  jobs.onOutput(() => ready.resolve());
+  jobs.onEnded(() => ended.resolve());
+  jobs.start({ workspaceId: "w", folder, startedBy: "owner", command: `bun -e '${child}'` });
+  try {
+    await within("the job to hand off its output", ready.promise);
+    expect(await jobs.killStartedBy("owner")).toBe(false);
+    expect(jobs.busy("owner")).toBe(true);
+    await within("the inherited pipe to close", ended.promise);
+    expect(jobs.busy("owner")).toBe(false);
+    expect(await jobs.killStartedBy("owner")).toBe(true);
+  } finally {
+    await jobs.close();
+  }
+}, 15000);
+
 // spec: DMN-1451
 // spec-platform: linux
 test.skipIf(process.platform !== "linux")("an agent's job starts with the maximum OOM score adjustment", async () => {

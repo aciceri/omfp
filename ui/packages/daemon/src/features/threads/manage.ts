@@ -151,7 +151,7 @@ function closeRuns(
     });
   }
   if (jobs === "kill") {
-    agent?.kill(thread.id);
+    void agent?.kill(thread.id);
     for (const child of children) k.threads.stop(child.id, true, caller);
   } else if (removing) agent?.keep(thread.id);
 }

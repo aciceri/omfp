@@ -50,8 +50,8 @@ export interface AgentJobs {
   running(threadId: string): RunInfo[];
   /** Includes retiring jobs and ends that will wake the agent. */
   pending(threadId: string): boolean;
-  /** Kills them (SIGTERM, then SIGKILL), without waiting for their end. */
-  kill(threadId: string): void;
+  /** Cancels the thread's jobs. True once their outputs close and their process groups are empty. */
+  kill(threadId: string): Promise<boolean>;
   /** Leaves them running when the thread is removed next (`jobs: "keep"`). */
   keep(threadId: string): void;
 }
@@ -86,7 +86,7 @@ export function install(k: KernelContext): void {
   // and so does a deletion with `jobs: "keep"` (DMN-1075).
   k.threads.onStopped((thread, how) => {
     const keep = how === "remove" && kept.delete(thread.id);
-    if (how !== "stop" && !keep) engine.killStartedBy([thread.id]);
+    if (how !== "stop" && !keep) void engine.killStartedBy(thread.id);
   });
   agentJobs.set(k, {
     running: (threadId) =>
@@ -100,7 +100,7 @@ export function install(k: KernelContext): void {
         status: "running",
       })),
     pending: (threadId) => engine.busy(threadId) || ends.unread(threadId) > 0,
-    kill: (threadId) => engine.killStartedBy([threadId]),
+    kill: (threadId) => engine.killStartedBy(threadId),
     keep: (threadId) => {
       kept.add(threadId);
     },

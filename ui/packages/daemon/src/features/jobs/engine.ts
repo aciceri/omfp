@@ -498,15 +498,16 @@ export class JobEngine {
 
   /** Kills the jobs of a workspace that still have processes (DMN-081) and resolves once they finished. */
   async killWorkspace(workspaceId: string): Promise<void> {
-    const alive = this.#alive().filter((entry) => entry.workspaceId === workspaceId);
+    const alive = this.#alive((entry) => entry.workspaceId === workspaceId);
     await Promise.all(alive.map(async (entry) => Promise.all([entry.terminate("workspace removed"), entry.ended])));
   }
 
-  /** Kills the jobs the agents of `threadIds` started that still have processes (DMN-162). */
-  killStartedBy(threadIds: readonly string[]): void {
-    for (const entry of this.#alive()) {
-      if (entry.startedBy !== undefined && threadIds.includes(entry.startedBy)) void entry.terminate("thread stopped");
-    }
+  /** Terminate only this thread's jobs. A slot owner needs confirmation before reassigning it (AGT-549). */
+  killStartedBy(threadId: string): Promise<boolean> {
+    return this.#drain(
+      this.#alive((entry) => entry.startedBy !== undefined && entry.startedBy === threadId),
+      "thread stopped",
+    );
   }
 
   /**
@@ -516,24 +517,31 @@ export class JobEngine {
    */
   async close(): Promise<void> {
     this.#closed = true;
-    const alive = this.#alive();
-    if (alive.length === 0) return;
-    const { promise: late, resolve } = Promise.withResolvers<void>();
-    const timer = setTimeout(resolve, KILL_GRACE_MS + CLOSE_OUTPUTS_MS);
-    await Promise.race([
-      Promise.all(alive.map((entry) => Promise.all([entry.terminate("daemon stopping"), entry.ended]))),
-      late,
-    ]);
-    clearTimeout(timer);
+    await this.#drain(
+      this.#alive(() => true),
+      "daemon stopping",
+    );
+  }
+
+  async #drain(alive: readonly Entry[], reason: string): Promise<boolean> {
+    if (!alive.length) return true;
+    const { promise: late, resolve } = Promise.withResolvers<boolean>();
+    const timer = setTimeout(() => resolve(false), KILL_GRACE_MS + CLOSE_OUTPUTS_MS);
+    try {
+      const stopped = Promise.all(alive.map((entry) => Promise.all([entry.terminate(reason), entry.ended])));
+      return await Promise.race([stopped.then(() => alive.every((entry) => !entry.groupAlive())), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
    * The jobs with processes: running ones, finished ones whose group still has members, and replaced ones still being
    * killed.
    */
-  #alive(): Entry[] {
+  #alive(select: (entry: Entry) => boolean): Entry[] {
     return [...this.#jobs.values(), ...this.#retiring].filter(
-      (entry) => entry.group !== undefined && (!entry.finished || entry.groupAlive()),
+      (entry) => select(entry) && entry.group !== undefined && (!entry.finished || entry.groupAlive()),
     );
   }
 

@@ -146,9 +146,12 @@ async function turn(
       answered = false;
     }
     if (!started) return;
-    if (thread.needsAttention && view.access === "full") ended.resolve({ kind: "blocked", reason: "question" });
+    if (thread.needsAttention && view.access === "full") {
+      question = true;
+      ended.resolve({ kind: "blocked", reason: "question" });
+    }
     if (step?.type === "message_end" && step.message.role === "assistant") answered = true;
-    if (step?.type !== "agent_settled" || hasPendingWork(k, thread)) return;
+    if (step?.type !== "agent_settled" || (!question && hasPendingWork(k, thread))) return;
     const last = thread.state.transcript.findLast((row) => row.message.role === "assistant")?.message;
     if (step.aborted || !answered || !last || last.stopReason === "aborted" || last.stopReason === "toolUse")
       interrupted();
@@ -157,6 +160,7 @@ async function turn(
     else if (question) ended.resolve({ kind: "blocked", reason: "question" });
     else ended.resolve({ kind: "done", text: lastAssistantText(thread.state) });
   });
+  let outcome: Outcome;
   signal.addEventListener("abort", interrupted, { once: true });
   try {
     const request = incoming?.request.text ?? message(view, ticket);
@@ -164,8 +168,7 @@ async function turn(
     const accepted = await thread.dispatch(view.runId, scoped, { text, when: "alone" });
     admitMessage(k, thread, text);
     promptAccepted(k, thread, accepted);
-    if (accepted.handled) return { kind: "failed", reason: "failed" };
-    return await ended.promise;
+    outcome = accepted.handled ? { kind: "failed", reason: "failed" } : await ended.promise;
   } catch (error) {
     const reason = !started && refusal(error);
     if (reason) {
@@ -179,16 +182,23 @@ async function turn(
     // A failed host is already gone and keeps its restart history (DMN-1786).
     if (thread.hostState !== "failed") await thread.stop();
   }
+  // An unattended question withdraws the turn's authority. Jobs cannot wake it or escape into the next slot.
+  if (question && !(await cancelJobs(k, thread.id))) return { kind: "uncertain", reason: "interrupted" };
+  return outcome;
+}
+
+async function cancelJobs(k: KernelContext, threadId: string) {
+  const jobs = agentJobsOf(k);
+  return !jobs || ((await jobs.kill(threadId)) && !jobs.pending(threadId));
 }
 
 async function halt(k: KernelContext, runId: string, at: SwarmPosition) {
   const thread = k.threads.get(at.threadId);
   if (!thread) return true;
   if (thread.row.swarmId !== runId) return false;
-  const jobs = agentJobsOf(k);
-  jobs?.kill(thread.id);
+  // Retire the recipient first. A cancellation notice must not start another turn.
   await thread.stop();
-  return !jobs?.pending(thread.id);
+  return cancelJobs(k, thread.id);
 }
 
 export function localFleet(k: KernelContext, checkout: Checkouts): Fleet {

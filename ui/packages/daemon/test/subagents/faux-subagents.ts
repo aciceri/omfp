@@ -311,13 +311,19 @@ const reply: FauxResponseFactory = (context) => {
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     case "spawn builder":
       return parent(context, { tasks: [{ name: "Builder", task: "build in background" }] });
+    case "build then ask via hook":
+    case "build then ask via form":
     case "build in background": {
       // Starts a job waiting for the file `go-build`, ends its run, then reports the job's end once it reads it.
       const end = context.messages.find(
         (message) => message.role === "user" && text(message).startsWith("Background job"),
       );
       if (end !== undefined) return fauxAssistantMessage(`build ended: ${text(end).split("\n")[0]}`);
-      if (lastTool === "job_start") return fauxAssistantMessage("build started");
+      if (lastTool === "job_start" && first === "build then ask via form")
+        return call("ask", { html: '<form><input name="project"></form>' }, "after-build");
+      if (lastTool === "job_start" && first === "build then ask via hook")
+        return call("task", { tasks: [{ id: "check", goal: "review", on: "Work" }] }, "after-build");
+      if (lastTool === "job_start" || lastTool === "task") return fauxAssistantMessage("build started");
       return call(
         "job_start",
         { command: "while [ ! -e go-build ]; do sleep 0.05; done; exit 3", name: "build" },

@@ -172,10 +172,10 @@ export function runningChildren(k: KernelContext, threadId: string): ThreadRunti
   return k.threads.list().filter((thread) => {
     if (thread.row.parentThreadId !== threadId) return false;
     if (registry?.children.get(thread.id)?.status === null) return true;
-    if (jobs !== undefined && jobs.running(thread.id).length > 0) return true;
+    if (jobs?.pending(thread.id)) return true;
     return (
       thread.state.process.state === "running" &&
-      (hasPendingWork(k, thread) || thread.needsAttention || registry?.inFlight(thread) === true)
+      (!thread.state.settled || thread.needsAttention || registry?.inFlight(thread) === true)
     );
   });
 }
@@ -601,11 +601,10 @@ class Subagents {
     }
     if (state.process.state !== "running") return;
     if (child.promptId !== undefined && this.#settled.prompt(thread, child.promptId) === "running") return;
-    if (!state.settled || this.#settled.inFlight(thread) || thread.needsAttention) return;
+    if (this.#settled.inFlight(thread) || thread.needsAttention) return;
     if (this.#sending.has(thread.id) || runningChildren(this.k, thread.id).length > 0) return;
     if (this.#pending(thread.id).length > 0) return;
-    const jobs = agentJobsOf(this.k);
-    if (jobs !== undefined && (jobs.running(thread.id).length > 0 || jobs.unread(thread.id) > 0)) return;
+    if (hasPendingWork(this.k, thread)) return;
     const [status, error] = outcome(state);
     this.#end(child, thread, status, error);
   }

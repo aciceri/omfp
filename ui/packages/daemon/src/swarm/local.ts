@@ -9,6 +9,7 @@ import { lastAssistantText } from "../features/agents/wait.ts";
 import { rememberApprovalMode } from "../features/approvals.ts";
 import { agentsNow, rememberWorkspaceChoice } from "../features/auth/models.ts";
 import { agentJobsOf } from "../features/jobs.ts";
+import { hasPendingWork } from "../features/lifecycle.ts";
 import { admitMessage, checkChildDepth, promptAccepted } from "../features/threads.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
@@ -145,11 +146,14 @@ async function turn(
   const off = k.threads.onThreadEvent(thread.id, (event) => {
     if (event.kind === "process" && (event.state.state === "failed" || event.state.state === "stopped")) interrupted();
     const step = activity(event);
-    if (step?.type === "agent_start") started = true;
+    if (step?.type === "agent_start") {
+      started = true;
+      answered = false;
+    }
     if (!started) return;
     if (thread.needsAttention && view.access === "full") ended.resolve({ kind: "blocked", reason: "question" });
     if (step?.type === "message_end" && step.message.role === "assistant") answered = true;
-    if (step?.type !== "agent_settled") return;
+    if (step?.type !== "agent_settled" || hasPendingWork(k, thread)) return;
     const last = thread.state.transcript.findLast((row) => row.message.role === "assistant")?.message;
     if (step.aborted || !answered || !last || last.stopReason === "aborted") interrupted();
     else if (last.stopReason === "error")
@@ -185,7 +189,7 @@ async function halt(k: KernelContext, runId: string, at: SwarmPosition) {
   const jobs = agentJobsOf(k);
   jobs?.kill(thread.id);
   await thread.stop();
-  return !jobs?.running(thread.id).length;
+  return !jobs?.pending(thread.id);
 }
 
 export function localFleet(k: KernelContext, targets: Targets): Fleet {
@@ -207,7 +211,7 @@ export function localFleet(k: KernelContext, targets: Targets): Fleet {
     otherUsage: () =>
       k.threads
         .list()
-        .filter((t) => !t.row.swarmId && !t.state.settled)
+        .filter((t) => !t.row.swarmId && hasPendingWork(k, t))
         .map((t) => usage(t.row.harness?.identity)),
     async run(entry, ticket, permit, observe) {
       if (observe) return { kind: "uncertain", reason: "interrupted" };

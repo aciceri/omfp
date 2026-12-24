@@ -120,11 +120,18 @@ test("a job printing only empty lines keeps a bounded state", () => {
   expect(JSON.stringify(topic).length).toBeLessThan(2 * KEPT_TEXT_BYTES);
 });
 
-// spec: DMN-215
+// spec: DMN-215, AGT-539
 test("the shutdown waits for a replaced job that ignores SIGTERM to be killed", async () => {
   const { jobs, folder } = setup();
-  const old = jobs.start({ workspaceId: "w", folder, command: "trap '' TERM; echo ready; sleep 120" });
+  const old = jobs.start({
+    workspaceId: "w",
+    folder,
+    startedBy: "first",
+    command: "trap '' TERM; echo ready; sleep 120",
+  });
   const replaced = jobs.require(old.id);
+  expect(jobs.busy("first")).toBe(true);
+  expect(jobs.busy("other")).toBe(false);
   const ready = Promise.withResolvers<void>();
   const stop = jobs.onOutput((job) => {
     if (job === replaced) ready.resolve();
@@ -133,7 +140,9 @@ test("the shutdown waits for a replaced job that ignores SIGTERM to be killed", 
   stop();
   jobs.start({ workspaceId: "w", folder, command: "true", replaces: old.id });
   expect(jobs.get(old.id)).toBeUndefined();
+  expect(jobs.busy("first")).toBe(true);
   await jobs.close();
+  expect(jobs.busy("first")).toBe(false);
   // Its SIGTERM was ignored: only the SIGKILL the shutdown waited for ended it.
   expect(replaced.finished).toBe(true);
   expect(replaced.log.state.job.status).toMatchObject({ state: "exited", signal: 9 });

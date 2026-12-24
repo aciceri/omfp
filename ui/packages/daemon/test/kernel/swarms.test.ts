@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Commit, SwarmPlan, type SwarmView, swarmStatus, threadTopic } from "@omfp/protocol";
+import { lastAssistantText } from "../../src/features/agents/wait.ts";
 import { git, repository } from "../swarm/repository.ts";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
@@ -195,6 +196,45 @@ test("one slot carries a Codex coordinator, Claude and Pi writers and two dynami
     expect(result.jobs[4]?.task.parent).toBe("panel");
     expect((await c.call("threads.list", {})).threads).toHaveLength(5);
   } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 30000);
+
+// spec: AGT-539
+test("a managed Pi turn keeps the slot through its background job and consumes the final reply", async () => {
+  const f = configured();
+  const t = await f.launch(true);
+  const c = client(t.daemon);
+  const gate = join(t.dir, "alpha", "go-build");
+  try {
+    const { runId } = await c.call("swarms.start", {
+      ...(await planFor(c, 1)),
+      pool: [{ name: "pi", offer: "pi" }],
+      tasks: [{ id: "builder", goal: "build in background" }],
+    });
+    const active = await waitFor(c, runId, (v) => !!v.jobs[0]?.step.at);
+    const thread = active.jobs[0]?.step.at?.threadId;
+    if (!thread) throw new Error("Missing assigned thread");
+    c.subscribe(threadTopic(thread));
+    await until(
+      c,
+      "the first reply while the job runs",
+      (m) => {
+        const state = m.thread(thread)?.state;
+        return state?.settled === true && lastAssistantText(state) === "build started";
+      },
+      12000,
+    );
+    expect((await c.call("swarms.get", { runId })).jobs[0]?.step.kind).toBe("working");
+    writeFileSync(gate, "");
+    const done = await waitFor(c, runId, (v) => swarmStatus(v) === "done");
+    const step = done.jobs[0]?.step;
+    expect(step?.kind === "done" && step.text).toContain("build ended");
+    expect(done.jobs[0]?.attempt).toBe(1);
+  } finally {
+    writeFileSync(gate, "");
     c.close();
     await t.stop();
     removeDir(t);

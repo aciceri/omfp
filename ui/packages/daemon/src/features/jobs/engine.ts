@@ -289,6 +289,8 @@ export interface VirtualJob {
 /** Every job of the daemon. */
 export class JobEngine {
   readonly #jobs = new Map<string, Entry>();
+  /** Includes replaced jobs until the original process and its output streams finish (AGT-539). */
+  readonly #active = new Map<string, Set<string>>();
   /** The finished jobs of each workspace, oldest first. */
   readonly #finished = new Map<string, string[]>();
   /**
@@ -390,6 +392,11 @@ export class JobEngine {
       shell.pid,
     );
     this.#jobs.set(info.id, entry);
+    if (entry.startedBy !== undefined) {
+      const active = this.#active.get(entry.startedBy) ?? new Set<string>();
+      active.add(info.id);
+      this.#active.set(entry.startedBy, active);
+    }
     this.#trace(entry, spec.command);
     if (old !== undefined) {
       this.#forget(old.id);
@@ -463,9 +470,18 @@ export class JobEngine {
     return job.id;
   }
 
+  busy(threadId: string) {
+    return this.#active.has(threadId);
+  }
   /** The running jobs the agent of `threadId` started. */
   startedBy(threadId: string): Job[] {
-    return [...this.#jobs.values()].filter((job) => job.startedBy === threadId && !job.finished);
+    const entries: Job[] = [];
+    for (const id of this.#active.get(threadId) ?? []) {
+      const job = this.#jobs.get(id);
+      // A replacement removes the old job from the visible list immediately.
+      if (job) entries.push(job);
+    }
+    return entries;
   }
 
   /** The jobs the agent of `threadId` started that the engine holds, running or finished, in the order they started. */
@@ -561,6 +577,11 @@ export class JobEngine {
     this.#keepFinished(entry);
     entry.log.push({ kind: "job_exited", code, signal, endedAt });
     entry.markEnded();
+    if (entry.startedBy !== undefined) {
+      const active = this.#active.get(entry.startedBy);
+      active?.delete(entry.id);
+      if (!active?.size) this.#active.delete(entry.startedBy);
+    }
     const span = this.#spans.get(entry.id);
     this.#spans.delete(entry.id);
     const outcome = killed ? "killed" : code === 0 ? "exited" : "failed";

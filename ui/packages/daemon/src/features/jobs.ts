@@ -48,8 +48,8 @@ const READY_MAX_MS = 3_600_000;
 export interface AgentJobs {
   /** The running jobs the agent of `threadId` started, as runs (DMN-1075). */
   running(threadId: string): RunInfo[];
-  /** How many of its ended jobs have their end on its way to it: told to its host, not in its transcript yet. */
-  unread(threadId: string): number;
+  /** Includes retiring jobs and ends that will wake the agent. */
+  pending(threadId: string): boolean;
   /** Kills them (SIGTERM, then SIGKILL), without waiting for their end. */
   kill(threadId: string): void;
   /** Leaves them running when the thread is removed next (`jobs: "keep"`). */
@@ -99,7 +99,7 @@ export function install(k: KernelContext): void {
         startedAt: job.log.state.job.startedAt,
         status: "running",
       })),
-    unread: (threadId) => ends.unread(threadId),
+    pending: (threadId) => engine.busy(threadId) || ends.unread(threadId) > 0,
     kill: (threadId) => engine.killStartedBy([threadId]),
     keep: (threadId) => {
       kept.add(threadId);

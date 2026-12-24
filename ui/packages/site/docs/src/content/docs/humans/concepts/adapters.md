@@ -38,13 +38,15 @@ a fresh conversation would lose context. A user can choose a fresh thread throug
 2. **Implement one session.** Under `daemon/src/native/`, implement the `Session` contract in
    `conversation.ts`, return the vendor ID and provide a way to close the session. Register the
    opener in `daemon/src/hosts/native.ts`. Use the vendor's start and resume operations. Parse its
-   responses and associate each event with the active request. The Codex example communicates
-   with app-server. The Claude example loads the local Agent SDK.
+   responses and associate each event with the active request. Pass the session itself to
+   `NativeConversation`. Copying a class instance with object spread drops prototype methods
+   such as `steer` and `answer`. The worker records each turn around the call to the original session.
 3. **Prove when a turn starts and ends.** Call `turn.accept()` when the harness has accepted
    the input. Emit activity through `turn.emit`. Resolve the turn only on terminal evidence.
    A successful tool call alone cannot complete a swarm job. If a reply is lost after sending,
-   report an uncertain result. The next worker reads the pending receipt in `native/journal.ts`
-   before it can send another prompt. It can still show the last saved history.
+   report an uncertain result. Returning without calling `turn.accept()` also leaves an uncertain
+   result. The next worker checks the receipt in `native/journal.ts` before it can send another
+   prompt. It can still show the last saved history.
 4. **Declare optional operations.** Set the adapter's initial capabilities in `native/launch.ts`.
    Use the request definitions in `agent/operations.ts` to install handlers on the worker port.
    At startup `readyWithOperations` reports the handlers actually installed. The list can narrow
@@ -122,7 +124,8 @@ model quality untested.
 | --- | --- |
 | `agent/conversation.test.ts`, `agent/offer.test.ts` | Refusal, stop, queue order and the controls on each new worker. Add a new controller to the common cases if it owns its own queues. |
 | `kernel/harnesses.test.ts`, `kernel/independent.test.ts` | No Pi packages, a real restart, the original session ID, a changed account and a missing capability. |
-| `agent/journal.test.ts`, `approvals/lifetime.test.ts` | A lost result cannot replay a prompt. An old permission cannot survive a changed task or workspace. |
+| `agent/journal.test.ts` | The worker can steer and answer through a class instance. A missing acceptance or lost result blocks replay across restart. |
+| `agent/approval-lifetime.test.ts`, `approvals/lifetime.test.ts` | An old permission cannot survive a changed account, task or workspace. |
 | `kernel/swarms.test.ts`, `kernel/pool.test.ts` | One slot, two machines, closed windows, a disconnected stop, reviewed repairs and one confirmed Git update. |
 
 Run `just check` and `just test-ts test-contract` before submitting. Include the harness and SDK

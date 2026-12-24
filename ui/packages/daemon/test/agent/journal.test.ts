@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wireEvent } from "@omfp/core";
+import { NativeConversation, type Session, type Turn } from "../../src/native/conversation.ts";
 import { createJournal, openJournal } from "../../src/native/journal.ts";
 import { RpcFailure } from "../../src/rpc.ts";
 
@@ -94,4 +95,59 @@ test("a competing start, worker loss and reopening cannot silently repeat an unc
     }),
   ).rejects.toThrow(/uncertain/);
   expect(sends).toBe(1);
+});
+
+// spec: ARC-014, DMN-1729, DMN-1734
+test("recording a turn keeps the adapter instance for prompts, steering and answers", async () => {
+  using f = fixture();
+  using journal = openJournal(f.owner);
+  const calls: string[] = [];
+  class Adapter implements Session {
+    readonly #calls = calls;
+    async run(_input: Parameters<Session["run"]>[0], turn: Turn) {
+      this.#calls.push("prompt");
+      turn.accept();
+      const stopped = Promise.withResolvers<void>();
+      turn.signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+      await stopped.promise;
+    }
+    async steer() {
+      this.#calls.push("steer");
+    }
+    async answer() {
+      this.#calls.push("answer");
+    }
+  }
+  const agent = new NativeConversation(new Adapter(), journal.note, (_, send) => journal.run("native", send));
+  await agent.say({ text: "start", when: "alone" });
+  try {
+    expect(() => journal.resume()).toThrow(/uncertain/);
+    await agent.say({ text: "adjust", when: "into-turn" });
+    await agent.answer({
+      interactionId: "edit",
+      response: { confirmed: false },
+      resolution: { client: "window", by: "client" },
+    });
+  } finally {
+    await agent.stop(null);
+  }
+  expect(calls).toEqual(["prompt", "steer", "answer"]);
+  expect(journal.resume()).toBe("native");
+  expect(journal.history()?.messages).toHaveLength(2);
+});
+
+// spec: DMN-1729, DMN-1734
+test("an adapter returning without acceptance leaves an uncertain receipt across restart", async () => {
+  using f = fixture();
+  {
+    using journal = openJournal(f.owner);
+    const agent = new NativeConversation({ async run() {} }, journal.note, (_, send) => journal.run("native", send));
+    await expect(agent.say({ text: "missing receipt", when: "alone" })).rejects.toMatchObject({
+      code: "thread_failed",
+      details: { effect: "unknown" },
+    });
+  }
+  using later = openJournal(f.owner);
+  expect(() => later.resume()).toThrow(/uncertain/);
+  expect(later.history()?.messages).toEqual([]);
 });

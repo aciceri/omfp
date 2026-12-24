@@ -71,20 +71,15 @@ serveHost<NativeInit>(async (endpoint, init) => {
     const session = await open[kind]();
     resources.defer("session", () => session.close());
     await bridge?.ready();
-    const conversation = new NativeConversation(
-      {
-        ...session,
-        run: (input, turn) =>
-          journal.run(session.id, async () => {
-            const leave = bridge?.enter(turn.signal);
-            try {
-              await session.run(input, turn);
-            } finally {
-              leave?.();
-            }
-          }),
-      },
-      publish,
+    const conversation = new NativeConversation(session, publish, (signal, send) =>
+      journal.run(session.id, async () => {
+        const leave = bridge?.enter(signal);
+        try {
+          await send();
+        } finally {
+          leave?.();
+        }
+      }),
     );
     resources.defer("turn", () => conversation.stop(null));
     serve(endpoint, Conversation, conversation);

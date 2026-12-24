@@ -50,6 +50,7 @@ function failed(errorMessage: string): Output {
   };
 }
 
+type DuringTurn = (signal: AbortSignal, send: () => Promise<void>) => Promise<void>;
 type Receipt = ReturnType<typeof Promise.withResolvers<void>>;
 
 type Flight = {
@@ -67,6 +68,7 @@ export class NativeConversation implements Does<typeof Conversation> {
   constructor(
     private readonly session: Session,
     private readonly publish: (event: ThreadEvent) => void,
+    private readonly during: DuringTurn = (_, send) => send(),
   ) {}
 
   readonly say = async (input: Said): Promise<Taken> => {
@@ -204,8 +206,11 @@ export class NativeConversation implements Does<typeof Conversation> {
 
   async #run(message: Waiting, turn: Turn, flight: Flight, receipt?: Receipt) {
     try {
-      await this.session.run(message, turn);
-      if (!flight.accepted) throw new Error("The agent ended a turn without its acceptance receipt.");
+      // Only a completed, accepted turn can clear its pending receipt. Keep the adapter as the method receiver.
+      await this.during(turn.signal, async () => {
+        await this.session.run(message, turn);
+        if (!flight.accepted) throw new Error("The agent ended a turn without its acceptance receipt.");
+      });
     } catch (error) {
       const refused = !flight.accepted && refusedBeforeSend(error);
       const failure = refused

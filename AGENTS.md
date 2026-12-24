@@ -72,6 +72,7 @@ Every module starts with a header comment saying what it does and which requirem
 | `ui/packages/daemon/src/agent` | Shared conversation, optional operations and the methods each host offers |
 | `ui/packages/daemon/src/pi` | Pi adapter, models, faux provider, thread features |
 | `ui/packages/daemon/src/native` | Local profiles, Codex app-server, Claude Agent SDK, durable sessions and the optional tool bridge |
+| `ui/packages/daemon/src/handoff` | Project pairing and reviewed drafts between machines, independent of remote workers |
 | `ui/packages/daemon/src/swarm`, `src/peer` | Scheduling, durable receipts, checked Git delivery and peer enrollment |
 | `ui/packages/daemon/src/workspace` | `init.ts` loading (rewrites `@omfp/…` and relative imports), registry, cordis services (`ctx.views`, `ctx.widgets`, `ctx.jobs`, `ctx.keys`, …), live eval |
 | `ui/packages/daemon/src/features` | Kernel features: threads, workspaces, views, widgets, jobs, auth, MCP, terminals, push, agent tools (`agents/`) |

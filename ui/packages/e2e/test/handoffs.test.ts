@@ -1,4 +1,4 @@
-/** A phone is a window on a machine. Changing machines deliberately creates a reviewable draft. */
+/** UI-1754, UI-1755, UI-1756. A phone is a window on a machine. Changing machines deliberately creates a reviewable draft. */
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";

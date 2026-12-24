@@ -1,4 +1,4 @@
-// Permission options are a protocol. The order and displayed names are never authority.
+// DMN-1797, TST-140. Permission options are a protocol. The order and displayed names are never authority.
 import { expect, test } from "bun:test";
 import { permission } from "../../src/native/acp-permission.ts";
 

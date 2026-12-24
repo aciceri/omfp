@@ -1,3 +1,4 @@
+/** UI-1754, UI-1756. Run touch journeys and capture the phone viewport after the dialog settles. */
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

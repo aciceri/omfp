@@ -1,3 +1,4 @@
+/** UI-1755, UI-1756, UI-1758. Sending a draft, reviewing it on arrival and following either end of a link. */
 import { afterEach, expect, test } from "bun:test";
 import { SendDraft } from "@omfp/protocol";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";

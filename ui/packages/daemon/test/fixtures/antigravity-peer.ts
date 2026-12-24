@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// A single stdio peer per ACP prompt. It knows no account and never contacts a provider.
+// DMN-1796, DMN-1797. A single stdio peer per ACP prompt. It knows no account and never contacts a provider.
 import { isObject } from "@omfp/core";
 
 const [variant, ...args] = process.argv[2] === "acp" ? ["normal", ...process.argv.slice(2)] : process.argv.slice(2);

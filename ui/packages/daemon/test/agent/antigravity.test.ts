@@ -1,4 +1,4 @@
-// One actual JSON-RPC subprocess per prompt. The installed CLI test uses a new, unsigned-in home.
+// DMN-1795, DMN-1796, DMN-1797. One actual JSON-RPC subprocess per prompt. The installed CLI test uses a new, unsigned-in home.
 import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

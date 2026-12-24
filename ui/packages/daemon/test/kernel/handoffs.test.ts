@@ -1,4 +1,4 @@
-/** A phone moves between two ordinary daemons. Neither grants the other an agent or a window. */
+/** PRT-654, DMN-1799, DMN-1800, DMN-1801. A phone moves between daemons without granting either a worker. */
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { chmodSync, writeFileSync } from "node:fs";

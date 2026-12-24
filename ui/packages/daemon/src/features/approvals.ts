@@ -81,6 +81,7 @@ export function install(k: KernelContext): void {
     }
     const thread = k.threads.require(threadId);
     const mode = approvalMode(k, threadId);
+    if (!thread.authorized) return { mode, decision: "deny", reason: "the agent has no active turn" };
     const toolCall: ToolCall = { threadId, tool: params.string("tool"), args: params.raw("args") ?? null };
     try {
       const decision = (await k.workspaces.call(
@@ -88,6 +89,11 @@ export function install(k: KernelContext): void {
         WorkspaceMethods.toolBefore,
         toolCall,
       )) as ToolDecision;
+      if (!thread.authorized) return { mode, decision: "deny", reason: "the agent lost its turn" };
+      if (thread.row.swarmId && mode === "yolo" && typeof decision === "object") {
+        thread.permit?.requireInput?.();
+        return { mode, decision: "deny", reason: "this action requires input from the run owner" };
+      }
       if (decision === "deny") return { mode, decision, reason: "the workspace's tool/before hook refused it" };
       const perCall = thread.workspace.registry.tools.some(
         (tool) => tool.name === toolCall.tool && tool.readOnly === "per-call",

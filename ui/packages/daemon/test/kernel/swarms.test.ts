@@ -197,3 +197,70 @@ test("one slot carries a Codex coordinator, Claude and Pi writers and two dynami
     removeDir(t);
   }
 }, 30000);
+
+// spec: DMN-1744
+test("a Pi hook question in an unattended swarm records a blocker and starts no unaccounted child", async () => {
+  const f = configured();
+  f.hooks();
+  const t = await f.launch(true);
+  const c = client(t.daemon);
+  try {
+    const plan = await planFor(c, 1);
+    const { runId } = await c.call("swarms.start", {
+      ...plan,
+      pool: [...plan.pool, { name: "pi", offer: "pi" }],
+      tasks: [{ id: "lead", goal: "swarm worker", on: "pi" }],
+    });
+    const result = await waitFor(c, runId, (v) => swarmStatus(v) !== "running");
+    expect(result.jobs.map((j) => j.step)).toEqual([expect.objectContaining({ kind: "blocked", reason: "question" })]);
+    expect((await c.call("threads.list", {})).threads).toHaveLength(1);
+    await c.call("swarms.control", { runId, action: "stop" });
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 30000);
+
+// spec: DMN-1744, AGT-537
+test("an explicit hook question blocks only its child and guidance resumes on the same account", async () => {
+  const f = configured();
+  f.write([{ ...f.claude, tools: "omfp" }, f.codex]);
+  f.hooks();
+  const t = await f.launch();
+  const c = client(t.daemon);
+  try {
+    const plan = await planFor(c, 1);
+    const { runId } = await c.call("swarms.start", {
+      ...plan,
+      tasks: [
+        { id: "lead", goal: "report", on: "Home" },
+        { id: "guarded", goal: "tool:edit", parent: "lead", on: "Work" },
+        { id: "independent", goal: "other", parent: "lead", on: "Home" },
+      ],
+    });
+    const result = await waitFor(c, runId, (v) => v.jobs[2]?.step.kind === "done");
+    const guarded = result.jobs[1]?.step;
+    expect(guarded).toMatchObject({ kind: "blocked", reason: "question", at: { member: "Work" } });
+    expect(result.jobs[2]?.step).toMatchObject({ kind: "done", text: "reply other" });
+    expect(await c.call("swarms.control", { runId, action: "resume" })).toEqual(result);
+    const direction = {
+      runId,
+      taskId: "guarded",
+      revision: result.revision,
+      action: "steer",
+      text: "Report what is missing without installing code.",
+    } as const;
+    await c.call("swarms.control", direction);
+    await expect(c.call("swarms.control", direction)).rejects.toThrow(/changed/);
+    const final = await waitFor(c, runId, (v) => swarmStatus(v) === "done");
+    expect(final.jobs[1]?.step).toMatchObject({ kind: "done", at: guarded?.at });
+    expect(final.jobs[1]?.attempt).toBe(2);
+    expect(final.access).toBe("full");
+    expect((await c.call("threads.list", {})).threads).toHaveLength(3);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 30000);

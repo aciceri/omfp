@@ -18,6 +18,32 @@ export function control(run: SwarmView, request: SwarmControl) {
     throw new RpcFailure("conflict", "A stopped run cannot dispatch again. Start a new run for unfinished work.");
   }
   switch (request.action) {
+    case "steer": {
+      if (run.revision !== request.revision)
+        throw new RpcFailure(
+          "conflict",
+          "This run changed. Your message was not queued. Refresh before sending again.",
+        );
+      const job = run.jobs.find((j) => j.task.id === request.taskId);
+      if (!job || terminal(job.step) || job.step.kind === "stopping" || job.step.kind === "uncertain")
+        throw new RpcFailure(
+          "conflict",
+          "Only an open task can take guidance. Nothing was queued. Check its current outcome.",
+        );
+      if (job.note)
+        throw new RpcFailure(
+          "conflict",
+          "One instruction is already queued. Wait until it is received before sending another.",
+        );
+      const step =
+        job.step.kind === "blocked" && job.step.reason === "question" && job.step.at
+          ? ({ kind: "queued", at: job.step.at } as const)
+          : job.step;
+      return change(
+        run,
+        run.jobs.map((j) => (j === job ? { ...j, step, note: request.text } : j)),
+      );
+    }
     case "pause":
       return run.mode === "paused" ? run : change(run, run.jobs, "paused");
     case "resume": {

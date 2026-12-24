@@ -33,6 +33,7 @@ export interface Permit {
   readonly signal: AbortSignal;
   readonly pool: readonly string[];
   current(): boolean;
+  requireInput?(): void;
   delegate(input: SwarmDelegation): readonly string[];
   pending(): readonly string[];
 }

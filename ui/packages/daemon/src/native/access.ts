@@ -120,7 +120,10 @@ export class ToolAccess {
     const ask = isObject(decision) && typeof decision.ask === "string" ? decision.ask : undefined;
     if (decision !== "allow" && ask === undefined) throw denied();
     if (this.binding.identity.access === "full") {
-      if (ask !== undefined) throw denied();
+      if (ask !== undefined) {
+        thread.permit?.requireInput?.();
+        throw denied();
+      }
     } else if (!(await this.#confirm(thread, before, signal, ask))) throw denied();
     guard();
     if (tool.name === "omfp_eval") {

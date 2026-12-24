@@ -160,7 +160,11 @@ export function decide(
     const attempt = job.attempt + 1,
       until = clock.until;
     const through = batch(dependents, job.seen);
-    const next = replace(run, { ...job, attempt, step: { kind: "working", at, until, through } });
+    const next = replace(run, {
+      ...job,
+      attempt,
+      step: { kind: "working", at, until, through, ...(job.note && { guided: true }) },
+    });
     return Object.freeze({
       run: next,
       ticket: Object.freeze({ runId: run.runId, id: task.id, epoch: run.epoch, at, attempt, until }),
@@ -209,12 +213,20 @@ export function finish(run: SwarmView, ticket: Ticket, outcome: Outcome, now: nu
         : { kind: "blocked", at, reason: outcome.reason };
     return replace(run, { ...job, refusals, step });
   }
+  const { note, ...prior } = job;
+  const queued = job.step.guided ? undefined : note;
+  const consumed = { ...prior, seen: through, ...(queued && { note: queued }) };
+  if (outcome.kind === "blocked" && outcome.reason === "question") {
+    return replace(run, { ...consumed, step: queued ? { kind: "queued", at } : { ...outcome, at } });
+  }
   if (outcome.kind === "done") {
     const step: SwarmStep =
       children(run, ticket.id).length > through
         ? { kind: "waiting", at }
-        : { kind: "done", at, text: outcome.text.slice(0, 8192) };
-    return replace(run, { ...job, seen: through, step });
+        : queued
+          ? { kind: "queued", at }
+          : { kind: "done", at, text: outcome.text.slice(0, 8192) };
+    return replace(run, { ...consumed, step });
   }
   const step = { ...outcome, at };
   return outcome.kind === "failed" ? skip(run, job, step) : replace(run, { ...job, step });

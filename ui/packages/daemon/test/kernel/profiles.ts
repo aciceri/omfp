@@ -42,6 +42,7 @@ export function configured() {
       writeFileSync(
         join(dir, "init.ts"),
         `export default ctx=>{
+        ctx.on("tool/before",({tool})=>tool==="task"?{ask:"Ask for a reviewer"}:undefined);
         ctx.on("tool/before",({tool,args})=>tool==="omfp_eval"?(args.code.includes("protected")?"deny":{ask:"Owner approval required"}):undefined);
       }`,
       );

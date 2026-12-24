@@ -86,7 +86,9 @@ const reason = oneOf([
 export type SwarmReason = decode.Of<typeof reason>;
 const step = tagged("kind", {
   queued: exact(struct({ kind: oneOf(["queued"]), at: optional(position) })),
-  working: exact(struct({ kind: oneOf(["working"]), at: position, until: count, through: count })),
+  working: exact(
+    struct({ kind: oneOf(["working"]), at: position, until: count, through: count, guided: optional(decode.bool) }),
+  ),
   waiting: exact(struct({ kind: oneOf(["waiting"]), at: position })),
   stopping: exact(struct({ kind: oneOf(["stopping"]), at: position })),
   stopped: exact(struct({ kind: oneOf(["stopped"]), at: optional(position) })),
@@ -96,7 +98,9 @@ const step = tagged("kind", {
   uncertain: exact(struct({ kind: oneOf(["uncertain"]), at: position, reason })),
 });
 export type SwarmStep = decode.Of<typeof step>;
-const job = exact(struct({ task: SwarmTask, attempt: count, refusals: count, seen: count, step }));
+const job = exact(
+  struct({ task: SwarmTask, attempt: count, refusals: count, seen: count, step, note: optional(SwarmGoal) }),
+);
 export type SwarmJob = decode.Of<typeof job>;
 export const SwarmView = where(
   exact(
@@ -128,9 +132,10 @@ export const SwarmView = where(
     const threads = new Set<string>();
     const children = new Map<string, number>();
     for (const { task } of run.jobs) if (task.parent) children.set(task.parent, (children.get(task.parent) ?? 0) + 1);
-    for (const { task, attempt, refusals, seen, step } of run.jobs) {
+    for (const { task, attempt, refusals, seen, step, note } of run.jobs) {
       const n = children.get(task.id) ?? 0;
       if (run.mode === "stopped" && !["done", "failed", "stopped", "stopping"].includes(step.kind)) return false;
+      if (step.kind === "working" && step.guided && !note) return false;
       if (step.kind === "waiting" && seen === n) return false;
       if (step.kind === "done" && seen !== n) return false;
       if (seen > n || refusals > attempt || (step.kind === "working" && (step.through < seen || step.through > n)))
@@ -166,6 +171,9 @@ export function swarmStatus(run: SwarmView): SwarmSummary["status"] {
 }
 
 export const SwarmControl = tagged("action", {
+  steer: exact(
+    struct({ action: oneOf(["steer"]), runId: ProfileName, taskId: ProfileName, revision: count, text: SwarmGoal }),
+  ),
   pause: exact(struct({ runId: ProfileName, action: oneOf(["pause"]) })),
   resume: exact(struct({ runId: ProfileName, action: oneOf(["resume"]) })),
   stop: exact(struct({ runId: ProfileName, action: oneOf(["stop"]) })),

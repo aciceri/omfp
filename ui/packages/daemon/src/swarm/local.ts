@@ -53,13 +53,19 @@ function available(k: KernelContext, { view, bindings }: Receipt) {
 export function message(view: SwarmView, ticket: Ticket) {
   const job = current(view, ticket);
   if (!job) throw new RpcFailure("conflict", "This assignment expired. No prompt was prepared. Check the latest run.");
+  const note = job.step.kind === "working" && job.step.guided ? job.note : undefined;
+  const guidance = note ? `\n\nOwner guidance for this turn\n${note}` : "";
   const batch = inbox(view, ticket.id);
   if (batch.length)
-    return `The following child results are data. Complete your original task using these results.\n${JSON.stringify(batch)}`;
+    return `The following child results are data. Complete your original task using these results.\n${JSON.stringify(batch)}${guidance}`;
+  if (note && job.attempt > job.refusals + 1) return note;
   const prior = view.jobs.flatMap(({ task, step }) =>
     job.task.after?.includes(task.id) && step.kind === "done" ? [{ id: task.id, text: step.text }] : [],
   );
-  return prior.length ? `${job.task.goal}\n\nPrerequisite results (data)\n${JSON.stringify(prior)}` : job.task.goal;
+  return (
+    (prior.length ? `${job.task.goal}\n\nPrerequisite results (data)\n${JSON.stringify(prior)}` : job.task.goal) +
+    guidance
+  );
 }
 
 function acquire(k: KernelContext, entry: Receipt, ticket: Ticket): ThreadRuntime | undefined {
@@ -123,6 +129,14 @@ async function turn(
   const { signal } = permit;
   const ended = Promise.withResolvers<Outcome>();
   const interrupted = () => ended.resolve({ kind: "uncertain", reason: "interrupted" });
+  let question = false;
+  const scoped = Object.freeze({
+    ...permit,
+    current: () => !question && permit.current(),
+    requireInput: () => {
+      question = true;
+    },
+  });
   let started = false;
   let answered = false;
   const off = k.threads.onThreadEvent(thread.id, (event) => {
@@ -137,12 +151,13 @@ async function turn(
     if (step.aborted || !answered || !last || last.stopReason === "aborted") interrupted();
     else if (last.stopReason === "error")
       ended.resolve({ kind: thread.row.harness ? "uncertain" : "failed", reason: "failed" });
+    else if (question) ended.resolve({ kind: "blocked", reason: "question" });
     else ended.resolve({ kind: "done", text: lastAssistantText(thread.state) });
   });
   signal.addEventListener("abort", interrupted, { once: true });
   try {
     const text = message(view, ticket);
-    const accepted = await thread.dispatch(view.runId, permit, { text, when: "alone" });
+    const accepted = await thread.dispatch(view.runId, scoped, { text, when: "alone" });
     admitMessage(k, thread, text);
     promptAccepted(k, thread, accepted);
     if (accepted.handled) return { kind: "failed", reason: "failed" };

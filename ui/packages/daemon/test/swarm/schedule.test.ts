@@ -245,3 +245,26 @@ test("all completion orders and stop points of the two-slot tree preserve capaci
   expect(ends).toBeGreaterThan(1);
   expect(seen.size).toBeGreaterThan(20);
 });
+
+// spec: AGT-537
+test("an instruction arriving mid-turn stays queued once, without replay on a stale observation", () => {
+  const base = start(1);
+  const first = active(SwarmView({ ...base, jobs: base.jobs.slice(0, 1) }));
+  const note = {
+    runId: "run",
+    taskId: "lead",
+    revision: first.run.revision,
+    action: "steer",
+    text: "test it too",
+  } as const;
+  const changed = control(first.run, note);
+  expect(() => control(changed, note)).toThrow(/changed/);
+  expect(() => control(changed, { ...note, revision: changed.revision })).toThrow(/queued/);
+  const follow = active(done(changed, first.ticket));
+  expect(follow.ticket.at).toEqual(first.ticket.at);
+  expect(follow.run.jobs[0]?.note).toBe(note.text);
+  const finished = done(follow.run, follow.ticket);
+  expect(status(finished)).toBe("done");
+  expect(finished.jobs[0]?.note).toBeUndefined();
+  expect(pick(finished)).toBeUndefined();
+});

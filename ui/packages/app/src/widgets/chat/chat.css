@@ -1444,3 +1444,54 @@
     flex: 1 1 auto;
   }
 }
+
+@layer omfp-widgets {
+  .omfp-modal:has(.omfp-swarm) {
+    inline-size: min(var(--omfp-measure), 94%);
+  }
+  .omfp-swarm {
+    overflow-wrap: anywhere;
+    font-size: var(--omfp-fs-sm);
+  }
+  .omfp-swarm__stack,
+  .omfp-swarm__task {
+    display: grid;
+    gap: var(--omfp-s2);
+    min-inline-size: 0;
+  }
+  .omfp-swarm__task {
+    padding: var(--omfp-s3);
+    background: var(--omfp-app-bg);
+    border: var(--omfp-bw) solid var(--omfp-pop-border);
+    border-radius: var(--omfp-r-card);
+  }
+  .omfp-swarm__limits {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--omfp-s3);
+  }
+  .omfp-swarm__row,
+  .omfp-swarm__access {
+    display: flex;
+    flex-flow: row wrap;
+    gap: var(--omfp-s3);
+    align-items: center;
+  }
+  .omfp-swarm p,
+  .omfp-swarm small {
+    display: block;
+    margin: 0;
+    color: var(--omfp-on-surface-variant);
+    font-size: var(--omfp-fs-xs);
+  }
+  .omfp-swarm [role="alert"],
+  .omfp-swarm .omfp-swarm__warning {
+    color: var(--omfp-error);
+  }
+  .omfp-swarm .omfp-dialog__actions {
+    position: sticky;
+    inset-block-end: 0;
+    background: var(--omfp-pop-bg);
+    padding-block: var(--omfp-s2);
+  }
+}

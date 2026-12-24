@@ -110,6 +110,7 @@ import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
+import { SwarmLaunch } from "./swarm.tsx";
 import { useCoarsePointer } from "./touch.ts";
 import { GhostText, useWordCompletion } from "./word-completion.tsx";
 
@@ -122,10 +123,12 @@ export function ComposerWidget(_props: WidgetProps) {
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, threadId);
   const summary = useThreadSummary(threadId);
+  const [launch, setLaunch] = useState(false);
   if (threadId === undefined && draft !== undefined) {
     return (
       <div className="omfp-composer-area">
-        <DraftComposer draft={draft} />
+        <DraftComposer draft={draft} launch={() => setLaunch(true)} />
+        {launch && <SwarmLaunch key={draft.workspaceId} draft={draft} close={() => setLaunch(false)} />}
       </div>
     );
   }
@@ -247,7 +250,8 @@ function useThreadAbort(threadId: string, abortable: boolean): () => void {
  * thread yet there are no `/` commands. The composer parts' draft buttons (the flavor's mic, UI-180) may create the
  * thread themselves; nothing is sent while a part holds the draft.
  */
-function DraftComposer({ draft }: { draft: DraftThread }) {
+function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => void }) {
+  const swarms = useSupports("swarms.start");
   const actions = useThreadActions();
   const [message, setMessage] = useWindowState(DRAFT_MESSAGE);
   const [sending, setSending] = useState(false);
@@ -360,6 +364,11 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
         })}
         <ComposerBar hints={keyless ? undefined : <KeyHints abortable={false} interruptHint={false} />}>
           <AttachmentPicker disabled={locked} onFiles={attach} />
+          {swarms && (
+            <Button type="button" size="sm" isDisabled={locked} onPress={launch} data-testid="swarm-launch">
+              {strings.swarm.open}
+            </Button>
+          )}
           {parts.map((part) =>
             part.DraftButton === undefined ? null : (
               <part.DraftButton

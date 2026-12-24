@@ -1,0 +1,247 @@
+/** A run starts from a copy of the draft. No turn is sent through the ordinary composer (UI-1732). */
+import type { HarnessOption, SwarmPlan, SwarmView } from "@omfp/protocol";
+import { Button, Checkbox, Dialog, Radio, RadioGroup, Select, TextArea, TextField } from "omfp/kit";
+import {
+  DRAFT_MESSAGE,
+  type DraftThread,
+  decodeHarnesses,
+  errorMessage,
+  expandPastes,
+  readPlan,
+  readSwarm,
+  strings,
+  swarmRequestId,
+  useCall,
+  useWindowState,
+} from "omfp/sdk";
+import { useRef, useState } from "react";
+
+const text = strings.swarm;
+const head = strings.shell.header;
+type Work = Readonly<{ goal: string; on?: string }>;
+
+function choices(profiles: readonly HarnessOption[], access: string) {
+  const names = new Set(["pi"]);
+  const accounts = [{ offer: "pi", name: "pi", label: text.local, meta: text.localInfo, enabled: true, pure: false }];
+  for (const { identity, offer } of profiles) {
+    let name = identity.id;
+    for (let i = 1; names.has(name); i++) name = `seat-${i}`;
+    names.add(name);
+    accounts.push({
+      offer,
+      name,
+      label: head.profileName(identity),
+      meta: head.profileInfo(identity),
+      enabled: access === identity.access,
+      pure: identity.tools === "native",
+    });
+  }
+  return accounts;
+}
+
+export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () => void }) {
+  const [message] = useWindowState(DRAFT_MESSAGE);
+  const [goal, setGoal] = useState(() => expandPastes(message.text, message.pastes));
+  const [access, setAccess] = useState("supervised");
+  const [picked, setPicked] = useState<readonly string[]>([]);
+  const [tasks, setTasks] = useState<readonly Work[]>([]);
+  const [limits, setLimits] = useState({ slots: "2", depth: "2", retries: "1" });
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string>();
+  const [run, setRun] = useState<SwarmView>();
+  const last = useRef<{ readonly plan: string; readonly requestId: string } | undefined>(undefined);
+  const call = useCall();
+  const catalog = useCall("harnesses.list", { workspaceId: draft.workspaceId });
+  const profiles = decodeHarnesses(catalog.data);
+  const accounts = choices(profiles?.profiles ?? [], access);
+  const pool = picked.flatMap((id) => accounts.filter((p) => p.offer === id && p.enabled));
+  const menu = pool.map((p) => ({ id: p.name, label: p.label }));
+  const lead = pool[0];
+  const stale = pool.length !== picked.length;
+  const valid = Object.values(limits).every((v) => /^\d{1,2}$/.test(v));
+  const candidate =
+    lead && !stale && valid
+      ? readPlan({
+          version: 1,
+          requestId: "pending",
+          workspaceId: draft.workspaceId,
+          access,
+          slots: Number(limits.slots),
+          depth: Number(limits.depth),
+          retries: Number(limits.retries),
+          pool: pool.map(({ name, offer }) => ({ name, offer })),
+          tasks: [
+            { id: "lead", on: lead.name, goal },
+            ...tasks.map((item, i) => ({ id: `task-${i + 1}`, parent: "lead", ...item })),
+          ],
+        })
+      : undefined;
+
+  async function submit(plan: SwarmPlan) {
+    if (sending) return;
+    const encoded = JSON.stringify(plan);
+    if (last.current?.plan !== encoded) last.current = { plan: encoded, requestId: swarmRequestId() };
+    const request = Object.freeze({ ...plan, requestId: last.current.requestId });
+    setSending(true);
+    setError(undefined);
+    try {
+      const response = readSwarm(await call("swarms.start", request));
+      if (!response || response.workspaceId !== draft.workspaceId || response.access !== request.access)
+        throw new Error(text.failed);
+      setRun(response);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setSending(false);
+    }
+  }
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      title={run ? text.created : text.title}
+      className="omfp-swarm"
+      data-testid="swarm-dialog"
+    >
+      {run ? (
+        <p>{text.id(run.runId)}</p>
+      ) : (
+        <>
+          <TextArea label={text.goal} rows={3} value={goal} onChange={setGoal} isReadOnly={sending} />
+          {message.images.length > 0 && <p>{text.images}</p>}
+          <RadioGroup
+            label={text.access}
+            className="omfp-swarm__access"
+            value={access}
+            isDisabled={sending}
+            onChange={(mode) => {
+              setAccess(mode);
+              setPicked([]);
+              setTasks(tasks.map((t) => ({ goal: t.goal })));
+            }}
+          >
+            <Radio value="supervised">{text.supervised}</Radio>
+            <Radio value="full">{text.full}</Radio>
+          </RadioGroup>
+          <p className={access === "full" ? "omfp-swarm__warning" : undefined}>
+            {access === "full" ? text.trusted : text.ask}
+          </p>
+          <section className="omfp-swarm__stack" aria-label={text.accounts}>
+            <strong>{text.accounts}</strong>
+            {accounts.map((p) => (
+              <Checkbox
+                key={p.offer}
+                isSelected={picked.includes(p.offer)}
+                isDisabled={sending || !p.enabled}
+                onChange={(on) => setPicked(on ? [...picked, p.offer] : picked.filter((item) => item !== p.offer))}
+              >
+                <span>
+                  {p.label}
+                  <small>{p.meta}</small>
+                </span>
+              </Checkbox>
+            ))}
+            {!picked.length && <p>{text.noAccounts}</p>}
+            {stale || catalog.error || (catalog.data && !profiles) ? (
+              <div role="alert">
+                {stale ? text.stale : head.profileError}
+                <Button
+                  size="sm"
+                  isDisabled={sending}
+                  onPress={() => {
+                    setPicked([]);
+                    catalog.refresh();
+                  }}
+                >
+                  {text.refresh}
+                </Button>
+              </div>
+            ) : null}
+            {lead && (
+              <Select
+                label={text.coordinator}
+                items={menu}
+                selectedKey={lead.name}
+                isDisabled={sending}
+                onSelectionChange={(key) => {
+                  const account = pool.find((p) => p.name === key);
+                  if (account) setPicked([account.offer, ...picked.filter((p) => p !== account.offer)]);
+                }}
+              />
+            )}
+            {lead?.pure && <p>{text.manual}</p>}
+          </section>
+          <div className="omfp-swarm__limits">
+            {(["slots", "depth", "retries"] as const).map((key) => (
+              <TextField
+                key={key}
+                label={text[key]}
+                value={limits[key]}
+                isReadOnly={sending}
+                inputMode="numeric"
+                onChange={(v) => setLimits({ ...limits, [key]: v })}
+              />
+            ))}
+          </div>
+          <p>{text.limits}</p>
+          <section className="omfp-swarm__stack" aria-label={text.tasks}>
+            <strong>{text.tasks}</strong>
+            <p>{text.hint}</p>
+            {tasks.map((item, i) => (
+              <div key={text.task(i + 1)} className="omfp-swarm__task">
+                <TextArea
+                  rows={2}
+                  label={text.task(i + 1)}
+                  value={item.goal}
+                  isReadOnly={sending}
+                  onChange={(v) => setTasks(tasks.map((t) => (t === item ? { ...item, goal: v } : t)))}
+                />
+                <Select
+                  label={text.destination}
+                  items={[{ id: "", label: text.auto }, ...menu]}
+                  selectedKey={item.on ?? ""}
+                  isDisabled={sending}
+                  onSelectionChange={(name) =>
+                    setTasks(tasks.map((t) => (t !== item ? t : name ? { ...t, on: String(name) } : { goal: t.goal })))
+                  }
+                />
+              </div>
+            ))}
+            <div className="omfp-swarm__row">
+              <Button
+                size="sm"
+                isDisabled={sending || tasks.length >= 63}
+                onPress={() => setTasks([...tasks, { goal: "" }])}
+              >
+                {text.add}
+              </Button>
+              {!!tasks.length && (
+                <Button size="sm" variant="quiet" isDisabled={sending} onPress={() => setTasks(tasks.slice(0, -1))}>
+                  {text.remove}
+                </Button>
+              )}
+            </div>
+          </section>
+          {lead && !candidate && !stale && <p>{text.invalid}</p>}
+          {error && <p role="alert">{error}</p>}
+        </>
+      )}
+      <div className="omfp-dialog__actions">
+        <Button variant="quiet" onPress={close}>
+          {text.close}
+        </Button>
+        {!run && (
+          <Button
+            variant={access === "full" ? "danger" : "primary"}
+            isDisabled={sending || !candidate}
+            onPress={() => candidate && void submit(candidate)}
+          >
+            {text.start}
+          </Button>
+        )}
+      </div>
+    </Dialog>
+  );
+}

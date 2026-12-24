@@ -7,6 +7,7 @@ import { chat } from "./chat.ts";
 import { init } from "./init.ts";
 import { keys } from "./keys.ts";
 import { shell } from "./shell.ts";
+import { swarm } from "./swarm.ts";
 import { widgets } from "./widgets.ts";
 
-export const strings = { chat, init, keys, shell, widgets } as const;
+export const strings = { chat, init, keys, shell, swarm, widgets } as const;

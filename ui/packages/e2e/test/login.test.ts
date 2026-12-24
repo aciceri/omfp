@@ -1,5 +1,6 @@
 // The first run's login (UI-500, DMN-1714): a daemon with no model shows the welcome; logging in to a fake OAuth
 // provider through the login picker (the code pasted in the window) makes a model usable and the welcome goes.
+// On phones the account picker stays put as Pi model discovery completes (UI-1766).
 
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { fauxProvider, type OAuthAuth, type Provider } from "@earendil-works/pi-ai";
@@ -74,6 +75,51 @@ test(
       await checkPicker(journey);
       await screen.tap("[data-testid=login-picker-cancel]");
       await journey.gone("[data-testid=login-picker]");
+    } finally {
+      screen.close();
+    }
+  },
+  JOURNEY_MS,
+);
+
+// spec: UI-1763, UI-1766
+test(
+  "Pi model discovery does not move the account picker under a finger",
+  async () => {
+    const j = await start("phone-draft-login", { folders: ["atlas"], model: false });
+    const screen = await phone(j, 320, { mobile: true, height: 640 });
+    try {
+      await j.click("[data-testid=area-button][data-area=threads]");
+      // Capture the first layout in the browser. A WebDriver round trip can miss the pending state.
+      const picker = "[data-testid=harness-select] button";
+      await j.session.execute(
+        `
+        const selector = arguments[0];
+        const observer = new MutationObserver(() => {
+          const button = document.querySelector(selector);
+          if (!button) return;
+          observer.disconnect();
+          const {x, y, width, height} = button.getBoundingClientRect();
+          window.firstPickerPoint = [x + width / 2, y + height / 2];
+        });
+        observer.observe(document.body, {subtree:true, childList:true});
+      `,
+        [picker],
+      );
+      await j.click("[data-testid=add-thread]");
+      await j.element("[data-testid=models-login]", "Pi login");
+      expect(
+        await j.session.execute(
+          `
+        const button = document.querySelector(arguments[0]);
+        return button.contains(document.elementFromPoint(...window.firstPickerPoint));
+      `,
+          [picker],
+        ),
+      ).toBe(true);
+      await screen.tap(picker);
+      await j.element("[role=option]", "Use :login in omfp");
+      expect(await j.texts("[data-testid=login-picker]")).toEqual([]);
     } finally {
       screen.close();
     }

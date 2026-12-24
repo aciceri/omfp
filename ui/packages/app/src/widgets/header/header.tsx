@@ -2,7 +2,7 @@
  * `omfp:header`, the selected thread's header (UI-030, UI-202): one row with the title (rename in place), the process
  * state, `N in background` while background work runs (UI-274), a tools mark for a thread with a tool list (UI-1241), the model as a brain button (its list ends with a login) and a `⋯` popover holding the rest: rename,
  * stop/restart, archive/unarchive/immediate delete (UI-026), the thinking level, context usage and session cost. For
- * the draft thread (UI-023, UI-1763): its placeholder title, account with its sign-in source and the Pi model.
+ * the draft thread (UI-023, UI-1763, UI-1766): its placeholder title, Pi model and account with its sign-in source.
  * When omp has no model it can use — its start failed saying so, or it lists no
  * model — it offers Log in (UI-388). A forked thread says where it comes from (UI-664). When a failed start's saved
  * model is not among the usable ones, it says so and offers them and Log in; only a pick changes it (UI-751).
@@ -120,9 +120,6 @@ function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
       <ChatTitle data-testid="thread-title" placeholder>
         {strings.shell.untitled}
       </ChatTitle>
-      {(supported || draft.harness) && (
-        <ProfilePicker key={draft.workspaceId} draft={draft} creating={creating} supported={supported} pi={pi} />
-      )}
       {pi && draft.harness === undefined && (
         <DraftModel
           model={draft.model}
@@ -131,6 +128,10 @@ function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
             setDraft((current) => (current && !current.harness ? { workspaceId: current.workspaceId, model } : current))
           }
         />
+      )}
+      {/* Keep the account picker at the row's end as the model button changes to Pi login (UI-1766). */}
+      {(supported || draft.harness) && (
+        <ProfilePicker key={draft.workspaceId} draft={draft} creating={creating} supported={supported} pi={pi} />
       )}
     </ChatHeader>
   );

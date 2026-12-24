@@ -3,10 +3,12 @@ import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { chmodSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { threadTopic } from "@omfp/protocol";
+import { decode } from "@omfp/core";
+import { HandoffId, threadTopic } from "@omfp/protocol";
 import { ManualClock } from "../../src/features/jobs/clock.ts";
+import { paired, pathName } from "../../src/handoff/pairing.ts";
 import { configured } from "./profiles.ts";
-import { client, RawSocket, removeDir, type TestDaemon, testDaemon, until } from "./support.ts";
+import { client, RawSocket, removeDir, type TestDaemon, testDaemon, until, within } from "./support.ts";
 
 const origin = (t: TestDaemon) => `http://127.0.0.1:${t.daemon.port}`;
 const path = (t: TestDaemon) => join(t.dir, "handoffs.json");
@@ -52,6 +54,7 @@ test("a reviewed draft crosses machines, opens exactly once in the chosen harnes
     });
     const query = { workspaceId, threadId: source.id };
     expect(await left.call("handoffs.list", query)).toEqual({ targets: [], links: [] });
+    expect(await right.call("handoffs.inbox", {})).toEqual({ paired: false, pending: [] });
     const rules = pair(work, home);
     const list = await left.call("handoffs.list", query);
     const target = list.targets[0];
@@ -153,8 +156,12 @@ test("a reviewed draft crosses machines, opens exactly once in the chosen harnes
 test("one missing or replaced checkout cannot hide another project or accept an old review", async () => {
   const a = configured(),
     b = configured();
+  const parent = join(b.paths.dir, "alpha");
   const work = await a.launch(),
-    home = await b.launch();
+    home = await testDaemon(
+      { configDir: b.paths.dir },
+      { ...b.paths, workspaces: [join(parent, "src"), join(b.paths.dir, "beta")] },
+    );
   const left = client(work.daemon),
     right = client(home.daemon);
   try {
@@ -203,6 +210,16 @@ test("one missing or replaced checkout cannot hide another project or accept an 
     expect(await pending()).toEqual([backup.id]);
     unlinkSync(root);
     renameSync(parked, root);
+    // A redirect loop in an ancestor makes even the directory lookup fail.
+    renameSync(parent, parked);
+    symlinkSync(parent, parent);
+    try {
+      expect(await pending()).toEqual([backup.id]);
+      await expect(right.call("handoffs.open", saved)).rejects.toThrow(/no longer available/);
+    } finally {
+      unlinkSync(parent);
+      renameSync(parked, parent);
+    }
     expect(await pending()).toEqual([backup.id, saved.id]);
   } finally {
     left.close();
@@ -424,8 +441,13 @@ test("wrong project, stale pairing and expiry prevent delivery or acceptance wit
       write(invalid);
       await expect(left.call("handoffs.list", query)).rejects.toThrow(/handoffs.json/);
     }
-    write(rule, rule);
-    await expect(left.call("handoffs.list", query)).rejects.toThrow(/handoffs.json/);
+    for (const duplicate of [
+      { ...rule, project: "other" },
+      { ...rule, token: randomBytes(32).toString("hex") },
+    ]) {
+      write(rule, duplicate);
+      await expect(left.call("handoffs.list", query)).rejects.toThrow(/handoffs.json/);
+    }
     write(rule);
     chmodSync(path(work), 0o644);
     await expect(left.call("handoffs.list", query)).rejects.toThrow(/handoffs.json/);
@@ -437,6 +459,28 @@ test("wrong project, stale pairing and expiry prevent delivery or acceptance wit
     await expect(left.call("handoffs.send", send)).rejects.toThrow(/confirm/);
     expect(await pending()).toHaveLength(0);
     rules.home.write(rules.home.rule);
+    await expect(right.call("handoffs.open", { id })).rejects.toThrow(/no longer available/);
+    // Keep the correct pairing and vary one routing field at a time.
+    const link = paired(work.dir)[0];
+    if (!link) throw new Error("Missing pairing for the test project");
+    for (const change of [{ from: "Other" }, { to: "Other" }, { project: "other" }]) {
+      const response = await fetch(origin(home) + pathName, {
+        method: "POST",
+        headers: { authorization: `Bearer ${link.outgoing}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          version: 1,
+          id,
+          from: "Work",
+          to: "Home",
+          project: "atlas",
+          prompt: send.prompt,
+          ...change,
+        }),
+      });
+      await response.arrayBuffer();
+      expect(response.status).toBe(403);
+      expect(await pending()).toHaveLength(0);
+    }
     await left.call("handoffs.send", send);
     const draft = await right.call("handoffs.open", { id });
     if (draft.kind !== "draft") throw new Error("Missing note");
@@ -454,6 +498,7 @@ test("wrong project, stale pairing and expiry prevent delivery or acceptance wit
     rules.home.write(rules.home.rule);
     expect(await pending()).toHaveLength(1);
     await right.call("handoffs.dismiss", { id, grant: draft.grant });
+    await expect(right.call("handoffs.open", { id })).rejects.toThrow(/no longer available/);
     await left.call("handoffs.send", send);
     expect(await pending()).toHaveLength(0);
     await expect(right.call("handoffs.start", accept)).rejects.toThrow();
@@ -469,5 +514,70 @@ test("wrong project, stale pairing and expiry prevent delivery or acceptance wit
     await Promise.all([work.stop(), home.stop()]);
     removeDir(work);
     removeDir(home);
+  }
+});
+
+// spec: DMN-1799, DMN-1803
+test("a full sender makes no seventeenth request and rechecks the pairing before reporting delivery", async () => {
+  const a = configured();
+  const work = await testDaemon({ configDir: a.paths.dir }, a.paths);
+  const c = client(work.daemon);
+  const full = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>();
+  const request = decode.struct({ id: HandoffId });
+  let visits = 0;
+  const peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const { id } = request(await req.json());
+      if (++visits === 16) full.resolve();
+      if (visits <= 16) await resume.promise;
+      return Response.json({ version: 1, id });
+    },
+  });
+  try {
+    const { workspaceId, other } = await project(c);
+    const rule = {
+      project: "atlas",
+      workspace: work.workspaces[0],
+      node: "Home",
+      origin: peer.url.origin,
+      token: randomBytes(32).toString("hex"),
+    };
+    const connect = () =>
+      writeFileSync(path(work), JSON.stringify({ version: 1, node: "Work", links: [rule] }), { mode: 0o600 });
+    connect();
+    const chat = async (id: string) => {
+      const thread = await c.call("threads.create", { workspace: { id }, prompt: "notes" });
+      return { workspaceId: id, threadId: thread.id };
+    };
+    expect((await c.call("handoffs.list", await chat(other))).targets).toHaveLength(0);
+    const source = await chat(workspaceId);
+    const [target] = (await c.call("handoffs.list", source)).targets;
+    if (!target) throw new Error("Missing test peer for the paired project");
+    const send = () =>
+      c.call("handoffs.send", { ...source, id: crypto.randomUUID(), offer: target.offer, prompt: "note" });
+    const sending = Promise.allSettled(Array.from({ length: 16 }, send));
+    await within("sixteen pending deliveries", full.promise);
+    await expect(send()).rejects.toThrow(/Too many handoffs/);
+    expect(visits).toBe(16);
+    unlinkSync(path(work));
+    resume.resolve();
+    for (const result of await sending) {
+      if (result.status === "fulfilled")
+        throw new Error("Delivery was reported as linked after the pairing was removed");
+      expect(result.reason).toMatchObject({ message: expect.stringContaining("received the draft") });
+    }
+    expect((await c.call("handoffs.list", source)).links).toHaveLength(0);
+    connect();
+    await send();
+    expect(visits).toBe(17);
+  } finally {
+    resume.resolve();
+    peer.stop(true);
+    c.close();
+    await work.stop();
+    removeDir(work);
   }
 });

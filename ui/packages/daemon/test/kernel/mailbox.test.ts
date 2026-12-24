@@ -14,6 +14,34 @@ const pair: Pairing = Object.freeze({
   token: "2".repeat(64),
   outgoing: "3".repeat(64),
 });
+
+// spec: DMN-1800, DMN-1801
+test("a draft expires at 24 hours even if the alarm runs late", () => {
+  const store = new Store(":memory:");
+  const elapsed = new ManualClock(0),
+    alarms = new ManualClock(0);
+  const box = new Mailbox(store, { now: () => elapsed.now(), at: (at, fire) => alarms.at(at, fire) });
+  try {
+    const waiting = draft(box),
+      starting = draft(box);
+    expect(() => box.record(pair, "another-project", waiting.id, waiting.prompt)).toThrow(/different contents/);
+    box.finish(starting, "home");
+    const day = 24 * 60 * 60 * 1000;
+    elapsed.set(day - 1);
+    expect(box.get(waiting.id)).toEqual(waiting);
+    elapsed.set(day);
+    expect(box.pending()).toHaveLength(0);
+    expect(() => box.finish(waiting, "late")).toThrow(/no longer available/);
+    expect(box.get(waiting.id)?.state).toBe("closed");
+    box.reopen(starting, "home");
+    expect(box.get(starting.id)).toMatchObject({ state: "received", threadId: "home" });
+    alarms.set(day);
+    expect(box.pending()).toHaveLength(0);
+  } finally {
+    box.close();
+    store.close();
+  }
+});
 const workspace = "atlas";
 function draft(box: Mailbox, from = pair) {
   const id = crypto.randomUUID();

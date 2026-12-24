@@ -32,7 +32,7 @@ async function planFor(c: Client, slots = 2) {
     ],
   });
 }
-// spec: PRT-641, DMN-1742, AGT-535
+// spec: PRT-641, DMN-1742, DMN-1786, AGT-535
 test.each([1, 2])(
   "a %d-slot coordinator, writers and reviewers keep native threads with Pi absent",
   async (slots) => {
@@ -55,6 +55,7 @@ test.each([1, 2])(
         const assigned = threads.find((t) => t.id === job.step.at?.threadId);
         expect(assigned?.harness?.id).toBe(job.step.at?.member);
         expect(assigned?.swarmId).toBe(runId);
+        expect(assigned?.process.state).toBe("stopped");
         if (job.task.parent)
           expect(assigned?.parentThreadId).toBe(
             result.jobs.find((j) => j.task.id === job.task.parent)?.step.at?.threadId,
@@ -181,7 +182,7 @@ test("stop a live native coordinator and its pending descendants, then reopen th
   }
 }, 20000);
 
-// spec: AGT-536, DMN-1743
+// spec: AGT-536, DMN-1743, DMN-1786
 test("one slot carries a Codex coordinator, Claude and Pi writers and two dynamically requested reviewers", async () => {
   const f = configured();
   f.write([
@@ -204,7 +205,9 @@ test("one slot carries a Codex coordinator, Claude and Pi writers and two dynami
     expect(result.jobs[0]?.step).toMatchObject({ kind: "done", text: expect.stringContaining("reviewed and ready") });
     expect(result.jobs[2]?.step).toMatchObject({ kind: "done", at: { member: "pi" } });
     expect(result.jobs[4]?.task.parent).toBe("panel");
-    expect((await c.call("threads.list", {})).threads).toHaveLength(5);
+    const { threads } = await c.call("threads.list", {});
+    expect(threads).toHaveLength(5);
+    expect(threads.filter((t) => t.process.state !== "stopped")).toHaveLength(0);
   } finally {
     c.close();
     await t.stop();
@@ -272,7 +275,7 @@ test("a native tool without a final agent answer cannot complete its assigned ta
   }
 }, 20000);
 
-// spec: PRT-647, AGT-542
+// spec: PRT-647, AGT-542, DMN-1786
 test("a shared turn allowance survives a restart and an explicit increase finishes exactly the remaining work", async () => {
   const f = configured();
   let t = await f.launch();
@@ -286,7 +289,8 @@ test("a shared turn allowance survives a restart and an explicit increase finish
       (v) => v.jobs.filter((j) => j.step.kind === "blocked" && j.step.reason === "budget").length === 2,
     );
     expect(swarmSpend(paused)).toBe(3);
-    expect((await c.call("threads.list", {})).threads).toHaveLength(3);
+    const { threads } = await c.call("threads.list", {});
+    expect(threads.map((t) => t.process.state)).toEqual(["stopped", "stopped", "stopped"]);
     c.close();
     await t.stop();
     t = await f.launch();

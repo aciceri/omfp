@@ -165,9 +165,7 @@ async function turn(
     admitMessage(k, thread, text);
     promptAccepted(k, thread, accepted);
     if (accepted.handled) return { kind: "failed", reason: "failed" };
-    const result = await ended.promise;
-    if (result.kind === "blocked" || result.kind === "uncertain") await thread.stop();
-    return result;
+    return await ended.promise;
   } catch (error) {
     const reason = !started && refusal(error);
     if (reason) {
@@ -177,6 +175,9 @@ async function turn(
   } finally {
     signal.removeEventListener("abort", interrupted);
     off();
+    // Only the saved session may outlive this claim. Drain before yielding its slot.
+    // A failed host is already gone and keeps its restart history (DMN-1786).
+    if (thread.hostState !== "failed") await thread.stop();
   }
 }
 
@@ -208,9 +209,7 @@ export function localFleet(k: KernelContext, checkout: Checkouts): Fleet {
       return checkout.run(entry, ticket, permit, async (scope, brief) => {
         const thread = acquire(k, entry, ticket);
         if (!thread) return { kind: "refused", reason: "unavailable" };
-        // Each peer claim expires independently. Only the durable session may outlive it.
-        await using _claim = entry.incoming ? { [Symbol.asyncDispose]: () => thread.stop() } : undefined;
-        return await turn(k, thread, entry, ticket, scope, brief);
+        return turn(k, thread, entry, ticket, scope, brief);
       });
     },
     halt: (entry, at) => halt(k, entry.view.runId, at),

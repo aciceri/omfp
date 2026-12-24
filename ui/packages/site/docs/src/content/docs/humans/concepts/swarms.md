@@ -150,6 +150,8 @@ To let either machine start the conversation, choose **Balance across the pool**
   current files on that machine. omfp does not synchronize folders. Keep independent writes apart.
 - Set 1–32 slots, 0–8 levels below the coordinator (also subject to the workspace's `agents.maxDepth`)
   and 0–3 retries for confirmed busy refusals. The whole tree can contain up to 64 tasks.
+  A waiting parent keeps its saved session and releases its worker. When a child reports back,
+  omfp starts a fresh worker on the same account and resumes that session.
 - **Set a shared allowance** counts turns or reserves your estimated cents per turn. One turn may make
   multiple model requests. Actual provider charges and subscription usage can differ. Follow-ups need
   room too. **Raise allowance** can immediately release waiting work.

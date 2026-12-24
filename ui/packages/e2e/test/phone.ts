@@ -14,9 +14,9 @@ export async function phone(journey: Journey, width: number, mobile = false) {
     const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string }[] }>(
       "Target.getTargets",
     );
-    const origin = await journey.session.execute("return location.origin");
-    const target = targetInfos.find(({ type, url }) => type === "page" && url.startsWith(`${origin}/`));
-    if (!target) throw new Error("No Chromium target is showing the journey");
+    const current = await journey.session.activeTarget();
+    const target = targetInfos.find(({ type, targetId }) => type === "page" && targetId === current);
+    if (!target) throw new Error("No matching Chromium target for the active tab");
     const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", {
       targetId: target.targetId,
       flatten: true,

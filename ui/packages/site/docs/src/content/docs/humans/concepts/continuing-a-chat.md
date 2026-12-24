@@ -33,15 +33,15 @@ A free slot on Home never takes over a reply to this chat.
 1. Tap the branching arrow in the chat header to open **Continue this chat**.
 2. Pick a [harness and account](../harnesses/). Check the machine, sign-in label and access.
    **Full YOLO** can run commands as that machine's OS user without asking.
-3. Write what the next agent should do. For a starting point, tap **Last exchange** or **Recent chat**
-   while the box is empty. Edit the result. For example, add “The fix is on branch fix/login.
+3. Write what the next agent should do. For a starting point, tap **Last reply**, **Last exchange**
+   or **Recent chat** while the box is empty. Edit the result. For example, add “The fix is on branch fix/login.
    Please check the offline case before committing.”
 4. Tap **Start thread**. Either agent can change the same files. Let one finish writing before the
    other edits them. Reopen **Continue this chat** to go between the two active threads.
 
 The shortcuts take text from user messages and finished assistant replies. They skip images, tool
 results, private reasoning and interrupted replies. Recent chat takes up to 20 messages, newest
-first in the selection and then shown in reading order. Both shortcuts fit the selection into 60,000
+first in the selection and then shown in reading order. The shortcuts fit the selection into 60,000
 UTF-16 units. The final draft can contain up to 65,536 units. Some characters, including most emoji,
 use two. Read the text before sending. A reply can quote sensitive data even when the original tool
 output stays behind.
@@ -61,8 +61,23 @@ The messages alone cannot tell omfp whether the two copies match.
 4. Check the project and source. Edit the text again if needed. Choose an account on Home and tap
    **Start thread**, or discard the draft. Home uses its own [local profile](../harnesses/).
 5. To return to the original, open **Continue this chat** on Home and tap **Return to Work · atlas ↗**.
-   To carry the *new reply* back, send a draft in the opposite direction. A return link simply
-   opens the other chat. Both conversations remain independent.
+   A return link simply opens the other chat. Each agent still has its own history.
+
+## Take an answer back to the original chat
+
+Say Codex on Home found a problem and you want Claude on Work to fix it.
+
+1. In Codex's chat, tap **Continue this chat → Last reply**. Check the text. Choose **Work · atlas**,
+   tap **Send draft**, then open Work. You can also find the draft in Work's inbox.
+2. On Work, tap **Use existing chat**. Select the original Claude conversation. Check the title,
+   account and access before tapping **Copy into chat**.
+3. You should now see the original conversation with the reply waiting in its message box. Review
+   it, add instructions and tap **Send** when ready. Claude keeps its own session.
+
+If both chats are on the same laptop, tap **Use existing chat** in the first dialog and skip the
+transfer. Copying never sends a message or replaces an existing draft, even one containing only an
+attachment. A heading keeps a leading command in the quoted text. The copy belongs to that window.
+After a machine transfer the received draft stays in the inbox until discarded or expired.
 
 ### If the connection drops
 
@@ -71,7 +86,7 @@ uses the same reference. After **Start thread**, reopen the link or check **Thre
 conversation before trying again. A lost reply can mean that the first turn already ran.
 
 A pending draft expires 24 hours after delivery. Closing a review leaves the received
-text in the inbox. Edits made while reviewing stay in the window until you start the thread.
+text in the inbox. Edits made while reviewing stay in the window until you start a thread or copy them into a chat.
 Each pairing can hold eight pending drafts and each daemon can hold 64 in total. Each machine keeps
 the latest 256 records of past transfers and shows up to 32 shortcuts per chat. An older link may
 stop working. You can still open the conversation from **Threads**.

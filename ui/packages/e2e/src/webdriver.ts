@@ -145,6 +145,13 @@ export class Session {
     return command(this.base, method, `/session/${this.id}${path}`, body);
   }
 
+  /** Chromium identifies a tab's CDP target with its window handle, including when several tabs share an origin. */
+  async activeTarget() {
+    const handle = await this.send("GET", "/window");
+    if (typeof handle !== "string" || !handle) throw new Error("Chromium did not identify its active tab");
+    return handle.replace(/^CDwindow-/, "");
+  }
+
   /** Follow one separate-origin link. A second popup or failure to open is a test failure. */
   async followNewTab(tap: () => Promise<void>) {
     const handles = async () => {

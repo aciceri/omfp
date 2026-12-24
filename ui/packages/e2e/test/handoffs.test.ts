@@ -1,4 +1,4 @@
-/** UI-1754, UI-1755, UI-1756. A phone is a window on a machine. Changing machines deliberately creates a reviewable draft. */
+/** UI-1754, UI-1755, UI-1756, UI-1760. A phone is a window on a machine. Changing machines deliberately creates a reviewable draft. */
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ const threads = "[data-testid=area-button][data-area=threads]";
 const input = ".omfp-handoff textarea";
 const send = "[data-testid=handoff-send]:not([disabled])";
 
-// spec: UI-1754, UI-1755, UI-1756, DMN-1801
+// spec: UI-1754, UI-1755, UI-1756, UI-1759, UI-1760, UI-1761, DMN-1801
 test(
   "continue on a phone, change computers and harness, then reopen the original chat",
   async () => {
@@ -154,17 +154,75 @@ test(
       await second.tap(menu);
       await j.element(link, "Return to Work");
       await capture("return");
+      const originalLink = await session.execute("return document.querySelector(arguments[0]).href", [link]);
+      if (typeof originalLink !== "string" || !originalLink.startsWith(`${j.origin}/#handoff=`))
+        throw new Error("Missing return link for Work");
+      await second.tap("[data-testid=handoff-reply]");
+      const reply = await session.execute("return document.querySelector(arguments[0]).value", [input]);
+      if (typeof reply !== "string" || !reply.startsWith("Assistant\nreply"))
+        throw new Error("Expected just the last finished answer");
+      await second.tap(choices);
+      await second.tap("[role=option]", "Work · atlas");
+      await j.element(".omfp-handoff", j.origin);
+      await second.tap(send);
+      await j.element(link, "Open Work");
       await session.followNewTab(() => second.tap(link));
       second.close();
       screen = undefined;
       await j.connected();
+      await j.element(input);
+      screen = await phone(j, 320, true);
+      await screen.tap("[data-testid=handoff-existing]");
+      await screen.tap(choices);
+      await j.element("[role=option]", "Keep this first note");
+      await capture("return-choice");
+      await screen.tap("[role=option]", "Keep this first note");
+      await j.element(".omfp-handoff", "Claude");
+      // Cut the test harness's echoed context from the note. The composer must receive just this edit.
+      expect(await session.execute("return document.querySelector(arguments[0]).value", [input])).toBe(reply);
+      await screen.tap(input);
+      await session.execute("document.querySelector(arguments[0]).select()", [input]);
+      const reviewed = "Please test a second disconnect too.";
+      await j.type(input, reviewed);
+      await capture("existing");
+      await screen.tap(send);
+      await j.gone(".omfp-handoff");
+      await j.element(message, "Keep this first note here.");
+      const box = "[data-testid=composer-input]";
+      await j.element(box);
+      expect(await session.execute("return document.querySelector(arguments[0]).value", [box])).toBe(
+        `From another chat\n\n${reviewed}`,
+      );
+      expect((await j.texts(message)).join(" ")).not.toContain("From another chat");
+      expect(await native()).toBe(before);
+      await capture("composer");
+      await screen.tap("[data-testid=send]:not([disabled])");
+      await j.element(message, "From another chat");
+      await j.until(
+        "Claude answered again in the original conversation",
+        "document.querySelectorAll(args[0]).length>=6 && [...document.querySelectorAll(args[0])].at(-1).innerText.includes('resumed')",
+        [message],
+      );
+      expect(await native()).toBe(before);
+      await capture("roundtrip");
+      screen.close();
+      screen = undefined;
+      // Open the initial return link independently. It must still resolve to the original thread.
+      await session.navigate("about:blank");
+      await session.navigate(originalLink);
+      await j.connected();
       await j.element(message, "Keep this first note here.");
       await j.element(message, "resumed");
       expect((await j.call<ThreadList>("threads.list", {})).threads.map((t) => t.id)).toEqual([first.id]);
+      await j.element(message, reviewed);
       expect((await j.texts(message)).join(" ")).not.toContain("Continue from this user-selected handoff.");
+      expect(await native()).toBe(before);
     } finally {
       screen?.close();
       await other.stop();
+      // Keep the three browser tabs and both daemon drains inside the journey budget.
+      // afterEach still covers setup failure or a timeout before this point.
+      await stopJourneys();
     }
   },
   JOURNEY_MS,

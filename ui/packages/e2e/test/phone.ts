@@ -21,11 +21,8 @@ export async function phone(journey: Journey, width: number, mobile = false) {
       targetId: target.targetId,
       flatten: true,
     });
-    await cdp.send(
-      "Emulation.setDeviceMetricsOverride",
-      { width, height: 800, deviceScaleFactor: 1, mobile },
-      sessionId,
-    );
+    const height = 800;
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile }, sessionId);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true }, sessionId);
     await journey.element("[data-testid=app][data-layout=mobile], [data-testid=token-screen]");
     expect(await journey.session.execute("return [innerWidth, matchMedia('(pointer: coarse)').matches];")).toEqual([
@@ -36,20 +33,30 @@ export async function phone(journey: Journey, width: number, mobile = false) {
       close: () => cdp.close(),
       async tap(css: string, label?: string) {
         const element = await journey.element(css, label);
+        // A newly opened list can have its final bounds before Chromium routes touches to it.
+        // Wait for a hit on the chosen element or a child. Dispatch the gesture only once.
         const point = await journey.session.executeAsync(
           `
           const [el, finish]=arguments;
           el.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
-          requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          const deadline=performance.now()+2000;
+          requestAnimationFrame(function locate(){
             const {left,width,top,height}=el.getBoundingClientRect();
             const x=left+width/2,y=top+height/2;
-            finish(el.contains(document.elementFromPoint(x,y)) ? {x,y}:null);
-          }));
+            if (width>0 && height>0 && el.contains(document.elementFromPoint(x,y))) return finish([x,y]);
+            if (!el.isConnected || performance.now()>=deadline) return finish(null);
+            requestAnimationFrame(locate);
+          });
         `,
           [journey.session.reference(element)],
         );
-        if (!point) throw new Error(`The touch target for ${css} is obscured or offscreen.`);
-        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] }, sessionId);
+        if (point === null)
+          throw new Error(`The touch target for ${css} is obscured or offscreen, or has disappeared. No tap was sent.`);
+        const [x, y]: readonly unknown[] = Array.isArray(point) ? point : [];
+        if (typeof x !== "number" || typeof y !== "number" || !(x >= 0 && x < width && y >= 0 && y < height)) {
+          throw new Error(`Chromium returned invalid coordinates for ${css}. No tap was sent.`);
+        }
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }, sessionId);
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sessionId);
       },
     };
